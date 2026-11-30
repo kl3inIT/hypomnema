@@ -111,11 +111,11 @@ func TestEachKindIsCountedInItsOwnUnitAndPriced(t *testing.T) {
 	assert.Zero(t, fetched.WebSearches)
 	assert.Nil(t, cost(fetched))
 
-	heard := row("audio/stt-async-v5", "soniox", "")
+	heard := row("audio/stt-async-v6", "soniox", "")
 	assert.Equal(t, 90*time.Second, heard.Audio)
 	assert.Equal(t, int64(2500), cost(heard), "90 s at $0.0000277778 a second")
 
-	spoken := row("audio/eleven_multilingual_v2", "elevenlabs", "")
+	spoken := row("audio/eleven_v4", "elevenlabs", "")
 	assert.Equal(t, int64(1200), spoken.Characters)
 	assert.Equal(t, int64(96000), cost(spoken), "1,200 characters at $0.00008 each")
 
@@ -153,6 +153,8 @@ func TestAChatsNewestKeyIsFoundWorkingOrNot(t *testing.T) {
 	_, err := g.svc.ChatKey(ctx, "cht_none")
 	require.ErrorIs(t, err, modelgateway.ErrNotFound)
 
+	g.chat(t, "cht_1", "bot_1")
+
 	first, _, err := g.svc.AddChatKey(ctx, "cht_1", "bot_1", "")
 	require.NoError(t, err)
 
@@ -183,6 +185,8 @@ func TestAChatsUsageKeyIsItsNewestOrOneMadeForIt(t *testing.T) {
 	again, err := g.svc.ChatUsageKey(ctx, "cht_new", "bot_1")
 	require.NoError(t, err)
 	assert.Equal(t, made.ID, again.ID, "made once")
+
+	g.chat(t, "cht_live", "bot_1")
 
 	live, secret, err := g.svc.AddChatKey(ctx, "cht_live", "bot_1", "")
 	require.NoError(t, err)

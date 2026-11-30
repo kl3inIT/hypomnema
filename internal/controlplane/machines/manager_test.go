@@ -121,7 +121,7 @@ type world struct {
 func newWorld(t *testing.T, url string) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -176,7 +176,7 @@ func (w *world) listed() []string {
 	return names
 }
 
-var tokenInScript = regexp.MustCompile(`HYPOMNEMA_NODE_TOKEN='(hyn_[A-Za-z0-9_-]+)'`)
+var tokenInScript = regexp.MustCompile(`HYPOMNEMA_NODE_TOKEN='(hyp_node_v1_[A-Za-z0-9_-]+)'`)
 
 // Scenario: the owner asks for a machine. The provider is asked for one in
 // the provider's default region and size, with a first-boot script that

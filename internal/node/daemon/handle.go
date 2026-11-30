@@ -163,7 +163,8 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 	}
 
 	if ack.Status == nodeproto.AckTransient {
-		time.AfterFunc(retryTransient, func() { d.sendReport(r) })
+		retry := context.WithoutCancel(ctx)
+		time.AfterFunc(retryTransient, func() { d.sendDurable(retry, r) })
 
 		return nil
 	}
@@ -178,7 +179,15 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 		return err
 	}
 
-	return d.db.Done(ctx, r.ReportID)
+	if err := d.db.Done(ctx, r.ReportID); err != nil {
+		return err
+	}
+
+	if r.Kind == nodeproto.ReportStarted {
+		return d.release(ctx, r.DispatchID)
+	}
+
+	return nil
 }
 
 // applied acts on a durable report the control plane committed or rejected.
@@ -201,20 +210,9 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		if err := json.Unmarshal(ack.Response, &a); err != nil {
 			return fmt.Errorf("decoding the accept of %s: %w", r.DispatchID, err)
 		}
-		previous, err := d.db.Get(ctx, r.DispatchID)
+		again, err := d.db.Accept(ctx, r.DispatchID, a)
 		if err != nil {
 			return err
-		}
-		if previous.State == statedb.StateEnded {
-			return nil
-		}
-
-		if err := d.db.Accept(ctx, r.DispatchID, a); err != nil {
-			return err
-		}
-
-		if r.Kind == nodeproto.ReportReattach || !d.remember(r.DispatchID) {
-			return nil
 		}
 
 		h, err := d.db.Get(ctx, r.DispatchID)
@@ -222,11 +220,28 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 			return err
 		}
 
+		if h.State == statedb.StateEnded {
+			// The worker ended before the answer came: its final report goes at the new epoch (issue #1497).
+			for _, final := range again {
+				d.sendDurable(ctx, final)
+			}
+
+			return nil
+		}
+
+		if r.Kind == nodeproto.ReportReattach || !d.remember(r.DispatchID) {
+			return nil
+		}
+
 		d.start(h) //nolint:contextcheck // under Run's context, not the session's: a reconnect must not cut a setup short
 
 		return nil
 	case nodeproto.ReportQuestion:
 		if !committed {
+			// The worker's ask waits for this question: it ends with the reason, whatever it is, rather than
+			// waiting for an answer that cannot come (issue #1518).
+			d.runner.Refused(r.DispatchID, r.ReportID, ack.Error)
+
 			return nil
 		}
 
@@ -371,14 +386,22 @@ func (w *Worker) report(ctx context.Context, kind string, payload any) (string, 
 
 // Started reports the worker's process and its CLI session.
 func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) error {
-	if err := w.d.db.SetProcess(ctx, w.id, processRef); err != nil {
+	h, err := w.d.db.Get(ctx, w.id)
+	if err != nil {
 		return err
 	}
 
-	_, err := w.report(ctx, nodeproto.ReportStarted,
-		nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef})
+	r := nodeproto.Report{
+		ReportID: w.d.newID("rep"), Kind: nodeproto.ReportStarted, DispatchID: w.id, Epoch: h.Epoch,
+		Payload: mustJSON(nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef}),
+	}
+	if err := w.d.db.Start(ctx, processRef, r); err != nil {
+		return err
+	}
 
-	return err
+	w.d.sendReport(r)
+
+	return nil
 }
 
 // Ask asks a question the worker waits for; the Runner learns its id through
@@ -413,22 +436,19 @@ func (w *Worker) Exited(ctx context.Context) error { return w.end(ctx, nodeproto
 // Stopped confirms a requested stop.
 func (w *Worker) Stopped(ctx context.Context) error { return w.end(ctx, nodeproto.ReportStopped, nil) }
 
+// end queues the final report; End stamps it with the epoch held as the worker ends.
 func (w *Worker) end(ctx context.Context, kind string, payload any) error {
-	h, err := w.d.db.Get(ctx, w.id)
-	if err != nil {
-		return err
-	}
-
-	r := nodeproto.Report{ReportID: w.d.newID("rep"), Kind: kind, DispatchID: w.id, Epoch: h.Epoch}
+	r := nodeproto.Report{ReportID: w.d.newID("rep"), Kind: kind, DispatchID: w.id}
 	if payload != nil {
 		r.Payload = mustJSON(payload)
 	}
 
-	if err := w.d.db.End(ctx, w.id, r); err != nil {
+	r, err := w.d.db.End(ctx, w.id, r)
+	if err != nil {
 		return err
 	}
 
-	w.d.sendReport(r)
+	w.d.sendDurable(ctx, r)
 
 	return nil
 }

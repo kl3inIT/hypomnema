@@ -10,12 +10,53 @@ import (
 	"database/sql"
 )
 
+const accountExists = `-- name: AccountExists :one
+SELECT count(*) FROM accounts WHERE id = ?1
+`
+
+func (q *Queries) AccountExists(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, accountExists, id)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const addGatewayKeyAccount = `-- name: AddGatewayKeyAccount :exec
+INSERT INTO gateway_key_accounts (key_id, account_id) VALUES (?1, ?2)
+`
+
+type AddGatewayKeyAccountParams struct {
+	KeyID     string
+	AccountID string
+}
+
+func (q *Queries) AddGatewayKeyAccount(ctx context.Context, arg AddGatewayKeyAccountParams) error {
+	_, err := q.db.ExecContext(ctx, addGatewayKeyAccount, arg.KeyID, arg.AccountID)
+	return err
+}
+
+const addGatewayKeySearchProvider = `-- name: AddGatewayKeySearchProvider :exec
+INSERT INTO gateway_key_search_order (key_id, provider, position) VALUES (?1, ?2, ?3)
+`
+
+type AddGatewayKeySearchProviderParams struct {
+	KeyID    string
+	Provider string
+	Position int64
+}
+
+func (q *Queries) AddGatewayKeySearchProvider(ctx context.Context, arg AddGatewayKeySearchProviderParams) error {
+	_, err := q.db.ExecContext(ctx, addGatewayKeySearchProvider, arg.KeyID, arg.Provider, arg.Position)
+	return err
+}
+
 const addGatewayUsageDaily = `-- name: AddGatewayUsageDaily :exec
 INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, requests, ok, failed,
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
                                  ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
-                                 estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens)
+                                 estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens,
+                                 policy_refusals)
 SELECT CAST(?1 AS INTEGER),
        CAST(CASE
            WHEN k.bot_id IS NOT NULL THEN k.bot_id
@@ -32,8 +73,8 @@ SELECT CAST(?1 AS INTEGER),
        CAST(?25 AS INTEGER), CAST(?26 AS INTEGER),
        CASE WHEN ?26 = 1 THEN ?10 ELSE 0 END,
        CASE WHEN ?26 = 0 THEN ?10 ELSE 0 END,
-       CASE WHEN ?26 = 0 THEN ?12 ELSE 0 END
-FROM gateway_keys k WHERE k.id = CAST(?27 AS TEXT)
+       CASE WHEN ?26 = 0 THEN ?12 ELSE 0 END, CAST(?27 AS INTEGER)
+FROM gateway_keys k WHERE k.id = CAST(?28 AS TEXT)
 ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE SET
     requests = requests + excluded.requests, ok = ok + excluded.ok, failed = failed + excluded.failed,
     client_gone = client_gone + excluded.client_gone, no_account = no_account + excluded.no_account,
@@ -50,7 +91,8 @@ ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE
     estimated_requests = estimated_requests + excluded.estimated_requests,
     estimated_prompt_tokens = estimated_prompt_tokens + excluded.estimated_prompt_tokens,
     measured_prompt_tokens = measured_prompt_tokens + excluded.measured_prompt_tokens,
-    measured_cached_tokens = measured_cached_tokens + excluded.measured_cached_tokens
+    measured_cached_tokens = measured_cached_tokens + excluded.measured_cached_tokens,
+    policy_refusals = policy_refusals + excluded.policy_refusals
 `
 
 type AddGatewayUsageDailyParams struct {
@@ -80,6 +122,7 @@ type AddGatewayUsageDailyParams struct {
 	GenerationMs     int64
 	GenerationTokens int64
 	Estimated        int64
+	PolicyRefusals   int64
 	KeyID            string
 }
 
@@ -113,8 +156,27 @@ func (q *Queries) AddGatewayUsageDaily(ctx context.Context, arg AddGatewayUsageD
 		arg.GenerationMs,
 		arg.GenerationTokens,
 		arg.Estimated,
+		arg.PolicyRefusals,
 		arg.KeyID,
 	)
+	return err
+}
+
+const clearGatewayKeyAccounts = `-- name: ClearGatewayKeyAccounts :exec
+DELETE FROM gateway_key_accounts WHERE key_id = ?1
+`
+
+func (q *Queries) ClearGatewayKeyAccounts(ctx context.Context, keyID string) error {
+	_, err := q.db.ExecContext(ctx, clearGatewayKeyAccounts, keyID)
+	return err
+}
+
+const clearGatewayKeySearchOrder = `-- name: ClearGatewayKeySearchOrder :exec
+DELETE FROM gateway_key_search_order WHERE key_id = ?1
+`
+
+func (q *Queries) ClearGatewayKeySearchOrder(ctx context.Context, keyID string) error {
+	_, err := q.db.ExecContext(ctx, clearGatewayKeySearchOrder, keyID)
 	return err
 }
 
@@ -137,7 +199,7 @@ type CountGatewayAudioCallsRow struct {
 	Characters int64
 }
 
-// Each audio provider's requests since a moment, by the model it was asked with (one model a provider and kind):
+// Each audio provider's requests since a moment, by the model it was asked with (speech.KindOf tells its kind):
 // what answered, what failed, the milliseconds transcribed and the characters spoken, for the Audio page.
 func (q *Queries) CountGatewayAudioCalls(ctx context.Context, since int64) ([]CountGatewayAudioCallsRow, error) {
 	rows, err := q.db.QueryContext(ctx, countGatewayAudioCalls, since)
@@ -237,6 +299,17 @@ func (q *Queries) CountGatewaySearch(ctx context.Context, arg CountGatewaySearch
 	return err
 }
 
+const countLiveClientToken = `-- name: CountLiveClientToken :one
+SELECT count(*) FROM client_tokens WHERE id = ?1 AND revoked_at IS NULL
+`
+
+func (q *Queries) CountLiveClientToken(ctx context.Context, id string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countLiveClientToken, id)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAntigravityRewrites = `-- name: DeleteAntigravityRewrites :exec
 DELETE FROM antigravity_prompt_rewrites
 `
@@ -282,15 +355,39 @@ func (q *Queries) DeleteGatewayUsageBefore(ctx context.Context, before int64) (i
 const deleteUnusedRevokedGatewayKeys = `-- name: DeleteUnusedRevokedGatewayKeys :execrows
 DELETE FROM gateway_keys
 WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+  AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
+      SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
+      ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1))
 `
 
-// A revoked key no request names (issue #628); a live key is never deleted.
+// A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
+// coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
+// once the token is revoked (issue #996).
 func (q *Queries) DeleteUnusedRevokedGatewayKeys(ctx context.Context) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteUnusedRevokedGatewayKeys)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const dispatchKeysEnded = `-- name: DispatchKeysEnded :one
+SELECT count(*) FROM dispatches d
+LEFT JOIN nodes n ON n.id = d.node_id
+LEFT JOIN tasks t ON t.id = d.task_id
+LEFT JOIN runs r ON r.id = t.run_id
+LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
+WHERE d.id = ?1
+  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL)
+`
+
+// Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
+// revoked, or its node removed or being removed; read in the transaction that would make a key. A Dispatch not found is not refused.
+func (q *Queries) DispatchKeysEnded(ctx context.Context, dispatchID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, dispatchKeysEnded, dispatchID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const gatewayKeyLastUsed = `-- name: GatewayKeyLastUsed :one
@@ -336,8 +433,21 @@ func (q *Queries) GatewayKeysLastUsed(ctx context.Context) ([]GatewayKeysLastUse
 	return items, nil
 }
 
+const getChatBotForKey = `-- name: GetChatBotForKey :one
+SELECT c.bot_id FROM chats c JOIN bots b ON b.id = c.bot_id WHERE c.id = ?1
+`
+
+// The Bot a chat is with, when the chat and that Bot are there (issue #996): a chat's key is made only then, in the
+// transaction that makes it, so a key made from a read of the chat before its deletion, or its Bot's, is refused.
+func (q *Queries) GetChatBotForKey(ctx context.Context, chatID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getChatBotForKey, chatID)
+	var bot_id string
+	err := row.Scan(&bot_id)
+	return bot_id, err
+}
+
 const getGatewayKey = `-- name: GetGatewayKey :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys WHERE id = ?1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE id = ?1
 `
 
 func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, error) {
@@ -357,12 +467,16 @@ func (q *Queries) GetGatewayKey(ctx context.Context, id string) (GatewayKey, err
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }
 
 const getGatewayKeyByHash = `-- name: GetGatewayKeyByHash :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys WHERE key_hash = ?1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE key_hash = ?1
 `
 
 func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (GatewayKey, error) {
@@ -382,6 +496,10 @@ func (q *Queries) GetGatewayKeyByHash(ctx context.Context, keyHash string) (Gate
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }
@@ -404,7 +522,7 @@ func (q *Queries) GetGatewayModel(ctx context.Context, name string) (GatewayMode
 }
 
 const getLatestGatewayKeyOfChat = `-- name: GetLatestGatewayKeyOfChat :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE chat_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 // The newest key of a chat, working or not (issue #723): a voice message heard before the chat's pi starts is
@@ -426,12 +544,16 @@ func (q *Queries) GetLatestGatewayKeyOfChat(ctx context.Context, chatID sql.Null
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }
 
 const getLatestGatewayKeyOfDispatch = `-- name: GetLatestGatewayKeyOfDispatch :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys WHERE dispatch_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE dispatch_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID sql.NullString) (GatewayKey, error) {
@@ -451,16 +573,20 @@ func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID 
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }
 
 const getLiveGatewayKeyOfDispatch = `-- name: GetLiveGatewayKeyOfDispatch :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
-ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
+ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
-// The key a Dispatch's worker uses now: its newest that works (issue #354).
+// The newest live key for calls on a Dispatch's behalf (issues #354, #1500).
 func (q *Queries) GetLiveGatewayKeyOfDispatch(ctx context.Context, dispatchID sql.NullString) (GatewayKey, error) {
 	row := q.db.QueryRowContext(ctx, getLiveGatewayKeyOfDispatch, dispatchID)
 	var i GatewayKey
@@ -478,12 +604,16 @@ func (q *Queries) GetLiveGatewayKeyOfDispatch(ctx context.Context, dispatchID sq
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }
 
 const getLiveOwnerGatewayKey = `-- name: GetLiveOwnerGatewayKey :one
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys WHERE id = ?1 AND revoked_at IS NULL
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE id = ?1 AND revoked_at IS NULL
   AND dispatch_id IS NULL AND chat_id IS NULL AND bot_id IS NULL
 `
 
@@ -504,6 +634,10 @@ func (q *Queries) GetLiveOwnerGatewayKey(ctx context.Context, id string) (Gatewa
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }
@@ -532,24 +666,25 @@ func (q *Queries) InsertAntigravityRewrite(ctx context.Context, arg InsertAntigr
 
 const insertGatewayKey = `-- name: InsertGatewayKey :exec
 INSERT INTO gateway_keys (id, name, key_hash, key_prefix, models, endpoints, dispatch_id, chat_id, bot_id, created_at,
-                          secret_version_id, masked_value)
+                          secret_version_id, masked_value, coordinator_token_id)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-        ?11, ?12)
+        ?11, ?12, ?13)
 `
 
 type InsertGatewayKeyParams struct {
-	ID              string
-	Name            string
-	KeyHash         string
-	KeyPrefix       string
-	Models          string
-	Endpoints       sql.NullString
-	DispatchID      sql.NullString
-	ChatID          sql.NullString
-	BotID           sql.NullString
-	Now             int64
-	SecretVersionID sql.NullString
-	MaskedValue     string
+	ID                 string
+	Name               string
+	KeyHash            string
+	KeyPrefix          string
+	Models             string
+	Endpoints          sql.NullString
+	DispatchID         sql.NullString
+	ChatID             sql.NullString
+	BotID              sql.NullString
+	Now                int64
+	SecretVersionID    sql.NullString
+	MaskedValue        string
+	CoordinatorTokenID sql.NullString
 }
 
 func (q *Queries) InsertGatewayKey(ctx context.Context, arg InsertGatewayKeyParams) error {
@@ -566,6 +701,7 @@ func (q *Queries) InsertGatewayKey(ctx context.Context, arg InsertGatewayKeyPara
 		arg.Now,
 		arg.SecretVersionID,
 		arg.MaskedValue,
+		arg.CoordinatorTokenID,
 	)
 	return err
 }
@@ -596,11 +732,13 @@ const insertGatewayUsage = `-- name: InsertGatewayUsage :exec
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, created_at)
+                           audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
+                           refusal, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14, ?15,
         ?16, ?17, ?18, ?19, ?20, ?21,
-        ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)
+        ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
+        ?30, ?31)
 `
 
 type InsertGatewayUsageParams struct {
@@ -632,6 +770,8 @@ type InsertGatewayUsageParams struct {
 	TtftMs             sql.NullInt64
 	VideoID            string
 	VideoRev           int64
+	CoolingCode        string
+	Refusal            string
 	Now                int64
 }
 
@@ -665,9 +805,77 @@ func (q *Queries) InsertGatewayUsage(ctx context.Context, arg InsertGatewayUsage
 		arg.TtftMs,
 		arg.VideoID,
 		arg.VideoRev,
+		arg.CoolingCode,
+		arg.Refusal,
 		arg.Now,
 	)
 	return err
+}
+
+const listAllGatewayKeyAccounts = `-- name: ListAllGatewayKeyAccounts :many
+SELECT ka.key_id, ka.account_id, a.runtime FROM gateway_key_accounts ka JOIN accounts a ON a.id = ka.account_id
+ORDER BY ka.key_id, a.runtime, a.position, a.id
+`
+
+type ListAllGatewayKeyAccountsRow struct {
+	KeyID     string
+	AccountID string
+	Runtime   string
+}
+
+func (q *Queries) ListAllGatewayKeyAccounts(ctx context.Context) ([]ListAllGatewayKeyAccountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllGatewayKeyAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllGatewayKeyAccountsRow{}
+	for rows.Next() {
+		var i ListAllGatewayKeyAccountsRow
+		if err := rows.Scan(&i.KeyID, &i.AccountID, &i.Runtime); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllGatewayKeySearchOrders = `-- name: ListAllGatewayKeySearchOrders :many
+SELECT key_id, provider FROM gateway_key_search_order ORDER BY key_id, position
+`
+
+type ListAllGatewayKeySearchOrdersRow struct {
+	KeyID    string
+	Provider string
+}
+
+func (q *Queries) ListAllGatewayKeySearchOrders(ctx context.Context) ([]ListAllGatewayKeySearchOrdersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAllGatewayKeySearchOrders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllGatewayKeySearchOrdersRow{}
+	for rows.Next() {
+		var i ListAllGatewayKeySearchOrdersRow
+		if err := rows.Scan(&i.KeyID, &i.Provider); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAntigravityRewrites = `-- name: ListAntigravityRewrites :many
@@ -731,7 +939,7 @@ func (q *Queries) ListDispatchesWithGatewayKeys(ctx context.Context) ([]sql.Null
 }
 
 const listGatewayAudioProviders = `-- name: ListGatewayAudioProviders :many
-SELECT provider, off, stt_position, tts_position, updated_at, voice FROM gateway_audio_providers ORDER BY provider
+SELECT provider, off, stt_position, tts_position, updated_at, voice, tts_model, stt_model FROM gateway_audio_providers ORDER BY provider
 `
 
 // What the owner set on Settings, Gateway, Audio (issue #694).
@@ -751,6 +959,8 @@ func (q *Queries) ListGatewayAudioProviders(ctx context.Context) ([]GatewayAudio
 			&i.TtsPosition,
 			&i.UpdatedAt,
 			&i.Voice,
+			&i.TtsModel,
+			&i.SttModel,
 		); err != nil {
 			return nil, err
 		}
@@ -798,8 +1008,76 @@ func (q *Queries) ListGatewayImageProviders(ctx context.Context) ([]GatewayImage
 	return items, nil
 }
 
+const listGatewayKeyAccounts = `-- name: ListGatewayKeyAccounts :many
+SELECT ka.key_id, ka.account_id, a.runtime FROM gateway_key_accounts ka JOIN accounts a ON a.id = ka.account_id
+WHERE ka.key_id = ?1 ORDER BY a.runtime, a.position, a.id
+`
+
+type ListGatewayKeyAccountsRow struct {
+	KeyID     string
+	AccountID string
+	Runtime   string
+}
+
+// A key's own routing (issue #1277): the accounts it may use when own_accounts is set, each with its runtime, and
+// its own web search order.
+func (q *Queries) ListGatewayKeyAccounts(ctx context.Context, keyID string) ([]ListGatewayKeyAccountsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayKeyAccounts, keyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGatewayKeyAccountsRow{}
+	for rows.Next() {
+		var i ListGatewayKeyAccountsRow
+		if err := rows.Scan(&i.KeyID, &i.AccountID, &i.Runtime); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGatewayKeySearchOrder = `-- name: ListGatewayKeySearchOrder :many
+SELECT key_id, provider FROM gateway_key_search_order WHERE key_id = ?1 ORDER BY position
+`
+
+type ListGatewayKeySearchOrderRow struct {
+	KeyID    string
+	Provider string
+}
+
+func (q *Queries) ListGatewayKeySearchOrder(ctx context.Context, keyID string) ([]ListGatewayKeySearchOrderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayKeySearchOrder, keyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGatewayKeySearchOrderRow{}
+	for rows.Next() {
+		var i ListGatewayKeySearchOrderRow
+		if err := rows.Scan(&i.KeyID, &i.Provider); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGatewayKeys = `-- name: ListGatewayKeys :many
-SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value FROM gateway_keys ORDER BY name
+SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys ORDER BY name
 `
 
 func (q *Queries) ListGatewayKeys(ctx context.Context) ([]GatewayKey, error) {
@@ -825,6 +1103,10 @@ func (q *Queries) ListGatewayKeys(ctx context.Context) ([]GatewayKey, error) {
 			&i.Endpoints,
 			&i.SecretVersionID,
 			&i.MaskedValue,
+			&i.RevokeReason,
+			&i.LastUsedAt,
+			&i.CoordinatorTokenID,
+			&i.OwnAccounts,
 		); err != nil {
 			return nil, err
 		}
@@ -1004,7 +1286,7 @@ func (q *Queries) ListGatewaySearchUsage(ctx context.Context, since string) ([]G
 }
 
 const listGatewayUsage = `-- name: ListGatewayUsage :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?1
 `
 
@@ -1038,6 +1320,8 @@ type ListGatewayUsageRow struct {
 	TtftMs             sql.NullInt64
 	VideoID            string
 	VideoRev           int64
+	CoolingCode        string
+	Refusal            string
 	KeyName            string
 }
 
@@ -1080,6 +1364,8 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 			&i.TtftMs,
 			&i.VideoID,
 			&i.VideoRev,
+			&i.CoolingCode,
+			&i.Refusal,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -1096,7 +1382,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 }
 
 const listGatewayUsageDaily = `-- name: ListGatewayUsageDaily :many
-SELECT day, caller, model, provider, upstream_model, account_id, requests, ok, failed, client_gone, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced, ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens, estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens, no_account FROM gateway_usage_daily WHERE day >= ?1 ORDER BY day, caller, model, provider, upstream_model, account_id
+SELECT day, caller, model, provider, upstream_model, account_id, requests, ok, failed, client_gone, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced, ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens, estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens, no_account, policy_refusals FROM gateway_usage_daily WHERE day >= ?1 ORDER BY day, caller, model, provider, upstream_model, account_id
 `
 
 // The ledger's rows from a UTC day on, for the periods longer than the request rows are kept.
@@ -1141,6 +1427,7 @@ func (q *Queries) ListGatewayUsageDaily(ctx context.Context, since int64) ([]Gat
 			&i.MeasuredPromptTokens,
 			&i.MeasuredCachedTokens,
 			&i.NoAccount,
+			&i.PolicyRefusals,
 		); err != nil {
 			return nil, err
 		}
@@ -1210,7 +1497,7 @@ func (q *Queries) ListPerformanceSamples(ctx context.Context, since int64) ([]Li
 }
 
 const listUsageRequests = `-- name: ListUsageRequests :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?4 OFFSET ?3
@@ -1253,6 +1540,8 @@ type ListUsageRequestsRow struct {
 	TtftMs             sql.NullInt64
 	VideoID            string
 	VideoRev           int64
+	CoolingCode        string
+	Refusal            string
 	KeyName            string
 }
 
@@ -1300,6 +1589,8 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 			&i.TtftMs,
 			&i.VideoID,
 			&i.VideoRev,
+			&i.CoolingCode,
+			&i.Refusal,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -1325,11 +1616,16 @@ func (q *Queries) PruneGatewaySearchUsage(ctx context.Context, before string) er
 }
 
 const revokeGatewayChatKeys = `-- name: RevokeGatewayChatKeys :execrows
-UPDATE gateway_keys SET revoked_at = ?1 WHERE chat_id IS NOT NULL AND revoked_at IS NULL
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2 WHERE chat_id IS NOT NULL AND revoked_at IS NULL
 `
 
-func (q *Queries) RevokeGatewayChatKeys(ctx context.Context, now sql.NullInt64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, revokeGatewayChatKeys, now)
+type RevokeGatewayChatKeysParams struct {
+	Now    sql.NullInt64
+	Reason sql.NullString
+}
+
+func (q *Queries) RevokeGatewayChatKeys(ctx context.Context, arg RevokeGatewayChatKeysParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, revokeGatewayChatKeys, arg.Now, arg.Reason)
 	if err != nil {
 		return 0, err
 	}
@@ -1337,46 +1633,87 @@ func (q *Queries) RevokeGatewayChatKeys(ctx context.Context, now sql.NullInt64) 
 }
 
 const revokeGatewayKey = `-- name: RevokeGatewayKey :execrows
-UPDATE gateway_keys SET revoked_at = ?1, secret_version_id = NULL, masked_value = ''
-WHERE id = ?2 AND revoked_at IS NULL
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2, secret_version_id = NULL, masked_value = ''
+WHERE id = ?3 AND revoked_at IS NULL
 `
 
 type RevokeGatewayKeyParams struct {
-	Now sql.NullInt64
-	ID  string
+	Now    sql.NullInt64
+	Reason sql.NullString
+	ID     string
 }
 
 func (q *Queries) RevokeGatewayKey(ctx context.Context, arg RevokeGatewayKeyParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, revokeGatewayKey, arg.Now, arg.ID)
+	result, err := q.db.ExecContext(ctx, revokeGatewayKey, arg.Now, arg.Reason, arg.ID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
 }
 
+const revokeGatewayKeysOfBot = `-- name: RevokeGatewayKeysOfBot :exec
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2
+WHERE revoked_at IS NULL AND bot_id = CAST(?3 AS TEXT)
+`
+
+type RevokeGatewayKeysOfBotParams struct {
+	Now    sql.NullInt64
+	Reason sql.NullString
+	BotID  string
+}
+
+// A deleted Bot's keys (issue #996), kept for the usage they name.
+func (q *Queries) RevokeGatewayKeysOfBot(ctx context.Context, arg RevokeGatewayKeysOfBotParams) error {
+	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfBot, arg.Now, arg.Reason, arg.BotID)
+	return err
+}
+
 const revokeGatewayKeysOfChat = `-- name: RevokeGatewayKeysOfChat :execrows
-UPDATE gateway_keys SET revoked_at = ?1 WHERE chat_id = ?2 AND revoked_at IS NULL
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2 WHERE chat_id = ?3 AND revoked_at IS NULL
 `
 
 type RevokeGatewayKeysOfChatParams struct {
 	Now    sql.NullInt64
+	Reason sql.NullString
 	ChatID sql.NullString
 }
 
 func (q *Queries) RevokeGatewayKeysOfChat(ctx context.Context, arg RevokeGatewayKeysOfChatParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, revokeGatewayKeysOfChat, arg.Now, arg.ChatID)
+	result, err := q.db.ExecContext(ctx, revokeGatewayKeysOfChat, arg.Now, arg.Reason, arg.ChatID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
 }
 
+const revokeGatewayKeysOfCoordinatorToken = `-- name: RevokeGatewayKeysOfCoordinatorToken :exec
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2
+WHERE revoked_at IS NULL AND (coordinator_token_id = CAST(?3 AS TEXT) OR dispatch_id IN (
+    SELECT d.id FROM dispatches d JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+    WHERE r.coordinator_token_id = CAST(?3 AS TEXT)))
+`
+
+type RevokeGatewayKeysOfCoordinatorTokenParams struct {
+	Now     sql.NullInt64
+	Reason  sql.NullString
+	TokenID string
+}
+
+// A revoked coordinator token's children (issue #996): the keys of the chats whose pi ran under it, and the keys of
+// the Dispatches of the Runs it created.
+func (q *Queries) RevokeGatewayKeysOfCoordinatorToken(ctx context.Context, arg RevokeGatewayKeysOfCoordinatorTokenParams) error {
+	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfCoordinatorToken, arg.Now, arg.Reason, arg.TokenID)
+	return err
+}
+
 const revokeGatewayKeysOfDeletedChat = `-- name: RevokeGatewayKeysOfDeletedChat :exec
-UPDATE gateway_keys SET revoked_at = coalesce(revoked_at, ?1), chat_id = NULL
-WHERE chat_id = CAST(?2 AS TEXT)
+UPDATE gateway_keys SET revoke_reason = CASE WHEN revoked_at IS NULL THEN ?1 ELSE revoke_reason END,
+                        revoked_at = coalesce(revoked_at, ?2), chat_id = NULL
+WHERE chat_id = CAST(?3 AS TEXT)
 `
 
 type RevokeGatewayKeysOfDeletedChatParams struct {
+	Reason sql.NullString
 	Now    sql.NullInt64
 	ChatID string
 }
@@ -1384,25 +1721,60 @@ type RevokeGatewayKeysOfDeletedChatParams struct {
 // A deleted chat's keys (issue #405): revoked and kept, so the usage records stay whole, and they lose the chat, as
 // its Runs do (issue #484).
 func (q *Queries) RevokeGatewayKeysOfDeletedChat(ctx context.Context, arg RevokeGatewayKeysOfDeletedChatParams) error {
-	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfDeletedChat, arg.Now, arg.ChatID)
+	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfDeletedChat, arg.Reason, arg.Now, arg.ChatID)
 	return err
 }
 
 const revokeGatewayKeysOfDispatch = `-- name: RevokeGatewayKeysOfDispatch :execrows
-UPDATE gateway_keys SET revoked_at = ?1 WHERE dispatch_id = ?2 AND revoked_at IS NULL
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2
+WHERE dispatch_id = ?3 AND revoked_at IS NULL
 `
 
 type RevokeGatewayKeysOfDispatchParams struct {
 	Now        sql.NullInt64
+	Reason     sql.NullString
 	DispatchID sql.NullString
 }
 
 func (q *Queries) RevokeGatewayKeysOfDispatch(ctx context.Context, arg RevokeGatewayKeysOfDispatchParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, revokeGatewayKeysOfDispatch, arg.Now, arg.DispatchID)
+	result, err := q.db.ExecContext(ctx, revokeGatewayKeysOfDispatch, arg.Now, arg.Reason, arg.DispatchID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const revokeGatewayKeysOfNode = `-- name: RevokeGatewayKeysOfNode :exec
+UPDATE gateway_keys SET revoked_at = ?1, revoke_reason = ?2
+WHERE revoked_at IS NULL AND dispatch_id IN (SELECT id FROM dispatches WHERE node_id = CAST(?3 AS TEXT))
+`
+
+type RevokeGatewayKeysOfNodeParams struct {
+	Now    sql.NullInt64
+	Reason sql.NullString
+	NodeID string
+}
+
+// The keys of a removed node's Dispatches (issue #996).
+func (q *Queries) RevokeGatewayKeysOfNode(ctx context.Context, arg RevokeGatewayKeysOfNodeParams) error {
+	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfNode, arg.Now, arg.Reason, arg.NodeID)
+	return err
+}
+
+const setGatewayAudioModel = `-- name: SetGatewayAudioModel :exec
+INSERT INTO gateway_audio_providers (provider, tts_model, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET tts_model = excluded.tts_model, updated_at = excluded.updated_at
+`
+
+type SetGatewayAudioModelParams struct {
+	Provider string
+	Model    string
+	Now      int64
+}
+
+func (q *Queries) SetGatewayAudioModel(ctx context.Context, arg SetGatewayAudioModelParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayAudioModel, arg.Provider, arg.Model, arg.Now)
+	return err
 }
 
 const setGatewayAudioOff = `-- name: SetGatewayAudioOff :exec
@@ -1418,6 +1790,23 @@ type SetGatewayAudioOffParams struct {
 
 func (q *Queries) SetGatewayAudioOff(ctx context.Context, arg SetGatewayAudioOffParams) error {
 	_, err := q.db.ExecContext(ctx, setGatewayAudioOff, arg.Provider, arg.Off, arg.Now)
+	return err
+}
+
+const setGatewayAudioSTTModel = `-- name: SetGatewayAudioSTTModel :exec
+INSERT INTO gateway_audio_providers (provider, stt_model, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET stt_model = excluded.stt_model, updated_at = excluded.updated_at
+`
+
+type SetGatewayAudioSTTModelParams struct {
+	Provider string
+	Model    string
+	Now      int64
+}
+
+// The transcription model a provider hears with (issue #1285, row 1); empty: its newest.
+func (q *Queries) SetGatewayAudioSTTModel(ctx context.Context, arg SetGatewayAudioSTTModelParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayAudioSTTModel, arg.Provider, arg.Model, arg.Now)
 	return err
 }
 
@@ -1501,6 +1890,20 @@ func (q *Queries) SetGatewayImagePosition(ctx context.Context, arg SetGatewayIma
 	return err
 }
 
+const setGatewayKeyOwnAccounts = `-- name: SetGatewayKeyOwnAccounts :exec
+UPDATE gateway_keys SET own_accounts = ?1 WHERE id = ?2
+`
+
+type SetGatewayKeyOwnAccountsParams struct {
+	OwnAccounts int64
+	ID          string
+}
+
+func (q *Queries) SetGatewayKeyOwnAccounts(ctx context.Context, arg SetGatewayKeyOwnAccountsParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayKeyOwnAccounts, arg.OwnAccounts, arg.ID)
+	return err
+}
+
 const setGatewaySearchOff = `-- name: SetGatewaySearchOff :exec
 INSERT INTO gateway_search_providers (provider, off, updated_at) VALUES (?1, ?2, ?3)
 ON CONFLICT (provider) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at
@@ -1533,11 +1936,28 @@ func (q *Queries) SetGatewaySearchPosition(ctx context.Context, arg SetGatewaySe
 	return err
 }
 
+const touchGatewayKey = `-- name: TouchGatewayKey :exec
+UPDATE gateway_keys SET last_used_at = CAST(?1 AS INTEGER)
+WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at <= CAST(?3 AS INTEGER))
+`
+
+type TouchGatewayKeyParams struct {
+	Now    int64
+	ID     string
+	Before int64
+}
+
+// A key's last use, written at most once an hour (issue #996), as a node token's is.
+func (q *Queries) TouchGatewayKey(ctx context.Context, arg TouchGatewayKeyParams) error {
+	_, err := q.db.ExecContext(ctx, touchGatewayKey, arg.Now, arg.ID, arg.Before)
+	return err
+}
+
 const updateGatewayKey = `-- name: UpdateGatewayKey :one
 UPDATE OR IGNORE gateway_keys
 SET name = coalesce(?1, name), models = coalesce(?2, models),
     endpoints = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE endpoints END
-WHERE id = ?5 RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value
+WHERE id = ?5 RETURNING id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts
 `
 
 type UpdateGatewayKeyParams struct {
@@ -1571,6 +1991,10 @@ func (q *Queries) UpdateGatewayKey(ctx context.Context, arg UpdateGatewayKeyPara
 		&i.Endpoints,
 		&i.SecretVersionID,
 		&i.MaskedValue,
+		&i.RevokeReason,
+		&i.LastUsedAt,
+		&i.CoordinatorTokenID,
+		&i.OwnAccounts,
 	)
 	return i, err
 }

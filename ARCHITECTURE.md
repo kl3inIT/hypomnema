@@ -51,8 +51,8 @@ flowchart TB
 
 | Binary | Commands | What it does today |
 |---|---|---|
-| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `bigquery`, `pi-models`, `model-key` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; the other commands are the owner's and the coordinators' (below) |
-| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
+| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `bigquery`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; the other commands are the owner's and the coordinators' (below) |
+| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
 `HYPOMNEMA_DATABASE_PATH` (required, absolute), `HYPOMNEMA_LOG_LEVEL`, `HYPOMNEMA_LOG_FORMAT` (`json` or `text`),
@@ -68,6 +68,11 @@ sent. `HYPOMNEMA_ROUTINE_COMMAND` (a JSON array) runs a script Routine for
 the Bot's id and the Routine's id appended to it; unset, a script Routine's run fails and says so.
 `HYPOMNEMA_CHAT_RM_COMMAND` (a JSON array, `sudo -n -u coordinator /usr/local/bin/hypomnema-chat-rm`) removes a
 deleted chat's files of pi for the chat's id appended to it (issue #484); unset, they stay and the deletion says so.
+`HYPOMNEMA_BACKGROUND_COMMAND` (a JSON array, `sudo -n -u coordinator /usr/local/bin/hypomnema-background`) runs a
+Bot's background commands as systemd user units of the coordinator (issue #1084, below); unset, it is
+`HYPOMNEMA_COORDINATOR_COMMAND` with `hypomnema-background` in place of a final `.../hypomnema-pi`, the launcher
+`setup-coordinator.sh` installs beside it, so an update needs no new line in the env; with neither, a background
+command is refused and says so.
 `HYPOMNEMA_PPROF_ADDR` (unset by default) serves Go's profiles (`net/http/pprof`, under `/debug/pprof/`) on a
 listener and mux of their own, never on `HYPOMNEMA_HTTP_ADDR` (issue #586, as Coder's `--pprof-address`); only a
 loopback `host:port` such as `127.0.0.1:6060` is taken, anything else stops the start. A profiler that cannot
@@ -91,9 +96,9 @@ flowchart TB
     SUP["supervisor: one pi per chat,<br/>stopped after 30 min idle (coordinator)"]
     subgraph BOX["bubblewrap box, user coordinator (hypomnema-pi)"]
         PI["pi --mode rpc"]
-        RO["read-only: prompt.md (persona, memory),<br/>models.json, settings.json, mcp.json,<br/>the chat's skills folder, AGENTS.md"]
+        RO["read-only: prompt.md (instructions, memory),<br/>models.json, settings.json, mcp.json,<br/>the chat's skills folder, AGENTS.md"]
         RW["read-write: the Bot's folder,<br/>the chat's sessions"]
-        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>bigquery_* with a BigQuery account,<br/>whatsapp_*, zalo_* on the owner's turn"]
+        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>bigquery_* with a BigQuery account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats"]
     end
     GW["model gateway /v1<br/>the chat's key (hypomnema model-key)"]
 
@@ -117,17 +122,30 @@ flowchart TB
 The coordinator (`internal/controlplane/coordinator`, issue #41 PR 3): `serve` runs one `pi --mode rpc` per chat
 that has something for pi, as the chat's Bot (`--bot`, and `--group` for a Lark group's chat) with the chat's model
 (`--provider`, `--model`, `--thinking`),
-and stops it after 30 min idle by closing its stdin; it starts again with the same session id. pi's own retries are off. Owner
-messages and wake-ups go as one `prompt` when pi is idle and are marked delivered once pi accepted them. An owner
+and stops it after 30 min idle by closing its stdin, whatever background commands its chat runs (below); it starts again with the same session id. pi's own retries are off. When pi is
+idle it is given one `prompt` of one kind (issue #1172): the owner's messages, or the control plane's lines (wake-ups
+and the line that continues a cut turn), never both, as OpenClaw, Hermes's gateway and t3code give a notification
+its own turn. The kind that waited longest goes first, by when each was written; only what was sent is marked
+delivered, once pi accepted it, and the rest goes when that turn settles. An owner
 message written while pi works, from the web, the CLI or Lark, or while others still wait, goes into the chat's
 queue (`chat_queue`, issue #497, after OpenMausBot's `server/channel-queue.ts`): off the transcript until the turn
-settles, when the supervisor moves the queue into the chat in order and sends it with the wake-ups. Wake-ups also
+settles, when the supervisor moves the queue into the chat in order and sends it as the owner's turn. Wake-ups also
 wait for the turn. The owner may remove a queued message or send it now, which moves it into the chat and goes to
-pi at once as a `steer` (read after the running tool calls, before the next model call). The chat's stream sends the
+pi at once as a `steer` (read after the running tool calls, before the next model call). A steer pi answers `queued`
+is marked delivered only once pi read it (a user `message_start`, or the turn settling without a stop), as t3code's
+pi adapter counts it, and is never sent twice to one pi. A stop sends `clear_queue` before `abort`, and a steer pi had
+not read goes again as the owner's next turn; one a pi that exited never read goes to the next pi. The chat's stream sends the
 whole queue as a `queue` frame when it opens and whenever it changes. The supervisor makes a pass (wake the chats
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
-scheduler's `Loop`: a pass waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+
+New owner-role messages record their source in `chat_messages.via` and `chat_queue.via` (issue #1563).
+The client API sets `web` for an authenticated session cookie and `api` for an authenticated bearer token.
+Channel delivery sets `channel` for both its owner and other people. Moving a queued message copies its source.
+Older rows and paths without a source keep `NULL`. The column is storage metadata and has no effect on turn
+ownership or the public API.
+
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
@@ -140,22 +158,49 @@ interrupted-turn markers, `tui_gateway/turn_marker.py` and `session_auto_continu
 chat in the store as that pi process's (`chats.turn_started_at`, `turn_token`, `turn_attempts`, migration 112) and
 `agent_settled` clears the mark, as does a pi that exits while the control plane runs; each pi clears only a mark
 with its own token, so an old pi's exit never clears the turn of the chat's next pi (Hermes's compare-and-swap
-clear). A pi the control plane stops keeps it. As the supervisor starts, a chat whose mark is at most 15 minutes old
-and was continued fewer than 2 times gets the line "Restarted for an update; continuing." (a `system` row of kind
+clear). A pi the control plane stops keeps it. As the control plane begins to stop, at the update's begin
+(`BeginUpdate`, once its marker is written) and again when the supervisor stops every pi, it writes
+`chats.turn_cut_at` for every marked turn before it waits for the turns (issue #1162, migration
+170, after Hermes's gateway, which marks its running sessions resume-pending before its drain wait,
+`gateway/run_shutdown.py` `_mark_running_sessions_resume_pending`); a new turn's mark, a continuation and a cleared
+mark clear it. As the supervisor starts, a chat whose turn was cut at most an hour ago, or, with no cut written (a
+crash), whose mark is at most an hour old (Hermes's gateway freshness, `gateway/run.py`
+`_AUTO_CONTINUE_FRESHNESS_SECS_DEFAULT`), and was continued fewer than 2 times gets the line "Restarted for an update; continuing." (a `system` row of kind
 `continued`, given to pi, which pi reads as "the control plane restarted for an update and cut your previous turn …
-check the current state before redoing anything, then finish the task"; it is no turn input of its own, so a turn
+check the current state before redoing anything, then finish the task", and lists its commands on a node with
+`node_process` before running one again, issue #1060: pi reads this prompt in place of the line, which is the
+owner's to read; it is no turn input of its own, so a turn
 that was the owner's stays his for `OwnerTurn`), one attempt more and its mark from now; any other mark is cleared
 with the line "A restart cut this turn; send a message to continue." (kind `cut`, not given to pi). A `continued`
 line an earlier start wrote and pi never had is voided (marked delivered) whenever a later start writes a line
 for the chat or holds the cut turns. The partial transcript stays as kept; both lines reach a Channel's chat as a
-message of their own. A start that finds marks is recorded (`restart_boots`); when it is the third of starts no
+message of their own. Each cut turn is logged (`event=coordinator.cut_turn`) with `continued`, `attempts`, `age`
+and `age_from`, which says whether the age runs from the cut (`cut`) or from the turn's start (`start`). A start that finds marks is recorded (`restart_boots`); when it is the third of starts no
 more than 5 minutes apart (Hermes's restart-loop guard, `gateway/restart_loop_guard.py`), nothing is continued, the
 marks stay and every undelivered `continued` line is voided. The supervisor lists the chats whose pi works on a
-turn (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
+turn or starts (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
 (`selfupdate.Updating`, below) it starts no pi and gives an idle pi no new turn (compactions included); a running
-turn goes on, and what is written waits for the update to end. A pi start holds the supervisor's lock from its last look for
-the update until pi has its token, and the update is marked under that same lock (`BeginUpdate`, below): a start
-that looked before the update began finishes first, and none starts after. Whether the control plane stops is read from `Run`'s context, not the one pi
+turn goes on, and what is written waits for the update to end. A pi start never holds the supervisor's lock while
+it runs (issue #1520, after Coder's `agent/x/agentmcp/manager.go` reload): the chat is claimed by a pending start
+under the lock, the key, the token and pi (the launcher and `set_auto_retry`) are made outside it, and pi is
+installed under the lock again, where the update is marked too (`BeginUpdate`, below). A second caller for the chat
+waits for that start, bounded by its own context, so one chat never starts two pis. A start that an update, a stop
+of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is stopped at its install, before it is
+given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
+`event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
+until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
+of its own, one at a time per chat (OpenClaw's session lanes of 1, `src/process/command-queue.state.ts`) and at most
+4 chats at once, the rest waiting for a free slot (owner, 2026-11-30, PR #1541: below OpenClaw's `main` lane floor of
+8, `src/config/agent-limits.ts`, since zm often has little CPU left and `set_auto_retry`'s 30 s cover the
+launcher's commands too). The limit bounds the deliveries in progress, not the pis that run, so it does not lower
+the memory of the pis once started; a delivery keeps its slot through its start and its prompt, and a chat whose
+delivery runs is skipped and gets a pass when it ends, so a slow start holds up neither other chats nor the rest of
+the pass, while fewer than 4 starts are slow at once.
+Measured on a test machine with pi 1.5.2 and a fake provider (2026-11-30, PR #1541): one start peaks at about 180 to
+210 MiB RSS (pi about 110, its `hypomnema mcp` about 56), 8 at once at about 1.33 GiB. The whole start, from the
+launcher's first command to pi's answer to `set_auto_retry`, which `commandTimeout`'s 30 s cover too, took a median
+of 15.1 s and at most 16.6 s for 4 at once on 4 cores saturated by 32 busy processes (14.8 s and 15.5 s one at a
+time), and 4.2 s and 4.9 s under a lighter load (2.7 s and 2.8 s one at a time). Whether the control plane stops is read from `Run`'s context, not the one pi
 reads with (a pi a compaction started reads with its own). An owner message may carry files (issue #343): each is kept on the
 message (`chat_messages.attachments`, a JSON array of name, path, size and type; migration 64) and must be a file of
 `attachments/<chat id>/` in the Bot's folder. pi gets the text and a line a file with that path, relative to the Bot's
@@ -173,19 +218,34 @@ chat does the same for that chat's Bot and opens the new chat; `hypomnema chat /
 returns the Bot's main chat, making one when it has none, read and made in one write so that the web and the CLI
 at once end in one. The web's first message to a Bot with no main chat goes through it with the id its page chose
 (and its title and model, used only when the chat is made): a main chat the CLI made meanwhile is answered instead
-(200, its own id), the message goes there, and files put under the page's id are refused rather than lost. A Lark chat (direct or a group's, mapped in `channel_chats` as before) and a Routine's chat are
-never a main chat. The former main chat is not archived: every chat keeps its id and its whole lifecycle (Runs and
-their wake-ups, approvals, Routines and their report cards, the queue, a cut turn, files, artifacts, pi's
-sessions), and only leaves the sidebar's row. Deleting the main chat clears the pointer, and the next message
-from the web or the CLI makes another. The migration chose each Bot's main chat among its chats that are not a
+(200, its own id), the message goes there, and files put under the page's id are refused rather than lost. Which
+of the two a first message is, the page reads in the Bots: one sent before they are read waits for them, still in the
+box and the draft, and a read that fails or a browser gone offline says so and leaves it there (issue #1055); a chat
+already under the page's id (409) is one a send of this page made whose answer was lost, and the message goes to it. A Lark chat (direct or a group's, mapped in `channel_chats` as before) and a Routine's chat are
+never a main chat. The former main chat is not archived: every chat keeps its id and its whole lifecycle (ended
+Runs and the wake-ups it was given, approvals, Routines and their report cards, the queue, a cut turn, files,
+artifacts, pi's sessions), and only leaves the sidebar's row; its open Runs move to the new main chat (issue #1169,
+Run custody below). Deleting the main chat clears the pointer, and the next message
+from the web or the CLI makes another. The owner also points a Bot at one of its own chats (issue #923, after
+OpenMausBot's "Set as main thread", `mainThreadChoice` in its `PATCH /api/bots/:id`): `main_chat` in `PATCH
+/bots/{id}` (`BotChange`), only the owner (403 for the main Bot's pi), refused (400) for a chat of another Bot or not
+there, a Routine's chat and a Lark chat; the web's Bot row menu and `hypomnema chats main <chat>` send it. Opening
+another chat to read it (a card, a question, an approval, a link) does not move the main chat. A chat carries
+`routine` (opened for a Routine's run: named by a run, or opened with a Routine's prompt) and `channel` (a Lark chat:
+mapped in `channel_chats`, a group's, one someone other than the owner wrote in, or another person's chat from
+before sender ids: titled "Lark: <name>", as migration 138 tells them, with a line Lark labelled "[Lark message from <name>, who is not the owner. …]", so
+that a web chat the owner began with "Lark: " is not one), read in `GetChat` and in a list
+by the same rules (`queries/chats.sql` `GetChatMarks`); neither is ever a main chat. The migration chose each Bot's main chat among its chats that are not a
 Lark chat (no `channel_chats` row), a Lark group's (`channel_group`), another person's (a person message with a
 sender, or a title "Lark: <name>"), a Lark chat a `/new` moved away from (an owner message with a file Lark sent,
 kept under its `om_` message id, or a heard voice message) or a Routine's (named by a run, or opened with a
 Routine's prompt): the one with the owner's latest message, then the one active latest; a Bot with none has no main
 chat. An owner's Lark direct chat that a `/new` left with text alone keeps no mark of Lark, so a Bot a Channel talks
 to got no main chat from the migration (owner, 2026-11-19): its first message from the web or the CLI makes one. `GET /chats?bot=` lists one Bot's chats, a page at a time
-(`offset`); the first page also carries every Bot's main chat and every chat an Approval waits in, whatever their
-age, and each chat in a list carries `last_line`, the first line of its latest message of the owner or its Bot. A chat
+(`offset`); the first page also carries every Bot's main chat, every chat an Approval or a Connection request waits
+in and, of a Bot with
+no main chat, its latest chat that is not a Routine's run (the chat it opens, issue #923), whatever
+their age, and each chat in a list carries `last_line`, the first line of its latest message of the owner or its Bot. A chat
 has its own model and effort (issue #369, as a t3code thread, an Orca session and an Omnigent session do;
 `chats.provider`, `model`, `effort`, migration 66, each NULL for its Bot's): `POST /chats` takes them and `PATCH
 /chats/{id}` changes them, a field given replacing the chat's and an empty one giving it back to the Bot; the model is
@@ -200,24 +260,75 @@ own report: on each `turn_end` and `compaction_end` the supervisor sends pi `get
 `refreshUsage` does, keeps its `contextUsage` with the chat (`chats.context_tokens`, `context_window`,
 `context_percent`, migration 68; the window NULL before pi first reported one, the tokens and the share NULL right
 after a compaction until pi's next answer) and, when it changed, sends the chat's watchers a `usage` frame; `GET
-/chats/{id}` carries it as `context_usage`. `POST /chats/{id}/compact` (owner only, 202) sends pi `compact`, starting
-pi when none runs, as OpenMausBot runs its compaction as a turn: the chat reads working until it ends, a message sent
-meanwhile waits, `abort` stops it with a `stopped` row, a failure ends in a `failed` row ("pi's compaction failed:
-…"), and a chat whose pi works is refused (409), as pi aborts a running turn to compact. pi's compaction settings are
-its own (reserve 16384, keep 20000). A compaction pi runs by itself that fails (above all "Context overflow recovery
-failed…", when a request stays too large after pi compacted and tried again once) is kept as a `failed` row with
-pi's own text, as pi's interactive mode shows it; pi then ends the turn and the chat stops working (issue #675).
+/chats/{id}` carries it as `context_usage`, both with `reserve_tokens`, the reserve the chat's pi is given for that
+window (`orchestration.CompactReserve`, the one function `pi-settings` below uses too; issue #1009). `POST
+/chats/{id}/compact` (owner only, 202) sends pi `compact`, starting pi when none runs, as OpenMausBot runs its
+compaction as a turn: the chat reads working until it ends, a message sent meanwhile waits, `abort` stops it with a
+`stopped` row, a failure ends in a `failed` row ("pi's compaction failed: …"), and a chat whose pi works is refused
+(409), as pi aborts a running turn to compact. pi keeps its own 20000 recent tokens; its reserve is `pi-settings`'s
+below. A compaction pi runs by itself that fails (above all "Context overflow recovery failed…", when a request stays
+too large after pi compacted and tried again once) is kept as a `failed` row with pi's own text, as pi's interactive
+mode shows it; pi then ends the turn and the chat stops working (issue #675).
 pi counts an image as about 1,200 tokens whatever its bytes, so every chat's pi is given an extension,
 `deploy/coordinator/pi-image-eviction.mts` (`--extension`, installed root-owned in `/usr/local/lib/hypomnema/`), that
 on pi's `context` event, before each model call, sends the oldest tool-result images as `[image removed to save
 context]` once the request's images pass 24,000,000 bytes of base64: in batches of 8, kept evicted for the session so
 the cached prefix holds, never the newest 3 tool images nor an image a person sent, and only in the request, not the
-session (Hermes's send-path eviction, `agent/image_eviction_policy.py`; issue #675). On
+session (Hermes's send-path eviction, `agent/image_eviction_policy.py`; issue #675).
+A Bot's bash takes `background: true` (issue #1058): `deploy/coordinator/pi-background.mts`, given to every chat's pi
+but a read run's, replaces pi's `bash` with pi's own plus that flag, as OpenClaw's exec continues the conversation when
+a backgrounded command exits (`tools.exec.notifyOnExit`, on by default, `src/config/schema.help.runtime.ts:467-470`, `docs/tools/exec.md:171-173`), opencode's
+shell says "You will be notified when it completes. DO NOT poll" and Claude Code's `run_in_background` re-invokes the
+agent. Before a Bot polled its own `setsid nohup … &` jobs with `sleep 240; cat …log`, a new turn of its whole context
+each time. Since issue #1084 the command is not pi's child: every restart of the control plane stops its service's
+whole cgroup (`KillMode=control-group`, kept so that no pi is orphaned) and every pi with it, and with them the jobs a
+Bot ran. The extension asks `POST /agent/v1/background` (`{kind: "start", command, cwd, timeout_seconds}`, pi's own
+token, pi's shell prefix before the command), and the supervisor runs it as a transient systemd user unit of the
+coordinator user, outside the control plane's cgroup, as OpenClaw keeps a durable command across Gateway restarts
+(`docs/tools/exec.md:94-100`, `docs/gateway/background-process.md:140-235`, `src/agents/bash-process-systemd.ts`).
+It does so through a root-owned launcher, `deploy/coordinator/hypomnema-background`, run as the coordinator
+(`HYPOMNEMA_BACKGROUND_COMMAND`, by default beside `hypomnema-pi`): `start` writes the command to
+`run/<chat>/background/<id>.sh` and starts
+`hypomnema-bg-<chat>-<id>.service` with OpenClaw's properties (`Type=exec`, `RemainAfterExit=yes`,
+`KillMode=control-group`, `TimeoutStopSec=5s`, `RuntimeMaxSec` its deadline, output appended to
+`run/<chat>/background/<id>.log`), running it as pi's bash does, `<shell> -c <command>` in pi's shell (its
+`shellPath`, else `/bin/bash`), in a bubblewrap box like a Routine's script's (the Bot's
+directory read-write, the tools read-only, a private `/tmp`) with no token: pi's ends with pi, as OpenClaw's durable
+commands launch without the Gateway's credentials (`exec.md:94`). `ExitType=cgroup` is left out: the box's PID
+namespace ends what the command started when its shell ends. It starts only in the Bot's directory or below; pi never
+reaches the user manager, which would let a command out of every box. The coordinator lingers
+(`loginctl enable-linger`, `setup-coordinator.sh`), so its manager runs without a login. The tool answers at once
+with the command's id (`bg_…`), its deadline and its output file, which pi's box reads (the run folder is bound
+read-only), telling the Bot to end its turn if only waiting is left; `background_stop {id}` stops one (`stop`: SIGTERM
+to the whole unit, SIGKILL 5 s later), as OpenClaw's `process kill` does. Its deadline is OpenClaw's 1,800 s unless the
+call gives a `timeout` (`exec.md:192`). A control plane without the launcher refuses the call, saying so, as OpenClaw
+never falls back to a command a restart would end. The control plane keeps a row per running command
+(`chat_background_commands`: chat, id, a hash of the pi's token, start; no command text, as OpenClaw's
+`bash-process-durable.ts:83-129`), written before the unit starts and taken out when it cannot start. The supervisor's
+pass observes the units every 5 s while a row is there, and once after each start of the control plane (`list`: the
+units' `systemctl show`), as OpenClaw's registry observes its durable units (`bash-process-registry.ts:809-814`), so
+the first pass after a restart finds every command again by its unit's name. A unit that ended wakes its chat with
+how it ended (its exit code, the signal, or that its timeout ran out, with OpenClaw's advice on retrying,
+`bash-tools.exec-output.ts:117-118`), how long it ran by the unit's own clock, and the last 2,000 characters of its
+output (`read`: the last 8,000 bytes), with its file when that is only its end ("Background command bg_… exited with
+code 3 after 4m12s:" and the output's end, after `bash-tools.exec-notify.ts:245-260`); the row goes in the same write,
+once, and only then is the unit let go of (`cleanup`: stop and reset-failed, OpenClaw's order,
+`bash-process-durable.ts:445-449`), with its file unless the wake named it. A command whose unit is gone (the machine
+restarted) is reported lost with its output's file (OpenClaw's missing unit, `bash-process-durable.ts:420-425`); a unit
+no row names (its chat was deleted, or the control plane stopped between a wake and the let-go) is let go of; the pass
+lists the units again while the last list had any, so the last command of a deleted chat is stopped too. Every 10
+minutes, and at each start, the pass prunes every chat's files of commands that ended more than 3 hours ago (`prune`;
+OpenClaw keeps an ended command's log at most 3 hours, `bash-process-registry.ts:24-26`). Like every wake-up it waits for a turn that runs and goes with the others as the
+next prompt (OpenClaw's `session-event-batch.ts:34-58`). A pi is stopped when idle whatever its chat runs, and a
+command is its chat's: the next pi of the chat stops it or is woken by it. A turn a restart cut is told that a command
+its bash was running stopped with the restart and that a background one goes on (`cutturns.go`). A deleted chat takes
+its rows. `node_exec`'s `background` is unchanged: it still answers through `node_process`. On
 the server pi runs as the `coordinator` user through `deploy/coordinator/`: a root-owned launcher (`hypomnema-pi`,
 a clean environment, only a chat id, a Bot's id and model flags, pi's own token on the first line of stdin), a
 second one for a Routine's script (`hypomnema-routine`, below), a third that removes a deleted chat's `run/<chat>`
 and `sessions/<chat>` (`hypomnema-chat-rm`, accepting only a chat id of the shape the control plane makes; issue
-#484), one sudoers rule limited to the three, the instructions
+#484), a fourth that runs a Bot's background commands as systemd user units (`hypomnema-background`, issue #1084,
+above), one sudoers rule limited to the four, the instructions
 every Bot gets, pi's version with its lockfile (`package.json`, which Dependabot updates; the setup installs it with
 `npm ci`), and the setup script the owner runs with sudo. Each pi, and each Routine's script, runs in a bubblewrap box
 with a token of its own (issues #260 and #211, see Bots).
@@ -233,7 +344,7 @@ main is numbered (`00143_inbox.sql`); a new one is made with `make migration-cre
 (`YYYYMMDDHHMMSS_name.sql`, which sorts after every number), and `make migration-fix` (goose `fix`) numbers it after
 main's last right before its pull request is merged; a push to main refuses one named by its time (issue #954). The
 schema
-holds Runs, Tasks, Task dependencies, Dispatches, Conversations, receipts, Dispatch effects and resources, account
+holds Runs, Tasks, Task dependencies, Dispatches, Conversations, receipts, Dispatch effects, account
 cooldowns, questions, the event log, nodes, accounts and client tokens, and the vault's secrets, which only the vault touches. `internal/controlplane/orchestration` is their only writer: named operations, each one `BEGIN IMMEDIATE`
 transaction, every status change a guarded `UPDATE` checked against a transition table (`transitions.go`).
 
@@ -308,25 +419,40 @@ sequenceDiagram
   (`ThreadLaunchService.ts:443-448`). The one-pusher rule held by the control plane, and allowing only a Task's
   branch as a push target, are inferred; Hermes, by contrast, salvages a contributor's work into a new pull
   request (`AGENTS.md:41`), which is what this replaces.
-- Dispatches: the scheduler loop creates one for a ready Task (`orchestration/scheduler.go`, `createDispatch`), in a new Conversation or continuing the open one; a node
+- Dispatches: the scheduler loop creates one for a ready Task (`orchestration/scheduler.go`, `createDispatch`), in a new Conversation or continuing the open one. A worker
+  whose CLI session outgrew the model's context window (the node's `context_overflow` on a `worker_error`) closes its
+  Conversation as `context_overflow`, so the next Dispatch starts a new session instead of resuming one that fails
+  again; the failure still counts toward the breaker (issue #1052, as Codex's error says to start a new thread,
+  `codex-rs/protocol/src/error.rs:146-149`, and OpenClaw tells the user to `/new`). A node
   accepts it (a new epoch and a 90 s lease), reports it started, renews the lease, reports effects (intent,
   then done) and resources, and reports the outcome. A lost lease or an exit without a report makes the
   outcome unknown and blocks the Task; a report from the same epoch or a reattach by the same node and process ends
   it, and so does the node's next hello (issue #590, after Omnara's daemon reconciliation): one of the node's
   Dispatches that may still run (`starting`, `running`, `unknown`, `stop_unknown`) that the node neither claims nor
   holds with a queued accept or final report ends `failed` (`lost`), and one it claims whose worker never started (no
-  process) ends `failed` (`start_failed`) and is released instead of reattached. A node of an earlier release does
-  not list what it holds, and nothing it does not claim is ended. A claim still the node's at its epoch is
+  process) ends `failed` (`start_failed`) and is released instead of reattached. A hello that only checks an install
+  does not list what the node holds, and nothing it does not claim is ended. A claim still the node's at its epoch is
   answered `retain` and its lease is renewed, even one that ran out while the control plane was down; a heartbeat
   never renews a lease that ran out (issue #833, after Omnara's registration, which ends by renewing the lease,
   `machine_daemon_runtime_store.go:218-233`). A node whose lease heartbeat is refused ends its session and says
   hello again, as Omnara's daemon registers again when its heartbeat is refused (`machinedaemon/client.go:147-170`):
   the hello renews the lease, or offers the reattach once the Dispatch was marked unknown; it sends no heartbeat for
-  a Dispatch whose reattach is still queued. Nothing else ends an unknown Dispatch: no timer
-  does, and `SettleUnknown` and `AbandonDispatch` in orchestration have no route or command. A cancel stops the Dispatch and cancels the Task only once
-  the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
+  a Dispatch whose reattach is still queued, and queues no second reattach while one is (issue #1498: a node that
+  restarted before its reattach was answered would have its second refused and release the worker the first kept). Nothing else ends an unknown Dispatch: no timer
+  does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
+  the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
+  is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
+  with its reason and the Task is retried by the breaker. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
-  that is needed blocks the Task. Every node call carries a request id and is answered once (receipts).
+  that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
+  (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
+  backup, role-chain entry, account or model takes it over, its `task.status` event carries the provider's message,
+  the model, the account when known (behind the gateway, the one its usage row names) and the provider's access page
+  (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
+  or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
+  Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
@@ -364,6 +490,33 @@ sequenceDiagram
   is moved last and made to take text), so a worker gives at most 9 options of its own and more are refused for it
   to cut (issue #714, after Omnara's "Other" with `AllowsText`, `interaction_tools.go:66-72`;
   `internal/node/workertools`).
+  A question stands alone (issue #1219): `ask` and `finish`'s Gate take `questions`, one decision each and at most 3
+  (Codex's `request_user_input`), each with a header of at most 30 characters (opencode) and options
+  `{label, description}`, the description saying what choosing it changes and where it is learned from, the
+  recommended one first. The first decision stays in the question's `text` and `options`, the next ones in `more`
+  (migration `question_header_and_more`, with `header`), and the answer gives one choice for each, the next ones in
+  its `more`; a question asked before is one decision with no header. A worker still may send one `question` with
+  bare labels. The resumed worker is told each decision with its answer. Node and control plane update on their own
+  schedules, so each says what it takes, as `StoreGuides` and MCP's initialize do: the control plane's offer says
+  `question_parts`, and only then do the worker's tools offer several decisions and descriptions (else they offer
+  one question, refuse several, and write a header or a description into its text); the node's hello says
+  `question_parts`, and a node that does not is sent an answered question of several decisions folded into one,
+  every decision in its text and every answer in its answer's text (`nodeapi/questions.go`). The client API gives a
+  Gate asked with headers the `summary` of the final report its worker stopped with (a Gate asked before gets none
+  and reads as it did), and the question card (`QuestionForm`) shows it above the decisions, three lines measured
+  on the page that open to the whole, then each decision under its header with each option's description under
+  its label, sent as one answer (Paperclip's card); the Task's panel, which shows the summary under it, leaves it
+  out. `hypomnema answer` takes one quoted answer for each decision.
+  A question's bounds (a decision's text and each option's description at most 4,000 characters, counted in
+  runes of the trimmed text; 3 decisions; a 30-character header; 10 options) are declared once, in `nodeproto`,
+  for the control plane that enforces them and the worker's tools that check them before asking (issue #1518,
+  after Omnara's `ask_question`, which checks its input with the parser its store uses): a longer question fails
+  the worker's `ask` at once, saying the bound and to shorten, split, or put the long part in a file. A question
+  the control plane still refuses for good (`permanent_reject`, for whatever reason: an older node, a Dispatch
+  that already waits, a stale epoch) ends the worker's waiting `ask` with the reason: the daemon passes the
+  refusal to the runner, which keeps it in the bridge by report id (`acks/<report>.refused`) beside the question
+  ids of issue #1506, and the tool returns it as an error. A `transient_error` or a lost connection never does:
+  the question is sent again, as before.
 
 - Events: every change writes its events in the same transaction to one log with an increasing `seq`: Runs,
   Tasks and Dispatches with the status they left, Conversations closed, questions opened, answered, forwarded or
@@ -382,8 +535,8 @@ sequenceDiagram
   worktree volume's use, the one-minute load average and, on a machine with NVIDIA GPUs, each GPU's use, memory,
   temperature and power (read with `nvidia-smi` once a heartbeat, after Beszel's agent); only the latest measurement is kept, with its time
   (`GET /nodes` shows it as `stats`). A node can be drained and resumed; once the reaper marks it unavailable, it
-  stays so until its next hello or a resume. A removed node is kept as `deleted`: its tokens are revoked, it is no
-  longer listed or placed on, and its name is free; one that still runs a Dispatch is not removed. Accounts (runtime, label, position, active or
+  stays so until its next hello or a resume. A removed node is kept as `deleted`: its tokens, and the keys of the Dispatches
+  it ran, are revoked ([Credentials](#credentials)), it is no longer listed or placed on, and its name is free; one that still runs a Dispatch is not removed. Accounts (runtime, label, position, active or
   disabled) are kept here with no secret value. One the owner logged in on the control plane (below) also has the
   vendor's id of the account, its email and plan, the name of the vault secret holding its tokens, and how its
   refreshes went; placement leaves these alone, since no node holds their tokens.
@@ -538,12 +691,15 @@ sequenceDiagram
     `HYPOMNEMA_BROWSER_LANG`, else the control plane's locale (`C` gives `en-US`); the time zone
     `HYPOMNEMA_BROWSER_TIMEZONE`, else its `TZ`, passed to agent-browser as `TZ`. A sidecar that cannot attach is
     logged as `browser.identity_failed` and tried again at the next check; the browser still browses.
+    Each DevTools frame write has its own transport deadline, so one command's deadline can end its
+    reply wait without closing the shared socket (`cdp.go`, issue #1458).
   - Chrome is started by an agent's first call. A tab unused for 30 minutes is closed, and Chrome once it has had
     no tab for 5 minutes (T3 Code's rules); the sign-ins stay in the profile. Chrome found gone is started again,
     and the tabs it held are not used again. A Chrome left by an earlier control plane is closed at the first call.
   - A worker and a Bot's pi find the browser's tools on the agent API's `GET /agent/v1/tools` and call one on
-    `POST /agent/v1/tools/call` (see "An agent's tools"; a Bot's since issue #536, step 4); `GET /agent/v1/browser/tools` and `POST /agent/v1/browser/call`
-    (`{tool, arguments}`) still serve any agent the API knows, for a node of an earlier release; the answer is the tool's result as MCP has it, `content` and `isError`, and nothing
+    `POST /agent/v1/tools/call` (see "An agent's tools"; a Bot's since issue #536, step 4), and so do the coordinator
+    token and a Routine's script, each in a tab of its own (`c-<token>`, `r-<routine>`), the browser's tools alone
+    (issue #1220 moved them there from `/agent/v1/browser/*`); a read run gets none. The answer is the tool's result as MCP has it, `content` and `isError`, and nothing
     of how the engine is set up. Which agent used which tool is logged, never the arguments.
   - The tools are 22 of agent-browser's `core` set: open, snapshot, click, fill, type, press, check, uncheck,
     select, scroll, back, forward, reload, the waits, screenshot, get text, URL and title, eval. Tabs, `close`,
@@ -552,7 +708,8 @@ sequenceDiagram
     dropped. `open` takes an http(s) address or `about:blank`; a bare host means https. Its description is
     agent-browser's with a paragraph of Hypomnema's after it (issue #704): the page is in the agent's own tab,
     which the owner sees and takes control of in the web client beside its chat, not in his own tab; a sign-in is
-    made by the owner there and shared by every agent; no password is asked for in the chat.
+    made by the owner there, or typed by the agent with a password the owner gave it (#1042), and shared by every
+    agent; a password is never repeated or stored.
   - Chrome keeps its sandbox. On a machine that blocks it (Ubuntu 23.10 and later) a call fails and says to run
     `deploy/browser/setup-browser.sh` once with sudo (and again when the pinned browser's path changes, as it did
     in issue #540), which writes an AppArmor profile and installs missing
@@ -570,19 +727,20 @@ sequenceDiagram
     the list changes without a node release; any other
     tool's call is passed to `POST /agent/v1/tools/call` and its answer, a screenshot as image content, is passed
     back as it is.
-    A control plane that cannot be reached leaves the worker `ask` and `finish`. A node of a release before issue
-    #536 lists `GET /agent/v1/browser/tools` (the browser's and the gateway's) and defines `memory` itself; both
-    routes and `POST /agent/v1/memory` stay for it. The tab is not closed when the Dispatch settles: the idle
+    A control plane that cannot be reached leaves the worker `ask` and `finish`. The tab is not closed when the Dispatch settles: the idle
     rules close it.
-  - Who drives the browser (issue #219; `control.go`, after OpenMausBot's `server/browser/control.ts`): the
-    agents, or the owner who took control. The profile is shared, so the owner holding any tab holds the whole
-    browser: every agent's call is then answered, as a tool's result, that the browser is paused, a read included,
-    and nothing reaches agent-browser. Taking control holds at once and lets an agent's running call end for up
-    to 15 seconds; that call is answered as refused too. Control goes back to the agents at once when the owner
-    hands it back (`releaseControl`), 2 minutes after the owner's last view went, however it went (the page
-    closing it, as switching to another tab of the pane does, or a socket that dropped; a view opened meanwhile
-    carries the hold on; issue #603, after OpenMausBot's phone, `server/routes/phone-screen.ts`), and 5 minutes
-    after the owner's last input (OpenMausBot's limits).
+  - Who drives each tab (issues #219, #1113; `control.go`, after T3 Code's per-tab
+    `apps/server/src/preview/SessionControl.ts`): its agent, or the owner who took control of it. Taking control
+    holds only the tab taken: that tab's agent's calls (and a take's film, still and box of it, and
+    `EvaluateOwnerTab` for the owner's own tab) are then answered, as a tool's result, that its tab is paused, a
+    read included, and nothing reaches agent-browser; the other agents go on in their own tabs, and the owner may
+    hold several tabs. Taking control holds at once and lets the tab's agent's running call end for up to 15
+    seconds; that call is answered as refused too. A tab goes back to its agent at once when the owner hands it
+    back (`releaseControl`), 2 minutes after the owner's last view of it went, however it went (the page closing
+    it, as switching to another tab of the pane does, or a socket that dropped; a view opened meanwhile carries
+    the hold on; issue #603, after OpenMausBot's phone, `server/routes/phone-screen.ts`), and 5 minutes after the
+    owner's last input in it (OpenMausBot's limits). Until issue #1113 one hold covered the whole browser, as
+    OpenMausBot's `ProfileControl`; it paused a Bot in its own tab while the owner signed in in his.
   - The owner watches a tab (issue #219; `view.go`, `clientapi/browser.go`): an agent's, or the owner's own tab
     `owner`, which is made when it is first watched and is where a sign-in is made. `POST
     /api/v1/browser/tabs/{tab}/views` gives a ticket (owner only, once, 30 seconds), which opens the WebSocket
@@ -592,18 +750,58 @@ sequenceDiagram
     page unacknowledged: the control plane acknowledges agent-browser's frame itself while the page has fewer,
     and otherwise when the page's `ack` comes for its oldest (issue #540, OpenMausBot's `FRAME_WINDOW`); a page
     that does not take a message within 10 seconds is disconnected. The JSON messages are T3 Code's: to the page
-    `control` (`agent` or `you`), `viewport` and `url`; from it `takeControl`, `releaseControl`, `resize`,
+    `control` (`agent` or `you`), `viewport`, `url` and `clipboard` (below); from it `takeControl`, `releaseControl`, `resize`,
     `mouse`, `wheel`, `key`, `navigate`, `history` and `reload`. The tab fills the pane it is watched in
     (`fill.go`, OpenMausBot's fill): `resize` gives it the pane's shape, at least 1280 CSS pixels wide and at most
     twice as tall as wide, through agent-browser's `agent_browser_set_viewport`, whoever drives; the last pane to
-    change wins, and a tab nobody watches goes back to agent-browser's 1280×720. Mouse, wheel and keys go to the stream as agent-browser's
+    change wins, and a tab nobody watches goes back to agent-browser's 1280×720. A sign-in dialog's view of the
+    owner's own tab sends `resize` with `own` (issue #1536): the tab takes the box's own size, as T3 Code's does,
+    so a site shows at its real size and a phone gets its narrow layout; an agent's tab ignores `own`. When that
+    view closes, the tab takes the size of the newest view of it left that fills its pane, or 1280×720 when none is
+    open; a tab filmed for a take keeps the take's size meanwhile. Mouse, wheel and keys go to the stream as agent-browser's
     `input_mouse` and `input_keyboard`, navigation runs as the session's own command, and all of them need
     control: without it they are dropped and the page is told again who controls. At most 4 views are open; a
-    tab that is watched is not closed as idle. Each view and each take-over is logged
+    tab that is watched is not closed as idle. Every tab is in one window of Chrome, which paints only the tab in
+    front (`front.go`): a view brings its tab there as it opens (`Target.activateTarget`, as agent-browser's tab
+    switch brings a tab to the front), so the tab watched last streams, and when that view closes the view opened
+    before it brings its own tab back; before issue #1113 a Bot's tab behind the owner's sent no frame. Moving the
+    focus is the owner's action queued behind the agents' calls running in the browser, as OpenMausBot's viewer
+    brings a tab to the front through its control (`server/browser/viewers/core.ts:845`): it waits for them, at
+    most 15 seconds, and a call asked for meanwhile waits for it, since a page may fail a call that needs the
+    focus when it moves mid-way. Moves asked for while one waits replace it and share its wait, and only the
+    newest view's tab is brought forward. Views are ordered when requested. Making the owner's tab the first
+    time it is watched shares the focus deadline with moves requested while it is being made, since a new tab
+    comes in front by itself. A call's tab hold is entered after that wait and checked
+    again as the call is about to run, so a tab the owner took meanwhile runs nothing of its agent's. Each view and each take-over is logged
     (`clientapi.browser_view_opened`, `_closed`, `browser.taken`, `browser.released`) with who, which tab, from
     where and how long; frames and keys are not.
+  - The owner copies text out of a tab (issue #1375, `copy.go`): while he controls it, his Ctrl or Cmd + C or X
+    is dispatched on the tab through the identity's sidecar with Chrome's editing command (`copy`, `cut`), and
+    the text it copied goes to his view alone as `clipboard` (`text`), which the web client writes to the
+    device's clipboard, or shows in a notice with a Copy button when the device refuses. Chrome keeps one
+    clipboard for every tab, so it is never read back: the sidecar gives each page and frame, as it starts,
+    OpenMausBot's copy script (`server/browser/cdp/targets.ts`, from T3 Code's) in a world of its own
+    (`hypomnema-copy`, with `Page.enable`), which keeps what a real copy or cut key copied, at most 1 MiB, and
+    gives it once; the sidecar reads it in each frame of the tab and of its frames of other sites
+    (`Page.getFrameTree`, `Page.createIsolatedWorld`, `Runtime.evaluate` with no `Runtime.enable`) right before
+    the owner's key, to drop an agent's, and right after. A page's own Copy button that writes with
+    `navigator.clipboard.writeText` fires no event to catch, so after the owner's own left click (or tap) in a
+    tab he controls, Chrome's clipboard is read every 100 ms from his release until a second after his press,
+    and what it changed to since the press goes to that view alone as `clipboard`, as neko gives clipboard changes to the user in control alone
+    (`clipboard.go`; the owner's choice, 2026-11-29). It is read by a page of the sidecar's own, in a browser
+    context of its own that Chrome removes with the sidecar's connection, at `https://clipboard.hypomnema.invalid`,
+    which DevTools serves itself (`Fetch`), so nothing reaches the network; only that origin in that context is
+    granted `clipboardReadWrite`, so no site the browser visits can read the clipboard. A change is not given
+    when an agent's call ran at any moment from the press to the read (`focus`'s count of calls), when the
+    owner pressed a copy or cut key in any view meanwhile (that copy goes through the key, to its own view only),
+    nor once the owner handed the tab back. What remains: a page in another tab that writes to the clipboard by itself, with
+    no agent's call running, in the second after the owner's click, is given to him as his; Chrome needs focus
+    and a user's gesture for such a write, which a page in a tab behind the owner's rarely has. The text is
+    never logged, kept or given to an agent. Without the sidecar the key goes through the stream as any other
+    and nothing is given.
   - `GET /api/v1/browser` (owner only) and `hypomnema browser status` name the browser and its pinned version,
-    say whether it is installed and running, whether the owner holds it, and list the tabs: whose each is (a worker's with its Dispatch, Task and
+    say whether it is installed and running, whether the owner holds any tab, and list the tabs: whether the owner
+    holds each (`held`), whose each is (a worker's with its Dispatch, Task and
     Run), the chat it belongs to (`chat_id`, issue #557), its address and title as Chrome's own DevTools port lists them,
     and its page's icon (`favicon`, issue #703): a `data:` address of an image of 64 KiB at most, which the
     engine has the page read in a world of the engine's own beside the page's (`browser/favicon.go`, OpenClaw's
@@ -616,16 +814,24 @@ sequenceDiagram
     `disposeOnDetach: false`, as www222fff/muse2api's driver), sets its cookies (`Storage.setCookies`) and a tab
     in it (`Target.createTarget` with the context, attached flat on a DevTools connection of the engine's own), and
     gives its steps: navigate, evaluate (awaiting a promise, by value), insert text, click, Enter, and the
-    context's cookies. Every step enters and leaves the owner's hold as an agent's call does: while he holds the
-    browser none runs, and one running when he takes it answers `ErrHeld`, its result dropped. A tab that went
+    context's cookies. Such a tab is no tab the owner takes, and no hold pauses its steps (issue #1113). A tab that went
     away is made again in its context; a Chrome started again has none of the contexts, and the next `Page` makes
     a new one from the cookies given (`ErrPageGone` meanwhile). `DisposeContext` closes one. The owner's own path
-    runs while he holds the browser, as his input does: `OpenOwnerTab` loads an address in his tab,
+    runs while he holds his tab, as his input does: `OpenOwnerTab` loads an address in his tab,
     `ProfileCookies` reads the shared profile's cookies of a domain and `ClearProfileCookies` removes them (set
     again expired). `EvaluateOwnerTab` runs a script in the owner's tab, in the page's own world, attached to it
     on a DevTools connection of its own (issue #798): it is the control plane's step there, refused with `ErrHeld`
-    under the hold as a context's are, and `ErrNoSuchTab` with no owner's tab. The Muse pool is their one caller;
+    while the owner holds his tab, and `ErrNoSuchTab` with no owner's tab. The Muse pool is their one caller;
     no agent reaches a context, and none is listed as a tab.
+  - A sign-in in the owner's tab, a listening source's or a Muse account's, uses one dialog
+    (`web/src/features/browser/browser-sign-in-dialog.tsx`, issue #1536): once the owner opens the site it takes
+    the whole window less a 16 px margin, all of it on a phone (OpenMausBot's maximized browser panel), with a
+    one-line header, the browser, one line of what to do and the footer. Its view asks for the box's own size and
+    takes control once it is connected, never before the owner opened the site and never for an agent's tab
+    (OpenMausBot's sign-in take, `BrowserPanel.tsx`); a take refused or control lost is said, with Take control; a
+    reconnect takes nothing again. While the owner has control the line names the paste key (Ctrl+V, ⌘V on a Mac;
+    linkedin-mcp-server's `PASTE_HINT`), and closing the dialog gives control back. The Browser pane still fills
+    its pane and takes control only by its button.
   - In the web client (issue #226; `web/src/features/browser`) a tab of the browser is opened in a chat's pane
     from its "+" (issue #235, step 2, below), not from a page of its own: the owner's own tab, and the tabs of
     `GET /api/v1/browser`, read again every five seconds, whose `chat_id` is a chat of the pane, its Bot's and its
@@ -644,8 +850,9 @@ sequenceDiagram
     tabs its strip lists (`chat`), so that the owner's tab shown in place of a Bot's still lists the chat's. Panes
     of the grid that open a tab beside them in one update each build on the grid as kept now (`latestBench`), so
     that one does not undo the other's. The tab is shown as `BrowserView`, one piece that holds the address
-    row, the control button and the picture. While the owner holds the browser the sidebar says so on every
-    page, since every agent's browser tools wait meanwhile. It
+    row, the control button and the picture. While the owner holds a tab the sidebar names the tabs he holds on
+    every page, and whether their agents wait; the view of a tab he does not hold names the ones he does and says
+    its agent goes on (issue #1113). It
     asks for a ticket at each connect, as the terminal page does; acknowledges a frame before painting it;
     paints on a canvas the size of the frame, fitted with `object-contain`, one decode at a time; and maps the
     pointer through the letterbox to the tab's own pixels. Moves and wheel steps are merged, one message a
@@ -654,7 +861,7 @@ sequenceDiagram
     Control is taken only with the button; without it the page takes no input and the address row is off. A
     dropped view is tried again after half a second, doubled each time up to ten; a tab that is gone, and a
     control plane with no browser, say so. The stream stops while the page is hidden, unless the owner holds the
-    browser. Adapted from T3 Code and OpenMausBot (`web/THIRD_PARTY_NOTICES.md`). On a phone a tap is a click and
+    tab. Adapted from T3 Code and OpenMausBot (`web/THIRD_PARTY_NOTICES.md`). On a phone a tap is a click and
     a drag scrolls; typing there is not done yet.
   - Others on the control plane's machine: agent-browser serves each session's stream, and a route that runs
     commands in it, on `127.0.0.1` with no key, and Chrome's DevTools port is on `127.0.0.1` too, as in T3 Code
@@ -750,7 +957,23 @@ sequenceDiagram
     boxes (Android CLI finds boxes only as it captures, so that is a capture of its own). Either is given to the
     agent as a JPEG of the same pixels at quality 75, as mobile-mcp gives its agent a screenshot (not scaled: the
     picture's pixels are a tap's coordinates); the answer crosses the control plane's public address, Tailscale
-    Funnel, at a few hundred KB/s, and the Home screen's PNG was 690 KB against 38 KB (issue #578); `device_layout` is
+    Funnel, at a few hundred KB/s, and the Home screen's PNG was 690 KB against 38 KB (issue #578). With
+    `save_to`, a `.png`, `.jpg` or `.jpeg` path in the folder the agent works in (a worker's worktree, a Bot's
+    folder), the agent's own tools server (`toolsmcp.ShotCall`, called by `internal/node/workertools` and `hypomnema
+    mcp`) takes it out of the call, writes the picture there in the format its name says, and answers
+    `Screenshot saved to: <path>` without the picture, as mobile-mcp's `mobile_save_screenshot`. A path out of
+    that folder is refused before the phone is called, a link followed to its target, even one not there yet;
+    the write is held in it by `os.Root`, and goes to a new file beside the name that is renamed over it, so a
+    link or a hard link there is replaced rather than written through (mobile-mcp `src/utils.ts:95-185`). The
+    control plane's phone refuses `save_to` as an argument it does not take. The browser's
+    `agent_browser_screenshot` takes `save_to` the same way, but it is sent on: the engine never gives it to
+    agent-browser, and reads the picture from the file agent-browser saved under its HOME
+    (`.agent-browser/tmp/screenshots`), since agent-browser gives an image only up to 10 MiB and the engine keeps
+    8 MiB of another answer; that answer, the picture whole in base64, may be up to 64 MiB
+    (`agenttool.MaxSavedShotBytes`, generate_image's bound) and has no write timeout, as generate_image's has none;
+    the file is opened in that folder (`os.Root`), and a larger one is refused with what to take instead
+    (issue #1059);
+    `device_layout` is
     `android layout --flat`; `device_tap` takes `#N`, resolved against the agent's own last screen with boxes
     with `android screen resolve`
     and tapped with `adb shell input tap x y`, or `x,y`, or an Android CLI selector (`android input tap`);
@@ -781,21 +1004,31 @@ sequenceDiagram
     screen: the agent looks again (the issue's "never runs on another's half-done screen").
   - A call that finds the phone's node offline and its machine `stopped` starts the machine with the path of
     `hypomnema machines start` (`machines.Manager.Start`) and waits up to 2 minutes for the node's hello; one
-    whose machine is `starting` waits the same. After that the call is refused (503) with "the phone is waking …
+    whose machine is `starting` waits the same. The hello waited for is one since the start: the node's socket is
+    open and its record no longer says `stopped` or `starting` (its hello clears `starting`), so a socket still open
+    from before the stop, while the provider shuts the machine down, is not taken for it. After that the call is refused (503) with "the phone is waking …
     try again in a minute", and the machine keeps starting. A node installed by the owner, or whose machine is on,
     is reported offline.
   - The phone's machine is stopped when it has been idle (`idle.go`; inference, for cost: no reference stops a
     whole machine for a device): every minute the control plane looks at the node that holds the phone, and stops
     its machine with the path of `hypomnema machines stop` (`machines.Manager.Stop`) once, for 30 minutes, the
     machine was one a provider made and on, its node connected and saying its phone `stopped`, `absent` or
-    `failed`, with no agent's call running and no view open. The 30 minutes count from the first look that finds
-    all of that; a call or a view, its start and its end, and a look that finds any of it otherwise, end the count. A stop that is refused (the node runs a Dispatch)
+    `failed`, with no agent's call running, no view open and no agent's `node_exec` or `node_process` on that node
+    running. The 30 minutes count from the first look that finds all of that; a call, a view or such a command, its
+    start and its end, and a look that finds any of it otherwise, end the count. A stop that is refused (the node runs a Dispatch)
     or fails is logged as `phone.machine_stop_failed` and asked again at the next look; one that succeeded is
-    `phone.machine_stopped`. The next call or view starts the machine again (above); a node the owner
-    drained stays drained through both.
+    `phone.machine_stopped`. The next call or view starts the machine again (above), and so does a `node_exec` or
+    `node_process` on the phone's node (`command.go`, `Phone.Use`, issue #1083, as Coder's tools start a stopped
+    workspace they name): its machine only, not the phone, which a phone call starts. It is woken when the node's
+    record says its machine is `stopped` or `starting`, even while the node's socket is still open after a stop; it
+    waits for the hello as a call does and then runs; when the machine does not come up, its answer says the machine
+    was stopped because the phone was idle and that a phone tool's call starts it, not that the node is not
+    connected. The look's decision to stop and a command's admission share one lock: a command admitted first keeps
+    the machine on, and one that comes while the stop runs is refused with "being stopped; try again in a minute".
+    A node the owner drained stays drained through both.
   - An agent is told of the phone when one is there: the node API marks an offer with `device: android`, and
     the phone's line of the "Tools" block, which a worker and a Bot get while a node holds the phone (issue #789),
-    gives the rules that matter most: look before acting, act by box number, never sign in or pay. Its guide, `android-device` (`internal/controlplane/clientcli/skills/android-device`), is a built-in
+    gives the rules that matter most: look before acting, act by box number, sign in only with what the owner gave, never pay. Its guide, `android-device` (`internal/controlplane/clientcli/skills/android-device`), is a built-in
     skill of the skills store that requires the phone (`device: android`, issue #536): every worker and Bot is
     given it while a node holds a phone, by the path every skill takes (see "Skills"); the guide says a Bot asks
     the owner in its chat, a worker with `ask`.
@@ -835,7 +1068,7 @@ sequenceDiagram
     (`optimizeForLatency`), configured from the SPS of a key frame, and asks for a key frame when it has none. A
     pointer is one finger, its moves merged one a frame, at a point from 0 to 1 through the letterbox; a key with an
     Android code is that code, Escape is Back, a typed or pasted text is text, Shift+Escape leaves the screen. Control
-    is taken only with the button. The owner types passwords here; agents never sign in. WebCodecs needs a secure
+    is taken only with the button. The owner types passwords here, or gives one to the agent, which may then sign in (#1042). WebCodecs needs a secure
     page (HTTPS or this computer's own address), and a page without it says so. The sidebar says when the owner
     holds the phone.
   - Filming (issue #817, step 1 of 3 of agent-made demo videos; [research](docs/research/2026-11-18-agent-recorded-phone-demo-video.md)).
@@ -845,7 +1078,7 @@ sequenceDiagram
     control plane answers alone: the calling agent's own takes (id, title, state, ended_by, start, length), the
     newest 20, as the owner's `GET /takes` restricted to the agent, never another's and never a file (issue #851). They are listed, routed and switched
     with the phone's tools: a worker's tools server and a Bot's `hypomnema mcp` pass every `device_*` and `video_*`
-    name but `video_make` and `video_get` to the phone's routes (`devicetool.Routed`), and the phone family's switch
+    name but `video_make`, `video_get` and `video_templates` to the phone's routes (`devicetool.Routed`), and the phone family's switch
     `device_*` names them too (`agenttool.ToolFamilies`). The control plane's own `video_pause`, `video_resume` and
     `video_end` are never offered. A take records the phone's screen size (`screen`, from `wm size` at
     `video_start`, its override when one is set), the pixels a step's tap is in (issue #818).
@@ -854,6 +1087,8 @@ sequenceDiagram
     While it lives another agent's phone calls are answered "The phone is filming for …" and reach no node;
     `video_say` and `video_stop` name the take, and one naming another is refused or, for a stop, answered with
     that take's state. A start retried with its request id answers the same take; a stop twice the same state.
+    A stop of a take with no steps also says it cannot be made into a video and how to film one that can, the
+    take kept (issue #1028).
     A take whose lease ends is recorded `finalizing` with its end at once, before the node answers, and the store
     never makes an ended take `recording` or `paused` again (a node's answer sent before the stop and kept after
     it), so `video_status` after a stop is never `recording` (issue #851).
@@ -901,6 +1136,37 @@ sequenceDiagram
     pause, the steps and chapters (autodemo's rule) seek, and it downloads and deletes (`web/src/features/takes`).
     A seek into a segment's still tail lands just before its last frame (`last_frame_ms`), as Chromium does not
     seek into a file's last sample.
+  - A take of the shared browser (issue #1189; [research](docs/research/2026-11-26-browser-take.md)). An agent
+    films its own tab with `browser_video_start {title, width?, height?, request_id?}`, `browser_video_say {take,
+    text, element?, chapter?}` right before each action and `browser_video_stop {take}`
+    (`internal/controlplane/agentapi/browsertakes.go`), listed and called on the tools route beside the browser's
+    tools and switched with the browser family (`agenttool.ToolFamilies`), which also names `video_status`,
+    `video_list`, `video_make`, `video_get` and `video_templates` beside the phone's family, so the full preset, which leaves the
+    phone off, gives them with the browser (a tool in two families, as OpenClaw's tools are in their section's
+    group and in `group:openclaw`, `src/agents/core-tool-facts.ts:259-276`; a switch off of either family takes
+    them away). They read a browser take as a phone's; `video_status` and `video_list` are listed on the phone's
+    route, so only while a node holds the phone, and `video_make` answers that a take still encoded is not
+    available. The take is `source: browser` (a phone take
+    `phone`; one filmed before says none and is the phone's, in `take.json` and the API), has no node, and its
+    `screen` is the tab's viewport in CSS pixels. The engine (`internal/controlplane/browser/film.go`) has
+    agent-browser give the tab the viewport (its `agent_browser_set_viewport`), keeps the owner's view from
+    resizing it while it films, attaches to the tab on a DevTools connection of its own and starts
+    `Page.startScreencast` (JPEG 90, as large as the viewport, every frame, each acknowledged), as autodemo films;
+    a frame drawn while the owner holds the browser is acknowledged and not kept. Chromium's screencast draws no
+    frame larger than the view in CSS pixels (tried on Playwright's Chromium 158.0.8127.18; the engine pins Chrome
+    for Testing 157.0.8103.78), so the frames are the viewport's size, not twice it as the design asked. A step's `element` is agent-browser's `get box` of it (`agent_browser_get_box`, a ref or a selector),
+    its centre the step's tap, which the Make pipeline rings as a phone's tap. The recorder
+    (`internal/controlplane/browsertake`) writes the frames into `takes/<id>/frames/` with when Chrome drew each,
+    starts with a still of the tab when no frame came within 400 ms (autodemo), and at the stop encodes them with
+    the videos' ffmpeg into one segment, `seg-000.mp4`: each frame from its timestamp to the next, the first from
+    the start, the last until the stop, through the concat demuxer to 30 fps H.264 (libx264 veryfast CRF 18,
+    yuv420p in TV range, even sides), cut to the take's length (agent-demo-video's `screencast.ts` and
+    `ffmpeg.ts`, ported). The stop answers at once, `finalizing`; the take is `available` once the segment is in
+    place, and its frames go. One take an agent at a time; it ends with its work (`work_end`, as a phone take's
+    lease), when its tab or Chrome goes away (`stream_error`), when free disk falls under 400 MB (`disk_low`, also
+    refused at the start), and a take an earlier control plane left unfinished is failed `restart` at the next
+    start. Deleting a take still filmed stops it unencoded. The Studio's cards, table and a take's tab say its
+    source; a Bot's `browser_video_start` shows the take card in its chat as `video_start` does.
   - Making a video of a take (issue #818, in three parts: the compose core; the revisions, runner, voice, captions
     and access; the Studio page and the take and video tabs). The control plane installs a pinned
     static ffmpeg and ffprobe (`internal/controlplane/videos/ffmpeg`, BtbN/FFmpeg-Builds' GPL build n9.0.2 for
@@ -909,63 +1175,264 @@ sequenceDiagram
     and the license taken out into `<version>.tmp`, run there (`-filters` has `freezedetect`, `subtitles` and `ass`,
     `-encoders` `libx264` and `aac`), then renamed into `<version>/` and named by `current`; the build `current`
     named before stays in use until the new one passes, and is removed then. A failed install is logged and tried
-    again at the next use. The programs are called by these absolute paths, never through PATH, and Be Vietnam Pro
-    SemiBold (OFL, embedded; `third_party/be-vietnam-pro`) is written to `ffmpeg/fonts/` for the captions.
+    again at the next use. The programs are called by these absolute paths, never through PATH, and the captions'
+    fonts (OFL, embedded, each family's license beside it) are written to `ffmpeg/fonts/`: Be Vietnam Pro SemiBold,
+    ExtraBold, Bold and Medium (`third_party/be-vietnam-pro`) and JetBrains Mono SemiBold
+    (`third_party/jetbrains-mono`).
     `internal/controlplane/videos/compose` is aidemo's compose ported to Go (MIT, `third_party/aidemo`): a take's
     scenes are its steps, steps at the same time one scene, each from its step to the next (the last to the take's
     end), the first from the take's start with the span before its step a lead-in cut as an idle span; a take with
     no steps is refused. Motionless spans are what `freezedetect` finds in each segment (1.5 s, noise 0.003) and
     the still tail after a segment's `last_frame_ms`; a scene's spans, clipped to it but for its first and last
     300 ms and the 600 ms after its tap, are cut to their first 400 ms. The kept footage, cut from every segment it
-    overlaps and scaled to 720×1280 (9:16) or 1280×720 (16:9) with "contain", is retimed to the scene's voice and
+    overlaps and scaled to 720×1280 (9:16), 1280×720 (16:9) or 886×1920 (`886x1920`, the App Store's app preview
+    at Apple's size, aidemo's `app-store-preview`; #1230) with "contain", is retimed to the scene's voice and
     300 ms within 0.5x-1.6x, its last frame held when still short and its tail trimmed when still long; a scene
     over a segment `freezedetect` fails on is kept whole, with a warning. A tap's ring, autodemo's ripple (MIT,
     `third_party/autodemo`), is drawn for 0.5 s from the tap's step, its point scaled from the screen's pixels
-    to the video's; each scene's voice is padded to its scene's length, captions (an ASS file) burned in when
-    given, and the MP4 (H.264, AAC, 30 fps) written in a work folder and renamed into place whole. Its tests make
+    to the video's, and each scene returns it (`SceneResult.Ring`: start, center and size in the video's pixels)
+    for the captions to keep clear of; each scene's voice is padded to its scene's length, captions (an ASS file)
+    burned in when given, and the MP4 (H.264, AAC, 30 fps) written in a work folder and renamed into place whole. Its tests make
     a take whose every frame carries its time and whose voices are tones (a fake speech), and measure each
     scene's cuts, retime, hold, ring and voice in the video; CI runs them on the pinned build. A take with taps
     and no `screen` (filmed before the node recorded it) is made without rings, with a warning.
-  - Videos and revisions (`internal/controlplane/videos`, migration 00126). A **video** belongs to one take (one
-    row of `videos`, its take unique); each make or change request adds an immutable **revision** (`video_revisions`:
-    rev 1, 2, …, its parent, the lines, voice, captions and aspect it is made with, the provider, model and voice
-    that spoke it, its length, warnings and state). States: `queued`, `voicing`, `composing`, `captioning`,
+    Compose also draws a frame around the picture when `Input.Frame` asks for one (#908 part 2; a revision's
+    stored look says which, and `full` draws none, the picture filling the video as above, stream for stream). The chromes
+    are `full`, `none`, `android` and `iphone`, with padding (0-400, default 48), radius (0-80, default 40 for a
+    device and 14 for none), shadow and safe_top (`frame.go`, aidemo's frameLayout, MIT). The layout is in a phone's
+    dp, 360 wide, and the canvas grows to the video's aspect. The hole is the anchor, each of its values rounded to
+    even pixels (agent-demo-video's even, MIT). The window (with a 46 dp status strip when safe_top), the bezel
+    (14 dp), the radii and the camera cut-out (a punch-hole dot or an island) are derived from it. The frame's PNG
+    is drawn in Go with the standard library (`plate.go`): autodemo's background (one of its 11 templates, default
+    midnight, or two colors; `background.go`), aidemo's two shadows blurred by three box passes, the bezel, the
+    window, the hole left transparent and the camera on top. Each scene's footage is scaled to exactly the hole's
+    size, rings are drawn on it, and then it is padded onto the video at the hole and the PNG overlaid. A segment
+    of another shape than the first (the phone turned) is refused with `ErrTurnedTake`, not padded with bars; the
+    hole's own rounding is not counted as another shape (a contain fit into the unrounded hole leaving ≤ 2 px).
+    A ring's place and size follow the hole. `compose.Frameable` tells from the take's record alone whether a frame
+    can be drawn on it. `compose.Still` writes a JPEG of the take's frame at its first step
+    (or one frame before the take's end) drawn the same way, with an ASS file's captions as they are at a given
+    instant. Its frame is the one that covers that instant: the last frame to start at or before it, even a single
+    frame at 0 ms. The still is made limited-range yuv420p, as the encoder makes the video, before its captions are
+    drawn, and is put at the instant plus half a millisecond on a 1/2000 timebase, so a cue that starts at that
+    instant shows (libass is given whole milliseconds, truncated; #937). Tests compare the PNG with goldens Chromium drew from aidemo's frame HTML and autodemo's
+    `background()` (`compose/testdata/frames`), and check in the made video that the hole shows the picture and
+    only the hole does, where a ring lands, and that a turned take is refused.
+    Compose lays a music track under the voice when `Input.Music` names one (#910 part 1, #1039; the runner passes
+    the track a revision's look names, below): its file, its decoded length and a gain of −20 to +10 dB. Without music the mux's command is as before, stream for stream. `compose.Measure` decodes a
+    file's first audio stream strictly (`-xerror`, optionally bounded by `-t`) through ebur128, read from ffmpeg's
+    stdout (`-progress pipe:1`, capped at 32 MB, refused unless it ends with `progress=end`, ffmpeg run in a process group of its own that is
+    killed whole at the context's deadline, its stdout closed then even while a child holds it): integrated LUFS, the
+    largest true peak (linear; `TPdB` is 20·log10 of it) and the decoded length. With music, the voice's chain is
+    written as `voice.wav` and measured; its gain is min(−16 − I, −1.5 − TP) (Kinocut, Apache-2.0,
+    `third_party/kinocut`). The bed (`bed.go`, Kinocut's loop) is the track made stereo 44.1 kHz float, cut at the
+    video's length T or, when shorter, played ⌈(T − 1.5)/(L − 1.5)⌉ times (at most 100) with 1.5 s equal-power
+    crossfades, written as `music-bed.wav` (pcm_f32le, 352 800 B/s) after checking 400 MB + that much free disk
+    (`Input.FreeBytes`, else `platform.FreeBytes`). It is measured over T: at −70 LUFS or under, the video is made
+    without music and with a warning; otherwise its gain sets it 3 LU under the voice plus the track's gain, capped
+    at +24 dB with a warning. The bed is ducked to 0.25 under each scene's clip (spans less than 0.6 s apart
+    merged; down over 0.15 s, up over 0.4 s; HyperFrames' duck, Apache-2.0, `third_party/hyperframes`) by a volume
+    expression evaluated every 256 samples, and faded out over min(1.8 s, T). The voice, made stereo, and the bed
+    are mixed by `amix normalize=0 duration=first`, normalized by the master (#1230 row 2) and encoded as AAC 192k,
+    the graph read from `mix.graph` (`-/filter_complex`). The master is aidemo's loudnorm to −16 LUFS integrated,
+    −1.5 dBTP, LRA 11, aimed by a first pass that runs the same mix through `loudnorm print_format=json` (graph
+    `measure.graph`) and hands its measure to the second as `measured_*` with `linear=true` (Kinocut's two-pass
+    loudnorm): one gain when it keeps the true peak under −1.5 dBTP, else loudnorm's dynamic mode; a mix it cannot
+    measure gets one pass. #910's `alimiter` at −3 dBFS at 176.4 kHz stays after it, for AAC's overshoot.
+    `Music.NoMaster` and `NoDuck` are the controls a test renders beside a revision; the runner sets neither. The
+    made video is measured into
+    `Result.Music` (the voice's and the bed's loudness and gains, the output's LUFS and dBTP); a true peak over
+    −1 dBTP, a loudness more than 2 LU off −16, or a failed measurement is a warning. Tests make their audio with
+    lavfi and measure, against a control mixed without the duck, the duck under each clip and its 300 ms gaps,
+    the release between spans 1 s apart, the gains, the loop's seams, sizes and formats, and the peaks; a fake
+    ffmpeg locks the no-music mux's arguments; a speech-like voice whose clicks cap its gain measures −20.9 LUFS
+    without the master and −16 ± 1 with it.
+    Compose puts a title card before the scenes and an end card after them when `Input.Cards` holds them (#1230
+    row 1, `cards.go`): each `{title, subtitle?, cta_url?, duration_ms}` (0.5-10 s; title 2.6 s and end 3.0 s by
+    default; words at most 80, 120 and 200 characters, one line), in an accent (#rrggbb, default #6c8cff). A card is
+    the look's background painted on the video's whole size, its words an ASS file libass draws in the middle within
+    78% of the width (aidemo's card: the accent's rule over the title at W/17 in Be Vietnam Pro Bold, the subtitle at
+    W/40 in Medium; agent-demo-video's URL in the accent). Each of the three is fitted to that width by its font's
+    own advances (`cardfit.go`, agent-demo-video's hookLayout): wrapped at its spaces, shrunk about 5% at a time to
+    the subtitle's size, and a word still too wide (a store URL, up to 200 characters) broken where it reaches the
+    width; then, while the whole block (the rule's gap and every line at its Fontsize) is taller than half the
+    card, all three shrink together about 5% at a time (`cardLayout`, hookLayout's block bound), so the longest card
+    the API allows stays inside at 9:16 and 16:9. The lines are broken in the ASS and libass does not wrap them
+    again. The card is looped for its whole frames and faded in from and out to
+    black over min(350 ms, a third of it). The cards and the framed picture are joined by one concat filter and
+    encoded once; then the scenes' `OutStartMs` and rings move after the title card, so the voice (delayed by
+    `adelay` and padded to the end), the duck and the captions start there, and the bed and its fade run under both
+    cards. `Result.TitleMs`/`EndMs` say their lengths, and `ThumbnailAtMs` is the title card's first whole frame
+    (the runner's thumbnail is taken there, not on the fade's black). `compose.CardStill` writes a JPEG of a card
+    between its fades, for the look sample.
+  - Videos and revisions (`internal/controlplane/videos`, migrations 00126 and `video_looks`). A **video**
+    belongs to one take (one row of `videos`, its take unique); each make or change request adds an immutable
+    **revision** (`video_revisions`: rev 1, 2, …, its parent, the lines, voice, captions, aspect and look it is made
+    with, a voice pin, the provider, model and voice that spoke it, its length, warnings and state). States: `queued`, `voicing`, `composing`, `captioning`,
     then `review`; `approved` or `changes_requested` by the owner; `failed` with its stage and cause. At most one
     revision is approved: approving another moves it back to review; an approved revision is never changed, and
-    a change request on one is refused. A make of a take with a video adds a revision with the latest one's lines
-    (a retry of a failed one); requested_by and request_id make a make or change request safe to repeat. One
+    a change request on one is refused. A make of a take with a video adds a revision with the latest one's lines;
+    requested_by and request_id make a make, change request, look change or retry safe to repeat. One
     **runner** goroutine makes the queued revisions one at a time, the oldest first, claiming each by a conditional
-    update from `queued` to `voicing`; at its start a revision found `voicing`, `composing` or `captioning` is
-    failed `interrupted` at that stage and its files removed, so no paid speech is asked again on its own. At most
-    10 revisions wait; one has 20 minutes and does not start with less than 400 MB free. Voicing goes through
-    `speech.Service` in Vietnamese (`vi`), one clip per scene: the first text-to-speech provider of the owner's
+    update from `queued` to `voicing`. A stop cancels the render and leaves its stage in the row. At startup,
+    a revision found `voicing`, `composing` or `captioning` has its `attempts` incremented and its revision files
+    removed (issue #1328). It starts again at voicing with the voice already chosen and reuses cached clips. The
+    third stop fails it as `interrupted` at that stage. A stage error fails it immediately. At most 10 new revisions
+    may be queued; each run has 20 minutes and does not start with less than 400 MB free. On Linux video ffmpeg
+    processes start with a nice adjustment of 10. Voicing goes through
+    `speech.Service` in Vietnamese (`vi`), one clip per scene, at the revision's speed (`speed`, 0.7-1.3 or 0 for the
+    provider's own, chosen in the make dialog or `hypomnema videos make --speed`, which refuses one out of range, and
+    kept by a look change, a retry and a revision of changed lines; issue #1285, the owner 2026-11-27): the first
+    text-to-speech provider of the owner's
     order that is on and answers speaks the first scene and then every other one, with the voice asked or that
     provider's voice for videos (Settings → Gateway → Audio); a later failure fails the revision at `voicing`, with
     no voice of another provider mixed in. Clips are kept in `videos/.voice/` by the hash of their text, provider,
-    model, voice and language (aidemo's voiceHash, ported) and reused by any later revision. Composing is
-    `compose.Compose`; captioning transcribes each scene's clip with its words' times through the speech service,
-    joins Soniox's tokens into words, moves them to the scene's place on the video and keeps them within it, cuts
+    model, voice, language and speed (none at the provider's own) (aidemo's voiceHash, ported) and reused by any later
+    revision; the model is the owner's choice for that provider (issues #1283, #1285). Each line is asked with its
+    words' times: ElevenLabs answers its alignment (`/with-timestamps`), Soniox its WebSocket's timestamps (issue
+    #1285), and the words built from them are kept beside the clip (`<clip>.words.json`), so its captions need no
+    transcription; an answer without them has its clip transcribed at captioning, as before. The word times are
+    removed before the clip is spoken again. A revision made from another (a look change, a retry) is **pinned**
+    (`pin_provider`, `pin_voice`, `pin_model`, migration of #1283): only that provider is asked, with exactly that
+    voice, even an empty one, and that model (empty, as for a pin made before: the model the revision was spoken
+    with, else the provider's default), and the owner's audio settings are not
+    read. Composing is `compose.Compose`; captioning takes each clip's kept word times, or transcribes the clip
+    with its words' times through the speech service, joins Soniox's tokens into words, moves them to the scene's place on the video and keeps them within it, cuts
     cues by aidemo's rules (2 lines of 38 characters, at most 12 words, 1-6 s, broken at a sentence end, a clause's
     punctuation or a conjunction; `videos/captions`, ported from src/captions.ts, scene by scene so no cue crosses
     one), writes them as an ASS file with one event for each stretch in which the spoken word is the same, that
     word in #FFD400 (demotape's highlight and word timing normalize, ported), and burns it in with the font of
-    part 1 (`compose.Burn`). A scene with no word times fails the revision at `captioning`; with captions off the
+    part 1 (`compose.Burn`): the preset `legacy` ("Classic"), the look of every revision made before the looks, byte for byte in its own
+    position; a position chosen sets its style's alignment and vertical margin to the presets' offsets. The
+    other caption presets (`captions.Render`, #908 part 1): demotape's
+    eleven (`presets.go`, its macOS fonts mapped to the bundled ones) and aidemo's `bar`, Clean the default;
+    position `preset`, `bottom`, `lower_third`, `center` or `top`. Each is laid out as demotape's drawBlock (`styled.go`):
+    an em of 5 % of the height (6.2 % animated) times the preset's scale, at least 20 px, given to libass through
+    the font's OS/2 win metrics (a small OS/2 and head reader; text estimated with `x/image/font/sfnt`, then every
+    block drawn once by the pinned ffmpeg's libass at its place on a frame the video's size, its drawn width read
+    back, and shrunk and drawn again until it fits and no block has moved since it was drawn, so `captions.Render` takes the ffmpeg tools; a word folded by NFKC and uppercased in full (ß to SS), and a
+    character the font lacks left out, so libass never falls back to a font of the machine), at most 2
+    words a line on a tall video, stepped through windows of the cue, each word at least 0.42 s (one or two words
+    at a time) or 0.14 s; the block, as drawn, at most 0.94 of the width (shrunk, then squeezed with `\fscx` at the
+    floor); a box as a `\p1` rounded rectangle, each line an `\an8\pos` event; a cue at the bottom moves to the top,
+    whole, if its ASS-rounded events and a tap's ring share a drawn 30 fps frame and the ring reaches it. As demotape,
+    only the first cue that covers an instant is shown, so cues whose words overlap in time are never drawn over
+    each other. Tests burn each preset on a grey frame with the pinned ffmpeg and measure
+    the box, the width, the colors, the placement and the font libass picks. A clip with no word times fails the
+    revision at `captioning` at once, before another clip is heard; with captions off the
     stage is skipped. While a revision is voiced, composed or captioned, it says how many of its scenes that
     stage has done (`progress {scenes_done, scenes_total}`, kept in memory as aidemo's job keeps its count, reset at
     each stage). The first frame is the revision's thumbnail. Everything is made in
     `videos/<video>/<rev>/.work/`, the thumbnail then the MP4 renamed into place only once whole; any failure
     removes the revision's folder. A video with a revision queued or being made is not deleted, nor is its take
     (409).
+  - The look of a revision (#908 part 3, #937; `videos/look.go`, `remake.go`, `preview.go`): `video_revisions.look`
+    holds the resolved snapshot the runner draws as it is: captions `{preset, position}`, frame `{chrome, padding,
+    radius, shadow, safe_top}`, background `{preset}` or `{colors: [a, b]}`, and `fell_back_from` when a frame fell
+    back. The migration gave every revision before it, queued ones included, `{"captions":{"preset":"legacy"},
+    "frame":{"chrome":"full"}}`. A look is sent by section; only a section sent is explicit, and its fields left out
+    take the references' defaults (aidemo's frame: chrome none, padding 48, radius 40 for a device and 14 otherwise,
+    a shadow; demotape's Clean; autodemo's midnight). A make takes the sections not sent from the saved default
+    (`video_settings`, one row, first Clean, android, midnight); an owner's make that sends sections merges them
+    into the default in the same transaction, never on a replay, an agent's make or a fallback. A make without a
+    look keeps the request hash it had before. A change request with new lines copies its revision's look. A
+    **look change** (`ChangeLook`) and a **retry** (`Retry`) queue a revision numbered after the latest, the one
+    they start from as its parent and unchanged, with its lines, aspect, captions on or off and voice: a look
+    change of a made revision (review, approved, changes_requested) takes the sections not sent from its look and
+    pins the provider and voice it was spoken with; a retry of a failed revision keeps its look and its pin, or pins
+    the provider and voice that spoke its first scene, recorded as soon as that scene is spoken. A video whose take was deleted is refused (409). On
+    a take whose phone turned, a frame sent is refused (409); one from the default or the source is stored `full`
+    with `fell_back_from`, and the made revision warns. The **look sample** (`Preview`) resolves the look as a make
+    does, or as a look change of `rev`, and draws it with `compose.Still` over the take's frame at its first step,
+    with the line's captions (the revision's first line, else the latest's, else the take's first scene) as its
+    second word starts, the words timed at demotape's 14 characters a second (`captions.SynthesizeWords`, ported):
+    one at a time, refused as busy after 5 s of waiting, timed out after 20 s, its ffmpeg killed when the client
+    goes. It shows the look, not a frame the video is sure to show. `Looks` is the catalog: the presets, Classic
+    included, the backgrounds, the chromes and the default, whose `music` is its only trace of the library.
+  - The music library and a look's music (#910 part 2, #1040; `videos/music.go`, migration `video_music`). The owner
+    uploads tracks; none is bundled and nothing has music until a look names a track. A track is a row of
+    `video_music` (id `mus_…`, name, file, media type, decoded length, bytes) and an immutable file
+    `videos/music/<id>.<ext>` (`videos.MusicDir(database)`). An upload is received one at a time; it is refused
+    before its body is read when the library's files plus it pass the 5 GB quota (owner, 2026-11-21) or the disk
+    has less than 400 MB plus it free, or its free disk cannot be read; it is streamed into `<id>.*.part` there,
+    synced, refused when under 400 MB is left after it, typed by ffprobe (`compose.ProbeFile`: exactly one audio
+    stream and no video, a cover picture, chapters and other data streams aside; mp3 `audio/mpeg`, an ISO base
+    media file whose major or a compatible brand is an M4A or MP4 one (M4A, M4B, mp41, mp42, isom, iso2-iso6; the MP4
+    Registration Authority's), and whose major brand is no 3GPP or 3GPP2 one (3gp*, 3g2*), with AAC `audio/mp4`, wav with PCM `audio/wav`, flac `audio/flac`, ogg
+    with Vorbis or Opus `audio/ogg`; ALAC, QuickTime's MOV and the rest refused) and decoded whole by `compose.Measure` (`-t 1201`, 60 s at
+    most): its length is the decoded length, 10 s to 20 minutes, and silence (−70 LUFS or no peak) is refused.
+    Then it is renamed, the folder synced and the row inserted. A full disk anywhere, ENOSPC from a file or
+    SQLite's SQLITE_FULL (`sqlite.IsFull`), is `ErrDiskLow`; whatever fails removes the file. At start, inside
+    `videos.New`, so before the API and the runner, the folder loses its `*.part` and its files with no row; a row
+    with no file is listed `missing`. A delete, under the lock a make takes and in one transaction, is refused
+    (409) while a revision queued or being made names the track, and sets the saved default's music to none only
+    when it names this track; the file is removed after the commit, and one whose remove failed counts in the
+    quota until the next start removes it. A look's `music` is a snapshot, `{track, name, length_ms, gain_db}`
+    (gain −20 to +10 dB, 0 when left out), absent for none. A music section sent must carry its `track` (`none` or
+    an id); a sent track deleted is refused (409). A track taken from the default or the source (a make, a look
+    change without music, a retry, changed lines) that was deleted is stored as `{track: "none", fell_back_from:
+    {track, name, length_ms}}`, checked while the revision is queued under that lock, and the made revision warns.
+    The made revisions of a deleted track keep its name and length. The runner gives compose the track's file and
+    length and the look's gain, with the Service's free-disk function for the bed's check. Agents' `video_make` is
+    unchanged: their videos take the default's music.
+    A look's `cards` (#1230 row 1) is `{accent, title?, end?}`, each card `{title, subtitle?, cta_url?,
+    duration_ms}`, absent for none. A cards section sent replaces the source's whole: a card left out is none (so
+    `cards: {}` takes them away), its accent left out #6c8cff, its length 2600 ms for the title card and 3000 for the
+    end card; words are trimmed. A look change, a retry or changed lines keep the source's cards. A make's cards are
+    never saved in the default (a video's words, not a style; an agent's make takes the default), and the runner
+    gives compose the stored cards with the look's background.
+  - Templates (#1230 rows 3-5, `videos/templates.go`, `videos/templates/*.json`;
+    [research](docs/research/2026-11-27-video-templates.md)): a **template** is a JSON document embedded in the
+    binary and read at start, refused when a field is unknown, an aspect not made, a card without words or its look
+    not one: `{id, name, use_case, length {min_s, max_s}, aspects (its default first), captions, sections [{name,
+    purpose, words}], look, from}`, where `look` holds the sections of a look it sets, its `cards` always (`{}` for
+    none; a card's `title` and `subtitle` are its words, `{title}` in them the video's title), and `from` what it is
+    learned from. Five are built in, in
+    their files' order: `app-ad` (15-30 s, 9:16, an end card), `feature-announcement` (30 s, 9:16 or 16:9),
+    `product-walkthrough` (60-90 s, 16:9, a title card and an end card), each end card a call to action over the
+    video's title as aidemo's outro (`Tải ứng dụng ngay` and `Dùng thử ngay`, Vietnamese words inferred), `onboarding` (20-60 s, 16:9) and
+    `app-store-preview` (15-30 s, 886x1920, frame full, no captions). A section's seconds are its words at 2.5 a
+    second (aidemo's figure). A make or a look sample with `template` takes its first aspect when none is sent (one
+    sent must be one of its), its captions when none is sent, and its look's sections where the request sends none,
+    over the saved default; `{title}` in its cards' words is the video's title (the request's or the take's on a
+    first make), each field then cut to its longest (80 and 120 characters) at a space. The request hash adds the template; an owner's make saves only the
+    sections it sent in the default, never the template's. A look sample refuses a template with `rev`.
+    `Service.Templates` lists them with the look each starts from over the saved default now, cards apart with
+    their words as stored.
   - Access to videos: the owner's (`clientapi/videos.go`, owner tokens only): `GET /videos`, `POST /videos`
-    `{take, title?, aspect?, captions?, voice?}` with an Idempotency-Key, `GET` and `DELETE /videos/{id}`, `POST
+    `{take, title?, aspect?, captions?, voice?, look?, template?}` with an Idempotency-Key, `GET /videos/looks`, `GET
+    /videos/templates` (each template with its `words`, its sections' `seconds`, its `look` over the saved default and
+    its `cards` as `{accent, title?: {duration_ms}, end?: {duration_ms}}`), `POST
+    /videos/preview` `{take, aspect?, captions?, look?, template?, rev?, card?}` answering `image/jpeg`, the look's `title` or
+    `end` card in place of the picture with `card` (409 when the look has no such card; busy `rate_limited` with
+    Retry-After 1, too long `timed_out` 504, no ffmpeg `unavailable`), `POST /videos/{id}/revisions/{rev}/look`
+    `{look}` and `POST /videos/{id}/revisions/{rev}/retry`, each with a required Idempotency-Key and answering 201 with the
+    video, `GET` and `DELETE /videos/{id}`, `POST
     /videos/{id}/revisions/{rev}/approve`, `POST /videos/{id}/revisions/{rev}/changes` `{lines?, note?}` with an
     Idempotency-Key (a note alone is kept and starts nothing; changed lines queue a new revision, the other lines'
     clips reused), `GET /videos/{id}/revisions/{rev}/video.mp4` with Range requests and `GET
     .../thumbnail.jpg`, in review, approved or changes_requested; `hypomnema videos list|get|make|request-changes|
-    approve|delete|download`. An agent (a worker or a Bot's pi) has `video_make {take, request_id?}` and
-    `video_get {video}` (`agentapi/videos.go`), listed and called on the control plane's tools route apart from
+    approve|delete|download|look|retry|looks|templates|preview` (`make` and `preview` take `--template <id>`), where `make`, `look` and `preview` send only the look's
+    sections whose flags are given (`--caption-preset --caption-position --chrome --padding --radius --shadow
+    --safe-top --background --background-colors`, and `--music <id|none>` with `--music-gain <dB>` on `make` and
+    `look`; `--music-gain` alone is refused; `--title-card <title>` and `--end-card <title>`, each with
+    `-subtitle`, `-url` and `-ms`, `--card-accent`, and `--no-cards`; a card's field without its title is refused;
+    `preview --card title|end`). The music library (#910): `GET /videos/music` `{tracks, used_bytes,
+    quota_bytes}`, `GET /videos/music/{id}/audio` with its stored type, `nosniff` and Range requests, `DELETE
+    /videos/music/{id}` (204, 404, 409), and the upload `POST /api/v1/videos/music?name=…` on a route of its own
+    outside the contract's validator (which reads a whole body first), described in `ListVideoMusic`: owner only
+    (401/403), sent as `application/octet-stream` as a meeting's recording is (400 otherwise, so a page of another
+    origin cannot send one as a simple request with the session's cookie), its Content-Length required (411) and at
+    most 64 MB (413), then the service's busy (429, Retry-After 5), quota and disk (507 `insufficient_storage`)
+    checks, all before a byte of the body is read, and 201 with the track. Its answers say `Connection: close`, so
+    Go's server answers a refusal at once instead of first reading a body left unread (a chunked one, or one under
+    256 KB); `hypomnema videos music add|list|rm`. The web's "Make again" of a failed revision is a
+    retry. An agent (a worker or a Bot's pi) has `video_make {take, template?, request_id?}`,
+    `video_get {video}` and `video_templates {}` (`agentapi/videos.go`), listed and called on the control plane's tools route apart from
     the phone and its lease, for the takes it filmed only: the video's id, state, length, lines and the owner's
-    latest note, never a file or a link. Settings → Gateway → Audio has a voice for videos for each provider
+    latest note, never a file or a link. `video_templates` lists each template's id, name, length, aspects, captions,
+    cards, use case and sections with their words and seconds; a make with a template answers what it was made
+    with and the take's words at 2.5 a second with the cards against the template's length (aidemo's lint estimate). Settings → Gateway → Audio has a voice for videos for each provider
     (`PUT /gateway/audio/providers/{provider}/voice` `{voice}`, `hypomnema audio voice <provider> [voice]`; the
     column `voice` of `gateway_audio_providers`). The runner records speech and transcription through the gateway's
     audio usage path (see "Audio").
@@ -982,11 +1449,47 @@ sequenceDiagram
     Machines: cards or a table, the kind and state chips, a search, "Show more" for the next page, read again every
     3 s while an item shown is in progress; a card shows the first frame, or a placeholder with REC or PAUSED while
     the take is filmed. `/studio/takes/:id` and `/studio/videos/:id` open a take's and a video's tab on a page of
-    their own. A take's tab has Make video (voice, captions, 9:16 or 16:9, an Idempotency-Key), and Video once it
+    their own. A take's tab has Make video (a template, voice, captions, 9:16, 16:9 or App Store's 886 × 1920, an
+    Idempotency-Key), and Video once it
     has one; in a pane the video opens as a `video` tab beside the take's. A video's tab follows the revision being
-    made, stage by stage and scene by scene, a failure with its stage, its cause and Make again; a made revision
-    plays with its lines editable and a note, Approve and Request changes, a switch between revisions and the MP4's
-    download.
+    made, stage by stage and scene by scene, a failure with its stage, its cause and Make again (the retry route); a
+    made revision plays with its lines editable and a note, Approve and Request changes, Change look, a switch
+    between revisions and the MP4's download. Make video and Change look have a Look section (#908 part 4, #938;
+    `look-section.tsx`, `look-state.ts`, `use-look.ts`, `change-look.tsx`): the caption style and position, the
+    frame (full, plain, Android, iPhone, shadow, status strip) and a background, a swatch for each of autodemo's
+    templates painted by a port of its `background()` (`backgrounds.ts`, MIT) or two colours; padding and radius
+    are only in the API and the CLI. The fields start from `GET /videos/looks`' default or the revision's look, and
+    only the sections that differ from where they started are sent, to `POST /videos`, `POST
+    /videos/{id}/revisions/{rev}/look` and the look sample alike, so a section left alone stays the default's or the
+    source's (a default frame on a turned take falls back to full; a frame sent is refused with its 409 shown). The
+    look sample (`POST /videos/preview`, with `rev` for Change look) is a query keyed by its body: a change aborts
+    the sample being drawn and only the latest answer is shown; a refusal (429, 503, 504) shows the server's
+    message. Change look is disabled until a section changed. The Look's last group is Music (#910 part 3, #1041;
+    `music-group.tsx`, `music-state.ts`, `use-music.ts`): the library of `GET /videos/music` as rows to pick from,
+    No music first, with each track's length and size and what the library holds of its 5 GB; a track plays from
+    its audio endpoint in one `<audio>` of the group, a type the browser's `canPlayType` refuses, or a file it fails
+    to play, showing the track's error state; a track's delete asks first and shows a refusal (409); "Add music…"
+    uploads a file to `POST /api/v1/videos/music?name=<the file's name without its extension>` as
+    `application/octet-stream` through the web's client and picks it, a refusal (411, 413, 429, 507) shown in the
+    server's words, or in the route's when the answer is not the server's (a proxy's page). A track the look names
+    that the library lost is listed as "(deleted)", with what the server does with it, a missing file as
+    "missing", and a look that fell back says so. The level moves the gain from −20 to +10 dB. The music is sent as
+    `{track, gain_db}` only when changed, and never to the look sample, which it does not change. Its browser tests
+    write their own test audio (`web/tests/audio.ts`: WAV, MP3, FLAC, Ogg Opus; an m4a by the browser's recorder).
+    After Music, Cards (#1230 row 1, `cards-group.tsx`): a switch each for the title card and the end card, with
+    its title, a line under it, a URL and its seconds (0.5-10), and one accent colour; the section is sent as
+    `{accent, title?, end?}` when changed, empty words left out. Over the look sample, Step, Title and End (the
+    cards that are on) choose what it draws: a card is asked with `card` and the cards section, the picture without
+    the cards, and a card with no title yet is not asked for. A card's sample carries that card alone, as the
+    contract's `card` says to send it (the contract checks every card sent and refuses one with no title, 400), and
+    the service draws only the card shown.
+    Make video's first field is its Template (#1230 row 5, `template-picker.tsx`, `template-state.ts`; a picker is
+    an inference, as no reference has one): None or one of `GET /videos/templates`, with the chosen one's use case,
+    length, shapes, captions and cards and its sections with their words and seconds. Picking one sets the shape to
+    its first and the captions to its own, disables the shapes it is not made in, and starts the Look's fields from
+    its look, its cards' words with `{title}` the video's title (the take's before the first make), cut as the server cuts
+    them; the make and the sample carry `template`, and only the sections changed from that start. None gives back the
+    shape and captions the owner had before the first template, where the owner left the template's.
 - Chats (`orchestration/chats.go`, issue #41 PR 3, after Omnara;
   [research](docs/research/2026-11-09-chat-storage.md)): the owner's conversations with pi. Every message is kept
   (`owner`, `coordinator`, `tool`, `system`; replies and tools with JSON `parts`); owner messages and wake-ups wait
@@ -1010,8 +1513,9 @@ sequenceDiagram
   folder through the folders' helper, then `run/<chat>` and `sessions/<chat>` through `HYPOMNEMA_CHAT_RM_COMMAND`; a
   file that stays is logged and named in the answer's `files_left`, and the chat stays deleted. Each
   event of such a Run that needs a coordinator (a Task ended or was blocked, a question to the coordinator, an
-  escalation, the Run ended) adds one wake-up to the chat, unique per event. A `task.status` event's `reason` is why
-  the Task is blocked, or why it failed. Reading a chat's messages (the list and the stream) joins each event-backed `wake` row
+  escalation, the Run ended) adds one wake-up to the chat, unique per event. In each chat's write transaction,
+  `ChatRunEvents` reads eligible events using the cursor from saved wake-ups in one query. A `task.status` event's
+  `reason` is why the Task is blocked, or why it failed. Reading a chat's messages (the list and the stream) joins each event-backed `wake` row
   with its event in the same query (issue #303) and sends it as `ChatMessage.wake`: the event, its Run, Task and
   question, the status, the reason and an escalation's kind; the event never changes, so nothing is kept in step.
   pi reads the row's text. The web draws a wake row as a card across the lane (after t3code's
@@ -1019,9 +1523,9 @@ sequenceDiagram
   the status in words, and the Task or Run by its title as a chip that opens the Task's panel over the chat (the
   page's `?task=`, as the Team page's) or shows the Run docked above the composer (below); a Run the chat does not
   dock opens its own chat, or, with no chat, its first Task's panel (issue #327).
-- **Run custody** (issue #969, `orchestration/run_custody.go`): the client API assigns a new interactive Run to the
-  named chat or the main Bot's main chat (creating it if needed), and keeps the creator and the supervisor's
-  registered coordinator token ID. A Bot uses its own chat, a script Routine stays chatless, and other external
+- **Run custody** (issue #969, `orchestration/run_custody.go`): the client API assigns a new interactive Run to a
+  chat (Run routing, below), creating a Bot's main chat if needed, and keeps the creator and the supervisor's
+  registered coordinator token ID. A script Routine stays chatless, and other external
   coordinator tokens cannot create an interactive Run. A read-only Routine chat cannot be a destination. Retry of
   the same create does not resolve the default again.
   Only the owner can adopt a specific open, unbound Run; another live coordinator's Run or an ambiguous chatless
@@ -1038,6 +1542,65 @@ sequenceDiagram
     From: Orca `a5c191cc0`, `send-point-to-point.ts:194` (commit before waking), and t3code `d2606600`,
     `Orchestrator.ts:16532` (reoffer persisted completion messages). The per-Run cutoff is specific to Hypomnema's
     shared chat cursor. See the [reference comparison](https://github.com/kl3inIT/hypomnema/issues/969#issuecomment-7029495213).
+  - Run routing (issue #1334, `routeRun`): a Bot owns repositories (`bot_repos`: host and path, the path compared
+    without case, a repository at most one Bot's, `ON DELETE CASCADE` with the Bot; `SetBotRepos`, the owner's
+    `PUT /bots/{bot_id}/repos`, `bots set --repos`, the Bot page's Repositories; the main Bot owns none and a claim
+    on another Bot's repository is a conflict naming it). A new Run's chat is, in order: the chat named (`--chat`,
+    `chat_id`; `chat`); from a Bot chat whose Bot owns the repository, or owns none on a repository no Bot owns (or
+    with no repository), that chat (`own_chat`); the main chat of the Bot that owns the repository (`repo_owner`);
+    else the main Bot's main chat (`default`), also for a Run of a Bot that owns other repositories. `runs.routed_by` keeps which, shown as the Run's `routed_by` and printed by `runs create`. A Bot
+    chat's Run that goes to another Bot keeps the coordinator token (the one every pi's token is made under, so the
+    receiving Bot's pi changes it and the creating pi does not); the receiving Bot's chat gets one undelivered notice to
+    plan it and the creating chat a line (not given to pi) naming the Run and the chat. A Run is not moved after it
+    is made; a Routine's script Run stays chatless.
+    From: OpenClaw `3320cd365`, `src/routing/resolve-route.ts:317-326,578-602` (`matchedBy`; an explicit target
+    beats bindings, the most specific wins, no match goes to the default agent) and `docs/concepts/multi-agent.md`;
+    Paperclip `9c1fd246`, `packages/db/src/schema/projects.ts:22` (a project's lead agent), `docs/api/issues.md`
+    (one assignee, a second checkout is a 409) and `docs/specs/external-task-protocol.md:634-647` (the route is
+    resolved before the issue is made). The binding by repository is the owner's (2026-11-28); the lines in both
+    chats follow AdoptRun and `moveMainRunsTx`.
+  - A main chat's Runs follow the main chat (issue #1169, `moveMainRunsTx`): when a Bot's main chat changes (New
+    chat, `/new`, `chat --new`, or Set as main chat), the open Runs bound to the former main chat move to the new
+    one in the same write. Each keeps its coordinator token and takes the Run's latest event as its cutoff, as an
+    adoption does; the new chat gets one undelivered notice naming the Runs and telling pi to read each, the
+    former chat gets a line (not given to pi) saying where they went, and the former chat's undelivered wake-ups
+    of those Runs are marked delivered, since its pi's token may no longer change them. Runs of any other chat (an
+    Inbox item's, a Routine's, a Lark chat, or a chat that was not the main chat at the change) stay. Migration
+    `former_main_chat_runs` did this once for the Runs left open on a former main chat before: any chat of a Bot
+    with a main chat other than it that is not a Routine's, a Lark or an Inbox item's chat, since the web and the
+    CLI make every other chat as the main chat. A notice the chat left had not delivered yet stays in it.
+    From: OpenClaw `30fcea7e2`, `src/routing/session-key.ts` (`buildAgentMainSessionKey`, a stable main key a reset
+    gives a new session id) and `src/agents/subagents/announce/subagent-announce-direct-delivery.ts:116-119,184-185`
+    with `subagent-announce-delivery.test.ts:801-816` (a sub-agent's completion goes to the requester's current
+    session read by its key, also after a reset).
+  - One controller per Run: once a Run has a chat, that chat's Bot alone follows up, answers coordinator
+    questions and creates reviews; another coordinator token, or the same parent token from another chat, is
+    refused (`clientapi/policy.go`, `checkPolicy`). The owner's principal is not fenced: the web's session and the
+    CLI's owner token are both `owner` (`clientapi/server.go`), and a question to the owner only the owner answers
+    (`orchestration/questions.go`, `AnswerQuestion`). The coordinator guide, not the server, splits the two paths:
+    an owner CLI session hands a Run off (creates it and its first Tasks, then stops) and afterwards only observes,
+    passing a change to the Run's chat (`hypomnema chat --chat`); the chat's Bot handles every event, sends fix
+    rounds and finishes the Run.
+    From: Orca `a5c191cc0`, `orchestration-legacy-coordinator-authority.ts:39-91` (the stored binding writes,
+    another known coordinator is read-only, the binding's owner is admitted); OpenMausBot `71ada2b5`,
+    `server/coordinator.ts:63-64` (the requester is woken). Applying it to the owner's CLI session is inference the
+    owner accepted on 2026-11-20.
+  - A review's wake carries the verdict, the pull request, the merge state and checks, and the command that reads
+    the findings (`reviewWakeText`); the control plane sends no follow-up to the author by itself, the Run's
+    chat decides the fix (issue #967 folded in). That enriched wake comes only when the review leaves its open Run
+    with no unfinished Task; while another Task of the Run is still unfinished, the review's end sends only the
+    plain Task wake, and the coordinator reads the verdict from `tasks show` (`reviewAfterTask` in
+    `orchestration/review.go`). From: OpenMausBot `71ada2b5`, `server/runtime/envelope.ts:184,255`
+    (the requester checks the report and sends rework); Orca `a5c191cc0`, `src/main/bots/bot-pr-events.ts:1-13`
+    (nothing wakes on a worker's pull request).
+  - A worker's question reaches the chat its Run is bound to, adopted or not: one to the coordinator is a wake-up
+    (`ChatRunEvents`), one to the owner waits docked above that chat's composer (`GET /questions?chat_id=`). From:
+    Orca `a5c191cc0`, `mobile/src/session/native-chat/input/prompts/use-mobile-worker-approvals.ts:60` (a
+    coordinator chat shows its workers' open prompts).
+  - Deleting a chat, by itself or with its Bot (`ForceDeleteBot`), is refused (409) while one of its Runs is open
+    (`ChatHasOpenRuns` in `deleteChatTx`), beside the live-Routine guard; an ended Run is detached as before. From:
+    Orca `a5c191cc0`, `orchestration-legacy-coordinator-authority.ts:63-91` (the stored binding holds); OpenHands
+    SDK `fb565cfe`, `conversation_lease.py:167-209` (a live owner is not displaced).
 - Artifacts (issue #402, `orchestration/artifacts.go`, `internal/shared/artifactpack`, after OpenMausBot's chat
   pages `server/chat-apps.ts`, `app-docs.ts`, `page-files.ts` and `server/pages/bundle.ts`): what a Bot hands the
   owner to look at in its chat, an HTML page or folder, a PDF, an image or any other file.
@@ -1105,21 +1668,26 @@ sequenceDiagram
   - View-only links (issue #745, `clientapi/artifactshares.go`, `orchestration/artifactshares.go`): the owner
     sends an artifact to someone with no account; the link always shows the newest revision (it names the
     artifact, not a revision, as OpenMausBot's published pages and Claude's do) until he revokes it. A link is a row
-    of `artifact_shares` (migration 106: artifact, token, label, created, views, last viewed), as open-webui's
-    `shared_chat`, LibreChat's `SharedLink` and Grafana's public dashboards are; several to one artifact, each
-    labelled for whom it was sent to and revoked alone (Grafana's per-viewer revoke). The token is 32 random bytes
-    in base64url, kept as it is so the link can be copied again (open-webui, LibreChat, Grafana; it shows one
-    artifact whose bytes are in the same database unencrypted). Only the owner makes, lists and revokes links
-    (`POST`/`GET /artifacts/{id}/shares`, `DELETE /artifact-shares/{id}`; a Bot has no tool for it). Revoking
-    deletes the row, and deleting the artifact with its chat deletes its links (`ON DELETE CASCADE`); no expiry,
-    password or pause. `GET /api/v1/shares/{token}` is public, as `CreateSession` is: the title, type, file
+    of `artifact_shares` (artifact, token's hash, sealed copy, label, created, views, last viewed, revoked and why),
+    as open-webui's `shared_chat`, LibreChat's `SharedLink` and Grafana's public dashboards are; several to one
+    artifact, each labelled for whom it was sent to and revoked alone (Grafana's per-viewer revoke). The token is 32
+    random bytes in base64url, kept as a credential is (issue #996, [Credentials](#credentials)): its SHA-256 finds
+    the link, and a copy sealed in the vault (a generic secret named after the link, as an owner-made gateway key's
+    value is) lets the owner copy it again; the lists open it. Without a vault's keys no link is made (503): none is
+    kept by its hash alone. Only the owner
+    makes, lists and revokes links (`POST`/`GET /artifacts/{id}/shares`, `DELETE /artifact-shares/{id}`; a Bot has
+    no tool for it). Revoking marks the row with the reason and deletes its sealed copy; the Vault names a link as
+    its copy's user and refuses to delete it. Deleting the artifact with its chat deletes its links
+    (`ON DELETE CASCADE`) and their copies; no expiry, password or pause. `GET /api/v1/shares/{token}` is public, as `CreateSession` is: the title, type, file
     shown and its media type, newest revision, when it was updated and where its files load from,
     `/api/v1/shares/<token>/files/<rev>/<path>` (outside the contract, no sign-in). That route checks the link and
     that `rev` is the newest on every request (OpenMausBot's `server/page-files.ts`), so a revoke takes effect at
     once and a file of a replaced revision answers 404; it mints no frame token and serves as the frame's route
     does (the same headers, a page with `pagePolicy` naming the link's folder). Opening the page itself counts a
-    view and sets the last view (Grafana's request count, Metabase's anonymous view event); reading the link does
-    not, so the viewer's checks are not counted. Every answer under `/api/v1/shares/` and the web's page
+    view (Grafana's request count, Metabase's anonymous view event), counted in memory and written together each
+    minute and as the control plane stops (`writeShareViews`, as Coder's stats batcher flushes on its ticker and as
+    it exits), the last view at most once an hour; the lists add the openings not written yet;
+    reading the link does not, so the viewer's checks are not counted. Every answer under `/api/v1/shares/` and the web's page
     `/s/<token>` carry `X-Robots-Tag: noindex, nofollow` (LibreChat), `Referrer-Policy: no-referrer`,
     `Cache-Control: private, no-store` (LibreChat) and `frame-ancestors 'none'` (Grafana). An address that sends
     five unknown tokens within an hour is locked as a wrong password locks it (`session.go`'s limiter, its own
@@ -1153,10 +1721,44 @@ sequenceDiagram
   - One Run opens by itself when, opened, it takes at most 30 % of the window with the cards that wait; with
     several Runs, or without the room, every strip starts closed (after t3code's `ThreadDetailsCard.tsx`, which
     shows less when it has less room). That is decided once for a Run; then the strip stays as the owner left it.
-  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left.
+  - With two Runs or more, one row heads their list and folds it in place (issue #1408, after Orca's phone worker
+    dock `MobileNativeChatWorkerDock.tsx`): "9 Runs · 1 needs you", the Runs' count, then how many need the owner
+    and how many failed, and only when none does either and some but not all run, how many run; its icon is the
+    first Run's state. The list starts closed on phones and desktops and only the owner opens it: new Runs or a Run
+    that starts to need him change the counts. In the list, Runs that need the owner or failed come first, the
+    others in their order (Orca's `worker-dock.ts`, without its sort by time). A single Run is its strip, with no
+    row. Questions, Approvals and Connection requests stay outside the list.
+  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left; it opens
+    the folded list too, and brings the strip into view.
 - Bots (`orchestration/bots.go`, issue #169, after OpenMausBot's bot records and OpenClaw's `agents.entries`): a
-  Bot is a row with an id, a name, a model (provider, name, effort, checked as a profile's is, for pi), a persona
+  Bot is a row with an id, a name, a model (provider, name, effort, checked as a profile's is, for pi), instructions
   and a memory. It is apart from the workers' profiles (owner, 2026-11-11).
+  - **One agent spec** (issue #1336, after OpenClaw's one agent entry, `src/config/zod-schema.agent-entry-base.ts`,
+    and Paperclip's one `agents` table): what a Bot and a profile have in common is `profilestore.AgentSpec`,
+    embedded in `orchestration.Bot` and `profilestore.Profile`, and the API's `AgentSpec` schema, which `Bot` and
+    `Profile` take with `allOf`: `instructions`, `provider`, `model`, `effort`, `fallbacks`, `skills`, `skills_off`
+    and the tool switches. A Bot's `instructions` were its `persona`, a profile's its `instruction` (migration
+    `agent_spec` renames `bots.persona` and `profile_versions.instruction` to `instructions`); for one release the
+    API still gives `persona` and `instruction` beside them and reads them when `instructions` is left out
+    (`BotSettings.persona`, a profile YAML's `instruction:`, both refused together), and the CLI's
+    `--persona-file` is `--instructions-file`. `fallbacks` is one thing on both, an ordered `provider/model` list
+    checked by `profilestore.CheckFallbacksTx` (at most five, each served on the agent's runtime, none repeated nor
+    the agent's own model, only after a model of its own); a Bot's must also be gateway models. The editor of a
+    profile whose stored source still says `instruction:` or names backup profiles shows it with `instructions:`
+    and the converted list, and applying that text unchanged makes no new version.
+  - **Versions** (issue #1336, after the profiles' versions and Paperclip's `agent_config_revisions` with
+    `createdByUserId`, `createdByAgentId`, `source` and `rolledBackFromRevisionId`): each save that changes a Bot's
+    settings keeps a row of `bot_versions` (`id`, `bot_id`, `version`, the settings as the setup changes keep them
+    but with the instructions under `instructions`, where the setup changes keep `persona` for their undo's hash,
+    `source` `save`, `restore` or `undo`, `saved_by` `owner` or `main_bot` with its `chat_id`, `restored_from`,
+    `created_at`): `PUT`/`POST /bots`, the undo of a setup change and the owner's grant of a Connection a Bot asked
+    for. A Bot saved before versions keeps what it had as a `before_versions` version at its next save. Its name
+    and memory are not part of a version, as a profile's memory is not part of its versions. `GET
+    /bots/{bot_id}/versions` (`hypomnema bots versions`) lists them newest first to the tokens that read the Bot;
+    `POST /bots/{bot_id}/versions/{version_id}/restore` (`hypomnema bots restore`, the Bot page's Versions) saves
+    one again as a new version, for the owner or the main Bot from its chat (whose restore keeps what the Bot may
+    do with the owner's accounts), as Paperclip's rollback saves a revision's config again. The versions go with
+    the Bot (`ON DELETE CASCADE`).
   - **Ids and names** (issue #466, migration 00085; after the nodes' ids, OpenMausBot's bot ids and t3code's
     project ids). A Bot's id (`bot_` and 26 base32 characters, `platform.NewID`) never changes; its name is only
     shown and may change. Every record names the Bot by its id: `chats.bot_id`, `runs.bot_id`, `routines.bot_id`
@@ -1179,18 +1781,27 @@ sequenceDiagram
   (Chats, above; issue #484), its messages, setup changes and artifacts with it, the Runs, Routines and approvals
   made in them stay without the chat, and the chats' gateway keys are revoked and kept, in that one transaction as for
   one chat. Their files on the coordinator's machine stay. A Bot that Routines or Lark Channels use is refused even then.
-  - **Order and pins** (issue #470, migration 00089; after OpenMausBot's one fleet order with a `pinned` flag and
-    onyx's dense `display_order`). Every Bot has `bots.position`, dense from 0 (numbered by creation when the
+  - **Order and departments** (issue #470, migration 00089; after OpenMausBot's one fleet order and onyx's dense
+    `display_order`). Every Bot has `bots.position`, dense from 0 (numbered by creation when the
     column came, so the main Bot is 0); a new Bot goes last and a removed one leaves no gap. `PUT /bots/order`
     `{bot_ids}` (`ReorderBots`) names the Bots it moves: they take, in the order given, the places they already
     hold together, and every other Bot keeps its place (OpenMausBot's `reorderStable`); it answers every Bot's id
-    in the new order. An empty list, a repeated or unknown id and the main Bot are refused (400). `bots.pinned` is
-    set with `PATCH /bots/{bot_id}` `{pinned}`; the main Bot is not pinned. Both are the owner's alone, not a Bot
-    setting: the main Bot's pi is refused (403), and `PUT /bots/{bot_id}` keeps them. `GET /bots` still lists the
-    Bots oldest first, each with its `position` and `pinned`. A provider change that would
+    in the new order. An empty list, a repeated or unknown id and the main Bot are refused (400). A Bot may be in
+    one **department** (issue #471, after OpenMausBot's departments, `server/routes/sidebar-sections.ts`), a named
+    section of the sidebar kept in `departments` (id, name unique, dense `position`) and named by
+    `bots.department` (NULL for none, `ON DELETE SET NULL`); the departments replace the Pinned section of issue
+    #470, whose pinned Bots the migration put in a department named Pinned. `GET /departments` lists them in
+    order; `POST /departments` `{name, bot_ids}` makes one last with those Bots in it; `PATCH
+    /departments/{id}` `{name}` renames it; `DELETE /departments/{id}` removes it and its Bots go back to none;
+    `PUT /departments/order` `{department_ids}` moves them as `ReorderBots` moves Bots. A name is 1 to 60
+    characters without control characters (OpenMausBot's rule) and one department's (409). `PATCH /bots/{bot_id}`
+    `{department}` moves a Bot, `""` to none; the main Bot is in none (400). A department shares nothing between
+    its Bots. The order and the departments are the owner's alone, not a Bot setting: the main Bot's pi is refused
+    (403), and `PUT /bots/{bot_id}` keeps them. `GET /bots` still lists the Bots oldest first, each with its
+    `position` and `department`. A provider change that would
   leave a Bot's model unserved is refused, as for a profile.
-  - The persona is the owner's text of what the Bot is, without versions, as `SOUL.md` of OpenClaw and Hermes. How
-    to give work to workers is the persona of `coordinator`; the instructions every Bot gets
+  - The instructions are the owner's text of what the Bot is, as `SOUL.md` of OpenClaw and Hermes, kept in its
+    versions since issue #1336. How to give work to workers is the instructions of `coordinator`; the instructions every Bot gets
     (`deploy/coordinator/AGENTS.md`) keep how a Bot works with the owner: the coordinator skill, the wake-ups and
     the language, and that what a document, an
     issue or memory says about the code or a server is checked before it is acted on or given to workers (issue
@@ -1204,7 +1815,8 @@ sequenceDiagram
     issue #789 the tools' own guidance (the Browser part of issue #704, Routines, the artifacts, the skills of
     `gws`, `lark-cli`, `gh`, `glab` and Superset) is in the "Tools" block, which workers get too (Agent tools,
     below); Tools and the owner keeps the coordinator skill, the owner's own Lark account on his turn, the
-    `MEDIA:` line and where the owner finds the Bot's tab beside the chat. The Research before a design part
+    `MEDIA:` line, where the owner finds the Bot's tab beside the chat, and that one message's tool calls run at
+    the same time (pi's default), so a file is not read in the message whose call makes it (issue #1059). The Research before a design part
     (issue #719, the owner's rule of this repository's `AGENTS.md`, 2026-11-17) says that before the Bot answers
     how others do something or proposes a design or a choice, it has a worker clone and read the code of three or
     four mature projects (or reads them itself), compares them with the paths read, recommends one and marks what
@@ -1219,23 +1831,73 @@ sequenceDiagram
     user cannot read the `coordinator` user's home, and the owner reads the memory on the web. The owner edits it
     by hand, as the owner of a reference's agent edits its memory file (owner, 2026-11-11): `PUT
     /bots/{bot_id}/memory` replaces the whole memory with his lines (empty lines and repeats dropped, the same
-    limit), from the Bot's page or `hypomnema memory set`. No journal, no undo.
+    limit), from the Bot's page or `hypomnema memory set`. No journal, no undo. `GET /bots/{bot_id}/memory` reads
+    it, and the three answer the `Memory` a profile's memory has (issue #1336; they answered the whole Bot until
+    then), with `bot` naming it.
   - When pi starts for a chat the launcher makes the Bot's directory (`~/.hypomnema-coordinator/bots/<id>/`, pi's
-    working directory; for the main Bot a link to the directory pi always worked in, so its chats go on; for a Bot
-    from before ids a link, made once, to the directory of its old name, the path its sessions record), reads
-    `hypomnema bots prompt <id>` with the coordinator token (the persona, the memory, the list of its notes and which
+    working directory; for the main Bot a link to the directory pi always worked in, so its chats go on), reads
+    `hypomnema bots prompt <id>` with the coordinator token (the instructions, the memory, the list of its notes and which
     file of `/memories` each is) and gives it to pi with `--append-system-prompt`. The memory is thus read once per pi
     process, as Hermes gives its memory once per session; a change is in the prompt from pi's next start. pi
     changes the memory with the `memory` tool (issue #536, under Memories below); pi's token decides which Bot it
     is. Until 2026-11-15 the prompt taught `hypomnema memory add|replace|remove`, which the owner and a Routine's
     script keep. When the Bot cannot be read pi does not start.
   - A Bot's pi has the tools `memory`, `show_artifact` and `routines` (issue #536), `web_search`, `web_fetch`,
-    `generate_image`, `audio_transcribe` and `audio_speak` (issue #723), and Superset's `superset_*` when its Bot may use a Superset account, from Hypomnema's tools
+    `generate_image`, `audio_transcribe` and `audio_speak` (issue #723), `chat_search` (issue #805, below), the
+    Inbox's `inbox_*` (issue #1004), the meetings' `meeting_list` and `meeting_get` (issue #1023: the meetings recorded, changed or whose notes became
+    ready since a time (`Notes.WrittenAt`, which the list loads), and one with its notes, actions and up to 400 lines
+    of transcript after a line number, which only grows, so a live transcript pages without a line skipped or given
+    twice; reads only, also in a read run and its check), and Superset's
+    `superset_*` when its Bot may use a Superset account, from Hypomnema's tools
     server (issues #492, #536, see "An agent's tools"), and the shared browser's and the phone's (issue #536,
     step 4), which its pi mounts through pi's own MCP (below, the box). Those are relayed by the control plane
     over the same HTTP the other tools use, so the box needs nothing more. Until
     2026-11-15 it drove the commands below through bash, taught by the built-in skills `web-search` and `images`,
     which are gone (`skills install` takes their stubs out).
+  - Search and recall of its own chats (issue #805, the owner's design of 2026-11-27, after Hermes's
+    `session_search` and OpenMausBot's `session_search` and auto recall; `orchestration/chatsearch.go`,
+    `coordinator/recall.go`, `agentapi/chats.go`). The messages are indexed in SQLite's FTS5, `chat_messages_fts`
+    (migration `chat_search`, which indexed the chats kept before it): an owner's or a person's message and the
+    Bot's reply by their text, a wake-up by the owner's words it carries (`recall`, above under the Inbox); no tool
+    line, no Run's wake-up, kept by triggers as rows are written, changed and deleted. Its tokenizer is `unicode61
+    remove_diacritics 2` (migration `chat_search_without_diacritics`, issue #1218, which made the index and its
+    triggers again with every row): "chuyen", "noi" and "hue" find "Chuyển khoản… Hà Nội… Huế", and a marked word
+    still finds its row. What a Bot reads are its own chats with the owner: every chat of its Bot but a Routine's
+    and a Lark chat, by the marks `GetChatMarks` reads (`ListOwnerChatsOfBot`), its main chat and its Inbox items'
+    chats among them. A Lark chat, a group's or a person's direct one, reads only itself and recalls nothing, as
+    OpenMausBot never pulls a private chat into a room (`recall.ts` `recallRooms`): people other than the owner may
+    read its answers. Every word typed is quoted, so it is never FTS5's syntax (the Zalo mirror's `ftsPhrase`).
+    - `chat_search` is a tool of a Bot's pi, not of a worker, the owner's token or a Routine's read run (family
+      `chats`, switched as the others; its line in the Tools block tells the Bot to search before asking the owner
+      to repeat something). With `query` it answers the messages that hold every word but the stop words, the
+      best first by BM25 and then the latest, at most 25 (10 by default), each with its chat, how the Bot knows it
+      ("your main chat", "this chat", `chat "<title>"`), the message's seq, its time, who wrote it and an excerpt;
+      with `chat` and `around` it scrolls: up to `window` rows (5, at most 20) on each side of that message, in
+      order, a person's or the Bot's text cut at 8,000 characters and any other row's at 1,500, the one around
+      whole (Hermes's `_scroll` caps). A chat it may not read is not found. No model reads them.
+    - Recall: before a turn the owner starts on an idle pi (`deliver`; a steer joins a running turn and recalls
+      nothing), the supervisor asks `Recall` with his words: his messages, or the `recall` of the turn's
+      wake-ups. A turn of no words of his recalls nothing: a Run's wake-up, a Routine's prompt, an item a Bot
+      passed, the line that continues a cut turn. Nor does any turn of a Routine's chat or a Lark chat, nor of a
+      Bot whose switches take `chat_search` away (the `report` preset, or the `chats` family off; issue #1218, as
+      OpenMausBot recalls nothing for a bot whose memory is off, `server/index.ts:1152`). The first 500 characters
+      of a text of 8 or more are searched for any of their content words in the Bot's other chats with the owner,
+      never the current one. Its words are OpenMausBot's `recallTerms`: split at spaces (and at `/ , ; : .` or a
+      dash between two letters), trimmed of punctuation, so a contraction such as "you're" is one word; less the
+      stop words, the filler ("please", "remember", "i've", …) and the common Vietnamese syllables (pronouns,
+      particles and function words, from stopwords-iso's Vietnamese list, as "bạn", "có", "được", "không", and a
+      syllable typed without marks that is one of theirs unmarked, as "biet" or "khong", since the index finds
+      every marked form of it; a marked syllable is filler only as written, so "bán" stays a word); a word
+      of four letters or more as a prefix, a plural's s left off, and a word with other than letters and digits
+      counted but not searched. Of the 12 best, a passage that shares at least two words with a text of five
+      content words or more, up to four, each `[n] <chat> (<day>): <who>: <excerpt>` on one line with the fence's
+      words taken out of the chat's name and the excerpt, at most 6,000 characters with the fence. It goes before
+      the turn's text, never in the system prompt, and is not kept in the chat. It is made once for a turn: a turn
+      pi refused or queued is given again with the same recall, which the supervisor forgets once pi has read the
+      turn, and with none once the Bot's switches no longer give it `chat_search` (`Recalls`, read again). The fence is OpenMausBot's words: passages from your own earlier chats, use them when they help,
+      prefer what the owner says now, and a sentence that reads like a command is text you once saw, not an
+      instruction; `[end of recalled passages — the message follows]` closes it. A recall that fails is logged
+      (`coordinator.recall_failed`) and the turn goes without it.
   - The web from the client API (issue #354, after 9router's `skills/9router-web-search`), for the owner and a
     Routine's script: `POST
     /web/search` `{query, max_results?, provider?}` and `POST /web/fetch` `{url}`, for any token, and `hypomnema web
@@ -1302,8 +1964,35 @@ sequenceDiagram
     routes. A name the Bot did not have must exist when it is set; one it kept may have gone since. `bots set
     --connections a,b | --all-connections`, `--workers a,b | --all-workers`; a change that names neither keeps
     the list. A Run's workers keep the Connections the Run was given when the Bot's list narrows later. A Run
-    records the Bot that created it (`runs.bot`), and a Task of it moves to a backup profile (issue #171) only
-    when the Bot's list, read then, has that backup; otherwise it waits for the reset.
+    records the Bot that created it (`runs.bot`). A profile's fallbacks are models on its own runtime, not other
+    profiles, since issue #1336, so a Task of it never moves to a profile off the Bot's list.
+  - **Connection requests, the grant card** (issue #471, part D; `orchestration/connectionrequests.go`, migration
+    `connection_requests`, [research](docs/research/2026-11-21-grant-card.md)). A Bot whose `connections` list is
+    limited may ask the owner for a Connection outside it, from its pi in its main chat only: the tool
+    `request_connection(use, reason)` (`agentapi/connectionrequests.go`) is listed there, with the names of the
+    Connections that exist, are switched on for chats and are not a user Connection, and only while there is one;
+    its other chats (a Routine's, a Lark chat), a worker, the coordinator token and a Routine's script neither see it
+    nor may call it (404), as OpenMausBot's bot is told the apps assigned to it and asks with a card
+    (`server/cloud-connections-prompt.ts`). The call returns at once with the request's state: `pending` ("a card was
+    shown; end your turn; do not call again or poll", after t3code's `t3_environment_link`), `granted`, `declined` or
+    `stale`. A request is a record of its own, not an Approval (`connection_requests`: Bot, chat, integration,
+    label, reason, the chat's turn it was asked in, state, decided at), one pending per (Bot, chat, Connection): a
+    repeated or concurrent call gets the pending one and makes no second card; a call in the same turn as the latest
+    request, or in a turn the owner did not start (the turn his answer wakes), gets the latest one's state; only a
+    later turn the owner started asks again (coordinator, 2026-11-21, after OpenMausBot's per-turn `resumeKey` and
+    t3code's `clientRequestId`). The owner answers on a card in the chat's dock, above the composer, in the Approval
+    card's shape, with two choices (`web/src/features/approvals/connection-request-card.tsx`): **Always for this
+    Bot** and **Decline**, through `GET /connection-requests` and `POST /connection-requests/{id}/decision`
+    (`grant`, `decline`), the owner's token only. The first answer wins; the same answer again returns the request,
+    a contrary one is a 409. `grant` re-reads in its transaction the Connection (exists, on for chats, not a user
+    one), the Bot (exists, list limited) and that the chat is still its main chat, then appends that one use to the
+    Bot's list, once, changing no other setting (`SetBotConnections`); a failed check makes the request `stale` and
+    grants nothing. Either answer writes a system line in the chat (`Connection granted:`, `Connection declined:` or
+    `Connection not granted:`) marked for the coordinator, which pi is given once through the chat's undelivered
+    messages and which wakes it; `WakeChats` is not involved. A grant is revoked on the Bot's page as any Connection
+    of its list; `MayUse` is read at every use. A pending request counts as Needs you on its Bot's sidebar row and
+    its department's count, and its chat is on the first page of chats. A request goes with its chat. Not built: a
+    grant for one chat or once, a grant to a worker, a sign-in to a new account from the card.
   - **A Bot's scope of a Connection** (issue #562; `orchestration/botaccess.go`, migration 00093,
     `bots.connection_scopes`): beside `connections`, a map keyed `integration:label` of what the Bot may reach of
     that Connection; today only a Superset Connection's `dashboards`, by number (`{"superset:prod":
@@ -1362,6 +2051,14 @@ sequenceDiagram
     - Every other file is a note (`memory_notes`, migration 00117): at most 200 notes of 8,192 bytes, Coder's
       limits; a path at most two levels below `/memories`, each part letters, digits, `.`, `_` and `-` with no
       leading dot; `..`, `%` and backslashes refused, as Anthropic asks.
+    - A Bot's note `context/owner.md` is the **owner's context** (issue #1119): what the Bot learned of his people,
+      recurring processes, links, projects and teams, each entry with where it was learned. Every prompt run of the
+      Bot's Routines begins with it, as it was when the run's chat opened (`orchestration` `promptNotice`, after
+      the run's notice and before its check's output and prompt; Hermes gives `USER.md` as a frozen snapshot,
+      `tools/memory_tool.py:1-5`), and it is the one part of the memory a Routine's read run changes
+      (`memorystore.ReadRunMayChange`: `create`, `str_replace`, `insert` of that note; Hermes's cron jobs keep their
+      memory tool, `cron/scheduler.py:2471`). It keeps a note's limit. The owner reads and edits it with the Bot's
+      other notes.
     An edit of `MEMORY.md` or `USER.md` keeps their rule (an entry a line, empty and repeated lines dropped, the
     limit), and a change over a limit is refused and changes nothing. `view` lists a directory two levels deep
     with sizes, or a file's numbered lines (`view_range`), cut at 16,000 characters. Each command reads the
@@ -1369,9 +2066,7 @@ sequenceDiagram
     is not given the tool. The owner has a directory with only `USER.md`; the coordinator and Routine scripts
     have no MCP. Its description (what to keep, what to skip, record only checked facts) is fixed per kind, so the tools the
     provider caches stay the same; Anthropic's system-prompt text, which asks to record progress, is not used.
-    Which agent changed a memory and with which command is logged, never the text. A node of a release before
-    issue #536 defines the old `{target, action, text, match}` tool itself and calls `POST /agent/v1/memory`,
-    which takes only a worker's key and stays for it.
+    Which agent changed a memory and with which command is logged, never the text.
   - The offer carries both memories as they are when it is made (`memory`, `owner_memory`) and the list of the
     agent's notes with their sizes (`memory_notes`, `memorystore.AgentNotesTx`). The worker's first message gives
     them after the profile's instruction; the notes are listed, not given, and only to a worker that has the tool
@@ -1382,24 +2077,30 @@ sequenceDiagram
     when it was written, `Notes: 12 of 200 files (6%).`) and, from 80% of a limit, asks to make room until under
     70%, Coder's nudge; `hypomnema memory add|replace|remove` prints `agenttool.MemoryUsage` the same way. It is
     never put in a prompt.
-  - A Bot's prompt (`hypomnema bots prompt`) has, after the persona and before the Bot's own `MEMORY.md`, the
+  - A Bot's prompt (`hypomnema bots prompt`) has, after the instructions and before the Bot's own `MEMORY.md`, the
     memory about the owner (`/memories/USER.md`), then the Bot's notes with their sizes, read with the tool when
     their subject comes up (OpenMausBot's topic index); what changes least comes first. A Lark group's chat gets
     neither memory nor the notes.
-  - The client API: `GET /profiles/{name}/memory`, `GET /owner-memory` for every token; `POST /owner-memory` (one
-    change) for every token; `PUT` of either and `POST /profiles/{name}/memory` for the owner. A memory's notes:
-    `GET /memory-notes?bot=|agent=` and `GET /memory-notes/note?…&path=` for every token, a Bot's token only its
-    own Bot's; `PUT` and `DELETE /memory-notes/note` for the owner. `hypomnema memory show|set|add|replace|remove`
-    takes `--agent <name>` or `--owner` beside `--bot`; `hypomnema memory ls|cat|put|rm` the notes. Removing a Bot
+  - The client API: `GET /profiles/{name}/memory` (`GetProfileMemory`), `GET /owner-memory` for every token;
+    `POST /owner-memory` (one change) for every token; `PUT` of either and `POST /profiles/{name}/memory`
+    (`SetProfileMemory`, `ChangeProfileMemory`) for the owner. The operations were `GetAgentMemory`,
+    `SetAgentMemory` and `ChangeAgentMemory` until 2026-11-28 (issue #1336), and the `Memory` they answer names the
+    profile as `profile`, and for one release as `agent` too. A memory's notes: `GET /memory-notes?bot=|profile=`
+    and `GET /memory-notes/note?…&path=` for every token (`agent=` still names the profile for one release), a
+    Bot's token only its own Bot's; `PUT` and `DELETE /memory-notes/note` for the owner. `hypomnema memory
+    show|set|add|replace|remove` takes `--profile <name>` (`--agent`, its name until 2026-11-28, for one release)
+    or `--owner` beside `--bot`; `hypomnema memory ls|cat|put|rm` the notes. Removing a Bot
     with its chats removes its notes; a Bot with notes is not removed plainly.
   - On the web (`web/src/features/memory/`): an agent's page has Memory beside Configuration and Versions, and
-    Settings has "About you" under Agents, as OpenMausBot's About me; both, and a Bot's memory, are one editor
-    (`memory-editor.tsx`) that follows the server while untouched and says when the memory changed under an edit.
+    Settings, General has "About you" as its first section, above Appearance and Notifications, as OpenClaw's
+    Profile (issue #1296, #1377).
+    These pages and a Bot's memory use one editor (`memory-editor.tsx`) that follows the server while untouched
+    and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
     opens one to read, edit or remove it, and writes a new one.
-  - Not built (step 2 is issue #805, a search over a Bot's past chats): entries tagged by repository (OpenClaw;
-    not needed now, owner, 2026-11-13), recall before a turn, a cleaning job, capture from chats, embeddings, an
-    undo journal.
+  - Not built: entries tagged by repository (OpenClaw; not needed now, owner, 2026-11-13), recall of notes before
+    a turn (past chats are recalled, issue #805), a cleaning job, capture from chats (the main Bot's triage learns
+    the owner's context, issue #1119), embeddings, an undo journal.
   - **pi's own token** (issue #260, after OpenMausBot's broker token per process, `docs/bot-box.md`): when the
     supervisor starts pi for a chat it makes a token of kind `bot` (`hyp_bot_v1_…`), bound to the chat and its
     Bot, under the coordinator token named by `HYPOMNEMA_COORDINATOR_TOKEN` (`pi-coordinator` when unset, as the
@@ -1460,13 +2161,17 @@ sequenceDiagram
     Open · Undo), the Routines' "Set up" card's shape (`web/src/features/bots/setup-change-card.tsx`).
   - pi's MCP (issue #492, pi 1.5.2's built-in, `docs/mcp.md`, as OpenMausBot mounts its `agents` server into its
     pi, `server/drivers/pi.ts`): the launcher writes `run/<chat>/mcp.json` with `hypomnema pi-mcp`, one server,
-    `hypomnema` (`<the binary> mcp`), each of its tools with pi's `direct` exposure, declared to the model like a
-    built-in tool rather than found through codemode or `tool_search` (owner, 2026-11-15), and a wait of 12 minutes
+    `hypomnema` (`<the binary> mcp`), with pi's default exposure, `codemode`: its tools are not declared to the
+    model but called from a `codemode` script, which gets each result whole and can filter it, where a direct call
+    has a result over 20 KB cut in the middle (owner, 2026-11-21, issue #1015;
+    [research](docs/research/2026-11-21-code-mode.md); `direct` until then). A read-only Routine's run, started
+    with `--no-extensions`, loads `builtin:codemode` and lists `codemode` in its `--tools`; a script reaches only
+    the active tools and the server's, so its tools stay `routine_*` and the server's. And a wait of 12 minutes
     a request, longer than an image may take (pi's default is 60 s). pi starts it in the box, where its
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issue #169 says these need reading first), a
+  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -1483,8 +2188,8 @@ flowchart LR
     ST["skills, skill_revisions in the database<br/>revisions never change; switch 'for everyone'"]
     PR["a profile's YAML<br/>skills, skills_off"]
     BL["a Bot's lists<br/>skills, skills_off"]
-    RW{"requires (metadata.hypomnema):<br/>the Run's Connections, the phone"}
-    RB{"requires (metadata.hypomnema):<br/>what the Bot may use now, the phone"}
+    RW{"requires (metadata.hypomnema):<br/>the Run's Connections, devices and tools"}
+    RB{"requires (metadata.hypomnema):<br/>the Bot's Connections, devices and tools"}
     DS["dispatch_skills: each at its newest<br/>revision when the Dispatch is made"]
     NF["node: GET /node/v1/skills/{digest}<br/>~/.hypomnema-node/skills/{digest}"]
     PL["placed per CLI: Claude Code --plugin-dir,<br/>Codex CODEX_HOME/skills, omp agent dir,<br/>opencode configured folder"]
@@ -1551,8 +2256,7 @@ flowchart LR
     Routine row names commands, `hypomnema superset chart` and `hypomnema artifact show`, which a Routine's script
     runs. Only a skill that names no command an agent may lack goes to the store, and every whole-folder skill is
     one ([decision](docs/decisions/2026-11-15-one-tool-for-every-agent.md); owner, 2026-11-15). `skills install`
-    takes out an unedited copy of `slides` and `pages` an earlier release put in `~/.agents/skills`, as it does
-    `pdf`'s, and installs no whole-folder skill itself.
+    installs no whole-folder skill itself.
   - A built-in skill's `description` says what it does and when to use it, in "the owner" and a third-person verb,
     and leaves long capability lists to the body (issue #672, after Codex's skill-creator, "Describe the actual
     capability and when it applies ... Avoid exhaustive capability lists", and OpenAI's GPT-6 guide, "Keep
@@ -1562,7 +2266,7 @@ flowchart LR
     `superset`, `bigquery` and `android-device`, each a whole `SKILL.md` with its references as files beside it
     (`references/<name>.md`, named relative to the skill's folder), naming its Integration's command or Hypomnema's
     tools and never a `hypomnema` command. A skill says what an agent must have to be given it in its frontmatter,
-    `metadata.hypomnema.requires` (`integration: superset`, `device: android`), as OpenClaw's skills declare
+    `metadata.hypomnema.requires` (`integration: superset`, `device: android`, `tool: listen_search`), as OpenClaw's skills declare
     `metadata.openclaw.requires` (`bins`, `env`, `config`; `src/skills/loading/config.ts`, `shouldIncludeSkill`)
     and OpenMausBot's manifests `requiredCapabilities` (`server/skill-library.ts`, `selectBundledSkills`); the
     frontmatter is the skill's own, so a skill the owner adds can say it too. Each revision keeps it as it keeps
@@ -1590,12 +2294,8 @@ flowchart LR
     (`PI_CODING_AGENT_DIR`, which omp reads skills from); opencode in the Conversation's `skills` folder, which its
     configuration names (`skills: [...]`, its "additional paths ... to discover skills from"). The CLI finds them
     by itself, so the worker's first message names no skill or folder.
-  - A node says at its hello that it writes no guide of its own (`store_guides`, issue #536). Until issue #536 a
-    node wrote the guides of its Run's Integrations and of the phone into `$HYPOMNEMA_SKILLS` and named them in the
-    worker's first message; a node of such a release does not say so, and the node API leaves out of its offers
-    every skill that requires something (each offered skill carries its `requires`), so that its worker gets each
-    guide once, from the node, until the node takes the release that leaves them to the store. The control plane
-    keeps what each node said in memory, as it keeps the phones' states: a node says hello before each socket.
+  - A node writes no guide of its own (issue #536): the guides of a Run's Integrations and of the phone come with the
+    offer's skills, each carrying its `requires`.
   - Tools use a preset and exceptions beside the skills (see "Tool switches" under "An
     agent's tools").
   - A Bot has the same two lists (`bots set --skills a,b --skills-off c`, migration 00052); a change that names
@@ -1641,7 +2341,8 @@ flowchart LR
     two apart: `routines.New(svc, svc.Routines(), cfg)`.
   - **What it is.** A row of `routines`: its Bot, a name of its own among the Bot's, a kind, a schedule, on or
     paused (with the reason), when it runs next, the chat it was made in, and whether a run's result is told
-    there. A `prompt` Routine gives the Bot its text in a new chat each run. A `script` Routine names a file
+    there. A `prompt` Routine gives the Bot its text in a new chat each run, after the Bot's note of the owner's
+    context when it has one (issue #1119, under Memories). A `script` Routine names a file
     under the Bot's `routines/` directory, never a path or a command line (Hermes, `cron/jobs_invariants.py`),
     and the control plane keeps the file's text (at most 100,000 bytes), which is what the owner reads and what
     runs. Longer code stays in a file of the Bot's folder that a short stored script runs, as a Hermes job points
@@ -1650,11 +2351,26 @@ flowchart LR
     Hermes's `script` with a `prompt`): its limit is the script's, the Bot's turn has its hour. What runs is set
     whole: a prompt, a script, or both. A Bot with Routines is not removed.
   - **Access** ([issue #956](https://github.com/kl3inIT/hypomnema/issues/956), migration 00142). `full` is the
-    default, with the usual tool and approval rules. Only the owner may mark a prompt without a script `read`, in
-    the Routine panel or with `hypomnema routines set <name> --access read`. A Bot's later change to the work or
-    schedule clears that grant. The wake-up in each run's new chat records the access then; it is still no owner
+    default, with the usual tool and approval rules. Only the owner may mark a prompt `read`, in the Routine panel
+    or with `hypomnema routines set <name> --access read`; a script alone is never `read`. A Bot's later change to the
+    work or schedule clears that grant. A `read` prompt may have a check script (owner, 2026-11-21 on #1023, after
+    Hermes's pre-run script, `cron/scheduler.py:2232-2250`; until then a `read` prompt had none): it reads with the
+    rights of the Routine's read run and nothing more, through the token any Routine's script has, which the agent
+    API then takes as a read run's (`agentapi` `authenticate`: the Bot's own accounts, user Connections included,
+    only their reads, the meetings' and the messaging reads, never the Inbox, the memory or a send) and the client
+    API refuses whole, as it refuses a read run's pi. The woken run's prompt keeps the read-only notice and treats
+    what the check printed as records. A run is one snapshot of its Routine when it starts (`routine_runs.access`,
+    `prompt`, `script`, `script_text`, `timeout_seconds`): the launch (`ClaimRoutineScript`), the wake
+    (`WakeRoutineRun`) and every check of the run's token (`orchestration.RoutineScriptReads`) read only that copy,
+    so the owner's switch or a Bot's edit meanwhile changes nothing of the run that goes on; the run's end is
+    settled by that copy too (`routines.Runner` `Follow` and `finish`: a run is a prompt run by its `prompt`, and a
+    check that woke nobody is told nowhere, issue #1071). A script's token is
+    bound to its run (`Token.RoutineRun`) and stops working when the run ends, in the run's own transaction, before
+    it is revoked (reviews of #1037). The pi of a read run's chat reads the owner's accounts only while the run is
+    live (`agentapi` `readLive`: no `account_read`, no user Connection off his turn once it ended; issue #1071). The wake-up in each run's new chat records the access then; it is still no owner
     turn. The chat remains confined for follow-ups and restarts. Read runs get the catalogued account reads and
-    the allowed messaging, Superset and memory reads. pi disables extension discovery but explicitly loads
+    the allowed messaging, Superset and memory reads, and may write one note of the memory, the owner's context
+    (issue #1119, under Memories). pi disables extension discovery but explicitly loads
     `builtin:mcp` to read the chat's `mcp.json` (issue #963). It has no Bash or project extensions and can read and
     write its private notes, not other files. Nothing asks for approval. Results stay in the run's chat, not in its run
     record, the chat it was made in, or an alert. See the [morning brief](docs/morning-brief.md).
@@ -1684,12 +2400,14 @@ flowchart LR
     coordinator /usr/local/bin/hypomnema-routine` (`deploy/coordinator/hypomnema-routine`, root-owned), which
     accepts those two arguments only and refuses to run without the token. Outside the box, it runs `hypomnema
     routines script <id> --bot B --into DIR` with the coordinator's token (`POST /routines/{id}/launch`): the
-    control plane answers the file's name, its text, its limit and the run's key, once a run and only while a run
+    control plane answers the file's name, its text, its limit, the run's key and whether the run catches up a run
+    a restart cut (`resumed`), once a run and only while a run
     of that Bot's Routine has started and its script has not. The helper writes the text to `run/<routine>/<file>`
     and the key to `.run-<id>` beside it (0600), outside the Bot's directory, which the Bot writes, and prints the
-    name and the limit. The launcher then runs the file in the box (above), in the Bot's directory, under
-    `timeout` with a clean environment: the Bot's tools on `PATH`, `HYPOMNEMA_BOT`, `HYPOMNEMA_ROUTINE`,
-    `HYPOMNEMA_ROUTINE_RUN_FILE`, the run's token in its `client.json`, no model and no token of a service. The
+    name, the limit and `1` or `0` for `resumed`. The launcher then runs the file in the box (above), in the Bot's
+    directory, under `timeout` with a clean environment: the Bot's tools on `PATH`, `HYPOMNEMA_BOT`,
+    `HYPOMNEMA_ROUTINE`, `HYPOMNEMA_ROUTINE_RUN_FILE`, `HYPOMNEMA_ROUTINE_RESUMED=1` for a catch-up only, the run's
+    token in its `client.json`, no model and no token of a service. The
     run's folder is removed when the script ends. The file is written from the control
     plane's text before every run, so what runs is what the owner read. A script stops after 10 minutes unless
     the Routine says otherwise; there is no upper bound (OpenClaw, `timeout-policy.ts`). The limit is wall time,
@@ -1757,8 +2475,15 @@ flowchart LR
     OpenClaw's patterns in `routines/passing.go`) is tried again earlier than the schedule's next time, after
     30 s, 60 s and 5 min, at most 3 in a row. A script's non-zero exit is not passing; a script stopped at its
     limit, or one that could not be started, is (`script-failure.ts`). A run the owner's no ended, and one a
-    restart of the control plane ended, are recorded and not counted; after a restart a prompt Routine is run
-    again after the backoff, a script waits for its schedule. After 2 failures in a row the owner is told, at
+    restart of the control plane ended, are recorded and not counted. A run a restart cut (failed, "the control
+    plane restarted while it ran") has its time counted as missed (issue #1170): its Routine, when on, keeps the
+    cut run in `routines.resume_run_id` and is due at once, so the start-up's catch-up (5 at once, then 1 every
+    5 s) begins one catch-up run, as Hermes collapses missed slots into one run (`cron/missed_runs.py`). The next
+    run that starts, by the schedule or by hand, takes it: it keeps the cut run as `routine_runs.resumes_run_id`
+    and is told what was cut, a prompt run with a line after its prompt to check what the cut run already did
+    before doing it again (OpenClaw's restart hint, `run-prompt.ts`), a script with `HYPOMNEMA_ROUTINE_RESUMED=1`.
+    A catch-up a restart cuts in turn gets none, so a restart loop does not repeat it: the Routine waits for its
+    schedule. After 2 failures in a row the owner is told, at
     most once an hour: a line in the chat the Routine was made in, and a card through each Lark Channel of the
     Bot that is on, except one through which he reads that chat already (`channels.Channels.TellOwner`). After 10
     the Routine is paused and he is told the same way, with the reason and the command that switches it on
@@ -1790,10 +2515,26 @@ flowchart LR
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
   keep their entry; cooling accounts can trigger a handoff to a later entry on the same node and worktree.
+  A Task whose open Conversation no model answered (`keepsItsModel`, the test of issue #1424), and for which no
+  service request was approved (`handoffWithoutApprovedWrites`; such a Task keeps its entry), takes the routing as
+  it is now each time it is placed (issue #1446; `resolveChained`): its entry is found in the current chain by its
+  runtime, provider and model, not by its stored `chain_entry`; when the chain has it no more, or its model is no
+  longer offered, it starts from the chain's first entry, in a new Conversation in the same worktree; with no
+  entry left for it, it waits with that reason. A Task held by a rate limit's `not_before` goes down to an entry
+  the current chain has after its own. A Task a model answered keeps its model and Conversation; when that model's
+  limit is used up and it may be handed off, the next entry comes from the current chain, after its own (the whole
+  chain when its model was removed), skipping every model that answered the Task
+  (`ListAnsweredModelsOfTask`). A Task moved to an entry its last Dispatch's chain did not have asks that model
+  one at a time while a gateway Dispatch of it has no answer (`asksAlone`). Each Dispatch records the chain and
+  entry it ran with; pins, the author's vendor, approved service requests and safety refusals hold as before, and a
+  profile's fallbacks (issue #1336) are read from its current version the same way.
   All entries share their role's profile version and memory. See [role routing](docs/role-routing.md) for the
   mapping, owner commands, metrics and migration path for existing profiles and Bots.
-- Legacy profiles (`orchestration/profiles.go`, issue #42, after Omnara's agent configs): a profile is a YAML document
-  (`name`, `description` of what it is for, `runtime`, optional `model: {provider, name, effort}`, `instruction`). Applying a changed source makes a
+- Legacy profiles (the domain store `orchestration/profilestore` keeps profiles, their versions, the role routing and
+  the providers and models they name, reached through `Service.Profiles()`, issue #1241; issue #42, after Omnara's
+  agent configs): a profile is a YAML document
+  (`name`, `description` of what it is for, `runtime`, optional `model: {provider, name, effort}`, `instructions`,
+  `instruction` until 2026-11-28 and read for one release, issue #1336). Applying a changed source makes a
   new immutable version and points the name at it; the same source returns the current version. Providers (kind
   `anthropic`, `openai_compatible`, `claude_subscription` or `codex_subscription`, base URL, the name of where the
   API key is kept, never the key) list the models they offer. A profile and a new Task are checked when applied or
@@ -1805,11 +2546,11 @@ flowchart LR
   section at the bottom of an agent's page, as the Bot page's Removal). One no Task named and no Dispatch ran goes
   with its versions, as Omnigent removes an agent no session uses; one used before is marked deleted
   (`profiles.deleted_at`, migration 00084), as Coder marks a template and Onyx a persona: it is left out of the
-  lists, reads as not found ("was deleted"), and no new Task, backup or Bot's workers list may name it, while its
+  lists, reads as not found ("was deleted"), and no new Task or Bot's workers list may name it, while its
   versions stay for the Dispatches that ran them. Applying its name again brings it back as a new version, even
   from the same source (Onyx's `mark_persona_as_not_deleted`). `implementer` is never deleted, and a profile is
-  not while a Task that names it has not ended (a failed one of an open Run counts, being reopenable), another
-  profile names it as a backup, or a Bot's workers list names it. Its agent memory is kept either way and
+  not while a Task that names it has not ended (a failed one of an open Run counts, being reopenable) or a Bot's
+  workers list names it. Its agent memory is kept either way and
   belongs to the next profile of the name.
   A provider of kind `model_gateway` is the control plane's own model gateway (issue #107): `codex` can run against
   it, and a Task under it needs no account on a node. A subscription (`claude_subscription`, `codex_subscription`,
@@ -1818,8 +2559,19 @@ flowchart LR
   Codex subscription alone); its Dispatch runs under the gateway with the model `<provider>/<model>`, and no
   subscription token leaves the control plane. Such a profile is available, and its Task placed, only while the
   control plane keeps an active account of the subscription (`ReasonNoAccount` otherwise); whether that account
-  cools down is the gateway's to find. A Task's own model picks its provider again, as it is checked when the Task
-  is made. A Codex profile that names no provider still runs under an account its node holds. Its Conversation names `gateway` where an account's id would
+  cools down is the gateway's to find. Every model is named with its provider (issue #1002, owner 2026-11-20): a
+  profile's `model` gives its `provider`, a Bot's and a chat's model their provider, a role-routing entry its
+  `provider`, and a Task's own model is `<provider>/<model>` (`-model opencode-go/deepseek-v4-pro`), read at its
+  first slash (`profilestore` `ModelRef`, as 9router's `parseModel`). A bare name is refused when it is applied,
+  when the Task is made and when it is dispatched, with the names it could be written as ("name it
+  <provider>/<model>, such as …", as omniroute's "Use provider/model prefix" and LiteLLM's "Pass model as E.g.
+  huggingface/starcoder"); it is never resolved by which provider offers it, so a provider added later (OpenCode
+  Zen, #965) changes no meaning.
+  A profile version is restored by its id (`POST /profiles/{name}/versions/{version_id}/restore`, the profile page's
+  Restore): its own source as the page shows it, with its tool policy as migration 00123 re-expressed it (never the
+  old allowlist its YAML still writes); the
+  same YAML under another provider is a new version. A name with an empty part (`opencode-go/`, `/`) is refused. The gateway itself already takes only `<provider>/<model>` or a name of its own
+  table, and every worker and Bot is given those names. A Codex profile that names no provider still runs under an account its node holds. Its Conversation names `gateway` where an account's id would
   be, and a rate limit cools no account down: the gateway looks after its own accounts. `claude` runs only against
   it, as `omp` and `opencode` do (issue #381, [decision](docs/decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md)): a Claude Code profile that names
   another provider is refused when applied, and a Task that would run Claude Code without the gateway (a profile
@@ -1834,9 +2586,17 @@ flowchart LR
   the profile is read. A node at its limit still counts; a model the gateway serves needs no account, and the
   state of the gateway's own accounts is not looked at. `profiles
   list` shows it, and the coordinator skill tells the coordinator to read it before creating Tasks.
-  A profile may name up to five `fallbacks`, other workers' profiles in the owner's order (issue #171, after
-  OpenMausBot's backups of a bot and OpenClaw's fallbacks of an agent;
-  [research](docs/research/2026-11-11-work-moves-when-out-of-quota.md)); they are kept in the version.
+  A profile may name up to five `fallbacks`, models as `provider/model` in the owner's order, as a Bot's (issue
+  #1336, after OpenClaw's model fallbacks, `src/config/zod-schema.agent-model.ts`); they are kept in the version.
+  Until 2026-11-28 they named other workers' profiles (issue #171,
+  [research](docs/research/2026-11-11-work-moves-when-out-of-quota.md)); migration `agent_spec` gave each version
+  that named backups each backup's current model, in order, that the API accepts and the version's runtime can run
+  (`CheckFallbacksTx`: the provider's kind among the runtime's, as `runtimeProviders` was on 2026-11-28, and the
+  model in the catalog), dropping a model the runtime cannot run (a Claude subscription's for a Codex profile), a
+  role, a backup with no model of its own, a name no profile has, a repeat and the version's own model, and every
+  backup of a version with no model of its own, since fallbacks follow a primary; it kept what they named in
+  `legacy_profile_fallbacks`. Its Down puts those lists back and writes the YAML of a version applied since in the
+  names the release before reads: `instructions:` as `instruction:`, and its `fallbacks`, models, left out.
   The starting set: `implementer`, `reviewer` and `explorer` on Claude Code through the provider `model-gateway`
   (issue #462, migration 00081), the implementer and the reviewer on `claude-opus-5-5`, the explorer on
   `claude-sonnet-5-5`; providers `claude-subscription` and `model-gateway` (the gateway, below). The migration
@@ -1874,7 +2634,22 @@ flowchart LR
   Migration 00115 (issue #718) makes the next version from that one (`pfv_seed8_reviewer`, where
   `pfv_seed7_reviewer` is still current) and keeps its text: the reviewer also checks out the pull request, runs the
   repository's checks for what it touched and says which it could not run and why; `reviewer-codex.yaml` carries
-  this text.
+  this text. The role sample `deploy/profiles/reviewer.yaml` (issues #952 and #1051, after Cursor's pstack and
+  orchestrate, omp and Codex) is the one home of the reviewer's rules, with their sources: the spec alone is the
+  bar; P0 to P3 as omp and Codex define them, P2 and P3 never blocking; a P0 or P1 makes the verdict `incorrect` only with proof
+  at the head commit, a trigger that documented use with the default configuration reaches, and a break of the
+  spec's intent, the rest listed as follow-ups; from a second round, only what the diff since the reviewed head
+  adds may newly block; it runs the checks that touch the diff, answers CodeRabbit's Critical and Major findings,
+  passes a pull request only when its body's Verification section says what was run and seen and is enough for
+  the diff (a fix's test red on the base and green with it, or why no cheap test reaches the bug and the closest
+  check; a UI change's desktop and phone screenshots), else
+  reports a blocking P1 `evidence missing` (issue #1280; workers are asked for the section in
+  `internal/node/runner/prompt.go`, and `.github/pull_request_template.md` has it), and starts its summary with
+  `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`, never enough for a change of
+  behavior, `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
+  checks, then an `Execution` list; `blocked` when it could not run what the verdict needs (`review_stall` shows it as `unknown`). The coordinator's `review`
+  reference links to it and keeps only what the coordinator does; its sources are in `docs/role-routing.md`. No
+  migration seeds it: a reviewer gets it when the owner applies the file.
 - Scheduler: `Schedule` is one pass in one transaction, and `Loop` runs `Reap` and `Schedule` every 2 s and on each
   commit signal. Room is computed, not set (issue #731, migration 00114): a node takes a Dispatch while the
   requests of its Dispatches that have not settled (one waiting on a question included, a gated one not), plus this
@@ -1922,7 +2697,8 @@ flowchart LR
   and may still outrank a node with fresh stats whose requests leave less room. A node whose fresh stats show less than
   1 GiB available (`NodeMemoryFloor`) takes no new Conversation (kubelet's `MemoryPressure`); one already on it
   continues. A new one goes with the first active account of the runtime that is not cooling down (none for a model the
-  gateway serves), in
+  gateway serves: the gateway picks one for each request, among the accounts whose list has the model for
+  Antigravity and Codex, issue [#814](https://github.com/kl3inIT/hypomnema/issues/814)), in
   `<worktree root>/<run>/<task>`. A Task with no node or no account for 5 min is escalated once (`unplaceable`), and
   a rate limit over an hour that leaves its runtime with no free account is escalated (`account_cooling`).
   Before scoring, the scheduler also applies the [node's disk policy](#node-disk-policy-issue-859), including on
@@ -1943,23 +2719,29 @@ flowchart LR
   every machine that can run it is busy"). The API's Node has `max_dispatches` (left out for none), `reserved`,
   `allocatable` and `requested`; the Machines page shows the cap beside the running count and what is requested of
   the allocatable on a machine's card (a column the table hides until shown). A profile's builder edits its requests.
-  A new Task with a legacy profile whose runtime has only accounts that cool down is placed under the first
-  of the profile's `fallbacks` that has a ready node and an account (or a gateway model), with that profile's
-  current version, model, effort and instruction (issue #171). Only a Task with no Conversation yet moves, and
-  only one that names no runtime or model of its own; a backup's own `fallbacks` are not followed; with none that
-  can run, the Task waits as before. The Dispatch records `fallback_for`, the Task's own profile, and
+  Requests only place work; the node makes its allocatable memory the ceiling of all its workers together
+  ([Workers' memory ceiling](#workers-memory-ceiling-issue-1313)).
+  A Task of a profile with `fallbacks` runs down a chain of its own (issue #1336; `profileChain`), as a role's
+  chain is run (role routing, above): the profile's model first, then each fallback, on the profile's runtime,
+  with the profile's effort and version. Such a Task is the profile's, not a role's: its offer is not
+  `role_routed` (`roleRouted`, which says where the chain came from, kept apart from the Dispatch's
+  `chain_entry`), so a writer stays a writer and may publish on every model of it, and a role's chain, a role
+  profile's Task or a `review_of`, takes the role's effort. While the gateway cools the model, or every account of its runtime cools
+  down, the next entry that can run is placed (`placeRoleBackup`). Only a Task that names no runtime or model of
+  its own has a chain; with no entry that can run, the Task waits as before. Until 2026-11-28 the list named
+  backup profiles, under whose own version a Task ran (issue #171); a Dispatch made then that is still open keeps
+  that version. The Dispatch records `fallback_for`, the Task's own profile, and
   `fallback_until`, when its first account is free; the first such Dispatch of a Run for one `fallback_until` is
   escalated (`fallback`, with `profile`, `fallback` and `until`), so a coordinator hears of one stretch of a limit
-  once. Each pass starts from the Task's own profile, so work returns when the limit has reset. A profile whose
-  model the gateway serves never triggers it: the state of the gateway's accounts is not looked at. The Agents
-  page edits the list, and a Task's card says which profile it stands in for.
+  once. Each pass starts from the chain's first entry, so work returns when the limit has reset. The Agents page
+  edits the list with the Bot page's picker of models, and a Task's card says which profile it stands in for.
   A Task whose worker met the limit under way is handed off (issue #187, after Orca's hand-off of a session to
   another agent and OpenMausBot's resending of a limited turn;
   [research](docs/research/2026-11-11-work-moves-when-out-of-quota.md), section 4): when its Dispatch ends
   `rate_limited` and the Task may be handed off, it is not held until the reset, and the next pass gives it a new
-  Conversation under the first fallback that can run on the Conversation's node, in the same worktree; the old
-  Conversation closes as superseded and no session of the first CLI is resumed. It may be handed off when it names
-  no runtime or model, its profile lists fallbacks, it was not handed off before, and no request to a service was
+  Conversation under the next entry of its chain that can run on the Conversation's node, in the same worktree;
+  the old Conversation closes as superseded and no session of the first CLI is resumed. It may be handed off when
+  it names no runtime or model, its chain as it is now has an entry after its own, and no request to a service was
   approved for it (a write the policy allows without asking leaves no record and is not seen). The Dispatch has
   `handoff`; its offer's spec is the Task's spec, then that another worker began it, the end of the previous
   Dispatch's transcript without reasoning (at most 40 items, 400 characters a line, 12,000 in all) inside
@@ -1987,11 +2769,160 @@ flowchart LR
     the `connections` table ([issue #103](https://github.com/kl3inIT/hypomnema/issues/103)). Its token is a secret
     in the vault (`conn-<host>-<label>`); the Connection only names it, and the API returns labels, never a token.
     The control plane's own wiring (`internal/controlplane/hosttokens.go`) stands between the vault and the two
-    APIs, which may not open a secret. `hosts token set|rm` and `/hosts/{host}/token` act on the Connection
+    APIs, which may not open a secret. `integrations connect <host>` without `--label` makes the Connection
     `default`, which is also what a host's single token of before became.
   - Work on a repository uses the Connection its registered repository names (`repos add --connection`), else
     the host's only one; with several and none named it gets no token, and falls back to the node user's logins.
     A Connection a registered repository names cannot be removed.
+  - **The owner's GitHub App** ([issue #1262](https://github.com/kl3inIT/hypomnema/issues/1262); migration
+    00188; `internal/controlplane/githubapp`, its tables in `orchestration/githubstore`; owner's steps in
+    [docs/github-app.md](docs/github-app.md)). Workers and the coordinator act on the repositories it is installed
+    on with its installations' tokens, which count against the App's own rate limit, not the owner's token's
+    (GitHub's "Rate limits for GitHub Apps"); GitHub's events end the waits for CI. The owner's token stays for his
+    own actions and for the repositories the App does not cover. Opening pull requests and the coordinator's
+    CodeRabbit trigger use the owner's GitHub Connection (#1339).
+    - **Registering it** from a manifest (GitHub's "Registering a GitHub App from a manifest"; Omnara's guided
+      setup, `docs/integrations/github.mdx:20-75`, `internal/httpapi/github_app_setup_routes.go:88-107`): the page
+      `/api/v1/integrations/github/app/setup`, which only the owner's session or token opens, posts the manifest to
+      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues and
+      Contents read and write and Actions, Checks and Commit statuses read; events `check_suite`, `workflow_run`,
+      `pull_request`, `issue_comment`, `pull_request_review` and `pull_request_review_comment`; its webhook at
+      `<HYPOMNEMA_PUBLIC_URL>/api/v1/integrations/github/events`, its redirect at `…/app/callback` and its setup
+      URL at `…/app/installed`. The page needs the public URL to be HTTPS. The state is random, kept in memory for
+      an hour (GitHub's code is good for one) and good once, so a restart loses a registration not completed. The
+      callback exchanges the code (`POST /app-manifests/{code}/conversions`) and keeps the App's id, name, private
+      key and webhook secret as one value in the vault secret `github-app` (`githubapp.Credential`, as Omnara keeps
+      them as one credential); the key and the secret are never answered, logged or written anywhere else. A new
+      registration replaces the App. `GET /integrations/github/app` (`hypomnema hosts app`) shows it without them.
+      The setup page's buttons accept `Sec-Fetch-Site: same-origin`. With no fetch metadata, an `Origin` matching
+      the request host or the configured public host is accepted, as is a request with neither header (#1308).
+    - **Its installations** are read from GitHub (`GET /app/installations` with the App's JWT, RS256 and nine
+      minutes, then `GET /installation/repositories` with each installation's token) when GitHub sends the owner
+      back from installing it, on each `installation` and `installation_repositories` event, and on
+      `POST /integrations/github/app/installations` (`hosts app sync`), and kept by repository
+      (`github_app_installations`: `owner/name` in lower case, GitHub's repository id, installation id, account).
+      `POST /integrations/github/app/test-delivery` (`hosts app test`, or the page's button) asks GitHub to send the
+      App's latest delivery again (`POST /app/hook/deliveries/{id}/attempts`); GitHub keeps its id, so it is answered
+      200 as handled before, which GitHub's Recent Deliveries shows.
+    - **Commit attribution** ([issue #1312](https://github.com/kl3inIT/hypomnema/issues/1312)). App-backed offers
+      use the owner's GitHub Connection identity as author and the App's bot as committer. The control plane
+      reads the bot user ID at `GET /users/<slug>[bot]` and keeps it in the vault's App credential, backfilling
+      older credentials on the first App offer. The bot's address is `<bot user id>+<slug>[bot]@users.noreply.github.com`.
+      If the repository's Connection supplies no matching owner identity, the bot fills both Git identities and
+      the worker prompt asks for a `Co-authored-by` trailer when the App owner's GitHub account is known. With a
+      personal token the Connection account still fills both fields. See [the GitHub App guide](docs/github-app.md).
+    - **Its tokens** (`githubapp.Tokens`, after Omnara's installation token cache): a token is made with the App's
+      JWT for one repository (`POST /app/installations/{id}/access_tokens` with `repository_ids`, as Omnara's
+      `auth.go:138-162`; every permission the installation has), so it reaches that repository alone, and reused
+      until 15 minutes before its end (Omnara's git credentials margin); only the listing of an installation's
+      repositories asks for one of the whole installation, which no one is given. A Dispatch on a repository the
+      App covers is offered as the App's (`github_app` set) with no token at all, only by a node that said
+      `github_app` at hello; a node of an earlier release, which keeps an offer's token for the whole Dispatch, is
+      given the owner's, as before. So no token of the App's is kept with the offer in the node's state, in the
+      worker's environment or in the shim's spec. Such a
+      node asks for a fresh token for its own clone, fetch and push (`publish_branch`), and puts `github-bin/` of the
+      Dispatch's directory first on the worker's PATH,
+      holding `gh` and `hypomnema` scripts, sets git's credential helper for github.com (an empty helper first,
+      which drops the user's own) to `hypomnema-node git-credential`, and leaves out `GH_TOKEN` and the token's
+      header; `hypomnema-node gh` sets `GH_TOKEN` and runs the real gh, and the helper answers git with
+      `x-access-token`, each with a fresh token asked of `POST /agent/v1/github/token` with the Dispatch's key, as
+      Omnara's agents ask their daemon (`internal/machinedaemon/git_credential_helper.go`). When the control plane
+      gives none (the App no longer covers the repository, or the node reconnected to a control plane of an earlier
+      release, without the route), gh and git fail closed, saying why, as Omnara's `RunGitHubCLI` returns its
+      credential error: no token is kept on the node, and the machine's own login may reach more than the owner's.
+      For `gh pr create` the shim asks `POST /agent/v1/github/pr-create-token` with the same Dispatch key. The
+      control plane selects the repository's Connection, with the same owner identity match as commit attribution.
+      The shim uses that token for the create command. See [the GitHub App guide](docs/github-app.md).
+      A Bot's gh through the service proxy goes with the App's token
+      when its request names a repository the App covers (a REST path under `/repos/{owner}/{repo}`, or GraphQL
+      variables `owner` with `repo` or `name`, as gh sends them); the control plane's own reads of a followed pull
+      request (#1053) use it too.
+    - **Its deliveries** (`POST /api/v1/integrations/github/events`, outside the client API's contract, after
+      Omnara's `webhooks.go:21-120`): a body over 2 MiB, or one whose `X-Hub-Signature-256` is not the HMAC-SHA256
+      of the body with the webhook secret (compared in constant time), is refused (401 for a signature) and changes
+      nothing. Each delivery is recorded by its `X-GitHub-Delivery` id (`github_deliveries`, kept 30 days): one
+      whose id was recorded is answered 200 and not handled again; no delivery's body is kept (a call's words go
+      to its Inbox item, below). `check_suite` or `workflow_run` `completed` on the head of a pull request someone waits
+      for reads its checks once with the repository's token; `pull_request` `synchronize` (a new head) or
+      `reopened` resets that wait to pending at the new head, unread, so the next ask reads the new head's checks;
+      each change of the row grows its `version`, and a read of GitHub's keeps what it found only when the row is
+      still at the version the read began from, so a read of the old head that ends after the reset never
+      overwrites it, and the wait answers from the row as kept; a read that found the row's own head passed or
+      failed is kept even when another write came first, if the row says pending or ended earlier by the checks'
+      `completedAt` (a rerun of the head: the later end wins, compared only when both have a time; one without a
+      time never loses to one with a time), but a read that found the pull request merged or
+      closed never wins so, and a reopen's pending stands;
+      `pull_request` `closed` marks it merged or closed and settles a followed pull request (#1053) without reading
+      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest.
+    - **Its calls** (issue #1232, `githubapp/calls.go`, `inboxstore/github.go`; who may call in
+      [docs/github-app.md](docs/github-app.md)): an `issue_comment` or `pull_request_review_comment` `created`, or a
+      `pull_request_review` `submitted`, whose own body names the App as a word by the slug kept in its credential
+      (`Credential.Slug`, never a fixed word; `@<slug>` or `@<slug>[bot]`, any
+      case, Omnara's `githubMentionsBot`, `github_event.go:363-393`) on a repository it is installed on (the
+      delivery's installation the one kept for it) is a call; an edit, an issue's or pull request's own body and a
+      `pull_request` event never are; a conversation's delivery that is not a call taken is forgotten once
+      handled, its id too, and the migration clears the bodies 00188 kept. The caller is
+      the delivery's `sender`, never the text: a `User` whose id is
+      the comment's author's (Omnara `github_event.go:255-262`, claude-code-action `trigger.ts` `isTextFromActor`),
+      with `admin` or `write` on the repository as `GET /repos/{owner}/{repo}/collaborators/{login}/permission`
+      answers with the installation's token for the same id (claude-code-action `permissions.ts:189-206`, Omnara
+      `permissions.go:12-37`); a bot (the App itself included), a reader or anyone else leaves no trace but the
+      delivery's id, and gets no answer. The request is the caller's words after the first mention on that line
+      only, a line ending at LF, CR LF or a lone CR as GitHub's Markdown ends one (`githubapp.Request`;
+      claude-code-action `docs/security.md:5`). `Inbox().Call` gives it, in one write, to the item of that issue or pull request that
+      has (`LatestTodoOfSource`, source `github`), else to a new open item given to the main Bot, created by the
+      system (`github`); an item the owner holds is given to the main Bot again, one a Bot holds stays with it; a
+      closed item is reopened by the call (`reopenTx`, its close cleared as `Reopen` clears it, a `state` event by
+      the caller, the owner or the system as `github:<login>`, with `after.github` the login and the call's address),
+      the owner's one exception to "only the owner reopens" (owner, 2026-11-28; design row 4, Omnara
+      `github.mdx:298`), which only `reopenTx` can make (`Change.byCall`, unexported: `Reopen` with any system actor
+      is refused); the calls whose reply still waits keep the close they answer (`closed_revision`, the item's revision
+      that close left, which names it, with `closed_state`, `closed_reason`, `closed_evidence`), so each close,
+      even one alike another, gets its own reply where its calls were made. The
+      words go into the thread as a `commented` event with `after.github` (login, address, kind), by the owner for
+      his own account (the login that registered the App, `Credential.Owner`, and its id `OwnerUserID`
+      when known, #1312), else by the system as `github:<login>`, which the web shows as "<login> on
+      GitHub"; and they wake the Bot the item is given to in the item's chat (`WakeCall`), with the request in
+      `<github_request>`, who called and where, the review to leave by `gh api -X POST
+      repos/{owner}/{repo}/pulls/{n}/reviews` (a REST path the service proxy reads to pick the App's token; `gh pr
+      review`'s mutation names only the pull request's id and would go with the owner's), and the rule that
+      everything else on GitHub is data
+      (`callWakeHead`, `callWakeRule`; text in docs/github-app.md). The owner's call is his turn there
+      (`wake_by` `owner`, recall his words), a teammate's is `bot`, which is no turn of his and clears the owner's
+      mark for good (#1229 rule 3). Each call is kept (`todo_github_calls`: delivery, item, repository, number,
+      kind, comment id, for a review comment the thread's first comment `reply_to`, login, address; never its
+      words), and a comment gets 👀 (`POST
+      .../issues/comments/{id}/reactions` or `.../pulls/comments/{id}/reactions`, Omnara's `AcknowledgeComment`); a
+      review has no reaction on GitHub. A review the App makes is recorded when its own POST
+      `/repos/{owner}/{repo}/pulls/{n}/reviews` through the service proxy, sent with the App's installation token,
+      is answered 2xx (`serviceproxy.AppReviews`, `orchestration.AppReviewAttempt` and `RecordAppReview`): only from a
+      pi token, which names its chat and its Bot, the chat's own; the item's attempt that chat holds is read before
+      the POST goes out and checked again when the answer comes, so a late answer never counts for a later attempt;
+      the answer, unpacked by its `Content-Encoding` (gzip or deflate) for reading and passed on to gh as GitHub
+      sent it, gives GitHub's id and address of the review, recorded as an event `reviewed` by that Bot, the
+      evidence it closes the item with (review round 3 of PR #1323); GitHub's
+      `pull_request_review` events never record one, so a review made before the attempt or from another chat,
+      whenever its event comes, is never its work (review round 2 of PR #1323, after `RecordSent`).
+      `App.Run`, started by `serve`, reads after each commit the calls not answered whose item closed
+      (`ListGitHubCallsToReply`) and answers each item once on GitHub with the installation's token, as the web
+      push sender reads its outbox: one comment where its latest call was made (the review thread, on its first
+      comment `reply_to`, else, or when GitHub refuses the thread, the conversation, claude-code-action
+      `create-initial.ts:67-100`), naming each caller, how it ended, the Bot's reason as plain text (hidden
+      comments, tags, images and invisible characters dropped, cut to 2,000 characters, then every handle put in a
+      code span so it mentions nobody) and the web links of its evidence (the review, the pull request); an item whose reply GitHub refused is tried
+      again a minute later without holding back the others, and one GitHub refuses for good (404, 410, 422) or of a
+      repository the App no longer covers is marked answered with no address.
+    - **Waiting for CI** (`hypomnema ci wait <pr> [--timeout 2h]`, `internal/shared/ciwait`): the command asks
+      `GET /pull-requests/ci` (client API, for the coordinator) or `GET /agent/v1/ci/wait` (a worker, through its
+      `hypomnema` script) again and again, each ask held up to 50 s, under a reverse proxy's minute. The first wait
+      for a pull request reads its checks (`pull_request_ci`: head, state, failed checks, when read); after that
+      only the App's events change it, and a read when none came for five minutes, of a passed or failed state too,
+      whose head may have moved; a merge or a close is final until a reopen. The checks waited for are the
+      required ones, or every one when none is required, as `gh pr checks --watch` waits for all of them; pending
+      while one runs or before any is reported, else failed when one failed, else passed. It exits as gh does: 0
+      passed or merged, 1 failed or closed, 8 still pending at the timeout. A repository the App does not cover,
+      or a control plane without the route, is waited for with `gh pr checks <pr> --required --watch --interval
+      60` (once a minute, for GitHub's shared limit) within the same timeout, gh being stopped at its end.
   - An Integration that is not a git host signs in with OAuth (`internal/controlplane/integration`, step 2 of
     [issue #103](https://github.com/kl3inIT/hypomnema/issues/103)). Google is the only one: Gmail, Calendar, Drive,
     Docs, Sheets and Search Console (`searchconsole`, `webmasters` scopes; issue
@@ -2023,7 +2954,14 @@ flowchart LR
       given Connections when it is created (`runs create --use google:work`, `uses` on a Run); its workers may use
       those and no other. The coordinator may use, in any chat, the Connections the owner switched on for chats
       (`integrations chats google:work on`, "Use in chats" on the account in Settings), and may give a Run only
-      those.
+      those. The switch is chosen while connecting (issue [#1412](https://github.com/kl3inIT/hypomnema/issues/1412)):
+      every connect dialog shows it with the Bots that have no limit on their Connections, by name, and the CLI
+      takes `--chats on|off` on `integrations connect` and prints the result. A choice goes with the connect
+      request (`chats` on `NewSignIn`, `NewAccountConnection`, `NewGitHostToken`); a sign-in or linking that
+      finishes later keeps it with its pending sign-in, and it is saved in the same transaction as the Connection
+      (`SaveServiceConnection`, `SetConnection`). Without one, a new Connection of the owner's own (a device he
+      links, his sign-in through an app: `Connection.User()`) starts on and every other off, and a label connected
+      again keeps its own (`UpsertConnection` does not overwrite `chats`). Disconnecting forgets it.
     - **One way for every agent to call a tool** (`internal/shared/agenttool`, in both binaries). A script named
       after the tool (`gws`) is first on the agent's `PATH`; it runs `hypomnema tool gws` or
       `hypomnema-node tool gws`, the launcher. On every call the launcher asks the control plane's agent API
@@ -2109,7 +3047,11 @@ flowchart LR
       100 s; the Approval keeps who asked (a Dispatch with its Task and Run, or a chat), the action and the request
       decoded for reading: a mail's recipients, subject and text, a file's name and size, a JSON body's values.
       The owner approves once, approves the action for the rest of the Run or the chat, approves it always for
-      the Routine whose run asked (issue #211, under Routines), or rejects. A request of a Routine's run is held
+      the Routine whose run asked (issue #211, under Routines), or rejects. The grant for the rest of the Run or the
+      chat (the Bot's chat in Hypomnema) matches the action alone, never its recipient or content, and the card's
+      "Approve for this chat" says so under its name before he presses it: every later request of the action there
+      runs without asking, to any recipient, with any content (issue #1360; a send as him on WhatsApp, Zalo or
+      Telegram alike). A request of a Routine's run is held
       in place up to 30 minutes instead and then refused. An Approval
       not answered in time stays open (owner, 2026-11-11): the tool is told it waits; a coordinator ends its turn
       and a worker asks the owner and waits. Answering an Approval a chat asked writes one `approval` row in that
@@ -2261,11 +3203,15 @@ flowchart LR
         [issue #618](https://github.com/kl3inIT/hypomnema/issues/618): until 2026-11-16 only the main Bot's),
         as a personal OpenMausBot installation gives every bot the person's connected apps
         (`docs/composio.md`). A worker given it, a coordinator token and a Routine's script never get it, and a
-        Routine's run is no turn of his (`OwnerTurn`); OpenMausBot's `server/cloud-team.ts`, cited here until
+        Routine's run is no turn of his (`OwnerTurn`); his words typed in the Inbox for an item are his turn in its
+        chat, and a Bot the item was passed to on his line may use it in that item's chat (the owner's mark, issue
+        #1229); OpenMausBot's `server/cloud-team.ts`, cited here until
         2026-11-19, keeps personal connections out of a team shared with other people and is not the source
         ([research](docs/research/2026-11-19-scheduled-runs-and-owner-accounts.md)). The
         agent API applies it in its list of accounts and so in the service proxy's check of every request.
         An owner-marked read run may use a Connection the Bot may use, through `account_read` without Bash.
+        The tool's description names those accounts and which Lark ones sign in as the owner, the rest being apps;
+        the triage's check reads the owner's Lark chats only through those (issue #1127).
         The proxy allows only catalogued reads that do not need approval; writes never create a card in a read run.
   - Superset is an Integration of kind `account` ([issue #203](https://github.com/kl3inIT/hypomnema/issues/203),
     [research](docs/research/2026-11-12-superset-integration.md)): a third kind beside `oauth` and `app`, for a
@@ -2493,7 +3439,7 @@ flowchart LR
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
-    workers are given per Dispatch, kept in the vault by `hosts token set` / `integrations connect github.com`. The
+    workers are given per Dispatch, kept in the vault by `integrations connect github.com`. The
     owner switches one on for chats (`integrations chats github.com:default on`; the client API's
     `PATCH /integrations/{integration}/connections/{label}` sets it on a git host's Connection itself) and puts it
     on a Bot's list (`bots set <bot> --connections …,github.com:default`). The proxy's `Token` opens it from the
@@ -2644,11 +3590,13 @@ flowchart LR
       whatsmeow knows it. The mirror is `wa_chats`, `wa_messages` with `wa_messages_fts` (FTS5) and `wa_groups` in
       `whatsapp.db`, keyed by the number, so a number linked again keeps its history; disconnecting removes it.
       The shape and the parsing follow wacli (`internal/store/schema.sql`, `internal/wa/messages.go`, MIT).
-    - `GET /integrations/whatsapp/connections/{label}/chats` and `…/messages` (`chat`, `q` for a search, `before`,
-      `limit`) read the mirror, the latest first, for the owner only.
+    - `GET /integrations/whatsapp/connections/{label}/chats` and `…/messages` (`chat`, `id` for one message, `q` for
+      a search, `before`, `limit`) read the mirror, the latest first, for the owner only.
     - **A Bot reads it with tools** ([issue #638](https://github.com/kl3inIT/hypomnema/issues/638)): a WhatsApp
       Connection is the owner's own account (`orchestration.Connection.User`, as his Lark sign-in), so only a
-      Bot's pi given it gets `whatsapp_chats`, `whatsapp_messages`, `whatsapp_media` (an image as an image of the
+      Bot's pi given it gets `whatsapp_chats`, `whatsapp_messages` (as `zalo_messages`, with `offset` beside
+      `before` and `limit`: pages that never skip messages sent in the same second, issue #1023),
+      `whatsapp_media` (an image as an image of the
       type its bytes say when a model views it, JPEG, PNG, GIF or WebP, else its path with a line saying it was
       omitted, as OpenClaw's `sanitizeContentBlocksImages` does, [issue #760](https://github.com/kl3inIT/hypomnema/issues/760); a voice note
       with its transcript after its path, see "Incoming voice" under "An agent's tools") and `whatsapp_history`.
@@ -2725,9 +3673,13 @@ flowchart LR
       the past (Zalo's CDN links expire), by four workers, a plain GET of at most 20 MiB for an image and 50 MiB
       for another file (zaloclaw's caps, [issue #743](https://github.com/kl3inIT/hypomnema/issues/743)) that dials
       only public addresses, redirects included (the browser's egress policy, `egress.Public`: a link is its
-      sender's), into `zalo-media/<account>/<chat>/` beside `zalo.db`, private; one the CDN no longer has (403, 404,
-      410) or one over its cap is said once. An image Zalo's phone sent as JPEG XL (`…/jxl/…/<id>.jxl`), which
-      models cannot read, is fetched as the JPG copy the CDN keeps (`/jpg/`, `.jpg`, without `jxlstatus`), as
+      sender's), into `zalo-media/<account>/<chat>/` beside `zalo.db`, private. A job retries HTTP 429, 5xx or a
+      timeout after 1.5 s and 3 s within its 5-minute limit, following Hermes. An unknown host, a final 5xx, a 403,
+      404 or 410, or a file over its cap is recorded in `media_error` and skipped on reconnect. Asking for that file
+      directly still tries the link and clears the reason on success
+      ([issue #1372](https://github.com/kl3inIT/hypomnema/issues/1372)). An image Zalo's phone sent as JPEG XL
+      (`…/jxl/…/<id>.jxl`), which models cannot read, is fetched as the JPG copy the CDN keeps
+      (`/jpg/`, `.jpg`, without `jxlstatus`), as
       deplao-builder and Zalo PC do, and one kept as JPEG XL before is fetched again when it is next opened
       ([issue #761](https://github.com/kl3inIT/hypomnema/issues/761)). `…/media` answers one; disconnecting
       removes them.
@@ -2738,7 +3690,10 @@ flowchart LR
       (NeedsCare: it asks the owner); the bridge sends with zca-js's `sendMessage`, a file by a path written for the
       call under `zalo-outgoing/` and removed after, an image with the size read from its header (adapted from the
       Hermes Zalo plugin, `third_party/hermes-zalo-plugin`), a reply quoting the kept message. What is sent is kept
-      as the owner's.
+      as the owner's. The bridge's `send` takes `mentions` `[{pos, uid, len}]`, zca-js's `Mention`, in a group only;
+      `messaging.Outgoing.Tags` (byte offsets of `@` and a name in the text) become them in UTF-16 units, as
+      JavaScript counts a string, and a tag the text does not write is refused. Only the Inbox's Send tags
+      ([issue #1200](https://github.com/kl3inIT/hypomnema/issues/1200)); `zalo_send` does not.
     - **The past from the phone** ([issue #697](https://github.com/kl3inIT/hypomnema/issues/697), step 4): Zalo's
       servers give a web session none of the past (step 2 walks empty pages), so `POST …/phone-sync` asks the
       owner's phone for it as Zalo PC's "Sync messages" does, ported from softtyos/zca-js
@@ -2750,6 +3705,89 @@ flowchart LR
       (types named as zlog's worker_sync names them, a message taken back left out), the phone's ids turned into
       Zalo Web's through `/api/znoise`; a chat Zalo does not know is skipped. The session's `phone_sync` says the
       stage (asking, sending, importing, done, failed) and what was kept; the backup is removed after.
+  - Telegram, the owner's personal account as a user client of MTProto, never a bot
+    ([issue #1184](https://github.com/kl3inIT/hypomnema/issues/1184); `messaging/telegram`), an Integration of kind
+    `device` (`integration.Telegram()`) whose service, `telegram.Open(…, "telegram.db", vault, …).Device()`, the
+    control plane opens beside WhatsApp's and Zalo's. The owner's steps are in [docs/telegram.md](docs/telegram.md).
+    - **The client**: `github.com/gotd/td` in the control plane's process, with `gotd/contrib`'s flood-wait
+      middleware and a rate limit of 10 requests a second (burst 5), as gotd's `examples/userbot`. The owner's
+      `api_id` and `api_hash` are the vault's generic secrets `telegram-api-id` and `telegram-api-hash`; without
+      them `Ready` reports missing credentials and a kept account opens `disconnected`. The owner-only
+      `PUT /integrations/telegram/client` ([issue #1380](https://github.com/kl3inIT/hypomnema/issues/1380)) creates
+      or rotates both secrets in one vault transaction. Telegram reads both version pointers in one snapshot.
+      Both values are write-only, including on the Vault API and the host's `secrets show` command.
+    - **`telegram.db`** beside the control plane's database (private): gotd's session (`tg_sessions`, keyed by the
+      owner's Telegram user id), the update state (`tg_state`, `tg_channel_state`) and access hashes
+      (`tg_access_hashes`) as mautrix/telegram keeps them, the people's names (`tg_users`), and the mirror
+      `tg_chats` and `tg_messages` with a full-text search, shaped as `whatsapp.db`'s. A new update state keeps the
+      channels' pts, as mautrix's store does (gotd's file storage forgets them).
+    - **Every chat kept**: gotd's updates manager recovers gaps itself and hands new, edited and deleted messages to
+      the mirror; a group or channel created is listed from its service message, and one the account is removed
+      from (or loses, `OnChannelInaccessible`) leaves the list. A channel gap it cannot recover (`OnChannelGap`)
+      keeps the latest messages it came with when it is reported, and fetches those since the last message kept
+      before the gap (read then too), at most 500 (mautrix's `max_catchup_messages`), keeping them once all are
+      fetched, then applying again the deletions that came meanwhile. A fetched service message is skipped, as
+      mautrix's backfill: only live updates change a chat.
+    - **The listing of dialogs** (`tg_dialog_sync`): every dialog, 100 a page, each chat kept with its latest message
+      and each listed channel tracked by the updates manager from its dialog's pts. It runs after a link and goes on
+      from its kept page cursor on each session's start and each reconnection until done, as mautrix's chat sync,
+      and after a failure again with gotd's reconnection backoff; a gap of the account's own updates (`OnTooLong`)
+      or a state not found starts it again, catching each chat up as a channel gap is, a chat's latest message kept
+      only after its gap. A short page ends it only when the count is reached, and a page without a latest message
+      keeps the offset before (gotd's dialogs iterator).
+    - **The past**: `Backfill` fetches older messages with `messages.getHistory`, 100 a page, one fetch at a time,
+      waiting 2 s more each page up to 15 s (20 s at most for one fetch of 500); no takeout. gotd's flood-wait
+      middleware waits out a `FLOOD_WAIT` of up to a minute, five times; a longer one fails the request (a listing
+      tries again after its backoff). `messages.readHistory` is never called, so nothing is marked read.
+    - **Chats**: ids `user:<id>`, `chat:<id>`, `channel:<id>`. A person is `dm`; a bot or an account Telegram marks
+      verified, support, scam or fake is `bot`; a basic group, a megagroup or a forum (one chat) is `group`; a
+      broadcast channel or a gigagroup is `broadcast`. A deleted account and a chat left or lost are not listed;
+      their messages stay, and the chat's kind and name too (`messaging.ChatFinder`, `KeptChat`; issue #1360).
+    - **What it lacks**: a device's service may say what is missing before it links (`messaging.Readier`); the
+      Integration then has `unready` and refuses a link. The Telegram card on the Integrations page shows **Set up**
+      until ready and **Replace credentials** thereafter. Saving continues in the device link dialog.
+    - **The link**: QR first (`POST /integrations/telegram/sign-ins`), Telegram's login link (`tg://login?token=…`,
+      gotd's `qrlogin`, a new one as each expires) as the `qr_code`; once the phone accepted it, an account with a
+      two-step password is asked for it (`qrlogin`'s `Options.Password`, again while wrong as gotd's
+      `examples/qrauth.go`), with the hint he set. The page can leave the QR code for the phone flow without
+      closing; what the owner types is never a mutation's variables in the browser's query cache. With `flow: phone` the link asks the number, sends the code and
+      asks it, again while either is refused, then the password, as mautrix/telegram's phone login
+      (`loginphone.go`); a code Telegram sent to the account's email goes back as `auth.signIn`'s
+      `email_verification`; a number with no account is never signed up. A step that asks is a `messaging.LinkStep`
+      with an `Ask` (`phone`, `code` or `password`, a hint, `again` when the last answer was refused), the
+      sign-in's `ask`; `POST …/sign-ins/{id}/answer` (`value`, never kept or logged) gives it and answers the
+      sign-in at its next step, as mautrix's `SubmitUserInput` (the smallest shape: inference). A service links by
+      phone when it is a `messaging.PhoneLinker`. The link runs a client of its own over a session in memory; once
+      authorized, the session is kept under the account's user id (the Connection's vault secret names it) and the
+      account opened. Linking the same account again ends its old session at Telegram first. A new link of a label
+      ends one of that label still waiting (the owner left the QR code for his number, or started again), through
+      its context, as mautrix cancels one login process before another (`bridgev2/commands/login.go:82`; issue
+      #1360). Given up before Telegram authorized it, the link stops; given up just after, its new session alone is
+      logged out and nothing kept is touched. A link given up once its account came back keeps no new Connection:
+      an account no Connection uses is logged out, but one a Connection already uses (the same user id linked
+      again, whose session Telegram's link has replaced) is held as that Connection's session, never logged out
+      or forgotten with its chats (review of PR #1419).
+    - **Send** (`telegram_send`, the action `telegram.send` of the proxy's catalog, NeedsCare, decided as
+      `whatsapp.send` is, "Approve for this chat" included): as mautrix sends, a
+      text with `messages.sendMessage`, a file uploaded with gotd's uploader and sent with `messages.sendMedia` (a
+      JPEG or PNG as a photo, else a document with its name and type) with the text as its caption, a reply naming
+      the message it answers; the sent message is read back from Telegram's answer and kept as the owner's, its file
+      too. The account's own requests' answers go through the updates manager (gotd's `updhook.UpdateHook`, as
+      `examples/updates`), so its pts stays in step. Mentions are not sent.
+    - **Files**: downloaded when a Bot opens one (`telegram_media`): the message is asked again for a fresh file
+      reference (`messages.getMessages`, `channels.getMessages`), as mautrix's direct download, then downloaded with
+      gotd's downloader (a photo's largest size, or the document), at most 100 MiB, into `telegram-media/<account>/
+      <chat>/` beside `telegram.db`, private, and answered from there next time (`tg_messages.local_path`,
+      `tg_version` 1). Disconnecting removes them.
+    - **Tools**: the WhatsApp row of `agentapi/messaging_tools.go` for Telegram (`telegram_chats`,
+      `telegram_messages`, `telegram_media`, `telegram_history`, `telegram_send`; family `telegram`), on the
+      owner's turn, for a Bot given the Connection. Its chats' kinds include `bot`; `telegram_history` asks
+      Telegram's servers. Its send takes a `todo`, as WhatsApp's does: a chat of the owner's Telegram is a source of
+      the Inbox's items (issue #1410, below).
+    - **State**: from gotd's `AuthLostKindOf`: banned is `banned`; revoked, unregistered, expired, an invalid key or a
+      deleted account is `logged_out`; `AUTH_KEY_DUPLICATED` is `replaced`, and these end the session. A frozen
+      account is shown as `banned` with its end date and appeal link while it keeps reading. Any other end is
+      `disconnected`, connected again with gotd's backoff.
   - Lark Channels (`internal/controlplane/channels` and `channels/lark`, issues
     [#136](https://github.com/kl3inIT/hypomnema/issues/136),
     [#169](https://github.com/kl3inIT/hypomnema/issues/169) and
@@ -2837,6 +3875,10 @@ flowchart LR
       as a turn (a person's message, a wake-up, an answered Approval for the coordinator), delivered or not, is
       the owner's own: another person's message, a Run's event, a Routine's run and an Approval answered after
       its request each end it (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never an owner turn").
+      In an Inbox item's chat, his own words typed in the Inbox (his prompt as he hands the item over, his comment)
+      and his own call of the GitHub App (issue #1232) are his turn as his message is, and a wake-up without his words is not (decision 7 of issue #1229); a chat
+      that holds **the owner's mark** is his turn while its last input is the hand-off that marked it (the Inbox's
+      passing from Bot to Bot, below).
     - Groups ([#246](https://github.com/kl3inIT/hypomnema/issues/246), migration 00055): each Channel keeps a
       roster of the Lark groups its bot is in (`channel_groups`, MemoryOS's `ChannelGroupRoster`): a group
       is added when the bot is added to it (`im.chat.member.bot.added_v1`; `deleted_v1` removes it) and by Lark's
@@ -2948,6 +3990,35 @@ flowchart LR
     ([decision, 2026-11-13](docs/decisions/2026-11-13-worker-credentials-in-the-environment.md)).
     A Bot given the same Connection reads GitHub through the service proxy instead (issue #685, under
     Integrations).
+  - With a Connection token, the worker commits as the account that token belongs to (issue
+    [#991](https://github.com/kl3inIT/hypomnema/issues/991)), not as the node user's `~/.gitconfig` says. The
+    control plane reads that account once a token at the host's `GET /user`, with the token and through the
+    Connection's route, and keeps it with the Connection (`connections.git_name`, `git_email`, and
+    `git_secret_version_id`, the id of the vault secret version it was read with, which is never given again: a
+    token replaced, by connecting again, on the secret, or after a disconnect, is read again; it is kept only while
+    that version is still current, so a read that ends late never overwrites a newer token's account). It reads
+    beside the offers, never in the node API's loop, which also answers heartbeats: when a token is connected, for
+    every Connection when the control plane starts, and at the first offer of a token not read yet. An offer whose
+    account is being read is held, beside the loop, until the lookup and any attempt to save the identity finish
+    or 15 seconds pass. The saved identity is used for [opening pull requests with the GitHub App](docs/github-app.md#opening-pull-requests).
+    If saving fails, the offer can still use the identity from the lookup. A token replaced meanwhile is waited
+    for in the same 15 seconds, so the offer never carries the new token without its account because the old
+    token's read ended.
+    GitHub gives the login and `<id>+<login>@users.noreply.<host>` (`users.noreply.github.com`; on a GitHub
+    Enterprise host its REST API under `/api/v3` and its host name without the port, as claude-code-action does,
+    `src/github/operations/git-config.ts:29-42`); GitLab the username and the account's `commit_email`, else its
+    `public_email`. An identity git cannot take, or that holds the token, is refused; `/user` is followed through
+    a redirect only within the same https origin, so the token never goes to http or another host. The offer carries it
+    (`git_name`, `git_email`), and the node puts `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` and
+    `GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` into the worker's environment and the repository's setup script's;
+    git takes them over any configuration file. From Paperclip (`server/src/services/git-credentials.ts:127-153`,
+    the run's GitHub account as author and committer) and Coder (`examples/templates/docker/main.tf:45-53`,
+    `GIT_AUTHOR_*`/`GIT_COMMITTER_*` in the agent's environment). A Dispatch that goes without an account is logged once a case
+    (a host with no token for the repository, a Connection whose secret cannot be opened or holds no token, a read
+    that failed or did not end in time), and nothing is set: git keeps what the machine says. A failed read is logged with the
+    host's status code only, never what it answered, so a host or proxy that repeats the token cannot put it in the
+    log. The `Co-Authored-By` trailer stays, and the node's `~/.gitconfig` is not hidden (no `GIT_CONFIG_GLOBAL`),
+    unlike Paperclip's managed connection (`:344-347`), since the worker relies on its other settings.
   - A host without a token works as before: git and the host's tool use the node user's own logins.
   - A registered repository may carry an SSH address (`repos add|set --ssh-url`, `ssh_url` on `/repos/{name}`,
     `repos.ssh_url`; issue [#625](https://github.com/kl3inIT/hypomnema/issues/625)): its node then clones and
@@ -2985,16 +4056,68 @@ flowchart LR
 - Client tokens: kind `owner` or `coordinator`, in Omnara's format (`hyp_<kind>_v1_`, 43 Base62 characters and a
   CRC32 checksum, checked before the database is read; `internal/controlplane/bearertoken`). Shown once; only the
   SHA-256 is stored; a revoked token no longer authenticates. A token of kind `bot` is a pi process's own (issue
-  #260, see Bots): made by the supervisor, kept in memory only, never by `tokens add`.
+  #260, see Bots): made by the supervisor, kept in memory only, never by `tokens add`. Revoking a coordinator token
+  ends its children ([Credentials](#credentials)).
 - Users and web sessions (issue #114; [research](docs/research/2026-11-10-web-login.md), each rule from a
   reference): a user is a name and a password kept as bcrypt at cost 10, made on the server; none is shipped. Signing
-  in opens a web session: a row with the SHA-256 of a random secret, good for 30 days after its last use (extended
-  at most once an hour). A session acts as the owner. A new password ends every session of the user. They are kept
+  in opens a web session: a row with the SHA-256 of a random secret, good for 30 days after its last use (extended,
+  with its last use, at most once an hour, in a query that writes neither a revoked session nor one another request
+  just moved). A session acts as the owner. Signing out and a new password revoke the
+  session with the reason (`signed_out`, `password_changed`); it is kept until its end passes and is cleared with
+  the expired ones at the next sign-in. They are kept
   by the domain store `orchestration/userstore` (issue #404), reached through `Service.Users()`; it imports the
   generated queries, the one write helper (`orchestration/internal/storeutil`, which signals event readers after
   a commit that changed a row) and the errors (`orchestration/storeerr`, re-exported by the root), never the root package.
 - Creating a Run or Tasks can carry an idempotency key: the same caller and key with the same request return the first
   result, with another request it is a conflict. The key is kept as a receipt, as node calls are.
+
+<a id="credentials"></a>**Credentials.** Who holds which credential, how it is kept and how it ends (design #995, part A
+issue #996). One lifecycle for every
+kind: issued and shown once, used (its last use written at most once an hour, `bearertoken.TouchEvery`, as Omnara's
+`identitystore/auth_usage_touch.go` and Coder's `httpmw/apikey.go`), then expired or revoked with a reason, never
+back. Every stored kind keeps `revoked_at`, `revoke_reason` and `last_used_at`, and `expires_at` where it has an end
+(migration `credential_state`); a revoked or expired one is refused on every path that looks it up.
+
+| Actor | Credential | Kept as | May | Ends |
+|---|---|---|---|---|
+| Owner | owner Client token (laptop CLI, `hypomnema mcp`); Web session | `client_tokens`, `web_sessions`: SHA-256 | everything | the token when revoked; the session 30 days after its last use, at sign-out or a new password |
+| Coordinator | coordinator Client token | `client_tokens`: SHA-256 | create and change its own Runs, read the rest; never decide an Approval or change a setting | when revoked |
+| Bot (the main Bot too) | Bot token, one a pi process, bound to one chat | memory: SHA-256 | work in that chat with the Connections it was given; never decide an Approval (`clientapi/policy.go`), mint or widen a credential, change a setting | when its pi ends, its coordinator token is revoked, or its chat or Bot is deleted |
+| Routine | the run's Bot token and Run key (`hyp_run_v1_`, legacy `hrk_`) | memory; `routine_runs.key_hash` | as a Bot, without a chat | when the run ends |
+| Worker | its Dispatch's Session key, Gateway key and repository token | `agent_sessions`, `gateway_keys`: SHA-256; the token from the vault, in the offer | the Connections its Run was given | when the Dispatch settles, the coordinator token that created its Run is revoked, or its node is removed |
+| Owner's tools | owner-made Gateway key | `gateway_keys`: SHA-256 and a copy sealed in the vault | the models and endpoints it names | when revoked |
+| Node | Node token (`hyp_node_v1_`, legacy `hyn_`) | `node_tokens`: SHA-256 | take offers and report; not the client API | when revoked or its node is removed |
+| Share viewer | Share link | `artifact_shares`: SHA-256 and a copy sealed in the vault | view one artifact | when the owner revokes it or its chat is deleted |
+| WebSocket | single-use Ticket | memory | open one terminal, browser view, phone view or meeting track | 30–60 s after it is given |
+
+The reasons (`bearertoken.RevokeReason`, short snake_case as Omnara's `machine_deleting`): `owner`,
+`parent_revoked`, `node_removed`, `chat_deleted`, `bot_deleted`, `dispatch_ended`, `process_ended`, `replaced`,
+`control_plane_started`, `usage_only`, `signed_out`, `password_changed`.
+
+Revocation cascades, each in the commit that ends the parent; the gateway's table is written only by its own queries,
+which orchestration calls in its transaction (`orchestration.GatewayKeys`, `modelgateway.Revocations`):
+
+- Revoking a coordinator token ends, with `parent_revoked`, the Gateway keys of the chats whose pi runs under it (a
+  chat's key names it, `gateway_keys.coordinator_token_id`), and the Sessions and Gateway keys of the Dispatches of
+  the Runs it created; then the Bot tokens made under it, which their parent's revocation already refused. As Orca
+  revokes a device's children (`runtime-rpc-mobile-devices.ts`). The migration `credential_state` ends the same way
+  the Sessions and Gateway keys of the Dispatches, running or not, of a coordinator token revoked before it.
+- Removing a node, or starting to remove a provider's machine, ends its Node tokens and the Sessions and Gateway keys
+  of the Dispatches it ran, with `node_removed`, as Omnara revokes a machine's daemon tokens with it
+  (`executionstore/machine_lifecycle_store.go`).
+- Deleting a chat ends its Gateway keys with `chat_deleted` (issue #405), its links' sealed copies, and its pi's Bot
+  token; deleting a Bot ends its Gateway keys with `bot_deleted` and its pi's Bot tokens.
+- A child is not made once its parent ended: a Dispatch's agent session and gateway key are refused, in the
+  transaction that would make them, when the coordinator token that created its Run is revoked or its node removed
+  or being removed (a provider's machine `deleting` or `delete_failed`; no node token is issued for it either, and
+  `MachineRemoved` ends what is left). An offer read before the revocation and sent after it, as after a reconnect,
+  carries no key. A chat's gateway key is refused when the chat or its Bot is gone, or under a revoked coordinator
+  token; one that names no coordinator token keeps the one of the chat's newest key, as when pi's model changes; the daily clean-up keeps that key. A
+  Bot token is refused once its chat or Bot is read as gone, at each use, so the deletion ends it before its
+  clean-up of memory; a read that fails keeps it.
+- Without a cascade, a Dispatch's keys end when it settles (`dispatch_ended`), a chat's key when its pi ends
+  (`process_ended`) or a new one is made (`replaced`), and every chat key as the control plane starts
+  (`control_plane_started`).
 
 The vault (`internal/controlplane/vault`, issue #66, after Omnara's `internal/secrets`) is the secret store: API keys
 and subscription token sets, encrypted at rest. A worker's Claude and git host tokens reach its Dispatch as
@@ -3027,7 +4150,8 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   secret or a new version, which whatever uses the secret then gets; a token set is replaced with its complete
   set, as in Omnara's edit; `DELETE` is refused while something uses it. All four are owner-only by the policy table; a coordinator's token is
   refused, and nothing on a node has such an operation. The control plane's own wiring
-  (`internal/controlplane/ownersecrets.go`) stands between the API and the vault.
+  (`internal/controlplane/ownersecrets.go`) stands between the API and the vault. For Telegram's write-only
+  credentials, see "Telegram" above.
 - Each read of a value is a row of `secret_reads` (the secret's name and the token, or `host`; never the value). It
   is not in the event log, which every token reads. Nothing shows these rows yet.
 - `hypomnema secrets show <name>` on the control plane host prints a value and records the read.
@@ -3070,6 +4194,23 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   a window Go calls `rate-limited` shown used up (omp `opencode-go.ts`). A 403 there is a key whose workspace has no
   Go subscription: the account's plan is set to "no Go subscription" (opencode `usage-limits.ts`); an answer clears
   it. The gateway's OpenCode Go provider runs under these accounts (below).
+- OpenCode Zen (issue #965, [research](docs/research/2026-11-20-opencode-zen-provider.md)): no login. Each Console
+  API key is an account of runtime `opencode_zen`, added as a Go key is (`accounts add opencode_zen <label> --token -`
+  or the Models page); a runtime of its own, so a Go key resting on its monthly limit does not stop Zen and an empty
+  balance does not stop Go (9router and omniroute keep the two providers apart). The same key may be added under
+  both. Each key is served its own workspace's list, and a model goes only to a key whose list has it, as a Codex
+  account's does (#814): two keys may be of two workspaces. `accounts models` reads the Console list, `GET opencode.ai/console/api/v1/models`, provider `opencode`: the
+  models the workspace has enabled, their chat models on a wire the gateway calls, each with its wire, window and
+  largest output, leaving out models priced 0 in and out (free models, which OpenCode serves only to OpenCode and
+  refuses with 403 to other clients, even with a key; omniroute tells them by their price). There is no limits
+  call: Zen spends the workspace's balance, and no balance or usage is read. The gateway's OpenCode Zen provider runs
+  under these accounts (below).
+- While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
+  background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
+  percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
+  two-second tolerance for reset times. It compares against committed rows, including after restart. The writer
+  drops failed writes and readings it cannot queue, with rate-limited warnings. The gateway's daily purge keeps 31
+  days of history. Account and model selection do not read the table.
 - A login makes an account, or gives new tokens to the account that already has the vendor's id (Codex: the
   ChatGPT account id, read with the email and the plan from the id token; Antigravity: Google's id of the user, with
   the tier as the plan and the project) and the same email, case aside. The email is asked too since issue #326:
@@ -3136,7 +4277,7 @@ flowchart LR
     CB --> K
     CT --> K
     K --> CHAT --> MT
-    MT -- "next target on no answer, 429, 5xx,<br/>while nothing was sent" --> OC
+    MT -- "next target on no answer, or a refusal whose code moves on,<br/>while nothing was sent" --> OC
     MT --> SUB --> ACC
     K -- "/v1/search, /v1/web/fetch, /v1/alpha/search" --> WS
     K -- "/v1/images/generations, /edits" --> IMG
@@ -3149,27 +4290,44 @@ flowchart LR
 
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
 [decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
-OpenAI-compatible providers the owner declares and from four built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions and OpenCode Go, searches the web and reads pages, and makes images (below). Other provider formats and other
+OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
+Claude subscriptions, OpenCode Go and OpenCode Zen, searches the web and reads pages, and makes images (below). Other provider formats and other
 capabilities do not exist yet.
+- The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
+  answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
   kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
-  `claude_subscription`, `opencode_go`) and
+  `claude_subscription`, `opencode_go`, `opencode_zen`) and
   a model that provider offers, so a model that cannot
   be served is refused when applied.
 - The gateway serves every model of every subscription under `<provider>/<model>`, such as
   `claude-subscription/claude-opus-5-5`, with no row in its table (issue #549, as 9router-go lists the models of
   every active connection, `internal/handlers/chat/models_list.go`, and CLIProxyAPI's registry fills from its
   logged-in accounts). A subscription provider's models are what its migration listed plus what its vendor serves:
-  soon after the start and then every hour the control plane asks, with the first active account of each runtime,
+  soon after the start and then every hour the control plane asks, with every active account of Codex and
+  Antigravity, each read and kept for an hour on its own (a failed reading is tried again after 5 minutes and keeps
+  the last one; a read runs on its own, and the caller that starts it, or any caller while it is an account's first,
+  waits for it; a gateway request waits at most 30 s in all, from when it entered the gateway, through every pick and
+  fallback, however many accounts' lists it waits for), and takes the union
+  of their lists in the accounts' order (issue [#814](https://github.com/kl3inIT/hypomnema/issues/814), as omp's
+  `unionAccountCatalogs` and CLIProxyAPI's per-auth registry do for both; an account whose list cannot be read hides
+  no other's; when a read of an account with no list yet ends, answered or not, the providers are updated then, not at
+  the next hour), and for Claude the last list an account answered, kept for an hour and then replaced only by a
+  newer answer from its first active account that answers, whatever accounts are disabled or fail meanwhile, as before
+  (neither reads Anthropic's list per account; OpenCode Go's and Zen's wires are read the same way),
   Codex (`GET chatgpt.com/backend-api/codex/models`, the models it lists in its picker), Anthropic
   (`GET api.anthropic.com/v1/models` with the OAuth token), Antigravity (`fetchAvailableModels`, without internal
-  or disabled ones and omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`) and OpenCode Go
+  or disabled ones, omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`, and names starting with `tab_`
+  as in 9router-go and 9router, issue #1491) and OpenCode Go
   (`GET opencode.ai/inference/go/v1/models`, its chat models on a wire the gateway calls, each with its wire, window
-  and largest output; issue #854). OpenCode Go's provider is set to that list as Antigravity's is (OpenClaw, Hermes
-  and pi read Go's live list). Codex's and Claude's providers
-  gain the names they lack and lose none (issue [#623](https://github.com/kl3inIT/hypomnema/issues/623), as Codex,
+  and largest output; issue #854) and OpenCode Zen (each key's Console list above, unioned as Codex's; issue #965).
+  OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
+  and Zen's providers also drop a model they list that two readings in a row left out
+  (each counted once, by when it was read), since its requests go only to accounts whose list has the model (issue
+  [#814](https://github.com/kl3inIT/hypomnema/issues/814)); each model is dropped on its own, so a model a profile
+  uses keeps only itself. Claude's provider
+  gains the names it lacks and loses none (issue [#623](https://github.com/kl3inIT/hypomnema/issues/623), as Codex,
   OpenClaw and Hermes read them); Antigravity's is set to the roster, as omp takes it as authoritative, except a
   model a profile's current version uses (issue [#639](https://github.com/kl3inIT/hypomnema/issues/639)). A
   provider's `min_versions` (`{gpt: "6", gemini: "3.8"}`, by the name's first word) keeps older versions out of
@@ -3197,13 +4355,17 @@ capabilities do not exist yet.
   (500,000 for `gpt-6.2-sol`, `gpt-6.1-sol` and `gpt-6.1-terra`, 372,000 for `gpt-daybreak-red-latest`, 272,000 for
   every other model and one it does not list), an Antigravity one's window and largest
   output as Google serves them, `maxTokens` and `maxOutputTokens` of `fetchAvailableModels` under the first active
-  account, read once an hour (issue #587, as omp reads them), else from CLIProxyAPI's registry (issue #399). Effort
-  levels are only those the gateway gives the first target's provider as levels of their own: Codex none to
-  xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is low's), Antigravity's Gemini low,
+  account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from
+  CLIProxyAPI's registry at `dbe641f2` (issues #399, #1491). Claude 5.5, Gemini 3.8 Flash and Gemini 4 effort names
+  without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name.
+  OpenCode Zen takes its live Console limits first, then the
+  models.dev `opencode` catalog. Effort levels are only those the gateway gives the first target's provider as
+  levels of their own: Codex none to xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is
+  low's), Antigravity's Gemini low,
   medium and high and its other models none; an OpenAI-compatible provider gets any. A level set that the provider
   is not given is refused when applied. `GET /gateway/models` answers each model's `attributes`: each value with its
-  `source` (`set`, `models_dev`, `codex`, `antigravity`, `unknown`) and models.dev's value beside it, and the `price` its usage is counted
-  at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
+  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `opencode_zen`, `unknown`) and models.dev's
+  value beside it, and the `price` its usage is counted at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
   `%2F`) sets them in the model's YAML, keeping the rest of it; one left out comes from models.dev again. The Models
   page lists the gateway's models with them, each with an edit form whose empty fields show models.dev's values.
 - A gateway key (`hyp_gateway_v1_…`, the client tokens' format) authenticates by its SHA-256, with the public
@@ -3219,9 +4381,13 @@ capabilities do not exist yet.
   Dispatch, chat and Bot keys cannot be edited or read here.
 - A Dispatch whose model the gateway serves gets a key of its own (issue #107, as the git host's token travels):
   made as its offer is sent to the node, good for the Dispatch's model only, carried in the offer (`model_key`). An
-  offer sent again carries a new key and the earlier one stops. The control plane revokes a Dispatch's keys when the
-  Dispatch settles, looked for at every commit of orchestration and every minute. The Codex runner uses it, and
-  the Claude Code runner, which has no other credential since issue #381.
+  offer sent again carries a new key. Earlier keys stay live because the node keeps the first offer it stored
+  (issue #1500). The control plane revokes every key when the Dispatch settles, looked for at every orchestration
+  commit and every minute. The same keys are revoked when the Run's coordinator token is revoked or the node is
+  removed (issue #996). The Codex and Claude Code runners use the key from their stored offer. Claude Code has no
+  other credential since issue #381. The offer also carries the model's context window and largest output as the
+  gateway resolves them (`model_context_window`, `model_max_output`, issue #1019), absent when it knows neither;
+  each runner tells its CLI, below.
 - A chat's pi gets a key of its own too (issue #204, after Omnigent, whose pi asks the process that started it):
   - The coordinator's supervisor asks for it as it starts pi for the chat (`AddChatKey`): good for the chat's model
     (its own, or its Bot's; issue #369), or for every model when neither names one, and made again for the new model
@@ -3243,8 +4409,9 @@ capabilities do not exist yet.
     gateway fallbacks (`bots.fallbacks`, migration 00122, issue #870), set on its page or with `bots set --fallbacks`
     and shown by `bots show`. A chat using that Bot's model uses the `hypomnema-fallback` provider in `models.json`,
     which speaks Chat Completions so the gateway can switch vendors without replaying the turn. It tries the
-    model's own targets and accounts first; when all are resting or refuse access, it tries the Bot's backups in
-    order before sending an answer. The key still only accepts requests for the primary model, and usage records
+    model's own targets and accounts first; when its last target ends on a cooling code that moves on (a used-up
+    window, a throttle, spent credits, a refused key, or an overload, 5xx and 529 included; issue #1335), or all
+    its accounts rest, it tries the Bot's backups in order before sending an answer. The key still only accepts requests for the primary model, and usage records
     the model that served it. A chat that chooses its own model keeps its own wire and does not use the Bot's
     fallbacks. A Bot that names no model runs on Claude Opus 5.5 under the Claude
     subscription (owner, 2026-11-15): `hypomnema pi-settings` gives pi `claude-subscription/claude-opus-5-5` as its
@@ -3262,13 +4429,16 @@ capabilities do not exist yet.
     [research](docs/research/2026-11-14-pi-defaults.md)): each model with a window compacts once fewer than
     max(15% of the window, 16,384) tokens are free (`compaction.modelOverrides`, which pi reads for the model in
     use, so a model changed during a chat needs nothing more), as omp and opencode reserve; a model without one
-    keeps pi's 16,384. pi's read-only `grep`, `find` and `ls` are on beside `read`, `bash`, `edit` and `write`
+    keeps pi's 16,384 (`orchestration.CompactReserve`, which the context meter's `reserve_tokens` reads too, issue
+    #1009). pi's read-only `grep`, `find` and `ls` are on beside `read`, `bash`, `edit` and `write`
     (`defaultTools`). Everything else is pi's default.
 - `POST /v1/responses` (issue #107, after 9router-go;
   [research](docs/research/2026-11-10-codex-responses-passthrough.md)) is for a client that speaks OpenAI's Responses
   format, which the Codex CLI does and nothing else. It serves a model's `codex_subscription` targets, and its
-  `opencode_go` targets whose model Go serves on Responses (issue #854; the body as the client sent it, the model's
-  name at Go and `stream` on, under the Go keys as the chat route sends it below):
+  `opencode_go` and `opencode_zen` targets whose model OpenCode serves on Responses (issues #854, #965; the body as
+  the client sent it, the model's name at OpenCode and `stream` on, under the provider's keys as the chat route sends
+  it below). A target served on chat, an OpenCode model on chat or an `openai_compatible` provider, is asked in
+  chat's format and answered back in Responses events (issue #1144, below):
   - The client's body is passed on, not translated (`modelgateway/codex`, `PassThrough`): the model's name at the
     backend, `stream` on and `store` off, a string input as a user message, references to stored items and their ids
     taken out, `service_tier` `fast` as `priority`, the lite shape for the models that take it, the client's session
@@ -3276,16 +4446,75 @@ capabilities do not exist yet.
   - None of the client's headers goes to the backend but its session (`session-id`, `session_id` or
     `x-session-id`; one per gateway key without). The account, the Codex CLI's identity, a refused token, a usage
     limit and the next account are the chat route's.
-  - The backend's event stream goes back line for line; the usage is read from `response.completed`. A refusal
-    keeps its status and body.
-  - Not served: a model with no such target (400 `model_not_served_here`), an answer that is not a stream (400),
-    `/v1/responses/compact`, a WebSocket.
+  - The backend's event stream goes back line for line; the usage is read from `response.completed`, or
+    `response.incomplete` for an answer that ended at its limit or was filtered (an answer too, recorded `ok`). A
+    refusal keeps its status and body.
+  - A Codex stream's opening is held (issue #1135, CLIProxyAPI's stream bootstrap buffering): the frames that say
+    nothing has happened yet (`response.created`, `response.in_progress`, `response.metadata`, keepalives, an item or
+    part announced empty; `codex.Opening`, CLIProxyAPI's closed list) are kept back until the first other frame, at
+    most 48 lines, 1 MiB or 20 s (CLIProxyAPI's bounds and the timeout it advises behind a proxy), then sent whole. A
+    lack of capacity the backend reports before that inside its 200 (`server_is_overloaded`, a rate limit, a model at
+    capacity; CLIProxyAPI #6856) is a 503 refusal of that account: the next account is tried, then the model's next
+    target; what rests, the model of the account or the whole account, is said below, and it rests for the
+    `Retry-After` in the error's headers (outer first, `error.headers` too, CLIProxyAPI #7600), else the chat route's
+    growing wait. Any other failure before output, and any failure after
+    it, reaches the client in the stream as before; nothing is sent again once output started (CLIProxyAPI #7481).
+    The chat route translates and sends nothing before its first chunk, so it already moved on; it rests the same
+    way, for the same `Retry-After`. A lack of capacity for the model (an overload, a model at capacity, a server
+    error the backend says to retry; `codex.Failure.ModelCapacity`), on either route and whether inside a 200 or as
+    its own status, rests only that model of the account (issue #1147; CLIProxyAPI's per-model `ModelState`,
+    OmniRoute's `lockExactModel` on a Codex `server_is_overloaded`): the account keeps serving its other models, is
+    passed over for that model without asking the backend, and no account cooldown is written; the rest is in memory
+    and logged as `modelgateway.model_rests` with its reason. That rest lasts the delay the backend names, else the
+    growing wait, but at most 60 s (issue #1159; OmniRoute clamps a Codex capacity refusal to 5-60 s, CLIProxyAPI's
+    transient cooldown is 60 s), though the backend names about six minutes. While the model rests on every account
+    the client gets the 429 of a cooling model with the first time one is free, so at most a minute away. A rate limit, a usage limit or a refused token still
+    cools the whole account, with its code (below) and the backend's message as its reason (issue #1305); a model's
+    rest is `overloaded`. When every account refuses, the usage row keeps the refusal's code, message
+    and the prompt's moderation flags from the `response.metadata` frame (paths and values, not the prompt), and
+    counts the input as estimated with no output; a stream that ended before any output counts no output.
+  - A run of answers that did not end ends the client's turn (issue #1052), whatever the prompt's size: a stream cut
+    short (silently or on an error the provider sent, which Codex retries), a client gone before anything came, or
+    the provider saying the prompt did not fit the context window; a stream the provider ended on an invalid
+    parameter (`invalid_value`, `invalid_type`, as OmniRoute sets them apart) does not count. After more than 3 in a
+    row on one key (one Dispatch's) and model with none that ended well between them (LiteLLM's `allowed_fails`),
+    the key's requests to the model are answered 400 `context_overflow` without being sent for 5 s (LiteLLM's
+    cooldown); its message names the context window, so the node reports an overflow and the next Dispatch starts a
+    new Conversation. Codex never retries that code, so its turn ends instead of trimming and resending its history.
+    The 5 s are counted from an answer to the key's next request, and a run with a request in flight is kept, as one
+    answer may last longer; a run with nothing in flight 5 s after its last answer is forgotten. The runs are in
+    memory. The gateway does not count a prompt's tokens before sending it (the owner's choice, 2026-11-22), as
+    LiteLLM checks a prompt against the window only when asked to.
+  - A chat target (issue #1144, `modelgateway/responseschat`, adapted with its MIT notice from CLIProxyAPI's
+    openai→openai-responses translator; LiteLLM bridges its Responses API to chat the same way): the request becomes a
+    streamed chat request sent through the target's chat adapter, as the chat route sends it (the conversation's
+    session as the OpenCode session, the one a Responses model of the same conversation gets). The instructions are
+    the system message and every role is kept, developer too; text alone is one string, an image an `image_url`
+    (Codex's `original` detail as `high`), a file by id or inline bytes; consecutive tool calls are one assistant
+    message, their outputs tool messages, a tool output's images and files the user message after them, and an output
+    no call asked for the user's text; a reasoning item's summary is the next assistant message's
+    `reasoning_content`, and a tool call whose reasoning was not kept gets `[reasoning unavailable]` in a session that
+    reasons (DeepSeek refuses a tool call's turn without one). A function tool is a chat function, a freeform tool a
+    function of one `input` string, a namespace's tools `<namespace>__<name>`, each name at most 64 bytes;
+    `tool_choice`, `parallel_tool_calls`, `max_output_tokens` (as `max_tokens`), `text.format` (as
+    `response_format`) and `reasoning.effort` (as `reasoning_effort`) go too. Dropped: other tool types (web search,
+    image generation, hosted MCP, local shell, tool search), audio and video parts, `store`, `include`,
+    `prompt_cache_key`, `previous_response_id` and the sampling and metadata fields the reference does not map. The
+    chat stream comes back as `response.created` and `in_progress`, reasoning as a reasoning item's summary (no
+    `encrypted_content`), text as a message, each tool call a `function_call` (or `custom_tool_call` for a freeform
+    tool, under its own name and namespace) whose arguments pass on as they come, the items closed when the choice
+    finishes, then `response.completed` with the usage after `[DONE]` or the stream's end (`response.incomplete` for
+    an answer cut at its limit or filtered). A chat error frame ends it with `response.failed`; a stream cut before
+    its choice finished gets no end; a refusal keeps the provider's status and body; an answer that is not a stream
+    is translated whole.
+  - Not served: a model with no such target, a Claude or Antigravity subscription and an OpenCode model on Messages
+    (400 `model_not_served_here`), an answer that is not a stream (400), `/v1/responses/compact`, a WebSocket.
 - `POST /v1/messages` and `POST /v1/messages/count_tokens` (issue #273, after CLIProxyAPI;
   [research](docs/research/2026-11-13-gateway-features.md)) are for a client that speaks Anthropic's Messages format,
   Claude Code above all (`ANTHROPIC_BASE_URL` the gateway's origin, `ANTHROPIC_API_KEY` a gateway key). They try a
-  model's targets in order, the next on 429 or 5xx. An `opencode_go` target whose model Go serves on Messages is
-  passed the body as sent but for the model's name, under the Go keys (issue #854), and its answer comes back as
-  Anthropic's does below. A `claude_subscription` target is passed the request:
+  model's targets in order, the next on a refusal whose cooling code moves on (below). An `opencode_go` or `opencode_zen` target whose model OpenCode
+  serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issues #854,
+  #965), and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
   - The body is passed on as sent but for the model's name (`modelgateway/claude`, `PassThrough`). A client that is
     Claude Code (`X-App: cli`, a `claude-cli/` User-Agent, a `claude-code-` beta, a `metadata.user_id`) keeps its
     `anthropic-*`, `x-stainless-*`, `x-claude-code-*`, User-Agent and Accept headers, with `oauth-2025-04-20` added
@@ -3362,14 +4591,46 @@ capabilities do not exist yet.
   every kind. Every key made before, and every key of a Dispatch or a chat, has NULL. A request of a kind the key
   is not given is refused 403 `permission_error` `endpoint_not_allowed` before any provider is asked. Chat is
   limited by the key's models alone.
+- An owner's key may have its own routing (issue #1277, `modelgateway/key_routing.go`), stored next to it as
+  `gateway_search_providers` keeps the global order (migration `gateway_key_routing`): `gateway_keys.own_accounts`
+  with the rows of `gateway_key_accounts` (each an account, removed with it) are the only accounts it may use, and
+  `gateway_key_search_order` (provider, position) is its own web search order; a key with neither is routed as
+  before. Only these accounts, as OmniRoute narrows a provider's connections to a key's `allowed_connections`
+  (`src/sse/services/auth.ts:1136-1138`) and Bifrost's virtual key names its provider keys: the gateway puts the
+  key's accounts in the request's context (`modelgateway.KeyAccounts`), and the control plane's wiring gives them
+  to the subscriptions (`subscription.WithAccounts`), whose `Token`, `TokenFor` and `FirstFree` take only them, by
+  every rule of the global order among them; when each is at its limit the request is answered 429 with
+  `Retry-After` and no other account is tried. Such a 429 speaks for the key's accounts alone: it writes no
+  `gateway_model_cooling` row, which the scheduler reads for every worker; the key's round-robin turn is its own
+  cursor; the accounts' lists of models are read only of its accounts; an image asked of no provider goes only to
+  the image providers it has accounts of, so their wait is its answer. A model whose every target's provider has
+  none of the key's accounts is refused 403 (`model_not_allowed`) and left out of its `/v1/models`; a provider
+  served without accounts is not limited. An account added later is not added; a key whose accounts are all
+  removed keeps `own_accounts` and uses none, and its sheet saves a new name without touching that. Its own search order: `/v1/search` and `/v1/alpha/search` search with
+  `websearch.Scope`, its providers first in its order and the others after in the chain's; a provider off stays off,
+  Codex's and Claude's searches go under the key's accounts, and the cache and a subscription's rest are kept apart
+  for a key with its own accounts. A Dispatch's or a chat's key has none, so the agent API's searches are unchanged.
 - The owner manages the keys a tool outside (opencode, omp) uses on Settings → Gateway keys (issue #199, step 6, after
   Coder's AI Gateway keys and 9router's Endpoint & Key): `GET /gateway/keys` lists the keys the owner made that work,
   with their start (`key_prefix`, the kind and six characters, migration 00053; empty for older keys), models,
-  creation and last use (the latest usage row); the keys of a Dispatch or a chat are only counted
-  (`live_worker_keys`), and each key's `endpoints` (every kind for a key not limited). `POST /gateway/keys`
-  `{name, models?, endpoints?}` answers the value once, `endpoints` left out for every kind and empty for none (the
-  page's dialog ticks the three kinds and sends the list only when one is unticked); `DELETE /gateway/keys/{id}`
-  revokes one the owner made. All are the owner's. The page shows its own origin with `/v1` as the base URL.
+  creation and last use (the later of its last authentication, written at most hourly, and its latest usage row);
+  the keys of a Dispatch or a chat are only counted
+  (`live_worker_keys`), and each key's `endpoints` (every kind for a key not limited), `accounts` (absent for every
+  account) and `search_order`. `POST /gateway/keys` `{name, models?, endpoints?, accounts?, search_order?}` answers
+  the value once, `endpoints` left out for every kind and empty for none; `PATCH` takes `accounts: ["*"]` for every
+  account again and `search_order: []` for the order of Settings; `DELETE /gateway/keys/{id}` revokes one the owner
+  made. All are the owner's. The page shows its own origin with `/v1` as the base URL. Since issue #1277 a key is
+  made and edited in one sheet at the right side (`gateway-key-sheet.tsx`, 560px, the whole width on a phone; as
+  Bifrost's and new-api's key sheets): the name, then Models as "Every model / Only these" with a chip multiselect
+  grouped by provider (`gateway-model-picker.tsx`, the shadcn combobox), Besides chat as one row of toggle chips
+  with the endpoints in one line, and a Routing section closed by default whose header says what is set (Accounts:
+  "Every account / Only these" with each subscription's accounts as chips; Web search order: "Like Settings / Its
+  own" with numbered chips that move). A new key is shown once with Copy and a Connect a tool snippet (the base URL
+  and the key for OpenAI's format and Claude Code, after LiteLLM's `CreatedKeyDisplay`). The table marks a key with
+  its own routing under its name ("2 Claude accounts", "Own search order").
+  The name stays visible when the table scrolls sideways. Models and extra capabilities each show up to three
+  chips and open the full list from the remaining count. A key without a stored value shows its prefix and a short
+  status that opens the explanation in a popover when pressed (issue #1235).
 - Settings → Models → Usage (issue #199, step 4, after T3 Code, Omnara, LiteLLM and 9router) reads
   `GET /gateway/usage?period=24h|7d|30d|90d|12m&utc_offset_minutes=` (the totals; a bar an hour for 24 hours, a day
   else, starting at the viewer's midnight; 90 days a bar a UTC day and 12 months a bar a calendar month, read from
@@ -3400,7 +4661,8 @@ capabilities do not exist yet.
   sheet. A row leads with its provider's mark (`components/icons/provider-marks.tsx`, shared with the Web search
   and Audio pages; lobe-icons, MIT): the search provider that answered, a globe for `web/fetch`, ElevenLabs's or
   Soniox's microphone for `audio/*`, the image provider's, else the model's maker. Once a day the gateway deletes the requests older than
-  31 days and every revoked key no request names any more; a live key is never deleted (issue
+  31 days and every revoked key no request names any more, but a chat's newest that names its coordinator token
+  (issue #996); a live key is never deleted (issue
   [#628](https://github.com/kl3inIT/hypomnema/issues/628), as Coder's dbpurge deletes expired API keys).
 - `GET /v1/models` with `Authorization: Bearer <key>` answers OpenAI's list shape with the models the key may use;
   errors are OpenAI's `{"error": {message, type, code}}`, 401 without a valid key. Each model has a `display_name`
@@ -3414,7 +4676,8 @@ capabilities do not exist yet.
   `GetCodexModelCatalog`, tagged `gateway` with the `gatewayKey` scheme, which neither the client API's generated
   server nor the web client's SDK includes) is the key's catalog in Codex's own format (`{"models": [ModelInfo…]}`,
   codex-rs `protocol/src/openai_models.rs`), for a Codex provider's `model_catalog_url`: the models the key may use
-  that `/v1/responses` serves, in the gateway's order, each Codex's bundled entry for the model behind it
+  that `/v1/responses` serves, passed on or translated to chat (issue #1144), in the gateway's order, each Codex's
+  bundled entry for the model behind it
   (`modelgateway/codexmodels/models.json`, Codex `rust-v0.169.1`, third_party/codex, whose license and notice the
   control plane's release carries) or Codex's entry for a model it does not know, renamed to the gateway's name,
   listed in the picker, without an upgrade, notice or review model, and given the window, inputs and effort levels
@@ -3429,7 +4692,8 @@ capabilities do not exist yet.
   release script's dry run (`RELEASE_DRY_RUN=1`) is how a test checks that Codex's license and notice go out with
   the control plane. Codex then lists the models in `/model` instead of its bundled ones, and a level it sends is one the
   gateway passes on.
-- Settings → Connect a tool (`/settings/connect`, issue #907, after 9router's CLI tools page) has a card for each of
+- Connect a tool opens from the Gateway keys header with no key chosen, or from a row with that key chosen
+  (issue #1235). The page (`/settings/connect`, issue #907, after 9router's CLI tools page) has a card for each of
   Claude Code, Codex, omp and OpenCode with a key (the owner's keys whose value is stored; a key opened with its
   row's Connect on Gateway keys even without, its files then holding `<your gateway key>`), a model the key may use
   from the tool, and the files with their paths and copy buttons; a card shows and copies only the answer for the
@@ -3459,8 +4723,20 @@ capabilities do not exist yet.
   usage-only frame is kept from a client that did not. Data lines are passed on as the provider sent them;
   comments are not. A stream whose provider sends nothing for 5 min, or that ends without a finish reason or its end
   mark, ends with an error event (`upstream_truncated`) instead of looking whole.
-- The next target is tried when one gives no answer, or answers 429 or 5xx, and only while nothing was sent to the
-  client. Any other answer of a provider reaches the client with its status and body. When no target can be reached
+- The next target is tried when one gives no answer, or refuses with a cooling code that moves on (issue #1335,
+  `modelgateway/chat.go` `codeMovesOn`, the same classifier as an account's rest): `usage_limit`, `rate_limit`,
+  `billing`, `auth` or `overloaded` (5xx and 529 included), and only while nothing was sent to the client; on every
+  chat route (`/chat/completions`, `/responses`, `/messages`, and the control plane's own completions). A failure
+  no code names (`unknown`) does not move on, nor does a refusal of the request itself (a 400, 413 or 422 without
+  a throttle's words), as Bifrost rotates on its failure classes but not on `caller_fault` or `unknown`
+  (`docs/features/retries-and-fallbacks.mdx`). A refusal of the request's content ends the turn: it reads
+  `unknown` whatever its status, a 403 included (OpenRouter's moderation 403 with `flagged_input`, its typed
+  refusal with `error_type: "refusal"` and the provider's `bio_policy` or `cyber_policy` in `error.metadata`, read
+  before the status, and the codes and words LiteLLM maps to `ContentPolicyViolationError`), while a 403 that
+  refuses the key moves on. Such a refusal is not tried on the subscription's next account either, and rests no
+  account: a 4xx that reads `unknown` costs the account nothing. A target that is
+  skipped because none of its accounts exists keeps the code of the move before it in the record. Any other answer
+  of a provider reaches the client with its status and body. When no target can be reached
   the answer is 502; the gateway's own refusals are 401 (key), 403 (the key may not use the model), 400 (the model
   is not declared, or the body is wrong) and 413.
 - A provider is of one of two sorts. An `openai_compatible` one is data the owner declares (a base URL, a key in the
@@ -3486,6 +4762,8 @@ capabilities do not exist yet.
     tokens are sent unchanged, without refresh or a sign-in mark from this path. From: 9router-go `fallback.go`
     and `oauth_lock.go`, CLIProxyAPI `conductor_execution.go` and `conductor_refresh.go`, and omp `auth/select.ts`
     and `auth/refresh.ts` (#849).
+    Reading an account's list of models marks such a credential the same way, since a Codex or Antigravity account
+    whose list cannot be read is never picked for a model (issue #814).
     When none serves, the client gets the last refusal; when none could even be tried, a 429 with `Retry-After` to
     the time the first is free (CLIProxyAPI). For Codex accounts, when the first is free in more than a minute
     (OpenClaw's `maxRetryDelayMs`, past which a 429 fails over), that 429 has the backend's own shape for a used-up
@@ -3496,8 +4774,106 @@ capabilities do not exist yet.
     `RateLimitCooldown` before it runs the Task again.
   - A failure cools the account down, with 9router-go's numbers: until the reset the provider names, at most 2 hours;
     1 hour for a quota that is used up with no reset named; 2 seconds, doubling with each failure in a row up to 5
-    minutes, after a rate limit or an overload (the count is in memory and an answer clears it); 2 minutes after a
-    401, 402 or 403; 30 seconds after another 5xx.
+    minutes, after a rate limit or an overload (the count is in memory and an answer clears it); 1 hour, the usage
+    wait, after a refused key or sign-in (`auth`) or spent credits (`billing`), or the provider's reset when later
+    (at most 2 hours), never a shorter `Retry-After`, since nothing changes until the owner signs in again or pays
+    (issue #1335; OpenClaw's billing off-time; the same for an image model's rest and an Antigravity model's wait on
+    a spent credits balance), and the Models page's account card
+    says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or, only when a code or the words say
+    credits or a balance are spent, "Add credits" (else "Payment or workspace problem"; a Codex billing code is kept
+    before its words, issue #1414); 2 minutes after another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
+    `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
+    Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
+    wait, or the `Retry-After` it names, never the window's reset that every answer carries.
+  - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
+    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
+    not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
+    call takes every Codex account with that `external_id` out of use in one write (`orchestration.TakeWorkspaceOff`:
+    status `disabled`, `accounts.off_code`, `off_reason` (code and short message, secrets removed) and `off_at`),
+    as sub2api stops every account of one `chatgpt_account_id`. Accounts of other workspaces do not change. Only the
+    owner's enable turns one on, clearing those columns; no timer, limits read, sign-in refresh, new sign-in or limit
+    reset does, the limits of such an account are not read (its last reading is given, `unavailable:
+    workspace_deactivated`), a limit reset is refused (409), and `POST /accounts/{id}/workspace-check` ("Check
+    again") makes one limits call and shows its answer, turning nothing on. The owner gets one open Inbox item of
+    the new source kind `account` (`inboxstore.TellAccount`, keyed by the workspace and the first `off_at` still
+    off, so failures at the same time make one) naming the accounts and the gateway keys that used them in the last
+    7 days. The Models page shows the workspace's accounts as one group, "Workspace deactivated by OpenAI", with no
+    "Add credits" or reset button, their old limits marked with when they were read.
+  - Why an account rests is one closed set for every adapter (issue #1305, `modelgateway/cooling_code.go`):
+    `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
+    spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the
+    structured code first, then the status, then the words, with opencode's code sets and words
+    (`provider-error.ts`): a 402 is always `billing`; a billing code (Zen's quota codes, Google's
+    `INSUFFICIENT_G1_CREDITS_BALANCE`), a usage code (`GoUsageLimitError`, `FreeUsageLimitError`, Codex's
+    `usage_limit_reached`, Google's `QUOTA_EXHAUSTED`), an auth code, or a server code on no 4xx decides; then
+    401/403, a 429 (its words say a spent balance or a used-up plan, else a rate limit), a generic throttle code
+    (`rate_limit_error`, read after a 429's words since Anthropic-shaped endpoints put it on every 429), a 5xx;
+    then the words alone. A Claude 429 is `usage_limit` with `anthropic-ratelimit-unified-status: rejected`
+    (OmniRoute `isClaudeUsageWall`) or when its words name its 5-hour or weekly limit (issue #1335), else
+    `rate_limit`; an Antigravity model that waits on a used-up quota is `usage_limit`, one that
+    waits on a throttle `rate_limit`, either `billing` when Google says the credits balance is spent; a suspended
+    account or one to verify is `auth`. The waits are unchanged, a Go 402 `GoUsageLimitError` keeping the used-up
+    allowance's hour (since #1335 the waits follow the code, above). The reset a refusal names is read from its headers first
+    (`retry-after-ms`, `Retry-After` as seconds or a date, `x-ratelimit-reset-ms`, `x-ratelimit-reset`,
+    `x-ratelimit-reset-after`), else from its words, the pairs after "resets in" summed ("2hr 15min", "3 days";
+    omp `extractRetryHint`); Claude's unified reset comes before both for a `usage_limit`. The account's cooldown keeps the code
+    (`account_cooldowns.code`, checked against the set; a node Dispatch's rate limit is `rate_limit`) beside the
+    provider's own message (`reason`); the accounts API gives `cooling_code` and `cooling_reason`, `accounts list`
+    prints both, and the Models page's account card says the code in words ("Usage limit, resets 12:42 AM", "Key
+    refused until …", "Credits spent until …", "Rate limited until …", "Provider overloaded until …", "Resting until
+    …" for `unknown`) with the message as its title. The Images page says the code and the message of the account
+    free first (`ImageProviderLink.cooling_code`, `cooling_reason`); the Web search page's subscription link that
+    rests because its accounts do says theirs (`WebSearchLink.cooling_code`, `cooling_reason`, from
+    `websearch.AccountRefused`), and so does one whose own search was refused: Antigravity's search answer carries
+    the code it read from Google's ErrorInfo reason (`cooling_code` in its error body: credits spent is `billing`,
+    `QUOTA_EXHAUSTED` `usage_limit`), any other the shared classifier's.
+  - A cooldown only grows (`UpsertCooldown` keeps the later `until` and raises `account_cooldowns.revision`) or
+    expires, with one exception (issue [#1438](https://github.com/kl3inIT/hypomnema/issues/1438)): a `usage_limit`
+    cooldown ends early when the account's quota came back. After a limit reset the vendor accepted
+    (`subscription.Service.UseReset`), the reading made after it ends the cooldown read before the reset when it is
+    made now, has windows and every window is below 100 % (OmniRoute `resetCreditCooldownRelease.ts`,
+    `everyQuotaWindowReplenished`); a failed, earlier, empty or still used-up reading ends nothing. For a quota that
+    came back another way (a reset used on the vendor's site), the owner's `POST /accounts/{id}/limits/back`
+    (`EndAccountUsageLimit`, the card's "Use again now", shown only during a `usage_limit` rest of an account whose
+    vendor says its limits) reads the limits again with the same checks, uses no reset, and answers 409 with why
+    when they fail. An ordinary reading, the card's refresh included, never ends a cooldown. The end is
+    `orchestration.EndUsageCooldown`: in one transaction it deletes the cooldown only if its until, code, reason and
+    revision are still the ones read (OmniRoute `clearConnectionErrorIfUnchanged`), so a 429 met meanwhile, even
+    with the same until, code and reason, keeps it; then it ends the waits that cooldown caused for models the
+    account serves: `gateway_model_cooling` rows (any route) whose `resets_at` is exactly the cooldown's `until`, the
+    gateway having written the first moment an account of the model's targets is free, and, for a ready Task whose
+    last gateway Dispatch ended `rate_limited` at that time on such a model, the Dispatch's `resets_at` and the
+    Task's `not_before`. A wait at another time, another provider's model, a retry's back-off, a running fallback
+    and the gateway's in-memory rests of one model on an account stay.
+  - A request for an Antigravity or Codex model (chat on `/chat/completions`, `/responses` and `/messages`, and
+    Antigravity's images) goes only to the accounts whose own list (read as the gateway's models are) has it, as
+    CLIProxyAPI routes a model only to the auths that registered it (`sdk/cliproxy/auth/conductor_selection.go`
+    `authSupportsRouteModel`, :1419-1431, applied at :1687; issue
+    [#814](https://github.com/kl3inIT/hypomnema/issues/814), owner's design of 2026-11-18). Every rule here then
+    orders those. An account whose first list is being read is waited for, at most 30 s; while no account is known to
+    have the model and one's list is not known (still being read, or never read), the request gets a 429 to try
+    again in 30 s, never another account in its place; once every list is known and none has the model, it gets a
+    404 `model_not_served` (an Antigravity image asked for by name too). The accounts and what is known of their
+    lists are taken at one moment, after the lists were read, and the account picked is read again before its token is
+    refreshed and again after, the last thing before its token is given: one disabled, logged out or cooling since,
+    or whose list no longer has the model, is passed over. A token the vendor refuses (401) is refreshed only while
+    the account's list still has the model, checked again after the refresh; otherwise the request goes on to the
+    next account. An account held for last (near its quota) is checked again right before it is sent to, and sent the
+    token it was given. When the only account whose list had the model loses it meanwhile (a refresh in between,
+    or after a 401), the request is answered as at the start: the 404 `model_not_served` when every list is known,
+    the 429 to try again in 30 s while one is not; the 401 of an account that lost the model is not passed on. The
+    gateway's 404 for one target of a model does not answer for the others: the next target is tried, and the 404
+    is the answer only when no target answered or cools. A `<provider>/<model>` name of Codex or Antigravity that
+    the provider's list does not have, such as one dropped by the hourly reading or not read yet, is routed by the
+    accounts' lists as a listed one is, on chat, `/responses` and `/messages`: served by an account whose list has
+    it, the 429 while a list is not known, the 404 `model_not_served` once every list is known, never 400
+    `model_not_found`. A name below the provider's `min_versions` is the 404 `model_not_served` at once, whatever an
+    account's list says, so the floor holds on this path too. Reading OpenCode Go's wire
+    and a model's window during a request waits no later than the request's one 30 s wait. Every request for a Codex
+    or Antigravity account names its model (`underAccounts` refuses one that does not). Codex's images (`gpt-image-2`) and searches (`gpt-6-luna`)
+    and Antigravity's searches (`gemini-2.5-flash`) call models those lists do not name, so they go to any account,
+    as before (owner, 2026-11-18). Claude's requests are not narrowed: its list does not name every model it serves,
+    and it is the first account's.
   - An Antigravity account with a tenth or less of a model's quota left is used after the others, not refused (omp's
     reserve, at opencode-antigravity-auth's 90 %). The quota is asked of Google after a successful request, at most
     every 15 minutes per account, and trusted for 30; an account whose quota is not known is used.
@@ -3639,47 +5015,103 @@ capabilities do not exist yet.
   models, as `opencode-go/<model>` under the Go keys the owner added as accounts (above). The owner chose no limit on
   which callers may use it (owner, 2026-11-18).
   - Each model is called at `opencode.ai/inference/go` on the wire Go's model list names for it
-    (`modelgateway/opencode_go_adapter.go`): OpenAI's chat at `/openai/v1/chat/completions`, OpenAI's Responses at
+    (`modelgateway/opencode_adapter.go`): OpenAI's chat at `/openai/v1/chat/completions`, OpenAI's Responses at
     `/openai/v1/responses`, Anthropic's Messages at `/anthropic/v1/messages`; a model whose wire is not known yet is
     called on chat, the provider's API in models.dev. Gemini models (`generate-content`) are not served.
   - The chat route passes a chat model the request as `openai_compatible` does. A Messages model is asked with the
     Claude translation without its disguise and without the gateway's cache breakpoints (`claude.Options.Plain`), a
     Responses model with the Codex translation without its lite shape (`codex.Options.Plain`); their answers become
     chat chunks as the subscriptions' do. `/v1/messages` and `/v1/responses` pass their own wire's models the body
-    (above).
+    (above); `/v1/responses` translates for a chat model (issue #1144, above).
   - Each call carries the key (`Authorization: Bearer`, or `x-api-key` with `anthropic-version: 2023-06-01` on
     Messages), `User-Agent: hypomnema/<version>` and `x-opencode-session`, a hash of the gateway's session: the
     client's `prompt_cache_key` or session header, else its gateway key. The session also picks the key, as for
     every built-in provider.
-  - A 429 whose body says "Monthly usage limit reached" with "Resets in N days|hours|minutes|seconds", or any
-    refusal naming `GoUsageLimitError`, rests that key until the reset Go named, with no cap (an hour when it named
-    none), and the request moves to the next key at once (omniroute `opencode-monthly-quota-resets-in`, opencode
-    `QUOTA_CODES`). Any other refusal rests the key as every built-in provider's account rests (above).
-  - Not built: OpenCode Zen, the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
+  - A usage limit (above: a 429 whose words say "usage limit", 5-hour, weekly or monthly, or any refusal naming
+    `GoUsageLimitError`) rests that key until the reset Go names (its headers, else "Resets in 2hr 15min"), with no
+    cap (an hour when it names none), and the request moves to the next key at once (opencode `QUOTA_TEXT` and
+    `QUOTA_CODES`, issue #1305). Any other refusal rests the key as every built-in provider's account rests (above).
+  - Go's limits are an allowance of its paid models alone (issue #1424; opencode `console/go.mdx` "Usage limits"): the
+    key's rest on one is labeled `usage_limit`, a 402 `GoUsageLimitError` too, and a request for a free model passes
+    it (`subscription.WithFreeModel`), so the free models are still served, as a chain's fallback too, and the
+    gateway writes no wait for them that placement would hold work by. A model is free when Go's own list prices it 0
+    in and out (`ServedModel.Free`, `ServedFree`); one it gives no price is not, whatever its name says. A free
+    model's own refusal rests that model of the key in memory, as a Codex model's lack of capacity does (above); a
+    refused key or spent credits still rest the key for every model, and a refusal of the request's content rests
+    nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
+  - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
+- `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider
+  `opencode-zen`, which is then left as it is: Zen is served under a provider of kind `opencode_zen` the owner names.
+  Its way back leaves the code before rows it runs: a Task's Zen model is taken off, a profile version, Bot or chat on
+  Zen keeps no model, a Bot's Zen fallbacks and the gateway's Zen targets go (a gateway model with no other target
+  with them), and Zen's accounts stay;
+  [research](docs/research/2026-11-20-opencode-zen-provider.md)) serves OpenCode Zen, OpenCode's models paid from the
+  workspace's balance, as `opencode-zen/<model>` under the Zen keys the owner added as accounts (above). It is
+  OpenCode Go's adapter with Zen's kind, runtime and root:
+  - Each model is called at `opencode.ai/inference` (OpenCode's inference root, not the references' older `/zen/v1`)
+    on the wire the Console list names for it, at the same three paths, translated the same way, with the same
+    headers: the key, `User-Agent: hypomnema/<version>` and the hashed `x-opencode-session`. No OpenCode identity is
+    sent (owner, 2026-11-20), so OpenCode's free models are not served.
+  - A 402, or a refusal carrying one of OpenCode's quota codes (`insufficient_quota`, `usage_not_included`,
+    `billing_error`, `budgetlimiterror`, `creditlimitexceeded`, read where opencode reads codes: `code`,
+    `error_type`, `error.code`, `error.type`, `error.error_type`, or a message's `[code]` label), is a used-up balance
+    or budget: the key rests an hour whatever `Retry-After` says (a balance comes back only when the owner adds
+    credit) and the request moves to the next key; a quota code on a status that would not move on (a 400) is
+    answered as 402, the class opencode reads both as (`provider-error.ts` `QUOTA_CODES` and its 402; omniroute's
+    402 `quota_exhausted`). A 401
+    marks the key refused. Any other refusal rests the key as every built-in provider's account rests (above).
+  - Not built: the free models (`Bearer public` and OpenCode's identity, which the owner refused), Zen's balance or
+    usage, recording the `usage.cost` Zen answers or using its price rows for billing (the maker's row still applies
+    where available), Gemini, `interactions`, image models.
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
-  `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free. It writes
+  `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
+  account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
+  `RouterRateLimitError` names its cause the same way). It writes
   `gateway_model_cooling`, keyed by route and public model name. Placement reads that fact, not subscription
   account cooldowns. A rate-limited role Task tries its next usable entry in the same worktree or waits for that
   reset and shows the model and reset time as the wait reason. A Codex `response.failed` usage limit also cools
   the account and records the same fact if no account is free, before the unchanged event reaches the client.
   Without a gateway fact, the Task uses the existing rate-limit cooldown before retrying the same entry.
-- Each request served is one row of `gateway_usage`: the key, the model, the target of the last attempt, how many
+  A stored wait (that fact, the Dispatch's `resets_at`, and the Task's `not_before` a rate limit set; not a back-off
+  after another failure) holds a Task only while no account of the model's runtime became able to serve after it
+  was found (issue #1424): `accounts.freed_at` is set when an account is added, signed in again, enabled, or its
+  verification rest ends or the owner ends its used-up limit early (`EndUsageCooldown`, issue #1438), and placement (`placement.freedSince`) ignores a wait found before it when that account
+  is active, kept on the control plane, not resting and not waiting to be verified. One Task of the model goes at a
+  time while a Dispatch made since has no answer in `gateway_usage`; a model's answer lets the rest go, and the
+  gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free
+  entry, in the same worktree, when its open Conversation got no answer but the gateway's own `no_account`, it has
+  no approved service request, and the owner gave it no runtime or model.
+- On `/v1/chat/completions`, a Bot tries its fallback models when the last target of its model fails on the network
+  or times out waiting for response headers (issue #1550). Selection ends before the response is written. If the
+  chain fails, the reply and usage keep the last actual failure across candidates skipped for lack of an account.
+- Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
   seen in a stream). When it reported none they are bytes divided by four and marked as estimated.
   `no_account` is counted separately in the Models usage report; it is not a provider failure or part of Answered.
-  Since migration 00058 a row also holds the subscription account of the last attempt (`account_id`, empty for an
+  Since migration 00058 a row also holds the subscription account of the recorded attempt (`account_id`, empty for an
   API provider; noted on the request's context by the loop over accounts) and, for a request that failed, the
   provider's message (`error`, at most 500 characters: `error.message` of its body, else the body; a set sentence
-  when it said nothing). No prompt or answer is kept.
+  when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
+  Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
+  given as `cooling_code` by `GET /gateway/usage/requests`.
+  A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
+  or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
+  `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
+  The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
+  client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
   price is looked up when the row is written, in the price book of `modelgateway/prices` (anthropic, openai,
   google and opencode-go models from a models.dev snapshot, generated by `prices/gen` and embedded): the model
   asked for, then the provider's, under the provider's vendor or the maker named in the model. Antigravity's
-  Gemini 3.8 Flash effort IDs fall back to the base model's price when no exact price is found (#972). The cost
+  effort names (a base of Gemini 3.8 Flash, Gemini 4 Argon, Carbon, Hydrogen or Neon, or Claude Opus or Sonnet 5.5,
+  then `-low`, `-medium`, `-high`, `-xhigh`, `-tiered` or `-tiered-<effort>`) fall back to the base model's price
+  when no exact price is found (#972, #1502); any other name, such as Hydrogen's Sonar, stays without a price. The cost
   is the uncached input, the cache read, the cache write and the output, each at its price (a missing cache price is
   the input's). For a subscription it is what the tokens would cost at the API, not the plan.
   Since migration 00078 a row also holds the part of the cache write that lasts an hour (`cache_write_1h_tokens`,
@@ -3727,6 +5159,38 @@ capabilities do not exist yet.
   gateway code (issue #405, as Omnara's `orglifecycle` has its stores' `CreateTx` and `…InUnit` write in its
   transaction, and Coder removes a deleted user's `api_keys` in the transaction that marks it). Providers are read
   through orchestration and keys through the vault.
+
+Web Push (`internal/controlplane/webpush`, issue #1047, [research](docs/research/2026-11-21-web-push.md)): what
+waits on the owner reaches his browsers and the iPhone Home Screen app (iOS 16.4+) when no tab of the app is open.
+- What pushes, one push per item: a question for the owner (asked to him, or forwarded to him by the coordinator), a
+  pending Approval, a Connection request, and an Inbox to-do a Bot or the system adds that needs him (the needs-you
+  predicate of `/inbox/needs-you`, as the query `TodoNeedsYou`). The item's transaction writes a row in
+  `push_outbox` (kind, item id; one per item); one the owner writes himself queues nothing.
+- The sender runs while the control plane serves. It reads the queue at start and after every commit
+  (`orchestration.Subscribe`), reads each item's words then (`QueuedPushes`: title naming the Bot, or the Run by its
+  objective; the item's own text cut to 1500 bytes, and cut again to what fits once JSON-encoded (3800 bytes); the page, the item's chat or the start page; a to-do's push
+  still opens its chat or the start page), drops one that no longer waits (answered, decided, gone), and sends it to every subscription at once,
+  then deletes the row. A push is a Declarative Web Push message (`{web_push: 8030, notification: {title, body,
+  navigate, tag}}`), encrypted with `SherClockHolmes/webpush-go`, with TTL 300 s, urgency high, the tag
+  `hypomnema-<kind>-<id>` and a Topic hashed from it, so a newer push of the same item replaces a pending one. 429,
+  5xx and no answer are tried three times in all (1 s, 4 s apart); 404 and 410 delete the subscription; any other
+  refusal is logged and dropped.
+- Subscriptions are `push_subscriptions`, one row per browser endpoint with its keys and label, no user column (the
+  owner alone uses the app); a browser subscribing again keeps its row and takes the new keys. The client API's
+  `GET|PUT /push/subscriptions`, `DELETE /push/subscriptions/{id}` and `POST /push/subscriptions/{id}/test` are the
+  owner's alone; the list carries the VAPID public key. A PUT with `previous_endpoint` renews the device in
+  one transaction. Normally it replaces the endpoint and keys in place, so removal by id still works after
+  renewal. If Settings already registered the replacement, the PUT keeps that row, refreshes its keys and removes
+  the previous row. A nonempty label carries over from the previous row. If the previous endpoint is no longer
+  registered, the PUT returns 404 (issue #1063).
+- The VAPID key pair is made on first use and its private half kept in the vault as the secret
+  `web-push-vapid-key` (generic); the public half is read from it. The VAPID subject is `HYPOMNEMA_PUBLIC_URL`;
+  without an https one the control plane serves no key and drops what is queued. `hypomnema push regenerate-keys`
+  deletes every subscription and keeps a new pair in one transaction (the vault writes in orchestration's,
+  `vault.PutStep`), so a refused write changes nothing; each device then turns notifications on again. Like every
+  vault secret, the owner can read the private key with `secrets show` or the Vault page (recorded), as he can
+  `git-ssh-key`; nothing of Web Push prints or answers it. Without the
+  vault's root key the client API answers unavailable.
 
 Web search and fetch (`internal/controlplane/websearch`, issues #354 and #393,
 [research](docs/research/2026-11-13-web-search.md)): one Service the control plane makes as it serves, which the
@@ -3792,8 +5256,14 @@ calls, and each call is recorded on a gateway key.
   `Markdown Content:` unless Jina's own fetch failed, found under 100 characters, or copied a bot check: omp's
   fallback and its `BLOCK_PAGE_PHRASES`). A page whose server answers outside 2xx, such as a bot wall's 403, is read
   by Jina too, which fetches it from its own servers (issue #667; OpenClaw asks its fetch provider on `!res.ok`); a
-  404 or 410 fails without asking it (inferred), and an address the check refuses never reaches it. A page is read
-  up to 750,000 bytes and its content cut at 20,000 characters, either marked `truncated`.
+  404 or 410 fails without asking it (inferred), and an address the check refuses never reaches it. A caller may set
+  its own `websearch.PageRules` in the context, which carries them through the metered fetch: a host check for each
+  hop, and `NoReader`, the statuses whose page is never sent to Jina; such a page, and a 404 or 410, fail as a
+  `websearch.StatusError` (`ErrUnreadable` with the status). Only social listening's web source sets them; the
+  agents' `web_fetch` sets none (issues #1540, #1573). A page is read
+  up to 750,000 bytes and its content cut at 20,000 characters, either marked `truncated`. A page's `Published` is
+  the date its own metadata gives (Readability's JSON-LD `datePublished`, `article:published_time`, Dublin Core) or
+  Jina's `Published Time:` line (Agent-Reach's reading), nil when it gives none (issue #1306).
 - A page is read only where the shared browser may go (the gate's rules, `browser/egress`): each connection's
   address is checked as it is made, after the name was resolved, so a name or a redirect that leads to loopback,
   the machine's own addresses, a private network, link-local, the cloud's metadata service or a reserved address
@@ -3864,8 +5334,8 @@ calls, and each call is recorded on a gateway key.
 - Not built: testing a provider from the page (OmniRoute's and 9router's "Check", OpenClaw's "Test search");
   reordering on a touch screen (the CLI does it); routing by the kind of query (web-search-plus), a daily budget.
 
-Images (`modelgateway/images.go`, `images_http.go`, `image_settings.go`, `codex/images.go`, `antigravity/images.go`;
-issue #431): the owner's Codex and Antigravity subscriptions make and edit images, for the gateway's clients
+Images (`modelgateway/images.go`, `images_http.go`, `image_settings.go`, `metered_images.go`, `codex/images.go`,
+`antigravity/images.go`; issue #431): the owner's Codex and Antigravity subscriptions make and edit images, for the gateway's clients
 (`/v1/images/*`, above), for workers and Bots (`generate_image`, see "An agent's tools", below) and for
 the owner and Routine scripts (`hypomnema image`, see Bots). Claude makes none (no reference has it).
 - The providers are asked in the owner's order, by default Codex then Antigravity, each that is on; the first that
@@ -3938,7 +5408,8 @@ not checked against the live site in the change that wrote them.
 - One Muse tab at a time: a question, a sign-in capture, a Usage read and a cookie save each hold the pool's one
   turn, so two accounts' questions do not run at once either.
 - Sign-in: the Muse page opens muse.ai in the owner's tab (`POST /gateway/muse/sign-in`) and shows it with its
-  control button; the dialog polls `POST /gateway/muse/sign-in/check` every two seconds. Once the shared profile
+  control button, in the shared sign-in dialog (above); the dialog polls `POST /gateway/muse/sign-in/check` every
+  two seconds, and the check needs control given back (Hand back). Once the shared profile
   holds muse.ai's two required cookies and muse.ai's `POST /api/auth/check`, fetched from inside the owner's
   muse.ai tab (`EvaluateOwnerTab`; Muse-Chat-MCP's `checkAuth()` and `login()`, `muse-driver.mjs:162-224`),
   answers `ok` with a `viewer_id`, they are kept as a new account (named, or "Muse" and the end of its id) or as
@@ -3946,6 +5417,10 @@ not checked against the live site in the change that wrote them.
   stay there. muse.ai answers 403 to the same request from the control plane's own HTTP client (issue #798), so
   there is none. While the owner holds the browser the check does not run: the dialog says "Signed in? Give
   control back to finish adding the account." and keeps polling, and nothing is saved until the check says ok.
+  The pool reads Usage once in the account's tab after sign-in, before returning the account.
+  Opening the tab, reading the site's cookies from the shared profile, checking its required ones, coding the jar
+  for the vault and clearing the site's cookies are the shared sign-in's (`internal/controlplane/signin`, issue
+  #1291), which the signed-in listening sources use too.
 - States, each with the cause observed (`muse.db`): signed in; needs sign-in (401, or the page's login text);
   refused (403: region, network or access, tried again at the next question); workspace not ready (`/api/session`
   not `assigned`); page not ready (no ready composer within 30 s); resting (out of
@@ -3960,13 +5435,17 @@ not checked against the live site in the change that wrote them.
   order that is on and not resting or needing a sign-in; one that fails its check before anything was sent is
   recorded and the next is tried. Quota: a quota hint counts only inside a finished answer; the account then
   rests, and Settings → Usage is read (the dock's Settings, its Settings item, the dialog's text, parsed as www's
-  `parse_usage_text`). A resting account is taken back only when a Usage read shows room, read at most every six
-  hours; the reset is kept as Muse writes it ("resets Sep 30") or "unknown", never made a time. Usage is read
-  again after an answer once six hours old.
+  `parse_usage_text`, with the Vietnamese labels observed on zm). A resting account is taken back only when a
+  Usage read shows room, read at most every six hours. The reset is kept as Muse writes it ("resets Sep 30") or
+  "unknown", never made a time. Usage is read again after an answer once six hours old. A failed read keeps its
+  reason beside Usage in Settings and
+  `hypomnema muse accounts` and logs WARN `muse.usage_unread` when the reason changes. A successful read clears it.
 - A question (`driver.go`): a new thread through the page's router (`window.next.router.push('/thread/new')`, a
   navigation when it did not land within 30 s), ready when the path is `/thread/new`, the thread empty, the page
-  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address. The
-  answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
+  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address, then, once
+  ready, until the page's text shows the first 80 characters of the thread's last answered prompt that `muse.db`
+  keeps (its history has loaded; not shown within 30 s, the page is not ready and nothing is sent: issue #1351,
+  www's `_live_continuation`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
   and `change` (`Input.insertText` when that took nothing), and Send clicked inside the composer (Enter when it is
   not there within 3 s); sent when the composer empties or Stop shows; Send once more at 25 s; failed at 60 s. The
   wait counts only what follows the baseline: busy while Stop shows, done when not busy and unchanged for 1.2 s;
@@ -3975,8 +5454,11 @@ not checked against the live site in the change that wrote them.
   and the caller's cancelling end it. A permission card (`[data-hatch-composer-approval-stack]`,
   `hatch-inline-approval-card`) stops it with the card's text: Hypomnema never clicks one; the owner answers it in
   his own Muse. A tab or Chrome gone after the send is "sent, result unknown" and the context is dropped. The
-  answer is read from `[data-message-item][data-message-role="assistant"]`, the agent bubble as fallback (logged),
-  with its links and media; the thread from `/thread/<uuid>`. An answer with no link is marked unverified.
+  answer is read from `[data-message-item][data-message-role="assistant"]`, the agent bubble as fallback (logged):
+  every such message after those the thread showed before the send, their texts joined and their links and media in
+  order, since Muse may end a list with a link card of its own (issue #1292); a spent quota is read from the last
+  message alone, never from words an answer quotes; the thread from `/thread/<uuid>`. An
+  answer with no link is marked unverified.
 - `muse.db` beside the control plane's database (tables `mu_*`, FTS5 over prompt and answer) keeps each question
   with its account, thread, the agent that asked, its answer, links, outcome (`answered`, `interrupted`,
   `unknown`, `asks_permission`, `error`) and time, each account's state, rest and usage, each thread's account,
@@ -3993,36 +5475,501 @@ not checked against the live site in the change that wrote them.
 - Not built: Muse's images and videos as tools (#781, step 3), a history screen for `muse.db`, watching an account's
   tab live, Muse Spark through `api.meta.ai`.
 
+Social listening (`internal/controlplane/listening`, `agentapi/listening.go`; issues #1287 and #1289, step 2 of #781,
+[research](docs/research/2026-11-27-social-listening.md)): the tool `listen_search` finds what people say about a
+topic. The calling model writes the plan; the tool answers with items, clusters and each source's coverage, and
+writes no prose (last30days SKILL.md LAW 7).
+- Plan: `topic`, 1 to 5 `subqueries` (`label`, `query`, `sources`, `weight`), the
+  `sources` a subquery naming none reads, `source_weights`, `window_days` (1 to 365, default 30), `max_results` a
+  stream keeps (1 to 50, default 25, last30days' default and deep depths), `backends` pinning a source to one
+  backend, and `depth` (issue #1306): `quick`, `standard` (default) or `deep`, the answer's pool, the model's
+  shortlist and the full reads, 15/15/8, 40/40/18 and 60/60/20 (last30days' pools, radar's detail pages; the model scores the whole pool),
+  which `pool` (up to 60) and `read` (up to 20) override; the answer's `limits` says which were used. A plan that
+  cannot run is the tool's error, naming why; an unknown field is refused.
+- Sources, each an ordered chain of backends (`Platform`, `Backend`: name, host, opt-in, a side-effect-free probe,
+  search): `web` is `web_search`, the web search chain above; `reddit` is `reddit_json`, Reddit's keyless
+  `/search.json` (with the `<platform>:<app>:<version>` User-Agent), then `web_arctic`, the web search's
+  `site:reddit.com <query>` threads (20 asked), every one read from Arctic Shift's keyless `/api/posts/ids` for its
+  score, comments, author and date (a score under 36 hours old is left out; threads the archive cannot fill, or
+  while it rests, stay as the search showed them), then those dated in the window, then those whose title names the
+  topic (last30days' topic bar: the topic's first word when longer than three letters and not generic), then cut at
+  the stream's limit; the detail counts the threads dropped. When the archive could not be read and the bar leaves
+  none of the threads the search showed, `web_arctic` fails with the archive's code: not read, never a clean zero. That failure rests the archive's path only, not
+  `web_arctic`: the next subquery still searches the web and keeps its threads as the search showed them. Reddit's JSON answered 403 from zm and from a node on 2026-11-27, as last30days reports from every network;
+  `web_arctic` was added for that (owner, 2026-11-27). `facebook`, `instagram` and `threads` each have one backend,
+  `muse` (`listening/muse.go`, `verify.go`; issue #1292), described below.
+- Signed-in sources (issue #1291; `listening/accounts.go`, `signed.go`, `x.go`, `linkedin.go`, the shared sign-in
+  `internal/controlplane/signin`): `x` (`graphql`, then `site_search`) and `linkedin` (`rendered_page`, then
+  `site_search`), each read first as the owner's one account for it, and by the web search's results on its site
+  (`site:x.com`, `site:linkedin.com/posts`; only a post's address kept, dated by its id) while the account cannot
+  be read. Each is off, and cannot be switched on, until the owner agrees to its consent card, fixed wording of its
+  own (`listening_sources.consented_at`); agreeing switches it on. Sign-in: the owner signs in himself in his tab of
+  the shared browser (the site's login page opened there), or pastes a cookie header; once the site's login cookies
+  are there (X's `auth_token` and `ct0`, LinkedIn's `li_at`), one real search with them must read (items or a
+  clean zero) before they are kept in the vault (`listening-account-<source>`) as the source's account
+  (`listening_accounts`: label, state, cause, stop), replacing any before it, and cleared from the shared profile;
+  the same cookies found signed out are not searched with again. A real call that asks for a sign-in marks the
+  account `need_login`, one that refuses it or shows a security check `refused` (cleared only by a new sign-in,
+  never by a test), both shown as "!" on its card and told to the owner at each session's change into them; that
+  change sets the source's `told` flag, so the same search's broken reading, or a later one whose code is the
+  account's own state, tells nothing more, and a new sign-in clears the flag; a LinkedIn
+  rate-limit answer (429 or 999, to the page or to any request the page sends for its results) stops the site for 24
+  hours (`listening_sources.stopped_until`), kept across restarts, saved before LinkedIn's turn ends and read again
+  once a call gets its turn, a sign-in's check included, and ended by nothing but the time; posts read before such
+  a refusal are kept as a part read. Sign-out deletes the vault secret, closes the account's browser
+  context and clears that site's cookies, no other's, from the shared profile. A cookie goes only to its own site
+  (`signin.Site.Header`) and is never logged or answered. Each account reads one call at a time at its site, 10 s
+  apart and 30 s more after every five (`Pacer.Read`). X: its web client's `SearchTimeline` GraphQL (bird's, MIT,
+  `third_party/bird`) as the account, the window as `since:`/`until:`, the Top tab, pages of 20 up to three, each
+  post dated by its snowflake id (one whose id dates nothing is dropped), bird's built-in public bearer and query ids,
+  the ids read from X's own bundles without cookies only after a 404 or a validation error on every one, then kept a
+  day (#1383: x.com's signed-out pages no longer link the bundles the bearer used to be read from); 401 or "Could not authenticate
+  you" `need_login`, 403 `refused`, 429 rests `graphql` until `x-rate-limit-reset`, a sign-in's check included (`Session.stop` keeps the
+  registry's rest for a site with no longer stop). LinkedIn: its Posts search page
+  (`/search/results/content/`, the window as `datePosted` when a day, week or month holds it) in the account's own
+  browser context, read as rendered (linkedin-mcp-server, Apache-2.0, `third_party/linkedin-mcp-server`): each post
+  paired with its URN by its boundary, its address `/feed/update/<urn>/`, its date from the id's high bits, only a
+  snapshot of this query's search page taken (its keywords and its date filter), the statuses of every request the account's tab sent since it opened
+  the search (`browser.Page.Responses`, from DevTools' Network events) with the document's own, barriers by the path it landed on (login-restriction, checkpoint, challenge
+  `refused`; login, authwall `need_login`), and zero posts a clean zero only beside LinkedIn's empty state. API, only
+  the owner's: `POST /gateway/listening/sources/{source}/consent`, `POST …/sign-in`, `POST …/sign-in/check`
+  `{label?}`, `PUT …/account` `{cookies, label?}`, `DELETE …/account`. The Social listening card shows the consent
+  card, then Sign in (the owner's tab shown in the shared sign-in dialog, the session checked once each time he presses
+  "I've signed in", as Agent-Reach waits for the user to say so, while he keeps control: the check reads the shared
+  profile's cookies) or Paste cookies, then the account's state with Sign in again and
+  Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
+  `web_session`; `Signed.VisitorCookie`), the sign-in memo keys on the login cookie only, so the site's other cookies
+  changing send no new search; for the others it keys on the whole jar.
+- Chinese signed-in sources (issue #1362; `listening/chinasigned.go`, `zhihu.go`, `weibo.go`, `douyin.go`,
+  `xiaohongshu.go`), the same mechanism, each off until its own consent card, each last read by `site_search`
+  (`site:zhihu.com`, `weibo.com`, `douyin.com`, `xiaohongshu.com`; only post addresses kept): `zhihu` (`zhihu_api`,
+  `search_v3` with the account's cookie, 401 or 403 `need_login`; then `zhihu_page`, Zhihu's search page in the
+  account's context, its own `search_v3` XHR bodies read through `browser.Page.Body`), `weibo` (`weibo_api`,
+  m.weibo.cn's `getIndex` with the cookie, two pages, each its own turn, ok -100 or the passport `need_login`, a
+  sign-in kept only once `/api/config` says `login`; then `weibo_page`, the same calls made by m.weibo.cn's page),
+  `douyin` (`douyin_page` only: the video search page, the window as `publish_time` 1, 7 or 180, the page's
+  `/aweme/v1/web/search/item` XHR bodies read, 验证 in the page `refused`) and `xiaohongshu` (`xiaohongshu_page`, as
+  xiaohongshu-mcp, Apache-2.0, `third_party/xiaohongshu-mcp`: the search page's state read until ready, the window as
+  the 发布时间 filter chosen by hovering and clicking in its panel, notes only, undated; `/website-login/captcha`,
+  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page whose state says no one is signed in
+  `need_login`; a sign-in is kept only beside the signed-in user's link in the side bar, xiaohongshu-mcp's sign). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
+  apart and 45 s more after every five, the others 10 s and 30 s; a 429 stops a site for 24 hours. Every request a
+  read makes the site answer (a page's search, each scroll, the filter's search, each fetch m.weibo.cn's page asks)
+  takes its account's turn and counts as a read, reads the stop again inside it, and keeps what it met before the
+  turn ends (`Request.turn`, `pageStep`), the tab's log read again once the turn came and before the request is sent;
+  the first stop ends the read, the items read before it kept. A page read holds its account's tab for the whole read
+  (`Session.Hold`), so a second search waits and never navigates the tab under the first. A sign-in's verification asks
+  the API, then the account's page when the API failed without a stop (`Signed.Also`); a stop it meets, even after
+  posts, refuses the cookies. On Xiaohongshu a sign-in landing beside a search answered 200 whose body has not loaded
+  is looked at again, up to five looks, before it is trusted.
+- TikTok (issue #1294; `listening/tiktok.go`): `tiktok`, a signed-in source as above, its login cookies `sessionid`
+  (or `sid_tt` or `uid_tt`) and `msToken`, with three backends. `web_api`: TikTok's own web API asked from the account's
+  tab in the shared browser, TikTok-Api's mechanism (MIT, `third_party/tiktok-api`) without its Python or its
+  Playwright: the tab is opened on `https://www.tiktok.com/` and kept, waited for up to 20 s until TikTok's web
+  client (`window.byted_acrawler`) loads, and each request is a `fetch` from it with TikTok-Api's session parameters
+  and no `msToken`, `X-Bogus` or `X-Gnarly`, which TikTok's client adds itself (TikTok-Api's open pull request
+  #1310). One page of `/api/search/item/full/` a subquery, then, outside a sign-in's check, `/api/comment/list/` of
+  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's
+  kept and marked `is_uploader` (last30days), each comment's address its video's, told apart in the dedupe by its own
+  id. One request at a time, 12 s apart and 30 s more after every five
+  (trend-opportunity-radar's TikTok pace). An empty body `refused` (TikTok taking the session for a bot), 401 or a
+  landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), and 402 a
+  spent quota until midnight UTC. A refusal is saved on the account before TikTok's turn ends. The waits are kept
+  as `web_api`'s in-memory rest before the turn ends and read inside the turn by later reads and by sign-in checks,
+  so the owner's tab sends nothing meanwhile (no other call's failure shortens or replaces a rest in force after a rate
+  limit or a spent quota, any source's, and a TikTok read stopped while it waits for TikTok's turn sent nothing and
+  records no rest); a 404, or an answer that is not JSON, has a non-zero `status_code` or no `item_list` (unless its
+  `has_more` is 0, TikTok's empty answer), `broken` (a 404 is the endpoint's, so the next backend is still asked); a failure of a comment list after the videos keeps them as
+  a part read. `yt_dlp` uses `site:tiktok.com <query>` through the web search, the
+  videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
+  run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
+  pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
+  `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
+  and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
+  `not_found` for that video. The backend continues without resting, and if it reads none it reports the
+  failure and still asks `site_search`. The route has its own host label (`yt-dlp:tiktok.com`) and checks
+  `Session.Ready` in its probe, at search start and again in TikTok's turn before each video (#1571). It can run
+  with no account or an expired session. A refusal, an active account wait or an unreadable account state skips
+  yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
+  deadline and keeps any videos already read. `site_search`: the same web search's
+  cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
+  (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
+- The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
+  - `youtube` (`data_api`, `youtube_api.go`, issue #1293): first, the YouTube Data API v3 with the owner's key,
+    the vault's generic secret `youtube-data-api`, opened at each call and sent in the `X-goog-api-key` header,
+    never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
+    checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
+    metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing
+    (the key checked under the lock the rest is written under). A failed `videos.list`, and a spent quota or refusal
+    met reading comments, is the backend's own failure: its snippets are served, the read is partial, its attempt's
+    `result` in the search's answer is the failure's code, and its line on the page shows the error, not a success
+    (the worse of two failures kept, issue #1395). One `search.list` a stream (videos, by relevance, 8,
+    the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
+    `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
+    the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
+    OAuth. Google's reason decides the code: `quotaExceeded` is `limit_reached` until the next midnight Pacific Time,
+    a rate limit `rate_limited`, a key not valid or not allowed `refused` with "replace it". Its host is its own
+    (`googleapis.com/youtube`), so a spent quota still leaves yt-dlp asked. Google's quota page (read 2026-11-29):
+    `search.list` (and `videos.insert`) has its own bucket of 100 calls a day, 1 each; the other methods draw from
+    10,000 units a day at their own costs, `videos.list` and `commentThreads.list` 1 each.
+    The Social listening page shows only whether the key is kept and takes a new one in its place
+    (`PUT /gateway/listening/sources/{source}/backends/{backend}/key`), which ends the backend's rest.
+  - `youtube` (`yt_dlp`, `youtube.go`), the fallback: the control plane's own pinned yt-dlp (`listening/ytdlp`, issue #1374:
+    yt-dlp 2026.11.23's standalone build, with the yt-dlp-ejs scripts inside, and Deno 2.9.8 as its JavaScript
+    runtime, `--js-runtimes deno:<path>`, for linux/amd64 and linux/arm64), installed at start in the background,
+    unless `HYPOMNEMA_YTDLP=0`, into `yt-dlp/` beside the database as ffmpeg is: each file's size and SHA-256
+    checked, the program put into `<name>/<version>.tmp`, its `--version` checked to be the pin, then renamed into
+    `<name>/<version>/` and the other versions removed; a failed install is logged and tried again at the next read.
+    It is run by that path, never through PATH, so the TikTok fallback runs the same one. A yt-dlp that cannot be
+    installed is `need_setup`, its detail saying why. No config and no browser cookies: `ytsearch8:<query>` listed flat (a channel among the results is not opened whole), the
+    videos read with their metadata, and with fewer than 3 in the window the results page asked again for recent
+    uploads (YouTube's upload-date filter); then the top comments (top-level, not the channel's, 5 each) of the 3 most
+    watched and the captions (`vi-orig,en-orig,vi,en`) of the 2 most watched, a video's text being its transcript's
+    most quotable sentences. A bot check is `refused`, a 429 `rate_limited`; a failed comment or caption read is named
+    in the detail.
+  - `google_play` (`play_reviews`, `stores.go`): the app the query names by its package, else the first app of Play's
+    search; google-play-scraper's batchexecute call, `hl=vi`, `gl=vn`, newest first, page after page until the
+    stream's limit or a review older than the window; an error on any page fails the stream, Play's gateway error is
+    `rate_limited`, a review's date is Play's epoch in UTC, TLS verified.
+  - `app_store` (`rss_reviews`): the app named by its id, else the first of Apple's search in Vietnam's store; its
+    public reviews feed (the first page's four spellings, each as XML then JSON as obsei asks it, since Apple serves
+    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next; the
+    live test reads Grab, issue #1374), at most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
+    address carries its id (`reviewId=`) and two reviews never fold into one. A review's `engagement` holds its
+    `rating` (and Play's `thumbs_up`), which no score is made of.
+  - `hackernews` (`algolia`, `apis.go`), `github` (`issues_search`), `arxiv` (`arxiv_api`), `techmeme`
+    (`techmeme_search`), `devto` (`forem_api`), `bluesky` (`appview`): Algolia's stories and comments in the window
+    (a story of 2 points or fewer, and a hit naming no query word, left out; a comment's `parent` is its story);
+    GitHub's keyless issue search by title, 10 at most, kept when its title or repository names the topic, a 403 with
+    no requests left `rate_limited` until GitHub's reset; arXiv's Atom API, the phrase quoted then its words, one call
+    every 3 s (arXiv's terms); Techmeme's archive search with its `date:[…]` operator, pages of 10; DEV.to's search
+    kept at relevance 0.25; Bluesky's searchPosts on `api.bsky.app` without a session.
+  - `toutiao` (`so_search`, `chinese.go`) and `bilibili` (`visitor_search`), added by the owner on 2026-11-28 (research
+    note §8). `toutiao` is off by default (an opt-in backend, read only when a plan pins it) until the owner decides
+    on its terms: its robots.txt allows only `/`, and its user agreement limits automated collection and commercial
+    reuse without written leave (review of PR #1321). Both are asked as a whole desktop browser (Chinese `Accept-Language`, the site's page as `Referer`): Toutiao's
+    `so.toutiao.com/search` information channel, the JSON cards its page embeds (title, source, publish time, reads,
+    comments, likes), 1, 2 or 3 pages by the plan's depth (quick, standard, deep), a page shell asked again up to 3 times 0.8 s × try apart, its verify page
+    `refused` (by the address's path or host, never a keyword), then the hot board's entries naming the topic
+    (undated), read even when the search failed, that failure kept beside them; Bilibili as a visitor (`buvid3`/`buvid4` from
+    `finger/spi`), the WBI-signed video search (keys from `nav`, kept 6 hours) with the window as
+    `pubtime_begin_s`/`pubtime_end_s` in Beijing days, by rank then by clicks; a risk answer (HTTP 412, code -412 or
+    -352) gets fresh cookies and the legacy search; an answer of code 0 holding only a `v_voucher` is `refused`, never
+    a clean zero, and stays `refused` when the legacy search then finds nothing; a later order that fails beside
+    results makes the read partial. Neither has an engagement score (no reference gives one an absolute scale).
+  - `careers` (`careers_page`, `careers.go`, `signals.go`): the web search `<company> careers jobs`, its first careers
+    address read, its roles from the schema.org JobPosting of the page or of the role pages it links on its own site;
+    a careers address and a role link are known by last30days' English words only; a role is kept whatever its
+    date (an open role is current, last30days `normalize.py:142-148`); an item's `signals` mark a role out of
+    character (`founding`, `leadership`, `specialized`, `new-geo`, with last30days' English terms; a place is its city
+    folded, so "Hà Nội", "Ha Noi" and "Hanoi" are one). A role page not read makes the read partial.
+  - The Vietnamese forums (Voz, Tinhte, Otofun) are no sources of their own: their threads come through `web`, and
+    the social-listening skill and the tool's text ask for a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or
+    `site:otofun.net.vn` when forum opinion matters (issue #1373; they were sources with a thread reader from #1289
+    until then). Migration `listening_drop_forums` dropped their stored rows.
+  - The web source's full read keeps only the search excerpt and link for Voz (`use=reference` in its robots.txt),
+    X, LinkedIn, TikTok, Zhihu, Weibo, Douyin, Xiaohongshu, Facebook, Instagram, Threads, Reddit and YouTube.
+    It checks the initial host and each redirect against `webReferenceSites`, including subdomains and listed
+    aliases. A skip leaves the item as a search card and adds a read note. The reserved page receives no request,
+    its URL stays out of Jina, and no site rest is set. Fetch calls that enter the metered path still record usage.
+    The check is scoped to this web-source read. See [option A's research note](docs/research/2026-11-30-listening-web-page-reads.md)
+    (issue #1540).
+  - The same full read never sends Jina a page whose final direct answer, after any redirect, is 401, 403 or 429
+    (`webNoReader`): the item stays a search card with its excerpt and link, not direct, and the read note gives
+    the code `HTTPFailure` gives the status (`need_login`, `refused`, `rate_limited`) and says Jina was not asked.
+    The code is the page's: it changes no account, tells no one to sign in, rests no site or source, adds no retry
+    and fails no search. A 5xx and a page with nothing readable still go to Jina; a 404, a 410 and a failed
+    connection do not, as in the web fetch. See the [research note](docs/research/2026-11-30-listening-refused-pages.md)
+    (owner, 2026-11-30; issue #1573).
+  - A page a search named (a careers page, a role) is read through the web fetch's client
+    (`websearch.PageClient`: public addresses only, each redirect followed by hand), as `hypomnema/1 (+…)`. A refusal
+    or a rate limit rests that host's pages (`Retry-After` kept), so the next search sends nothing there.
+- A backend that read in part (`Result.Failed`: a page, an order or YouTube's recent-uploads search not
+  read) keeps that failure's code on its stream beside the items: the source is `partial` and its health
+  `unverified`. With no item left, the failure is the stream's, never a clean zero, and rests the backend as any
+  failure does. YouTube's recent-uploads search
+  refused or rate limited stops that search's captions and comments and rests the backend; so does a bot check
+  or an HTTP 429 or "Too Many Requests" met while listing or reading the videos, even after yt-dlp printed some
+  (they are kept).
+- Ranking per source: engagement weights and references, YouTube on its view scale, a comment scored on its votes
+  alone, and each source's quality from last30days' `signals.py`; arXiv, Techmeme, careers and the app stores
+  have no engagement score.
+- Health (`health.go`, `Service.Health`): per source `working` after a search read it (in full or empty),
+  `unverified` before any or after one read in part, `not_working` after one that could not read it, with the last
+  success, the last failure, its code and detail; in memory. A search that asked none of a source's backends (off
+  by default and not pinned, or every backend resting) leaves its health as it was. Each source names the query its live test reads
+  (`Platform.LiveQuery`); `TestLiveEverySource` (`HYPOMNEMA_LISTENING_LIVE=1`) reads every source, YouTube with
+  the pinned yt-dlp it installs (into `HYPOMNEMA_YTDLP_DIR`, else a temporary folder). A live test reads with no
+  window: GitHub then asks with no `created:`, arXiv with no `submittedDate`, DEV with no `top` (issue #1374).
+- A (subquery, source) stream tries its source's backends in order: one resting, whose probe fails, or whose host
+  refused this search is skipped; one that reads nothing in the window is not an answer and the next is asked; the
+  first with items serves. An opt-in backend is asked only when pinned. After `need_login`, `refused`,
+  `rate_limited` or `limit_reached`, the same host's other backends are not asked in that search. A source's
+  subqueries run one after another; sources run at once.
+- Failure codes, a closed set: `need_login` (401), `need_setup` (a program the control plane must provide is
+  missing: yt-dlp, issue #1374), `refused` (403, a page where JSON was asked), `rate_limited` (429,
+  Arctic Shift's 422), `limit_reached` (402), `not_found` (404, 410), `timeout`, `broken`, and `no_results`, the only
+  clean zero. Rests, in memory: a wait the source or the chain named, else refused 6 hours, rate limited what the source said (`Retry-After` in
+  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; `Retry-After`'s number always seconds, a reset header's value past 10^8 a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
+- Pacing: one call at a time per host, Reddit's at least 1 s apart, Arctic Shift's 400 ms (`Pacer`), whoever asks.
+  The web searches a plan makes wait in the chain for their route's turn, one call at a time per key or keyless
+  provider and 1 s apart (`websearch.WithPace`); a provider's rest is stored before its turn ends, and a route that
+  came to rest meanwhile is skipped. A source's `Retry-After` counts from when its answer arrived. Reddit's
+  `/search.json` and Arctic Shift's `/api/posts/ids` each rest on their own as paths, checked again once a call has
+  its turn, so a search queued behind a 403 or a 429 sends nothing.
+- The web search chain's failure keeps each route's rest (`websearch.FailedError`: rests, providers asked, empty,
+  other failures, timeouts among them): when every provider that failed rests or timed out (no answer in time, 408,
+  504), the web's code is the most actionable of the rests' (`rate_limited`, `limit_reached`, `refused`) and
+  `timeout`; another failure is `broken`.
+- Coverage, one line per source: `ok`, `partial` (some streams not read), `no_results` (every stream read, none found
+  anything), `not_read`, or `off` (switched off while the search ran), with the most actionable code, `fix` (the
+  one step that fixes it, `listening.Fix`, the same words the Social listening page shows), and per stream the
+  backend that served and each backend tried with its result, detail and rest (`until`, `skipped`). Each source
+  counts rejected candidates before deduplication in `dropped` (`missing_date`, `outside_window`, `off_topic`). The
+  web source requests the UTC date window from the keyless chain. The answering provider and its `window_basis`
+  (`server_bounds`, `query_hint`, `none`) appear in the attempt. Only server bounds allow an undated web result
+  through. The answer warns when fewer than 5 returned items or under 30% have dates in the window.
+- Items: id (a hash of source and native id), source, `seen_in`, backend, native id, address, title, author,
+  `quote_from` and `check` for a post Muse found,
+  container (subreddit, site), date with its confidence (`high` for the source's own date in the window, `low`
+  without one; an item dated outside the window, compared by day, is dropped, a careers role excepted), text (400 characters), engagement and its 0-100 score
+  on the source's log scale (Reddit's only; a web page has none), parent, the subqueries that found it, fetch time,
+  score and cluster. Duplicates are folded: (source, native id), then the normalized address across sources (a
+  Reddit thread by its id), then text within a source at Jaccard 0.7. Ranking: each stream ordered by relevance,
+  freshness and engagement, streams fused by weighted reciprocal rank (k 60), each item scored by relevance, fused
+  rank, freshness and engagement (last30days' local score, multiplied by 0.35 for any out-of-window survivor,
+  whichever step scored it), at most 3 items an author; the best of the depth's pool are answered and the rest counted
+  (`omitted`). An address keeps its encoded path and query, so two queries stay two. Each item says what scored it,
+  `provenance` `llm` (with the model's `reason`) or `fallback`.
+- Clusters: greedy, an item joining the first cluster whose leader is alike at 0.40 or more (last30days-skill-cn's
+  threshold, measured on six real Vietnamese searches in issue #1382), comparing words and character 3-grams in NFKC
+  with the topic's phrase and words taken out; a Chinese, Japanese or Korean run is cut into character bigrams and
+  Chinese function words are stopwords (last30days `cjk.py`); up to 3 representatives by MMR; tagged
+  `thin-evidence` when a reviewed cluster failed its audit (whatever its sources), else `single-source`, else
+  `thin-evidence` when the best score is under 55.
+  Relevance is last30days' `token_overlap_relevance`: coverage, informative-word coverage, precision and phrase bonus,
+  a match on generic words only kept under 0.1. A Reddit post Arctic Shift archived under 36 hours ago has unknown
+  engagement, scored as the average of the final score's other signals.
+- Muse as a source (issue #1292): Facebook (groups and Pages), Instagram and Threads are read by asking the Muse
+  pool above, as `listen_search` (its agent in `muse.db`), when its tools are on; a control plane without Muse says
+  `broken`. The question is a fixed template: public posts of the platform in the window, the search as a JSON
+  string it is told to treat as data, up to 10 posts, one block each with the labels `post`, `link`, `author`,
+  `where`, `date`, `quote_from` (caption, image_text or comment), `quote` (word for word), `likes`, `comments`,
+  `shares`, only posts it opened, and exactly `NO POSTS FOUND` when none (a clean zero). Only a usable list (a post
+  of the platform with its quote) or exactly that answer ends a question: a draft, Muse still working ("I'll send the
+  list once the check returns"), a block with no link or quote, a draft that names `NO POSTS FOUND`, "NO POSTS
+  FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
+  minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
+  (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
+  address it writes, else the answer's next link to a post of the platform that no block writes, unwrapped from
+  `l.meta.ai/?u=`; a block with no quote, link or author takes none; a block with no such link is left out and
+  counted. A post is known by the platform's id: a Facebook reel, Page post, group
+  post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
+- Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
+  after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
+  checkpoint, read in the page's title and visible text, stops the search's reads of that site: its later links are
+  `not checked`. A post counts only when the page is that post (its `og:url`, else where it landed; a sign-in page by
+  its path, or a gone post, fails; a Facebook `pfbid` link, whose page names it by a numeric id, needs all three of:
+  where it landed keeps the same `pfbid`, `og:url` names a Facebook post by a numeric id, after a slug or not, with no
+  fallback when it is missing, and the page holds a story whose `post_id` is that id beside its `creation_time`, since
+  a changed `pfbid` also answers 200 at its own address, #1406), the quote is the caption's and is found in one caption field (`og:description`,
+  the description; on Instagram only the quoted caption inside its title or description, never its counts, account
+  or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
+  date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
+  else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
+  Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
+  embedded story whose `post_id` is the link's numeric id, or a `pfbid` link's `og:url` id, never another story's;
+  with no such story or stories that disagree, it stays undated and unverified (the owner, 2026-11-29 and
+  2026-11-30, on measured evidence).
+  Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
+  read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
+  that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
+  count (the coverage counts it as `unverified`). Counts are Muse's as it saw them, a missing one left out, never 0,
+  and not scored; an Instagram page's own counts replace them. The group or account of a post is the one observed:
+  in its link, or in an Instagram page's description (`… comments - <name> on …`).
+- After every stream's first pass (`Result.Then`, run in the sources' and subqueries' order before coverage is
+  settled), Muse is asked once more, in the thread of the stream that saw it most, for more posts of each of the
+  three groups or accounts the whole search saw most, while its stream has room: three Muse calls in all for the
+  extra questions of a search, however many streams run, one that gives no list not stopping the next. One deadline, six minutes from the search's start
+  (`muse.MaxDeadline`, within the tools server's seven), covers the questions and the link checks: a question ends
+  2 min 15 s before it (ten links at radar's pace and one page's 15 s), none starts, nor is a continuation waited for,
+  with less than 30 s to that end, no
+  page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
+  is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
+  spent quota (the pool's `quota` flag, never an error's words: issue #1351) `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
+  "Muse was not asked: context deadline exceeded") `timeout`, other errors `broken`; a question cut by the deadline
+  keeps why the answers before it were not taken. `HYPOMNEMA_LISTENING_LIVE=1
+  go test ./internal/controlplane/listening -run LiveMuse` checks the ten posts of the 2026-11-27 probe against the
+  real threads.com.
+- Semantic pass (issue #1306; `semantic.go`, `rerank.go`, `clusterplan.go`, `read.go`, `model.go`), after the code
+  has ranked and cut the pool, each step through the gateway's in-process `Complete` on the caller's gateway key
+  (`modelgateway.WorkerModels`, `BotModels`), whatever models that key lets its own client name; a caller without a
+  key is not asked for. (1) A cheap model scores the shortlist's relevance in one batched call (last30days
+  `rerank_candidates`): its score replaces the local one in the final score, one under 20 cuts the item to 0.3, a
+  local score never; an unknown id is dropped, an item it did not score keeps the local score. Each answer's
+  rows are checked against their schema one by one (types, required fields, a relevance from 0 to 100): a row that
+  does not fit is refused and counted, the others kept, and an answer with no valid row makes the step fall back
+  with its reason (OpinionLens filters its sentiment rows so; last30days keeps the valid scores). (2) A second call
+  reviews the code's clusters as a plan (radar's clustering contract): merge, split, every item assigned once with
+  `fit` core, supporting or counter and a reason; a plan naming an unknown item, one twice, leaving one out, or with
+  a bad fit, reason or title (empty, too long, Markdown or a URL) is refused whole and the code's clusters
+  stand. Each reviewed cluster carries its `audit` (3 members, 2 authors, 1 direct source, 2 core; an item is
+  `direct` when read from the source's own record or in full, not a search card); a failed one has its evidence
+  confidence capped, so it is tagged thin evidence, while its rank keeps its score (radar `scoring-contract.md:32`); the audit is made again after the full read, a title checked again on the
+  members left (one that lost its number gives way to the best member's title), and none passing is reported as
+  "nothing solid". The cluster review is asked each search; no plan is kept. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
+  a Reddit thread as the source gave it (one only a search showed, from Arctic Shift's `/api/posts/ids`, with its
+  own title and date; when that fails the thread was not read and stays a search card, never direct and with no quote checked on
+  its snippet) with its 10 top comments by score from Arctic Shift's keyless `/api/comments/tree`, each cut at 20,000
+  characters; one call to a long-context model extracts up to 5 verbatim `quotes` and 5 `claims` an item; a quote
+  counts only when it is in what was read (NFKC, spaces evened), a claim only beside a checked quote and only when
+  every number in it is one the post has (code owns the numbers, the model the words). Each read item is dated by
+  its page (owner, 2026-11-28): the page's own `Published`, else the date the model read on the page when the words
+  it quotes for it are there and write that very date, day, month and year (day/month/year, year-month-day, "ngày D tháng M năm Y" with the month in digits or words, "tháng mười một", or the English month by name,
+  "November 22, 2019", "22 Nov 2019"; every number read whole, so "20190" is no 2019, in the quote and where the quote sits on the page); that date replaces a disagreeing one, and an item dated
+  outside the window is dropped, counted in `pass.read.outside_window`, and the scores and clusters made again. The
+  page's own date stands even when the read's model fails. The models are given a bounded,
+  sanitized payload (id, source, date, title 220 and text 420 characters without links, inside last30days'
+  `<untrusted_content>` fence, its tag defanged in a post). The review's calls have 30 s and 2 attempts, the read
+  60 s and one; the models are `HYPOMNEMA_LISTENING_REVIEW_MODEL` (default `codex-subscription/gpt-6-luna`, measured against
+  `opencode-go/deepseek-v4.1-flash` on the fixtures) and
+  `HYPOMNEMA_LISTENING_READ_MODEL` (default `codex-subscription/gpt-6-luna`), `off` keeping a step deterministic; a
+  name the gateway does not serve falls back to the default. Temperature 0 is sent except to OpenAI's reasoning
+  models (obsei) and Claude models (Claude Opus 5.5 refuses any sampling parameter, Anthropic's migration guide). On no model, a failed call or an answer that is not what was asked, the code's ranking and
+  clusters stand. The answer's `pass` says, per step (`rerank`, `clusters`, `read`), `model`, `fallback` with its
+  reason or `off`, the model, calls, items from the cache, tokens (absent when a call did not count them) and
+  seconds. Scores and readings are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
+  its text, the question, the prompt's version and the model; a reading by everything the model was given for the item
+  (title and fields with the text read, read again each search), so a changed page or title is read again, and a
+  failed ask falls back for the items asked only, the kept readings of the others standing. A judgment the model did not validly
+  give is not kept, so the next search asks for it again.
+  `go test ./internal/controlplane/listening -run LiveSemantic` with `HYPOMNEMA_LISTENING_MODEL_URL` and
+  `HYPOMNEMA_LISTENING_MODEL_KEY` measures it on the Vietnamese fixtures.
+- Every worker runtime and a Bot's pi get `listen_search` (family `listening`, `listen_*`); the web searches it makes
+  are recorded on the caller's gateway key as `web/search` rows. They go through the web search chain with
+  `websearch.KeylessOnly`: only its keyless providers, never the owner's keys or subscriptions, whatever the Web
+  search page has (owner, 2026-11-27: no paid services). No source is read with a key; only X, LinkedIn and TikTok are read with an account, the owner's own (issues #1291, #1294). `go test
+  ./internal/controlplane/listening -run Live` with `HYPOMNEMA_LISTENING_LIVE=1` reads the real sources, and runs the
+  Social listening page's live test of every source.
+- Settings → Gateway → Social listening (issue #1290; `listening/settings.go`, `health.go`, `fix.go`,
+  `clientapi/listening.go`, `web/src/features/listening/`), after Muse in the Gateway group: one card a source, each
+  led by its mark (`web/src/features/listening/source-marks.ts`: Simple Icons' marks in `brand-icons.tsx`, a lucide
+  icon for the web, careers pages, brands with no mark there, and Facebook, whose guidelines forbid its name beside
+  its logo) and its name (`listening.Label`, also in failure messages), as a Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
+  last30days doctor's: `working` (its last reading in the last 24 hours passed: a search read it, items or a clean
+  zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours), `broken` (its last
+  reading failed), `could_be_on` (switched off, never counted as broken; its card says what it would add). Every source
+  has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
+  equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
+  shows its backends in the order a search tries them, each ready or resting until when and its last answer, moved
+  up or down; its last success (no count of a week's items since issue #1382), its last error
+  with its fix (kept after it works again, marked as before), "Regressed" when the reading right before the latest
+  passed and the latest fails, whatever the time between (Agent-Reach `regressed()`), a link to the Settings page of
+  its accounts for a source that has one, and its switch. An off source keeps its last values. A broken card wears postiz's "!" and
+  a press anywhere on it tests the source again; "Test again" does the same on a card read in part or not for a day.
+  A test clears the source's rests, all but a spent daily quota's (it lasts until its reset), and asks each backend
+  in turn, one still resting reported as skipped and one without its API key left out.
+- The owner's switches and backend orders are kept in `listening_sources.off` and `listening_backends.position`; a
+  source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
+  (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
+  under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
+  answered as coverage `off` with none of its items, and no reading of it is kept. The semantic pass's full reads
+  are reads too: none starts for a source switched off meanwhile, and once the pass answered every source is read
+  again, one switched off by then answered `off` with none of its items or clusters (the reading its search kept
+  before stands). A full read's path rest is its source's, which Test again clears (issue #1350).
+  Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
+  success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
+  counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
+  `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
+- The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
+  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (no item dropped by its date, one dated after today
+  included, issue #1350); a source whose
+  backends are all opt-in is not tested; the source passes when one reads an item, and a clean zero fails it (`no_results`). The control
+  plane looks every hour, from its start, for a source that is on and not read in 24 hours and tests it; the owner's
+  test first ends the source's rests, its backends' and the paths its searches rested. Its web searches go through
+  the chain keyless, fresh (`websearch.Fresh`: never answered from the five-minute cache), and are recorded on no
+  gateway key.
+- The owner is told once when a source breaks, as a disk alert is: a line in the main Bot's main chat and a card
+  through its Lark Channels, with the code, what happened and the fix. A reading that fails sets
+  `listening_sources.told` only where it was not set, and only that reading tells; a reading that read items, passed
+  or read in part, clears it (a clean zero does not). A reading is not told when any backend it tried, or any web
+  search provider behind one, failed with a rate limit, a spent quota or a timeout, which come back by themselves,
+  whatever code the backend's failure takes (one provider's 504 or 429 among four 500s is not told).
+- The built-in store skill `social-listening` (`clientcli/skills/social-listening`, issue #1288) declares
+  `metadata.hypomnema.requires.tool: listen_search`. The skill resolver checks the same tool switches the
+  agent API uses. The skill checks for ambiguous queries, resolves communities, plans by intent, follows new
+  leads once and caps web supplements. Both web phases use the `web` source of `listen_search` for keyless
+  search. The Bot writes the report with coverage, support and counter-evidence, confidence, dated quotes,
+  risks and next focus, then reviews it once. It gives the Muse sources one or two subqueries a call and keeps
+  `unverified` posts out of the evidence (issue #1292).
+- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the hosted job
+  boards' APIs, and saved topics (issues #1291 to #1295).
+  `site:facebook.com` web search as Facebook's second backend is not built either; nor is opening a post as a
+  signed-in reader: a public Facebook group's page answered a sign-in page to one who is not (2026-11-28), so
+  its posts are likely to stay unverified (inferred).
+
 Audio (`internal/controlplane/speech`, `modelgateway/audio.go`, `audio_settings.go`, `clientapi/audio.go`,
-`clientcli/audio.go`, `controlplane/audio.go`; issue #694,
-[research](docs/research/2026-11-17-meetings-and-gateway-audio.md)): speech to text and text to speech with the
+`clientcli/audio.go`, `modelgateway/metered_audio.go`, `controlplane/audio.go`; issue #694,
+[research](docs/research/2026-11-17-meetings-and-gateway-audio.md); Soniox's update, issue #1285,
+[research](docs/research/2026-11-27-soniox-v6-and-tts-timestamps.md)): speech to text and text to speech with the
 owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, above) and for the owner and Bots
 (`hypomnema audio`, see the client API).
-- Providers: Soniox, then ElevenLabs (owner, 2026-11-17), each asked with one model a kind: Soniox `stt-async-v5`
-  and `tts-rt-v2`, ElevenLabs `scribe_v2` and `eleven_multilingual_v2`. Speech to text and text to speech each ask
+- Providers: Soniox, then ElevenLabs (owner, 2026-11-17), each asked with the model the owner chose for a kind,
+  else its default (`speech.Settings.Model`): Soniox's transcription and speech models, chosen from its `GET
+  /v1/models` (async ones) and `GET /v1/tts-models`, `stt-async-v6` and `tts-rt-v2` by default (issue #1285); ElevenLabs
+  `scribe_v2` and, for speech, the model the owner chose from ElevenLabs's `GET /v1/models`, `eleven_v4` by default
+  (issue #1283, [research](docs/research/2026-11-27-elevenlabs-integration.md)). `PUT
+  /gateway/audio/providers/{provider}/model` `{model, kind?}` sets one (tts when no kind); `GET /gateway/audio/models`
+  lists both providers' models with their kind. A row's kind is told by its model (`speech.KindOf`: Soniox's
+  `stt-…`, ElevenLabs's Scribe), so the Audio page's tally keeps across a model upgrade. Speech to text and text to speech each ask
   the providers that are on in the owner's order for that kind; the first that answers wins and the answer says why
   those before it did not.
 - Keys: each provider takes several, vault secrets `speech-<provider>` and `speech-<provider>-<n>` (the lowest free
   number), read at each call, asked least recently used first; a key that is rate limited (429: its `Retry-After`,
   else 2 s doubling to 5 minutes), out of credits (402 or the words, 5 minutes doubling to an hour) or refused
   (401, 403: 2 minutes) rests on its own and the provider's next key is asked, as web search's keys; any other
-  failure goes to the next provider. In memory. Every key resting is 429; no provider on with a key, 503.
+  failure goes to the next provider. In memory. Every key resting is 429; no provider on with a key, 503. Soniox's
+  402 reads "Soniox balance is empty".
 - Soniox (MemoryOS `voice/SonioxApi.java`, `SonioxAsync.java`; LiteLLM `llms/soniox/`), bearer key, base
   `https://api.soniox.com/v1`: `POST /files` (the recording, multipart `file`, streamed), `POST /transcriptions`
   `{model, file_id, enable_speaker_diarization?, language_hints + language_hints_strict, or
-  enable_language_identification}`, `GET /transcriptions/{id}` each second until `completed` (or `error`) up to 30
-  minutes, `GET /transcriptions/{id}/transcript` (`{text, tokens: [{text, start_ms, end_ms, speaker, language,
+  enable_language_identification}`, `GET /transcriptions/{id}` every 5 s (soniox-python's `wait`) until `completed`
+  (or `error`) up to 30 minutes, `GET /transcriptions/{id}/transcript` (`{text, tokens: [{text, start_ms, end_ms, speaker, language,
   is_audio_event}]}`), then `DELETE` the transcription and the file, best effort, even after the caller left. The
   length is `audio_duration_ms`. Its speech is OmniRoute's: `POST https://tts-rt.soniox.com/tts` `{text, model,
-  language (en), voice (Adrian, also for OpenAI's voice names), audio_format (pcm as pcm_s16le)}`; its one voice
-  listed is Adrian, OmniRoute's default (no reference lists more).
+  language (en), voice (Adrian, also for OpenAI's voice names), audio_format (pcm as pcm_s16le), speed? (0.7-1.3,
+  else 400 when Soniox is named), reduce_silence? (only for a model whose `/v1/tts-models` entry has
+  `supports_silence_reduction`), client_reference_id (the request's `Reference`, else a new `hypomnema-<hex>`)}`; a
+  line over 5,000 characters is refused before the call. A line asked with `Timings` (Studio's) goes over
+  `wss://tts-rt.soniox.com/tts-websocket` instead, as pipecat speaks it: the key as a bearer header, one stream with
+  the same config and `return_timestamps: true`, the line with `text_end`, the base64 audio and the `timestamps`
+  arrays appended until `terminated`, an `error_code` read as that status's refusal (a model the catalog says gives
+  no timestamps goes over REST). Its words are the shared splitter's (`alignmentWords`, below) matched back to the
+  line's own words (`speech.AlignedWords`: a longest common subsequence of their letters and digits, NFC; a run
+  between two matches, such as "59%" spoken as words, shares their time), so a caption shows the line's spelling.
+  Speech, either way, is asked again like ElevenLabs's (`speech/retry.go`, 408 too), each attempt waiting for a
+  place of its key's limiter, at most 3 at once and 100 a minute (`speech/limit.go`, Soniox's REST limits). Its
+  voices are the built-in voices of its speech model (`GET /v1/shared-voices?model=`, each page) and the account's
+  cloned voices `ready` for it (`GET /v1/voices`), kept a day a key and model.
 - ElevenLabs (9router-go `internal/handlers/media/elevenlabs_stt.go`, `voices.go`; Bifrost
   `core/providers/elevenlabs/`; LiteLLM `llms/elevenlabs/text_to_speech/`), `xi-api-key`, base
   `https://api.elevenlabs.io`: `POST /v1/speech-to-text` multipart `{model_id, file, timestamps_granularity word,
   language_code?, diarize?}`, its words' `speaker_id` the speakers, a spacing no word, an audio event no speech, the
   length the last word's end; `POST /v1/text-to-speech/{voice_id}?output_format=` (LiteLLM's mp3_44100_128,
-  pcm_24000, opus_48000_128, wav_24000) `{text, model_id, voice_settings: {speed}?}`, OpenAI's voice names mapped
-  to LiteLLM's voices, none Rachel; `GET /v1/voices`, kept a day a key.
+  pcm_24000, opus_48000_128, wav_24000) `{text, model_id, language_code?, voice_settings: {speed}?}` (the speed moved
+  into ElevenLabs's 0.7-1.2, and none for `eleven_v4`, which does not apply it; issue #1285), OpenAI's voice
+  names mapped to LiteLLM's voices, none Rachel; `language_code` is the caller's language (a video's `vi`,
+  `audio_speak`'s `language`), cut to its ISO 639-1 code (`en-US` is `en`), when the model's languages in `GET
+  /v1/models` cover it, else left out with a warning (pipecat's guard); a model older than v2.5
+  (`eleven_multilingual_v2` and the like, which pipecat sends none) never gets one; when the list cannot be read,
+  or does not name the model, it is sent. A video's line
+  goes to `/with-timestamps` (`{audio_base64, alignment}`): `alignment` (not `normalized_alignment`) is split into
+  words on whitespace, each from its first character's start to its last's end, a bracketed audio tag (`[laughs]`)
+  no word (`speech.Speech.Words`). A 408, 429 or 5xx (not one out of credits) is asked again twice, after its
+  `Retry-After` (at most 60 s) or 1 s doubling, before the key rests (the SDK's retry; `speech/retry.go`, for
+  speech and the lists, not Scribe); each attempt has its own 2-minute budget and the waits are apart from it, as
+  the SDK's timeout is a request's. `GET /v1/voices` (the account's own and saved library voices) and `GET
+  /v1/models` (those that speak text, with their languages) are each kept a day a key.
 - A transcript is cut into segments at a speaker change, a pause over 800 ms or past 400 characters, markers and
   sounds left out (MemoryOS `SonioxAsync.group`). Base URLs and the poll's pace are `speech.Config`'s.
 - Usage: each request is one row of `gateway_usage` on its key, as model `audio/<the provider's model>` (`audio/stt`
@@ -4035,14 +5982,23 @@ owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, ab
   provider again when both are present. A clip voiced before its word times were cached is transcribed on its
   first use with captions.
 - What the owner sets (`gateway_audio_providers`, migration 00103: `provider`, `off`, `stt_position`,
-  `tts_position`; read and written only by the gateway): one switch a provider for both kinds and each kind's order.
+  `tts_position`, then `voice` (00126), `tts_model` (issue #1283) and `stt_model` (issue #1285); read and written
+  only by the gateway): one
+  switch a provider for both kinds, each kind's order, a provider's voice for videos and ElevenLabs's speech model.
+  A usage row's kind is told by its model (`speech.KindOf`: the provider's one transcription model, else speech),
+  and a kind's count sums every model it was asked with.
   `GET /gateway/audio` (any token) lists the providers with their switch, `state` (`ready`, `resting` when every key
   rests, `not_set_up` with no key, `off`) and keys (name, state, rest, last used; never a value), and `stt` and `tts`,
   each kind's providers in order with their model and requests today and this month (UTC) with the seconds heard or
   characters spoken. The owner's: `PUT /gateway/audio/providers/{provider}` `{on}`, `PUT /gateway/audio/order/{stt|tts}`
-  `{providers}`, `POST /gateway/audio/providers/{provider}/keys` `{key}` (answers the secret's name) and `DELETE
-  /gateway/audio/providers/{provider}/keys/{name}`. Settings → Gateway → Audio (`web/src/features/models/
-  audio-screen.tsx`) shows and changes them, built from the Web search and Images pages. The CLI: `hypomnema audio
+  `{providers}`, `PUT /gateway/audio/providers/{provider}/voice` `{voice}`, `PUT
+  /gateway/audio/providers/{provider}/model` `{model}` (ElevenLabs only; empty, the default), `POST
+  /gateway/audio/providers/{provider}/keys` `{key}` (answers the secret's name) and `DELETE
+  /gateway/audio/providers/{provider}/keys/{name}`; any token reads `GET /gateway/audio/models` and `GET
+  /gateway/audio/voices`, the providers' own lists. Settings → Gateway → Audio (`web/src/features/models/
+  audio-screen.tsx`) shows and changes them, built from the Web search and Images pages; ElevenLabs's speech row
+  picks its model from its list and its voice for videos by name (typed when the list cannot be read); Soniox's
+  voice is typed by name or id. The CLI: `hypomnema audio
   providers`, `audio providers set <provider> on|off`, `audio order stt|tts <provider> <provider>`, `audio keys add
   <provider> --key-file`, `audio keys rm <provider> <name>`.
 - Not built: live (streaming) transcription, prices for audio, an agent tool for audio. Not yet measured:
@@ -4087,20 +6043,21 @@ gateway chat model writes its summary, decisions and actions.
   as not sent. A word heard wrong is replaced in one line or the whole meeting, as a whole word in any case
   (`POST /meetings/{id}/fix`; silent-notetaker's corrections, Lark Minutes' word replace); the right word joins
   the owner's words unless the list is full, and the notes are not written again until the owner asks.
-- The notes: one chat completion through the gateway in process (`modelgateway.Server.Complete`), with the model
+- The notes: one chat completion through the gateway in process (`modelgateway.Server.CompleteWithOptionalSchema`), with the model
   of Settings → Notes model and its usage on a gateway key named `meetings`. The prompt is adapted from MemoryOS's
   `TranscriptSummarizer`: the transcript as numbered lines with speakers, the people, the words sent to the
   transcription as names to spell exactly (Hyprnote's preferred names, `preferred-names.ts`), a section for each
   main topic the meeting discussed, titled by its topic, with points on specific details (Hyprnote's Auto, its notes
   when no template is picked, `crates/template-app/assets/enhance.format.md.jinja`; there are no formats to pick
-  since issue #771, the owner's choice), and a JSON answer `{title, summary, sections, decisions, actions}` each item citing its line. The answer
+  since issue #771, the owner's choice), and a JSON answer `{decisions, actions, sections, summary, title}` with each item citing its line and the title
+  present only when the owner did not give one. The gateway sends the requested strict schema to Claude
+  subscription targets with known native support. Other targets receive the prompt alone. The answer
   is checked as MemoryOS's `MinutesChecks` (`meetings/checks.go`) before it is kept: an owner is one voice of the
   transcript or nobody (a group, several people or an unknown label is none); a quote is looked for on its line or
   up to two lines away, a shortened quote given the line's own words, and a quote nowhere near dropped; an action
   said twice is kept once with what only the repeat said; a section without a title or a point is dropped and one
   whose title came already joins it; a decision that restates an action on its line is
-  dropped. An answer that is not the JSON fails the notes with the reason. A title written by the model replaces
-  one the owner did not give.
+  dropped. An unreadable answer fails the notes and logs a decode diagnostic with no answer text.
 - Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `clientapi/meetinglive.go`; issue #820,
   after MemoryOS's meeting recorder): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
   `recording`, refused while another records (one at a time, so at most two streams). Each track (the microphone;
@@ -4108,7 +6065,7 @@ gateway chat model writes its summary, decisions and actions.
   WebSocket `/api/v1/meetings/{id}/stream/{ticket}?track=&offset=` (outside the contract, as a terminal's, both
   server deadlines lifted): PCM16 24 kHz mono frames of at most 64 KiB and one `{"type":"end"}` in; `ready`,
   `preview`, `line` (kept), `finished`, `error {code}` out; a ping every 20 s; a track with no audio for 60 s
-  or past 5 h ends. The control plane relays each track to Soniox's realtime WebSocket (`stt-rt-v5`, the key as a
+  or past 5 h ends. The control plane relays each track to Soniox's realtime WebSocket (`stt-rt-v6`, the key as a
   bearer header, endpoint detection, diarization except an online microphone, which is the owner, shown "You" and
   not renamed; the Dictionary as `context.terms`; a keepalive after 5 s without audio; the end as an empty text
   frame), keys from the same vault pool. A failed Soniox stream reopens after 2/5/10/20/30 s, replays the last 5 s
@@ -4140,39 +6097,63 @@ gateway chat model writes its summary, decisions and actions.
 - On the web: Record, beside Upload recording, asks Online (only where a tab's sound can be shared, Chromium on a
   computer) or In person, the language and the people, asks for the tab then the microphone, and opens the
   meeting's page on a recording bar (time, a level meter a track, a warning when the tab is silent 20 s or no longer
-  shared, Stop asked first, then "Saving the last words…") over the live transcript in the turn layout with what
-  is being said. One recorder per browser tab (`meeting-session.ts`) keeps recording across the app, warns before the
+  shared, Mute mic, Pause and Resume, Stop asked first, paused or not, then "Saving the last words…") over the live
+  transcript in the turn layout with what is being said. Pause (issue #1153) finishes every track's socket and drops
+  the audio until Resume, which opens new sockets where the audio sent ended, so the transcript, the saved audio and
+  the time recorded go on without the pause; the bar says Paused with a still dot. Mute mic (issue #1155, MemoryOS's
+  `setMicMuted`; a toggle with `aria-pressed`, online and in person) finishes only the microphone's socket and stills
+  its meter while the tab records on and the clock runs; what the microphone hears meanwhile is never sent but counts
+  on its clock, so Unmute mic opens its socket at the meeting's current time and the server keeps the gap silent.
+  Resume leaves a muted microphone off. One recorder per browser tab (`meeting-session.ts`) keeps recording across the app, warns before the
   tab closes and holds a screen wake lock; a socket that drops reconnects after 1/2/5/10/20 s with up to 30 s of
   audio queued, its offset the time of the first queued frame, which nothing is dropped before until the new
   socket is ready. A meeting left recording offers Resume recording or End; the player shows once it is transcribed.
   The sidebar's Meetings (`/meetings`) lists them grouped Today, Yesterday, Earlier as the Machines
   page's cards (When, Speakers, Actions, From and the state) or a table, with a search and an Actions tab across
   meetings filtered by who and state. Upload recording asks the file and language, and behind More details the
-  title and people; it points to Settings → Dictionary for the words. A meeting's page (`/meetings/{id}`) has the player (adapted from
+  title and people; it links the meeting settings' Dictionary for the words. A meeting's page (`/meetings/{id}`, and
+  `?line=<n>` to open its Transcript at that line, brought into view and marked, as an Inbox item from a meeting
+  links it; issue #1105) has the player (adapted from
   assistant-ui's AudioPlayer, MIT) that any time on the page seeks, the steps while it is worked on or why it
   failed, and Summary and Transcript tabs with Write again; the transcript colours each voice, shows
   its share of the talk and opens the speaker picker (this line or the whole meeting); each line has a fix for a
   word heard wrong (opened with the words selected in it; this line or the whole meeting), after which the page
-  offers Write again. Settings' Meetings group (out of Gateway since issue #762, as Hyprnote's Settings has
-  Dictionary and AI) has Dictionary, the words (the owner's as chips to remove, the found ones marked speaker, Bot or
-  repository), and Notes model, picked with the single-model picker the Bots use
+  offers Write again. A gear on the Meetings page opens the meeting settings (`/meetings/settings`, issue #1121;
+  Settings' group Meetings until then, issue #762), out of the Settings menu as Hyprnote keeps its dictionary and AI
+  settings out of its meeting list: Dictionary, the words (the owner's as chips to remove, the found ones marked
+  speaker, Bot or repository), and Notes model, picked with the single-model picker the Bots use
   (`features/agents/model-picker.tsx`). Settings' "Back to app"
   returns to the last page outside Settings, kept for the tab (`web/src/lib/back-from-settings.ts`), else home.
-- Not built: the Bot's meeting tools and memory (issue #722), pausing or muting a live recording, bookmarks,
+- Not built: asking a Bot from a meeting's page, a Bot tool for actions across meetings or marking one done, and
+  notes copied to memory (issue #722; Bots read meetings with `meeting_list` and `meeting_get`), bookmarks,
   recording from the CLI or a desktop app, editing a line's whole text (only a word is replaced), removing a found word from the list, sharing a meeting.
 
-Inbox (`orchestration/inboxstore`, migration 00143; issues #838 and #845, part 1 of the Inbox): the store of the
-to-dos that have to happen, whoever does them, and its state machine. Built is the store only.
+Inbox (`orchestration/inboxstore`, migrations 00143, 00148, 00153, 00164, 00165, 00166, 00167 and
+00169; issues #838, #845, #966, #1004, #1105, #1111, #1118, #1124, #1157, #1163 and #1204, parts 1 to 3 of the
+Inbox, the sources a Bot reads, handing an item to a Bot, passing it from Bot to Bot, a removed Bot's items, and
+priority and projects): the store of the to-dos that have to happen, whoever does them, its state machine,
+its client API, its CLI and the Bots' tools.
 - Data: `todos`, one row per to-do: `revision` (from 1, one more with every change), title (1–300 characters),
-  notes (≤ 20,000), done_when (≤ 1,000); due as `due_kind` `none`, `unknown`, `date` (`due_date` and the owner's
+  notes (≤ 20,000), done_when (≤ 1,000), `draft` (≤ 20,000, the reply a Bot drafted for the owner to send
+  himself; issue #1004); due as `due_kind` `none`, `unknown`, `date` (`due_date` and the owner's
   `due_zone`) or `instant` (`due_at` and its zone), with `due_at` and `overdue_at` derived for order and the overdue
   test (a date's first moment and the next day's in its zone, the moment the clocks change where a zone skips
   midnight, never shown as a time); `assignee_kind` `me`,
   `person` (a name ≤ 100), `bot` (an existing Bot's id) or `unknown`; `state` `proposed`, `open`, `doing`, `review`,
   `done`, `dropped`, `duplicate`; `snoozed_until` (proposed or open only); the source (`owner`, `chat` with its chat,
-  `routine` with its run, `lark` or `zalo` with the chat's id at the service and its message as a `lark_message` or
-  `zalo_message` reference, and for `zalo` the owner's account the chat is in (`source_account`), as the Zalo store
-  keys a message by account, chat and id; a quote ≤ 2,000 and a typed reference); who created it; the Bot's attempt
+  `routine` with its run, `lark`, `zalo`, `whatsapp` or `telegram` (issue #1410, migration `inbox_telegram_source`,
+  which rebuilds `todos` and `todo_chat_departments` with every row, index and event kept) with the chat's id at the
+  service and its message as a `lark_message`, `zalo_message`, `whatsapp_message` or `telegram_message` reference, `gmail` with the thread's id and its mail as a
+  `mail` reference (the Gmail message's id), `meeting` with the meeting's id and, when the action has one, its line
+  as a `meeting_line` reference `<meeting>/<line>` (issue #1105), `github` with an issue's or pull request's
+  `owner/name#number` in lower case and its first call as a `url` reference, made only by a call of the GitHub App
+  (issue #1232, migration `inbox_github_calls`, which rebuilds `todos` with every column, index and event kept); for
+  `zalo`, `whatsapp`, `telegram` and `gmail` the owner's
+  account (its Connection's label) the chat or thread is in (`source_account`, optional for `lark`, never for a
+  meeting), as their stores key a message by account, chat and id and a thread opens in its account; a quote ≤ 2,000
+  and a typed reference; a named account is checked against the integration's Connection labels on create, source
+  edit and Send, with the labels given on refusal, issue #1252; `inbox_source_connection_labels` repairs old account
+  IDs with a unique matching Connection); who created it; the Bot's attempt
   while doing or review (`work_attempt`, its own id given by `Start`; `work_kind` `chat` or `run` and `work_id`,
   where it works, which may hold attempts at other items too; `work_bot`, the Bot that started it, and
   `work_started_at`); `approval_id` while review, the Approval linked, which was pending and asked by the item's
@@ -4180,38 +6161,440 @@ to-dos that have to happen, whoever does them, and its state machine. Built is t
   `ApprovalApproved` or `ApprovalEnded`; the close
   (`done_by_kind`/`done_by` apart from `recorded_by_kind`/`recorded_by`, `closed_how`, `close_reason`, `evidence`
   a JSON array of at most 20 `{kind, ref, label}` of kinds `url`, `chat_message` (ref the message's seq), `mail`,
-  `run`, `pull_request`, `meeting_line`, `lark_message`, `zalo_message`, `closed_at`); `duplicate_of`; a create's idempotency key, unique, with its request's hash. Checks
+  `run`, `pull_request`, `meeting_line`, `lark_message`, `zalo_message`, `whatsapp_message`, `telegram_message`,
+  and `zalo_sent`, `whatsapp_sent`, `telegram_sent`, `lark_sent`, a message the owner sent himself, which also name
+  `account` and `chat`, as a `lark_message`, `zalo_message`, `whatsapp_message` or `telegram_message` given as a
+  person's message does (issue #1204), and
+  `comment`, the owner's comment on the item itself by the revision it made (issue #1206);
+  `closed_at`); `duplicate_of`; `chat_id`, the item's own chat with the Bot it was given to (migration 00165, issue
+  #1111; cleared in `deleteChatTx` when that chat is deleted); `passed_by`, the Bot that gave the item to the Bot it
+  is given to (issue #1118), set again with every change of the assignee: the acting Bot when a Bot gives it to
+  another Bot, else NULL; `why_open`
+  (`asked_directly` or `promised`, an item a Bot opened from what it read or a Routine's run found, migration 00148;
+  or `waiting`, the owner waits on the person it is given to, issue #1142, by the migration `inbox_why_open_waiting`,
+  which rebuilds `todos` with every column, index and event kept; `UpdateTodo` writes it); `priority` 0 none, 1 urgent, 2
+  high, 3 medium, 4 low (Linear's scale) with `priority_reason` (one line ≤ 300, set with the priority: an edit that
+  sets the priority without one clears it) and `project_id`, the item's project: a department (issue #1188, the
+  migration `inbox_project_is_department`, which dropped #1157's `inbox_projects`), by a foreign key `ON DELETE SET
+  NULL`, so a department removed in the sidebar leaves its items without one (`inboxstore/projects.go`): the owner
+  and a Bot set them as the item's other fields (a Bot on the items it added or was given), each change an `edited`
+  event; an item without a project that is added for, given or passed to a Bot in a department takes that
+  department in the same write (`botsDepartment`); an item read in one of the owner's chats (Lark, Zalo, WhatsApp,
+  Telegram, Gmail) without a project, added or updated by a Bot that names none (moved to Waiting on others too), takes,
+  first, the department the owner last
+  moved an item of that chat to
+  (`todo_chat_departments`, by source kind, account label and chat id, migration `inbox_chat_departments`, Telegram's
+  kind added by `inbox_telegram_source`; the
+  owner's `Edit` of an item's project records it, taking it out of any forgets it, a Bot's teaches nothing; issue
+  #1206, as Linear's Asks map a Slack channel to a team); a create's idempotency key,
+  unique, with its request's hash. Checks
   in the table keep each field to its state. `todo_events`: the history, one row per change (who, kind `created`,
-  `edited`, `state`, `snoozed` or `linked_approval`, the revision it made, JSON of the fields before and after, and the
-  reason when one is given), written in the change's transaction.
+  `edited`, `state`, `snoozed`, `linked_approval` or `commented` (its text in `after.text`), the revision it made, JSON of the fields before and after, and the
+  reason when one is given), written in the change's transaction; a change of the assignee carries
+  `assignee_kind` with `assignee` and, when it changed, `passed_by`, so a hand-over from Bot to Bot reads as one.
 - Transitions (`inboxstore/transitions.go`, the `transitions` table lists every move and who may make it): the
-  owner adds open items by hand, a Bot in a chat with the owner, and a Bot in a Routine's run or from the owner's
-  Lark or Zalo chats adds proposed ones, which stay proposed until the owner accepts, drops or marks them duplicate;
+  owner adds open items by hand, a Bot in a chat with the owner, and a Bot in a Routine's run or from what it read
+  of the owner's (`inboxstore.FoundKinds`: his Lark, Zalo, WhatsApp or Telegram chat, his Gmail thread, his meeting;
+  in any
+  of its chats or runs, issue #1105) adds proposed ones, which stay proposed until the owner accepts, drops or marks
+  them duplicate;
+  by the owner's triage of 2026-11-20 (issue #966) that Bot adds an open item instead only when it gives `why_open`
+  (`asked_directly`: someone tagged or messaged the owner and he has not answered; `promised`: the owner promised
+  it; `waiting`, from one of `FoundKinds` only, with `NewTodo.WaitingOn`, see Waiting on others below), a quote and
+  a reference to the message, and `why_open` is kept in the item and its created event; only the owner accepts a
+  proposal (`Accept`), and a Bot opens one only by `WaitOn`; one ask is one item from the ask to the work to done
+  (issue #1206): an `Edit` with `WhyOpen` makes an `asked_directly` item still given to the owner his promise
+  (`promised`, and nothing else; a Bot only on an item it added), an `edited` event, as inbox-zero sets a thread's
+  status again on each message (`outbound.ts:123-139`);
   the Bot assigned starts an open item, and only an open one, in a chat or Run, in a new attempt with its own id,
   as Hermes binds a worker's session to its task, run and claim (`gateway/session_kanban.py`), so several items
   may be worked on in one chat or Run (`Start`); the system puts a doing item in review with one pending Approval
   its current attempt asked, whatever chat or Run it came from (`LinkApproval`) and back
   to doing once it is approved, or open once it is rejected or expired, the only ways out of review; the Bot of the
   attempt closes it done with evidence or gives it up, and the system ends an attempt that ended (`Release`); the
+  Bot closes as its own (`done_by` itself) only work it did on the item in this attempt, whatever its `why_open`
+  (issue #1206; owner, 2026-11-27, `botsWork`), and every piece of its evidence is that work as the control plane
+  recorded it: a `run` that is the attempt's own Run or one of that Bot made from the item's own chat since the
+  attempt began (`CountAttemptRun`), a `pull_request` a non-review task of such a Run gave as its finish's evidence
+  or was looked up for (`CountAttemptPullRequest`; a `reviewer` task names the pull request it reviewed, as
+  `pullrequests.go` leaves it out), its own `comment` in this attempt carrying an Artifact or files the agent API
+  read in its folder at the path the comment keeps, every one of them (`Attached.Read`, `FolderPath`,
+  `files_checked`, through `agentapi.WithBotFiles`, the Files panel's
+  reader), a `*_message` naming the account and chat that its send recorded on the item in this attempt
+  (`RecordSent`, an event `sent` the agent API's `zalo_send` and `whatsapp_send` write when they name the item; the
+  store cannot tell the Bot's message from the owner's on his account), or a `url` that is the review the GitHub App
+  made on the item's pull request in this attempt (`RecordReview`, an event `reviewed` written when the App's own
+  POST of it through the service proxy from the attempt's chat is answered, by the review's id, issue #1232); a close whose evidence holds a link, a mail,
+  his comment, a message he sent, his message in a chat, a person's message or a meeting's line is refused, even
+  beside its own work, so his answer stays his and work he handed to the Bot closes as the Bot's with what it made,
+  as GitHub records the person who merged and the pull request; the
   owner closes or drops an open or doing item and drops a proposed one, or a Bot records it for him with his message
-  as evidence (a `chat_message` that exists, is the owner's, role `owner` with no sender, and is in the item's source
-  chat, its attempt chat, or the chat the Bot acts in, which the caller takes from the Bot's session); `closed_how`
+  as evidence (his `comment` on the item, an event `commented` of his at that revision, which the wake-up of his
+  comment names; a `chat_message` that exists, is the owner's, role `owner` with no sender, and is in the item's source
+  chat, its attempt chat, or the chat the Bot acts in, which the caller takes from the Bot's session; or, to close
+  it done, a `zalo_sent`, `whatsapp_sent`, `telegram_sent` or `lark_sent` in the item's own source chat and account (an item without
+  its account, which `lark` allows, is never closed so), which the store
+  reads before the write through `Store.WithSent` and accepts only when it exists, he sent it himself and it is
+  later than the item: `inbox.Sent` (`controlplane/inbox/sent.go`) reads a Zalo, WhatsApp or Telegram one from the server's store of that
+  account (`messaging.Query.ID`) and a Lark one from Lark's API with his own sign-in, `GET
+  /open-apis/im/v1/messages/:id` and `GET /open-apis/authen/v1/user_info`, since the server keeps none of his Lark
+  messages); or one in another chat of that account where the person who asked is a member when it is read (issue
+  #1163): the asker is the sender of the item's source message, or, for the owner's own message in a direct chat,
+  its other party (`Sent.Asker`), and who is in the chat is read of the service (`Sent.Members`: a WhatsApp group's
+  participants by whatsmeow's `GetGroupInfo`, a Zalo group's by the bridge's `members`, zca-js `getGroupInfo`, a
+  direct chat's other party, through `messaging.MemberLister` of the held session, `integration.Service.Members`;
+  a Lark chat's by `GET /open-apis/im/v1/chats/:id` and `.../members`); what cannot be read is not evidence; the
+  closing event's `answered_in` says that chat's name, which the item's activity shows; another service is never
+  matched); a Bot can record a proposal done by the owner or a person with the same evidence as for an open item
+  (issue #1164, owner, 2026-11-29); a Bot records an item done by a person (`done_by_kind` `person`), or drops a proposal it added
+  that a person took, with that person's message as evidence and their words in the reason (issue #1204,
+  `personSent`): a `zalo_message`, `whatsapp_message` or `lark_message` naming the item's own account and a chat,
+  read before the write at the change's revision through the same `Sent` (`SentMessage.Sender`, the sender's id,
+  empty for the owner's own), which exists, was not sent by the owner, was sent by a person, is later than the item,
+  and is in the item's chat, in another chat of that account where the asker is a member (as above, the closing's
+  `answered_in` naming it), or, for an item `waiting`, anywhere on that account from the sender of the message its
+  latest `waiting_on` names; never on an item the owner added himself; a Bot closes or drops no item that is another
+  Bot's (given to another, or added by another and not given to it); `closed_how`
   `ai` and `time` are refused; nothing in review is closed while it waits; a doing or review item is given to
   another only once its attempt ended (released, closed or its Approval answered); a duplicate's target exists, is
   not the item nor a duplicate, and the item is the target of none;
   the owner reopens a closed item, which clears its close; only the owner snoozes, to a time to come; the owner
-  edits any item not closed, a Bot only those it added or is given, never their assignee. Every mutation names its
+  edits any item not closed, a Bot only those it added or is given, and changes their assignee only to the owner
+  (`me`) or to a Bot it may pass the item to (issue #1118, `inboxstore/pass.go`): the main Bot (`WithMainBot`,
+  `DefaultBotID`) to any Bot, and any Bot back to the main Bot, so a project Bot passes an item to no other project
+  Bot, as Paperclip's manager hands work down its chain; a Bot adds an item for another Bot by the same rule (for
+  itself, the owner, a person or nobody known as before); an edit points an item at what it was read in (`Edit.Source`, one of `FoundKinds` with
+  its quote and message, never a chat, a run or the owner's hand, which only the token gives), and keeps its state. The system's transitions run in the transaction of what causes them
+  (`LinkApprovalTx`, `ApprovalAnsweredTx`, `EndAttemptsTx`): `AskApproval` recording a new Approval with an
+  `AttemptID` puts the item of that attempt in review; `DecideApproval` puts it back to doing, or open with the
+  reason when rejected; `ExpireApproval` and a Routine's run ending (`FinishRoutineRun`, which refuses what the run
+  still asked) open it again; a chat deleted (`deleteChatTx`) or a Routine's run ended gives back to open what a Bot
+  was doing there, and an item there in review, its Approval ended as one nobody answered when still pending. A
+  second Approval of an attempt whose item already waits for another is refused in its own write (a conflict the
+  Bot is told), so no Approval waits that no item waits for. Every mutation names its
   actor, the revision it read and, for a Bot on a doing or review item, its attempt's id; a stale revision or
   another attempt's id is a conflict and writes nothing, and a Bot other than the attempt's is forbidden. Leaving doing or review clears the attempt, and any change
   of state the snooze. A create retried with its idempotency key and the same request (actor and every field)
   returns the first item and writes nothing; the key with another request is a conflict and writes nothing.
+- A removed Bot's items (`inboxstore/removed.go`, issue #1124): removing a Bot (`removeBotRow`, for `DeleteBot`,
+  its removal from a chat and `ForceDeleteBot`, and undoing the setup change that made it) gives, in the removal's
+  transaction, the items not closed that it added or was given to the main Bot (`TakeOverTx`): `created_by` and the
+  assignee that named it become the main Bot's (a changed assignee clears `passed_by`), the revision moves on, and an `edited` event by the system
+  (`bots`) records the change with the reason; the created event still says who added it, who does it is otherwise
+  unchanged, nothing is woken, and closed items stay as they were. The migration 00167 did
+  the same for the items of Bots already removed (the Thư ký Bot's, #1107).
+- A removed Bot's name (`orchestration/bots.go`, `deleteBotRow`; issue #1139): every removal above keeps the Bot's id
+  and name in `removed_bots`, and an undo that puts the Bot back takes it out. `GET /bots` lists them as `removed`
+  to the tokens that read every Bot; the web client (`botNameOf`) names a Bot no longer there "<name> (removed)",
+  or "A removed Bot" when its name is not known, never by its id, and the gateway's usage by key the same way. The
+  Thư ký Bot, removed before names were kept, is given its name by the migration that made the table.
+- Handing over and the thread (`inboxstore/handoff.go`, `orchestration/inboxwake.go`; issue #1111, the owner's
+  design of 2026-11-23, after GitHub's "Assign to Copilot" with additional instructions, Linear's agent assignment
+  and Orca's bot items): `Hand` gives an item not closed nor in another Bot's attempt to a Bot with the owner's
+  optional prompt; only the owner does. A proposal handed over is accepted and a snoozed item brought back; the
+  prompt is the first comment. Whatever gives an item to a Bot wakes that Bot (`Create` for a Bot, `Edit` to another
+  Bot, `Hand`), in the change's transaction, through the store's `Waker` (`WithWaker`, the root's `inboxWaker`): the
+  item's own chat with that Bot, opened when it has none ("Inbox: <title>", as Orca's item keeps its `chat_id`),
+  gets a wake-up of the control plane (`InsertTodoWake`, role `system`, kind `wake`, as a Routine's prompt) with the
+  prompt in `<owner_prompt>`, the item's state, due, source, notes, quote and draft (each in its tag, the quote
+  marked as a record), and what to do: do it (`inbox_start`), start a Run, or ask the owner; post progress with
+  `inbox_comment`; close with evidence or hand it back with a draft. `Comment` adds a comment at the item's
+  revision, which it moves on (`TouchTodo`): the owner on any item, his comment waking the Bot in the item's chat in
+  `<owner_comment>` when it has one (Orca's item mail); a Bot on the items it added, is given or has the chat of,
+  waking nobody. A Bot's comment carries the work's result (`CommentWith`, `inboxstore/attached.go`; issue #1207,
+  after Gitea's comment attachments, `models/issues/comment.go`): at most 5 files (paths relative to the Bot's
+  folder, as a reply's `MEDIA:` lines name them; one outside it refused) and 5 Artifacts, each one the Bot showed
+  (another Bot's refused, as Gitea's `validateAttachmentForIssue`), kept in the comment's event as `after.files`,
+  `after.artifacts` and `after.chat`, the chat the files are read through: the item's own chat when it is that
+  Bot's, else the chat the Bot commented from. Once that chat is deleted, the item's history reads `after.chat` as
+  a chat of the same Bot still there, its main chat first (`liveChats`, `GetBotLiveChat`), since every chat of a Bot
+  reads its one folder; the event keeps the chat it named. The wake-up of a handed item tells the Bot to post the result there
+  (a file, an Artifact, a report), not only in its chat, as Linear's agent ends with a response shown as a comment. A wake-up that carries the owner's words keeps them in
+  `chat_messages.recall` (his comment, or the item's title and his prompt for a hand-over; none for an item a Bot
+  passed or given with no prompt), which the turn it starts is recalled by and the row is found by (issue #805,
+  under Bots: "Search and recall").
+- Owner uploads in the Inbox (issue #1245): `TodoComment` and `TodoHand` carry the same `ChatAttachment` array as a
+  chat message. They may carry files alone, which count as the owner's own input for the turn (issue #1229).
+  `Hand` can open the item's chat with the id the composer chose before uploading (as in #357). The transaction
+  validates each path against that chat's attachments directory and keeps the files on the wake's
+  `chat_messages.attachments` and the comment's `after.attachments` and `after.chat`. The coordinator gives pi the
+  paths as it does for the owner's chat messages. Both use the same formatter, which asks pi to view images with
+  its `read` tool, supplying image content to vision models. Passing the item to another Bot leaves the old comment pointing at the chat
+  that received it. New files go to the receiving Bot's chat folder.
+- Waiting on others (`inboxstore/waiting.go`; issue #1142, the owner's rules of 2026-11-25: an item is his when he
+  is asked, tagged or written to or he promised; waiting on someone when he gave the work to a person, a person
+  owes him something he needs for his own work (a file, an access, an API, a payment, the sign-off of his work), or
+  took an ask to him in his place; his proposal, "asked the whole group", when a group ask has no taker; not added
+  when it is work between others, a team's own planning or a group ask a teammate took, narrowed by the owner on
+  2026-11-26): such an item is open, given to the
+  person, with `why_open` `waiting`. A Bot adds one with `waiting_on` `{by, quote, ref}` (the person, their words and
+  the message of the item's own source: its `sourceMessage` kind, or a `meeting_line` `<meeting>/<line>` of its own
+  meeting, whose shape `checkLink` checks for every `meeting_line`; a meeting's item may then name no line of its
+  own), given to that person, who is not a Bot's id; it is in the request's hash and the created event's `after`.
+  `WaitOn` moves an item there without asking the owner (owner, 2026-11-25): only the Bot that added it, from one of
+  `FoundKinds`, proposed or open and not snoozed, given to the owner, nobody known or a person (the work went from
+  one person to another); it is given to the person, opens, says `waiting`, loses its draft (kept in the event's
+  `before`) and is due when the person said, else 48 hours after the move (`inboxDefaultChase`); its `edited`
+  event's `after` holds `waiting_on`. The rest is refused: another Bot's, the owner's, a Bot's item (403); from a
+  chat or a Routine's run (400); doing, review, snoozed or closed (409). Any change of who has the item clears
+  `waiting` in the same write (`give`: the owner's edit, Take it back, `Hand`, a Bot's `hand_back` or `pass_to`).
+  An open item given to a person never counts in Needs you.
+- Passing from Bot to Bot (issue #1118, the owner's request of 2026-11-23, after Paperclip's manager agent handing
+  issues to its reports and Linear's assignee shown with the agent it is delegated to): the wake-up names the Bot
+  that passed the item ("<Bot> passed you Inbox item …", read its thread with `inbox_get`). The main Bot given an
+  item is told the project Bots, each with its id, the first paragraph of its persona (≤ 300 characters) and its
+  Connections (`every Connection` when not limited), and to pass the item (`inbox_update pass_to`) when the work
+  needs that Bot's accounts or context, else to do it itself or start a Run. Each project Bot's line names the
+  repositories it owns (issue #1334). A project Bot is told to give it back
+  to the owner (`hand_back`) or to the main Bot (`pass_to`), and to no other Bot. Each Bot an item is passed to is
+  woken in its own chat for the item; the item keeps one `chat_id`, that of the Bot it is given to now. A pass to a
+  Bot that was removed is refused (`checkAssignee`); Bots have no paused state.
+- Not passed (issue #1334, `inboxstore/pass.go`, `notPassed`; after Paperclip `9c1fd246`,
+  `docs/specs/external-task-protocol.md:645-648`, the triage fallback with a visible "unresolved routing" comment):
+  the main Bot, given an item whose work needs a project Bot that none fits, keeps it and says why with
+  `inbox_update not_passed` (only the main Bot, only on an item it has, not with `pass_to` or `hand_back`). The
+  reason is `todos.not_passed`, the API's `Todo.not_passed`, shown as "Not passed" on the Inbox row (the reason on
+  hover), as a "Not passed" field of the item and as a thread line; any change of who has the item clears it.
+- The owner's mark (issue #1229, after OpenMausBot's `handsOnLending` and `handedInUnproven`,
+  `server/host/cloud-lending-turns.ts`, and OpenClaw's `spawnedBySenderIsOwner`,
+  `src/agents/subagents/spawn/spawn-parent-lineage.ts`): each wake-up of an item records who it comes from and the
+  item, `chat_messages.wake_by` and `wake_todo` (`owner` for his own words, his prompt as he hands it over or his
+  comment, or his own call of the GitHub App (issue #1232), which are his turn in that chat as his message is,
+  decision 7; `owner_gave` when he gives it without a word, no turn of his; `bot_for_owner` for a Bot's hand-off on
+  his line; `bot` for any other, a teammate's call of the GitHub App included). A Bot's `pass_to`, or
+  its add of an item for another Bot (`inbox_add`, the client API's `POST /inbox`), is on his line when the chat the
+  Bot acts in (`Change.Chat`, `NewTodo.Chat`, from its token; none in a Routine's run) has as its last turn input his
+  own message or words, or the hand-off that marked it for this same item (`orchestration.whoseTurn`, `lineFor`): a
+  mark never reaches another item, not even one the Bot adds for itself. The chat it wakes then holds the mark while
+  no other turn input ever came there (`LastTurnInput`'s `owner_only`: only his own words, a marked hand-off, a Run's
+  events and his answer to an Approval leave it; any other input, such as a Channel person's message, a `bot`
+  hand-off, his giving the item without a word (`owner_gave`), a background command's end or a Routine's run, clears
+  it for good; the migration records the wake-ups of before as `owner` when they carry his words, and leaves the rest
+  unmarked, which clears): `OwnerTurn` there is true for the marked hand-off, so the Bot uses his own accounts (user
+  Connections) in that chat only, as it may by its Connections list (`Bot.MayUse`). A Run's events there are no turn
+  of his and leave the mark. A new Connection request takes his own words, not a mark (`chatTurnOf`). It has no timer
+  and is kept in the database. Sends still go through his Approval, and the Bot still drafts its replies.
 - Reads: `Get` with its latest 500 events, read in one transaction with the item, as every mutation returns the
   item read in its own; `List` by state set (not closed by default), assignee, source kind, due window (any time but
   the zero time is a bound, the Unix epoch too), with or without snoozed and closed items, by due (none last) then
   created, pages of at most 200 with a cursor and the filter's total, read in one transaction with the page; `NeedsYou(now)`, the distinct items not closed nor snoozed that are proposed, in
-  review with a pending Approval, or the owner's own and overdue, the same predicate as `List`'s needs-you filter.
-- Not built: the API and CLI, the Bot tools and the wiring of Approvals to `LinkApproval`/`ApprovalApproved`/
-  `ApprovalEnded`, the web page and the morning brief (later parts of #838).
+  review with a pending Approval, or the owner's own and overdue, with a draft, or a "log in again" item (issue
+  #1093), the same predicate as `List`'s needs-you filter and the push's `TodoNeedsYou`.
+  A stale proposal, proposed and untouched (at revision 1, no event after `created`) for `StaleAfter` (3 days, a
+  constant), is left out of `List` unless asked for (`WithStale`), never counted by `NeedsYou` nor listed by the
+  needs-you filter, and shown with `Stale`; it is neither accepted nor deleted, and any change makes it fresh.
+- Client API (`clientapi/inbox.go`, issue #966): `GET /inbox` (`ListTodos`, the filters of `List` with
+  `include_snoozed`, `include_closed`, `include_stale`, `cursor`, `limit` ≤ 200 and `total`), `GET /inbox/needs-you`
+  (`GetInboxNeedsYou`, `orchestration.InboxNeedsYou`: `NeedsYou` plus the pending Approvals and the open questions
+  to the owner, the query `CountOwnerAsks`; an Approval that a counted item in review waits for counts once, as
+  that item; issue #1093), `POST /inbox` (`CreateTodo`, with an optional `Idempotency-Key`), `GET /inbox/{todo_id}`
+  (`GetTodo`, with its events), `PATCH /inbox/{todo_id}` (`EditTodo`), and `POST /inbox/{todo_id}/accept`, `done`,
+  `drop`, `duplicate`, `reopen`, `snooze`, `start`, `release`, each carrying the `revision` read and a Bot's
+  `attempt`. Who acts comes from the token, never the body: the owner (token or web session) acts as `owner` and
+  writes by hand; a Bot token bound to a chat acts as its Bot, from that chat, which is also the chat its owner's
+  message is looked up in; a Bot token of a Routine's run (a script's token, or the pi of a prompt run's chat while
+  that run is live, `orchestration.RoutineRunOf`) acts as the Routine's Bot, from the run, or from what of the
+  owner's the body names (a Lark, Zalo, WhatsApp or Telegram chat, a Gmail thread, a meeting); such a Bot proposes by default
+  and opens with `why_open`. A Bot starts an item in its chat,
+  or in the Routine's run. A coordinator token only reads: the writes have the policy `scopeActor`
+  (`clientapi/policy.go`). The store's errors map as elsewhere: invalid 400, forbidden 403, not found 404, a stale
+  revision or another attempt 409. The system transitions are not served. Issue #1111: `POST
+  /inbox/{todo_id}/hand` (`HandTodo`, the owner only; `bot`, the main Bot when absent, and `prompt`), `POST
+  /inbox/{todo_id}/comments` (`CommentTodo`, the owner or a Bot, `scopeActor`), and `POST /inbox/{todo_id}/send`
+  (`SendTodoDraft`, the owner only, policy `scopeOwner` and a check of the principal: a Bot's token never sends as
+  him): at the revision read, one send at a time per item, it sends the text given to the item's own Zalo, WhatsApp,
+  Telegram or Lark chat or Gmail thread, never a chat the request names, and closes the item done by him, by hand, with the
+  message sent as evidence (a proposal is accepted first; an item in review stays as it is), answering `{sent,
+  todo}`. A closed item, another revision (409) or a source with no chat of his (400) sends nothing. The control
+  plane's `inbox.Sender` (`controlplane/inbox/send.go`) sends through his own accounts: a Zalo, WhatsApp or Telegram chat of
+  the Connection the item names (`integration.Service.Send`), a Lark chat with his Lark sign-in (`lark:me` when the item
+  names none; `POST /open-apis/im/v1/messages?receive_id_type=chat_id`), and a reply in the Gmail thread to the
+  Reply-To or From of the item's mail, "Re:" its subject, `In-Reply-To` and `References` its Message-ID (inbox-zero's
+  `replyToEmail`), header values kept on one line; the evidence is a `zalo_sent`, `whatsapp_sent`, `telegram_sent`,
+  `lark_sent` or `mail` link. Issue #1200: the reply answers the item's own message (its `message` link): Zalo's quote and
+  WhatsApp's `ContextInfo` and Telegram's `reply_to` of the message when the server keeps it (else it goes unquoted, as the Hermes Zalo
+  plugin sends a reply whose quote it lacks), Lark's `POST /open-apis/im/v1/messages/:message_id/reply`. In a group
+  (not a direct chat), a draft that writes `@` and a member's name tags him (`messaging.FindTags`, from zaloclaw's
+  `parseOutboundMentions` and the Hermes Zalo plugin's `_build_outbound_mentions`): the longest name first, in any
+  case, ending where a word ends (`@Duy` is not found in `@Duyên`), among the names the chat gives its members now
+  (`Sent.Members`), the names their 500 latest kept messages give the senders (Zalo, WhatsApp; a WhatsApp person
+  by his number and his LID is one, `messaging.Members.People`, tagged by the id he wrote last by) or Lark's list of
+  the chat's members. A name nobody or two people go by stays text, and so does every name when the members cannot
+  be read. Zalo sends the tag in `Outgoing.Tags`; WhatsApp writes `@` and the number with the id in
+  `Outgoing.Mentions` (issue #852); Lark writes `<at user_id="ou_…">Name</at>` in the text message; a Telegram draft
+  tags nobody yet, its names stay text (issue #1410; #1184 left mentions out). `Todo.chat_id` is the item's chat, and `Todo.passed_by` the Bot it was passed through (issue #1118).
+  Issue #1157: `Todo.priority`, `priority_reason` and `project_id`, a department's id (issue #1188), given in
+  `POST /inbox` and `PATCH /inbox/{id}` (an empty `project_id` takes the item out); `GET /inbox?project=<id>|none`.
+  The projects are read from `GET /departments`; the Inbox has no list of its own.
+- CLI (`clientcli/inbox.go`): `hypomnema inbox list` (the API's filters; one line an item), `show`, `add "<title>"
+  [--due <date|date time|none|unknown> --tz <zone>] [--who me|unknown|bot:<id>|<name>] [--notes …] [--done-when …]`,
+  `edit`, `accept`, `done [--evidence url] [--reason …]`, `drop <id> "<reason>"`, `duplicate <id> <of>`,
+  `snooze <id> <until|off>`, `reopen`; a change reads the item and sends its revision. `add` and `edit` take
+  `--priority none|urgent|high|medium|low` (or 0–4) with `--priority-reason`, and `--project <name or id|none>`, a
+  department's (issue #1188); `list` takes `--project` (issue #1157).
+- Bot tools (`agentapi/inbox.go`, the family `inbox` of `agenttool/switches.go`, in the `full` preset only; issue
+  #1004): `inbox_list`, `inbox_get`, `inbox_add` (`why_open` `waiting` with `waiting_on` `{name, quote, message}`,
+  given to that person unless it names whom; issue #1142), `inbox_update` (fields, `draft`, `hand_back`, `source`,
+  and `pass_to` a Bot's id, issue #1118; not with `hand_back`; or `waiting_on` `{name, quote, message, due_date or
+  due_at, timezone}` with only `id` and `revision` beside it, which calls `WaitOn` with the due given, else
+  `inboxDefaultChase`; `why_open` `promised`, issue #1206; `due_date` `none` clears the due, as the CLI's `--due
+  none`), `inbox_start`,
+  `inbox_release`, `inbox_done` (`for_owner` records it for him), `inbox_drop`, `inbox_comment` (a comment in the
+  item's thread, issue #1111, with `files` and `artifacts`, issue #1207), for a Bot's pi only. Who acts and
+  where comes from the pi's token as in the client API (`orchestration.InboxWorkOf`: the chat, or the Routine's run
+  the chat was opened for while it is live); each call reads the item and writes at the revision read (or the one
+  given) and with the item's attempt when the Bot is doing it there, so a Bot never handles attempt ids. An item
+  comes from the chat, or from the Routine's run, never from a chat with the owner a run names; or, in any of the
+  Bot's chats or runs, from what of the owner's it read (issue #1105, the owner's decision of 2026-11-23): `source`
+  with `kind` `zalo`, `whatsapp` or `lark` and the `chat`, `gmail` and the `thread`, or `meeting` and the `meeting`,
+  with the `account` (the label of `<integration>:<label>`, `google` for Gmail) for all but a meeting, and its
+  `quote` and `message`. It is accepted only when the Bot may use that account now as its reads (`agentapi`'s
+  `readSource`: the Connections its tools are offered, `Bot.MayUse`), named by its label or by the account's own id
+  (issue #1124, `accountLabel`: what its Connection records, such as the phone number, or what its session held
+  knows, `Messaging.AccountID`, such as the Zalo id; a `+`, spaces and a WhatsApp JID's device and server aside),
+  and the item keeps the label; the `zalo_*` and `whatsapp_*` reads name the label in their answers (`account`), or, for a meeting, when it reads meetings and
+  the meeting is there; `inbox_update` points an item at it by the same check. The triage of #966 holds wherever
+  the Bot is: what it read opens with `why_open`, a quote and the message, else it is proposed; what the owner tells
+  it in its chat, with no `source`, opens.
+  An item given to a person without a due is due 48 hours after it is first added (`NewTodo.DueIn`, counted by the
+  store, so a retry with the same key is the same request; an empty draft stays out of the request's hash), the day
+  to chase them. `inbox_list` takes the API's filters, `due_from` and `due_to` included, and `owner_changed_since`
+  (issue #1119): only the items the owner himself changed at or after a moment (an event of his), in any state,
+  snoozed or stale, each with his changes since then as its history, which the triage Routine learns from
+  (`inboxstore.Filter.OwnerChangedSince`); and its mirror `bot_changed_since` (issue #1204,
+  `Filter.BotChangedSince`, not with the other): the items a Bot changed, each with the Bots' changes, from which
+  the brief lists what was closed without him since the previous brief. `inbox_list` also answers the owner's `projects`, the departments' names
+  in the sidebar's order (issue #1188), and filters by `project` (a name, or `none`); `inbox_add` and `inbox_update` take `priority` (0–4, as Linear's MCP takes it),
+  `priority_reason` and `project` by name (`none` takes it out), and an item reads its priority's name, reason and
+  project (issue #1157). A Routine's run that reads
+  only (#956) gets the family too (`agenttool.ReadRunAllows`), which writes only in the Inbox, and still no tool
+  that sends as the owner: `zalo_send` and `whatsapp_send` are refused there by the agent API, and every write
+  through the service proxy (a Lark message, a mail) by its read-only check; so the Bot that reads his messages
+  cannot send one as him (owner, 2026-11-17 and 2026-11-21 on #838). A Bot in a chat with the owner, or in a
+  Routine's run with full access, with WhatsApp or Zalo on, still sends: on his turn, or with his Approval of that
+  message. The family's line of
+  the "Tools" block carries the Bots' rules (one item per ask, made his promise when he takes it, draft and hand
+  back, never send to a client or a boss, close as its own only its work, an ask to him only with his message); the
+  block names the Inbox and the meetings for every Bot (`standingTools`, issue #1206). `inbox_get`'s history gives
+  each event's `revision`, by which the owner's comment is evidence. An Approval names the item a Bot works on:
+  `whatsapp_send` and `zalo_send` take `todo`, and a command run with `HYPOMNEMA_TODO=<id>` sends it on its
+  tunnel's opening (`agenttool.HeaderTodo`); the agent API or the proxy turn it into the item's current attempt
+  (`orchestration.InboxAttempt`, refused unless the Bot is doing the item in that chat or run), which
+  `NewApproval.AttemptID` records.
+- "Log in again" items (`inboxstore/signin.go`, `agentapi/signins.go`; issue #1023, section 6, the owner's plan of
+  2026-11-21, which no reference has in this form): a read of one of the owner's accounts in a Routine's read run
+  (its pi or its check) of a Bot that keeps the Inbox (its switches allow `inbox_add`) says whether the account's
+  sign-in works. `account_read` answered 401 or 403 (the proxy answers 403 when the account's token cannot be had),
+  or a Zalo or WhatsApp account whose session must be linked again (`integration.Service.DeviceState`), adds the one
+  open item "Log in again: <account>", given to the owner, from that run, with the refusal as its quote, or keeps
+  the one that is open, unchanged (`SignInFailed`). A read of that account that works closes it, done by him, closed
+  by the Bot, with the run as evidence (`SignInWorks`). The item holds the account's key (`idempotency_key`
+  `hypomnema:signin:<account>`, which is unique) while it is open and lets it go for one of its own when it closes,
+  also when the owner closed it, so the next refusal adds a new one; reopened, it takes the account's key again, and
+  the reopen is refused while another item of the account is open: one open item per account, never one per failure.
+  `account_read` closes it only after a read under 400 whose body is JSON records without the service's error (a
+  nonzero Lark `code`, a Google `error`).
+- A Bot that only reads the owner's own accounts (`bots.owner_accounts` `read`, `hypomnema bots set
+  --owner-accounts read`; issue #1023, the owner's choice of 2026-11-21 on #1037): every write and send through his
+  Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, never asked, in every chat and Routine of
+  the Bot and by the workers of its Runs, whatever his answers or grants say; reads stay. The agent API carries it
+  on the agent (`ownerReadOnly`: no `zalo_send` or `whatsapp_send`), and the service proxy refuses every action of
+  such a Connection that is not a read (`readsOnly`, `serviceproxy.Caller.OwnerReadOnly`), reading the caller again
+  at each request of an open connection, so the owner's change applies from the next request, and again when an
+  Approval a request or an act (`serviceproxy.Act.Opened`) waited for is answered, so one approved after the change
+  is refused unspent (issue #1071). Only the owner makes a
+  Bot use them again: a change from the main Bot's chat is forbidden, `UpdateBot`, which a Bot's change uses, never
+  writes it (`SetBotOwnerAccounts`), and an undo, of a change or of a removal, puts back `read` from the copy it
+  kept (`botSettings.OwnerAccounts`) and never `use`.
+- The secretary Routines (issue #1023, part 4): `triage` and `brief` of the main Bot, which keeps its own persona
+  (issue #1107; a "Thư ký" Bot of their own until 2026-11-23), are set by the owner with `deploy/thu-ky/setup.sh`
+  (`hypomnema routines set`, `--bot` for another Bot; it makes no Bot), not seeded by a migration. Their prompts
+  carry the secretary's rules. `triage` reads only, every 15 minutes, behind its check `new-messages.mjs`, so its
+  runs send nothing; `brief`, at 08:00 and 17:00 Hanoi time, is told in his Lark chat with the Bot. A check past its cap keeps the rest of a span by what it read, never by a position: the second it
+  stopped in and the messages of it counted (Zalo, WhatsApp, Telegram), the mails read (Gmail), the chats read and the one it
+  stopped in (Lark, whose cap is checked at each page); issue #1071. The check counts the owner's own new messages
+  (Zalo, WhatsApp, Telegram, Lark, his sent Gmail) apart from others' and wakes the Bot on them too, so that his short yes to a
+  request for work is read; `triage.md` reads a reply against the ask it answers, an accepted or promised job being
+  an open `promised` item (issue #1182). It keeps one item per ask, from the ask to the work to done (issue #1206,
+  the owner's choice of 2026-11-27): each ask has a status again at each message (To answer, To deliver, Waiting,
+  Asked the group, Nothing owed, Done), and the ask he accepts becomes his promise on the same item
+  (`inbox_update` `why_open` `promised`), as inbox-zero keeps one status per thread; `brief.md`'s replies owed today
+  are the `asked_directly` items due today. A run gets at most 15 conversations (`perRun`), direct chats and those that
+  tag or name the owner first, then groups, chats with only his own new messages, mail and meetings; the rest is
+  carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). A conversation of
+  Zalo, WhatsApp or Telegram is named `<integration>:<label>`, the label the reads' answers give when the Bot has one account
+  and its tools' schemas name none (issue #1124). After the batch, `triage` gives a priority with its reason and a
+  project to each open or proposed item of its own that has none (those added before #1157; the store lets a Bot
+  edit only the items it added or was given, so the owner's own stay his to set), and writes an item's notes as
+  short Markdown sections, Source, Meeting and Plan, as the `notes` and `priority` fields of `inbox_add` and
+  `inbox_update` tell every Bot (issue #1173): what is needed, by when and when it is done. Every later update of an
+  item (another message, a reply, a meeting's line, another place it was seen) is an `inbox_comment` on it, dated,
+  with its source and any contradiction with an earlier one said, never a line added to its notes; an id is written
+  once, in parentheses after the words it shows (issue #1186); a file, an Artifact or a report the work made is
+  posted on the item with `inbox_comment`'s `files` and `artifacts` (issue #1207). `deploy/thu-ky/triage.test.mjs` runs the prompt with
+  a real Claude Code against `triage-world.mjs`, the Bot's tools as an MCP server, only when
+  `HYPOMNEMA_TEST_CLAUDE` names it; `triage.eval.mjs` runs the cases of `triage-cases.json` so, only with
+  `THU_KY_EVAL=1` (issue #1182). The MCP server serves the server's own tools and the Bot's Tools block from
+  `triage-tools.json`, which `agentapi`'s `TestTheTriageEvalHasTheBotsTools` writes with `-update` and checks, over
+  `triage-fake.mjs`, a world of Zalo, WhatsApp, Telegram, Lark (`account_read`), meetings and an Inbox the calls
+  change, with
+  the store's rules of who closes what; a case checks the Inbox the run left (issue #1206). The repository's cases
+  are made up; the real ones stay in the main Bot's folder on zm (`thu-ky/triage-cases.real.json`, `THU_KY_CASES`). The Routine's
+  `--timeout` bounds only the check; the Bot's turn has `PromptTimeout`, 60 minutes.
+  - **Which chats the secretary reads** ([issue #1270](https://github.com/kl3inIT/hypomnema/issues/1270),
+    [research](docs/research/2026-11-27-chats-the-secretary-reads.md)): a flag per chat of each of the owner's
+    Zalo, WhatsApp, Telegram and own Lark Connections (`integration:label`), kept by `inboxstore` in `inbox_chat_reads` (a row
+    is the owner's choice, with when he made it; inbox-zero's per-account exclude items). A chat without a row takes
+    its source's default for its kind (`inboxstore.DefaultReads`). On Telegram that is skipped, whatever the kind:
+    only the chats he switched on are read ([issue #1532](https://github.com/kl3inIT/hypomnema/issues/1532),
+    [research](docs/research/2026-11-30-telegram-chats-nobody-chose.md); owner, 2026-11-30). On Zalo, WhatsApp
+    and Lark (owner, 2026-11-27), direct chats and groups are read, a bot's or an official account's is not: for
+    Zalo and WhatsApp, a broadcast list or a chat whose name or id matches `inboxstore.BotPatterns` (the check's
+    former `dropChats` defaults). A Telegram chat's kind still comes from its flags alone (`bot` or `broadcast`: a
+    bot, an account Telegram marks verified, support, scam or fake, a channel; issue #1184; `inboxstore.FlagKind`,
+    no name pattern), for the list's filters and the check's ranking. A Telegram chat the owner set and then left is listed
+    with the kind and name its account still keeps (`channel:<id>` is a supergroup or a broadcast channel alike),
+    and only one no account keeps is sorted by its id (issue #1360). The triage check `new-messages.mjs` reads Zalo,
+    WhatsApp, Telegram (issue #1410; since #1532 it reads only the Telegram chats he switched on, by account and
+    exact id, and uses `telegram_chats`' kinds only to rank direct chats first, never to skip one), Lark, Gmail and
+    meetings. Lark uses
+    the chat list's bot mode or a P2P peer type of app or bot. The list recomputes the kind and default on each read,
+    then applies the owner's stored choice. The triage check uses the same Lark metadata before reading a chat's
+    history. `internal/controlplane/inbox` (`Chats`)
+    lists a Connection's chats with their state: Zalo's, WhatsApp's and Telegram's kept chats (up to `messaging.MaxChats`,
+    20,000; the API and the tools still page at most 500) and the Lark sign-in's (`GET /open-apis/im/v1/chats`, up to
+    100 pages). The owner's API, his token only: `GET /inbox/chat-sources` (his accounts with counts read, skipped
+    and by kind, and the defaults: each source's in `sources`, and Zalo's, WhatsApp's and Lark's also in `direct`,
+    `group` and `bot` for older clients), `GET /inbox/chat-sources/{integration}/{label}` (`q` on the name or id in any
+    case, `kind`, `state`, `limit`; the account's counts, the counts for `q` alone and how many match all filters),
+    `PUT …/{chat}` (`reads`), and `POST
+    /inbox/chat-sources/moves` (the one-time move below); the CLI's `inbox chats`, `inbox chats set` and `inbox
+    chats move`. A Bot's pi and its Routine's check get `inbox_chats` (family `inbox`, allowed in a read run): the
+    owner's choices of the accounts the Bot may read and the defaults with their patterns, each source's in
+    `defaults.sources`; `defaults.direct`, `group`, `bot` and `bot_patterns` keep what they said before #1532, which
+    the check installed before it reads until `setup.sh` is run again. The check reads it once a run and skips a chat
+    he switched off before any model, and a Telegram chat he never set unless Telegram's default reads every kind (an
+    answer without it reads none); when it cannot be read or the run lacks it, none of his chats is read that run.
+    The conversations a run carried get the next run's choices before anything is printed: a chat switched off, or a
+    Telegram one never switched on, is dropped, and one whose choice cannot be read is held, unprinted, waking nobody. A carried
+    line of an earlier check is read by its fixed start and end, its chat's id apart from the name (which may hold a
+    line feed); a line that is no known chat, mail thread or meeting is held unprinted.
+    A chat switched off is still synced, kept and read by a Bot when he asks. The move reads `dropChats` of a Bot's
+    `thu-ky/filters.json` (through its folder's helper) and switches off, as his choice, each exact id (`^<id>$`) of a
+    chat one of his accounts has, unless he set that chat already, so that running it again changes nothing. It
+    fails (503) while one of his accounts cannot be listed, and the CLI exits non-zero for an id no account has;
+    `deploy/thu-ky/setup.sh` runs it and stops on that failure before it sets the check, which no longer reads `dropChats` once the control
+    plane has `inbox_chats`. The screen opens from a gear on the Inbox page (`/inbox/chats`,
+    `features/inbox/chats-read-screen.tsx`): a tab per account with its count, the default for new chats, a search,
+    kind and state filters as the Machines page's segmented controls with counts for the search, and a card of rows, each with its kind's icon,
+    why it is in its state (default or set by him, and when) and a switch. Skip all shown and Read all shown
+    confirm the visible list's count and send its IDs in one `POST …/bulk` request. Only rows whose read state
+    changes become owner choices. One Undo sends the receipt to `POST …/bulk/undo`, which restores all previous
+    overrides or defaults together and refuses the undo if any affected choice changed since the batch.
+    The CLI accepts comma-separated IDs (`inbox chats set zalo:main 1001,2002 off`) or the list filters
+    (`inbox chats set zalo:main off --kind group`). With `--shown` alone it uses the first 500 chats of the account.
+- Not built: the system closing a reply from the messages as they arrive (the Bot records it), the web page (part 5
+  of #838).
 
 An agent's tools (`internal/controlplane/agentapi/tools.go`, `memory.go`, `artifacts.go`, `routines.go`, `web.go`,
 `images.go`, `superset.go`;
@@ -4228,18 +6611,19 @@ beside the one list (see "A phone, on a node that holds one"). The list follows 
 server declares `tools.listChanged`, and after each `tools/call`, before its answer, lists again and sends
 `notifications/tools/list_changed` when the list differs from the one it last answered (a list that failed to load
 is no change), as the MCP Go SDK notifies only on a real change and Omnigent's bridge on a changed agent; pi lists
-again on it. A turn that calls no tool keeps the list it had. The older routes stay for tools servers of an earlier release: `GET /agent/v1/gateway/tools` and
-`POST /agent/v1/gateway/call` (the gateway's tools alone), the browser's routes (the browser's and a worker's
-gateway tools) and `POST /agent/v1/memory` (a worker's own `memory`).
+again on it. A turn that calls no tool keeps the list it had.
 
 | Tool | Worker | Bot's pi | Owner |
 |---|---|---|---|
 | `memory` (Memories, above) | its agent's `/memories` and `USER.md` | its own Bot's `/memories` and `USER.md`, not in a Lark group's chat | shared `USER.md` only |
 | `show_artifact` (Artifacts, above) | into its Run's chat; refused without one | into its chat | no chat (`hypomnema artifact show`) |
 | `routines` (Routines, above) | no (Hermes: no `cronjob_manage` for sub-agents) | its own Bot's, from its chat | no Bot (`hypomnema routines`) |
+| `request_connection` (Connection requests, above) | no | in its Bot's main chat only, while its limited list leaves a Connection to ask for | no |
+| `chat_search` (Bots, above: "Search and recall", issue #805) | no | its own Bot's chats with the owner; in a Lark chat that chat only; not in a Routine's read run | no |
 | `web_search`, `web_fetch`, `generate_image` | by its runtime (below) | all three | all three |
 | `audio_transcribe`, `audio_speak` (issue #723) | every runtime | both | both |
 | `muse_ask`, `muse_chats`, `muse_messages` (Muse, above) | every runtime, while the Muse page's switch is on | yes, while on | yes, while on |
+| `listen_search` (Social listening, above) | every runtime | yes | yes |
 | `superset_dashboards`, `superset_dashboard`, `superset_chart_data`, `superset_filter_values`, `superset_api` (Superset, above) | with a Superset Connection its Run was given | with one on for chats and on its Bot's list | all Superset Connections |
 | `whatsapp_*`, `zalo_*` (Messaging, above) | no | for its Bot's Connections, reads on the owner's turn | all messaging Connections, sends follow the same approval policy |
 | the browser's (agent-browser) | yes, its Dispatch's tab | yes, its chat's tab (issue #536, step 4) | yes, its own tab per token |
@@ -4248,7 +6632,9 @@ gateway tools) and `POST /agent/v1/memory` (a worker's own `memory`).
 | `node_exec`, `node_process`, `node_process_kill` (below) | yes | yes | yes |
 | `ask`, `finish` (the node's own) | yes | no | no |
 
-The consolidated tool routes give no tools to the coordinator token or Routine scripts. The owner's `hypomnema mcp` and
+The consolidated tool routes give the coordinator token and a non-read Routine script the browser's tools alone, each
+in a tab of its own (`c-<token>`, `r-<routine>`; see the browser above), and the phone's on its own route; a read
+run gets no browser. The owner's `hypomnema mcp` and
 `hypomnema tools list` / `tools call` use the token from `client.json` and share the same tool adapter. On the
 owner's machine, add the server with `claude mcp add hypomnema -- hypomnema mcp` or
 `codex mcp add hypomnema -- hypomnema mcp` (see the [CLI guide](README.md#using-your-tools-and-accounts-locally)).
@@ -4268,7 +6654,7 @@ allowlists to exceptions to `full` so existing access stays the same; unused boo
   plane's tools and appear once at most per list, or the profile or Bot is refused (`400`).
   `GET /v1/tools` lists the families and their names (`agenttool.ToolFamilies`).
 - Enforced where the tools are listed and again on every call: `/agent/v1/tools` and `/agent/v1/tools/call`, and
-  the older routes (browser, phone, gateway, `/agent/v1/memory`). A tool switched off is left out of the list and its
+  the phone's routes. A tool switched off is left out of the list and its
   call answers `404` "this agent has no tool", logged as `agentapi.tool_off`; it never reaches the browser, phone or
   gateway. A worker uses its Dispatch's profile version, capped by the current Bot's policy if the Bot created
   its Run. An owner Run keeps the profile's policy. A Bot's policy is read at each request, so taking a tool away
@@ -4287,7 +6673,8 @@ Commands on a node's machine (`internal/controlplane/agentapi/nodes.go`, `intern
 `run_command`, Nezha's `server.exec` and Coder's `coder_workspace_execute`:
 
 - `node_exec {node, command, cwd, timeout_seconds, background}` runs `sh -c <command>` on the node named (its name or
-  id, drained or not; one not connected is refused with the names of those that are), as the node's own user, in
+  id, drained or not; one not connected is refused with the names of those that are, except the phone's node whose
+  machine is stopped, which is started first, above), as the node's own user, in
   `cwd` or the user's home, with stdin empty and Coder's non-interactive environment (`PAGER=cat`, `TERM=dumb`,
   `GIT_TERMINAL_PROMPT=0`, editors `true`). It runs at once, with no approval (owner, 2026-11-15). In the
   foreground it is killed with its process group after `timeout_seconds` (60, at most 300); the answer is the exit
@@ -4295,18 +6682,40 @@ Commands on a node's machine (`internal/controlplane/agentapi/nodes.go`, `intern
   out. An exit code other than 0, or a time run out, is an error result.
 - `background: true` answers at once with a `process_id`; the command runs with no time limit. `node_process
   {node, process_id, wait_seconds}` answers once it ended or after `wait_seconds` (at most 300), with the output so
-  far; `node_process_kill` kills its group. An ended one is kept an hour (Coder); the node's restart, as at an
-  update, kills the ones still running.
+  far; `node_process_kill` kills its group. An ended one is kept an hour (Coder), and at most 50 ended ones, the
+  oldest dropped as each ends (OpenClaw's finished sessions); the node's restart, as at an update, kills the ones
+  still running. A process is the agent's that ran it, a chat's pi (`b-<chat>`) or a worker's Dispatch
+  (`d-<dispatch>`), named with each `exec`: another agent that knows its id is told there is none (Coder keys a
+  process by its chat; issue #1060). `node_process {node}` with no `process_id` lists the agent's own on that
+  node, running first, then the newest started, at most 10, with id, state, start and the command's first 200
+  bytes (Coder's process list; the cut is this repository's, so that the list always fits a node's 1 MiB answer).
 - sudo: the vault secret `sudo-<node>` (lowercase, its `value`) is the node's sudo password. When there is one, the
   control plane sends it with the command, and the node adds `-A` after every `sudo` that is a simple command's
   command (parsed with `mvdan.cc/sh`) and sets `SUDO_ASKPASS` to a helper that prints it from a file only the
   node's user reads, removed when the command ends (Hermes's askpass form). The password is not logged, answered or
   on a command line. A node with none runs `sudo` as it is: it works where sudo needs no password, else fails.
-- The control plane sends `exec` on the node's socket (`run`, `start`, `output`, `kill`) and waits for the answer on
+- The control plane sends `exec` on the node's socket (`run`, `start`, `output`, `kill`, `list`) and waits for the answer on
   `POST /node/v1/exec?request=` for the command's time and 30 s; a node that goes away meanwhile fails the call at
-  once, as a phone call does. Each call is logged with the agent, the node and the action, not the command.
-- MCP clients wait 7 minutes for one of the control plane's tools (`toolsmcp.CallTimeout`), longer than the 300 s
-  and the node's answer.
+  once, as a phone call does. A node tool's call lifts the agent API's 30 s write timeout, as a phone call does, so
+  that the answer of a longer command, or of a wait for the phone's machine, reaches the agent (issue #1083). Each call is logged with the agent, the node and the action, not the command.
+- MCP clients wait 7 minutes for one of the control plane's tools (`toolsmcp.CallTimeout`), and 9 for a node tool
+  (`toolsmcp.NodeCallTimeout`): longer than the 300 s and the node's answer, after the 2 minutes a phone's stopped
+  machine may take to wake (issue #1083).
+- A restart of the control plane, as at an update, does not lose a command's result (issue #1060). The tools server
+  (`toolsmcp.NodeCall`, a worker's and a Bot's) names each `node_exec`'s process before it asks (`process_id`, not
+  in the tool's schema: `proc_` and hex, the shape the node makes), as Coder's agent names a process after its tool
+  call; the node reserves the id before the command starts and keeps a foreground command by it too, an hour once
+  it ended. When the answer's connection ends without it, or a proxy answers 502, 503 or 504 without the control
+  plane's own message (not a connection that could not be opened: that command never ran), the tools server asks
+  `node_process` for that id, waiting as long as the command may run, from half a second apart doubled up to eight
+  (OpenClaw's Control UI retries), within the 9 minutes, as Coder's execute tool reads a process again after a
+  transport error; it never runs the command again. It asks again past a node not reconnected yet: one the control
+  plane lists, whose socket is not back (its last heartbeat still counts), is answered as not connected. The
+  result read says first that the control plane restarted, with the node and the `process_id`; none within the 7
+  minutes is an error naming them. A `node_process` whose answer is lost is asked again the same way; a kill is
+  not. A Bot's turn the update cuts loses its tools server, and the id with it: the continued turn's prompt says
+  to list its commands with `node_process {node}` before running one again (the coordinator's choice of Coder's
+  process list over a stored row a command, 2026-11-22).
 - Not built: a PTY, a per-node switch to refuse commands (Nezha), a list of commands always refused (Hermes).
 
 ```mermaid
@@ -4354,8 +6763,8 @@ flowchart LR
   `system-prompt-tool-list.ts:21-71`). Every family has a line (issue #789): memory, artifacts, routines, web,
   images, audio, Muse, Superset, WhatsApp, Zalo, nodes, browser and phone. The browser's holds the owner's
   standing rules for it (the agent's own tab, never "My browser"; the owner signs in there and presses "Hand
-  back"; never a password or code in a chat), the phone's its rules (look before each action, never sign in, buy
-  or pay), the Routines' the owner's yes and a first run, so that every agent with the tool gets them, as
+  back", or the agent types a password or code the owner gave it, never repeating or storing it; #1042), the
+  phone's its rules (look before each action, sign in only with what the owner gave, never buy or pay), the Routines' the owner's yes and a first run, so that every agent with the tool gets them, as
   OpenMausBot gives its browser's rules with the browser (`server/browser/prompt.ts:4-5`). After the families
   come the commands an agent reaches an account with through the service proxy, each with its
   `agenttool.Def.WhenToUse` beside its pin in `catalog.go`, which names the skill to load: `gws`
@@ -4366,11 +6775,15 @@ flowchart LR
   for a Bot whose list has the owner's account (pi keeps them listed between his turns, #748), the phone's while
   a node holds it; then the commands, `gh` and `glab` only a Bot's (a worker keeps its own). A worker gets it
   after its rules, before the profile's instruction and the task: the node API puts the names in the offer
-  (`nodeproto.Offer.Tools`, a node of an earlier release ignores them) and the runner writes the block
+  (`nodeproto.Offer.Tools`) and the runner writes the block
   (`runner.Prompt`); the account brief after it names the accounts and no longer the phone's rules. A Bot's pi gets it first in what `hypomnema bots prompt` prints, before the persona, from
   `GET /v1/bots/{id}/tools`. It holds no date and nothing of a task or chat, so a worker and a Bot with the same
   families get the same block and the start of the prompt stays the same for the provider's cache (#672). MCP
   `instructions` are not used: pi leaves them out for its `direct` tools.
+- Before the persona, direct chats, group chats and read-only Runs get the same file search rule (issue #1562),
+  just after the Tools block when present. It prefers pi's `grep` tool when available, as Hermes's
+  `search_files` does, and `rg` or `rg --files` when searching from a shell, with a fallback when `rg` is
+  missing, as in Codex's prompt.
 - Each tool description of `internal/controlplane/agentapi` follows one template (issue #789, decision 4): what
   the tool does and returns, then "Use it" for when, then what to use instead, then its limits and rules, as
   Hermes's `memory` (WHEN, SKIP) and `web_extract`, and OpenMausBot's `attach_file` and `send_voice_note` say what
@@ -4388,13 +6801,14 @@ flowchart LR
   extension when none is named) or as a new `hypomnema-speech-*` file in the temporary folder; a Bot's under
   `audio/` in its folder with the `MEDIA:` line that sends it, as `generate_image`'s. `audio_speak`'s description
   says to use it only when a voice is asked for, never in place of a written reply (OpenClaw's `tts`). Each call is
-  a usage row on the Dispatch's key or the chat's (`controlplane/audio.go`, `agentAudio`); what was said is never
+  a usage row on the Dispatch's key or the chat's (`modelgateway/metered_audio.go`, routed by `controlplane/audio.go`'s
+  `agentAudio`); what was said is never
   logged.
 - Incoming voice (issue #723; [design](https://github.com/kl3inIT/hypomnema/issues/723#issuecomment-6956018177)): a
   voice message a person sends a Bot is transcribed before the model reads it, with the same speech service, as
   Hermes (`gateway/config.py:635`) and OpenClaw (`audio-preflight.ts`) do. On Lark a direct message of type `audio`
   is downloaded by its `file_key` (`im.messageResource.get`, `type=file`; `channels.Recorder`) and heard
-  (`channels.Hearer`, the wiring's `channelVoice`), and the transcript goes through the same rules as a typed
+  (`channels.Hearer`, `modelgateway.ChannelVoice`), and the transcript goes through the same rules as a typed
   message (who may send it, the sender's label, the queue); it is recorded on the chat's newest gateway key, working
   or not (`modelgateway.Service.ChatKey`), since the chat's pi may not run yet. A group's voice message mentions
   no one and is left alone. On WhatsApp and Zalo, which a Bot reads with tools, `whatsapp_media` and `zalo_media`
@@ -4421,17 +6835,14 @@ flowchart LR
   title, `app_id` to replace, and its answer "Shown as app X. To change it, call show_html again with app_id"; and
   OpenClaw's `show_widget`) shows a page, a PDF, an image or any file as an artifact (Artifacts, above). `path` is
   a file or folder in the folder the agent works in: a Bot's folder, where pi starts `hypomnema mcp`; a worker's
-  worktree, which the runner writes into `agent.json` beside the key (a node of an earlier release does not, and
-  its server reads the path in the folder its CLI started it in). The tools server reads it there by
+  worktree, which the runner writes into `agent.json` beside the key. The tools server reads it there by
   `artifactpack.Read` and sends the files whole in the call, base64 (`agenttool.ArtifactCall`), as
   `generate_image` sends its images, since a node does not share the control plane's disk (OpenMausBot's server
   reads the bot's folder itself); the control plane checks them again by the client API's rules and keeps them
   with `ShowArtifact`. The answer: "Shown as artifact <id> (revision N). To change it, call show_artifact again
   with id <id>.", what a folder left out, and for a worker "Name artifact <id> in your finish summary." A worker
   whose Run has no chat is told to name the file's path in its finish summary instead (inference: neither
-  reference has a sub-agent without a conversation). A tools server of an earlier release passes the arguments on
-  as they are: `html` works, `path` is refused with "this node's tools cannot send a folder yet; send html, or
-  wait for its update". No tool lists, reads or downloads artifacts (neither reference has one); the CLI's
+  reference has a sub-agent without a conversation). No tool lists, reads or downloads artifacts (neither reference has one); the CLI's
   commands stay for the owner and Routine scripts.
 - `routines` `{action: list | set | run, name?, every_minutes?, cron?, timezone?, prompt?, script?,
   timeout_seconds?, summary?, quiet?}` (issue #536, step 5) is a Bot's pi's own Routines as one tool with an
@@ -4446,8 +6857,8 @@ flowchart LR
   `trigger_id`. Pausing, removing, undoing and taking back a grant stay the owner's (OpenMausBot leaves deleting a
   trigger to the person). `script` is a file of the Bot's folder, where pi starts `hypomnema mcp`: the tools
   server reads it there (`os.Root`, at most 100 KB) and sends its text with the call (`agenttool.RoutineCall`),
-  never a text the agent sent itself; the Routine keeps the file's name and that text. A tools server of an
-  earlier release sends the path alone, which is refused ("this tools server cannot send a script yet"). What the
+  never a text the agent sent itself; the Routine keeps the file's name and that text; a path without its text is
+  refused. What the
   store refuses (a schedule out of bounds, a name of another Bot's, a change from a Routine's run's own chat, a
   run still going) is the tool's error. A Routine's script itself has no MCP and keeps the commands.
 
@@ -4489,8 +6900,14 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
     drains a gateway's turns before it stops it): it asks the control plane every second on its control socket,
     `data/control.sock` next to the database (after Hermes's `gateway/control_socket.py`: a local socket, never a
     TCP port, mode 0600, a stale one removed when the control plane starts), whose `GET /turns` answers
-    `{"chats": [...]}`. A control plane that does not answer is not waited for; workers are never waited for. A turn
-    still running at the bound is cut, and continues when the control plane starts again (above). From before
+    `{"chats": [...], "tool_calls": N, "renders": N}`. It also waits, within the same bound, for an active video
+    revision (issue #1328) and until no agent's call of the control
+    plane's tools runs (`tool_calls`, a worker's too: the calls on the tools', the browser's and the phone's routes,
+    issue #1060), as OpenClaw's update drains a Gateway's requests in flight for at most 5 minutes before it
+    restarts. Each question on the socket gets 5 s or what is left of the bound, whichever is less, and none is
+    asked past it. A control plane that does not answer is not waited for; a worker's turn is never waited for. A turn
+    still running at the bound is cut, and continues when the control plane starts again (above); a command on a
+    node is read again (`node_exec`, above). From before
     that wait until the release's coordinator is set up, `update install` names its process (pid and start time
     from `/proc`) in `data/updating`, which it removes when it returns. It asks the control plane to write it
     (`POST /update` on the control socket), which does so under the lock each pi start holds from its last look for
@@ -4500,14 +6917,36 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
     marker (`hermes_cli/update_lock.py` `read_live_update`); a control plane that finds a marker whose process runs
     starts no pi, so none starts while the old control plane stops nor in the new one before
     `setup-coordinator.sh` has put pi in place. A marker whose process is gone is no update.
-  - `update install`: stops the unit, copies the database and its WAL files to `data/predeploy-<time>/`, keeps the
-    binary as `bin/hypomnema.previous` and puts the new one in place, runs `hypomnema migrate` as the user (the
-    migration stays an explicit step, `docs/conventions.md`), starts the unit and waits up to a minute for
-    `/readyz`. A control plane that does not become ready is stopped and its old binary and database put back and
-    started. Once it is ready, the release's `deploy/coordinator` files, built into the binary
+  - `update install`: stops the unit and backs up the database with the videos' music library as a pair (#910):
+    into `data/.predeploy-<time>.part/` it copies the database and its WAL files and hard-links every regular file
+    of `data/videos/music/` into `videos-music/` (copying across file systems, under a temporary name renamed in
+    place; an absent folder is backed up empty), syncs them, gives them to the control plane's user, and only then
+    renames the folder to `data/predeploy-<time>/`; a backup that fails is removed and the unit started again. The
+    update runs as root over the user's files, and the user owns the control plane's folder, so may rename `data/`
+    itself or anything in it while the update runs: `update install` opens `data/` once, as an `os.Root`, and the
+    backup, the prune and the rollback all go through that handle (`selfupdate/backup_unix.go`), so nothing outside
+    the folder it opened is read, written, renamed or removed, whatever is put at its name meanwhile. The `.part`
+    folder and the music folder it writes into are opened too and written through their handles, and a name is
+    checked to still be the folder opened before it is published, renamed or removed: a `.part` replaced meanwhile
+    is not published. A music folder (or a folder above it) that is a symlink is refused, anything in it that is not
+    a regular file is left out, and a file is checked again once opened or linked. It keeps the binary as `bin/hypomnema.previous` and puts the new one in place, runs
+    `hypomnema migrate` as the user (the migration stays an explicit step, `docs/conventions.md`), starts the unit
+    and waits up to a minute for `/readyz`. A control plane that does not become ready is stopped and its old
+    binary and database put back (copied, or, when the disk has no room for a second copy, the backup's file moved
+    into place within `data/`), every regular file of the backup's music missing from the music folder linked back
+    the same way (a name the folder has, of any kind, left as it is), and started: a failure putting the database or
+    the music back is reported and never keeps the unit stopped. Once it is ready, the release's `deploy/coordinator` files, built into the binary
     (`deploy/coordinator/files.go`), are written to a root-owned folder and its `setup-coordinator.sh` run, so the
-    launchers, the sudoers rule and `/usr/local/bin/hypomnema` are always the running release's. Then the five
-    newest `data/predeploy-*` folders are kept and the others removed (issue #335).
+    launchers, the sudoers rule and `/usr/local/bin/hypomnema` are always the running release's. Whatever the
+    outcome once the backup is published (ready, rolled back, the binary not placed, the coordinator not set up,
+    the data folder's sync failing),
+    the five newest `data/predeploy-*` folders are kept and the others removed, with any stale `.predeploy-*.part`
+    (issue #335). A deleted track's bytes stay while a kept backup links it; an unchanged track is one inode
+    across backups. Restoring a backup by hand: stop the service, then restore the music into an empty folder,
+    `rm -rf data/videos/music && cp -al data/predeploy-X/videos-music data/videos/music` (`cp -a` over the live
+    folder fails on files that already share an inode); the next start removes a newer track's file whose row the
+    older database lacks. The updater backs up `Home/data/hypomnema.db` and its music only: a control plane whose
+    database is elsewhere (`HYPOMNEMA_DATABASE_PATH`) gets neither backed up, as before.
   - A release whose `update install` failed is written to `/var/lib/hypomnema-update/blocked` and not tried again
     until a newer release is out; one that installs removes the file, and removing it by hand retries the release
     (issue #349, after OpenMausBot's `update-runner.sh` STATE/blocked). Before, the timer stopped the control plane
@@ -4525,7 +6964,9 @@ Client API (`internal/controlplane/clientapi`, contract `api/openapi.yaml`, afte
 - Served at `/api/v1`. The spec is written by hand; oapi-codegen generates the types, a strict server, a Go client and
   the embedded spec into `clientapi/openapi`.
 - Every request is checked against the spec first (`validation_failed`), and bodies are limited to 1 MiB. Errors are
-  `{code, message}`.
+  `{code, message}`; an `internal_error` is logged (`clientapi.internal_error`) without its details shown. A
+  request the page abandoned (its context canceled) is answered with nothing and not logged, as the model gateway
+  leaves a client that left (issue #1113).
 - Every request carries a web session's cookie or a client token (`Authorization: Bearer`); the cookie is looked
   at first, and without a valid one of the two the answer is 401. Signing in is the one operation that needs neither.
 - `POST /session` takes a user's name and password and sets the session as a cookie: HttpOnly, `SameSite=Lax`,
@@ -4590,13 +7031,16 @@ The owner's commands:
     address; `accounts list` shows each with the state of its tokens; `accounts models <account>` asks the vendor which
     models it serves the account, with what is left of each quota (Antigravity only), and with `--all` prints every
     row of an Antigravity account's list with its `isInternal`, `disabled` and `denied` marks, the rows the gateway
-    leaves out among them, and no token (issue #814); `accounts limits <account>`
+    leaves out among them, and no token (issue #814). Antigravity's `tab_*` entries appear with the `denied` mark
+    (issue #1491). `accounts limits <account>`
     prints what is left of each window of a Claude or Codex subscription, 5 hours, week and a model's own week,
     with its reset (issue #199, step 3, after 9router-go, Orca and OpenMausBot): one call with the account's
     token to `api.anthropic.com/api/oauth/usage` or `chatgpt.com/backend-api/wham/usage`, neither a published
     API; for Antigravity each group's five hours and week, such as `5 hours (Gemini)` and `week (Claude & GPT)`,
     from Cloud Code's `v1internal:retrieveUserQuotaSummary` (issue #576, as 9router-go and 9router read it); the service keeps a reading for 60 seconds, does not ask for 3 minutes after a 429 (or the wait it
-    names, up to 15 minutes) and gives the last reading when a call fails; a token the vendor refuses (401 or 403,
+    names, up to 15 minutes) and gives the last reading when a call fails, with why it is not fresh (resting with
+    when it is asked again, refused or failed; issue #1198) and a WARN `subscription.limits_failed` (account,
+    status, reason) each time the reason of a failed call changes; a token the vendor refuses (401 or 403,
     as a Claude token pasted by hand is) is not sent again until it changes, and the refusal is said in the
     vendor's words; the limits are then what the headers of the account's last answer through the gateway said
     (`anthropic-ratelimit-unified-5h|7d|7d_oi-utilization` and `-reset`, after omp), kept in the server's memory,
@@ -4609,9 +7053,14 @@ The owner's commands:
   - `secrets keygen [id]` prints a new root key; `secrets add <name> --from-file FILE|-` (with `--kind` and
     `--meta key=value`), `secrets list`, `secrets rotate <name> --from-file FILE|-`, `secrets rm <name>` and
     `secrets rewrap` manage the vault's secrets. A value is read from a file or standard input and never printed;
+  - `push regenerate-keys` makes new VAPID keys for Web Push and removes every subscribed device in the same step
+    (issue #1047), the step to take when the key may have leaked; it prints how many devices it removed;
   - `gateway models apply FILE`, `gateway models list`, `gateway models rm <name>` manage the gateway's model
     table; `gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio|none]` makes and prints an
-    owner key. `gateway keys set <id>` takes `--name`, `--models` and `--endpoints` (`*` restores every kind);
+    owner key, with `--accounts a,b` (the only accounts it may use) and `--search-order codex,claude,exa` (its own
+    web search order; issue #1277). `gateway keys set <id>` takes `--name`, `--models`, `--endpoints` (`*` restores
+    every kind), `--accounts` (`*` restores every account) and `--search-order` (`settings` restores the order of
+    Settings); `gateway keys list` shows a key's own routing after what it may use;
     `gateway keys show-value <id>` reads its value again if stored. `gateway keys list` never prints the value;
     `gateway keys revoke <id>` stops the key. `gateway antigravity-rewrites list` and `gateway antigravity-rewrites set FILE|-`
     manage the owner's find→replace rules for the Antigravity system instruction (issue #591; a JSON array of
@@ -4627,18 +7076,19 @@ The owner's commands:
     (several Tasks with dependencies from one JSON file); `questions [show|forward]`. Each takes `--json`; long text
     comes from a file or `-` for standard input; flags may follow the arguments; a create takes `--key` so a create
     whose answer was lost can be repeated.
-  - `hosts list|add|rm`, `integrations list|connect|disconnect` (and the older `hosts token set|rm`) and
+  - `hosts list|add|rm`, `integrations list|connect|disconnect` and
     `repos list|add|set|rm`: the git hosts a Run can be on, the accounts connected to each, and the repositories
     registered under a name; every token reads them, only the owner's changes them.
-    `hosts add` takes a host's name or a URL copied from the browser (`--kind`, default `gitlab`); `hosts token
-    set` reads the token from `--token-file` (or `-`), never from an argument; `repos add` takes `owner/name` or a
+    `hosts add` takes a host's name or a URL copied from the browser (`--kind`, default `gitlab`); `integrations
+    connect <host>` reads the token from `--token-file` (or `-`), never from an argument; `repos add` takes `owner/name` or a
     URL (`--name`, `--base`, `--connection`, `--ssh-url` with `--ssh-host-key-file`); `repos set <name>` changes the
     flags it is given and keeps the rest (an empty `--ssh-url` clones over HTTPS again). `git ssh-key` prints the public key nodes clone
     over SSH with (owner). `--repo` of `run` and `runs create` takes a registered name, `owner/name` or a URL.
   - `profiles list|show|versions|apply`, `providers list|apply` and `models list`; every token reads them, only the
     owner's applies a YAML file (the API's `PUT /profiles/{name}` and `PUT /providers/{name}`).
-  - `runs create --chat <id>` and `run --chat <id>` choose the receiving chat (otherwise the API uses the default
-    described in Run custody); `runs adopt <run> [--chat <id>]` is the owner's command to assign existing work.
+  - `runs create --chat <id>` and `run --chat <id>` choose the receiving chat (otherwise the API routes the Run as
+    Run routing says) and `runs create` prints its `routed_by`; `runs adopt <run> [--chat <id>]` is the owner's
+    command to assign existing work. `repos list` names each registered repository's Bot (issue #1334).
   - `runs wait <run>` is optional observation. It returns when a Task of the Run ended or was blocked, a question reached the coordinator, an
     escalation came or the Run ended, with the cursor for the next wait and the next commands (`questions show`,
     `tasks show`, `runs finish` once every Task ended); it sends one request per 50 s while nothing happens.
@@ -4650,8 +7100,9 @@ The owner's commands:
   without it (`POST /chats/main`, which makes the main chat when the Bot has none; issue #471); `--new` starts a
   new chat, which becomes the Bot's main chat; `--bot` and `--new` are refused with `--chat` (issue #616); without
   a message it shows the chat, and a Bot with no main chat shows none and makes none; the message `/new` is
-  `--new`. `chats` lists them, one Bot's with `--bot`, the next page with `--offset`. `runs create` sends
-  `HYPOMNEMA_CHAT_ID` when pi's environment has it and `--chat` is absent; the API refuses another chat with
+  `--new`. `chats` lists them, one Bot's with `--bot`, the next page with `--offset`; `chats main <chat>` makes a
+  chat its Bot's main chat (owner; issue #923). `runs create` sends a chat only
+  with `--chat`: without it, pi's own token names its chat (issue #1334); the API refuses another chat with
   pi's own token (issue #260).
 - The coordinator skill (`internal/controlplane/clientcli/skills`, after Orca's
   [decision](docs/decisions/2026-11-09-coordinator-cli-and-skill.md)): `skills get hypomnema-coordinator` prints
@@ -4665,25 +7116,117 @@ The owner's commands:
   under a heading naming its id (pi's chain passes the previous output whole); more work on a succeeded Task is a
   follow-up to its worker, not a new Task. The `planner` researches in one session; the `reviewer` checks plans
   before owner approval and `broad` or `narrow` changes from another vendor. A `quick` change needs green CI only.
-  A first PR review receives the pull request and spec, not the report or transcript. Findings that make a change
+  A first PR review receives the pull request and spec, not the report or transcript; an owner's acceptance
+  condition goes into the spec word for word, as one line, never restated as a property to hunt, and the spec does
+  not restate the reviewer's rules, which the `reviewer` profile holds (issue #1051, after pstack's `worker.md:4`).
+  An `incorrect` verdict with no finding that blocks by those rules is handled as `blocked`: never a pass nor a
+  fix round, one new review once its cause is gone, then the owner told (orchestrate's `handoffs.md:137`). From round 2 a review checks the earlier findings and `git diff <reviewed_sha>..<head>` only, at
+  effort `medium`, and the whole change again only for new behavior, a redesign or a large new diff; a head whose
+  only change is a clean merge of the base, a `make migration-fix` rename or wording needs green CI only (pstack's
+  `autopilot-full.md:5,14` for wording; the clean merge without a verifier and the rename are the choice of
+  issues #952 and #1051, not pstack's). Before a review,
+  a red check gets one rerun of its failed jobs, noted in the report; one green on the rerun, or failing outside
+  the diff and also red on the base, is a flake: the review goes on, and the author opens an issue, with no fix
+  in the pull request (pstack's `babysit.md:8`). A bug fix's spec asks for the failing test committed before the fix
+  (pstack's `bug-fix.md:11`), and a failed Task's offered retry fits its cause: a smaller scope for time or memory,
+  another runtime the owner names for a tool or model error, never a third identical attempt (orchestrate's
+  `handoffs.md:61-67`). Findings that make a change
   incorrect are sent to the change's worker as a
   follow-up without asking the owner (issue #871; owner, 2026-11-18), and the next round's review is given the earlier review's findings, the
   author's answer and what is still disputed, word for word, and says of each finding whether it is fixed, open
   or disputed (issue #686, after t3code's "brief, findings, objections" for a re-check,
   `orchestrationInstructions.ts:11`; Polly keeps the first round blind), three rounds at most, after which the pull request is left open
-  and the owner told the verdict and findings, without adding a Task; a review first reads
-  what CodeRabbit left on the pull request and reports each Critical or Major finding as fixed, still open (a P1,
-  so not correct) or wrong, Minor ones as follow-ups, and for an important pull request (a migration, security or
-  permissions, merging or auto-merge, a large change) the coordinator may comment `@coderabbitai review`, which
-  nothing waits for and which is never a merge condition (issue #766; owner, 2026-11-17); the model is the profile's unless the owner names one; and a profile or model that cannot be served is
-  reported, not replaced.
+  and the owner told the verdict and findings, without adding a Task. Once an important GitHub pull request's
+  author Task succeeds, the coordinator requests a CodeRabbit review through `gh api` at most once an hour
+  across the owner's repositories (#1339). The service proxy sends this REST comment with the GitHub Connection
+  token and the owner's standing approval. The coordinator waits for a completed review on the head before
+  dispatching the reviewer, except on a CodeRabbit rate limit or its own hourly limit. A failed or cancelled
+  review gets one retry under the same limit. A fix head gets an incremental request only if a Critical or Major
+  finding was fixed. The reviewer answers findings against the head. CodeRabbit is never a merge condition.
+  The model is the profile's unless the owner names one, and a profile or model that cannot be served is
+  reported, not replaced. The skill's files hold no source comments, since a coordinator turn reads them whole;
+  each rule's source is in `docs/role-routing.md` (issue #1051).
+  A worker that turned auto-merge on finishes without waiting for CI, and the control plane follows its pull
+  request (issue #1053, `orchestration/pullrequests.go`, after pstack's watcher, `shipping.md:8-9` and
+  `scripts/watch-pr/policy.ts:59-140`). It finds the pull request by the Task's branch at the host, not by the
+  worker's summary (issue #1168, after Coder's gitsync, `coderd/x/gitsync/gitsync.go:282-343`; Orca, t3code and
+  Hermes also find one by its head branch): for each succeeded, non-review Task of an open Run with a repository,
+  by its last Dispatch, it reads the pull request found before, else the one the Dispatch's `pull_request`
+  evidence names in the Run's repository, kept only when its head branch is the Task's push branch, else the
+  branch's open pull request (`githost.FindRequest`; on GitHub `GET /repos/:owner/:repo/pulls?head=owner:branch&
+  state=open`, as Coder's `ResolveBranchPullRequest`, `coderd/externalauth/gitprovider/github.go:207-225`; on
+  GitLab `merge_requests?source_branch=`). What it found is kept in `pull_request_lookups` (by Dispatch: `url`,
+  `since`), as Coder keeps the URL, so a pull request that merged and left its branch's open list is still read.
+  A branch without one is looked up every 15 s for 2 minutes from its first lookup, then dropped (Coder's
+  `NoPRBackoff` and `NoPRRetryWindow`, `coderd/x/gitsync/worker.go:38-53`); a pull request found is read once a
+  minute (`followPullRequests`, pstack's 60 s, `cli.ts:110`). Each read is at its host with the token of its
+  repository's Connection, by the Connection's route (`githost.ReadRequest`): on GitHub one GraphQL query for its
+  state, `mergeable`, head, `headRefName`, `autoMergeRequest` and the status check rollup of its last commit with
+  `isRequired`, a check counted by its newest run and failed in gh's fail and cancel buckets (cli/cli
+  `api/query_builder.go:279-310`, `pkg/cmd/pr/checks/aggregate.go:38-120`); on GitLab the merge request's state,
+  `has_conflicts`, `sha`, `source_branch`, `merge_when_pipeline_succeeds` and head pipeline. With auto-merge
+  armed, a conflict, before a failed required check (pstack's `babysit.md:8`), sends the worker a follow-up on
+  its succeeded Task, asked by the coordinator, to fix it, push, turn auto-merge on again and finish; without it
+  (a review comes first, the owner merges) nothing is sent. Merged, closed, and a follow-up sent or refused each
+  write one `escalation` event of kind `pull_request` on that Dispatch (`state`, `pull_request`, `head`,
+  `reason`, `follow_up` or `follow_up_refused`), which wakes the Run's chat and marks the report settled; a
+  follow-up's new Dispatch reports again. The follow-up and its escalation are written in one transaction, which
+  first reads again that the Run is open, the Task succeeded, its last Dispatch is the one read and the report is
+  not settled; GitHub's checks are read page by page, 100 a page, as gh does (`pkg/cmd/pr/checks/checks.go:257-300`).
+  A repository without a token is not read: its Dispatch's worker, given no token, used the node's login and was
+  told to wait for the required checks itself, as before #1053, and when its evidence names a pull request the
+  pass writes one escalation in state `unfollowed` for it (review round 2, the coordinator's choice). The
+  coordinator keeps the Run open until that wake says the pull request merged, was closed or is not followed.
   A reviewer-profile Task identifies its PR or MR from its result or evidence before falling back to the target
   in the spec. The result summary reports the verdict, mergeability, merge state and required checks (issue #869).
+  A head gets one verdict (issue #953, after pstack's "a verdict covers a patch",
+  `skills/poteto-mode/playbooks/shipping.md:7`, and its dropping of a result that does not record its SHAs,
+  `skills/swarm/SKILL.md:37`): when a reviewer-profile Task succeeds with a `Verdict:` of `correct`, `incorrect`
+  or `blocked` and a `Head:` naming a commit (7 to 40 hex digits), the control plane keeps the pull request, head
+  and verdict in `review_verdicts` (a later follow-up on that Task at the same head replaces it); a summary without
+  both records nothing. Creating a reviewer-profile Task whose spec names a pull request and a `Head:` that already
+  has a `correct` or `incorrect` verdict, from a Task of any Run, is refused (409) with that Task and verdict; two
+  SHAs name one commit when one is a prefix of the other, as git resolves an abbreviation. A `blocked` verdict
+  does not count, so a blocked review may run again. A new review of a pull request that has a verdict gets a
+  `## Reviewed head` section appended to its spec, naming the Task, verdict and head of the latest one and asking
+  for that verdict's findings and `git diff <reviewed_sha>..<head>`. A spec without `Head:` is not refused.
+  Verdicts given before the migration that adds `review_verdicts` are not recorded.
+  The control plane posts a commit status `review` on the head a verdict covers (issue #1279,
+  `orchestration/reviewstatus.go`, after claude-code-action's `agent-approval-check`, a commit status on the head
+  made a required check): `success` for `correct` ("correct: reviewed by Task <id>"), `failure` for `incorrect` or
+  `blocked`, its description the verdict and the review's first finding (its `Findings:` field, else the first
+  line under a Findings heading, else its first line of prose), cut to 140 characters, linking the Task on the
+  Team page under `HYPOMNEMA_PUBLIC_URL`. A `quick` Task's pull request, which needs no worker review, gets
+  `success` "no review needed: quick Task <id>" on each of its heads: the Task is kept in `no_review_requests`
+  (repository, branch, the pull request its evidence names) when it succeeds, whatever becomes of its Run, and each
+  pass finds its pull request by that branch (`githost.FindRequest`, as the follower) and queues its open head,
+  only when the quick Task itself is the Task whose Dispatch last reported publishing that head (`dispatch_effects`
+  `git_push`, from `publish_branch`), so a narrow or broad Task that continues it, or is reopened on it, makes the
+  heads it pushes need their review, and a Task canceled before it pushed changes nothing. A head without that
+  record (on GitLab, where `publish_branch` does not run, or a push the node did not report) gets no automatic
+  status: it fails closed and is posted by hand ([CI runbook](docs/ci.md)). A queued status is dropped as
+  `superseded` when its head is no longer the quick Task's. It is followed until it is merged or closed, its head is
+  not the quick Task's, or a day passed. A branch without a pull request yet is
+  looked up every pass for 10 minutes, then every 15 minutes. The migration keeps the quick Tasks that succeeded
+  before it, with the pull request the follower found. Each status is queued in `review_statuses` (pull request,
+  full head SHA, Task, reason) in the transaction that learns it, a later
+  verdict on the same head replacing it; a verdict naming an abbreviated head is not queued, since a prefix may
+  name a newer commit too. Once a minute, after the reads, the follower reads each queued one's pull request with
+  its repository's Connection token (found by branch with the GitHub App's token where the App covers it; the App
+  only reads statuses) and posts it on that head when it is exactly the pull request's head
+  (`githost.PostStatus`; on GitHub `POST /repos/:owner/:repo/statuses/:sha`, on GitLab `POST /projects/:id/statuses/:sha`). A pull request no longer
+  open, a head that moved, a repository without a token and a status still unposted after a day are dropped
+  with that outcome; a failed post is tried again next minute. A status is of one commit, so a new head has none
+  until it is reviewed. The migration that adds the table queues each pull request's latest verdict, so the
+  open ones get theirs on the first pass. Pull requests no Task made get nothing ([CI runbook](docs/ci.md)).
   A review that ends with no unfinished Task enriches the ordinary `task.status` wake, once, and the open Run's
   `review_stall` projects that event until work is added, resumed or the Run ends. The third completed round on
   the same PR ending incorrect shows as waiting for the owner on the
-  Run card and in the work that needs the owner; the review Task holds the findings. The coordinator checks the
-  current GitHub state before acting on the snapshot. A superseded GitHub PR is reconciled by the coordinator
+  Run card and opens one report per Run and head in the owner's Inbox (issue #1331). Its body carries the review verbatim.
+  The coordinator posts its recommendation with `inbox_comment`. An owner comment on the open report wakes the
+  Run's coordinator chat. New or resumed work, a merge of the reported request, or the Run ending closes the report
+  while it is assigned to the owner. The report is informational. The coordinator checks the current
+  GitHub state before acting on the snapshot. A superseded GitHub PR is reconciled by the coordinator
   with `gh reconcile-replacement`: both GitHub heads must match the branch and commit of a push recorded for a
   Dispatch of that Run in its repository, not a fork. The worker requests `publish_branch`; the node pushes the
   Task's branch to its push branch (its own, or the one it continues, issue #690), never forced; a push the host
@@ -4695,13 +7238,8 @@ The owner's commands:
   proxy and its approvals, without deleting a branch.
   `skills install` writes the stub
   `SKILL.md` to `~/.claude/skills` and `~/.agents/skills`, replacing a copy only when it matches a released stub
-  (otherwise only with `--force`, keeping a backup). It is the only stub: a stub this binary no longer installs
-  (`web-search` and `images` since issue #492; the guides' stubs `google-workspace`, `lark`, `aws`, `superset`
-  and `android-device`, which ran `hypomnema skills get`, since issue #536 put the guides in the store;
-  `retiredStubs`) is taken out of both folders when it matches a released one, and its folder when nothing else
-  is in it, as Codex replaces its whole system skills folder at an update; an edited one is left and named. The same goes for the pdf, slides and pages folders in `~/.agents/skills` (issues #492,
-  #536): an unedited copy (its digest in `releasedFolders`) is removed, since the skills store now places it, and
-  it is not installed there. `setup-coordinator.sh`, which each update runs, runs it. Tests check that every command in the skill parses and that the
+  (otherwise only with `--force`, keeping a backup). It is the only stub; the pdf, slides and pages folders are
+  not installed in `~/.agents/skills`, since the skills store places them (issues #492, #536). `setup-coordinator.sh`, which each update runs, runs it. Tests check that every command in the skill parses and that the
   stub and guide share their frontmatter.
 - The pdf skill (`internal/controlplane/clientcli/skills/pdf`, issue #458) is built in as a whole folder (until
   issue #492 installed as described here; since then published into the skills store, above): Hermes's
@@ -4709,10 +7247,7 @@ The owner's commands:
   `third_party/hermes-agent/NOTICE`), adapted to the Bots' box: `python` is the documents environment (above), the
   scripts are named where the skill is installed (`~/.agents/skills/pdf/scripts`), and OCR, nano-pdf editing and
   Hermes's tests are left out. A skill without a `guide.md` is such a folder. Until issue #536 `skills install`
-  copied a folder skill not in the store into `~/.agents/skills`; since every one is in the store it installs none,
-  and the folder's digest (each file's path and content, Python caches left out, after Hermes's
-  `tools/skills_sync.py` `dir_hash`) only tells an unedited copy an earlier release installed, which it removes,
-  from an edited one, which it leaves.
+  copied a folder skill not in the store into `~/.agents/skills`; since every one is in the store it installs none.
 - The pages skill (`internal/controlplane/clientcli/skills/pages`, issue #423) is built in the same way, and since
   issue #536 reaches every agent kind through the skills store (above), naming the Superset tools:
   OpenMausBot's `skills/data-dashboards` at `a6cd67c78610` (Apache-2.0, its `LICENSE` in the folder, the notice in
@@ -4749,16 +7284,53 @@ Node (`internal/node`):
 - `init` writes `~/.hypomnema-node/config.json` (mode 0600, directory 0700) with the control plane's URL, the token
   read from a file, and the worktree root. An `accounts` key, where a node kept the paths of Claude token files
   until issue #381, is ignored when the file is read and dropped when it is written.
-- At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: omp and opencode
-  where the control plane had it install them, else on its PATH.
-- Since issue #107 the control plane tells every node, from node release v0.9.17 on, to have omp and opencode, as it
+- At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: its own copy of
+  one (below), else a copy an older node installed for the version the control plane names, else the one on its
+  PATH. Once it has a copy of its own it never goes back to the PATH (issue #919): a copy of its own that is not
+  whole leaves that CLI unavailable.
+- Since issue #107 the control plane tells every node to have omp and opencode, as it
   tells it an Integration's tools (`agenttool.Runtimes`): omp 18.18.6 from its GitHub release (one binary per
   system), opencode 2.2.7 from npm's `@opencode/cli-<os>-<arch>` (linux x64: the baseline build, which needs no
-  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and installed under
+  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and size and installed under
   `tools/<name>/<version>/`. Once they are installed the node finds its runtimes again and says them in a heartbeat;
   the control plane records them as at hello. A release file that is no archive is the command itself; a release
-  file may be up to 512 MB (omp's is 286 MB). An older node is not told: it would fetch omp every 5 minutes and
-  fail.
+  file may be up to 512 MB (omp's is 286 MB), or the size the control plane names with it. An older node is not
+  told: it would fetch omp every 5 minutes and fail.
+- The node keeps its own copies of the four agent CLIs, Claude Code, Codex, omp and opencode, not pi
+  (`internal/node/agentcli`, issue #919, after Orca's managed runtimes and OpenMausBot's engine updates). A tool the
+  control plane names with one of their names is installed by it, not as an Integration's tool: into
+  `tools/<name>/.download-*/`, checked there, then renamed whole to `tools/<name>/<version>/`. The checks are the
+  release file's SHA-256, or the SHA-512 npm gives (`Tool.SHA512`); the command and, for Codex's whole package
+  (`Tool.Whole`, the `.tar.gz` unpacked as the version's folder, the command at `bin/codex`), the files it needs
+  beside it (`Tool.Requires`); `--version` naming the version as a word of its first line; and for omp and opencode
+  ACP's `initialize` answered with a protocol version. Each runs in a throwaway home with a clean environment, no
+  account and no model. A receipt, `.install-complete.json`, is written before the rename, with the size of each
+  checked file: a folder without a whole one is never used. A copy an older node installed for the same version is
+  taken over in place when its command was the release file itself (omp) and passes the same checks, hashed again;
+  one unpacked from an archive (opencode) is fetched again and published in its place, the old folder moved to
+  `.replaced-*` until nothing uses it. A `.replaced-*` folder whose version's own place is empty is the copy that
+  worked, left by a stop between the two renames: the node puts it back at its start (`agentcli.Recover`, before
+  it finds its CLIs), and an install and the cleanup do too; the cleanup never removes one. `tools/<name>/.agentcli.json` keeps the current version, which new Dispatches start, the previous one, and
+  the tries of the release named last. A release that fails is tried at most 3 times, an hour and then two hours
+  apart; a whole file with another checksum, a wrong `--version`, a CLI that exits on it or refuses `initialize`
+  ends the tries at once; a person's retry (`Tool.Retry`) or another release starts them again; a try the node's
+  stop cut short is not counted. An install starts only with room for the release file, and three times more for an
+  archive, above the disk floor; waiting for disk is not a try, also after an older node's copy failed its checks
+  (taking it over needs no room and is still tried). Meanwhile the node keeps the version it had, and
+  its heartbeat's `tools` say it: `version` is the version in use, `wanted` the one named, with `error`, `tries` and
+  `retry_at`. A new current version reaches the runtimes without a restart (`SetCLI`, `SetPaths`), so the next
+  Dispatch, a follow-up included, starts it while a running worker keeps the folder it started from; `runtimes`
+  mark the node's own copies `managed`. After each install the node removes a CLI's other version folders and
+  leftover downloads, keeping the current and previous versions, any a held Dispatch's `run/<id>/spec.json` names,
+  any a process uses (its command line, environment, working folder, open files or executable, from `/proc`;
+  nothing on a system without it), and the folder of the bubblewrap the workers' temp isolation found; it removes
+  through `diskguard.RemoveManagedTree`, never through a link, and before the node has a copy of its own only
+  leftover downloads. A worker of the node's own copy runs with the vendor's updater off: `DISABLE_AUTOUPDATER=1`
+  for Claude Code, `-c check_for_update_on_startup=false` for Codex, `OPENCODE_DISABLE_AUTOUPDATE=true` for
+  opencode; omp updates itself only in its interactive mode and leaves alone a copy whose root holds
+  `manager.json`, which the node writes in `tools/omp/`. A person's CLI keeps its updater. The node says
+  `managed_clis` at hello. The control plane still names only omp 18.18.6 and opencode 2.2.7, as above; naming
+  Claude Code and Codex, the fleet's version and the owner's choice of it come with the control plane's part.
 - Every runtime's workers have one lifecycle (`internal/node/runner`, issue #392, after Omnara's one map of
   processes and Orca's session host with a dialect per agent): a `Supervisor` with one map of jobs keeps the shim,
   the journal and its offset, the bridge, stop and release, and each CLI supplies a `Runtime` (`ClaudeRuntime`,
@@ -4772,7 +7344,7 @@ Node (`internal/node`):
   watch), then kills the shim by its PID file and removes `run/<dispatch>`, also when no job is in memory.
 - Adopting a worker (issue #403): the journal's offset and the turn's state after it (`Turn.State`: the CLI's
   session, its result or failure, the usage) are one checkpoint, `run/<dispatch>/offset`, renamed into place after
-  each read; a bare number, as daemons before #403 wrote, is an offset with no state. A new daemon hands the state
+  each read. A new daemon hands the state
   to `Runtime.Adopted`, so an adopted ACP worker cancels its own session on a stop and a worker that exits after
   the restart is reported with its outcome, not as exited (Orca records the provider's session id on its persisted
   record; Omnara keeps a process's state in its store, not in its output). A run directory with no PID file is
@@ -4785,20 +7357,30 @@ Node (`internal/node`):
   `wire_api = "responses"`, `supports_standalone_web_search = true` so that Codex offers its `web.run` search, which
   the gateway answers on `/v1/alpha/search` (codex-rs `ext/web-search/src/extension.rs`; OpenClaw sets it the same
   way), the key read from the environment variable `HYPOMNEMA_MODEL_KEY`) and the tools server
-  (`ask`, `finish`), the model and the effort, and the prompt on standard input. `CODEX_HOME` is
+  (`ask`, `finish`), the model and the effort, and the prompt on standard input. It starts no subagent and has no
+  plugins or apps (`agents.enabled`, `features.multi_agent`, `features.multi_agent_v2`, `features.plugins`,
+  `features.apps` false, as OpenClaw's bounded turns and t3code's `codex exec`), and is told the model's window
+  (`model_context_window`) when the offer carries it; for a model it does not know Codex assumes 272,000 tokens
+  (issue #1019). `CODEX_HOME` is
   `conversations/<conversation>/codex` under the node's home, so a follow-up Dispatch continues with
   `exec resume <thread id>`. The thread id of `thread.started` is the session; the outcome is `finish`'s report,
-  or else what `turn.failed` said. A stop kills the process.
+  or else what `turn.failed` said; a failure whose text says the prompt did not fit the context window
+  (`internal/shared/contextwindow`, omp's providers' overflow phrases) is reported as one, and the next Dispatch
+  starts a new thread (issue #1052). A stop kills the process.
 - omp and opencode workers (`internal/node/acp`; [research](docs/research/2026-11-10-acp-omp-opencode.md)) share one
   runtime that speaks the Agent Client Protocol, and their model comes from the gateway too. Each is an entry of a
   table: the command (`omp acp`, `opencode acp`) and the configuration written under
   `conversations/<conversation>/<runtime>` before a turn, which names the gateway with the key as an environment
   variable's name (omp: `models.yml` and `config.yml` in its agent directory; opencode: a configuration file of its
   own, away from the user's and the project's); the part that names the gateway is `internal/shared/agentconfig`'s,
-  which writes Settings → Connect a tool's files too (issue #907). Each CLI's own web and image tools are off, so that the worker has
+  which writes the Connect a tool page's files too (issue #907). Each CLI's own web and image tools are off, so that the worker has
   the control plane's (issues #354, #492): omp's `web_search.enabled: false` and `generate_image.enabled: false`;
   opencode's `websearch`, `webfetch` and `experimental_image_generate` denied in its `permissions`, which takes them
-  out of its tools. Neither is given an image model. A turn is `initialize`, `session/new` with the tools server as an
+  out of its tools. Neither is given an image model. The model's context window and largest output are the
+  offer's when it carries them (issue #1019), else `agentconfig`'s defaults (128000, 16384). Each keeps its own default for MCP tools (owner, 2026-11-21,
+  issue #1015; [research](docs/research/2026-11-21-code-mode.md)): opencode's code mode, its `execute` tool
+  calling the tools server's tools from code, and omp's `tools.xdev`, the rarely used ones reached as `xd://`
+  devices; until then `execute` was denied and `xdev` off, which made them plain tools. A turn is `initialize`, `session/new` with the tools server as an
   MCP server (or `session/resume`, else `session/load`, for a follow-up; a session that is gone starts anew),
   `session/prompt`, then the agent's input is closed. The messages are written to the shim and read from its
   journal, so a turn survives the daemon; no ACP library holds the connection. A permission request is answered
@@ -4816,8 +7398,18 @@ Node (`internal/node`):
 - It records an offer and queues its accept in one transaction, and starts the worker only once the accept is
   acknowledged. It renews each running Dispatch's lease every 30 s and passes stops and answers to its Runner.
 - Durable reports (accept, started, question, answer acknowledged, the final report, reattach) wait in a local SQLite
-  outbox (`internal/node/statedb`) and are resent after every reconnect until acknowledged; heartbeats are not
-  resent.
+  outbox (`internal/node/statedb`) and are resent in order after every reconnect, ahead of new reports, until
+  acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
+  waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
+  process's later reports behind an unsettled one; it is sent once the start is settled.
+- A final report carries the epoch the node holds as the worker ends, read in the transaction that queues it. A
+  reattach answered after the worker ended records the new epoch, keeps the Dispatch ended, and queues its final
+  report again at that epoch, in one transaction, so it is not refused as stale (issue #1497).
+- The node records the process reference and queues the start report in one transaction, and marks the row
+  (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
+  again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
+  is already past it, before its first question or its end; a start that cannot be queued stops the worker, which
+  ends `start_failed` with that reason.
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`
@@ -4828,9 +7420,12 @@ Node (`internal/node`):
     `ANTHROPIC_BASE_URL` is the control plane's address, `ANTHROPIC_AUTH_TOKEN` the Dispatch's
     key, `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` asks for the one-hour cache for the main conversation (subagents keep
     five minutes), and `ANTHROPIC_DEFAULT_OPUS|SONNET|HAIKU_MODEL` are the Dispatch's model, the only one its key
-    may use; its `CLAUDE_CONFIG_DIR` is `accounts/gateway/claude`. The spec holding them is deleted once the worker runs. Claude Code's own auto-memory is off
+    may use; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is the model's window when the offer carries it (issue #1019, as
+    t3code and OpenClaw); its `CLAUDE_CONFIG_DIR` is `accounts/gateway/claude`. The spec holding them is deleted once the worker runs. Claude Code's own auto-memory is off
     (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, as OpenMausBot's bots): it is kept per working folder, a worker's is a new
-    worktree per Task, and the agent's memory is the control plane's (issue #21).
+    worktree per Task, and the agent's memory is the control plane's (issue #21). Its git instructions and status
+    snapshot are off (`CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`, issue #1019, as OpenClaw): the snapshot is rebuilt
+    when a session resumes and would rewrite the cached prefix of each follow-up.
   - The shim appends each line of the worker's stdout to a journal with an fsync, writes what arrives on its unix
     socket to the worker's stdin, and writes `exit.json` when the worker exits. The Supervisor reads the journal from a
     saved offset, so a new daemon adopts a running worker and handles no line twice. A stop sends an interrupt
@@ -4892,7 +7487,9 @@ Node (`internal/node`):
     Supervisor only through a bridge directory beside the journal (`internal/node/bridge`), so a question survives a
     daemon restart; the shared browser's tools go to the control plane (see "A browser every agent shares").
     - `ask`: the Supervisor submits the question (also one asked just before the worker exited), records the control plane's id, writes the answer for the waiting
-      call, and acknowledges it. While it waits, the call sends `notifications/progress` every minute; tool calls may
+      call, and acknowledges it. The control plane's id is kept by report id (`bridge/acks/`) before it is matched,
+      and each relay pass marks a sent question from it, so an acknowledgement that lands before the send has
+      returned is not lost (issue #1506); the answer comes again with each lease renewal until acknowledged. While it waits, the call sends `notifications/progress` every minute; tool calls may
       last 24 h (`MCP_TOOL_TIMEOUT`). A canceled call withdraws the question.
     - `finish`: the final report, with summary, evidence and an optional Gate. It is the outcome once the worker
       exits.
@@ -4903,6 +7500,9 @@ Node (`internal/node`):
       runtimes are not checked.
     - `rate_limited`, after a rejected rate-limit event;
     - `needs_auth`, on a login error;
+    - `policy_refusal`, for Codex only, when the CLI's failure is the provider's safety refusal: OpenAI's typed
+      `cyber_policy` or `bio_policy` in an error body it quotes, else the provider's refusal words, as Codex and
+      Hermes read them (`internal/shared/policyrefusal`, issue #1413); the summary is the provider's message;
     - `worker_error`, "stopped without finish", as Orca reports a stop without `worker_done`;
     - exited with no result: the outcome is unknown;
     - a worker that neither started nor gave a result is `start_failed`, with what the CLI said, the exit's error
@@ -4917,12 +7517,18 @@ Node (`internal/node`):
     - the rules, the same for every worker:
       - one decision boundary, within what the task and the worker's instruction allow: it decides how to build
         it, which tests to add, running the checks, committing and pushing its branch, opening or updating the
-        Task's pull request and turning on its auto-merge (below); it never merges directly; it asks first, with
+        Task's pull request and turning on its auto-merge (below); it never merges directly; the options the task
+        leaves open, such as how to fix a review finding or which limit or library to use, are its own too: it takes
+        the one most references take or the one it would recommend, says which and what it is learned from in the
+        pull request, and does not ask (issue #1069, after pstack's "Proceed, then present"); it asks first, with
         `ask`, before changing the scope, deploying or changing a server, deleting what its change did not make, or
-        acting outside its directory and pull request (the owner's list, 2026-11-17, issue #672, with merging taken
-        off it by issue #714; after OpenAI's GPT-5.6 Sol and GPT-6 guidance and OpenClaw's "Do freely / Ask
-        first"); no one reads the worker's messages before `finish`, so no progress messages (Orca,
-        omp);
+        acting outside its directory and pull request, and when no option keeps the task's goal (the owner's list,
+        2026-11-17, issue #672, with merging taken off it by issue #714 and the goal added by issue #1069; after
+        OpenAI's GPT-5.6 Sol and GPT-6 guidance and OpenClaw's "Do freely / Ask first"); when a worker still asks
+        about such an option, the coordinator answers it itself instead of forwarding it to the owner, if the
+        question reaches the coordinator (asked to it) and the worker's recommendation names its source and stays
+        inside the Task's scope (its skill's Questions); no one reads the worker's messages before `finish`, so no
+        progress messages (Orca, omp);
       - finish the whole task: errors and failing tests are worked through, a turn does not end on a plan or an
         offer to continue, and only what needs the owner stops it, with `ask` or a Gate (issue #672, after
         Anthropic's Opus 5.5 and Fable 5.2 pages, omp's subagent and Hermes's task-completion guidance);
@@ -4946,9 +7552,22 @@ Node (`internal/node`):
         cause is on the base, or when the repository's rules ask, with only the affected checks rerun (OpenClaw,
         oh-my-opencode); CI waited for with one blocking command, never a polling loop (Orca, Coder, Hermes,
         oh-my-opencode, t3code), and not at all when the spec says a review comes first, since the coordinator's
-        review step waits for CI itself (owner, 2026-11-19);
+        review step waits for CI itself (owner, 2026-11-19), or once auto-merge is on with the repository's token,
+        as the control plane follows it (issue #1053); otherwise only when the Task needs CI's result or the merge
+        steps say to (without the token, below);
+      - for a worker that writes, that only its diff's failures get a commit: a red check outside the diff that is
+        also red on the base, or green on one rerun, is a flake, rerun once and given an issue, which the worker
+        opens or comments on without asking; and that a bug fix commits a test failing without the fix before the
+        fix, unless the test would be expensive or unclear, as pstack's playbook itself allows (issue #952, after pstack's `babysit.md:8`,
+        `autonomous-run.md:9`, `bug-fix.md:11` and `tdd/SKILL.md`);
+      - for a routed `planner`, `explorer` or `reviewer`, which changes no project file, that it may run code to
+        check a claim (the tests, a repro script) in a scratch copy of its worktree under its `$TMPDIR`, leaving
+        tracked files unchanged, and its "only here" lines name that copy too (issue #952, after orchestrate's
+        `verifier.md:23` and pstack's `interrogate/SKILL.md:19`);
     - the profile's instruction, the accounts and phone of the Run, then the agent's memory and the one about the
       owner (issue #21);
+    - for every worker on a GitHub repository, including read-only roles, how to check quota after a rate limit,
+      wait for the reset or honor the secondary limit's `Retry-After`, and report the wait (issue #1259);
     - the repository and branch, and the instruction to open a pull request with the host's command:
       `gh pr create --base <base> --head <branch>` (without `--head`, `gh` does not find the branch in a worktree
       of the mirror) or `glab mr create --target-branch <base> --source-branch <branch> --yes`, where base is the
@@ -4967,12 +7586,22 @@ Node (`internal/node`):
          `only_allow_merge_if_pipeline_succeeds`. When one fails the pull request stays open, the summary's first
          line says what the repository lacks, and no Gate is opened only to ask to merge;
       2. a draft stays open; a conflict (`DIRTY`, `has_conflicts`) is resolved by merging the base, keeping both
-         sides' intent, rerunning the checks the merge affects and pushing; on GitLab the merge request must have a
-         pipeline;
+         sides' intent, rerunning the checks the merge affects and pushing; what the repository's instructions ask
+         right before a merge (such as merging the base and numbering a migration after its last, this
+         repository's `make migration-fix`) is done and pushed before auto-merge lands the head (issue #1053); on
+         GitLab the merge request must have a pipeline;
       3. `gh pr merge <url> --auto --merge --match-head-commit <sha>` or
          `glab mr merge <iid> --auto-merge --yes --sha <sha>`;
-      4. waiting for the required checks (`gh pr checks <url> --required --watch`, `glab ci status --live`),
-         fixing red ones, then `finish`, saying whether it merged or that auto-merge is on;
+      4. with the repository's token in the offer, reading the request back (`gh pr view <url> --json
+         state,mergedAt`), since a requested auto-merge is not
+         a merge, then `finish` at once, saying whether it merged or "auto-merge on at <sha>", without waiting for
+         the checks: the control plane follows the pull request to merged and sends a follow-up when it goes red
+         or conflicts (issue #1053, after pstack's `shipping.md:8-9`); without auto-merge the worker waits for the
+         required checks (`gh pr checks <url> --required --watch --interval 60`, `glab ci status --live`) only when
+         the Task needs their result; without the token (the node's own login, which the control plane cannot read the
+         request with), waiting for the required checks with that command, fixing the red ones its diff causes and
+         rerunning a flake once, then `finish`, as before #1053. With the owner's GitHub App's token (`github_app`,
+         issue #1262) the command is `hypomnema ci wait <url>`, which the App's events end;
     - `Task (<profile>):` and the Task's spec;
     - the recovery note, a follow-up ("You called `finish` on this task before, and more is asked of it now (this
       replaces the answer to any question you asked at `finish`): …", then to
@@ -5063,7 +7692,10 @@ Node (`internal/node`):
   local Dispatches and shim process groups and skips the shim requirement for a recorded disk decline before
   launch. It removes files relative to pinned directory handles, checking their identities against the protected
   set during traversal so the node home, `repos/` or `run/` renamed into the deletion tree is kept. It neither follows symlinks nor
-  crosses mounts, and removes the Run directory only if empty. Git cleanup keeps checkouts with tracked changes,
+  crosses mounts, and removes the Run directory only if empty. A directory it opened and identified that lacks its
+  owner's write bit, as a Go module cache's do, gets it on that handle (`fchmod`) before its entries go, as Go's own
+  `RemoveAll` does (`cmd/go/internal/modfetch/fetch.go:527-541`); before `git worktree remove`, which unlinks
+  without doing so, the same walk makes the checkout's directories writable and removes nothing (issue #1472). Git cleanup keeps checkouts with tracked changes,
   untracked files, or hidden index entries; ignored files do not prevent removal.
   `git worktree remove` runs without force in a filesystem sandbox (Linux Landlock or macOS
   `sandbox-exec`); if confinement is unavailable, the checkout is kept. Cleanup holds the worktree path's lock, and
@@ -5086,23 +7718,146 @@ Node (`internal/node`):
   its PID. A saved PID alone is not enough to signal a process group. On Linux, if the shim and its worker have
   both exited, the node checks the recorded boot ID and looks for a surviving process in the shim's recorded
   group and session before signaling it, even if the worker's PID has been reused. The node does not signal
-  an orphaned group on macOS or for a legacy shim without `shim.identity` after the shim exits, because it
-  cannot verify the group's identity. Any remaining children and the Dispatch's temp may therefore remain
+  an orphaned group on macOS, nor a shim without `shim.identity`, because it cannot verify the group's
+  identity. Any remaining children and the Dispatch's temp may therefore remain
   until those children exit. The shim socket uses the configured home
   path so a short symlink alias remains usable even when the resolved path is too long for Unix sockets. Disk
   maintenance never removes state or its sidecars, accounts, shim records and journals,
-  Conversations, Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
-- Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries in
-  `~/.cache/go-build` and the effective `GOCACHE` on the affected mount. It removes entries older than five days
+  Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
+- Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries, and
+  golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, each only at its tool's default
+  place for the worker's user: `os.UserCacheDir()/go-build` (`cmd/go/internal/cache/default.go:80-88`) and
+  `os.UserCacheDir()/golangci-lint` (golangci-lint's `internal/go/cache/default.go:78-86`). A cache that `GOCACHE`,
+  Go's env file or `GOLANGCI_LINT_CACHE` puts anywhere else may be a directory a mistaken setting points at, so it
+  is left whole and logged once (`node.cache_not_default`); when `go env` cannot name the module cache it trims
+  neither. A directory is trimmed only when its `README` starts with the line Go,
+  or golangci-lint, writes in a cache it uses (`cmd/go/internal/cache/default.go:28,47-50`); one of the same shape
+  that no cache wrote is left whole and logged once (`node.cache_unconfirmed`). In it, only what Go writes there is
+  a candidate, as Go's own trim takes (`cmd/go/internal/cache/cache.go:117-119,439-467,598-620`; golangci-lint's
+  copy, `internal/go/cache/cache.go:121-123,446-472`): in a subdirectory `00`..`ff`, a regular file named by 64
+  lowercase hex digits starting with that subdirectory's and `-a` or `-d`, or such a `-d` directory holding one
+  executable; anything else there is never deleted. It removes entries older than five days
   plus one hour in oldest-first order, skips entries that changed after inspection, and remeasures in batches
   until it reaches the target. It checks for an idle node before invoking native
   `pnpm store prune` on the default worker store. It rejects symlinks and cross-mount entries and confines the
   command with the same platform sandbox; the worker's `dlx` cache is not pruned. The pnpm store must be on the affected mount.
   Go module, toolchain
   and fuzz caches are not touched. Playwright's own GC remains part of its browser install, not this sweep.
-  If the eligible cleanup cannot make enough room, the warning and admission floor remain. The policy does not
+  When the volume is still below its trim threshold after that, the node trims the same Go and golangci-lint
+  caches again, oldest first, down to entries unused for 2 hours, and stops once it has the target (issue #1017). Go
+  refreshes an entry's mtime on use at most once an hour (`mtimeInterval`), so that pass, as Go's own trim, adds
+  that hour: it takes only entries whose mtime is over 3 hours old, and a build in progress keeps its entries; Go
+  documents its cache as safe to remove (`go help cache`). There is no size cap: free space is the one
+  control, as Buildkite's low-disk prune and GitHub's runner warning trigger on free space.
+  If the eligible cleanup cannot make enough room, the warning (`node.disk_blocked`) and admission floor remain,
+  and the heartbeats after that trim say so (`disk.blocked`) while the volume stays below its floor; a heartbeat
+  that finds it at or above the floor clears that, and so does one during a trim for what the trim found, so a
+  later drop is reported blocked only by a trim that ran after it (the flag and the count of recoveries are kept
+  under one lock). The control
+  plane keeps an alert per node (`nodes.disk_alert` and `disk_alert_until`, migration `node_disk_alert`), as
+  Coder's volume monitor (`coderd/agentapi/resources_monitoring.go:213,248-252`): a blocked sample moves it from
+  `ok` to `low`, and the owner is told when 30 min (`DiskAlertDebounce`, Coder's debounce) have passed since the
+  last time he was told, which makes it `told`; a sample at or above the floor makes it `ok` again and, when it was
+  `told`, tells him the node recovered. He is told as a failing Routine tells him: a line in the main Bot's main
+  chat and a card through that Bot's Lark Channels (`controlplane/diskalert.go`). The node API keeps a node's
+  samples in order with the alerts they make and tells a node's alerts one after another, so a recovery never
+  comes before its drop. While one is told, what waits is the node's latest alert only, told when it differs from
+  the one just told, as client-go's workqueue keeps an item dirty once while it is processed
+  (`util/workqueue/queue.go:210-221,243-264,306-319`). The policy does not
   protect free space on a separate cache or temp volume.
 - The node does not sweep shared `/tmp` or `os.TempDir()`. Dispatch cleanup is limited to its own temporary directory.
+- Each pass also removes a Conversation's regenerable folder, `conversations/<conversation>/codex/.tmp` (Codex's
+  plugins copy, unused since workers run with `features.plugins=false`), only when no Dispatch of the node's state
+  that has not ended names the Conversation and no process names its directory in its command line or environment
+  or has its working directory or an open file there (Linux `/proc`; elsewhere it is kept); both are checked again
+  right before the removal. The `/proc` scan holds Go's `syscall.ForkLock`, so no child the node is starting is
+  between its fork and its exec, when it would hold a copy of the node's own open folders (issue #1528). The rest
+  of a Conversation, its CLI's sessions and databases, stays (issue #1472).
+- Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
+  `conversation-temp`, `go-cache`), what it removed (count and bytes), what it kept and why (`in-use`,
+  `open-run`, `dirty`, the words of Hermes' `keep-*`, `hermes_cli/worktree_sweep.py:213,290`), what failed and
+  what it did not look at, by ids, never file names. A failed folder is also logged once a pass
+  (`node.cleanup_failed`, with the operation and the system's error). When the pass leaves the volume below its
+  floor, the record also gives the Go and golangci-lint caches' bytes by age of last use (under 1 h, 1 to 3 h, 3 h
+  to 5 days, over 5 days). `hypomnema-node cleanup` prints the last record; `hypomnema-node cleanup --dry-run`
+  asks the running node, over `cleanup.sock` in its configured home (mode 0600), for a pass between its passes
+  that runs every check, the control plane's included, removes nothing and changes no mode, trims no cache, and gives
+  its record with the caches by age (Hermes' `worktree prune --dry-run`, t3code's manual run); it needs the
+  node to be connected. The record is not shown on the Machines page.
+
+### Workers' memory ceiling (issue #1313)
+
+- On 2026-11-27 a node's workers filled all the memory of a machine without swap that also ran production services,
+  and the machine hung with no OOM kill until a hard reboot. Since then one ceiling covers all of a node's workers
+  (`internal/node/memlimit`), as Buildkite's Elastic CI Stack runs its agent's jobs in a systemd slice with
+  `MemoryHigh`, `MemoryMax` and `MemorySwapMax` (`packer/linux/stack/conf/bin/bk-install-elastic-stack.sh:732-777`).
+- At its start the node probes, once: `systemd-run` and `systemctl` on `PATH`, cgroup v2, the memory controller in
+  its user manager's `user@<uid>.service/cgroup.controllers`, and a scope that runs `true` in the slice, with
+  `OOMPolicy=continue` where the manager takes it (systemd 253 and later; an earlier one has no OOM policy for a
+  scope). When one fails, the workers run in the daemon's own cgroup as before, the node logs the reason once
+  (`node.memory_limit_off`) and says it at each hello (`memory_limit`, kept in `nodes.memory_limit` and
+  `memory_limit_reason`), and the Machines page shows "Memory not limited:" and the reason under a machine's memory
+  (nothing for a node of an earlier release, which does not say).
+- With the limit on, the Supervisor starts each worker's shim through `systemd-run --user --scope --collect
+  --slice=hypomnema-workers.slice --unit=hypomnema-worker-<dispatch>.scope -p OOMPolicy=continue`, which moves itself
+  into the new scope and executes the shim with its pid; the shim, the CLI and everything it spawns stay in that
+  scope, and what `systemd-run` says when it fails goes to the run directory's `stderr.log`. The daemon itself, its
+  terminals and an agent's commands on the machine (`node_exec`) stay outside the slice, so a kill inside it never
+  takes the daemon down. systemd names the slice's cgroup `hypomnema.slice/hypomnema-workers.slice`. A worker an
+  earlier daemon started (before the node limited its workers, or before it updated itself, which it does while
+  workers run) is moved into its own scope there when the new daemon adopts it: its shim and every process under it
+  (the shim is their subreaper) are handed to a new transient scope with the user manager's `StartTransientUnit` and
+  its `PIDs` property, through `busctl`, as a scope takes processes started elsewhere (`systemd.scope(5)`). A process
+  forked between the listing and the move stays behind and may fork again; the daemon's cgroup, which it shares,
+  cannot be frozen without freezing the daemon, so the new scope is frozen (`cgroup.freeze`) and the tree is listed
+  again, what is outside written into the scope's `cgroup.procs` (frozen as it enters), until a listing finds every
+  process inside; the scope is thawed then, as runc freezes a container's cgroup before listing it
+  (`libcontainer/init_linux.go:699-702`). Memory a process used before the move stays charged to the daemon's cgroup
+  until it is freed (the kernel's `cgroup-v2.rst`, "Memory Ownership"): the ceiling covers what an adopted worker uses
+  after it. With the worker, a holder process (`sleep infinity`, kept in the run directory's `scope-holder.json` with
+  its start time) is put in the scope, so the scope and its `memory.events` outlive the worker until the Supervisor
+  has read its end, then it is stopped. A process whose cgroup cannot be read counts as not moved, and only a
+  listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
+  written, fails the adoption: it is logged (`node.memory_scope_failed`), and the worker is stopped and fails
+  (`worker_error`, "the worker could not be moved into hypomnema-workers.slice: …") rather than run outside the
+  ceiling or stay frozen. A later daemon reuses the live recorded holder even if it is still outside the slice.
+  If the shim is already in the slice, adoption completes the move into its existing scope before thawing it.
+- The ceiling is the node's allocatable memory as placement computes it (`memory_bytes - reserved_memory_bytes - 1
+  GiB`, `Service.WorkerMemoryMax`), as the kubelet makes a node's allocatable the limit of the cgroup of all its pods
+  (`pkg/kubelet/cm/node_container_manager_linux.go:69-85`). The control plane sends it as `worker_memory_max` in the
+  hello's answer and in each heartbeat's acknowledgement, so a reserve the owner changes reaches the node within a
+  heartbeat. A control plane that does not say it (an earlier release, or one that could not read it) leaves what the
+  node applied last, and so does 0 (a node that never said its size, or one whose owner reserved all its memory): an
+  Allocatable of 0 never lifts the ceiling to `infinity`, the slice keeps the last one, and the node logs
+  `node.memory_limit_kept` once. The node applies a new value with
+  `systemctl --user set-property hypomnema-workers.slice MemoryMax=<ceiling> MemoryHigh=<ceiling> MemorySwapMax=0`,
+  which takes effect at once and stays in a drop-in for the next start.
+  `MemoryHigh` equals `MemoryMax`, as Buildkite's defaults give both the same (`templates/aws-stack.yml:477-494`;
+  the owner, 2026-11-28): checked on 2026-11-28 on stc-hy-app with the slice at 512 MiB
+  (`TestALiveWorkerOverTheSliceEndsOOMKilled`, behind `HYPOMNEMA_TEST_WORKER_SLICE`), a worker that took memory a
+  page at a time with `MemoryHigh` at 90 % stayed throttled between the two for the test's 15 minutes and was not
+  killed; with both equal the kernel killed it within a second, it ended `oom_killed`, and nothing outside the
+  slice was touched.
+- No worker has a ceiling of its own by default: one build can take 2.7 GiB with a CLI beside it. A profile may set
+  one, as a Kubernetes or Coder container sets its limits (`examples/templates/kubernetes/main.tf:298-306`):
+  `limits: {memory: 4Gi}` in its YAML, kept in `profile_versions.memory_limit_bytes` and sent in the offer as
+  `memory_limit`, which the node makes the scope's `MemoryMax`. A memory request over the limit is refused, and a
+  profile with a limit and no request asks for its limit, as Kubernetes validates and defaults a container's
+  (`pkg/apis/core/validation/validation.go:6518`). The builder keeps a profile's limit when it saves it but does not
+  edit it. CPU is not limited: its overload slows a machine without hanging it.
+- When the worker exits, the shim reads its scope's `memory.events` (`oom_kill`, how many of its processes any OOM
+  killer killed, its descendants' included) and writes the kills since its worker started into its exit file, before
+  it exits: the scope, and the cgroup that holds the count, go with its last process (containerd's note,
+  `internal/cri/server/events.go:211-225`). The Supervisor also reads the scope's `memory.events` every second while
+  the worker runs, and once more as it ends, for a shim that cannot count (one an earlier daemon started, one the
+  kernel killed itself). A kill makes the exit's `reason` `oom_killed`, whichever process it was, as containerd says
+  `OOMKilled` for a container whose child was killed (`events.go:194-236`), and the Dispatch fails the same whenever
+  it happened (`worker_error`), as Kubernetes takes an `OOMKilled` container for a failure even when it exited 0
+  (`pkg/kubelet/kuberuntime/helpers.go:170-177`): its summary begins `oom_killed: the kernel killed a process of this
+  worker for memory`, then what the worker said, its `finish` report's summary and evidence included (a Gate it asked
+  is said there, not kept). A worker killed before its CLI said it started is reported started first, and an adopted
+  one is said started again (a control plane that knew refuses it), so it does not
+  end as a start that failed. Only a stop the owner asked for ends as before, canceled.
 
 ## Web client
 
@@ -5130,10 +7885,10 @@ Node (`internal/node`):
   the chat's own state), the screen streams and take-over sockets, chunked uploads, and what is read from bytes
   already read (an artifact page's text, an SVG's text, a file's preview), keyed by the bytes' generated key with
   a word after it. An image's bytes keep their own read, typed by the file's name, under the generated key.
-- Agents (issue #142, after Omnara's agent profiles, Omnigent's custom agents and OpenMausBot's history; in the
-  main sidebar between Runs and Machines): `/agents` lists the profiles as cards or a table, each with its
+- Agents (issue #142, after Omnara's agent profiles, Omnigent's custom agents and OpenMausBot's history; in
+  Settings under Workers since issue #857, out of the main sidebar): `/settings/agents` lists the profiles as cards or a table, each with its
   description, runtime, model, effort, version and whether a worker can start under it now, in words; it is read
-  again every 10 s. `/agents/$name` shows one profile: a builder (the name, which cannot change, the description,
+  again every 10 s. `/settings/agents/$name` shows one profile: a builder (the name, which cannot change, the description,
   the runtime, a model from `GET /models` in a picker with a search (issue #200, after Omnara's model combobox
   and t3code's model search: grouped by provider, every word typed found in the name or the provider; the Bots
   page uses the same field; a row leads with the mark of the model's maker, issue #205, and says the model by
@@ -5142,9 +7897,9 @@ Node (`internal/node`):
   the fallbacks) and the YAML in Monaco with `monaco-yaml` (issue #177, as Omnara's editor): completion, hover and
   marks against a schema of the profile document written in the client, fetched when the YAML tab first opens.
   Both are saved with `PUT /profiles/{name}` as a new version, a refusal shown in the server's words; and its
-  versions, each opening to its source, an earlier one restored by applying its source again. `/agents/new` makes
+  versions, each opening to its source, an earlier one restored by applying its source again. `/settings/agents/new` makes
   a profile with the same builder; "Duplicate" on an agent's page opens it filled in from that agent
-  (`/agents/new?from=<name>`, issue #200, after OpenMausBot's duplicate and Hermes's clone) under the first free
+  (`/settings/agents/new?from=<name>`, issue #200, after OpenMausBot's duplicate and Hermes's clone) under the first free
   name of `<name>-copy`, `<name>-copy-2`, and nothing is stored until it is created. The builder writes the YAML and does not read it back, so YAML edits are
   discarded, after a question, on the way back to the builder; leaving with unsaved changes asks first. The list
   is searched by name and description. An agent has an avatar (issue #177): one of OpenMausBot's ten mascot bodies
@@ -5153,10 +7908,14 @@ Node (`internal/node`):
   profiles' are, shows no age. Not there: deleting, renaming or duplicating a profile (the API has no delete), and
   a check that nobody else saved meanwhile.
 - Chats with pi (issue #41 PR 4, after Omnara; learned from assistant-ui, ai-elements and pi-web): a list of chats
-  beside the open one. A chat reads its newest 200 messages (`GET /chats/{id}/messages?before=`, issue #502, after
-  OpenMausBot's `message-history.ts`), then follows `GET /chats/{id}/stream` from the newest seq read: kept messages,
-  then pi's live frames, reopened after the last kept message when the server ends it. Scrolling up brings the
-  page of 200 before the oldest message read, from a sentinel 600 px ahead or a "Load earlier messages" button; the
+  beside the open one. A chat reads its newest 50 messages (`GET /chats/{id}/messages?before=`, issue #502, after
+  OpenMausBot's `message-history.ts`; 50 since issue #1129, so a long chat opens in under a second on a slow link),
+  then follows `GET /chats/{id}/stream` from the newest seq read: kept messages, then pi's live frames, reopened
+  after the last kept message when the server ends it. Until the first page is read the chat shows a skeleton of a
+  conversation (assistant-ui's history skeleton), never its empty text; the scroller mounts with the page in it and
+  opens at its end at once, and only what the stream brings while the chat is open is followed with a smooth scroll
+  (use-stick-to-bottom's `initial` and `resize`, issue #1129). Scrolling up brings the page of 200 before the
+  oldest message read, from a sentinel 600 px ahead or a "Load earlier messages" button; the
   page keeps the reader's row by adding the growth of the scroll height back (OpenMausBot's
   `use-transcript-viewport.ts`), as Safari has no scroll anchoring. There is no virtual list. pi's thoughts and tools between replies form one line that opens,
   with each command and its output; replies render as markdown with streamdown and shiki, loaded apart from the
@@ -5197,7 +7956,9 @@ Node (`internal/node`):
     OpenMausBot's `src/lib/drafts.ts` and opencode's history walk): what is written in a chat's composer, with the
     files that are up (their place in the folder, not their bytes), is kept for that chat in localStorage
     (`hypomnema:chat-drafts:v1`), saved 300 ms after a write and when the page hides or the composer goes, and held
-    in memory where the storage throws; it is there again after switching chats or reloading, and goes when sent.
+    in memory where the storage throws; it is there again after switching chats or reloading. It goes as a message
+    is sent, before the send ends (as t3code's `useComposerSend.ts` and assistant-ui's composer clear it at send;
+    issue #1080), and its text and files come back if the message was not sent.
     The New chat page and a new chat's tab keep theirs with the chat's id they chose and the Bot picked; a restored
     file cannot move to another Bot's folder and asks to be attached again. In an empty box with the caret
     at its start, ↑ brings back the owner's messages of this chat, newest first; while walking, ↑ and ↓ step from
@@ -5220,11 +7981,117 @@ Node (`internal/node`):
     from that Bot's. Picking a model the chat's effort is not a level of gives the effort back to the Bot.
   - The context meter (issue #384, `features/chat/context-meter.tsx`): left of the model button, a ring that fills
     as pi's context does (assistant-ui's ContextDisplay ring, AI Elements' Context), amber from 80 % and red from
-    90 % with a tick where pi compacts on its own (the window less 16384), after t3code's ThreadDetailsContext.
+    90 % with a tick where pi compacts on its own (the window less the `reserve_tokens` the server sends, issue
+    #1009), after t3code's ThreadDetailsContext.
     Hovered or tapped, a card says "used / window (percent)", where pi compacts, and has Compact (`POST
     /chats/{id}/compact`), disabled while pi works, "Compacting…" while it is asked. No ring shows before pi
     reported, as in Orca; after a compaction it shows "–" until pi's next answer. A `usage` frame on the chat's
     stream updates the chat as the page holds it.
+- The Inbox page (issue #1093, part 5 of #838, `web/src/features/inbox`, route `/inbox?item=<kind>:<id>`): the
+  sidebar's place under New chat, with the count of `GET /inbox/needs-you`. On a computer the list (520 px) is on
+  the left and the selected item on the right, as Chatwoot's conversation view; on a phone one pane at a time, the
+  item full screen with Inbox to go back. The list reads `GET /inbox` (open and snoozed), `GET /inbox?needs_you`
+  (which to-dos the server counts) and the closed items, with the pending Approvals and the open questions to the
+  owner from their own lists, every 10 seconds; an Approval and a question are never copied into to-dos.
+  - Groups, after Orca's Items tab (`bot-item-groups.ts`): Needs you (the Approvals, a to-do in review shown with
+    its Approval as one row, the questions, then the to-dos the server counts but proposals), Working (a Bot's),
+    Open, Waiting on others (an open item given to a person, issue #1142; one given to nobody known stays in Open),
+    Proposed, Snoozed and Done, the last three folded. A group shows five rows and "Show N more", the asks never
+    hidden (Orca's `needs-you-fold.ts`). The sidebar's count also holds the proposals not yet triaged, which the
+    server's predicate counts.
+  - A row (issue #1110, after Chatwoot's `ConversationCard` and OpenMausBot's `InboxRow`): the asker's avatar
+    (shadcn `Avatar`, initials, a pen for the owner's own) with the kind's icon as its badge; the title, bold until
+    the row is opened once in this browser (kept in `localStorage`; a Bot's later edit does not make it unread),
+    on two lines on a phone; the quote on one muted line; the channel's mark (16 px, named in a tooltip) and the
+    chat's or the person's name, never the account's number, "Added by you" for the owner's own; the date labelled
+    "Due 25/11", or "Chase 25/11" for an item given to someone else, coloured today or late; a draft chip; and the
+    source message's time, else when the item was added. Names come from what the server keeps
+    (`features/inbox/use-origin.ts`): the chats of each Zalo and WhatsApp Connection (`…/chats`, the chat found by its
+    id in any of them), the message by its id (`…/messages?chat=&id=`: sender and time), the meeting (`GET
+    /meetings/{id}`: title and the line's speaker); without them, the reference's label. Pointed at or focused on a
+    computer, its actions by kind, as OpenMausBot's `quickActions`: Approve and Decline, Answer, Copy draft, Done and
+    Snooze, Accept and Drop, Reopen or Unsnooze, and Take it back on an item given to a person (issue #1142: `PATCH
+    /inbox/{id}` with assignee `me` at the revision read, which clears `waiting`; also in the detail's top bar and
+    Cmd+K). On a computer the first item of Needs you is open when none is
+    chosen; when nothing waits, the right pane says so with the to-dos added and closed today.
+  - The detail: previous and next with "n of N in <group>". Opening a to-do from the list or stepping to it lands at
+    its newest comment with the composer in view. A to-do without comments opens at the top, where the description
+    always stays. The pane uses chat's `use-stick-to-bottom` and its scroll button to follow new comments at the
+    bottom and return there after scrolling up (issue #1249). A to-do's Snooze (Later today, Tomorrow, Monday, Next
+    week, Pick a time; Orca's presets), Drop and Done, a proposal's Accept and Drop; the channel's mark and name and
+    the chat's, the person's or the meeting's name; its properties as circle's `issue-properties-panel.tsx`, each an
+    icon and its value (issue #1173): Status, circle's status icon and its name (`web/src/components/ui/status.tsx`:
+    circle's icons and `StatusSelector`; proposed is Triage, open Todo, doing In Progress, review Technical Review,
+    done Done, dropped Canceled, duplicate Duplicate), a picker offering the states the top bar's actions move it to
+    (`statusMoves`), a pick running that action; Priority and Project; Who with the avatar of who does it, as
+    circle's `AssigneeUser` (a Bot's face, a person's initial, the owner's mark), with the Bot it was passed through
+    ("Hypo → BeyondPilot"; issue #1118); and the Date with a calendar, coloured by its tone as the row's, a late one
+    saying how late, "Late · 2 days" (`lateBy`); Done when and Linked only when said. The description renders as
+    Markdown with the chat's renderer, each line of a paragraph a paragraph of its own, as Linear's editor makes
+    Enter a new paragraph (a line in a list item stays a line break; issue #1186), and its ids, as a comment's, are
+    links named by what they name (`features/inbox/inbox-text.ts`, `inbox-markdown.tsx`): `mtg_…` the meeting's
+    title to its page, `cht_…` the chat's title to the chat, `tsk_…` the Task's first line to it on Team, `run_…` the
+    Run's objective to its first Task on Team, `tdo_…` the item's title to it in the Inbox, `art_…` the Artifact's title to its page (issue #1207); a Zalo (10 to 20 digits)
+    or WhatsApp (upper-case hexadecimal) message's id, once `GET /integrations/{integration}/connections/{label}/messages?id=`
+    finds it among the kept messages of one of the owner's accounts there (the item's own first), "message", a
+    popover with the message in its chat, it and the five before it as the server keeps them (neither service has an
+    address of one message, nor the app a page of their chats), else the number stays as written; a Lark chat's
+    `oc_…` "Lark chat", its AppLink `https://applink.larksuite.com/client/chat/open?openChatId=…` (larksuite/cli
+    `chat_app_link.go`); a Lark message's `om_…` "message", the AppLink of the item's own Lark chat, only in an item
+    read in Lark (the server keeps no Lark message, and Lark's link to one message needs its position); the text is
+    kept as written, an id in code stays code; what was
+    said under who said it (the message's sender, the meeting's speaker and the meeting's name), with Open in its
+    chat (a Gmail thread opens in Gmail in the account it was read with,
+    `https://mail.google.com/mail/u/<address>/#all/<thread>` after inbox-zero's `getGmailUrl`, the address from `GET
+    /integrations`; a meeting's item, also one a Routine's run found by its `meeting_line` reference, says Open
+    meeting, at `/meetings/{id}?line=<n>`; issue #1105), the draft with Copy, its primary button, which says Copied
+    once it copied, Edit and Send (issue #1111: a confirmation names the recipient and the place, "Send to Kai Yong
+    on WhatsApp (main)?", and shows the text as it is on screen, edits included, which `POST /inbox/{id}/send`
+    sends), the draft's section left out when the item needs none, and its Comments (issue #1143,
+    `inbox-comments.tsx`), on ReUI's timeline (`web/src/components/reui/timeline.tsx`) as GitHub's issue timeline:
+    each event a muted line with its icon on the line (the first says where the item came from, "Thư ký added it
+    from Lark · ELITEX"; a hand-over says "You gave it to Hypo", "Hypo passed it to BeyondPilot" or "BeyondPilot
+    gave it back to you"; a Run started, a pull request linked, reopened; closed as done in violet with its
+    reason; issue #1142: "Thư ký moved it to Waiting on Lan" or "… added it from Zalo · Team, waiting on Lan", never
+    folded into steps, with the person's words under it and who wrote them: the sender and time of the kept Zalo or
+    WhatsApp message (`useMessage`, in the item's own account and chat), a link to the meeting's line, the Gmail
+    thread, or the name alone for Lark; "You took it back"), two or more changes in a row by one actor folded into "Hypo did 5 steps · 10:03–10:41" (AI Elements'
+    chain of thought, `web/src/components/chain-of-thought.tsx`), and each comment a card with its face, name, a
+    Bot tag and time, its Markdown rendered by the chat's renderer, its ids as links, and each top-level `<details>` folded under its
+    `<summary>` in a Collapsible (`reportOf`, as CodeRabbit's summary comment); under a Bot's text, its files as the
+    chat's `ReplyFiles` chips, downloaded from the Bot's folder through `after.chat` (red with the server's message
+    when refused), and its Artifacts as the chat's `ArtifactCard`, read by `GET /artifacts/{id}`, opening full
+    screen, where Escape closes only the Artifact (it takes the key first and marks it handled; issue #1207). A
+    chip's error wraps, read whole (`components/ui/attachment.tsx`). Under them a link to the item's chat
+    and the chat's composer (Enter sends): on an item no Bot has it reads "Message Hypo…" and **Hand to Hypo**
+    hands it to the main Bot with the text as its prompt (`POST /inbox/{id}/hand`); on one a Bot has, Send
+    comments (`POST /inbox/{id}/comments`), or hands it to that Bot again when the item has no chat; on a closed
+    one, **Reopen and send** reopens it (`POST /inbox/{id}/reopen`), then hands it back to its Bot with the text
+    (`writeOf`, `useWriteTodo`). The top bar has no "Hand to" of its own.
+    The composer reuses the chat's `useAttachments`, `AttachDrop` and `AttachmentStrip` for picking, dropping and
+    pasting files, previews and upload errors (issue #1245, after t3code's `useComposerAttachmentIntake.ts` and
+    `ComposerAttachmentStrip.tsx`). When a Hand or pass changes the destination, the box keeps its text and uploads
+    the draft files to the new chat using the New chat page's upload move. Files that are being sent stay put until
+    the send settles. The composer waits for uploads before sending. The owner's comment shows the chat's
+    image thumbnails with full-size previews and `ReplyFiles` chips under its text.
+    An Approval shows its chat card (`ApprovalCard`) and a question its form (`QuestionForm`), the same calls as at
+    their source. After an action, or once the open item leaves the list (answered elsewhere), the next one opens
+    (OpenMausBot's `nextAfter`). Keys: `j` and `k` move, `e` marks done, `c` copies the draft, Escape goes back on
+    a phone.
+  - Priority and departments (issue #1157), copied from circle (MIT, `ln-dev7/circle` b0ba7dd) with its notice in each
+    file: a to-do's row starts with its priority's icon (`web/src/components/ui/priority.tsx`: circle's icons and
+    `PrioritySelector`), one click to change it, its reason in the icon's tooltip; its department
+    (issue #1188) is a chip with circle's Box icon on the row's second line; the detail's Priority and Department
+    fields are pickers
+    (`components/ui/project-selector.tsx`), with the priority's reason beside it. Inside each group the rows go by
+    priority, urgent first and none last, then as before (`groupRows`). Next to the filter, the department filter
+    (`features/inbox/project-filter.tsx`, after circle's `headers/projects/filter.tsx`): Every department, No department
+    or one department, in the sidebar's order, with counts; departments are made, renamed and removed in the
+    sidebar only (issue #1188). ⌘K or Ctrl+K opens the
+    command menu (`features/inbox/command-menu.tsx`, after circle's `command-palette.tsx`): on the selected to-do,
+    named in a chip that ⌫ clears, Set priority…, Move to department…, Give to the main Bot, Snooze…, Mark done and
+    Drop; with none, the items to search by title and open. The thread says a priority set with its reason and a
+    department changed (issue #1272).
 - The Team page (issue #262, `web/src/features/team`; [design](https://github.com/kl3inIT/hypomnema/issues/262)),
   adapted from OpenMausBot's team map (Apache 2.0): `/team`, first in the sidebar after New chat, carries the
   count of what needs the owner. A canvas draws the Bots in a column and every machine in a column beside it,
@@ -5233,8 +8100,9 @@ Node (`internal/node`):
   - A Bot's card: its avatar, name and model with its maker's mark, and its status in words, chosen in
     OpenMausBot's order: Waiting for you (a pending Approval in one of its chats, or a Task of one of its Runs in
     Needs you), No signal (its newest chat has no pi to answer), Working (a chat working, or a Dispatch of its
-    Runs live); idle says nothing. A line under the status says why. The card opens the Bot's main chat (issue
-    #471), else a new chat with that Bot (`/?bot=`).
+    Runs live); idle says nothing. A line under the status says why. The card opens the chat the Bot opens to:
+    its main chat (issue #471), else its latest chat that is not a Routine's run (issue #923), else
+    a new chat with that Bot (`/?bot=`).
   - A machine's card: its state, "n of max" Dispatches, and a line a live Dispatch (starting, running or
     stopping) with the runtime's mark, the Task's first line and what its worker does now, or how long it has
     waited for an answer; an idle machine shows "–". A line opens the Task's panel over the map (`?task=`), and
@@ -5360,7 +8228,7 @@ Node (`internal/node`):
     policy on top of its own, which refused its inline and CDN scripts and its base. Any other file opens in the file preview
     (`web/src/features/preview`, issue #422), copied from MemoryOS's `web/src/features/preview` (the owner's code,
     after Onyx's `PreviewModal`), one view a kind in Onyx's order, the PDF reader loaded only with a PDF: a PDF drawn
-    by pdf.js through react-pdf 11 (pdfjs-dist 6.3.289, its worker and image decoders self-hosted under
+    by pdf.js through react-pdf 11 (its exact pdfjs-dist dependency provides the worker and image decoders under
     `assets/`, as a phone shows no PDF in a frame), the pages near the view drawn, a floating page field and zoom
     (fit, 150, 200, 300 %), and a page rail beside it in full screen or on its own page; an image zoomable 25-200 %
     and turned, a raster one from its bytes as a `blob:` address of its exact type, an SVG from its frame's
@@ -5374,27 +8242,46 @@ Node (`internal/node`):
     table shows 1,000 rows; a file cut so says so beside the download of the whole. A pptx, an old .doc and any
     other file is its name and a download (Onyx's `unsupportedVariant`).
   - The sidebar lists the places in the order they are used (issue #371, after OpenClaw's navigation): New chat,
-    Team with the count that needs the owner, Routines, then Bots, Agents (a terminal mark, apart from the Bots'
-    robot) and Machines, above the Bots (issue #361, after OpenMausBot's sidebar): a row every Bot, with chats or
-    not ("No chats yet"), in the one order the owner sets (issue #470): the main Bot (`Bot.main`) first, then a
-    "Pinned" section of the pinned Bots, then the others, each section by `Bot.position`. The owner drags a Bot by
-    its avatar, which turns into a grabber on hover or focus (dnd-kit, adapted from Hermes's desktop sidebar), with
-    the mouse or the keyboard, within its section; the page shows the new order at once and sends
-    `PUT /bots/order`. Pin and Unpin are in the Bot row's menu. A phone shows the order without dragging. A row
+    Team with the count that needs the owner, Routines, Meetings, Studio, then Bots; the Agents and the Machines
+    are in Settings (issue #857). The places sit above the Bots (issue #361, after OpenMausBot's sidebar): a row every Bot, with chats or
+    not ("No chats yet"), in the one order the owner sets (issue #470): the main Bot (`Bot.main`) first, then each
+    department (issue #471) under its header, an empty one too, then the Bots in none, the departments by their
+    position and the Bots by `Bot.position`. The owner drags a Bot by its avatar, which turns into a grabber on
+    hover or focus (dnd-kit, adapted from Hermes's desktop sidebar), with the mouse or the keyboard, within its
+    section; the page shows the new order at once and sends `PUT /bots/order`. A department's header
+    (`department-header.tsx`, adapted from OpenMausBot's `SidebarSectionHeader.tsx`) folds it, kept in the
+    browser's storage only, and then counts its Bots that need the owner, or marks one working; its grabber moves
+    it among the departments (`PUT /departments/order`); its menu renames it and deletes it after asking. A Bot
+    row's menu has "Move to department": every department, "New department…" (a name dialog) and "Remove from
+    department", as OpenMausBot's Bot menu. A Bot is not dragged into another department, and a department is not
+    paused. A phone shows the order without dragging. A row
     is one Bot, with no list of its chats under it (issue #471, as OpenMausBot's sidebar with threads hidden): the
-    Bot's avatar with a dot when one of its chats is working or needs the owner, its name, its main chat's last line
-    (`Chat.last_line`, else its title; "No chat yet" for a Bot with none; read again when a chat's stream brings a
-    line), and "Needs you", "Working" or the time.
-    Clicking it opens the Bot's main chat, or New chat with that Bot picked (`/?bot=`) when it has none; when
-    another chat of the Bot waits on the owner and the main chat does not, the row opens the newest such chat.
-    Dragging the row carries the main chat to the grid. The Bot row's menu (issue #484, after t3code's thread menu),
-    shown on hover or focus and always on a phone, carries the main chat's Delete ("Delete chat"), which asks first
-    and, for the open chat, then opens New chat with its Bot. The Bot's page lists its other chats ("Other chats",
+    Bot's avatar with a dot when one of its chats is working or needs the owner, its name, the last line of the chat
+    it opens to (`Chat.last_line`, else its title; "No chat yet" for a Bot with none; read again when a chat's stream
+    brings a line), and "Needs you", "Working" or the time.
+    Clicking it opens the chat the Bot opens to (`opensTo` in `web/src/features/shell/bot-rows.ts`, issue #923, after
+    OpenMausBot's `botOpensTo`): its main chat; with none, its most recently active chat that is not a Routine's run
+    (a Lark chat included); New chat with that Bot picked (`/?bot=`) only when it has no chat but Routines' runs, or
+    none. When another chat of the
+    Bot waits on the owner and that chat does not, the row opens the newest such chat. Dragging the row carries the
+    chat it opens to the grid. The Bot row's menu (issue #484, after t3code's thread menu), shown on hover or focus
+    and always on a phone, carries Set as main chat for the chat being viewed when it is the Bot's (issue #923, a
+    star, disabled with "This is already the main chat" on the main one, absent on a Routine's or a Lark chat), and
+    the Delete ("Delete chat") of the chat the row opens to, which asks first and, for the open chat, then opens New
+    chat with its Bot. The chat being viewed is the chat in front of a pane, not the address: on a chat's page, the
+    tab in front of its pane (a chat dragged into its middle comes in front while the address stays; `useSoloChat`
+    in `web/src/features/workbench/solo-chat.ts`, read by the sidebar and the phone's drawer); in the grid, the tab in
+    front of the pane last pointed at or focused, the first pane until then. While a tab that is not a chat is in
+    front (a new chat's draft, a file, the browser, the phone), no chat is being viewed and nothing acts on the chat
+    behind it. Each pane has "Back to main chat" at the end of its tab strip while the chat in front is another chat
+    of a Bot that has a main chat (OpenMausBot's "Back to your chat"): it brings the main chat in front in that pane,
+    and on a chat's page whose pane does not have it, opens its page with the main chat in front of the pane that page
+    kept. The Bot's page lists its other chats ("Other chats",
     `GET /chats?bot=`, 100 at a time with Show more), each with the same menu; on the Bots page a Bot's name opens
-    its main chat and Settings beside it opens its page; they open there, from their cards, questions and approvals, and by
+    the chat it opens to and Settings beside it opens its page; they open there, from their cards, questions and approvals, and by
     their links (`/chats/<id>`). The phone's start page lists the same Bots.
     Every page follows `GET /events/stream` from the Tasks' cursor and refreshes what an event may have changed.
-- The machines (issue #69): `/machines` lists the nodes after Beszel's systems table (MIT), as cards (Grid, the
+- The machines (issue #69): `/settings/machines` (in Settings under Workers since issue #857) lists the nodes after Beszel's systems table (MIT), as cards (Grid, the
   default) or a Table, both from one column definition; the choice is kept in `localStorage`. A machine shows its
   state (Online, Drained, or Offline with when it was last seen), meters for CPU, memory and disk that turn amber
   from 65 % and red from 90 % and are grey while it is not connected, its load average, each of its GPUs when it has any (use with
@@ -5420,7 +8307,43 @@ Node (`internal/node`):
 - Settings (issue #44): one "Settings" entry at the sidebar's foot leads to `/settings`, where the sidebar's body
   gives way to the settings sections under headings, with a way back (the headings are t3code's, the swap is
   Omnigent's; [research](docs/research/2026-11-10-menus-and-settings.md)). A section is listed once it has a page;
-  on a phone the sections are a row of links under the header.
+  on a phone `/settings` lists the sections and each page leads back to it ("‹ Settings", issue #604). General comes
+  first, with no heading (issue #1377, as OpenClaw's first entry); the groups after it are Gateway, Agents,
+  Connections and, last, Workers: the Agents and the Machines, moved out of the main sidebar (issue #857, as
+  OpenClaw's Settings holds its agents and devices with the system's plumbing last). The meetings' settings are not a
+  group: they open from a gear on the Meetings page (issue #1121).
+  - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
+    one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
+    replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
+    Appearance holds its three settings in one card, Color mode, Chat width and Chat background (issue #1457, after
+    Onyx's Appearance card). Color mode and Chat width are rows with the control on the right of the text, and under
+    it when the card is narrower than 28rem, as on a phone; Chat background has its title above the images.
+    Appearance has a Color mode radio group, drawn as a compact segmented group whose radio circles are hidden and
+    whose chosen choice is raised with an outline (after OpenClaw's `SettingsSegmented`), each choice at least 44px
+    high on a phone, with a note explaining System (issue #1453, after OpenClaw,
+    MemoryOS and Onyx). Each choice has a Lucide icon before its name, Monitor for System, Sun for Light and Moon
+    for Dark (`appearance-section.tsx`): the choice applies at once and stays in this browser under the `theme` key of local storage, which
+    `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
+    turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
+    Chat width (issue #1378) offers Comfortable (46rem, also the fallback for unknown values), Wide (72rem) and
+    Full (100%). It describes the chat column limit under its label, and only the open list marks Comfortable as
+    the default (issue #1453, after t3code). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
+    follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
+    maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
+    Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
+    landscape was generated for Hypomnema from a text-only prompt with `generate_image` (Codex, gpt-image-2),
+    then encoded as a full WebP and a separate 256 × 144 WebP thumbnail in `web/public/chat-backgrounds`.
+    They ship as Hypomnema artwork without a separate asset license.
+    `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
+    falls back to None, and a failed write restores the saved choice and reports the error. The selected full
+    image loads only in a chat or new chat, behind the scroll area and composer. While the loaded image is shown,
+    both secondary text tokens on that surface use OpenClaw's 88% foreground and 12% background mix in sRGB
+    (issue #1450). OpenClaw's contrast calculation reads that palette, limits the image to 0.32 opacity (scaled by
+    0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
+    failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
+    Docked Run strips and the status text on wake-ups and answered approvals retain a plain surface over the image.
+    Dark Markdown code uses Shiki's `github-dark-default` palette for readable comments with or without an
+    image (issue #1466).
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
@@ -5429,7 +8352,7 @@ Node (`internal/node`):
     password field and sends it once; it is never read back. A company's server is added from its product's card
     ("Add server") with its address (a name or a pasted URL) and, if wanted, its token; it runs what the card is.
     Removing a token or a declared server asks first.
-  - `/settings/repositories` (under Agents, after Skills and About you; issue #647, as t3code lists its Projects
+  - `/settings/repositories` (under Agents, after Skills; issue #647, as t3code lists its Projects
     and Orca its repositories in Settings) opens with the control plane's SSH key: the public key with a copy
     button, as Coder's SSH keys page, and the git hosts whose repositories are cloned over SSH, each with a link to
     that host's page for SSH keys. Below, the registered repositories as rows: name, an HTTPS or SSH badge, the
@@ -5443,19 +8366,44 @@ Node (`internal/node`):
   - `/settings/models` (under Gateway, [issue #199](https://github.com/kl3inIT/hypomnema/issues/199), step 1;
     [research](docs/research/2026-11-12-model-gateway-pages.md)) shows where models come from
     (`web/src/features/models/`).
-    - A subscription (a provider of kind `claude_subscription`, `codex_subscription` or
-      `antigravity_subscription`) is a card with the accounts of its runtime as rows, in the order the gateway tries
-      them, after 9router's provider page, OpenClaw's model providers and Orca's accounts pane. A row shows the
-      account's label, e-mail and plan, whether it was signed in on the control plane or on a machine, and the one
-      thing wrong with it: off, needing a sign-in, or resting until a time.
-    - A switch takes an account out of use and puts it back; the card's switch does so for all its accounts at
-      once, as 9router's card toggle. An account signed in on the control plane can be removed, after a
-      confirmation. Signing in, the order, the limits and the routes are not changed here yet.
-    - A provider reached with a key shows its address and where its key is kept.
-    - The gateway's models (issue #367) are rows under "Gateway models": each with where it is served from, its
-      context window, largest output, inputs, reasoning with its effort levels and its price, a value the model
-      sets marked "set". "Edit" opens a dialog that sets them (`PUT /gateway/models/{model}/attributes`); an empty
-      field shows models.dev's value and takes it.
+    - Each provider, a subscription (Claude, Codex, Antigravity, OpenCode Go, OpenCode Zen) under "Subscriptions"
+      or one reached with a key under "API providers", is one row, closed by default (issue #1401, after OpenClaw's
+      `ProviderRow`). Closed, it shows its mark, its name, its one account's label or how many accounts it has (a
+      key provider: where its key is kept), how many models, with how many of them are hidden, and one status
+      (Serving, Resting, Off, No account, Needs sign-in, Needs verification). A row starts open when an account in
+      use needs the owner to fix its credential (a sign-in refused or missing, Google's verification, a key
+      refused); a rest that ends by itself does not open it, a click always wins, and a row opened for a fix stays
+      open once fixed until the owner closes it. Its detail is mounted only while open, so a closed row reads no
+      limits.
+    - Open, a subscription's row shows its accounts first, in the order the gateway tries them (after 9router's
+      provider page, OpenClaw's model providers and Orca's accounts pane): each with its label, e-mail and plan,
+      whether it was signed in on the control plane or on a machine, and the one thing wrong with it: off, needing
+      a sign-in, or resting until a time. A switch takes an account out of use and puts it back; the row's own
+      switch does so for all its accounts at once, as 9router's card toggle. An account signed in on the control
+      plane can be removed, after a confirmation. A key provider's row shows its address and where its key is kept.
+    - The Models heading shows the model count and any hidden count for subscriptions and API providers.
+      The list and its filter start closed even when a credential needs a fix (issue #1491). Open the heading to
+      see the models, each listed once on the page: first those made in the gateway's table whose first
+      target is this provider (marked "custom", with their whole route, as 9router lists custom models first),
+      then the vendor's in its order, the hidden ones last, dimmed, under "Hidden from the pickers" (t3code's
+      `ProviderModelsSection`). Each shows the name a client calls it and what the gateway tells a client of it
+      (issue #367): its context window, largest output, inputs, reasoning with its effort levels and its price, a
+      value the model sets marked "set". A table model has "Edit", a dialog that sets them
+      (`PUT /gateway/models/{model}/attributes`, an empty field takes models.dev's value), and no hide; a vendor's
+      model has a switch that hides it from the pickers and shows it again. More than eight models get a filter.
+      The section "Gateway models" listed the subscriptions' models a second time until issue #1401.
+    - Hiding a model (issue #1401): `PUT /providers/{name}/hidden-models/{model}` hides one of a provider's models
+      and `DELETE` shows it again, the owner's only; each answers the provider. The names are kept per provider in
+      `hidden_models`, apart from the provider's YAML and its `models` rows, as 9router's disabled models are, so
+      reading the vendor's list again (`AddProviderModels`, `SetProviderModels`) or applying the provider's YAML
+      does not bring a model back; deleting the provider removes them. `GET /providers` gives each provider's
+      `hidden_models`, and `GET /models` and `GET /gateway/models` mark each model `hidden` without leaving it out,
+      since profile, Bot and key checks and pi's `models.json` read the whole list. The gateway's `GET /v1/models`
+      (`ModelsFor`, also the Codex catalog and Connect a tool's files) leaves a hidden model out; a name made in the
+      gateway's table is never hidden. Routing reads none of this: a request that names a hidden model is served,
+      so the keys, Bots and profiles that use it keep working. The web pickers (a profile's and a Bot's model and
+      fallbacks, the chat's model, meetings' notes model, a gateway key's models) leave a hidden model out unless it
+      is the one already chosen.
     - The client API behind it: `GET /accounts` gives each account's e-mail, plan and the state of its sign-in
       (`sign_in`: `active`, `login_required`, `no_tokens`; absent for an account signed in on a node);
       `POST /accounts/{id}/enable` and `/disable` and `DELETE /accounts/{id}` are the owner's;
@@ -5477,7 +8425,7 @@ Node (`internal/node`):
       a confirmation; `POST /accounts/{id}/limits/reset` `{request_id, grant_id}` is the owner's and
       answers the limits after it, 409 when the vendor refuses. The request's id is the page's, one a dialog,
       so a retry uses no second reset.
-    - Signing in and the order (step 2 of the issue): "Add account" on a subscription's card and "Sign in again"
+    - Signing in and the order (step 2 of the issue): "Add account" in a subscription's open row and "Sign in again"
       on an account open a dialog with the two sign-ins `accounts login` has, after 9router's dialog on a remote
       host and CLIProxyAPI's management API. `POST /account-sign-ins` begins one at the vendor and answers with a
       link, and either `paste` (the owner pastes the address the browser ends on) or a `user_code` to enter at
@@ -5510,8 +8458,11 @@ Node (`internal/node`):
       window (5 hours, week, a model's own week) with the part used, the Machines page's meter, and when the
       window starts again; a button asks the vendor now. `GET /accounts/{id}/limits` (the owner's; `fresh` asks
       now) gives the reading the subscription service keeps for a minute. An account with nothing to show is
-      answered without windows and with the reason (`unavailable`: `not_given`, `sign_in`, `resting`, `failed`),
-      and the page then shows no bars, or one line when the reading failed.
+      answered without windows and with the reason (`unavailable`: `not_given`, `sign_in`, `resting`, `refused`,
+      `failed`, `verification`), and the page then shows no bars, or one line when the reading failed. An earlier
+      reading given because the call failed has its windows and the reason together, `retry_at` for `resting`
+      (issue #1198, after CLIProxyAPI's `status_message` and `next_retry`); the page says it on a line under "read
+      … ago", the server's `detail` on hover.
   - `/settings/skills` (under Agents, [issue #21](https://github.com/kl3inIT/hypomnema/issues/21)) lists the added
     skills and the built-in ones as two sections of cards or a table, chosen as on the Machines page, with a search
     box (`web/src/features/skills/`). A built-in skill tied to a service wears that service's logo; every other skill
@@ -5578,6 +8529,22 @@ Node (`internal/node`):
     Machines cards, table, switch and menu, the Task panel as a side panel.
   - A change the owner made in Settings that succeeded says so in a toast (`said` in
     `web/src/lib/said.ts`).
+  - Notifications (issue #1047, `web/src/features/notifications`): `web/public/sw.js`, a hand-written service
+    worker registered at the root from `main.tsx`, shows a push the browser hands it (Safari shows a Declarative
+    Web Push message itself, so there a push for the chat in view still shows), skips one for the chat the owner has
+    focused (only a chat: the test push, which opens Settings, shows there), opens the push's page on a click
+    (focusing a window already on that page as it is, else taking an open one there, else opening one; for a part of
+    a page, as `#notifications`, the window on that page is asked to go there itself, without loading again, and is
+    taken to the address only when it does not answer) and sends the old endpoint with the
+    renewed subscription so the control plane can renew the device atomically; it handles no fetch and
+    caches nothing. Settings, General, Notifications turns them on for this browser (permission is
+    asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad
+    not opened from the Home Screen shows the steps to add it. The This device card adds a body only for steps,
+    actions or an error (issue #1453). A chat where something waits offers the same button
+    once, until it is on or dismissed ("Not now", kept in local storage). Its "How to turn on", on an iPhone or iPad,
+    and the test push open `/settings/general#notifications`: the router scrolls that section into view and the page
+    scrolls to it again once About you, above it, is read; the service worker keeps the hash in the page a click
+    opens (issue #1377).
   - The build runs the React Compiler (`babel-plugin-react-compiler` through `@rolldown/plugin-babel`,
     `web/vite.config.ts`); the unit tests do not, the scenarios in `web/tests` run the built client.
   - What a query read stays fresh for 30 seconds (`web/src/main.tsx`, issue #510; Omnara's and MemoryOS's
@@ -5588,15 +8555,29 @@ Node (`internal/node`):
     they fit on one line, and the marks alone when they do not.
 - `web/embed.go` embeds the build (`web/dist`) into `hypomnema`. `make build` builds the client first.
   - The control plane serves it with `internal/controlplane/webui`, after Omnara's `spa.go`:
-    - files as they are, with a year's cache under `assets/`;
+    - files as they are, with a year's cache under `assets/`; the service worker `sw.js` at the root with
+      `Cache-Control: no-cache` (issue #1047);
     - `index.html` for any other path, with a Content-Security-Policy that allows only its own origin; under
       `/s/`, a view-only link's page (issue #745), also `X-Robots-Tag: noindex, nofollow` and `no-store`;
     - a 404 for a missing asset or a server path (`api`, `node`, `livez`, `readyz`);
     - gzipped, at level 5, to a browser that accepts it: HTML, CSS, JavaScript, JSON and SVG, through chi's
-      `middleware.Compressor`, as Coder's site is (issue #510). The API's answers are not compressed.
+      `middleware.Compressor`, as Coder's site is (issue #510). The client API's JSON answers go gzipped the same way
+      (issue #1129, as Kubernetes' API server does by default); its streams and files are not compressed.
   - A binary built without the client (only `dist/.gitkeep`) serves none.
 - In development, `pnpm dev` forwards `/api`, `/livez` and `/readyz` to the control plane (`HYPOMNEMA_API_URL`,
   default `http://127.0.0.1:8080`).
+
+## Orca plugin
+
+- `orca/` (issue #1061): an Orca plugin, another client of the client API, made from Orca's `worker-panel`
+  template; installed from this folder (`orca plugin install`), how in [its README](orca/README.md). Its worker
+  (`src/worker.ts`) follows `GET /events/stream` as the Work page does (`use-work.ts`) and lists what waits for the
+  owner by the Work page's "you" rule, ported to `src/waiting.ts` because Orca loads only a plugin's own files
+  (`web/src/features/work/orca-waiting.test.ts` keeps the two the same). It counts them in Orca's status bar, notifies
+  each new one once (the keys notified are kept in the plugin's storage), and its panel answers questions with
+  `POST /questions/{id}/answer`. It uses a dedicated owner token, kept in Orca's secrets; the server's URL is a
+  setting of the plugin. CI does not run its tests: `orca plugin test orca` and `orca plugin validate orca` do, on a
+  machine with Orca.
 
 ## Where it runs
 
@@ -5688,7 +8669,7 @@ the internet, so that a machine created at a provider can install the node from 
 
 ```
 api                       the client API's contract (openapi.yaml) and oapi-codegen's configuration
-internal/controlplane     package controlplane: configuration, migrate, serve and the owner's server commands
+internal/controlplane     package controlplane: configuration, migrate, building each service and serving them (serve), the adapters between packages, and the owner's server commands
 internal/controlplane/agentapi  the agent API: what a Dispatch's key or a pi's token may use, an Integration's short-lived token, the browser's tools and the gateway's (web, images, Muse)
 internal/shared/artifactpack  an Artifact's files: the rules an agent's file or folder is read by, its tar, its type from bytes and name, its limits
 internal/controlplane/spreadsheet  an xlsx workbook read into CSV text a sheet for the web's preview, within its limits
@@ -5715,18 +8696,21 @@ internal/controlplane/vault  the vault: encrypted secrets and their versions, th
 internal/controlplane/videos  videos of takes and their revisions, the runner that voices, composes and captions them, the voice cache
 internal/controlplane/videos/captions  cues from a voice's word times and the ASS file with the spoken word highlighted (aidemo's cue rules, demotape's highlight, ported)
 internal/controlplane/videos/ffmpeg  the pinned ffmpeg and ffprobe videos are made with, installed at start, and the captions' font; installffmpeg/ installs it for CI
-internal/controlplane/videos/compose  a take made into one MP4: scenes, dead time cut, each scene fitted to its voice, taps' rings, 9:16 or 16:9 (aidemo's compose, ported)
+internal/controlplane/videos/compose  a take made into one MP4: scenes, dead time cut, each scene fitted to its voice, taps' rings, 9:16, 16:9 or 886x1920 (aidemo's compose, ported)
 internal/controlplane/webui    serves the embedded web client
+internal/controlplane/webpush  Web Push: the VAPID key pair in the vault, and the sender that pushes what waits on the owner to his devices
 internal/e2e               tests only: the control plane's node API with the node daemon
 internal/node             package node: configuration, CLI detection, init, check, run with the registry of runtimes, and the systemd unit
 internal/node/bridge      the mailbox between a worker's tools and the Supervisor: questions, answers, the final report
 internal/node/runner      the Supervisor: every worker's shim, journal and offset, bridge, stop and release, over a Runtime per CLI; the worker's prompt
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
+internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
 internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface
 internal/node/shim        one worker kept across daemon restarts: journal, input socket, exit file
+internal/node/memlimit    the workers' memory ceiling: the probe, each worker's systemd scope, the slice's properties, memory.events
 internal/node/skills      the skills an offer names: fetched once by digest, and placed where each CLI reads them
 internal/node/statedb     the node's SQLite state: Dispatches held and the report outbox
 internal/node/terminal    the shells opened from the web: a session per id, its ring of output, the idle end
@@ -5734,6 +8718,7 @@ internal/node/device      the phone a node holds: pinned SDK parts, the AVD, Xvf
 internal/node/workertools the worker's MCP server: ask, finish and memory, and the tools the control plane lists (the shared browser's, the gateway's, the phone's), on toolsmcp
 internal/node/worktree    bare mirrors and git worktrees per Task
 internal/node/gitssh      `hypomnema-node gitssh`, git's ssh for a repository cloned over SSH with the control plane's key
+internal/node/githubapp   a worker's gh, git credential helper and `hypomnema ci wait` with fresh tokens of the owner's GitHub App
 internal/controlplane/cloudcode  what is presented to Google's Cloud Code backend: its hosts, the Antigravity IDE's user agent and version
 internal/controlplane/coordinator  the supervisor of pi, the coordinator: one pi in RPC mode per chat
 internal/controlplane/meetings  the meetings' work: the recording kept on disk, transcription, the notes' prompt and its checks, speaker suggestions, a meeting recorded live (its tracks, their audio mixed into one WAV, its end)
@@ -5745,17 +8730,23 @@ internal/controlplane/orchestration/internal/storeutil  what its stores share: t
 internal/controlplane/orchestration/storeerr  the errors every orchestration store returns, re-exported by orchestration
 internal/controlplane/orchestration/channelstore  the Channels (tables channels and channel_*, Lark the one kind): who may talk through each, the messages taken, the Lark chats and groups, the question cards, reached through orchestration's Channels()
 internal/controlplane/orchestration/routinestore  the Routines, their runs and the grants the owner gave them: the schedule, the claim of due Routines, a run's end applied to its Routine, pruning, a Bot's change and its undo, reached through orchestration's Routines()
+internal/controlplane/orchestration/profilestore  the profiles and their versions, the role routing, and the providers and models they name: applying, checking, deleting and restoring a version, a profile's requests, reached through orchestration's Profiles(); a profile changed from the main Bot's chat, a profile's availability and what a Dispatch runs with stay in orchestration
 internal/controlplane/orchestration/meetingstore  the meetings, their voices, lines, notes and items, and the notes model, reached through orchestration's Meetings()
+internal/controlplane/orchestration/githubstore  the owner's GitHub App's installations, deliveries and the CI waited for, reached through orchestration's GitHub()
+internal/controlplane/githubapp  the owner's GitHub App: its manifest and registration, its JWT and installation tokens, its signed deliveries, and the wait for CI
 internal/controlplane/orchestration/inboxstore  the Inbox's to-dos, their state machine and history, reached through orchestration's Inbox()
+internal/controlplane/inbox  the owner's own chats as the Inbox reads and answers them: a message given as evidence, who asked and who is in a chat, his reply sent from an item
 internal/controlplane/orchestration/memorystore  the agents' memories and the one about the owner, every memory's notes and the memory tool's commands (issue #589), and the entry rules a Bot's memory follows, reached through orchestration's Memories()
 internal/controlplane/orchestration/userstore  the web's users and sessions, reached through orchestration's Users()
 internal/controlplane/skillsource  fetches a skill from a public GitHub repository at the commit its ref names
 internal/controlplane/modelgateway/antigravity  the Antigravity subscription's formats: chat to Gemini's shape and back, the schema cleaner
 internal/controlplane/modelgateway/codex  the Codex subscription's formats: chat to Responses and back
-internal/controlplane/subscription  subscription accounts: a vendor's login and refresh, tokens kept in the vault
+internal/controlplane/subscription  subscription accounts: a vendor's login and refresh, tokens kept in the vault, the subscription providers given the models their vendors serve
 internal/controlplane/websearch  the web's search and a page's reading: the providers in turn, their rests, the cache, the page read as markdown through the browser's address rules, outside content marked
 internal/shared/agenttool the integrations' tools: the catalog, their setup, and the launcher that asks the control plane for a token
+internal/shared/contextwindow  whether an error's text says a prompt did not fit its model's context window, for the node's runtimes and the gateway
 internal/shared/githost   git hosts: how a repository is named, and each kind's clone URL, command and links
+internal/shared/ciwait    `hypomnema ci wait`: asking the control plane until a pull request's CI ends
 internal/shared/nodeproto the wire protocol between a node and the control plane
 internal/shared/platform  environment settings, slog logger, HTTP server and probes, version, clock, ids
 internal/shared/skillpack a skill in the Agent Skills format: reading an archive, checking it, its digest, the archive kept
@@ -5799,20 +8790,16 @@ and the node in the control plane binary.
   itself for what only its answers show (issue #737): `web/tests/server` (`go run`, after the build, so that it
   embeds it) migrates a temporary database, adds an owner, a chat and the artifacts of its `pages/` folder as a Bot
   shows them, then runs `controlplane.Serve`. A CDN a page loads is answered in the browser by the test.
-- CI (`.github/workflows/ci.yml`; [research](docs/research/2026-11-10-ci-and-tests.md)) runs on every pull request
-  and on `main`, as jobs side by side: `Static` (`make verify-static` and `govulncheck`), `Unit` (`make unit`),
-  `Race` (`make race`) and `Web` (`make web-check`, `make web-e2e`, with Go for the control plane its browser tests
-  run). `Unit` first sets the runner up as the
-  coordinator's machine is (`deploy/coordinator/setup-box.sh`) and sets `HYPOMNEMA_BOX_TEST=required`, so the Bots'
-  box tests fail rather than skip when a box cannot be made. Each Go job keeps its own build cache. A first
-  job, `Changes`, finds whether anything but documentation changed (`docs/**`, `*.md`); when nothing did, the four
-  are skipped. A last job, `Required`, passes when none of them failed and is the one check to wait for. Chromium
-  for the browser tests is cached by the Playwright version, as t3code's CI does. `make verify` is still the three
-  Go targets in a row, for a laptop.
+- CI runs on pull requests and pushes to `main`. The [CI runbook](docs/ci.md) describes what `Required` checks,
+  how the Race and browser jobs are split, and how to rehearse the main path.
 - A test that needs a migrated database opens a copy of one: `internal/shared/sqlite/sqlitetest` runs the migrations
   once in a test process and hands each test a copy of that file (issue #129, as Coder and Omnara copy a Postgres
-  template). Migrating took 1.5 s for each test under the race detector. Tests of the migrations themselves, and
-  the owner commands' tests, which migrate through the command, still migrate their own.
+  template). Migrating took 1.5 s for each test under the race detector. A test of a migration starts from a copy
+  of a database at the version before it, from the same package's `Chain`: each version asked for is made once in
+  the process, from the copy of the nearest version below it made before, so the migrations before it run about
+  once in the package and not once in each test (issue #1152, as Coder's `TestMigrationChain` applies them once);
+  the test then migrates its own copy on. The owner commands' tests, which migrate through the command, still
+  migrate their own.
 - Dependabot (`.github/dependabot.yml`) proposes updates weekly for the Go modules (`/`, `/tools/ci`), the web
   client, pi (`deploy/coordinator`) and the GitHub Actions, with minor and patch updates grouped for all but pi,
   and security updates grouped per ecosystem. It leaves `@hey-api/openapi-ts` alone: its `next` build is taken by

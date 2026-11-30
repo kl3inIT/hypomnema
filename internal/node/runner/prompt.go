@@ -28,13 +28,23 @@ const writeRules =
 // your instructions allow" keeps an explorer's or a reviewer's own instruction, which changes nothing.
 // Issue #714, decision 1: merging left the list; the worker turns on the host's auto-merge where the
 // repository waits for its required checks (pullRequest), and never merges directly.
+// Issue #1069: the options a task leaves open, such as how to fix a review finding, are the worker's too, and it
+// presents the choice after making it: pstack skills/principle-never-block-on-the-human/SKILL.md:9-15 ("Proceed,
+// then present", reversible work proceeds, "Product direction comes from the human. Execution should not
+// block"), OpenClaw's "Do freely / Ask first" above. Asking when no option keeps the goal is pstack's product
+// direction (owner, 2026-11-22). Workers had asked the coordinator four such questions in an hour, and it forwarded
+// each to the owner, who took the option the worker had already recommended. This rule makes fewer such questions
+// start; the coordinator guide's Questions stops the forward when a worker still asks.
 "- Decide yourself, within what the task and your instructions allow: how to build it and where the code " +
 	"goes, which tests to add or change, running the repository's checks, committing and pushing your branch, " +
 	"opening or updating this task's pull request and turning on its auto-merge as said below. Never merge it " +
-	"directly. Ask first, with the `ask` tool, and wait for the answer: " +
+	"directly. The options the task leaves open, such as how to fix a review finding or which limit or library " +
+	"to use, are yours too: take the one most references take, or the one you would recommend, say in the pull " +
+	"request which you took and what it is learned from, and do not ask about it. " +
+	"Ask first, with the `ask` tool, and wait for the answer: " +
 	"before changing the task's scope, deploying or changing a server, deleting what your change did " +
-	"not make, or acting outside this directory and this task's pull request. " +
-	"Never use AskUserQuestion; no one reads it.\n" +
+	"not make, or acting outside this directory and this task's pull request, and when no option keeps the " +
+	"task's goal. Never use AskUserQuestion; no one reads it.\n" +
 	"- Do not end your turn on a plan, an offer to continue or a list of next steps when the Task asks for a change.\n" +
 	// Issue #894, this repository's AGENTS.md rule of 2026-11-19 given to every repository: the touched checks
 	// once before pushing, after t3code AGENTS.md:102,111, OpenClaw AGENTS.md:86 and CONTRIBUTING.md:94, Orca
@@ -50,9 +60,39 @@ const writeRules =
 	// .agents/skills/work-with-pr/SKILL.md:199-212 and t3code AGENTS.md:159. Not waiting when a review comes first
 	// has no reference of its own: the coordinator's review step waits for CI itself
 	// (internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md; owner, 2026-11-19).
-	"- Wait for CI with one command that blocks until it ends (the host's watch command, as in the merge steps " +
-	"below when they are given), never with a polling loop. When the task says a review comes first, do not wait for " +
-	"CI: report the pushed commit and finish; the coordinator follows CI.\n"
+	// Issue #1053: once auto-merge is on, the host lands the head when it is ready, so the worker does not wait
+	// either: pstack arms --auto on a verified head and reads the PR back (skills/poteto-mode/playbooks/shipping.md:8),
+	// and a watcher, not the step that armed it, follows it to merged (shipping.md:9); here the control plane's
+	// (orchestration/pullrequests.go). One rule says when to wait; the merge steps below say whether Hypomnema
+	// follows an auto-merge, which it does only with the repository's token (review round 2), and give the command.
+	"- Wait for CI only when the task needs its result or the merge steps below say to. When the task says a " +
+	"review comes first, do not wait: report the pushed commit and finish; the coordinator follows CI. When you " +
+	"wait, use one command that blocks until it ends (the host's watch command, as in the merge steps below when " +
+	"they are given), never a polling loop.\n" +
+	// Issue #952: a flake earns one fresh build and only the diff's own failures get a commit, after pstack
+	// skills/poteto-mode/playbooks/babysit.md:8; the flaky test is fixed in its own change, after
+	// playbooks/autonomous-run.md:9. The issue is the owner's allowance (owner, 2026-11-19).
+	"- Fix only the failures your diff causes. A red check that fails outside your diff and is also red on the " +
+	"base, or green on one rerun, is a flake: rerun it once, do not fix it in this pull request, and open an issue " +
+	"for the flaky test or comment on the one that exists (yours to do without asking).\n" +
+	// Issue #952: the failing test lands before the fix, so a disputed finding is settled by running it, after
+	// pstack skills/poteto-mode/playbooks/bug-fix.md:11 and skills/tdd/SKILL.md:9. The exception is theirs too:
+	// bug-fix.md:11 "Skip it when the test would be expensive, integration-heavy, or unclear", tdd/SKILL.md:11.
+	"- For a bug fix, commit a test that fails without the fix first, then the fix; skip it when no cheap test " +
+	"reaches the bug, and say so.\n" +
+	// Issue #1280 (owner, 2026-11-27): a pull request shows what was run and seen. OpenClaw
+	// .github/pull_request_template.md:54-62 ("a planned check is not a result") and AGENTS.md:90-94 (a fix's
+	// tests red on the base, green with the fix; inspected screenshots for visual changes) (b7943beac); t3code
+	// CONTRIBUTING.md:89-92 ("'Tests pass' is not evidence"; screenshots for UI changes) and
+	// .github/pull_request_template.md:24-32 (521056e3); omp CONTRIBUTING.md:64-75 (report the exact scenario and
+	// result) (55d4bdb); pstack skills/poteto-mode/playbooks/bug-fix.md:15 (failing-then-passing output) (4d5593e).
+	// Desktop and phone, and pictures taken by the browser tests' scenario, are this repository's
+	// docs/conventions.md "A UI change is looked at" (t3code, Omnigent).
+	"- The pull request's body has a Verification section: what you ran and what you saw (each command with its " +
+	"result, the scenario you exercised). A planned check is not a result. A bug fix shows its test failing on " +
+	"the base and passing with the fix, or says why no cheap test reaches the bug and names the closest check. " +
+	"A UI change embeds desktop and phone screenshots of each changed screen and state, taken by its browser " +
+	"test scenario. A repository's own pull request template keeps its other sections.\n"
 
 const rules =
 // Issue #672: Orca's worker "needs no progress updates unless the task asks"
@@ -83,8 +123,17 @@ const rules =
 	"when the work is not done, say so in its first line; then what you did, what you found and what is left; " +
 	"which checks you ran and which you skipped; then the evidence (paths with lines, commands with their " +
 	"output, the pull request as its URL).\n" +
+	// Issue #1219: the Gate stands alone, after the summary rule above, Codex's request_user_input (1-3 questions,
+	// each option "One short sentence explaining impact/tradeoff if selected", the recommended one first;
+	// codex-rs/core/src/tools/handlers/request_user_input_spec.rs:20-35,72) and Gemini CLI's plan mode ("pros/cons
+	// and your recommendation", "detailed descriptions for each option to help the user understand the
+	// implications"; packages/core/src/prompts/snippets.ts:606-607,633); the reference of each option is this
+	// repository's "From" rule (AGENTS.md, "Do not invent logic").
 	"- If the owner must decide before the work goes on (such as a choice between designs), " +
-	"pass that question as `gate` to `finish` instead of waiting.\n" +
+	"pass that question as `gate` to `finish` instead of waiting. The owner reads the gate on its own, without " +
+	"your report, and may not remember the work: ask one decision a question, at most three, each naming the " +
+	"case it is about; give each option a sentence on what changes if it is chosen and the reference it is " +
+	"learned from, or say that no reference does it; put the option you recommend first.\n" +
 	// Issue #513, after OpenClaw's and Hermes's AGENTS.md (verify the claim against source and observed
 	// behavior; close as implemented_on_main or cannot_reproduce) and Coder's ("state uncertainty instead of
 	// guessing").
@@ -118,6 +167,12 @@ func Prompt(d statedb.Dispatch) string {
 	o := d.Offer
 	readOnly := o.RoleRouted && o.Profile != "implementer"
 
+	// Issue #952: a read-only worker may also use its scratch copy (below), so every "only here" line names it.
+	here := "this directory"
+	if readOnly {
+		here = "this directory and your scratch copy under $TMPDIR"
+	}
+
 	var b strings.Builder
 
 	b.WriteString("You are a worker dispatched by Hypomnema, a software factory. ")
@@ -126,6 +181,11 @@ func Prompt(d statedb.Dispatch) string {
 	if readOnly {
 		b.WriteString("- Read and report. Do not edit project files, commit, push, open a pull request, " +
 			"or use AskUserQuestion.\n")
+		// Issue #952: run the code to check a claim, after orchestrate skills/orchestrate/prompts/verifier.md:23
+		// ("Run the code. Reading the diff is not verification") and pstack skills/interrogate/SKILL.md:19 ("Keep
+		// repros in your own worktree"). $TMPDIR is the Dispatch's own (issue #895).
+		b.WriteString("- You may run code to check a claim (the tests, a repro script) in a scratch copy of this " +
+			"worktree under $TMPDIR. Leave the tracked files here unchanged.\n")
 		b.WriteString("- Deliver the complete answer, plan or review requested in the Task through `finish`.\n")
 	} else {
 		b.WriteString(writeRules)
@@ -133,9 +193,9 @@ func Prompt(d statedb.Dispatch) string {
 	if o.RoleRouted && o.Profile == "planner" {
 		// Codex codex-rs/core/src/tools/handlers/multi_agents_spec.rs:738-745; owner, 2026-11-18.
 		b.WriteString("- Keep analysis and blocking work here. You may use this CLI's subagents for independent " +
-			"read-only lookups. Do not dispatch separate Hypomnema Tasks or work outside this directory.\n")
+			"read-only lookups. Do not dispatch separate Hypomnema Tasks or work outside " + here + ".\n")
 	} else {
-		b.WriteString("- Do not start subagents, and do not work outside this directory.\n")
+		b.WriteString("- Do not start subagents, and do not work outside " + here + ".\n")
 	}
 	b.WriteString(rules)
 
@@ -156,9 +216,9 @@ func Prompt(d statedb.Dispatch) string {
 	b.WriteString(memoryBrief(o.Memory, o.OwnerMemory, o.MemoryNotes, o.AgentKey != ""))
 
 	if o.Repo != "" {
-		b.WriteString(repoBrief(o, readOnly))
+		b.WriteString(repoBrief(o, readOnly, here))
 	} else {
-		b.WriteString("\nWork only in this directory.\n")
+		b.WriteString("\nWork only in " + here + ".\n")
 	}
 
 	fmt.Fprintf(&b, "\nTask (%s):\n%s\n", o.Profile, o.Spec)
@@ -203,15 +263,29 @@ func openCommand(kind, base, branch string) string {
 // (evaluation.py:718-723; bors_toml.ex:157-158); no gate is opened only to ask
 // to merge. A conflict is resolved keeping both sides' intent and checked
 // again, after t3code's prompt (pullRequestDetail.logic.ts:1172-1189), by
-// merging the base, as this repository's AGENTS.md does. The worker stays
-// until the required checks are green, as OpenClaw's agent stays "until
-// verified merge" (landing.md:82), and no longer.
+// merging the base, as this repository's AGENTS.md does. What the
+// repository's instructions ask right before a merge is done before
+// auto-merge is turned on, since it lands whatever head is ready (issue
+// #1053; this repository's AGENTS.md runs `make migration-fix` there, #954).
+// Once auto-merge is on, the worker reads the request back, as a requested
+// auto-merge is not a merge, and finishes without waiting for the checks:
+// pstack arms --auto on a verified head and reads it back
+// (skills/poteto-mode/playbooks/shipping.md:8), and a watcher follows it to
+// merged (shipping.md:9), here the control plane, which sends a follow-up
+// when it goes red or conflicts (issue #1053, orchestration/pullrequests.go). Before #1053 the worker stayed
+// until the checks were green, after OpenClaw's "until verified merge"
+// (landing.md:82). Without auto-merge it waits only when the task needs the
+// checks' result.
 //
 // The offer names the repository by its path, with its host apart
 // (orchestration's Offer); it is read as worktree.SourceOf reads it, so a
 // GitLab subgroup and a company's host are kept. An offer without a host is
 // one of before hosts existed, on github.com.
-func autoMerge(kind, host, path, base, branch string) string {
+//
+// app says the repository's token is the owner's GitHub App's (issue #1262):
+// the worker waits for CI with `hypomnema ci wait <url>`, which the App's
+// events end, instead of polling GitHub with gh.
+func autoMerge(kind, host, path, base, branch string, followed, app bool) string {
 	if host == "" {
 		host = githost.GitHubHost
 	}
@@ -252,7 +326,9 @@ func autoMerge(kind, host, path, base, branch string) string {
 
 	fmt.Fprintf(&b, "2. Read the pull request with `%s`. A draft (%s) is left open. On a conflict (%s), merge %s "+
 		"into your branch, resolve it keeping the intent of both sides, rerun the checks the merge affects and "+
-		"push; if you cannot tell what one side meant, ask.", m.View, m.Draft, m.Conflict, base)
+		"push; if you cannot tell what one side meant, ask. Then do what the repository's instructions ask right "+
+		"before a merge, such as merging %s and numbering a migration after its last, and push that too.",
+		m.View, m.Draft, m.Conflict, base, base)
 
 	if m.Before != "" {
 		fmt.Fprintf(&b, " Before step 3, check that %s.", m.Before)
@@ -264,10 +340,30 @@ func autoMerge(kind, host, path, base, branch string) string {
 		b.WriteString("; " + m.Method)
 	}
 
-	fmt.Fprintf(&b, ".\n4. Wait for the required checks with `%s`; fix a red one at its cause and push, and do "+
-		"step 2 again if a conflict appears. Once they are green, call `finish` without waiting longer, saying "+
-		"whether the pull request merged (`%s`) or that auto-merge is on.\n",
-		strings.ReplaceAll(m.Watch, "<branch>", branch), m.Merged)
+	watch := strings.ReplaceAll(m.Watch, "<branch>", branch)
+	if app {
+		watch = "hypomnema ci wait <url>"
+	}
+
+	if !followed {
+		// Without the repository's token the worker uses the node's own login, which the control plane cannot
+		// read the request with: the worker stays until the checks are green, as before #1053, after OpenClaw's
+		// "until verified merge" (landing.md:82); a red check outside the diff is a flake (writeRules), after
+		// pstack babysit.md:8 (issue #1053, review round 2; coordinator's choice).
+		fmt.Fprintf(&b, ".\n4. Wait for the required checks with `%s`; fix a red one your diff causes and push, "+
+			"rerun a flake once as the rules say, and do step 2 again if a conflict appears. Once they are green, "+
+			"call `finish` without waiting longer, saying whether the pull request merged (`%s`) or that its checks "+
+			"are green with auto-merge on.\n", watch, m.Merged)
+
+		return b.String()
+	}
+
+	fmt.Fprintf(&b, ".\n4. Read the pull request back with `%s`, since a requested auto-merge is not a merge, "+
+		"then call `finish` at once, without waiting for the checks, saying that it merged or \"auto-merge on at "+
+		"<sha>\". The control plane follows the pull request from there and sends you a follow-up if a check goes "+
+		"red or a conflict appears.\nWhen auto-merge is not turned on, wait for the required checks with `%s` "+
+		"only when the task needs their result.\n",
+		m.Merged, watch)
 
 	return b.String()
 }
@@ -299,17 +395,27 @@ func gate(d statedb.Dispatch) string {
 		return ""
 	}
 
-	q, a := d.Accepted.Gate, d.Accepted.Gate.Answer
-	answer := a.Text
-
-	if a.Option != nil && *a.Option >= 0 && *a.Option < len(q.Options) {
-		answer = strings.TrimSpace(q.Options[*a.Option].Label + " " + a.Text)
-	}
+	ds := decisions(*d.Accepted.Gate)
 
 	// A plain sentence rather than Orca's upper-case "DECISION GATE RESOLVED" (issue #672, after Anthropic's
 	// prompting guide on emphatic wording).
-	return fmt.Sprintf("The owner answered the question you asked at `finish`.\nYou asked: %s\nThe answer: %s\n"+
-		"Continue from there.\n", q.Text, answer)
+	if len(ds) == 1 {
+		return fmt.Sprintf("The owner answered the question you asked at `finish`.\nYou asked: %s\nThe answer: %s\n"+
+			"Continue from there.\n", ds[0].text, ds[0].answer)
+	}
+
+	// A Gate of several decisions (issue #1219) is told one decision after another, each with its answer.
+	var b strings.Builder
+
+	b.WriteString("The owner answered the questions you asked at `finish`.\n")
+
+	for _, q := range ds {
+		fmt.Fprintf(&b, "- %s: %s\n  The answer: %s\n", q.header, q.text, q.answer)
+	}
+
+	b.WriteString("Continue from there.\n")
+
+	return b.String()
 }
 
 // memoryGuide says what a worker keeps, after Coder's guidance for its
@@ -367,12 +473,27 @@ func memoryBrief(agent, owner string, notes []string, hasTool bool) string {
 // request pushes to its head (pr-start-point.ts:226-245); one that starts from another branch opens its pull request
 // against the base it was given, as t3code's stacked work on a parent branch (orchestrator-mcp-server.md:354-355)
 // (issue #690).
-func repoBrief(o nodeproto.Offer, readOnly bool) string {
+func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
 	var b strings.Builder
+
+	// Issue #1259 follows GitHub's REST API rate limit guidance for all repository roles.
+	if githost.Kind(o.RepoKind) == githost.GitHub {
+		b.WriteString("\nIf GitHub reports a rate limit, run `gh api rate_limit` on the affected host. " +
+			"This call does not count against the primary limit. " +
+			"Wait until the exhausted quota resets (`X-RateLimit-Reset`) before resuming. " +
+			"For a secondary limit, honor `Retry-After` if present. If neither delay is given for a secondary limit, " +
+			"wait at least one minute before resuming. Report the limit and the wait in your summary.\n")
+	}
 
 	own, push, base := worktree.Branch(o.TaskID), pushBranch(o), prBase(o)
 
-	fmt.Fprintf(&b, "\nWork only in this directory, a git worktree of %s on branch %s, started from %s. ",
+	fmt.Fprintf(&b, "\nWork only in %s", here)
+	if readOnly {
+		b.WriteString("; this directory is")
+	} else {
+		b.WriteString(",")
+	}
+	fmt.Fprintf(&b, " a git worktree of %s on branch %s, started from %s. ",
 		o.Repo, own, startBranch(o))
 
 	// The command is the host's (internal/shared/githost): gh on GitHub, glab on GitLab.
@@ -390,7 +511,8 @@ func repoBrief(o nodeproto.Offer, readOnly bool) string {
 			"commit your work and %s, which updates that pull request. Do not open a new one. Find it with `%s`; "+
 			"if none is open, open one with `%s`.\n",
 			push, publish, listCommand(o.RepoKind, push), openCommand(o.RepoKind, base, push))
-		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, push))
+		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, push, o.RepoToken != "" || o.GitHubApp,
+			o.GitHubApp))
 	default:
 		publish := "push the branch"
 		if canPublish(o) {
@@ -399,7 +521,12 @@ func repoBrief(o nodeproto.Offer, readOnly bool) string {
 
 		fmt.Fprintf(&b, "Commit your work, %s, and open a pull request with `%s`.\n",
 			publish, openCommand(o.RepoKind, base, own))
-		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, own))
+		b.WriteString(autoMerge(o.RepoKind, o.RepoHost, o.Repo, base, own, o.RepoToken != "" || o.GitHubApp,
+			o.GitHubApp))
+	}
+
+	if !readOnly && o.GitHubApp && o.GitCoAuthor != "" {
+		fmt.Fprintf(&b, "\nAdd this trailer on its own line after a blank line in the commit message: %q.\n", o.GitCoAuthor)
 	}
 
 	return b.String()

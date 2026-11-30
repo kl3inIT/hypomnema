@@ -17,6 +17,16 @@ type Video struct {
 	CreatedAt  int64
 }
 
+type VideoMusic struct {
+	ID        string
+	Name      string
+	File      string
+	MediaType string
+	LengthMs  int64
+	Bytes     int64
+	CreatedAt int64
+}
+
 type VideoRevision struct {
 	VideoID     string
 	Rev         int64
@@ -39,4 +49,10 @@ type VideoRevision struct {
 	RequestHash string
 	CreatedAt   int64
 	UpdatedAt   int64
+	Look        string
+	PinProvider string
+	PinVoice    string
+	PinModel    string
+	Speed       float64
+	Attempts    int64
 }

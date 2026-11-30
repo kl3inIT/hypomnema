@@ -51,16 +51,22 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // Aspect is the shape of the video made.
 type Aspect string
 
-// The aspects (issue #818, row 8).
+// The aspects (issue #818, row 8). AppStore is the App Store's app preview for the modern iPhone class, upright, at
+// the exact size Apple accepts (issue #1230, row 4; aidemo's app-store-preview, src/store/presets.ts:44-50).
 const (
 	Portrait  Aspect = "9:16"
 	Landscape Aspect = "16:9"
+	AppStore  Aspect = "886x1920"
 )
+
+// Aspects are the aspects, the default first.
+var Aspects = []Aspect{Portrait, Landscape, AppStore}
 
 // Size is a width and a height in pixels.
 type Size struct {
@@ -75,8 +81,10 @@ func (a Aspect) Size() (Size, error) {
 		return Size{720, 1280}, nil
 	case Landscape:
 		return Size{1280, 720}, nil
+	case AppStore:
+		return Size{886, 1920}, nil
 	default:
-		return Size{}, fmt.Errorf("aspect %q is neither %s nor %s", a, Portrait, Landscape)
+		return Size{}, fmt.Errorf("aspect %q is not one of %s, %s and %s", a, Portrait, Landscape, AppStore)
 	}
 }
 
@@ -98,10 +106,22 @@ type Input struct {
 	Out string
 	// Progress, when set, is told how many scenes are cut and fitted to their voice, after each.
 	Progress func(done int)
+	// Frame is drawn around the picture, on Background (issue #908, rows 10-13); the zero Frame, like full, draws
+	// none, and the picture fills the video as before.
+	Frame      Frame
+	Background Background
+	// Music, when set, is laid under the voice (issue #910); nil for none, and the video's sound is as before.
+	Music *Music
+	// FreeBytes says how much disk the file system of a path has free, checked before the music's bed is made;
+	// nil for platform.FreeBytes.
+	FreeBytes func(path string) (uint64, error)
+	// Cards, when set, puts a title card before the scenes and an end card after them, on Background (issue #1230,
+	// row 1); the scenes, their voice and their rings start after the title card, and the music plays under both.
+	Cards *Cards
 }
 
 // SceneResult is how a scene was made, in the take's time (Keeps) and in the video's (OutStartMs, OutLengthMs,
-// RingAtMs).
+// Ring).
 type SceneResult struct {
 	Scene
 	Keeps       []Span  `json:"keeps"`
@@ -113,8 +133,17 @@ type SceneResult struct {
 	HoldMs      int64   `json:"hold_ms"`
 	OutStartMs  int64   `json:"out_start_ms"`
 	OutLengthMs int64   `json:"out_length_ms"`
-	// RingAtMs is when the tap's ring starts, when the scene has a tap.
-	RingAtMs *int64 `json:"ring_at_ms,omitempty"`
+	// Ring is the tap's ring, when the scene has a tap and the take its screen's size.
+	Ring *Ring `json:"ring,omitempty"`
+}
+
+// Ring is a tap's ring on the video, in its pixels: from AtMs for RingMs, centered at X, Y, Size pixels across
+// (issue #908, row 9: the captions keep clear of it).
+type Ring struct {
+	AtMs int64 `json:"at_ms"`
+	X    int   `json:"x"`
+	Y    int   `json:"y"`
+	Size int   `json:"size"`
 }
 
 // Result is what Compose made.
@@ -123,6 +152,11 @@ type Result struct {
 	LengthMs int64         `json:"length_ms"`
 	Scenes   []SceneResult `json:"scenes"`
 	Warnings []string      `json:"warnings,omitempty"`
+	// Music is the levels the music was mixed at, when the video has music.
+	Music *MusicResult `json:"music,omitempty"`
+	// TitleMs and EndMs are how long the title card and the end card last in the video, 0 for none.
+	TitleMs int64 `json:"title_ms,omitempty"`
+	EndMs   int64 `json:"end_ms,omitempty"`
 }
 
 // encodeArgs are the video encoder's arguments of every pass that encodes.
@@ -145,6 +179,22 @@ func (s segment) endMs() int64 { return s.AtMs + s.LengthMs }
 // Compose makes the video of the take in in.Dir. The MP4 is written in
 // in.Work and renamed to in.Out only once it is whole.
 func Compose(ctx context.Context, tools ffmpeg.Tools, in Input) (Result, error) {
+	if in.Music != nil {
+		if err := in.Music.Check(); err != nil {
+			return Result{}, err
+		}
+	}
+
+	if in.Cards != nil {
+		if err := in.Cards.Check(); err != nil {
+			return Result{}, err
+		}
+
+		if err := in.Background.Check(); err != nil {
+			return Result{}, err
+		}
+	}
+
 	// ffmpeg runs in the work folder: every path it is given is absolute.
 	in, err := absolute(in)
 	if err != nil {
@@ -180,6 +230,9 @@ func Compose(ctx context.Context, tools ffmpeg.Tools, in Input) (Result, error) 
 	}
 
 	c := &composer{run: runner{tools: tools, dir: in.Work}, in: in, size: size, segs: segs, lengthMs: TakeLengthMs(take)}
+	if c.frame, err = frameOf(in.Frame, in.Background, segs, size); err != nil {
+		return Result{}, err
+	}
 
 	for _, sc := range scenes {
 		c.noScreen = c.noScreen || sc.Tap != nil && (in.Screen.Width <= 0 || in.Screen.Height <= 0)
@@ -197,12 +250,56 @@ type composer struct {
 	result   Result
 	// noScreen: the screen's size is not known, and the taps were left out.
 	noScreen bool
+	// frame is where the frame puts the picture; nil for none.
+	frame *Layout
 }
 
-// ring is a tap's ring placed on the video.
-type ring struct {
-	atMs int64
-	x, y int
+// frameOf lays out a frame for a take's segments, all of which must fill its hole; nil for none.
+func frameOf(f Frame, bg Background, segs []segment, size Size) (*Layout, error) {
+	if !f.Framed() {
+		return nil, nil //nolint:nilnil // No frame is no layout, and no error.
+	}
+
+	if err := bg.Check(); err != nil {
+		return nil, err
+	}
+
+	l, err := FrameLayout(f, Size{segs[0].Width, segs[0].Height}, size)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, seg := range segs {
+		if !l.Fits(seg.Width, seg.Height) {
+			return nil, fmt.Errorf("%w: segment %s is %dx%d, and the first %dx%d", ErrTurnedTake, seg.File,
+				seg.Width, seg.Height, segs[0].Width, segs[0].Height)
+		}
+	}
+
+	return &l, nil
+}
+
+// Frameable says whether a take's picture can be drawn in frame f on a video of aspect, as Compose would draw it:
+// nil for no frame; ErrTurnedTake when the take's segments are not all of the first one's shape (issue #908, row
+// 11). It reads only the take's record, so a look is checked when a revision is asked for, before it is made.
+func Frameable(take devicetool.Take, f Frame, bg Background, aspect Aspect) error {
+	if !f.Framed() {
+		return nil
+	}
+
+	size, err := aspect.Size()
+	if err != nil {
+		return err
+	}
+
+	segs, err := segments(take, "")
+	if err != nil {
+		return err
+	}
+
+	_, err = frameOf(f, bg, segs, size)
+
+	return err
 }
 
 func (c *composer) compose(ctx context.Context, scenes []Scene) (Result, error) {
@@ -216,7 +313,7 @@ func (c *composer) compose(ctx context.Context, scenes []Scene) (Result, error) 
 
 	var (
 		sceneFiles []string
-		rings      []ring
+		rings      []Ring
 		cursor     int64
 	)
 
@@ -228,15 +325,14 @@ func (c *composer) compose(ctx context.Context, scenes []Scene) (Result, error) 
 
 		res.OutStartMs = cursor
 
-		if c.noScreen {
-			res.RingAtMs = nil
+		if res.Ring != nil && c.noScreen {
+			res.Ring = nil
 		}
 
-		if res.RingAtMs != nil {
-			at := cursor + *res.RingAtMs
-			res.RingAtMs = &at
+		if res.Ring != nil {
 			x, y := c.place(sc)
-			rings = append(rings, ring{atMs: at, x: x, y: y})
+			res.Ring = &Ring{AtMs: cursor + res.Ring.AtMs, X: x, Y: y, Size: ringSize(c.ringScale())}
+			rings = append(rings, *res.Ring)
 		}
 
 		cursor += res.OutLengthMs
@@ -258,6 +354,14 @@ func (c *composer) compose(ctx context.Context, scenes []Scene) (Result, error) 
 		return Result{}, err
 	}
 
+	if video, err = c.framePicture(ctx, video); err != nil {
+		return Result{}, err
+	}
+
+	if video, err = c.addCards(ctx, video); err != nil {
+		return Result{}, err
+	}
+
 	final, err := c.mux(ctx, video)
 	if err != nil {
 		return Result{}, err
@@ -276,6 +380,15 @@ func (c *composer) compose(ctx context.Context, scenes []Scene) (Result, error) 
 	}
 
 	return c.result, nil
+}
+
+// freeBytes is the free disk of a path's file system, by Input.FreeBytes or the platform's.
+func (c *composer) freeBytes(path string) (uint64, error) {
+	if c.in.FreeBytes != nil {
+		return c.in.FreeBytes(path)
+	}
+
+	return platform.FreeBytes(path)
 }
 
 func (c *composer) warn(format string, args ...any) {
@@ -385,7 +498,7 @@ func (c *composer) scene(
 	if sc.Tap != nil {
 		// The tap's time through the kept spans and the retime, as aidemo places a click (toContent).
 		at := int64(math.Round(math.Min(float64(offsetInKeeps(res.Keeps, sc.TapAtMs))*rt.Factor, rt.StretchedMs)))
-		res.RingAtMs = &at
+		res.Ring = &Ring{AtMs: at}
 	}
 
 	return res, file, nil
@@ -447,8 +560,14 @@ func (c *composer) extractAndConcat(ctx context.Context, keeps []Span, out strin
 	return err
 }
 
-// contain scales a picture to fit the video and pads the rest in black (aidemo's resizeOutput, "contain").
+// contain scales a picture to fit the video and pads the rest in black (aidemo's resizeOutput, "contain"). In a
+// frame, it scales the picture to exactly the hole's size, which its shape fills but for the hole's rounding
+// (issue #908, row 11, from agent-demo-video's scaledSize and MAX_WINDOW_PAD_PX).
 func (c *composer) contain() string {
+	if c.frame != nil {
+		return fmt.Sprintf("scale=%d:%d:flags=lanczos,setsar=1", c.frame.Hole.W, c.frame.Hole.H)
+	}
+
 	w, h := c.size.Width, c.size.Height
 
 	return fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:flags=lanczos,"+
@@ -461,20 +580,36 @@ func (c *composer) place(sc Scene) (int, int) {
 	seg := c.segAt(sc.TapAtMs)
 	sx := float64(sc.Tap.X) * float64(seg.Width) / float64(c.in.Screen.Width)
 	sy := float64(sc.Tap.Y) * float64(seg.Height) / float64(c.in.Screen.Height)
-	s, ox, oy := c.fit(seg)
+	kx, ky, ox, oy := c.fit(seg)
 
-	return int(math.Round(ox + sx*s)), int(math.Round(oy + sy*s))
+	return int(math.Round(ox + sx*kx)), int(math.Round(oy + sy*ky))
 }
 
-// fit is the contain scale of a segment and where its picture starts on the video.
-func (c *composer) fit(seg segment) (float64, float64, float64) {
+// fit is the scale of a segment's picture across and down, and where it starts on the video: contain's, or in a
+// frame the hole's.
+func (c *composer) fit(seg segment) (float64, float64, float64, float64) {
 	if seg.Width <= 0 || seg.Height <= 0 {
-		return 1, 0, 0
+		return 1, 1, 0, 0
+	}
+
+	if l := c.frame; l != nil {
+		return float64(l.Hole.W) / float64(seg.Width), float64(l.Hole.H) / float64(seg.Height),
+			float64(l.Hole.X), float64(l.Hole.Y)
 	}
 
 	s := math.Min(float64(c.size.Width)/float64(seg.Width), float64(c.size.Height)/float64(seg.Height))
 
-	return s, (float64(c.size.Width) - float64(seg.Width)*s) / 2, (float64(c.size.Height) - float64(seg.Height)*s) / 2
+	return s, s, (float64(c.size.Width) - float64(seg.Width)*s) / 2,
+		(float64(c.size.Height) - float64(seg.Height)*s) / 2
+}
+
+// origin is where the picture the scenes are cut at starts on the video: the hole's corner in a frame.
+func (c *composer) origin() (int, int) {
+	if c.frame != nil {
+		return c.frame.Hole.X, c.frame.Hole.Y
+	}
+
+	return 0, 0
 }
 
 // segAt is the segment a time of the take is in, or the last one before it.
@@ -514,14 +649,12 @@ func (c *composer) concatTo(ctx context.Context, parts []string, out, list strin
 }
 
 // drawRings overlays the taps' rings, in passes of at most overlayBatch.
-func (c *composer) drawRings(ctx context.Context, video string, rings []ring) (string, error) {
+func (c *composer) drawRings(ctx context.Context, video string, rings []Ring) (string, error) {
 	if len(rings) == 0 {
 		return video, nil
 	}
 
-	// A ring is sized for a phone's screen as wide as the video shows it.
-	s, _, _ := c.fit(c.segs[0])
-	scale := float64(c.segs[0].Width) * s / dpWidth
+	scale := c.ringScale()
 
 	pattern, err := writeRing(filepath.Join(c.in.Work, "ring"), scale)
 	if err != nil {
@@ -529,6 +662,8 @@ func (c *composer) drawRings(ctx context.Context, video string, rings []ring) (s
 	}
 
 	half := ringSize(scale) / 2
+	// The rings are drawn on the picture before it is framed, and placed on the video.
+	ox, oy := c.origin()
 
 	for b := 0; b*overlayBatch < len(rings); b++ {
 		batch := rings[b*overlayBatch : min(len(rings), (b+1)*overlayBatch)]
@@ -545,9 +680,9 @@ func (c *composer) drawRings(ctx context.Context, video string, rings []ring) (s
 			}
 
 			chain = append(chain,
-				fmt.Sprintf("[%d:v]setpts=PTS-STARTPTS+%.3f/TB[r%d]", k+1, float64(r.atMs)/1000, k),
+				fmt.Sprintf("[%d:v]setpts=PTS-STARTPTS+%.3f/TB[r%d]", k+1, float64(r.AtMs)/1000, k),
 				fmt.Sprintf("[%s][r%d]overlay=x=%d:y=%d:eof_action=pass:repeatlast=0[%s]",
-					prev, k, r.x-half, r.y-half, label))
+					prev, k, r.X-ox-half, r.Y-oy-half, label))
 			prev = label
 		}
 
@@ -564,26 +699,69 @@ func (c *composer) drawRings(ctx context.Context, video string, rings []ring) (s
 	return video, nil
 }
 
+// ringScale is the scale a ring is drawn at: sized for a phone's screen as wide as the video shows it.
+func (c *composer) ringScale() float64 {
+	s, _, _, _ := c.fit(c.segs[0])
+
+	return float64(c.segs[0].Width) * s / dpWidth
+}
+
+// framePicture pads the picture onto the video at the hole and overlays the frame's PNG (aidemo's frame pass,
+// src/compose.ts:939-972); the video as it is without a frame.
+func (c *composer) framePicture(ctx context.Context, video string) (string, error) {
+	if c.frame == nil {
+		return video, nil
+	}
+
+	plate, err := c.writePlate()
+	if err != nil {
+		return "", err
+	}
+
+	out := filepath.Join(c.in.Work, "framed.mp4")
+	args := []string{"-i", video, "-i", plate, "-filter_complex", "[0:v]" + c.frameGraph(1) + "[vout]",
+		"-map", "[vout]", "-an"}
+
+	return out, c.run.ffmpeg(ctx, append(append(args, encodeArgs...), out)...)
+}
+
+// writePlate writes the frame's PNG into the work folder.
+func (c *composer) writePlate() (string, error) {
+	path := filepath.Join(c.in.Work, "frame.png")
+
+	return path, writePNG(path, Plate(*c.frame, c.in.Background))
+}
+
+// frameGraph pads a picture of the hole's size onto the video at the hole, in aidemo's padColor, and overlays
+// the frame's PNG, input number plate.
+func (c *composer) frameGraph(plate int) string {
+	l := c.frame
+
+	return fmt.Sprintf("pad=%d:%d:%d:%d:color=0x0e1322[framed];[framed][%d:v]overlay=0:0:format=auto",
+		l.Size.Width, l.Size.Height, l.Hole.X, l.Hole.Y, plate)
+}
+
 // mux burns the captions, when there are any, and adds the voice: each
 // scene's clip resampled and padded with silence to the length of its scene's
 // video, the clips joined, encoded as AAC (aidemo's assembleNarration and
-// muxAudio).
+// muxAudio). With music, the music is mixed under the voice (music.go); without, the command is the same as
+// before the music (issue #910, row 14).
 func (c *composer) mux(ctx context.Context, video string) (string, error) {
-	args := []string{"-i", video}
-	filters := make([]string, 0, len(c.result.Scenes)+2)
-	labels := make([]string, 0, len(c.result.Scenes))
+	total := c.totalMs()
 
-	for k, sc := range c.result.Scenes {
-		args = append(args, "-i", c.in.Voice[k])
-		sec := float64(sc.OutLengthMs) / 1000
-		filters = append(filters, fmt.Sprintf(
-			"[%d:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=mono,"+
-				"apad=whole_dur=%.3f,atrim=end=%.3f[a%d]", k+1, sec, sec, k))
-		labels = append(labels, fmt.Sprintf("[a%d]", k))
+	if c.in.Music != nil {
+		out, done, err := c.mixMusic(ctx, video, total)
+		if err != nil || done {
+			return out, err
+		}
 	}
 
-	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=0:a=1[aout]", strings.Join(labels, ""), len(labels)))
+	args := []string{"-i", video}
+	for k := range c.result.Scenes {
+		args = append(args, "-i", c.in.Voice[k])
+	}
 
+	filters := c.voiceGraph(1)
 	videoMap, videoCodec := "0:v", []string{"-c:v", "copy"}
 
 	if c.in.Captions != "" {
@@ -594,11 +772,6 @@ func (c *composer) mux(ctx context.Context, video string) (string, error) {
 		// Relative names, read in the work folder: a path in a filter's option needs no escaping then.
 		filters = append(filters, "[0:v]subtitles=filename=captions.ass:fontsdir=fonts[vout]")
 		videoMap, videoCodec = "[vout]", encodeArgs
-	}
-
-	var total int64
-	for _, sc := range c.result.Scenes {
-		total += sc.OutLengthMs
 	}
 
 	out := filepath.Join(c.in.Work, "video.mp4")
@@ -615,6 +788,16 @@ func (c *composer) stageCaptions() error {
 	return stageCaptions(c.in.Captions, c.in.Work, c.run.tools.FontsDir)
 }
 
+// totalMs is the video's length: its scenes', and its cards'.
+func (c *composer) totalMs() int64 {
+	total := c.result.TitleMs + c.result.EndMs
+	for _, sc := range c.result.Scenes {
+		total += sc.OutLengthMs
+	}
+
+	return total
+}
+
 // stageCaptions copies an ASS file and the fonts into a work folder, as captions.ass and fonts/: ffmpeg reads them
 // there by relative names, which need no escaping in a filter's option.
 func stageCaptions(captions, work, fontsDir string) error {
@@ -622,6 +805,11 @@ func stageCaptions(captions, work, fontsDir string) error {
 		return fmt.Errorf("reading the captions: %w", err)
 	}
 
+	return stageFonts(work, fontsDir)
+}
+
+// stageFonts copies the fonts into a work folder, as fonts/.
+func stageFonts(work, fontsDir string) error {
 	fonts := filepath.Join(work, "fonts")
 	if err := os.MkdirAll(fonts, 0o700); err != nil {
 		return err
@@ -675,14 +863,24 @@ func Burn(ctx context.Context, tools ffmpeg.Tools, video, captions, work string)
 	return out, run.ffmpeg(ctx, args...)
 }
 
-// Thumbnail writes a video's first frame as a JPEG.
-func Thumbnail(ctx context.Context, tools ffmpeg.Tools, video, out string) error {
-	return runner{tools: tools}.ffmpeg(ctx, "-i", video, "-frames:v", "1", "-q:v", "3", "-f", "image2", out)
+// Thumbnail writes a video's frame at atMs as a JPEG: its first at 0, and past the title card's fade in when the
+// video opens on one (ThumbnailAtMs).
+func Thumbnail(ctx context.Context, tools ffmpeg.Tools, video, out string, atMs int64) error {
+	args := []string{"-i", video}
+	if atMs > 0 {
+		args = []string{"-ss", ms(atMs), "-i", video}
+	}
+
+	return runner{tools: tools}.ffmpeg(ctx, append(args, "-frames:v", "1", "-q:v", "3", "-f", "image2", out)...)
 }
 
-// LengthMs is a media file's length, in ms, as ffprobe reads it.
-func LengthMs(ctx context.Context, tools ffmpeg.Tools, file string) (int64, error) {
-	return runner{tools: tools}.durationMs(ctx, file)
+// ThumbnailAtMs is where a made video's thumbnail is taken: its first frame, or the title card's first whole one.
+func (r Result) ThumbnailAtMs() int64 {
+	if r.TitleMs == 0 {
+		return 0
+	}
+
+	return int64(math.Min(CardFadeMs, float64(r.TitleMs)/3))
 }
 
 func copyFile(from, to string) error {
@@ -700,6 +898,12 @@ func absolute(in Input) (Input, error) {
 	paths := []*string{&in.Dir, &in.Work, &in.Out}
 	if in.Captions != "" {
 		paths = append(paths, &in.Captions)
+	}
+
+	if in.Music != nil {
+		music := *in.Music
+		in.Music = &music
+		paths = append(paths, &in.Music.File)
 	}
 
 	in.Voice = append([]string(nil), in.Voice...)

@@ -61,6 +61,7 @@ const blocked: Record<string, string> = {
   gate: "it waits for you",
   dispatch_unknown: "its worker's state is unknown",
   needs_auth: "its account needs signing in again",
+  policy_refusal: "its provider refused it for its safety policy",
 }
 
 // The words for an escalation's kind (EscalationKind in internal/controlplane/orchestration/dispatch_types.go).
@@ -73,6 +74,7 @@ const escalations: Record<string, string> = {
   account_cooling: "waits for its account to cool down",
   fallback: "runs on a fallback agent",
   repeated_failure: "keeps failing for the same reason",
+  pull_request: "has news of its pull request",
 }
 
 // The ends a wake-up reports that a Task may come back from, as t3code's notification outcomes.

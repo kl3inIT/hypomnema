@@ -21,6 +21,15 @@ INSERT INTO models (provider, name) VALUES (@provider, @name);
 SELECT m.provider, m.name, p.kind FROM models m JOIN providers p ON p.name = m.provider
 ORDER BY m.provider, m.name;
 
+-- name: HideModel :exec
+INSERT INTO hidden_models (provider, model) VALUES (@provider, @model) ON CONFLICT DO NOTHING;
+
+-- name: ShowModel :exec
+DELETE FROM hidden_models WHERE provider = @provider AND model = @model;
+
+-- name: ListHiddenModels :many
+SELECT provider, model FROM hidden_models ORDER BY provider, model;
+
 -- name: ModelsNamed :many
 SELECT m.provider, m.name, p.kind FROM models m JOIN providers p ON p.name = m.provider
 WHERE m.name = @name ORDER BY m.provider;
@@ -44,10 +53,11 @@ UPDATE profiles SET updated_at = @now, deleted_at = @now WHERE name = @name;
 
 -- name: InsertProfileVersion :exec
 INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, provider, model, effort,
-                              instruction, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis,
-                              memory_request_bytes, preset, created_at)
-VALUES (@id, @profile, @version, @source, @digest, @description, @runtime, @provider, @model, @effort, @instruction,
-        @fallbacks, @skills, @skills_off, @tools, @tools_off, @cpu_request_millis, @memory_request_bytes, @preset, @now);
+                              instructions, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis,
+                              memory_request_bytes, memory_limit_bytes, preset, created_at)
+VALUES (@id, @profile, @version, @source, @digest, @description, @runtime, @provider, @model, @effort, @instructions,
+        @fallbacks, @skills, @skills_off, @tools, @tools_off, @cpu_request_millis, @memory_request_bytes,
+        @memory_limit_bytes, @preset, @now);
 
 -- name: GetProfileVersion :one
 SELECT * FROM profile_versions WHERE id = @id;
@@ -69,11 +79,6 @@ SELECT name FROM providers WHERE api_key_ref = @api_key_ref ORDER BY name;
 
 -- name: CountTasksOfProfileSince :one
 SELECT count(*) FROM tasks WHERE profile = @profile AND created_at >= @since;
-
--- name: CountFallbacksNaming :one
--- The profiles, not deleted, whose current version names a profile among its backups.
-SELECT count(*) FROM profiles p JOIN profile_versions v ON v.id = p.current_version_id
-WHERE p.name <> @profile AND p.deleted_at IS NULL AND (',' || v.fallbacks || ',') LIKE ('%,' || @profile || ',%');
 
 -- name: DeleteProfileVersions :exec
 DELETE FROM profile_versions WHERE profile = @profile;

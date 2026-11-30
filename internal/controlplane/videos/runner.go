@@ -13,6 +13,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/captions"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/compose"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/internal/store"
 )
 
@@ -20,9 +21,9 @@ import (
 // the queued revisions one at a time, apart from any request. It takes a
 // revision by a conditional update from queued to voicing, so that only one
 // runner ever makes it; at its start, a revision found being made (the
-// control plane stopped meanwhile) is failed as interrupted, for the owner
-// to make again, as no paid speech is asked again on its own. A revision has
-// 20 minutes; it does not start with less than 400 MB free. Its files are
+// control plane stopped meanwhile) starts again at voicing, reusing cached
+// speech, until its third stop fails it as interrupted (issue #1328).
+// A revision has 20 minutes; it does not start with less than 400 MB free. Its files are
 // made in videos/<video>/<rev>/.work/ and renamed into place only when the
 // whole MP4 is made, so a failure leaves no MP4. The references keep their
 // jobs in memory and run one (aidemo src/mcp/jobs.ts:91, autodemo
@@ -49,7 +50,16 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// interrupt fails the revisions a control plane that stopped was making.
+// Renders is how many revisions the runner is making. The control socket uses it to drain work before an update.
+func (s *Service) Renders() int {
+	if s.rendering.Load() {
+		return 1
+	}
+
+	return 0
+}
+
+// interrupt recovers the revisions a control plane that stopped was making.
 func (s *Service) interrupt(ctx context.Context) {
 	var rows []store.InterruptRevisionsRow
 
@@ -60,7 +70,7 @@ func (s *Service) interrupt(ctx context.Context) {
 		return err
 	})
 	if err != nil {
-		s.cfg.Logger.ErrorContext(ctx, "failing the revisions a stop interrupted",
+		s.cfg.Logger.ErrorContext(ctx, "recovering the revisions a stop interrupted",
 			slog.String("event", "videos.interrupt_failed"), slog.String("error", err.Error()))
 
 		return
@@ -71,7 +81,7 @@ func (s *Service) interrupt(ctx context.Context) {
 
 		s.cfg.Logger.WarnContext(ctx, "a revision being made was interrupted",
 			slog.String("event", "videos.revision_interrupted"), slog.String("video", r.VideoID),
-			slog.Int64("rev", r.Rev))
+			slog.Int64("rev", r.Rev), slog.Int64("attempts", r.Attempts), slog.String("state", r.State))
 	}
 }
 
@@ -94,6 +104,9 @@ func (s *Service) next(ctx context.Context) bool {
 
 		return false
 	}
+
+	s.rendering.Store(true)
+	defer s.rendering.Store(false)
 
 	n, err := q.ClaimRevision(ctx, store.ClaimRevisionParams{
 		VideoID: r.VideoID, Rev: r.Rev, Now: s.cfg.Clock.Now().UnixMilli(),
@@ -125,6 +138,11 @@ func (s *Service) make(parent context.Context, r store.VideoRevision) {
 	defer cancel()
 
 	rev := revisionOf(r)
+	if r.Attempts > 0 && r.Provider != "" {
+		// Keep the voice chosen before the stop, so the clips already in .voice still match.
+		rev.pin = &voicePin{provider: r.Provider, model: r.Model, voice: r.UsedVoice}
+	}
+
 	log := s.cfg.Logger.With(slog.String("video", r.VideoID), slog.Int("rev", rev.Rev))
 	dir := s.revDir(r.VideoID, rev.Rev)
 	started := time.Now()
@@ -146,8 +164,7 @@ func (s *Service) make(parent context.Context, r store.VideoRevision) {
 	_ = os.RemoveAll(dir)
 
 	if parent.Err() != nil {
-		// The control plane is stopping: the revision stays where it was, and is failed as interrupted at the next
-		// start.
+		// Leave the stage recorded so startup can count the interruption and recover the revision.
 		return
 	}
 
@@ -226,16 +243,19 @@ func (s *Service) build(ctx context.Context, source AudioSource, rev Revision, d
 	stage := func(n int) { s.setProgress(id, rev.Rev, n, total) }
 	stage(0)
 
-	said, err := s.speak(ctx, source, rev.Lines, rev.Voice, stage)
-	if err != nil {
-		return nil, 0, at(Voicing, err)
+	// Who speaks is recorded as soon as the first scene is spoken, so a revision that fails at a later scene is made
+	// again by the same provider and voice, its clips reused (#937).
+	chosen := func(who spoken) error {
+		return s.write(ctx, func(q *store.Queries, now int64) error {
+			return q.SetRevisionVoice(ctx, store.SetRevisionVoiceParams{
+				VideoID: id, Rev: int64(rev.Rev), Provider: who.provider, Model: who.model, UsedVoice: who.voice,
+				Now: now,
+			})
+		})
 	}
 
-	if err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.SetRevisionVoice(ctx, store.SetRevisionVoiceParams{
-			VideoID: id, Rev: int64(rev.Rev), Provider: said.provider, Model: said.model, UsedVoice: said.voice, Now: now,
-		})
-	}); err != nil {
+	said, err := s.speak(ctx, source, rev.Lines, rev.Voice, rev.Speed, rev.pin, stage, chosen)
+	if err != nil {
 		return nil, 0, at(Voicing, err)
 	}
 
@@ -253,9 +273,25 @@ func (s *Service) build(ctx context.Context, source AudioSource, rev Revision, d
 	in := compose.Input{
 		Dir: filepath.Dir(takeJSON), Voice: said.clips, Aspect: compose.Aspect(rev.Aspect),
 		Work: filepath.Join(work, "compose"), Out: filepath.Join(work, "composed.mp4"), Progress: stage,
+		// The look as stored: a revision made before the looks is full, with no frame, as it was (issue #908).
+		Frame: rev.Look.Frame, Background: background(rev.Look),
+		// Its cards on that background (issue #1230, row 1).
+		Cards: rev.Look.Cards,
 	}
 	if take.Screen != nil {
 		in.Screen = compose.Size{Width: take.Screen.Width, Height: take.Screen.Height}
+	}
+
+	// The music its look names is laid under the voice (issue #910, row 14); the track is in the library, as a track
+	// named by a revision being made is not deleted.
+	if m := rev.Look.Music; m != nil && m.Track != musicNone {
+		track, err := store.New(s.db).GetMusic(ctx, m.Track)
+		if err != nil {
+			return nil, 0, at(Composing, fmt.Errorf("reading music track %s: %w", m.Track, err))
+		}
+
+		in.Music = &compose.Music{File: filepath.Join(s.musicDir, track.File), LengthMs: track.LengthMs, GainDB: m.GainDB}
+		in.FreeBytes = s.cfg.FreeBytes
 	}
 
 	made, err := s.cfg.Maker.Compose(ctx, tools, in)
@@ -272,7 +308,8 @@ func (s *Service) build(ctx context.Context, source AudioSource, rev Revision, d
 
 		stage(0)
 
-		ass, err := s.captions(ctx, source, said.clips, made, filepath.Join(work, "captions.ass"), stage)
+		ass, err := s.captions(ctx, tools, source, said.clips, made, rev.Look.Captions,
+			filepath.Join(work, "captions.ass"), stage)
 		if err != nil {
 			return nil, 0, at(Captioning, err)
 		}
@@ -288,7 +325,7 @@ func (s *Service) build(ctx context.Context, source AudioSource, rev Revision, d
 	}
 
 	thumb := filepath.Join(work, thumbFile)
-	if err := s.cfg.Maker.Thumbnail(ctx, tools, final, thumb); err != nil {
+	if err := s.cfg.Maker.Thumbnail(ctx, tools, final, thumb, made.ThumbnailAtMs()); err != nil {
 		return nil, 0, at(last, fmt.Errorf("taking the first frame: %w", err))
 	}
 
@@ -301,14 +338,24 @@ func (s *Service) build(ctx context.Context, source AudioSource, rev Revision, d
 		return nil, 0, at(last, err)
 	}
 
-	return made.Warnings, made.LengthMs, nil
+	warnings := made.Warnings
+	if rev.Look.FellBackFrom != "" {
+		warnings = append(warnings, fellBackWarning(rev.Look.FellBackFrom))
+	}
+
+	if m := rev.Look.Music; m != nil && m.FellBackFrom != nil {
+		warnings = append(warnings, musicFellBackWarning(m.FellBackFrom))
+	}
+
+	return warnings, made.LengthMs, nil
 }
 
 // captions transcribes each scene's clip with its words' times, builds the
-// cues on the video's time and writes them as an ASS file (row 6). done is
-// told how many scenes are transcribed, after each.
-func (s *Service) captions(ctx context.Context, source AudioSource, clips []string, made compose.Result, out string,
-	done func(n int),
+// cues on the video's time and writes them as an ASS file in the look's
+// preset and position (row 6; issue #908). done is told how many scenes are
+// transcribed, after each.
+func (s *Service) captions(ctx context.Context, tools ffmpeg.Tools, source AudioSource, clips []string,
+	made compose.Result, look CaptionsLook, out string, done func(n int),
 ) (string, error) {
 	if len(made.Scenes) != len(clips) {
 		return "", fmt.Errorf("the video has %d scenes and %d clips", len(made.Scenes), len(clips))
@@ -335,8 +382,21 @@ func (s *Service) captions(ctx context.Context, source AudioSource, clips []stri
 		return "", err
 	}
 
-	if err := os.WriteFile(out, []byte(captions.ASS(cues, made.Size.Width, made.Size.Height, captions.Default)),
-		0o600); err != nil {
+	var rings []compose.Ring
+
+	for _, sc := range made.Scenes {
+		if sc.Ring != nil {
+			rings = append(rings, *sc.Ring)
+		}
+	}
+
+	ass, err := captions.Render(ctx, tools, cues, captions.Look{Preset: look.Preset, Position: look.Position},
+		made.Size.Width, made.Size.Height, rings)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.WriteFile(out, []byte(ass), 0o600); err != nil {
 		return "", err
 	}
 

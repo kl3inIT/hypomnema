@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // The Dispatch tests are a table of scenarios in the style of Omnigent's
@@ -41,10 +42,10 @@ func newWorld(t *testing.T) *world {
 
 	w := newSeedWorld(t)
 
-	_, err := w.s.ApplyProvider(t.Context(), "", worldGateway)
+	_, err := w.s.Profiles().ApplyProvider(t.Context(), "", worldGateway)
 	require.NoError(t, err)
 
-	_, _, err = w.s.ApplyProfile(t.Context(), "",
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\n")
 	require.NoError(t, err)
 
@@ -156,7 +157,8 @@ func (w *world) spec() DispatchSpec {
 		return DispatchSpec{NodeID: w.node.ID, Worktree: "/srv/wt/a", Runtime: "codex", AccountRef: w.held.ID}
 	}
 
-	return DispatchSpec{NodeID: w.node.ID, Worktree: "/srv/wt/a", Runtime: "claude", AccountRef: GatewayAccountRef}
+	return DispatchSpec{NodeID: w.node.ID, Worktree: "/srv/wt/a", Runtime: "claude",
+		AccountRef: profilestore.GatewayAccountRef}
 }
 
 func (w *world) advance(d time.Duration) { w.clock.now = w.clock.now.Add(d) }
@@ -504,9 +506,9 @@ func TestReattachRecoversASleepingNode(t *testing.T) {
 	w.heartbeat(c)
 }
 
-// Scenario: the coordinator settled the unknown Dispatch as lost before the
-// node came back. The reattach is refused, the Conversation is closed, and
-// the next Dispatch opens a new one with the recovery note.
+// Scenario: the node came back without the unknown Dispatch, which is settled
+// as lost. A later reattach is refused, the Conversation is closed, and the
+// next Dispatch opens a new one with the recovery note.
 func TestReattachIsRefusedOnceTheOutcomeIsSettled(t *testing.T) {
 	t.Parallel()
 
@@ -515,7 +517,7 @@ func TestReattachIsRefusedOnceTheOutcomeIsSettled(t *testing.T) {
 	d, c := w.start(task.ID)
 	w.loseLease()
 
-	require.NoError(t, w.s.SettleUnknown(t.Context(), d.ID, Settlement{Result: Result{Summary: "no push found"}}))
+	w.connect(nil)
 	got := w.dispatchOf(d.ID)
 	assert.Equal(t, DispatchFailed, got.Status)
 	assert.Equal(t, FailureLost, got.FailureClass)
@@ -570,8 +572,8 @@ func TestProcessThatExitsWithoutAReportIsUnknown(t *testing.T) {
 }
 
 // Scenario: the owner cancels while the worker runs. The Task stays running
-// until the node confirms the stop; a final report during the stop is
-// refused; the confirmation cancels the Task and blocks its dependents.
+// until the node confirms the stop; the confirmation cancels the Task and
+// blocks its dependents.
 func TestCancelWaitsForTheConfirmedStop(t *testing.T) {
 	t.Parallel()
 
@@ -590,7 +592,6 @@ func TestCancelWaitsForTheConfirmedStop(t *testing.T) {
 	require.ErrorIs(t, err, ErrConflict, "no second worker while the first may push")
 
 	assert.True(t, w.heartbeat(c).StopRequested)
-	require.ErrorIs(t, w.finish(c, success("done anyway")), ErrConflict)
 
 	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
 	assert.Equal(t, DispatchCanceled, w.dispatchOf(d.ID).Status)
@@ -613,6 +614,31 @@ func TestExitDuringAStopConfirmsIt(t *testing.T) {
 	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
 	require.NoError(t, w.s.ReportExited(t.Context(), w.again(c)), "an exit during a stop confirms it")
 	assert.Equal(t, map[string]string{"a": "canceled:", "b": "blocked:dependency_failed"}, w.statuses())
+}
+
+// Scenario: issue #1496. The worker finishes before the node hears of the
+// owner's cancel: the final report, which says the worker ended, confirms the
+// stop as an exit does, and the Task ends canceled; the worker's own outcome
+// is muted (Orca's workerReportRefusal during a stop). The node's stop
+// confirmation that may follow is a harmless repeat.
+func TestAFinishDuringAStopConfirmsIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(
+		NewTask{Ref: "a", Profile: "implementer", Spec: "a"},
+		NewTask{Ref: "b", Profile: "reviewer", Spec: "b", DependsOn: []string{"a"}},
+	)
+	d, c := w.start(tasks[0].ID)
+
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
+	require.NoError(t, w.finish(c, success("done anyway")), "a finish during a stop confirms it")
+
+	got := w.dispatchOf(d.ID)
+	assert.Equal(t, DispatchCanceled, got.Status)
+	assert.Nil(t, got.Result, "a stop in flight mutes the worker's outcome")
+	assert.Equal(t, map[string]string{"a": "canceled:", "b": "blocked:dependency_failed"}, w.statuses())
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)), "a later stop confirmation is harmless")
 }
 
 // Scenario: the stop is never confirmed, because the worker ignores it or the
@@ -716,7 +742,7 @@ func TestThirdCountedFailureTripsTheBreaker(t *testing.T) {
 	assert.Equal(t, map[string]string{"a": "failed:", "b": "blocked:dependency_failed"}, w.statuses())
 	assert.Equal(t, "3 failed attempts; the last: worker_error", w.task(a).Result)
 
-	require.NoError(t, w.s.ReopenTask(t.Context(), a))
+	require.NoError(t, w.s.ReopenTask(t.Context(), a, false))
 	assert.Equal(t, map[string]string{"a": "ready:", "b": "pending:"}, w.statuses())
 	assert.Zero(t, w.task(a).FailureCount)
 	assert.Nil(t, w.task(a).NotBefore)
@@ -825,7 +851,7 @@ func TestNeedsAuthIsNeverRetried(t *testing.T) {
 	_, err := w.create(task.ID, w.spec())
 	require.ErrorIs(t, err, ErrConflict)
 
-	require.NoError(t, w.s.ReopenTask(t.Context(), task.ID))
+	require.NoError(t, w.s.ReopenTask(t.Context(), task.ID, false))
 	w.dispatch(task.ID)
 }
 
@@ -929,9 +955,8 @@ func TestStallAndOverrunAreEscalatedNotKilled(t *testing.T) {
 }
 
 // Scenario: nobody can tell what an unknown Dispatch did. Its effects show
-// the push that was intended but not confirmed; abandoning it counts as lost
-// and lists what may still be held on the node.
-func TestAbandonListsWhatMayRemain(t *testing.T) {
+// the push that was intended but not confirmed; an effect is recorded once.
+func TestAnUnknownDispatchKeepsItsEffects(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -939,9 +964,6 @@ func TestAbandonListsWhatMayRemain(t *testing.T) {
 	d, c := w.start(task.ID)
 	ctx := t.Context()
 
-	require.NoError(t, w.s.RecordResource(ctx, w.again(c), Resource{Kind: "worktree", Ref: "/srv/wt/a", Custody: "owned"}))
-	require.NoError(t, w.s.RecordResource(ctx, w.again(c), Resource{Kind: "process", Ref: "pid:42@1", Custody: "owned"}))
-	require.NoError(t, w.s.ReleaseResource(ctx, w.again(c), "process", "pid:42@1"))
 	require.NoError(t, w.s.RecordEffect(ctx, w.again(c),
 		Effect{Seq: 1, Kind: "push", Ref: "feat/login", Phase: EffectIntent}))
 	require.NoError(t, w.s.RecordEffect(ctx, w.again(c), Effect{Seq: 2, Kind: "comment", Ref: "#7", Phase: EffectDone}))
@@ -956,14 +978,5 @@ func TestAbandonListsWhatMayRemain(t *testing.T) {
 		{Seq: 1, Kind: "push", Ref: "feat/login", Phase: EffectIntent},
 		{Seq: 2, Kind: "comment", Ref: "#7", Phase: EffectDone},
 	}, effects)
-
-	held, err := w.s.AbandonDispatch(ctx, d.ID)
-	require.NoError(t, err)
-	assert.Equal(t, []Resource{{Kind: "worktree", Ref: "/srv/wt/a", Custody: "owned"}}, held)
-	assert.Equal(t, DispatchAbandoned, w.dispatchOf(d.ID).Status)
-	assert.Equal(t, 1, w.task(task.ID).FailureCount)
-	assert.Equal(t, CloseInterrupted, w.conversation(d.ConversationID).CloseReason)
-
-	_, err = w.s.AbandonDispatch(ctx, d.ID)
-	require.ErrorIs(t, err, ErrConflict)
+	assert.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
 }

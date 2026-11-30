@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // The Dispatch lifecycle (issue #19, PR 2): the coordinator creates a
@@ -73,8 +74,11 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return fmt.Errorf("%w: task %s waits until %s", ErrConflict, task.ID, millis(task.NotBefore.Int64))
 	case until != 0:
 		return fmt.Errorf("%w: gateway model %s waits until %s", ErrCoolingDown, r.model, millis(until))
-	case gatewayOnly(r.runtime) && !r.gateway:
-		return fmt.Errorf("%w: task %s: %s", ErrInvalid, task.ID, needsGatewayMessage) // issue #381
+	case profilestore.GatewayOnly(r.runtime) && !r.gateway:
+		return fmt.Errorf("%w: task %s: %s", ErrInvalid, task.ID, profilestore.NeedsGatewayMessage) // issue #381
+	case r.moved && spec.Continue:
+		// The routing moved the Task to another entry: its Conversation is of the model it left (issue #1446).
+		return fmt.Errorf("%w: task %s moved to %s: it needs a new conversation", ErrInvalid, task.ID, r.model)
 	case len(r.chain) > 0 && !spec.Continue && r.runtime != spec.Runtime:
 		return fmt.Errorf("%w: role routing selected runtime %s", ErrInvalid, r.runtime)
 	}
@@ -496,60 +500,6 @@ func (s *Service) RecordEffect(ctx context.Context, call NodeCall, e Effect) err
 	})
 }
 
-// resourceKinds lists what a Dispatch can hold on its node.
-var resourceKinds = []string{"worktree", "vault_session", "process"}
-
-// RecordResource records something the Dispatch holds on its node. owned
-// resources are released by the node after the Dispatch settles, unless its
-// Conversation continues; an abandoned Dispatch lists what was not released.
-func (s *Service) RecordResource(ctx context.Context, call NodeCall, r Resource) error {
-	if !slices.Contains(resourceKinds, r.Kind) || r.Ref == "" || (r.Custody != "owned" && r.Custody != "external") {
-		return fmt.Errorf("%w: a resource needs a known kind, a ref and a custody", ErrInvalid)
-	}
-
-	payload := []string{r.Kind, r.Ref, r.Custody}
-
-	return nodeVoid(ctx, s, call, "resource", payload, func(q *store.Queries, now int64, d store.Dispatch) error {
-		if err := checkEpoch(d, call); err != nil {
-			return err
-		}
-
-		if DispatchStatus(d.Status).settled() {
-			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
-		}
-
-		if err := q.RecordResource(ctx, store.RecordResourceParams{
-			DispatchID: d.ID, Kind: r.Kind, Ref: r.Ref, Custody: r.Custody, Now: now,
-		}); err != nil {
-			return fmt.Errorf("recording a resource of %s: %w", d.ID, err)
-		}
-
-		return nil
-	})
-}
-
-// ReleaseResource records that the node released a resource.
-func (s *Service) ReleaseResource(ctx context.Context, call NodeCall, kind, ref string) error {
-	payload := []string{kind, ref}
-
-	return nodeVoid(ctx, s, call, "release", payload, func(q *store.Queries, now int64, d store.Dispatch) error {
-		if err := checkEpoch(d, call); err != nil {
-			return err
-		}
-
-		n, err := q.ReleaseResource(ctx, store.ReleaseResourceParams{Now: now, DispatchID: d.ID, Kind: kind, Ref: ref})
-		if err != nil {
-			return fmt.Errorf("releasing a resource of %s: %w", d.ID, err)
-		}
-
-		if n != 1 {
-			return fmt.Errorf("%w: %s %s of %s is not held", ErrNotFound, kind, ref, d.ID)
-		}
-
-		return nil
-	})
-}
-
 // ReportStopped is the node confirming that the worker stopped after a stop
 // request. Only a confirmed stop cancels the Task (Omnigent never reports a
 // stop it has not confirmed).
@@ -606,20 +556,21 @@ func (s *Service) settleStopped(ctx context.Context, q *store.Queries, now int64
 
 // reportable lists, per Dispatch status, the outcomes a final report may carry.
 // A report from the proven epoch outranks an unknown outcome (Orca's
-// worker-report-admission.ts); a report during a stop is refused.
+// worker-report-admission.ts); during a stop it confirms the stop instead
+// (ReportFinished).
 var reportable = map[DispatchStatus][]FailureClass{
 	// Never executed: the launch failed, or the account was refused before the CLI ran.
 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
-	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited},
-	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited},
+	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
+	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
 	// stop_unknown: the worker finished before it saw the stop.
-	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited},
+	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
 }
 
 // ReportFinished is the worker's final report, relayed by the node. With a
 // Gate, the worker ended to wait for a decision: the Dispatch ends gated and
-// the Task waits for the answer. A settled Dispatch accepts only an identical
-// repeat.
+// the Task waits for the answer. During a stop it confirms the stop. A
+// settled Dispatch accepts only an identical repeat.
 func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) error {
 	if err := validOutcome(o); err != nil {
 		return err
@@ -644,6 +595,14 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return err
 		}
 
+		// The gateway's record of a typed refusal outlives the CLI's words for it (review round 1 of PR #1423).
+		class, err := refusedThroughGateway(ctx, q, d, o.Class)
+		if err != nil {
+			return err
+		}
+
+		o.Class = class
+
 		st := DispatchStatus(d.Status)
 
 		if st.settled() {
@@ -654,6 +613,13 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return fmt.Errorf("%w: dispatch %s already ended as %s", ErrConflict, d.ID, d.Status)
 		}
 
+		// A stop in flight mutes the worker's report, and the worker having ended confirms the stop, as an exit
+		// does (ReportExited; Orca's workerReportRefusal and observeWorkerEnd's settleWorkerStop): the Task is
+		// canceled, or fails with the loop guard's reason and runs again by the breaker's rules (issue #1496).
+		if st == DispatchStopping {
+			return s.settleStopped(ctx, q, now, d)
+		}
+
 		if !slices.Contains(reportable[st], o.Class) {
 			return fmt.Errorf("%w: dispatch %s is %s and cannot end as %q", ErrConflict, d.ID, d.Status, o.Class)
 		}
@@ -662,7 +628,17 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return s.settleGated(ctx, q, now, d, o)
 		}
 
-		return s.settle(ctx, q, now, d, to, o.Class, &o.Result, o.ResetsAt, true)
+		if err := s.settle(ctx, q, now, d, to, o.Class, &o.Result, o.ResetsAt, true); err != nil {
+			return err
+		}
+
+		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new
+		// Conversation. The failure still counts toward the breaker, so a Task that overflows each time stops.
+		if o.ContextOverflow && o.Class == FailureWorkerError {
+			return closeConversation(ctx, q, now, d.ConversationID, CloseContextOverflow)
+		}
+
+		return nil
 	})
 }
 
@@ -756,63 +732,6 @@ func (s *Service) ReattachDispatch(ctx context.Context, call NodeCall, processRe
 		})
 }
 
-// SettleUnknown is the coordinator deciding an unknown Dispatch after checking
-// its effects: it succeeded, or it is lost (a counted failure). The decision is
-// not first-hand, so the Conversation is closed.
-func (s *Service) SettleUnknown(ctx context.Context, id string, st Settlement) error {
-	if st.Succeeded && strings.TrimSpace(st.Result.Summary) == "" {
-		return fmt.Errorf("%w: a success needs a summary", ErrInvalid)
-	}
-
-	return s.write(ctx, func(q *store.Queries, now int64) error {
-		d, err := q.GetDispatch(ctx, id)
-		if err != nil {
-			return notFound(err, "dispatch", id)
-		}
-
-		if !slices.Contains([]DispatchStatus{DispatchUnknown, DispatchStopUnknown}, DispatchStatus(d.Status)) {
-			return fmt.Errorf("%w: dispatch %s is %s, not unknown", ErrConflict, id, d.Status)
-		}
-
-		if st.Succeeded {
-			return s.settle(ctx, q, now, d, DispatchSucceeded, FailureNone, &st.Result, nil, false)
-		}
-
-		return s.settle(ctx, q, now, d, DispatchFailed, FailureLost, &st.Result, nil, false)
-	})
-}
-
-// AbandonDispatch gives up finding out what an unknown Dispatch did. The Task
-// counts it as lost, and the resources it may still hold are returned.
-func (s *Service) AbandonDispatch(ctx context.Context, id string) ([]Resource, error) {
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		d, err := q.GetDispatch(ctx, id)
-		if err != nil {
-			return notFound(err, "dispatch", id)
-		}
-
-		return s.settle(ctx, q, now, d, DispatchAbandoned, FailureNone, nil, nil, false)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	all, err := s.ListResources(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-
-	held := []Resource{}
-
-	for _, r := range all {
-		if r.ReleasedAt == nil {
-			held = append(held, r)
-		}
-	}
-
-	return held, nil
-}
-
 // settle ends a Dispatch and moves its Task in the same transaction. A Task
 // whose cancel was requested is canceled whatever the outcome. firstHand is
 // false when the coordinator decided instead of the worker; the Conversation
@@ -825,7 +744,7 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return notFound(err, "conversation", d.ConversationID)
 	}
 	var knownGatewayReset bool
-	if class == FailureRateLimited && conv.AccountRef == GatewayAccountRef {
+	if class == FailureRateLimited && conv.AccountRef == profilestore.GatewayAccountRef {
 		resetsAt, knownGatewayReset, err = gatewayReset(ctx, q, now, d, conv)
 		if err != nil {
 			return err
@@ -867,7 +786,8 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return err
 	}
 
-	if to == DispatchFailed {
+	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), never as a repeated failure.
+	if to == DispatchFailed && class != FailurePolicyRefusal {
 		if err := raiseRepeatedFailure(ctx, q, now, d); err != nil {
 			return err
 		}
@@ -932,7 +852,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 ) error {
 	switch to {
 	case DispatchSucceeded:
-		return completeTask(ctx, q, now, d.TaskID, result.Summary)
+		return s.completeTask(ctx, q, now, d.TaskID, result.Summary)
 	case DispatchCanceled:
 		return cancelNow(ctx, q, now, d.TaskID)
 	case DispatchGated:
@@ -950,6 +870,8 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	switch class {
 	case FailureNeedsAuth:
 		return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedNeedsAuth, "")
+	case FailurePolicyRefusal:
+		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
 		until := now + RateLimitCooldown.Milliseconds()
 		if resetsAt != nil {
@@ -972,7 +894,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return err
 		}
 
-		if !may || (conv.AccountRef == GatewayAccountRef && d.RoleChain == "") {
+		if !may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "") {
 			if err := q.SetTaskNotBefore(ctx, store.SetTaskNotBeforeParams{
 				NotBefore: sql.NullInt64{Int64: until, Valid: true}, Now: now, ID: d.TaskID,
 			}); err != nil {
@@ -1027,12 +949,13 @@ func stalledAttempts(ctx context.Context, q *store.Queries, taskID string) (bool
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
 	until int64,
 ) error {
-	if conv.AccountRef == GatewayAccountRef {
+	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
 	}
 
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: conv.Runtime, AccountRef: conv.AccountRef, Until: until, Reason: string(FailureRateLimited),
+		Runtime: conv.Runtime, AccountRef: conv.AccountRef, Until: until, Code: CoolingRateLimit,
+		Reason: string(FailureRateLimited),
 	}); err != nil {
 		return fmt.Errorf("cooling down %s/%s: %w", conv.Runtime, conv.AccountRef, err)
 	}
@@ -1358,21 +1281,6 @@ func (s *Service) ListEffects(ctx context.Context, dispatchID string) ([]Effect,
 		out = append(out, Effect{
 			Seq: int(r.Seq), Kind: r.Kind, Ref: r.Ref, Phase: EffectPhase(r.Phase), Payload: r.Payload.String,
 		})
-	}
-
-	return out, nil
-}
-
-// ListResources returns what a Dispatch holds or held on its node.
-func (s *Service) ListResources(ctx context.Context, dispatchID string) ([]Resource, error) {
-	rows, err := s.read().ListResources(ctx, dispatchID)
-	if err != nil {
-		return nil, fmt.Errorf("listing resources: %w", err)
-	}
-
-	out := make([]Resource, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, Resource{Kind: r.Kind, Ref: r.Ref, Custody: r.Custody, ReleasedAt: optionalTime(r.ReleasedAt)})
 	}
 
 	return out, nil

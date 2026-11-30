@@ -24,9 +24,10 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
-	shippedrelease "github.com/kl3inIT/hypomnema/internal/shared/release"
 	"github.com/kl3inIT/hypomnema/internal/shared/skillpack"
 )
 
@@ -36,13 +37,16 @@ const writeTimeout = 10 * time.Second
 type Server struct {
 	svc    *orchestration.Service
 	logger *slog.Logger
-	// hostToken returns the token of a git host for a Dispatch; nil when the
-	// control plane wired none. The node API may not open a secret itself
-	// (issue #66).
-	hostToken func(ctx context.Context, host, path string) (string, bool)
+	// hostToken returns the token of a git host for a Dispatch, with the
+	// account it belongs to; nil when the control plane wired none. The node
+	// API may not open a secret itself (issue #66).
+	hostToken func(ctx context.Context, host, path string) (HostCredential, bool)
 	// modelKey makes the model gateway's key for a Dispatch; nil when the
 	// control plane wired none.
 	modelKey func(ctx context.Context, dispatchID, model string) (string, bool)
+	// modelSizes gives a model's context window and largest output as the
+	// gateway knows them (issue #1019); nil when the control plane wired none.
+	modelSizes func(ctx context.Context, model string) (window, output int64, ok bool)
 	// agentKey makes a Dispatch's own key to the agent API, for the
 	// Connections its Run may use; nil when the control plane wired none.
 	agentKey func(ctx context.Context, dispatchID string, uses []string) (string, bool)
@@ -59,6 +63,16 @@ type Server struct {
 	// plane wired none.
 	phoneHeld func(ctx context.Context) bool
 
+	// diskAlert tells the owner a node is still out of disk after trimming, or has recovered (issue #1017); nil
+	// when the control plane wired none.
+	diskAlert func(ctx context.Context, alert orchestration.DiskAlert)
+	// diskReports orders a node's disk reports with the alerts they make, and diskAlerts holds, by node, at most the
+	// alert being told now and the latest one made since: one sender a node, so a recovery is never told before its
+	// drop, and what waits is the node's latest state, not every change (client-go's workqueue keeps an item dirty
+	// once while it is processed, util/workqueue/queue.go:210-221,243-264,306-319).
+	diskReports sync.Mutex
+	diskAlerts  map[string][]orchestration.DiskAlert
+
 	// releaseURL is where a node finds its releases, sent at hello.
 	releaseURL string
 
@@ -70,9 +84,15 @@ type Server struct {
 	answers map[string]*pendingAnswer
 	// devices are the states of their phones nodes said last, by node id (device.go).
 	devices map[string]nodeproto.DeviceState
-	// storeGuides are the nodes that said at their last hello that they write no guides of their own
-	// (HelloRequest.StoreGuides), kept in memory as devices are: a node says hello before each socket.
-	storeGuides map[string]bool
+	// questionParts are the nodes that said at their last hello that they tell a worker every decision of a
+	// question (HelloRequest.QuestionParts, issue #1219), kept in memory as devices are: a node says hello before
+	// each socket.
+	questionParts map[string]bool
+	// githubApp are the nodes that said at their last hello that they give a worker a fresh token of the owner's
+	// GitHub App at each use (HelloRequest.GitHubApp, issue #1262), kept as questionParts is.
+	githubApp map[string]bool
+	// githubAppIdentity gives the App's bot and fallback owner for an offer that can use the App's token.
+	githubAppIdentity func(ctx context.Context, host, path string) (bot, owner githost.Identity)
 	// deviceCalls are the phone tools' calls nodes have been sent, by request id (device.go).
 	deviceCalls map[string]*pendingDevice
 	// takeFiles takes the takes' files nodes upload, and takesHeld settles those a node holds at hello (takes.go).
@@ -86,12 +106,37 @@ type Server struct {
 func New(svc *orchestration.Service, logger *slog.Logger) *Server {
 	return &Server{svc: svc, logger: logger, sessions: map[string]*session{}, streams: map[string]*pendingStream{},
 		answers: map[string]*pendingAnswer{}, devices: map[string]nodeproto.DeviceState{},
-		storeGuides: map[string]bool{}, deviceCalls: map[string]*pendingDevice{}, execs: map[string]*pendingExec{}}
+		questionParts: map[string]bool{}, githubApp: map[string]bool{}, deviceCalls: map[string]*pendingDevice{},
+		execs: map[string]*pendingExec{}}
 }
 
+// HostCredential is what an offer is given to act on its repository's host:
+// the token, and the account it belongs to when that is known (issue #991),
+// which the worker's commits then name.
+//
+// Pending is set while that account is being read: it is closed when the read
+// ends, and the offer is held until then, or until identityWait.
+type HostCredential struct {
+	Token    string
+	Identity githost.Identity
+	Pending  <-chan struct{}
+}
+
+// identityWait bounds how long an offer is held for its token's account to be read (issue #991); the control plane's
+// read itself gives up sooner.
+const identityWait = 15 * time.Second
+
 // WithHostTokens sets where an offer's git host token comes from.
-func (s *Server) WithHostTokens(token func(ctx context.Context, host, path string) (string, bool)) *Server {
+func (s *Server) WithHostTokens(token func(ctx context.Context, host, path string) (HostCredential, bool)) *Server {
 	s.hostToken = token
+
+	return s
+}
+
+// WithGitHubApp sets which offers go as the owner's GitHub App's (issue #1262).
+func (s *Server) WithGitHubApp(identity func(ctx context.Context, host, path string) (bot, owner githost.Identity),
+) *Server {
+	s.githubAppIdentity = identity
 
 	return s
 }
@@ -110,16 +155,11 @@ func (s *Server) WithRuntimeTools(tools func(os, arch string) []nodeproto.Tool) 
 	return s
 }
 
-// runtimeToolsSince is the first node release that installs the agent CLIs (issue #107): one before it cannot
-// install a release file that is a bare binary, nor one of omp's size, and would fetch it again every five minutes.
-const runtimeToolsSince = "v0.9.17"
-
-// toolsFor are the tools a node of this system and this version is told to have: the agent CLIs when it can
-// install them, then the Integrations' tools.
-func (s *Server) toolsFor(ctx context.Context, os, arch, version string) []nodeproto.Tool {
+// toolsFor are the tools a node of this system is told to have: the agent CLIs, then the Integrations' tools.
+func (s *Server) toolsFor(ctx context.Context, os, arch string) []nodeproto.Tool {
 	var out []nodeproto.Tool
 
-	if s.runtimeTools != nil && !shippedrelease.Newer(runtimeToolsSince, version) {
+	if s.runtimeTools != nil {
 		out = append(out, s.runtimeTools(os, arch)...)
 	}
 
@@ -130,36 +170,72 @@ func (s *Server) toolsFor(ctx context.Context, os, arch, version string) []nodep
 	return out
 }
 
-// guidesSaid records whether a node writes no guides of its own.
-func (s *Server) guidesSaid(nodeID string, store bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// WithDiskAlerts sets how the owner is told of a node's out-of-disk episode and its recovery.
+func (s *Server) WithDiskAlerts(tell func(ctx context.Context, alert orchestration.DiskAlert)) *Server {
+	s.diskAlert = tell
 
-	if !store {
-		delete(s.storeGuides, nodeID)
+	return s
+}
+
+// reportDisk keeps a heartbeat's disk sample and queues the alert it makes, in the order the samples were kept.
+func (s *Server) reportDisk(ctx context.Context, nodeID string, disk nodeproto.DiskSpace) error {
+	s.diskReports.Lock()
+	defer s.diskReports.Unlock()
+
+	alert, err := s.svc.ReportNodeDisk(ctx, nodeID, disk)
+	if alert != nil && s.diskAlert != nil {
+		s.queueDiskAlert(ctx, nodeID, *alert)
+	}
+
+	return err
+}
+
+// queueDiskAlert queues an alert of a node for its sender, starting one when none runs. diskReports is held.
+func (s *Server) queueDiskAlert(ctx context.Context, nodeID string, alert orchestration.DiskAlert) {
+	if s.diskAlerts == nil {
+		s.diskAlerts = map[string][]orchestration.DiskAlert{}
+	}
+
+	queued := s.diskAlerts[nodeID]
+	if len(queued) == 2 {
+		queued[1] = alert
 
 		return
 	}
 
-	s.storeGuides[nodeID] = true
+	s.diskAlerts[nodeID] = append(queued, alert)
+
+	if len(queued) == 0 {
+		// Told apart from the session, as sending to a channel may take seconds the node's messages do not wait.
+		go s.tellDiskAlerts(context.WithoutCancel(ctx), nodeID)
+	}
 }
 
-// skillsFor are the skills of an offer as a node is sent them. A node of a
-// release before issue #536 writes the guides of its Run's Integrations and
-// of the phone itself and names them in the worker's first message, so it is
-// sent none of the skills that require something, which are those guides:
-// its worker gets each guide once, from the node, until the node takes the
-// release that leaves them to the store.
-func (s *Server) skillsFor(nodeID string, skills []nodeproto.Skill) []nodeproto.Skill {
-	s.mu.Lock()
-	store := s.storeGuides[nodeID]
-	s.mu.Unlock()
+// tellDiskAlerts tells a node's queued alerts one after another, and ends when none is left. The latest state is
+// told only when it differs from the alert just told: a drop and its recovery that came while the owner was told of
+// the drop before them leave nothing new to tell.
+func (s *Server) tellDiskAlerts(ctx context.Context, nodeID string) {
+	for {
+		s.diskReports.Lock()
+		queued := s.diskAlerts[nodeID]
+		if len(queued) == 0 {
+			delete(s.diskAlerts, nodeID)
+			s.diskReports.Unlock()
 
-	if store {
-		return skills
+			return
+		}
+		s.diskReports.Unlock()
+
+		s.diskAlert(ctx, queued[0])
+
+		s.diskReports.Lock()
+		rest := s.diskAlerts[nodeID][1:]
+		if len(rest) > 0 && rest[0].Recovered == queued[0].Recovered {
+			rest = rest[1:]
+		}
+		s.diskAlerts[nodeID] = rest
+		s.diskReports.Unlock()
 	}
-
-	return slices.DeleteFunc(slices.Clone(skills), func(sk nodeproto.Skill) bool { return len(sk.Requires) > 0 })
 }
 
 // WithPhone sets how an offer learns whether workers are given a phone.
@@ -181,6 +257,15 @@ func (s *Server) WithToolNames(names func(ctx context.Context, dispatchID, key s
 func (s *Server) WithAgentKeys(key func(ctx context.Context, dispatchID string, uses []string) (string, bool),
 ) *Server {
 	s.agentKey = key
+
+	return s
+}
+
+// WithModelSizes sets where an offer's model sizes come from: the gateway's context window and largest output of a
+// model, in tokens, and whether it knows them (issue #1019).
+func (s *Server) WithModelSizes(sizes func(ctx context.Context, model string) (window, output int64, ok bool),
+) *Server {
+	s.modelSizes = sizes
 
 	return s
 }
@@ -296,6 +381,9 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	if t := req.TempIsolation; t != nil {
 		hello.TempIsolation = &orchestration.TempIsolation{On: t.On, Reason: t.Reason}
 	}
+	if m := req.MemoryLimit; m != nil {
+		hello.MemoryLimit = &orchestration.MemoryLimit{On: m.On, Reason: m.Reason}
+	}
 	for _, rt := range req.Runtimes {
 		hello.Runtimes = append(hello.Runtimes, orchestration.RuntimeInfo{
 			Runtime: rt.Runtime, Path: rt.Path, Version: rt.Version,
@@ -320,18 +408,23 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.deviceSaid(n.ID, req.DeviceState)
-	s.guidesSaid(n.ID, req.StoreGuides)
+	s.partsSaid(n.ID, req.QuestionParts)
+	s.appSaid(n.ID, req.GitHubApp)
 	endTakes, dropTakes := s.settleTakes(r.Context(), n.ID, req)
 
 	resp := nodeproto.HelloResponse{
 		NodeID: n.ID, Dispositions: make([]nodeproto.Disposition, 0, len(dispositions)),
 		HeartbeatAfterMs: nodeproto.HeartbeatEvery.Milliseconds(),
 		GitHosts:         s.gitHosts(r.Context()),
-		Tools:            s.toolsFor(r.Context(), req.System.OS, req.System.Arch, req.DaemonVersion),
+		Tools:            s.toolsFor(r.Context(), req.System.OS, req.System.Arch),
 		ReleaseURL:       s.releaseURL,
 		// The node looks for its release at once when this is newer than its own (issue #783).
 		ControlPlaneVersion: platform.Version,
 		EndTakes:            endTakes, DropTakes: dropTakes,
+		// This control plane keeps a question's several decisions (issue #1219).
+		QuestionParts: true,
+		// The node makes it its workers' slice's MemoryMax (issue #1313).
+		WorkerMemoryMax: s.workerMemoryMax(r.Context(), n.ID),
 	}
 	for _, d := range dispositions {
 		resp.Dispositions = append(resp.Dispositions, nodeproto.Disposition{DispatchID: d.DispatchID, Kind: string(d.Kind)})
@@ -348,6 +441,21 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		s.logger.WarnContext(r.Context(), "writing hello response",
 			slog.String("event", "nodeapi.hello_write_failed"), slog.String("error", err.Error()))
 	}
+}
+
+// workerMemoryMax is the memory all of a node's workers may use together, its allocatable memory (issue #1313). A
+// failure to read it is logged and says nothing: the node keeps the ceiling it last applied.
+func (s *Server) workerMemoryMax(ctx context.Context, nodeID string) *int64 {
+	n, err := s.svc.WorkerMemoryMax(ctx, nodeID)
+	if err != nil {
+		s.logger.WarnContext(ctx, "reading a node's memory ceiling",
+			slog.String("event", "nodeapi.memory_ceiling_failed"), slog.String("node_id", nodeID),
+			slog.String("error", err.Error()))
+
+		return nil
+	}
+
+	return &n
 }
 
 func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
@@ -373,10 +481,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 
 	sess := &session{
 		srv: s, conn: conn, nodeID: n.ID, tokenID: tokenID,
-		os: n.System.OS, arch: n.System.Arch, version: n.System.DaemonVersion,
+		os: n.System.OS, arch: n.System.Arch,
 		cancel:  cancel,
 		out:     make(chan nodeproto.Message, 64),
 		offered: map[string]bool{}, stopped: map[string]bool{}, answered: map[string]bool{},
+		identityWaits: map[string]<-chan struct{}{}, identityDeadline: map[string]time.Time{},
+		identityRead: make(chan identityEnded),
 	}
 	s.take(ctx, sess)
 	defer s.drop(sess)
@@ -425,15 +535,28 @@ type session struct {
 	nodeID string
 	// tokenID is the token the node connected with; a heartbeat is refused once it is revoked.
 	tokenID string
-	// os, arch and version are the node's system and release, for the tools it is told to have.
-	os, arch, version string
-	cancel            context.CancelFunc
-	out               chan nodeproto.Message
+	// os and arch are the node's system, for the tools it is told to have.
+	os, arch string
+	cancel   context.CancelFunc
+	out      chan nodeproto.Message
 
 	// What this connection already sent; a new connection sends all again.
 	offered  map[string]bool
 	stopped  map[string]bool
 	answered map[string]bool
+
+	// The offers held while their token's account is read (issue #991), by Dispatch: identityWaits the read each
+	// waits for, identityDeadline when its hold ends (identityWait after it was first held). identityRead says a
+	// wait ended: the offer is looked at again. Only the session's loop reads and writes the maps.
+	identityWaits    map[string]<-chan struct{}
+	identityDeadline map[string]time.Time
+	identityRead     chan identityEnded
+}
+
+// identityEnded is the end of an offer's wait for one read of its token's account.
+type identityEnded struct {
+	dispatchID string
+	read       <-chan struct{}
 }
 
 func (c *session) replaced(ctx context.Context) {
@@ -483,6 +606,11 @@ func (c *session) run(ctx context.Context) error {
 			}
 		case <-wake:
 		case <-drain.C:
+		case ended := <-c.identityRead:
+			// The end of a read the offer no longer waits for (its token was replaced) changes nothing.
+			if c.identityWaits[ended.dispatchID] == ended.read {
+				delete(c.identityWaits, ended.dispatchID)
+			}
 		}
 
 		if err := c.push(ctx); err != nil {
@@ -515,6 +643,54 @@ func (c *session) read(ctx context.Context, in chan<- nodeproto.Message) error {
 			return nil
 		}
 	}
+}
+
+// holdForIdentity says whether an offer is held while its token's account is read. It is held for the read its
+// credential names now, beside the loop, until that read ends or identityWait has passed since the offer was first
+// held; then identityRead says so and the offer is looked at again. A token replaced meanwhile names another read:
+// the offer then waits for that one, within the same limit, so it never goes out with the new token and without its
+// account because the old token's read ended. An offer whose limit has passed goes now, without the account, which
+// is said.
+func (c *session) holdForIdentity(ctx context.Context, dispatchID string, pending <-chan struct{}) bool {
+	deadline, held := c.identityDeadline[dispatchID]
+	if !held {
+		deadline = time.Now().Add(identityWait)
+		c.identityDeadline[dispatchID] = deadline
+	}
+
+	left := time.Until(deadline)
+	if left <= 0 {
+		c.srv.logger.WarnContext(ctx, "the account of a git host's token was not read in time; this Dispatch goes "+
+			"without it and its worker commits as its node's git configuration says",
+			slog.String("dispatch", dispatchID))
+
+		return false
+	}
+
+	if c.identityWaits[dispatchID] == pending {
+		return true
+	}
+
+	c.identityWaits[dispatchID] = pending
+
+	go func() {
+		timer := time.NewTimer(left)
+		defer timer.Stop()
+
+		select {
+		case <-pending:
+		case <-timer.C:
+		case <-ctx.Done():
+			return
+		}
+
+		select {
+		case c.identityRead <- identityEnded{dispatchID: dispatchID, read: pending}:
+		case <-ctx.Done():
+		}
+	}()
+
+	return true
 }
 
 func (c *session) write(ctx context.Context) error {
@@ -565,19 +741,52 @@ func (c *session) push(ctx context.Context) error {
 			continue
 		}
 
-		c.offered[o.DispatchID] = true
-
 		// The token is read when the offer is sent and is kept nowhere in the control plane but the vault.
 		if c.srv.hostToken != nil && o.RepoHost != "" {
-			if token, ok := c.srv.hostToken(ctx, o.RepoHost, o.Repo); ok {
-				o.RepoToken = token
+			if cred, ok := c.srv.hostToken(ctx, o.RepoHost, o.Repo); ok {
+				// The account it belongs to goes with it, so the worker commits as that account (issue #991): an
+				// offer whose account is being read waits for it, beside this loop.
+				if cred.Pending != nil && c.holdForIdentity(ctx, o.DispatchID, cred.Pending) {
+					continue
+				}
+
+				o.RepoToken = cred.Token
+				if cred.Identity.Known() {
+					o.GitName, o.GitEmail = cred.Identity.Name, cred.Identity.Email
+				}
 			}
 		}
 
+		// App offers carry identities only. A node that can refresh App tokens asks for one at each use.
+		if c.srv.githubAppIdentity != nil && o.RepoHost != "" && c.srv.takesAppTokens(c.nodeID) {
+			bot, owner := c.srv.githubAppIdentity(ctx, o.RepoHost, o.Repo)
+			if bot.Known() {
+				o.RepoToken, o.GitHubApp = "", true
+				o.GitCommitterName, o.GitCommitterEmail = bot.Name, bot.Email
+				if o.GitEmail == "" || !strings.EqualFold(o.GitName, owner.Name) {
+					o.GitName, o.GitEmail = bot.Name, bot.Email
+					if owner.Known() {
+						o.GitCoAuthor = "Co-authored-by: " + owner.Name + " <" + owner.Email + ">"
+					}
+				}
+			}
+		}
+
+		c.offered[o.DispatchID] = true
+		delete(c.identityWaits, o.DispatchID)
+		delete(c.identityDeadline, o.DispatchID)
+
 		// So is the gateway's key: made now, for this Dispatch and its model only.
-		if c.srv.modelKey != nil && o.AccountRef == orchestration.GatewayAccountRef {
+		if c.srv.modelKey != nil && o.AccountRef == profilestore.GatewayAccountRef {
 			if key, ok := c.srv.modelKey(ctx, o.DispatchID, o.Model); ok {
 				o.ModelKey = key
+			}
+		}
+
+		// And the model's sizes, so its CLI compacts before the window is full (issue #1019).
+		if c.srv.modelSizes != nil && o.AccountRef == profilestore.GatewayAccountRef && o.Model != "" {
+			if window, output, ok := c.srv.modelSizes(ctx, o.Model); ok {
+				o.ModelContextWindow, o.ModelMaxOutput = window, output
 			}
 		}
 
@@ -605,7 +814,8 @@ func (c *session) push(ctx context.Context) error {
 			o.Tools = c.srv.toolNames(ctx, o.DispatchID, o.AgentKey)
 		}
 
-		o.Skills = c.srv.skillsFor(c.nodeID, o.Skills)
+		// This control plane keeps a question's several decisions, so the node lets the worker ask them (issue #1219).
+		o.QuestionParts = true
 		if o.Device == "" {
 			android := skillpack.Requirement(skillpack.RequiresDevice, nodeproto.DeviceAndroid)
 			o.Skills = slices.DeleteFunc(slices.Clone(o.Skills), func(sk nodeproto.Skill) bool {
@@ -638,7 +848,7 @@ func (c *session) push(ctx context.Context) error {
 
 		c.answered[a.ID] = true
 
-		if err := c.send(ctx, nodeproto.TypeAnswer, a); err != nil {
+		if err := c.send(ctx, nodeproto.TypeAnswer, c.srv.questionFor(c.nodeID, a)); err != nil {
 			return err
 		}
 	}
@@ -702,7 +912,7 @@ func (c *session) stats(ctx context.Context, payload json.RawMessage) {
 	}
 
 	if hb.Disk != nil {
-		if diskErr := c.srv.svc.NodeDisk(ctx, c.nodeID, *hb.Disk); diskErr != nil {
+		if diskErr := c.srv.reportDisk(ctx, c.nodeID, *hb.Disk); diskErr != nil {
 			err = errors.Join(err, diskErr)
 		}
 	}
@@ -735,7 +945,7 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 
 		return c.send(ctx, nodeproto.TypeHeartbeatAck, nodeproto.HeartbeatAck{
 			HeartbeatAfterMs: nodeproto.HeartbeatEvery.Milliseconds(), GitHosts: c.srv.gitHosts(ctx),
-			Tools: c.srv.toolsFor(ctx, c.os, c.arch, c.version),
+			Tools: c.srv.toolsFor(ctx, c.os, c.arch), WorkerMemoryMax: c.srv.workerMemoryMax(ctx, c.nodeID),
 		})
 	case nodeproto.TypeReport:
 		var r nodeproto.Report

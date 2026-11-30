@@ -11,6 +11,9 @@ VALUES (@id, @secret_id, @version_number, @payload_keys, @encryption_scheme, @ke
 -- name: GetSecretByName :one
 SELECT * FROM secrets WHERE name = @name;
 
+-- name: GetSecretsByName :many
+SELECT * FROM secrets WHERE name IN (sqlc.slice('names'));
+
 -- name: GetSecretByID :one
 SELECT * FROM secrets WHERE id = @id;
 
@@ -56,3 +59,6 @@ DELETE FROM secret_refresh_leases WHERE secret_id = @secret_id AND owner_token =
 
 -- name: DeleteSecretVersionsBefore :exec
 DELETE FROM secret_versions WHERE secret_id = @secret_id AND version_number < @version_number;
+
+-- name: GetSecretVersionsByID :many
+SELECT * FROM secret_versions WHERE id IN (sqlc.slice('ids'));

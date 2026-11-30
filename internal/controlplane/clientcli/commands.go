@@ -3,6 +3,7 @@ package clientcli
 import (
 	"flag"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
@@ -23,14 +24,18 @@ var commands = []command{
 	},
 	{
 		name: "run", args: "<objective>", min: 1, max: -1,
-		summary: "create a Run with one Task and follow it until the Task ends",
+		summary: "create a Run with one Task and follow it until the Task ends; from a bot's chat, a Run that goes " +
+			"to another bot's chat (routed_by) takes no Task from this one: use runs create and hand it off",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
 			fs.String("base", "", "branch the worktree starts from (default main)")
-			fs.String("chat", "", "the chat to wake (default: this Bot's chat or the main Bot's main chat)")
+			fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
+				"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+
+				"chat of the bot that owns the repository; else the main bot's main chat)")
 			fs.String("profile", "", "profile of the Task (default implementer)")
 			fs.String("runtime", "", "runtime, instead of the profile's")
-			fs.String("model", "", "model, instead of the profile's")
+			fs.String("model", "", "model as <provider>/<model>, such as opencode-go/deepseek-v4-pro, instead of "+
+				"the profile's")
 			fs.Bool("detach", false, "create the Run and return without following it")
 			fs.String("use", "", "accounts the workers may use, as integration:label separated by commas, such as google:work")
 		},
@@ -41,7 +46,9 @@ var commands = []command{
 		flags: func(fs *flag.FlagSet) {
 			fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
 			fs.String("base", "", "branch the worktrees start from (default main)")
-			fs.String("chat", "", "the chat to wake (default: this Bot's chat or the main Bot's main chat)")
+			fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
+				"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+
+				"chat of the bot that owns the repository; else the main bot's main chat)")
 			fs.String("objective-file", "", "read the objective from this file, or - for standard input")
 			fs.String("key", "", "idempotency key; repeat a create whose result was lost with the same key")
 			fs.String("use", "", "accounts the workers may use, as integration:label separated by commas, such as google:work")
@@ -106,7 +113,8 @@ var commands = []command{
 			fs.String("start-from", "", "branch the worktree starts from instead of the Run's base")
 			fs.String("pr-base", "", "with --start-from: start_from (default, stacked) or run_base")
 			fs.String("runtime", "", "runtime, instead of the profile's")
-			fs.String("model", "", "model, instead of the profile's")
+			fs.String("model", "", "model as <provider>/<model>, such as opencode-go/deepseek-v4-pro, instead of "+
+				"the profile's")
 			fs.String("effort", "", "effort, instead of the profile's")
 			fs.String("key", "", "idempotency key; repeat a create whose result was lost with the same key")
 			jsonFlag(fs)
@@ -211,6 +219,12 @@ var commands = []command{
 		flags:   jsonFlag, run: chatsRemove,
 	},
 	{
+		name: "chats main", args: "<chat>", min: 1, max: 1,
+		summary: "make a chat its Bot's main chat, the one `hypomnema chat` and a click on the Bot open; " +
+			"not a Routine's or a Lark chat (owner)",
+		flags: jsonFlag, run: chatsMain,
+	},
+	{
 		name: "hosts list", summary: "the git hosts a Run can be on", flags: jsonFlag, run: hostsList,
 	},
 	{
@@ -223,18 +237,28 @@ var commands = []command{
 		run: hostsAdd,
 	},
 	{
-		name: "hosts token set", args: "<host>", min: 1, max: 1,
-		summary: "the same as `integrations connect <host>` with the label default (owner)",
-		flags: func(fs *flag.FlagSet) {
-			fs.String("token-file", "", "the file holding the token, or - for standard input")
-			jsonFlag(fs)
-		},
-		run: hostsTokenSet,
+		name: "hosts app", summary: "the owner's GitHub App: whether it is registered, the repositories it is " +
+			"installed on and the last delivery it was sent; it is registered in the browser at " +
+			"/api/v1/integrations/github/app/setup (owner)",
+		flags: jsonFlag, run: hostsApp,
 	},
 	{
-		name: "hosts token rm", args: "<host>", min: 1, max: 1,
-		summary: "the same as `integrations disconnect <host>:default` (owner)",
-		flags:   jsonFlag, run: hostsTokenRemove,
+		name: "hosts app sync", summary: "read again from GitHub the repositories the GitHub App is installed on (owner)",
+		flags: jsonFlag, run: hostsAppSync,
+	},
+	{
+		name: "hosts app test", summary: "ask GitHub to send the GitHub App's latest delivery again, as a test (owner)",
+		flags: jsonFlag, run: hostsAppTest,
+	},
+	{
+		name: "ci wait", args: "<pr>", min: 1, max: 1,
+		summary: "wait for a pull request's required checks to end, on the GitHub App's events, without calling " +
+			"GitHub; exits 0 when they passed or it merged, 1 when one failed or it closed, 8 when still pending at " +
+			"--timeout; a repository the App is not installed on is waited for with `gh pr checks --watch`",
+		flags: func(fs *flag.FlagSet) {
+			fs.Duration("timeout", 2*time.Hour, "give up after this long (0: no limit)")
+		},
+		run: ciWait,
 	},
 	{
 		name: "hosts rm", args: "<host>", min: 1, max: 1,
@@ -283,6 +307,9 @@ var commands = []command{
 			fs.String("location", "", "for bigquery: where jobs run, such as US (default: the dataset's)")
 			fs.String("max-bytes", "", "for bigquery: the most one query may bill on demand, such as 10GiB "+
 				"(default 10GiB)")
+			fs.String("chats", "", "on or off: whether your Bots may use the account in chats, as `integrations "+
+				"chats` sets it (default: a new account of your own, a phone you link or yourself at lark, starts "+
+				"on, every other off; one connected again keeps its own)")
 			jsonFlag(fs)
 		},
 		run: integrationsConnect,
@@ -393,8 +420,9 @@ var commands = []command{
 	},
 	{
 		name: "integrations chats", args: "<integration>:<label> on|off", min: 2, max: 2,
-		summary: "let the coordinator use an account in chats, and give it to its Runs, or stop it (owner)",
-		flags:   jsonFlag, run: integrationsChats,
+		summary: "let the coordinator use an account in chats, and give it to its Runs, or stop it; first chosen " +
+			"while connecting, with --chats (owner)",
+		flags: jsonFlag, run: integrationsChats,
 	},
 	{
 		name: "integrations proxy", args: "<integration>:<label> <proxy>|off", min: 2, max: 2,
@@ -505,21 +533,24 @@ var commands = []command{
 		flags:   jsonFlag, run: larkChannelPersonRemove,
 	},
 	{
-		name: "bots list", summary: "the bots: each a model, a persona and a memory", flags: jsonFlag, run: botsList,
+		name: "bots list", summary: "the bots: each a model, instructions and a memory", flags: jsonFlag, run: botsList,
 	},
 	{
-		name: "bots show", args: "<bot>", min: 1, max: 1, summary: "a bot's model, persona and memory",
+		name: "bots show", args: "<bot>", min: 1, max: 1, summary: "a bot's model, instructions and memory",
 		flags: jsonFlag, run: botsShow,
 	},
 	{
 		name: "bots set", args: "<bot>", min: 1, max: 1,
 		summary: "change a bot's settings, or make a bot of that name; what is left out stays (owner, or the main bot)",
 		flags: func(fs *flag.FlagSet) {
-			fs.String("provider", "", "the provider of the model, when more than one offers it")
-			fs.String("model", "", "the model pi runs for the bot; empty for pi's default")
-			fs.String("fallbacks", "", "ordered gateway models as provider/model, separated by commas; empty clears them")
+			fs.String("provider", "", "the provider of the model; or name both in --model as <provider>/<model>")
+			fs.String("model", "", "the model pi runs for the bot, as <provider>/<model> or with --provider; empty "+
+				"for pi's default")
+			fs.String("fallbacks", "", "ordered gateway models as provider/model, separated by commas, tried when the "+
+				"Bot's model is out of capacity, limited, refused or out of credits; empty clears them")
 			fs.String("effort", "", "the reasoning effort: low, medium, high, xhigh or max")
-			fs.String("persona-file", "", "a file with what the bot is and how it behaves, or - for standard input")
+			fs.String("instructions-file", "", "a file with what the bot is and how it behaves, or - for standard input")
+			fs.String("persona-file", "", "--instructions-file under its name until 2026-11-28, kept for one release")
 			fs.String("skills", "", "the skills the bot gets beside those for everyone, separated by commas; \"\" for none")
 			fs.String("skills-off", "", "the skills for everyone the bot does not get, separated by commas; \"\" for none")
 			fs.String("preset", "", "tool family preset: full (default) or report")
@@ -534,11 +565,26 @@ var commands = []command{
 				"slug separated by commas, such as prod=8,9; label= for none, label=all for every one")
 			fs.String("tool-display", "", "what its chats show of its tool calls: off (none), on (each tool's name) "+
 				"or full (arguments, output and time as well)")
+			fs.String("owner-accounts", "", "what it may do with the owner's own accounts (owner only): use, or read, "+
+				"which refuses every write and send through his Lark sign-in, Google, Zalo and WhatsApp")
 			fs.Int("guarantee", 0, "its guaranteed share of the room, in workers across every node: 1 to 64 (4 for a "+
 				"new bot); it may use more when the others leave room free")
+			fs.String("repos", "", "the repositories whose work it owns, as runs create --repo takes them, separated "+
+				"by commas; \"\" for none (owner only): a Run created on one goes to its chat, and a repository has "+
+				"one owning bot")
 			jsonFlag(fs)
 		},
 		run: botsSet,
+	},
+	{
+		name: "bots versions", args: "<bot>", min: 1, max: 1,
+		summary: "a bot's saved settings, newest first, with who saved each and when",
+		flags:   jsonFlag, run: botsVersions,
+	},
+	{
+		name: "bots restore", args: "<bot> <version id>", min: 2, max: 2,
+		summary: "save one of a bot's versions again; its name and memory stay (owner, or the main bot)",
+		flags:   jsonFlag, run: botsRestore,
 	},
 	{
 		name: "bots rename", args: "<bot> <new name>", min: 2, max: 2,
@@ -556,7 +602,7 @@ var commands = []command{
 	},
 	{
 		name: "bots prompt", args: "<bot>", min: 1, max: 1,
-		summary: "what pi is given about a bot when it starts for a chat: the persona and the memory",
+		summary: "what pi is given about a bot when it starts for a chat: the instructions and the memory",
 		flags: func(fs *flag.FlagSet) {
 			fs.Bool("group", false, "for the chat of a Lark group: without the memory, and saying who writes there")
 		},
@@ -743,7 +789,7 @@ var commands = []command{
 		summary: "revoke a view-only link at once (owner)", flags: jsonFlag, run: artifactUnshare,
 	},
 	{
-		name: "memory show", summary: "a memory: a bot's, an agent's (--agent) or the one about the owner (--owner)",
+		name: "memory show", summary: "a memory: a bot's, a profile's (--profile) or the one about the owner (--owner)",
 		flags: memoryFlags, run: memoryShow,
 	},
 	{
@@ -766,7 +812,7 @@ var commands = []command{
 		flags:   memoryFlags, run: memoryChange(memoryRemove),
 	},
 	{
-		name: "memory ls", summary: "the notes of a bot's or an agent's memory, with their sizes",
+		name: "memory ls", summary: "the notes of a bot's or a profile's memory, with their sizes",
 		flags: notesFlags, run: notesList,
 	},
 	{
@@ -782,7 +828,8 @@ var commands = []command{
 		flags: notesFlags, run: notesRm,
 	},
 	{
-		name: "repos list", summary: "the repositories registered under a name", flags: jsonFlag, run: reposList,
+		name: "repos list", summary: "the repositories registered under a name, each with the bot whose chat takes " +
+			"its Runs", flags: jsonFlag, run: reposList,
 	},
 	{
 		name: "repos add", args: "<repo>", min: 1, max: 1,
@@ -821,15 +868,17 @@ var commands = []command{
 		flags: jsonFlag, run: reposRemove,
 	},
 	{
-		name: "profiles routing", summary: "show the effective role and Task-kind mapping as YAML",
-		flags: jsonFlag, run: profilesRouting,
+		name: "roles routing", aliases: []string{"profiles routing"},
+		summary: "show the effective role and Task-kind mapping as YAML",
+		flags:   jsonFlag, run: profilesRouting,
 	},
 	{
-		name: "profiles routing-apply", args: "<file>", min: 1, max: 1,
+		name: "roles routing-apply", aliases: []string{"profiles routing-apply"}, args: "<file>", min: 1, max: 1,
 		summary: "validate and replace the role routing YAML (owner)", run: profilesRoutingApply,
 	},
 	{
-		name: "profiles metrics", summary: "settled attempts and cost by role, kind and chain entry (owner)",
+		name: "roles metrics", aliases: []string{"profiles metrics"},
+		summary: "settled attempts and cost by role, kind and chain entry (owner)",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("since", "", "start of the period in RFC3339 (default: 14 days ago)")
 			jsonFlag(fs)
@@ -855,7 +904,7 @@ var commands = []command{
 	},
 	{
 		name: "profiles rm", args: "<profile>", min: 1, max: 1,
-		summary: "delete a profile no unfinished task, backup or bot's workers list names; one used before is " +
+		summary: "delete a profile no unfinished task or bot's workers list names; one used before is " +
 			"hidden and kept for its runs, and applying it again brings it back (owner)",
 		flags: jsonFlag, run: profilesRemove,
 	},
@@ -879,7 +928,7 @@ var commands = []command{
 		flags: jsonFlag, run: browserStatus,
 	},
 	{
-		name: "takes list", summary: "the takes agents filmed of the phone, the newest first (owner)",
+		name: "takes list", summary: "the takes agents filmed of the phone or the browser, the newest first (owner)",
 		flags: jsonFlag, run: takesList,
 	},
 	{
@@ -915,13 +964,62 @@ var commands = []command{
 		summary: "make an available take into a video, or a new revision of its video, made in the background (owner)",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("title", "", "the video's title on its first make (default the take's)")
-			fs.String("aspect", "", "9:16 or 16:9 (default 9:16)")
+			fs.String("template", "", "a template from `videos templates`: its aspect, captions, look and cards")
+			fs.String("aspect", "", "9:16, 16:9 or 886x1920 (default the template's first, else 9:16)")
 			fs.Bool("no-captions", false, "make it without captions")
 			fs.String("voice", "", "the voice to speak with (default each provider's, from `audio voice`)")
+			fs.Float64("speed", 0, "the speed every line is spoken at, 0.7 to 1.3 (left out: the provider's own)")
+			lookFlags(fs)
+			musicFlags(fs)
 			fs.String("key", "", "idempotency key; repeat a make whose result was lost with the same key")
 			jsonFlag(fs)
 		},
 		run: videosMake,
+	},
+	{
+		name: "videos look", args: "<video_id> <rev>", min: 2, max: 2,
+		summary: "make a made revision again in another look, with its voice; only the flagged parts change (owner)",
+		flags: func(fs *flag.FlagSet) {
+			lookFlags(fs)
+			musicFlags(fs)
+			fs.String("key", "", "idempotency key; repeat a request whose result was lost with the same key")
+			jsonFlag(fs)
+		},
+		run: videosLook,
+	},
+	{
+		name: "videos retry", args: "<video_id> <rev>", min: 2, max: 2,
+		summary: "make a failed revision again as it was asked: its lines, look and voice (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("key", "", "idempotency key; repeat a request whose result was lost with the same key")
+			jsonFlag(fs)
+		},
+		run: videosRetry,
+	},
+	{
+		name:    "videos looks",
+		summary: "the caption presets, backgrounds and chromes a look is chosen from, and the default look (owner)",
+		flags:   jsonFlag, run: videosLooks,
+	},
+	{
+		name:    "videos templates",
+		summary: "the templates a video is made from: length, aspects, cards and the sections' words (owner)",
+		flags:   jsonFlag, run: videosTemplates,
+	},
+	{
+		name: "videos preview", args: "<take_id>", min: 1, max: 1,
+		summary: "save a look sample of a take as a JPEG: the look over its picture at the first step (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("template", "", "a template from `videos templates`, the look resolved as a make with it")
+			fs.String("aspect", "", "9:16, 16:9 or 886x1920 (default the template's first, else 9:16)")
+			fs.Bool("no-captions", false, "without captions")
+			fs.Int("rev", 0, "start from this revision's look and line, as `videos look` does")
+			fs.String("card", "", "draw the look's title or end card in place of the picture: title or end")
+			lookFlags(fs)
+			fs.String("out", "", "the file to write (default <take_id>-look.jpg)")
+			jsonFlag(fs)
+		},
+		run: videosPreview,
 	},
 	{
 		name: "videos request-changes", args: "<video_id> <rev>", min: 2, max: 2,
@@ -943,6 +1041,24 @@ var commands = []command{
 		name: "videos delete", args: "<video_id>", min: 1, max: 1,
 		summary: "delete a video, its revisions and their files; refused while one is being made (owner)",
 		flags:   jsonFlag, run: videosDelete,
+	},
+	{
+		name: "videos music list", summary: "the music library a video's music is chosen from, with its quota (owner)",
+		flags: jsonFlag, run: videosMusicList,
+	},
+	{
+		name: "videos music add", args: "<file>", min: 1, max: 1, long: true,
+		summary: "upload a track to the music library: mp3, m4a, wav, flac or ogg, 10 s to 20 min, at most 64 MB (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("name", "", "the track's name (default the file's name without its extension)")
+			jsonFlag(fs)
+		},
+		run: videosMusicAdd,
+	},
+	{
+		name: "videos music rm", args: "<music_id>", min: 1, max: 1,
+		summary: "delete a track of the music library; refused while a revision being made has it (owner)",
+		flags:   jsonFlag, run: videosMusicRemove,
 	},
 	{
 		name: "videos download", args: "<video_id> <rev>", min: 2, max: 2,
@@ -1197,6 +1313,104 @@ var commands = []command{
 			jsonFlag(fs)
 		},
 		run: meetingsFix,
+	},
+	{
+		name: "inbox list", summary: "the inbox's to-dos, by due then added; closed, snoozed and stale ones are left out",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("state", "", "only these states, separated by commas: proposed, open, doing, review, done, "+
+				"dropped, duplicate")
+			fs.String("who", "", "only those of me, unknown, bot:<bot id> or a person's name")
+			fs.String("source", "", "only those from owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, "+
+				"meeting or github")
+			fs.String("project", "", "only those of this project, by its name or id; none for those without one")
+			fs.String("due-from", "", "only those due from this time (YYYY-MM-DD[ HH:MM], this machine's zone)")
+			fs.String("due-to", "", "only those due before this time")
+			fs.Bool("needs-you", false, "only those that need you now")
+			fs.Bool("snoozed", false, "snoozed ones too")
+			fs.Bool("closed", false, "closed ones too")
+			fs.Bool("stale", false, "stale proposals too: proposed and untouched for three days")
+			fs.String("cursor", "", "the next page, as the previous one printed")
+			fs.Int("limit", 0, "how many (default 200)")
+			jsonFlag(fs)
+		},
+		run: inboxList,
+	},
+	{
+		name: "inbox show", args: "<todo_id>", min: 1, max: 1, summary: "a to-do with its history",
+		flags: jsonFlag, run: inboxShow,
+	},
+	{
+		name: "inbox add", args: "<title>", min: 1, max: 1,
+		summary: "add a to-do: by hand for the owner, from its chat for a bot",
+		flags: func(fs *flag.FlagSet) {
+			inboxFlags(fs)
+			fs.String("key", "", "idempotency key; repeat an add whose result was lost with the same key")
+			jsonFlag(fs)
+		},
+		run: inboxAdd,
+	},
+	{
+		name: "inbox edit", args: "<todo_id>", min: 1, max: 1,
+		summary: "change a to-do's title, notes, due, who, priority or project",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("title", "", "the title")
+			inboxFlags(fs)
+			jsonFlag(fs)
+		},
+		run: inboxEdit,
+	},
+	{
+		name: "inbox accept", args: "<todo_id>", min: 1, max: 1, summary: "open a proposed to-do (owner)",
+		flags: jsonFlag, run: inboxAccept,
+	},
+	{
+		name: "inbox done", args: "<todo_id>", min: 1, max: 1, summary: "close a to-do as done",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("evidence", "", "a URL that shows it is done")
+			fs.String("reason", "", "a word on how")
+			jsonFlag(fs)
+		},
+		run: inboxDone,
+	},
+	{
+		name: "inbox drop", args: "<todo_id> <reason>", min: 2, max: 2, summary: "close a to-do as dropped, with why",
+		flags: jsonFlag, run: inboxDrop,
+	},
+	{
+		name: "inbox duplicate", args: "<todo_id> <of_todo_id>", min: 2, max: 2,
+		summary: "close a to-do as a duplicate of another (owner)", flags: jsonFlag, run: inboxDuplicate,
+	},
+	{
+		name: "inbox snooze", args: "<todo_id> <until>", min: 2, max: 2,
+		summary: "hide a to-do until YYYY-MM-DD[ HH:MM] in this machine's zone, or off to show it again (owner)",
+		flags:   jsonFlag, run: inboxSnooze,
+	},
+	{
+		name: "inbox reopen", args: "<todo_id>", min: 1, max: 1, summary: "open a closed to-do again (owner)",
+		flags: jsonFlag, run: inboxReopen,
+	},
+	{
+		name: "inbox chats", args: "[<integration>:<label>]", max: 1,
+		summary: "the owner's accounts whose chats the secretary reads, or one's chats with whether it reads each (owner)",
+		flags:   inboxChatFilterFlags, run: inboxChats,
+	},
+	{
+		name: "inbox chats set", args: "<integration>:<label> [<chat_id>[,<chat_id>...]] on|off", min: 2, max: 3,
+		summary: "set whether the secretary reads one chat, a list of chat IDs, or the filtered list (owner)",
+		flags: func(fs *flag.FlagSet) {
+			inboxChatFilterFlags(fs)
+			fs.Bool("shown", false, "set the first 500 shown chats, even without search or filters")
+		},
+		run: inboxChatsSet,
+	},
+	{
+		name:    "inbox chats move",
+		summary: "move the chat ids of a Bot's thu-ky/filters.json dropChats into the owner's choices, once (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("bot", "", "the Bot whose folder holds thu-ky/filters.json, by name or id (default the main Bot)")
+			jsonFlag(fs)
+		},
+		run: inboxChatsMove,
 	},
 	{
 		name: "skills list", summary: "the skills the owner added, each at its newest revision",

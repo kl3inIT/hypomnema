@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +71,22 @@ func TestFakeBridge(t *testing.T) {
 			write(map[string]any{"id": req.ID, "result": map[string]any{"uid": "100", "name": "Owner"}})
 		case "groups":
 			write(map[string]any{"id": req.ID, "result": []any{map[string]any{"id": "g1", "name": "Báo giá"}}})
+		// Who is in a group, as bridge.mjs's members gives it; a group Zalo does not give is an error.
+		case "members":
+			var p struct {
+				Params struct {
+					Group string `json:"group"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(in.Bytes(), &p)
+
+			if p.Params.Group != "g1" {
+				write(map[string]any{"id": req.ID, "error": "Zalo gives no group " + p.Params.Group})
+
+				continue
+			}
+
+			write(map[string]any{"id": req.ID, "result": map[string]any{"name": "Báo giá", "ids": []string{"200", "300"}}})
 		// A group's past in two pages, the second its start; the first has a photo (zca-js getCloudMessage).
 		case "groupHistory":
 			var p struct {
@@ -116,13 +134,18 @@ func TestFakeBridge(t *testing.T) {
 			}
 
 			write(map[string]any{"id": req.ID, "result": map[string]any{"next": "", "messages": []any{}}})
-		// A send answers an id that says what it was given: a quote, and a file there at the time.
+		// A send answers an id that says what it was given: a quote, mentions, and a file there at the time.
 		case "send":
 			var p struct {
 				Params struct {
-					Path  string          `json:"path"`
-					Quote json.RawMessage `json:"quote"`
-					Group bool            `json:"group"`
+					Path     string          `json:"path"`
+					Quote    json.RawMessage `json:"quote"`
+					Group    bool            `json:"group"`
+					Mentions []struct {
+						Pos int    `json:"pos"`
+						UID string `json:"uid"`
+						Len int    `json:"len"`
+					} `json:"mentions"`
 				} `json:"params"`
 			}
 			_ = json.Unmarshal(in.Bytes(), &p)
@@ -134,6 +157,10 @@ func TestFakeBridge(t *testing.T) {
 
 			if len(p.Params.Quote) > 0 {
 				id += "-quote"
+			}
+
+			for _, m := range p.Params.Mentions {
+				id += fmt.Sprintf("-tag:%d:%s:%d", m.Pos, m.UID, m.Len)
 			}
 
 			result := map[string]any{"textId": id}
@@ -519,6 +546,47 @@ func TestTheAccountSendsAsTheOwnerAndKeepsIt(t *testing.T) {
 	require.ErrorIs(t, err, orchestration.ErrNotFound, "a chat not kept is said so")
 }
 
+// Scenario: issue #1200. A text the owner sends in a group tags the members it names: each goes to zca-js where
+// the text writes "@" and his name, counted in UTF-16 units as JavaScript counts a string, beside the quote of the
+// message it answers. A direct chat tags nobody (zca-js tags only in a group), and a tag the text does not write is
+// refused before anything is sent.
+func TestATextTagsTheMembersItNamesInAGroup(t *testing.T) {
+	svc := fakeService(t, "plain")
+	ctx := t.Context()
+	require.NoError(t, svc.mirror.saveSession(ctx, "100", "Owner", []byte(`{"imei":"i1"}`)))
+
+	acc, err := svc.Open(ctx, "100")
+	require.NoError(t, err)
+	t.Cleanup(acc.Close)
+
+	eventually(t, "the group and the direct chat kept", func() bool {
+		group, err := acc.Messages(ctx, messaging.Query{Chat: "g1", ID: "m1"})
+		direct, derr := acc.Messages(ctx, messaging.Query{Chat: "u9"})
+
+		return err == nil && derr == nil && len(group) == 1 && len(direct) > 0
+	})
+
+	lan := messaging.Tag{ID: "200", At: 0, Len: len("@Lan Anh"), Name: "Lan Anh"}
+
+	sent, err := acc.Send(ctx, messaging.Outgoing{Chat: "g1", Text: "@Lan Anh dạ vâng chị", ReplyTo: "m1",
+		Tags: []messaging.Tag{lan}})
+	require.NoError(t, err)
+	assert.Equal(t, "s-group-quote-tag:0:200:8", sent.ID, "@Lan Anh at 0, 8 long, with the quote")
+
+	text := "Dạ 😀 @Lan Anh"
+	sent, err = acc.Send(ctx, messaging.Outgoing{Chat: "g1", Text: text,
+		Tags: []messaging.Tag{{ID: "200", At: strings.Index(text, "@"), Len: len("@Lan Anh"), Name: "Lan Anh"}}})
+	require.NoError(t, err)
+	assert.Equal(t, "s-group-tag:6:200:8", sent.ID, "ạ is one UTF-16 unit and 😀 two, not their bytes")
+
+	sent, err = acc.Send(ctx, messaging.Outgoing{Chat: "u9", Text: "@Lan Anh dạ", Tags: []messaging.Tag{lan}})
+	require.NoError(t, err)
+	assert.Equal(t, "s", sent.ID, "a direct chat tags nobody")
+
+	_, err = acc.Send(ctx, messaging.Outgoing{Chat: "g1", Text: "Lan Anh dạ", Tags: []messaging.Tag{lan}})
+	require.Error(t, err, "a tag where the text writes no @ is refused")
+}
+
 // A file that went before its text failed is said, with its id, so that it is not sent again (review of #683).
 func TestATextThatFailsAfterItsFileSaysTheFileWent(t *testing.T) {
 	svc := fakeService(t, "textfails")
@@ -629,7 +697,7 @@ func TestAJPEGXLImageIsKeptAsItsJPGCopy(t *testing.T) {
 	// An image kept as JPEG XL before this fix.
 	old := filepath.Join(t.TempDir(), "old.jfif")
 	require.NoError(t, os.WriteFile(old, []byte{0xFF, 0x0A, 'j', 'x', 'l'}, 0o600))
-	require.NoError(t, svc.mirror.keptMedia(ctx, "100", "u9", "old", old, "", "image/jpeg"))
+	require.NoError(t, svc.mirror.keptMedia(ctx, mediaJob{account: "100", chat: "u9", id: "old"}, old, "image/jpeg"))
 
 	got, err = acc.Media(ctx, "u9", "old")
 	require.NoError(t, err)
@@ -649,4 +717,59 @@ func TestOnlyAZaloJPEGXLLinkIsTurnedToJPG(t *testing.T) {
 	} {
 		assert.Equal(t, want, jpgURL(in), in)
 	}
+}
+
+// A kept message is found by its chat and id (issue #1004: the owner's message given as evidence), and only in its
+// chat.
+func TestTheMirrorFindsAMessageByItsID(t *testing.T) {
+	svc := fakeService(t, "plain")
+	ctx := t.Context()
+	at := time.UnixMilli(1_700_000_000_750)
+
+	for _, id := range []string{"m1", "m2"} {
+		_, err := svc.mirror.keep(ctx, kept{account: "100", chat: "g1", chatKind: "group", id: id, at: at,
+			text: "hello " + id, fromMe: id == "m2"})
+		require.NoError(t, err)
+	}
+
+	found, err := svc.mirror.messages(ctx, "100", messaging.Query{Chat: "g1", ID: "m2"})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, "m2", found[0].ID)
+	assert.True(t, found[0].FromMe)
+
+	found, err = svc.mirror.messages(ctx, "100", messaging.Query{Chat: "g2", ID: "m2"})
+	require.NoError(t, err)
+	assert.Empty(t, found)
+}
+
+// Scenario: issue #1163. Who is in a chat is read to tell whether the owner answered someone in another chat: a
+// group's members are asked of Zalo, with its name; a direct chat's other party is the chat's own id, with the name
+// kept; a chat not kept is not found.
+func TestAChatsMembersAreAskedOfZalo(t *testing.T) {
+	svc := fakeService(t, "plain")
+	ctx := t.Context()
+	require.NoError(t, svc.mirror.saveSession(ctx, "100", "Owner", []byte(`{"imei":"i1"}`)))
+
+	opened, err := svc.Open(ctx, "100")
+	require.NoError(t, err)
+	t.Cleanup(opened.Close)
+
+	acc, ok := opened.(messaging.MemberLister)
+	require.True(t, ok, "a Zalo account lists a chat's members")
+
+	eventually(t, "the group and the direct chat kept", func() bool {
+		return svc.mirror.chatKind(ctx, "100", "g1") == "group" && svc.mirror.chatName(ctx, "100", "u9") == "Minh"
+	})
+
+	group, err := acc.Members(ctx, "g1")
+	require.NoError(t, err)
+	assert.Equal(t, messaging.Members{Name: "Báo giá", IDs: []string{"200", "300"}}, group)
+
+	direct, err := acc.Members(ctx, "u9")
+	require.NoError(t, err)
+	assert.Equal(t, messaging.Members{Name: "Minh", Direct: true, IDs: []string{"u9"}}, direct)
+
+	_, err = acc.Members(ctx, "never-kept")
+	require.ErrorIs(t, err, orchestration.ErrNotFound)
 }

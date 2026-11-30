@@ -1,5 +1,5 @@
 import { Ellipsis, ShieldQuestion } from "lucide-react"
-import type { ComponentType, SVGProps } from "react"
+import { useId, type ComponentType, type SVGProps } from "react"
 
 import type { Approval, ApprovalDecision } from "@/api/generated/types.gen"
 import {
@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
 
-import { readable, sessionOf, useDecide, usePending } from "./use-approvals"
+import { readable, sessionOf, sessionScope, useDecide, usePending } from "./use-approvals"
 
 // The mark of the service an action belongs to, by the first part of the action's id (gmail.send).
 const marks: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
@@ -41,12 +41,25 @@ function Mark({ action }: { action: string }) {
 // ComposerPendingApprovalActions.tsx, Decline and Approve are the two buttons and approving for the session waits
 // in the "…" menu beside them. A request a Routine's run made has one more answer there (issue #211, after
 // OpenClaw's standing grant scoped to the job): always for this Routine.
-function ApprovalCard({ approval }: { approval: Approval }) {
+// onAnswered is told once the answer was taken, so the Inbox can move on to its next item (issue #1093).
+export function ApprovalCard({
+  approval,
+  onAnswered,
+}: {
+  approval: Approval
+  onAnswered?: () => void
+}) {
   const decide = useDecide(approval)
   const session = sessionOf(approval)
+  const scopeId = useId()
 
   const answer = (decision: ApprovalDecision["decision"], done: string) =>
-    decide.mutate(decision, { onSuccess: () => toast.add({ title: done, type: "success" }) })
+    decide.mutate(decision, {
+      onSuccess: () => {
+        toast.add({ title: done, type: "success" })
+        onAnswered?.()
+      },
+    })
 
   return (
     <section
@@ -113,10 +126,16 @@ function ApprovalCard({ approval }: { approval: Approval }) {
               <DropdownMenuContent side="top" align="end" width="content">
                 {session && (
                   <DropdownMenuItem
-                    title={`Stop asking for "${approval.action_name}" for the rest of ${session}`}
+                    aria-labelledby={`${scopeId}-label`}
+                    aria-describedby={scopeId}
                     onClick={() => answer("approve_session", `Approved for ${session}`)}
                   >
-                    Approve for {session}
+                    <span className="flex max-w-72 flex-col items-start gap-0.5">
+                      <span id={`${scopeId}-label`}>Approve for {session}</span>
+                      <span id={scopeId} className="text-xs text-muted-foreground">
+                        {sessionScope(approval, session)}
+                      </span>
+                    </span>
                   </DropdownMenuItem>
                 )}
                 {approval.routine_id && (

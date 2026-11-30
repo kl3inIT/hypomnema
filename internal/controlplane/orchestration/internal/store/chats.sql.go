@@ -31,7 +31,9 @@ func (q *Queries) ChatPageStart(ctx context.Context, arg ChatPageStartParams) (i
 
 const chatRunEvents = `-- name: ChatRunEvents :many
 SELECT e.seq, e.kind, e.run_id, e.task_id, e.dispatch_id, e.question_id, e.node_id, e.payload, e.created_at FROM events e JOIN runs r ON r.id = e.run_id
-WHERE r.chat_id = ?1 AND e.seq > ?2 AND e.seq > r.wake_after
+WHERE r.chat_id = ?1
+  AND e.seq > max(r.wake_after, (SELECT CAST(coalesce(max(m.event_seq), 0) AS INTEGER)
+                                 FROM chat_messages m WHERE m.chat_id = ?1))
   AND (
     e.kind IN ('escalation', 'run.finished', 'run.canceled')
     OR (e.kind = 'task.status'
@@ -39,19 +41,19 @@ WHERE r.chat_id = ?1 AND e.seq > ?2 AND e.seq > r.wake_after
     OR (e.kind = 'question.opened' AND json_extract(e.payload, '$.addressed_to') = 'coordinator')
   )
 ORDER BY e.seq
-LIMIT ?3
+LIMIT ?2
 `
 
 type ChatRunEventsParams struct {
 	ChatID sql.NullString
-	After  int64
 	Lim    int64
 }
 
-// Events of the chat's Runs after a cursor that need a coordinator (wakeText
-// in chats.go says the same), so events that wake nobody never fill the page.
+// Events that need a coordinator (see wakeText), after both the Run's cutoff
+// and the last event this chat was woken for, including delivered wake-ups.
+// Use the later cutoff as the lower bound for the events_run index.
 func (q *Queries) ChatRunEvents(ctx context.Context, arg ChatRunEventsParams) ([]Event, error) {
-	rows, err := q.db.QueryContext(ctx, chatRunEvents, arg.ChatID, arg.After, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, chatRunEvents, arg.ChatID, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -81,18 +83,6 @@ func (q *Queries) ChatRunEvents(ctx context.Context, arg ChatRunEventsParams) ([
 		return nil, err
 	}
 	return items, nil
-}
-
-const chatWokenAfter = `-- name: ChatWokenAfter :one
-SELECT CAST(coalesce(max(event_seq), 0) AS INTEGER) AS woken FROM chat_messages WHERE chat_id = ?1
-`
-
-// The last event this chat was woken for.
-func (q *Queries) ChatWokenAfter(ctx context.Context, chatID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, chatWokenAfter, chatID)
-	var woken int64
-	err := row.Scan(&woken)
-	return woken, err
 }
 
 const chatsWithQueue = `-- name: ChatsWithQueue :many
@@ -154,6 +144,9 @@ SELECT DISTINCT chat_id FROM chat_messages
 WHERE delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
 `
 
+// Reads the partial index chat_messages_pending, whose condition is this WHERE word for word: change both or the
+// query reads all of chat_messages again on every wake of the coordinator (issue #1521;
+// TestChatsWithUndeliveredReadOnlyTheWaitingMessages).
 func (q *Queries) ChatsWithUndelivered(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, chatsWithUndelivered)
 	if err != nil {
@@ -178,7 +171,7 @@ func (q *Queries) ChatsWithUndelivered(ctx context.Context) ([]string, error) {
 }
 
 const clearChatTurn = `-- name: ClearChatTurn :exec
-UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0 WHERE id = ?1
+UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL WHERE id = ?1
 `
 
 // The chat's cut turn is not continued: no mark, no attempts, whoever marked it.
@@ -198,7 +191,8 @@ func (q *Queries) ClearMainChat(ctx context.Context, chatID string) error {
 }
 
 const continueChatTurn = `-- name: ContinueChatTurn :exec
-UPDATE chats SET turn_attempts = turn_attempts + 1, turn_started_at = ?1, turn_token = NULL WHERE id = ?2
+UPDATE chats SET turn_attempts = turn_attempts + 1, turn_started_at = ?1, turn_token = NULL, turn_cut_at = NULL
+WHERE id = ?2
 `
 
 type ContinueChatTurnParams struct {
@@ -206,7 +200,8 @@ type ContinueChatTurnParams struct {
 	ID  string
 }
 
-// The chat is woken to continue its cut turn: one attempt more, and the mark starts again now, no pi's yet.
+// The chat is woken to continue its cut turn: one attempt more, and the mark starts again now, no pi's yet and not
+// cut.
 func (q *Queries) ContinueChatTurn(ctx context.Context, arg ContinueChatTurnParams) error {
 	_, err := q.db.ExecContext(ctx, continueChatTurn, arg.Now, arg.ID)
 	return err
@@ -235,7 +230,7 @@ func (q *Queries) CountChatsOfBot(ctx context.Context, bot string) (int64, error
 }
 
 const cutChatTurns = `-- name: CutChatTurns :many
-SELECT id, CAST(turn_started_at AS INTEGER) AS turn_started_at, turn_attempts FROM chats
+SELECT id, CAST(turn_started_at AS INTEGER) AS turn_started_at, turn_cut_at, turn_attempts FROM chats
 WHERE turn_started_at IS NOT NULL
 ORDER BY id
 `
@@ -243,6 +238,7 @@ ORDER BY id
 type CutChatTurnsRow struct {
 	ID            string
 	TurnStartedAt int64
+	TurnCutAt     sql.NullInt64
 	TurnAttempts  int64
 }
 
@@ -256,7 +252,12 @@ func (q *Queries) CutChatTurns(ctx context.Context) ([]CutChatTurnsRow, error) {
 	items := []CutChatTurnsRow{}
 	for rows.Next() {
 		var i CutChatTurnsRow
-		if err := rows.Scan(&i.ID, &i.TurnStartedAt, &i.TurnAttempts); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.TurnStartedAt,
+			&i.TurnCutAt,
+			&i.TurnAttempts,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -268,6 +269,18 @@ func (q *Queries) CutChatTurns(ctx context.Context) ([]CutChatTurnsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const cutMarkedTurns = `-- name: CutMarkedTurns :exec
+UPDATE chats SET turn_cut_at = ?1 WHERE turn_started_at IS NOT NULL
+`
+
+// The control plane begins to stop (issue #1162): every marked turn is cut now, written before the wait for the
+// turns, as Hermes's gateway marks its running sessions before its drain (gateway/run_shutdown.py). A later write
+// of the same stop moves the cut to its own time, as Hermes marks again when the drain times out.
+func (q *Queries) CutMarkedTurns(ctx context.Context, now sql.NullInt64) error {
+	_, err := q.db.ExecContext(ctx, cutMarkedTurns, now)
+	return err
 }
 
 const deleteArtifactsOfChat = `-- name: DeleteArtifactsOfChat :exec
@@ -287,6 +300,24 @@ DELETE FROM chats WHERE id = ?1
 func (q *Queries) DeleteChat(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, deleteChat, id)
 	return err
+}
+
+const deleteChatBackground = `-- name: DeleteChatBackground :one
+DELETE FROM chat_background_commands WHERE chat_id = ?1 AND id = ?2
+RETURNING started_at
+`
+
+type DeleteChatBackgroundParams struct {
+	ChatID string
+	ID     string
+}
+
+// Takes out the row of a command that ended or was lost (issue #1084: a command is its chat's, whichever pi runs).
+func (q *Queries) DeleteChatBackground(ctx context.Context, arg DeleteChatBackgroundParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, deleteChatBackground, arg.ChatID, arg.ID)
+	var started_at int64
+	err := row.Scan(&started_at)
+	return started_at, err
 }
 
 const deleteChatMessages = `-- name: DeleteChatMessages :exec
@@ -365,7 +396,7 @@ func (q *Queries) DetachRunsFromChat(ctx context.Context, chatID string) error {
 }
 
 const getChat = `-- name: GetChat :one
-SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts FROM chats WHERE id = ?1
+SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at FROM chats WHERE id = ?1
 `
 
 func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
@@ -387,12 +418,58 @@ func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
 		&i.TurnStartedAt,
 		&i.TurnToken,
 		&i.TurnAttempts,
+		&i.TurnCutAt,
 	)
 	return i, err
 }
 
+const getChatMarks = `-- name: GetChatMarks :one
+SELECT
+    CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
+        OR EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.chat_id = c.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+              AND m.text LIKE 'Routine %'
+        ) AS INTEGER) AS routine,
+    CAST(c.channel_group <> 0
+        OR EXISTS (SELECT 1 FROM channel_chats cc WHERE cc.chat_id = c.id)
+        OR EXISTS (
+            SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NOT NULL
+        )
+        OR (c.title LIKE 'Lark: %' AND EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NULL
+              AND substr(m.text, 1, length('[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'))
+                  = '[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'
+        )) AS INTEGER) AS channel
+FROM chats c WHERE c.id = ?1
+`
+
+type GetChatMarksRow struct {
+	Routine int64
+	Channel int64
+}
+
+// What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
+// run nor a Slack channel's thread (server/main-thread.ts mainThread, server/index.ts mainThreadTasks). routine: the
+// chat was opened for a Routine's run (routine_runs), or with a Routine's prompt, which runs pruned later leave
+// behind (orchestration/routines.go promptNotice). channel: a Lark chat, mapped to a person or a group of a Channel
+// (channel_chats), a group's (channel_group, which a group's later chats keep after a reset), one someone other
+// than the owner wrote in (sender_id, migration 00087), or another person's direct chat from before 00087 whose
+// mapping a /new moved: titled "Lark: <name>", as migration 00138 tells them, with a line of the owner's role that
+// opens with the label the Channel put on another person's direct message then, "[Lark message from <name>, who is
+// not the owner. ...]" (channels/channels.go before commit 49050bf6, unchanged since issue #136). The label is asked
+// too, since the web titles a chat by its first line and the owner may begin one with "Lark: ". The label is
+// compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. ListChats reads the same marks by the same rules.
+func (q *Queries) GetChatMarks(ctx context.Context, id string) (GetChatMarksRow, error) {
+	row := q.db.QueryRowContext(ctx, getChatMarks, id)
+	var i GetChatMarksRow
+	err := row.Scan(&i.Routine, &i.Channel)
+	return i, err
+}
+
 const getChatQueued = `-- name: GetChatQueued :one
-SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name FROM chat_queue WHERE chat_id = ?1 AND id = ?2
+SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name, via FROM chat_queue WHERE chat_id = ?1 AND id = ?2
 `
 
 type GetChatQueuedParams struct {
@@ -411,6 +488,7 @@ func (q *Queries) GetChatQueued(ctx context.Context, arg GetChatQueuedParams) (C
 		&i.CreatedAt,
 		&i.SenderID,
 		&i.SenderName,
+		&i.Via,
 	)
 	return i, err
 }
@@ -467,9 +545,32 @@ func (q *Queries) InsertChatApproval(ctx context.Context, arg InsertChatApproval
 	return err
 }
 
+const insertChatBackground = `-- name: InsertChatBackground :exec
+INSERT INTO chat_background_commands (chat_id, id, pi, started_at) VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (chat_id, id) DO NOTHING
+`
+
+type InsertChatBackgroundParams struct {
+	ChatID string
+	ID     string
+	Pi     string
+	Now    int64
+}
+
+// A command a chat's pi started in the background (issue #1058). The same id again keeps the first row.
+func (q *Queries) InsertChatBackground(ctx context.Context, arg InsertChatBackgroundParams) error {
+	_, err := q.db.ExecContext(ctx, insertChatBackground,
+		arg.ChatID,
+		arg.ID,
+		arg.Pi,
+		arg.Now,
+	)
+	return err
+}
+
 const insertChatMessage = `-- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 RETURNING seq
 `
 
@@ -484,6 +585,7 @@ type InsertChatMessageParams struct {
 	SenderID    sql.NullString
 	SenderName  sql.NullString
 	Now         int64
+	Via         sql.NullString
 }
 
 func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessageParams) (int64, error) {
@@ -498,6 +600,7 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 		arg.SenderID,
 		arg.SenderName,
 		arg.Now,
+		arg.Via,
 	)
 	var seq int64
 	err := row.Scan(&seq)
@@ -505,9 +608,9 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 }
 
 const insertChatQueued = `-- name: InsertChatQueued :one
-INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-RETURNING id, chat_id, text, attachments, created_at, sender_id, sender_name
+INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+RETURNING id, chat_id, text, attachments, created_at, sender_id, sender_name, via
 `
 
 type InsertChatQueuedParams struct {
@@ -517,6 +620,7 @@ type InsertChatQueuedParams struct {
 	SenderID    sql.NullString
 	SenderName  sql.NullString
 	Now         int64
+	Via         sql.NullString
 }
 
 func (q *Queries) InsertChatQueued(ctx context.Context, arg InsertChatQueuedParams) (ChatQueue, error) {
@@ -527,6 +631,7 @@ func (q *Queries) InsertChatQueued(ctx context.Context, arg InsertChatQueuedPara
 		arg.SenderID,
 		arg.SenderName,
 		arg.Now,
+		arg.Via,
 	)
 	var i ChatQueue
 	err := row.Scan(
@@ -537,6 +642,7 @@ func (q *Queries) InsertChatQueued(ctx context.Context, arg InsertChatQueuedPara
 		&i.CreatedAt,
 		&i.SenderID,
 		&i.SenderName,
+		&i.Via,
 	)
 	return i, err
 }
@@ -607,25 +713,47 @@ func (q *Queries) IsReadRun(ctx context.Context, chatID string) (bool, error) {
 }
 
 const lastTurnInput = `-- name: LastTurnInput :one
-SELECT role, sender_id FROM chat_messages
+SELECT role, sender_id, wake_by, wake_todo,
+       CAST(NOT EXISTS (SELECT 1 FROM chat_messages o WHERE o.chat_id = ?1
+                          AND (o.role = 'owner' OR o.event_seq IS NOT NULL OR o.to_coordinator = 1)
+                          AND o.kind NOT IN ('continued', 'approval') AND o.event_seq IS NULL
+                          AND NOT (o.role = 'owner' AND o.sender_id IS NULL)
+                          AND coalesce(o.wake_by, '') NOT IN ('owner', 'bot_for_owner'))
+            AND NOT EXISTS (SELECT 1 FROM routine_runs r WHERE r.chat_id = ?1) AS INTEGER) AS owner_only
+FROM chat_messages
 WHERE chat_id = ?1 AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1) AND kind <> 'continued'
 ORDER BY seq DESC
 LIMIT 1
 `
 
 type LastTurnInputRow struct {
-	Role     string
-	SenderID sql.NullString
+	Role      string
+	SenderID  sql.NullString
+	WakeBy    sql.NullString
+	WakeTodo  sql.NullString
+	OwnerOnly int64
 }
 
 // The chat's last message of those pi is given as a turn (UndeliveredChatMessages says which): a person's message,
 // a wake-up or an answered Approval. Whether it is delivered yet does not matter: what came after the owner's
 // message, given to pi or about to be, ends his turn (issue #468). The line that wakes pi to continue a turn a
-// restart cut is no input of its own: the continued turn is the cut one's (issue #716).
+// restart cut is no input of its own: the continued turn is the cut one's (issue #716). wake_by and wake_todo are who
+// an Inbox item's wake-up comes from and the item it is for (issue #1229); owner_only says no turn input ever came in
+// the chat but the owner's own words (his message without a sender, his words typed in the Inbox), a hand-off on his
+// line, a Run's events and his answer to an Approval: anything else (a Channel person's message, a hand-off not on
+// his line, the owner giving the item without a word, a background command's end, any other wake-up) and a Routine's
+// run clear a mark there for good, as OpenMausBot's handedInUnproven clears forOwner and its conversation gate
+// refuses a conversation with anyone else's line (server/host/cloud-lending-turns.ts, server/cloud-lending.ts).
 func (q *Queries) LastTurnInput(ctx context.Context, chatID string) (LastTurnInputRow, error) {
 	row := q.db.QueryRowContext(ctx, lastTurnInput, chatID)
 	var i LastTurnInputRow
-	err := row.Scan(&i.Role, &i.SenderID)
+	err := row.Scan(
+		&i.Role,
+		&i.SenderID,
+		&i.WakeBy,
+		&i.WakeTodo,
+		&i.OwnerOnly,
+	)
 	return i, err
 }
 
@@ -658,7 +786,7 @@ func (q *Queries) ListArtifactBlobsOfChat(ctx context.Context, chatID string) ([
 }
 
 const listChatArtifactMessages = `-- name: ListChatArtifactMessages :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.kind, chat_messages.read_run,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.kind, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via,
        artifacts.id         AS artifact_id,
        artifacts.revision   AS artifact_revision,
        artifacts.updated_at AS artifact_updated_at,
@@ -708,12 +836,50 @@ func (q *Queries) ListChatArtifactMessages(ctx context.Context, chatID string) (
 			&i.ChatMessage.SenderName,
 			&i.ChatMessage.Kind,
 			&i.ChatMessage.ReadRun,
+			&i.ChatMessage.Recall,
+			&i.ChatMessage.WakeBy,
+			&i.ChatMessage.WakeTodo,
+			&i.ChatMessage.Via,
 			&i.ArtifactID,
 			&i.ArtifactRevision,
 			&i.ArtifactUpdatedAt,
 			&i.ArtifactTitle,
 			&i.ArtifactType,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatBackground = `-- name: ListChatBackground :many
+SELECT chat_id, id, started_at FROM chat_background_commands ORDER BY started_at, chat_id, id
+`
+
+type ListChatBackgroundRow struct {
+	ChatID    string
+	ID        string
+	StartedAt int64
+}
+
+// The commands that run, which the coordinator finds again among the units of the machine (issue #1084).
+func (q *Queries) ListChatBackground(ctx context.Context) ([]ListChatBackgroundRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatBackground)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatBackgroundRow{}
+	for rows.Next() {
+		var i ListChatBackgroundRow
+		if err := rows.Scan(&i.ChatID, &i.ID, &i.StartedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -755,7 +921,7 @@ func (q *Queries) ListChatIDsOfBot(ctx context.Context, bot string) ([]string, e
 }
 
 const listChatMessages = `-- name: ListChatMessages :many
-SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.kind, chat_messages.read_run,
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.kind, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via,
        CAST(coalesce(events.kind, '') AS TEXT)        AS event_kind,
        CAST(coalesce(events.run_id, '') AS TEXT)      AS event_run_id,
        CAST(coalesce(events.task_id, '') AS TEXT)     AS event_task_id,
@@ -844,6 +1010,10 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 			&i.ChatMessage.SenderName,
 			&i.ChatMessage.Kind,
 			&i.ChatMessage.ReadRun,
+			&i.ChatMessage.Recall,
+			&i.ChatMessage.WakeBy,
+			&i.ChatMessage.WakeTodo,
+			&i.ChatMessage.Via,
 			&i.EventKind,
 			&i.EventRunID,
 			&i.EventTaskID,
@@ -875,7 +1045,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 }
 
 const listChatQueue = `-- name: ListChatQueue :many
-SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name FROM chat_queue WHERE chat_id = ?1 ORDER BY id
+SELECT id, chat_id, text, attachments, created_at, sender_id, sender_name, via FROM chat_queue WHERE chat_id = ?1 ORDER BY id
 `
 
 func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue, error) {
@@ -895,6 +1065,7 @@ func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue
 			&i.CreatedAt,
 			&i.SenderID,
 			&i.SenderName,
+			&i.Via,
 		); err != nil {
 			return nil, err
 		}
@@ -910,7 +1081,25 @@ func (q *Queries) ListChatQueue(ctx context.Context, chatID string) ([]ChatQueue
 }
 
 const listChats = `-- name: ListChats :many
-SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts,
+SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at,
+       CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
+           OR EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.chat_id = chats.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+                 AND m.text LIKE 'Routine %'
+           ) AS INTEGER) AS routine,
+       CAST(chats.channel_group <> 0
+           OR EXISTS (SELECT 1 FROM channel_chats cc WHERE cc.chat_id = chats.id)
+           OR EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.chat_id = chats.id AND m.role = 'owner' AND m.sender_id IS NOT NULL
+           )
+           OR (chats.title LIKE 'Lark: %' AND EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.chat_id = chats.id AND m.role = 'owner' AND m.sender_id IS NULL
+                 AND substr(m.text, 1, length('[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'))
+                     = '[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'
+           )) AS INTEGER) AS channel,
        CAST(coalesce((
            SELECT substr(m.text, 1, 400) FROM chat_messages m
            WHERE m.chat_id = chats.id AND m.role IN ('owner', 'coordinator') AND trim(m.text) <> ''
@@ -927,6 +1116,21 @@ WHERE (CAST(?1 AS TEXT) = '' OR chats.bot_id = CAST(?1 AS TEXT))
     OR (CAST(?2 AS INTEGER) = 0 AND (
         chats.id IN (SELECT b.main_chat FROM bots b WHERE b.main_chat IS NOT NULL)
         OR chats.id IN (SELECT a.chat_id FROM approvals a WHERE a.status = 'pending' AND a.chat_id IS NOT NULL)
+        OR chats.id IN (SELECT r.chat_id FROM connection_requests r WHERE r.state = 'pending')
+        OR chats.id IN (
+            SELECT (
+                SELECT l.id FROM chats l
+                WHERE l.bot_id = b.id
+                  AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM chat_messages m
+                      WHERE m.chat_id = l.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+                        AND m.text LIKE 'Routine %'
+                  )
+                ORDER BY l.updated_at DESC, l.id LIMIT 1
+            )
+            FROM bots b WHERE b.main_chat IS NULL
+        )
     ))
   )
 ORDER BY chats.updated_at DESC, chats.id
@@ -940,13 +1144,17 @@ type ListChatsParams struct {
 
 type ListChatsRow struct {
 	Chat     Chat
+	Routine  int64
+	Channel  int64
 	LastText string
 }
 
 // A page of the chats, of one Bot when @bot names one, the most recently active first, each with the start of its
 // latest line of the owner or its Bot (issue #471): the sidebar's row of a Bot shows its main chat's. A reply of
-// thinking alone has no text and is passed over. The first page (@skip 0) also carries every Bot's main chat and
-// every chat an Approval waits in, whatever their age, so that a Bot's row is whole: a page later on does not.
+// thinking alone has no text and is passed over. The first page (@skip 0) also carries every Bot's main chat, every
+// chat an Approval or a Connection request (issue #471, part D) waits in and, of a Bot with no main chat, the chat
+// it opens (issue #923: its latest that is not a Routine's run), whatever their age, so that a Bot's row is whole: a
+// page later on does not. Each chat carries the marks GetChatMarks reads, by the same rules.
 func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListChatsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listChats, arg.Bot, arg.Skip, arg.Lim)
 	if err != nil {
@@ -972,6 +1180,9 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListCha
 			&i.Chat.TurnStartedAt,
 			&i.Chat.TurnToken,
 			&i.Chat.TurnAttempts,
+			&i.Chat.TurnCutAt,
+			&i.Routine,
+			&i.Channel,
 			&i.LastText,
 		); err != nil {
 			return nil, err
@@ -1046,7 +1257,7 @@ func (q *Queries) MarkChatMessagesDelivered(ctx context.Context, arg MarkChatMes
 }
 
 const markChatTurn = `-- name: MarkChatTurn :exec
-UPDATE chats SET turn_started_at = ?1, turn_token = ?2 WHERE id = ?3
+UPDATE chats SET turn_started_at = ?1, turn_token = ?2, turn_cut_at = NULL WHERE id = ?3
 `
 
 type MarkChatTurnParams struct {
@@ -1056,7 +1267,7 @@ type MarkChatTurnParams struct {
 }
 
 // A Bot's turn started in the chat (issue #716), in the pi process the token names; the attempts stay, so a
-// continued turn keeps its count.
+// continued turn keeps its count. A new turn is not cut yet (issue #1162).
 func (q *Queries) MarkChatTurn(ctx context.Context, arg MarkChatTurnParams) error {
 	_, err := q.db.ExecContext(ctx, markChatTurn, arg.Now, arg.Token, arg.ID)
 	return err
@@ -1071,8 +1282,8 @@ type SetBotMainChatParams struct {
 	Bot    string
 }
 
-// The chat becomes its Bot's main chat (issue #471): the web's New chat, the CLI's --new, or the first message to a
-// Bot that has none.
+// The chat becomes its Bot's main chat (issue #471): the web's New chat, the CLI's --new, the first message to a
+// Bot that has none, or the owner's Set as main chat (issue #923).
 func (q *Queries) SetBotMainChat(ctx context.Context, arg SetBotMainChatParams) error {
 	_, err := q.db.ExecContext(ctx, setBotMainChat, arg.ChatID, arg.Bot)
 	return err
@@ -1125,7 +1336,7 @@ func (q *Queries) SetChatModel(ctx context.Context, arg SetChatModelParams) erro
 }
 
 const settleChatTurn = `-- name: SettleChatTurn :exec
-UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0
+UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL
 WHERE id = ?1 AND turn_token = ?2
 `
 
@@ -1185,7 +1396,7 @@ func (q *Queries) TouchChat(ctx context.Context, arg TouchChatParams) error {
 }
 
 const undeliveredChatMessages = `-- name: UndeliveredChatMessages :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, kind, read_run FROM chat_messages
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, kind, read_run, recall, wake_by, wake_todo, via FROM chat_messages
 WHERE chat_id = ?1 AND delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
 ORDER BY seq
 `
@@ -1216,6 +1427,10 @@ func (q *Queries) UndeliveredChatMessages(ctx context.Context, chatID string) ([
 			&i.SenderName,
 			&i.Kind,
 			&i.ReadRun,
+			&i.Recall,
+			&i.WakeBy,
+			&i.WakeTodo,
+			&i.Via,
 		); err != nil {
 			return nil, err
 		}

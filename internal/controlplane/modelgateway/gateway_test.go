@@ -32,19 +32,28 @@ func (fixedClock) Now() time.Time { return time.Date(2026, 11, 10, 9, 0, 0, 0, t
 func newGateway(t *testing.T) *modelgateway.Service {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	g, _ := newGatewayAndDB(t)
+
+	return g
+}
+
+// newGatewayAndDB is newGateway with its database.
+func newGatewayAndDB(t *testing.T) (*modelgateway.Service, *sql.DB) {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
 	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 
-	_, err = orch.ApplyProvider(t.Context(), "", "name: router\nkind: openai_compatible\n"+
+	_, err = orch.Profiles().ApplyProvider(t.Context(), "", "name: router\nkind: openai_compatible\n"+
 		"base_url: https://router.example/v1\napi_key_ref: vault:router\nmodels: [cx/gpt-6.1-sol, small]\n")
 	require.NoError(t, err)
 
 	// anthropic is a provider kind the gateway has no chat adapter for: a
 	// model that targets it cannot be served.
-	_, err = orch.ApplyProvider(t.Context(), "",
+	_, err = orch.Profiles().ApplyProvider(t.Context(), "",
 		"name: anth\nkind: anthropic\nbase_url: https://api.anthropic.example/v1\napi_key_ref: vault:anth\n"+
 			"models: [opus-x]\n")
 	require.NoError(t, err)
@@ -56,7 +65,7 @@ func newGateway(t *testing.T) *modelgateway.Service {
 
 		return fmt.Sprintf("%s_%04d", prefix, n)
 	}, func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-		p, err := orch.GetProvider(ctx, name)
+		p, err := orch.Profiles().GetProvider(ctx, name)
 		if err != nil {
 			return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 		}
@@ -64,7 +73,7 @@ func newGateway(t *testing.T) *modelgateway.Service {
 		return modelgateway.ProviderInfo{Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, Models: p.Models}, nil
 	}, func(context.Context, string) (string, error) { return "", nil }).WithKeyVault(testKeyVault(t, db))
 
-	return g
+	return g, db
 }
 
 func testKeyVault(t *testing.T, db *sql.DB) *vault.Service {
@@ -286,8 +295,10 @@ func TestListModelsOverHTTP(t *testing.T) {
 func TestAChatsPiHasAKeyOfItsOwn(t *testing.T) {
 	t.Parallel()
 
-	g := newGateway(t)
+	g, db := newGatewayAndDB(t)
 	ctx := t.Context()
+	chatFor(t, db, "cht_1", "")
+	chatFor(t, db, "cht_2", "")
 
 	_, owner, err := g.AddKey(ctx, "laptop", nil, nil)
 	require.NoError(t, err)
@@ -346,18 +357,17 @@ func TestADispatchHasAKeyOfItsOwn(t *testing.T) {
 	first, err := g.AddDispatchKey(ctx, "dsp_1", "gpt-sol")
 	require.NoError(t, err)
 
-	k, err := g.Authenticate(ctx, first)
-	require.NoError(t, err)
-	assert.Equal(t, "dsp_1", k.DispatchID)
-	assert.True(t, k.Allows("gpt-sol"))
-	assert.False(t, k.Allows("small"))
-
 	second, err := g.AddDispatchKey(ctx, "dsp_1", "gpt-sol")
 	require.NoError(t, err)
-	assert.NotEqual(t, first, second)
+	require.NotEqual(t, first, second, "each offer has its own key")
 
-	_, err = g.Authenticate(ctx, first)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized, "only the key of the last offer works")
+	for _, secret := range []string{first, second} {
+		k, err := g.Authenticate(ctx, secret)
+		require.NoError(t, err)
+		assert.Equal(t, "dsp_1", k.DispatchID)
+		assert.True(t, k.Allows("gpt-sol"))
+		assert.False(t, k.Allows("small"))
+	}
 
 	_, err = g.AddDispatchKey(ctx, "dsp_2", "small")
 	require.NoError(t, err)
@@ -369,8 +379,10 @@ func TestADispatchHasAKeyOfItsOwn(t *testing.T) {
 	require.NoError(t, g.RevokeDispatchKeys(ctx, "dsp_1"))
 	require.NoError(t, g.RevokeDispatchKeys(ctx, "dsp_1"), "revoking again is no error")
 
-	_, err = g.Authenticate(ctx, second)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	for _, secret := range []string{first, second} {
+		_, err = g.Authenticate(ctx, secret)
+		require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	}
 
 	with, err = g.DispatchesWithKeys(ctx)
 	require.NoError(t, err)

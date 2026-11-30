@@ -170,6 +170,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
 
       return json({ memory: ownerMemory, memory_limit: 1375 })
     }
+    if (path === "/push/subscriptions") return json({ public_key: "BKey", data: [] })
 
     const [, kind, name, sub] = path.split("/")
 
@@ -219,7 +220,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         return json({ code: "invalid", message: "the vault has no key" }, 422)
       }
 
-      if (sub === "token") {
+      if (sub === "connections") {
         hosts = hosts.map((h) =>
           h.host === name
             ? {
@@ -239,7 +240,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         ]
       }
 
-      return request.method() === "DELETE"
+      return request.method() === "DELETE" && sub !== "connections"
         ? route.fulfill({ status: 204 })
         : json(hosts.find((h) => h.host === name))
     }
@@ -673,20 +674,30 @@ const card = (page: Page, name: string) =>
 const fits = (page: Page) =>
   page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
-// Scenario: the owner opens Settings from the app, lands on Integrations, gives gitlab.com a token and sees it
-// connected; the token is typed into a password field and is nowhere on the page afterwards.
-// Scenario: the owner reads what every agent and Bot knows about him, under Agents, and adds a rule (issue #21).
+// Scenario: the owner opens General (issue #1377), one page with About you, Appearance and Notifications in that
+// order, reads what every agent and Bot knows about him, and adds a rule (issue #21).
 test("the owner reads and edits what every agent knows about him", async ({ page }) => {
   const calls = await fakeServer(page)
-  await page.goto("/settings/about-you")
+  await page.goto("/settings/general")
 
-  await expect(page.getByRole("heading", { name: "About you", level: 1 })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "General", level: 1 })).toBeVisible()
+  await expect(page.getByRole("main").getByRole("heading", { level: 2 })).toHaveText([
+    "About you",
+    "Appearance",
+    "Notifications",
+  ])
+  await expect(page.getByRole("main").getByRole("region", { name: "About you" })).toContainText(
+    "What every agent and Bot knows about you.",
+  )
+  await expect(page.getByRole("main").getByRole("region", { name: "Notifications" })).toContainText(
+    "Your devices are told when something waits on you",
+  )
   const field = page.getByRole("textbox", { name: "Memory" })
   await expect(field).toHaveValue(
     "The owner writes in Vietnamese.\nShort answers, one recommendation.",
   )
   await expect(page.getByText("66 of 1,375 characters")).toBeVisible()
-  await shot(page, "about-you")
+  await shot(page, "general-dark")
 
   await field.fill(
     "The owner writes in Vietnamese.\nShort answers, one recommendation.\nAsk before pushing.",
@@ -694,6 +705,272 @@ test("the owner reads and edits what every agent knows about him", async ({ page
   await page.getByRole("button", { name: "Save memory" }).click()
   await expect(page.getByRole("button", { name: "Save memory" })).toHaveCount(0)
   expect(calls).toEqual(["PUT /owner-memory"])
+})
+
+const html = (page: Page) => page.locator("html")
+const dark = /(^|\s)dark(\s|$)/
+const light = /(^|\s)light(\s|$)/
+const themes = (page: Page) => page.getByRole("radiogroup", { name: "Color mode" })
+const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
+  themes(page).getByRole("radio", { name })
+
+// Scenario: the owner, who has never chosen a theme, opens General: the app is dark and Appearance says Dark. He
+// chooses Light, then Dark: each applies at once and is still chosen after a reload (issue #1377).
+test("Appearance starts on Dark and keeps Light or Dark after a reload", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+
+  await expect(page.getByText("Color mode", { exact: true })).toBeVisible()
+  await expect(themes(page)).toHaveAccessibleDescription(
+    "System follows your device's light or dark mode.",
+  )
+  const radios = themes(page).getByRole("radio")
+  await expect(radios).toHaveCount(3)
+  for (const [i, name] of ["System", "Light", "Dark"].entries())
+    await expect(radios.nth(i)).toHaveAccessibleName(name)
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+  expect(await fits(page)).toBe(true)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-dark")
+
+  await themeChoice(page, "Light").click()
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await page.reload()
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await expect(page.getByRole("textbox", { name: "Memory" })).toBeVisible()
+  await shot(page, "general-light")
+
+  await themeChoice(page, "Dark").click()
+  await expect(html(page)).toHaveClass(dark)
+  await page.reload()
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: the owner chooses System: the app takes the browser's colour scheme, and follows it when it changes, as
+// when his phone turns dark at night (issue #1377).
+test("System follows the browser's colour scheme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" })
+  await fakeServer(page)
+  await page.goto("/settings/general")
+
+  await themeChoice(page, "System").click()
+  await expect(themeChoice(page, "System")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-system-light")
+
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(html(page)).toHaveClass(dark)
+  await page.reload()
+  await expect(themeChoice(page, "System")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: the owner presses D, which still turns the theme over: Appearance shows the new one. A d typed in About
+// you is a letter, not a change of theme. A choice made in another tab shows here too (issue #1377).
+test("Appearance follows the D key and another tab", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+
+  await page.getByRole("heading", { name: "General", level: 1 }).click()
+  await page.keyboard.press("d")
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-light")
+
+  const field = page.getByRole("textbox", { name: "Memory" })
+  await field.click()
+  await field.press("End")
+  await page.keyboard.type("d")
+  await expect(field).toHaveValue(/d$/)
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+
+  const other = await page.context().newPage()
+  await fakeServer(other)
+  await other.goto("/settings/general")
+  await expect(themeChoice(other, "Light")).toBeChecked()
+  await themeChoice(other, "Dark").click()
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: on a 320px screen each theme choice shows its icon and name, nothing is cut off or overlaps, and the page
+// does not scroll sideways (issue #1452).
+test("Appearance choices with icons fit at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  const radios = themes(page).getByRole("radio")
+  for (const [i, name] of ["System", "Light", "Dark"].entries())
+    await expect(radios.nth(i)).toHaveAccessibleName(name)
+  const boxes = await themes(page)
+    .locator("label")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect()
+        return {
+          l: r.left,
+          r: r.right,
+          icons: el.querySelectorAll("svg[aria-hidden=true]").length,
+          over: el.scrollWidth > el.clientWidth,
+        }
+      }),
+    )
+  for (const [i, b] of boxes.entries()) {
+    expect(b.icons).toBeGreaterThanOrEqual(1)
+    expect(b.over).toBe(false)
+    if (i > 0) expect(b.l).toBeGreaterThanOrEqual(boxes[i - 1]!.r - 0.5)
+  }
+  expect(await fits(page)).toBe(true)
+  const appearance = page.getByRole("region", { name: "Appearance" })
+  const width = appearance.getByRole("combobox", { name: "Chat width" })
+  await width.scrollIntoViewIfNeeded()
+  await expect(width).toBeInViewport({ ratio: 1 })
+  const subtitle = appearance.getByText(
+    "Set how wide messages and the composer can grow on large screens.",
+  )
+  await expect(subtitle).toBeVisible()
+  const descriptionBounds = (await subtitle.boundingBox())!
+  const controlBounds = (await width.boundingBox())!
+  expect(descriptionBounds.y + descriptionBounds.height).toBeLessThanOrEqual(controlBounds.y)
+  expect(
+    await appearance.evaluate((section) =>
+      [section, section.closest(".overflow-y-auto")].every(
+        (el) => !el || el.scrollWidth <= el.clientWidth,
+      ),
+    ),
+  ).toBe(true)
+  await width.click()
+  await expect(page.getByRole("option", { name: "Comfortable (default)" })).toBeInViewport({
+    ratio: 1,
+  })
+  await page.keyboard.press("Escape")
+  await top(appearance)
+  await shot(page, "general-appearance-320")
+})
+
+// Scenario: Appearance's three settings are in one card, Color mode, Chat width and Chat background in that order
+// (issue #1457). On a desktop the controls of Color mode and Chat width are on the right of their text; at 390px and
+// 320px they are under it, Color mode's three choices on one row (issue #1470), each at least 44px high, nothing cut
+// off or overlapping and the page not scrolling sideways.
+test("Appearance's settings are in one card", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  const appearance = page.getByRole("main").getByRole("region", { name: "Appearance" })
+  const box = appearance.locator("[data-slot=card]")
+  await expect(box).toHaveCount(1)
+  await expect(box.locator("[data-slot=field-label], label[for=chat-width]")).toContainText([
+    "Color mode",
+    "Chat width",
+    "Chat background",
+  ])
+  const rows = [
+    {
+      text: box.getByText("System follows your device's light or dark mode."),
+      control: themes(page),
+    },
+    {
+      text: box.getByText("Set how wide messages and the composer can grow on large screens."),
+      control: box.getByRole("combobox", { name: "Chat width" }),
+    },
+  ]
+
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const { text, control } of rows) {
+      await control.scrollIntoViewIfNeeded()
+      const t = (await text.boundingBox())!
+      const c = (await control.boundingBox())!
+      if (width > 600) {
+        expect(c.x, `${width}px: control right of its text`).toBeGreaterThanOrEqual(t.x + t.width)
+        expect(c.y, `${width}px: control beside its text`).toBeLessThan(t.y + t.height)
+      } else {
+        expect(c.y, `${width}px: control under its text`).toBeGreaterThanOrEqual(t.y + t.height)
+      }
+      const card = (await box.boundingBox())!
+      expect(c.x).toBeGreaterThanOrEqual(card.x)
+      expect(c.x + c.width).toBeLessThanOrEqual(card.x + card.width)
+    }
+    const choices = await themes(page)
+      .locator("label")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect()
+          return {
+            top: r.top,
+            left: r.left,
+            right: r.right,
+            height: r.height,
+            over: el.scrollWidth > el.clientWidth,
+          }
+        }),
+      )
+    expect(choices).toHaveLength(3)
+    for (const [i, b] of choices.entries()) {
+      expect(b.top, `${width}px: the choices on one row`).toBeCloseTo(choices[0]!.top, 0)
+      expect(b.over).toBe(false)
+      if (width <= 600) expect(b.height).toBeGreaterThanOrEqual(44)
+      if (i > 0) expect(b.left).toBeGreaterThanOrEqual(choices[i - 1]!.right - 0.5)
+    }
+    expect(await fits(page)).toBe(true)
+  }
+})
+
+// Scenario: the owner chooses the theme with the keyboard alone: Tab reaches the chosen one, the arrows choose
+// another (issue #1377). The focus shows on the choice, and the chosen one is marked by more than its colour, a
+// raised outline the others lack (issue #1457).
+test("Appearance is chosen with the keyboard", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+
+  await page.getByRole("textbox", { name: "Memory" }).focus()
+  for (let i = 0; i < 10; i++) {
+    if (await page.evaluate(`document.activeElement?.getAttribute("role") === "radio"`)) break
+    await page.keyboard.press("Tab")
+  }
+  await expect(themeChoice(page, "Dark")).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(themeChoice(page, "Light")).toBeFocused()
+  await expect(html(page)).toHaveClass(light)
+  await page.keyboard.press("ArrowLeft")
+  await expect(themeChoice(page, "System")).toBeChecked()
+
+  // One tab stop: Tab leaves the group rather than going to the next choice.
+  await page.keyboard.press("Tab")
+  await expect(themes(page).getByRole("radio").and(page.locator(":focus"))).toHaveCount(0)
+  await page.keyboard.press("Shift+Tab")
+  await expect(themeChoice(page, "System")).toBeFocused()
+
+  const looks = await themes(page)
+    .locator("label")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const s = el.ownerDocument.defaultView!.getComputedStyle(el)
+        return { shadow: s.boxShadow, outline: s.outlineStyle, border: s.borderTopWidth }
+      }),
+    )
+  const marked = (l: (typeof looks)[number]) =>
+    l.shadow !== "none" || l.outline !== "none" || l.border !== "0px"
+  // System is focused and chosen: its focus ring shows. Light and Dark are neither, and carry no outline.
+  expect(marked(looks[0]!)).toBe(true)
+  expect(marked(looks[1]!)).toBe(false)
+  expect(marked(looks[2]!)).toBe(false)
+  // Chosen without focus: the outline stays.
+  await page.getByRole("heading", { name: "General", level: 1 }).click()
+  const chosen = await themes(page)
+    .locator("label")
+    .first()
+    .evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).boxShadow)
+  expect(chosen).not.toBe("none")
 })
 
 // top shows a part of the page at the top of the screen, for a picture of it.
@@ -751,7 +1028,7 @@ test("the owner opens Settings and gives a host its token", async ({ page, isMob
   }
   await top(gitlab)
   await shot(page, "git-hosts-one-token")
-  expect(calls).toEqual(["PUT /hosts/gitlab.com/token"])
+  expect(calls).toEqual(["PUT /hosts/gitlab.com/connections/default"])
 })
 
 // Scenario: the owner adds a company's server from the GitLab card; one the server refuses says why in the
@@ -807,10 +1084,11 @@ const several = () => [
   registered("vmap-ai-faq", "git.company.example", { base: "main" }),
 ]
 
-// Scenario: the owner finds Repositories in the Settings menu under Agents, after Skills and About you (issue #647);
-// a phone finds it in the list of sections. The page opens with the SSH key the nodes clone with, whole on a phone
-// too, and the host whose repositories use it with a link to that host's SSH keys page; each repository says
-// whether it is cloned over HTTPS or SSH.
+// Scenario: the owner finds General first, with no heading (issue #1377), where About you and Notifications were
+// under Preferences, and Repositories after Skills in Agents (issue #647), in the desktop Settings sidebar and the
+// phone's list. Repositories opens with the
+// SSH key the nodes clone with, whole on a phone too, and the host whose repositories use it with a link to that
+// host's SSH keys page; each repository says whether it is cloned over HTTPS or SSH.
 test("the owner opens Repositories from the Settings menu and reads the SSH key", async ({
   page,
   isMobile,
@@ -819,10 +1097,18 @@ test("the owner opens Repositories from the Settings menu and reads the SSH key"
   await page.goto(isMobile ? "/settings" : "/settings/integrations")
 
   const menu = page.getByRole("navigation", { name: "Settings" })
-  const agents = isMobile
-    ? menu.getByRole("region", { name: "Agents" })
-    : menu.locator("div").filter({ has: page.getByText("Agents", { exact: true }) })
-  await expect(agents.getByRole("link")).toHaveText(["Skills", "About you", "Repositories"])
+  const group = (name: string) =>
+    isMobile
+      ? menu.getByRole("region", { name })
+      : menu.locator("div").filter({ has: page.locator("p").getByText(name, { exact: true }) })
+  const general = menu.getByRole("link").nth(isMobile ? 0 : 1)
+  await expect(general).toHaveText("General")
+  await expect(general).toHaveAttribute("href", "/settings/general")
+  await expect(menu.getByText("Preferences", { exact: true })).toHaveCount(0)
+  await expect(menu.getByRole("link", { name: "About you" })).toHaveCount(0)
+  await expect(menu.getByRole("link", { name: "Notifications" })).toHaveCount(0)
+  const agents = group("Agents")
+  await expect(agents.getByRole("link")).toHaveText(["Skills", "Repositories"])
   if (isMobile) await shot(page, "settings-list")
   await agents.getByRole("link", { name: "Repositories" }).click()
 

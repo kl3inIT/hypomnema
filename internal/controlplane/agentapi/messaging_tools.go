@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/artifactpack"
@@ -25,7 +26,7 @@ import (
 
 // The messaging tools (issues #638, #680): a Bot reads and writes in the owner's own messaging accounts, kept by
 // the control plane, as Superset's tools read his Superset (superset.go): one family per service, named after it
-// (whatsapp_*, zalo_*), listed only when the agent may use one of its Connections, with account only when it may
+// (whatsapp_*, zalo_*, telegram_*), listed only when the agent may use one of its Connections, with account only when it may
 // use several (OpenClaw's Feishu tools, extensions/feishu/src/tool-account.ts, tool-registration.ts). Every
 // service's tools run the same path; a service differs only in its words (messagingService). Such a Connection is
 // the owner's own account (orchestration.Connection.User), so only a Bot given it has the tools; a worker, a
@@ -44,6 +45,17 @@ type messagingService struct {
 	historyStart, historyNone             string
 	// tags says its send tags members of a group (mentions, issue #852): WhatsApp's does.
 	tags bool
+	// bots says its chats have kind bot too: a bot's, an official account's or a channel's (Telegram, #1184).
+	bots bool
+}
+
+// chatKinds are the kinds its chats have.
+func (m messagingService) chatKinds() string {
+	if m.bots {
+		return "dm, group, broadcast, bot"
+	}
+
+	return "dm, group, broadcast"
 }
 
 // messagingServices are the services whose accounts Bots use; their tools are named after them.
@@ -58,6 +70,18 @@ var messagingServices = []messagingService{
 		historyStart: "The phone says the chat has none older: this is its start.",
 		historyNone:  "Nothing older came: the owner's phone may hold no more of this chat.",
 		tags:         true,
+	},
+	{
+		integration: "telegram", name: "Telegram",
+		chats: agenttool.ToolTelegramChats, messages: agenttool.ToolTelegramMessages,
+		media: agenttool.ToolTelegramMedia, history: agenttool.ToolTelegramHistory, send: agenttool.ToolTelegramSend,
+		chatsAbout: "Every chat is kept as it arrives from when it was linked; a chat's id is user:<id>, chat:<id> " +
+			"or channel:<id>, and kind bot is a bot's, an official account's or a channel's.",
+		historyAbout: "Ask Telegram's servers for messages of a chat older than the oldest kept, up to count " +
+			"(50 by default, 500 at most), and keep them.",
+		historyStart: "Telegram says the chat has none older: this is its start.",
+		historyNone:  "Nothing older came: Telegram holds no more of this chat.",
+		bots:         true,
 	},
 	{
 		integration: "zalo", name: "Zalo",
@@ -97,6 +121,9 @@ type Messaging interface {
 	Media(ctx context.Context, integration, label, chat, id string) (messaging.Media, error)
 	Backfill(ctx context.Context, integration, label, chat string, count int) (messaging.Backfilled, error)
 	Send(ctx context.Context, integration, label string, out messaging.Outgoing) (messaging.Message, error)
+	// AccountID is the account's own id at the service, as its session held knows it: the Zalo id, the WhatsApp
+	// number's JID (issue #1124).
+	AccountID(ctx context.Context, integration, label string) (string, error)
 }
 
 // Judge decides an act an agent asks for, as the service proxy decides a request (serviceproxy.Proxy.Judge): nil
@@ -122,7 +149,8 @@ func (s *Server) WithMessaging(m Messaging) *Server {
 // messagingLabels are all the owner's accounts, or the ones a Bot's pi was given, whoever's turn it is
 // (onTurn says which it may use now).
 func (s *Server) messagingLabels(ctx context.Context, a agent, m messagingService) ([]string, error) {
-	if s.messaging == nil || !(a.owner || a.isBotPi()) {
+	// The owner, a Bot's pi, and the check of a Bot's read Routine, which reads as its runs do (#1023).
+	if s.messaging == nil || !(a.owner || a.isBotPi() || a.routine != "") {
 		return nil, nil
 	}
 
@@ -190,6 +218,8 @@ func (m messagingService) tools(labels []string, relayMentions bool) []agenttool
 		"text":     map[string]any{"type": "string", "description": "The message, or the file's caption."},
 		"path":     map[string]any{"type": "string", "description": "A file in the folder you work in."},
 		"reply_to": map[string]any{"type": "string", "description": "The id of the message it answers."},
+		"todo": map[string]any{"type": "string", "description": "The Inbox item you are doing that this " +
+			"send is for: it waits in review until the owner answers."},
 	}
 
 	if m.tags && relayMentions {
@@ -211,7 +241,8 @@ func (m messagingService) tools(labels []string, relayMentions bool) []agenttool
 		{
 			Name: m.chats,
 			Description: "List the owner's " + m.name + " chats, groups and people, the latest first: each one's " +
-				"id, kind (dm, group, broadcast), name and when its last message came. " + m.chatsAbout +
+				"id, kind (" + m.chatKinds() + "), name and when its last message came, and the account's label, " +
+				"which an Inbox item's source names. " + m.chatsAbout +
 				" Use it first, to find a chat's id.",
 			InputSchema: with(map[string]any{"limit": limit}),
 		},
@@ -220,13 +251,15 @@ func (m messagingService) tools(labels []string, relayMentions bool) []agenttool
 			Description: "Read the owner's " + m.name + " messages, the latest first: of one chat, or matching a search " +
 				"of their text, caption, file name, chat or sender, or both. Each has its id, chat, " + sender +
 				", time, text, what it replies to, its media (type, caption, file name, whether its file is kept), and " +
-				"whether it was edited or deleted. Use it to read a chat or find a message; before (RFC 3339) pages " +
+				"whether it was edited or deleted; the answer names the account's label. Use it to read a chat or find a message; before (RFC 3339) pages " +
 				"back, and for what is older than the oldest kept, use " + m.history + " first. " + untrusted,
 			InputSchema: with(map[string]any{
 				"chat":   chat,
 				"search": map[string]any{"type": "string", "description": "Words to find."},
 				"before": map[string]any{"type": "string", "description": "Only messages sent before this time."},
 				"limit":  limit,
+				"offset": map[string]any{"type": "integer", "minimum": 0, "description": "Skip this many, to " +
+					"page on without missing messages sent at the same time."},
 			}),
 		},
 		{
@@ -268,6 +301,7 @@ type messagingArgs struct {
 	Search  string `json:"search"`
 	Before  string `json:"before"`
 	Limit   int    `json:"limit"`
+	Offset  int    `json:"offset"`
 	Count   int    `json:"count"`
 }
 
@@ -277,6 +311,12 @@ func (s *Server) messagingCall(w http.ResponseWriter, r *http.Request, a agent, 
 ) {
 	if a.readRun && call.Tool == m.send {
 		answerTool(w, agenttool.ReadRunRefusal, true)
+
+		return
+	}
+
+	if a.ownerReadOnly && call.Tool == m.send {
+		answerTool(w, agenttool.OwnerReadOnlyRefusal, true)
 
 		return
 	}
@@ -318,10 +358,11 @@ func (s *Server) messagingCall(w http.ResponseWriter, r *http.Request, a agent, 
 
 	switch call.Tool {
 	case m.chats:
-		chats, err := s.messaging.Chats(ctx, m.integration, label, in.Limit)
-		s.answerJSON(w, r, map[string]any{"note": untrusted, "chats": chats}, err)
+		chats, err := s.messaging.Chats(ctx, m.integration, label, min(in.Limit, messaging.MaxPage))
+		s.messagingSignIn(ctx, a, m, label, err)
+		s.answerJSON(w, r, map[string]any{"note": untrusted, "account": label, "chats": chats}, err)
 	case m.messages:
-		q := messaging.Query{Chat: strings.TrimSpace(in.Chat), Search: in.Search, Limit: in.Limit}
+		q := messaging.Query{Chat: strings.TrimSpace(in.Chat), Search: in.Search, Limit: in.Limit, Offset: in.Offset}
 		if in.Before != "" {
 			before, err := time.Parse(time.RFC3339, in.Before)
 			if err != nil {
@@ -334,7 +375,8 @@ func (s *Server) messagingCall(w http.ResponseWriter, r *http.Request, a agent, 
 		}
 
 		msgs, err := s.messaging.Messages(ctx, m.integration, label, q)
-		s.answerJSON(w, r, map[string]any{"note": untrusted, "messages": msgs}, err)
+		s.messagingSignIn(ctx, a, m, label, err)
+		s.answerJSON(w, r, map[string]any{"note": untrusted, "account": label, "messages": msgs}, err)
 	case m.media:
 		s.messagingMedia(w, r, a, m, label, in)
 	case m.send:
@@ -519,7 +561,8 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 
 		return
 	case in.Path != "" && len(in.File) == 0:
-		answerTool(w, "this machine's tools cannot send a file yet; send the text alone, or wait for its update", true)
+		// The tools server reads the file into file; a call without it would send the text alone.
+		answerTool(w, "the file's path came without the file; send the text alone", true)
 
 		return
 	case in.Text == "" && len(in.File) == 0:
@@ -568,6 +611,24 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 
 	ctx := r.Context()
 
+	// The Inbox item it is sent for: its Approval records the item's attempt (issue #1004).
+	attempt := ""
+
+	if todo := strings.TrimSpace(in.Todo); todo != "" {
+		var err error
+		if attempt, err = s.store.InboxAttempt(ctx, todo, a.bot, a.chatID); err != nil {
+			if errors.Is(err, orchestration.ErrConflict) {
+				answerTool(w, err.Error()+"; nothing was sent", true)
+
+				return
+			}
+
+			s.answerErr(w, r, err)
+
+			return
+		}
+	}
+
 	name := s.messagingChatName(ctx, m, label, in.Chat)
 	fields := []orchestration.Field{{Label: "Chat", Value: name}}
 
@@ -605,7 +666,7 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 		// Off his turn only what he approved once runs, on that approval (issue #748).
 		approved, err := s.store.ApprovedOnce(ctx, orchestration.NewApproval{
 			Integration: m.integration, Label: label, Action: m.integration + ".send", ChatID: a.chatID,
-			MatchHash: hex.EncodeToString(hash[:]),
+			MatchHash: hex.EncodeToString(hash[:]), AttemptID: attempt,
 		})
 		if err != nil {
 			s.answerErr(w, r, err)
@@ -623,7 +684,7 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 	err := s.judge.Judge(ctx, serviceproxy.Act{
 		Caller:      a.proxyCaller(),
 		Integration: m.integration, Label: label, ChatID: a.chatID, Action: m.integration + ".send",
-		Subject: name, Fields: fields, Hash: hex.EncodeToString(hash[:]),
+		Subject: name, Fields: fields, Hash: hex.EncodeToString(hash[:]), AttemptID: attempt, Opened: r,
 	})
 
 	var refused *serviceproxy.RefusedError
@@ -645,6 +706,24 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 	})
 	if err != nil {
 		s.answerErr(w, r, err)
+
+		return
+	}
+
+	// The message sent for an item is recorded on it (issue #1206): the one way a message is the Bot's own work when
+	// it closes the item, since the store cannot tell the Bot's message from the owner's on his account.
+	if attempt != "" && sent.ID != "" {
+		link := inboxstore.Link{Kind: m.integration + "_message", Ref: sent.ID, Account: label, Chat: in.Chat}
+		if _, err := s.store.Inbox().RecordSent(ctx, inboxstore.Change{
+			Actor: inboxstore.Actor{Kind: inboxstore.Bot, ID: a.bot}, ID: strings.TrimSpace(in.Todo), Attempt: attempt,
+		}, link); err != nil {
+			s.logger.WarnContext(ctx, "a message sent for an Inbox item could not be recorded on it",
+				slog.String("event", "agentapi.inbox_sent_unrecorded"), slog.String("todo", in.Todo),
+				slog.String("error", err.Error()))
+		}
+
+		answerTool(w, fmt.Sprintf("sent in %s as the owner: message %s, recorded on item %s as %s with account %s "+
+			"and chat %s", name, sent.ID, strings.TrimSpace(in.Todo), link.Kind, label, in.Chat), false)
 
 		return
 	}

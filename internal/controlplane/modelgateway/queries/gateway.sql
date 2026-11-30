@@ -28,24 +28,49 @@ DELETE FROM gateway_models WHERE name = @name;
 
 -- name: InsertGatewayKey :exec
 INSERT INTO gateway_keys (id, name, key_hash, key_prefix, models, endpoints, dispatch_id, chat_id, bot_id, created_at,
-                          secret_version_id, masked_value)
+                          secret_version_id, masked_value, coordinator_token_id)
 VALUES (@id, @name, @key_hash, @key_prefix, @models, @endpoints, @dispatch_id, @chat_id, @bot_id, @now,
-        @secret_version_id, @masked_value);
+        @secret_version_id, @masked_value, @coordinator_token_id);
 
 -- name: RevokeGatewayKeysOfChat :execrows
-UPDATE gateway_keys SET revoked_at = @now WHERE chat_id = @chat_id AND revoked_at IS NULL;
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason WHERE chat_id = @chat_id AND revoked_at IS NULL;
 
 -- name: RevokeGatewayKeysOfDeletedChat :exec
 -- A deleted chat's keys (issue #405): revoked and kept, so the usage records stay whole, and they lose the chat, as
 -- its Runs do (issue #484).
-UPDATE gateway_keys SET revoked_at = coalesce(revoked_at, @now), chat_id = NULL
+UPDATE gateway_keys SET revoke_reason = CASE WHEN revoked_at IS NULL THEN @reason ELSE revoke_reason END,
+                        revoked_at = coalesce(revoked_at, @now), chat_id = NULL
 WHERE chat_id = CAST(@chat_id AS TEXT);
 
 -- name: RevokeGatewayChatKeys :execrows
-UPDATE gateway_keys SET revoked_at = @now WHERE chat_id IS NOT NULL AND revoked_at IS NULL;
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason WHERE chat_id IS NOT NULL AND revoked_at IS NULL;
 
 -- name: RevokeGatewayKeysOfDispatch :execrows
-UPDATE gateway_keys SET revoked_at = @now WHERE dispatch_id = @dispatch_id AND revoked_at IS NULL;
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason
+WHERE dispatch_id = @dispatch_id AND revoked_at IS NULL;
+
+-- name: RevokeGatewayKeysOfCoordinatorToken :exec
+-- A revoked coordinator token's children (issue #996): the keys of the chats whose pi ran under it, and the keys of
+-- the Dispatches of the Runs it created.
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason
+WHERE revoked_at IS NULL AND (coordinator_token_id = CAST(@token_id AS TEXT) OR dispatch_id IN (
+    SELECT d.id FROM dispatches d JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+    WHERE r.coordinator_token_id = CAST(@token_id AS TEXT)));
+
+-- name: RevokeGatewayKeysOfNode :exec
+-- The keys of a removed node's Dispatches (issue #996).
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason
+WHERE revoked_at IS NULL AND dispatch_id IN (SELECT id FROM dispatches WHERE node_id = CAST(@node_id AS TEXT));
+
+-- name: RevokeGatewayKeysOfBot :exec
+-- A deleted Bot's keys (issue #996), kept for the usage they name.
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason
+WHERE revoked_at IS NULL AND bot_id = CAST(@bot_id AS TEXT);
+
+-- name: TouchGatewayKey :exec
+-- A key's last use, written at most once an hour (issue #996), as a node token's is.
+UPDATE gateway_keys SET last_used_at = CAST(@now AS INTEGER)
+WHERE id = @id AND (last_used_at IS NULL OR last_used_at <= CAST(@before AS INTEGER));
 
 -- name: ListDispatchesWithGatewayKeys :many
 SELECT DISTINCT dispatch_id FROM gateway_keys WHERE dispatch_id IS NOT NULL AND revoked_at IS NULL;
@@ -63,10 +88,10 @@ SET name = coalesce(sqlc.narg(name), name), models = coalesce(sqlc.narg(models),
     endpoints = CASE WHEN CAST(sqlc.arg(set_endpoints) AS BOOLEAN) THEN sqlc.narg(endpoints) ELSE endpoints END
 WHERE id = @id RETURNING *;
 
--- The key a Dispatch's worker uses now: its newest that works (issue #354).
+-- The newest live key for calls on a Dispatch's behalf (issues #354, #1500).
 -- name: GetLiveGatewayKeyOfDispatch :one
 SELECT * FROM gateway_keys WHERE dispatch_id = @dispatch_id AND revoked_at IS NULL
-ORDER BY created_at DESC, id DESC LIMIT 1;
+ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
 -- The newest key of a chat, working or not (issue #723): a voice message heard before the chat's pi starts is
 -- recorded on it. Two keys made in the same millisecond are told apart by their rowid, the order they were made.
@@ -89,18 +114,20 @@ SELECT key_id, CAST(MAX(created_at) AS INTEGER) AS last_used FROM gateway_usage 
 SELECT created_at FROM gateway_usage WHERE key_id = @key_id ORDER BY created_at DESC LIMIT 1;
 
 -- name: RevokeGatewayKey :execrows
-UPDATE gateway_keys SET revoked_at = @now, secret_version_id = NULL, masked_value = ''
+UPDATE gateway_keys SET revoked_at = @now, revoke_reason = @reason, secret_version_id = NULL, masked_value = ''
 WHERE id = @id AND revoked_at IS NULL;
 
 -- name: InsertGatewayUsage :exec
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, created_at)
+                           audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
+                           refusal, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
-        @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @now);
+        @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
+        @refusal, @now);
 
 -- name: AddGatewayUsageDaily :exec
 -- One request added to the daily ledger (issue #856), in the transaction that writes its row: its UTC day, and the
@@ -109,7 +136,8 @@ INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, a
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
                                  ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
-                                 estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens)
+                                 estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens,
+                                 policy_refusals)
 SELECT CAST(@day AS INTEGER),
        CAST(CASE
            WHEN k.bot_id IS NOT NULL THEN k.bot_id
@@ -126,7 +154,7 @@ SELECT CAST(@day AS INTEGER),
        CAST(@generation_tokens AS INTEGER), CAST(@estimated AS INTEGER),
        CASE WHEN @estimated = 1 THEN @prompt_tokens ELSE 0 END,
        CASE WHEN @estimated = 0 THEN @prompt_tokens ELSE 0 END,
-       CASE WHEN @estimated = 0 THEN @cached_tokens ELSE 0 END
+       CASE WHEN @estimated = 0 THEN @cached_tokens ELSE 0 END, CAST(@policy_refusals AS INTEGER)
 FROM gateway_keys k WHERE k.id = CAST(@key_id AS TEXT)
 ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE SET
     requests = requests + excluded.requests, ok = ok + excluded.ok, failed = failed + excluded.failed,
@@ -144,7 +172,8 @@ ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE
     estimated_requests = estimated_requests + excluded.estimated_requests,
     estimated_prompt_tokens = estimated_prompt_tokens + excluded.estimated_prompt_tokens,
     measured_prompt_tokens = measured_prompt_tokens + excluded.measured_prompt_tokens,
-    measured_cached_tokens = measured_cached_tokens + excluded.measured_cached_tokens;
+    measured_cached_tokens = measured_cached_tokens + excluded.measured_cached_tokens,
+    policy_refusals = policy_refusals + excluded.policy_refusals;
 
 -- name: ListGatewayUsageDaily :many
 -- The ledger's rows from a UTC day on, for the periods longer than the request rows are kept.
@@ -339,6 +368,15 @@ ON CONFLICT (provider) DO UPDATE SET off = excluded.off, updated_at = excluded.u
 INSERT INTO gateway_audio_providers (provider, voice, updated_at) VALUES (@provider, @voice, @now)
 ON CONFLICT (provider) DO UPDATE SET voice = excluded.voice, updated_at = excluded.updated_at;
 
+-- name: SetGatewayAudioModel :exec
+INSERT INTO gateway_audio_providers (provider, tts_model, updated_at) VALUES (@provider, @model, @now)
+ON CONFLICT (provider) DO UPDATE SET tts_model = excluded.tts_model, updated_at = excluded.updated_at;
+
+-- The transcription model a provider hears with (issue #1285, row 1); empty: its newest.
+-- name: SetGatewayAudioSTTModel :exec
+INSERT INTO gateway_audio_providers (provider, stt_model, updated_at) VALUES (@provider, @model, @now)
+ON CONFLICT (provider) DO UPDATE SET stt_model = excluded.stt_model, updated_at = excluded.updated_at;
+
 -- name: SetGatewayAudioSTTPosition :exec
 INSERT INTO gateway_audio_providers (provider, stt_position, updated_at) VALUES (@provider, @position, @now)
 ON CONFLICT (provider) DO UPDATE SET stt_position = excluded.stt_position, updated_at = excluded.updated_at;
@@ -347,7 +385,7 @@ ON CONFLICT (provider) DO UPDATE SET stt_position = excluded.stt_position, updat
 INSERT INTO gateway_audio_providers (provider, tts_position, updated_at) VALUES (@provider, @position, @now)
 ON CONFLICT (provider) DO UPDATE SET tts_position = excluded.tts_position, updated_at = excluded.updated_at;
 
--- Each audio provider's requests since a moment, by the model it was asked with (one model a provider and kind):
+-- Each audio provider's requests since a moment, by the model it was asked with (speech.KindOf tells its kind):
 -- what answered, what failed, the milliseconds transcribed and the characters spoken, for the Audio page.
 -- name: CountGatewayAudioCalls :many
 SELECT provider, model,
@@ -372,6 +410,64 @@ VALUES (@position, @find, @replacement, @now);
 DELETE FROM gateway_usage WHERE created_at < @before;
 
 -- name: DeleteUnusedRevokedGatewayKeys :execrows
--- A revoked key no request names (issue #628); a live key is never deleted.
+-- A revoked key no request names (issue #628); a live key is never deleted. The newest key of a chat that names its
+-- coordinator token stays too: a key made again for the chat without one takes that token from it, and is refused
+-- once the token is revoked (issue #996).
 DELETE FROM gateway_keys
-WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id);
+WHERE revoked_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway_usage u WHERE u.key_id = gateway_keys.id)
+  AND NOT (coordinator_token_id IS NOT NULL AND chat_id IS NOT NULL AND id = (
+      SELECT k.id FROM gateway_keys k WHERE k.chat_id = gateway_keys.chat_id
+      ORDER BY k.created_at DESC, k.rowid DESC LIMIT 1));
+
+-- name: DispatchKeysEnded :one
+-- Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
+-- revoked, or its node removed or being removed; read in the transaction that would make a key. A Dispatch not found is not refused.
+SELECT count(*) FROM dispatches d
+LEFT JOIN nodes n ON n.id = d.node_id
+LEFT JOIN tasks t ON t.id = d.task_id
+LEFT JOIN runs r ON r.id = t.run_id
+LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
+WHERE d.id = @dispatch_id
+  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL);
+
+-- name: CountLiveClientToken :one
+SELECT count(*) FROM client_tokens WHERE id = @id AND revoked_at IS NULL;
+
+-- name: GetChatBotForKey :one
+-- The Bot a chat is with, when the chat and that Bot are there (issue #996): a chat's key is made only then, in the
+-- transaction that makes it, so a key made from a read of the chat before its deletion, or its Bot's, is refused.
+SELECT c.bot_id FROM chats c JOIN bots b ON b.id = c.bot_id WHERE c.id = @chat_id;
+
+-- A key's own routing (issue #1277): the accounts it may use when own_accounts is set, each with its runtime, and
+-- its own web search order.
+-- name: ListGatewayKeyAccounts :many
+SELECT ka.key_id, ka.account_id, a.runtime FROM gateway_key_accounts ka JOIN accounts a ON a.id = ka.account_id
+WHERE ka.key_id = @key_id ORDER BY a.runtime, a.position, a.id;
+
+-- name: ListAllGatewayKeyAccounts :many
+SELECT ka.key_id, ka.account_id, a.runtime FROM gateway_key_accounts ka JOIN accounts a ON a.id = ka.account_id
+ORDER BY ka.key_id, a.runtime, a.position, a.id;
+
+-- name: SetGatewayKeyOwnAccounts :exec
+UPDATE gateway_keys SET own_accounts = @own_accounts WHERE id = @id;
+
+-- name: ClearGatewayKeyAccounts :exec
+DELETE FROM gateway_key_accounts WHERE key_id = @key_id;
+
+-- name: AddGatewayKeyAccount :exec
+INSERT INTO gateway_key_accounts (key_id, account_id) VALUES (@key_id, @account_id);
+
+-- name: AccountExists :one
+SELECT count(*) FROM accounts WHERE id = @id;
+
+-- name: ListGatewayKeySearchOrder :many
+SELECT key_id, provider FROM gateway_key_search_order WHERE key_id = @key_id ORDER BY position;
+
+-- name: ListAllGatewayKeySearchOrders :many
+SELECT key_id, provider FROM gateway_key_search_order ORDER BY key_id, position;
+
+-- name: ClearGatewayKeySearchOrder :exec
+DELETE FROM gateway_key_search_order WHERE key_id = @key_id;
+
+-- name: AddGatewayKeySearchProvider :exec
+INSERT INTO gateway_key_search_order (key_id, provider, position) VALUES (@key_id, @provider, @position);

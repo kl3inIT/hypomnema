@@ -38,7 +38,8 @@ func newSubscriptions(
 
 	return subscription.New(svc, secrets, clock, logger,
 		subscription.NewCodex(cfg.CodexIssuer, clock), subscription.NewAntigravity(cfg.Antigravity, clock),
-		subscription.NewClaude(cfg.Claude, clock), subscription.NewOpenCodeGo("", clock))
+		subscription.NewClaude(cfg.Claude, clock), subscription.NewOpenCodeGo("", clock),
+		subscription.NewOpenCodeZen("", clock))
 }
 
 func (o *owner) accounts(ctx context.Context, args []string) error {
@@ -213,8 +214,14 @@ func (o *owner) accountsList(ctx context.Context) error {
 		cooling := ""
 		if a.CoolingUntil != nil {
 			cooling = "cooling until " + a.CoolingUntil.Format(time.RFC3339)
-			if a.CoolingReason != "" {
-				cooling += " (" + a.CoolingReason + ")"
+			// Why, in the closed set, then the provider's words (issue #1305).
+			why := a.CoolingReason
+			if a.CoolingCode != "" {
+				why = strings.TrimSuffix(a.CoolingCode+": "+why, ": ")
+			}
+
+			if why != "" {
+				cooling += " (" + why + ")"
 			}
 		}
 

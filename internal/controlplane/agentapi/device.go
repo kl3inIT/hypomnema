@@ -59,7 +59,8 @@ func (s *Server) deviceTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !switches.AllowsFamily("phone") {
+	// Any tool the phone's route has: its own, or video_status and video_list, which the browser's family gives too.
+	if !switches.AllowsAnyOf("phone") {
 		answer(w, agenttool.BrowserToolList{Data: []agenttool.BrowserTool{}})
 
 		return
@@ -160,7 +161,7 @@ func (s *Server) deviceCall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(result) //nolint:gosec // The tool's result as JSON, not a page.
+	_, _ = w.Write(result)
 }
 
 // caller is the agent as the phone knows it: its key, its name, and the

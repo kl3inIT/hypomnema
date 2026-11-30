@@ -83,7 +83,10 @@ func installed(t *testing.T) selfupdate.Options {
 	me, err := user.Current()
 	require.NoError(t, err)
 
-	home := t.TempDir()
+	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "bin"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "data"), 0o700))
 	write(t, filepath.Join(home, "bin", "hypomnema"), "the old control plane")
@@ -352,6 +355,13 @@ func (e *events) all() []string {
 func controlPlane(t *testing.T, home string, log *events, busy func(n int) []string) {
 	t.Helper()
 
+	serveTurns(t, home, log, func(n int) selfupdate.Turns { return selfupdate.Turns{Chats: busy(n)} })
+}
+
+// serveTurns is controlPlane answering what runs, tool calls too.
+func serveTurns(t *testing.T, home string, log *events, busy func(n int) selfupdate.Turns) {
+	t.Helper()
+
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(home, "data", selfupdate.ControlSocket))
 	require.NoError(t, err)
 
@@ -363,12 +373,17 @@ func controlPlane(t *testing.T, home string, log *events, busy func(n int) []str
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+selfupdate.PathTurns, func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
-		chats := busy(n)
+		running := busy(n)
 		n++
 		mu.Unlock()
 
-		log.add(fmt.Sprintf("turns: %v", chats))
-		_ = json.NewEncoder(w).Encode(selfupdate.Turns{Chats: chats})
+		if running.ToolCalls > 0 {
+			log.add(fmt.Sprintf("turns: %v, tool calls: %d", running.Chats, running.ToolCalls))
+		} else {
+			log.add(fmt.Sprintf("turns: %v", running.Chats))
+		}
+
+		_ = json.NewEncoder(w).Encode(running)
 	})
 	// The control plane marks the update itself, as the real one does under its coordinator's lock.
 	mux.HandleFunc("POST "+selfupdate.PathUpdate, func(w http.ResponseWriter, r *http.Request) {
@@ -435,7 +450,82 @@ func TestInstallWaitsForBotsTurnsBeforeItStops(t *testing.T) {
 		"update began: true",
 		"turns: [cht_a]", "turns: [cht_a]", "turns: [cht_a]", "turns: []", "systemctl stop hypomnema-cp.service",
 	}, got[:6])
-	assert.Contains(t, out.String(), "waiting up to 5m0s for Bots' turns to end, in chats cht_a")
+	assert.Contains(t, out.String(), "waiting up to 5m0s for work to end, in chats cht_a")
+}
+
+// Scenario (issue #1060): no Bot's turn runs, but an agent's tool call does, a worker's command on a node. The update
+// waits for it too, within the same bound, before it stops the control plane.
+func TestInstallWaitsForToolCallsBeforeItStops(t *testing.T) {
+	t.Parallel()
+
+	log := &events{}
+	o := installWaiting(t, log)
+	from := filepath.Join(o.State, "hypomnema-v0.9.5")
+	write(t, from, "the new control plane")
+
+	serveTurns(t, o.Home, log, func(n int) selfupdate.Turns {
+		if n < 2 {
+			return selfupdate.Turns{ToolCalls: 1}
+		}
+
+		return selfupdate.Turns{}
+	})
+
+	var out strings.Builder
+	o.Out = &out
+
+	require.NoError(t, selfupdate.Install(t.Context(), o, from))
+
+	got := log.all()
+	require.GreaterOrEqual(t, len(got), 5)
+	assert.Equal(t, []string{
+		"update began: true",
+		"turns: [], tool calls: 1", "turns: [], tool calls: 1", "turns: []", "systemctl stop hypomnema-cp.service",
+	}, got[:5])
+	assert.Contains(t, out.String(), "waiting up to 5m0s for work to end, 1 tool call")
+}
+
+// The update waits for a render even if there are no turns or tool calls, up to the same deadline.
+func TestInstallWaitsForARender(t *testing.T) {
+	t.Parallel()
+
+	for _, finishes := range []bool{true, false} {
+		t.Run(fmt.Sprintf("finishes=%t", finishes), func(t *testing.T) {
+			t.Parallel()
+
+			log := &events{}
+			o := installWaiting(t, log)
+			if !finishes {
+				o.TurnsWithin = 200 * time.Millisecond
+			}
+
+			from := filepath.Join(o.State, "hypomnema-v0.9.5")
+			write(t, from, "the new control plane")
+
+			serveTurns(t, o.Home, log, func(n int) selfupdate.Turns {
+				if finishes && n >= 2 {
+					return selfupdate.Turns{}
+				}
+
+				return selfupdate.Turns{Renders: 1}
+			})
+
+			var out strings.Builder
+			o.Out = &out
+			started := time.Now()
+			require.NoError(t, selfupdate.Install(t.Context(), o, from))
+
+			got := log.all()
+			stop := slices.Index(got, "systemctl stop hypomnema-cp.service")
+			assert.Contains(t, out.String(), "1 video render")
+			if finishes {
+				assert.Equal(t, 4, stop, "stop follows the first idle reply")
+			} else {
+				assert.GreaterOrEqual(t, time.Since(started), o.TurnsWithin)
+				assert.Contains(t, out.String(), "still runs after 200ms")
+			}
+		})
+	}
 }
 
 // Scenario: the turn does not end. The update waits as long as its bound, then stops the control plane anyway: the
@@ -472,7 +562,7 @@ func TestInstallStopsWhenTheWaitForTurnsRunsOut(t *testing.T) {
 		assert.Equal(t, "turns: [cht_a cht_b]", e)
 	}
 
-	assert.Contains(t, out.String(), "still run after 200ms, in chats cht_a, cht_b")
+	assert.Contains(t, out.String(), "still runs after 200ms, in chats cht_a, cht_b")
 }
 
 // Scenario: the control plane does not answer on its control socket, one from before it: the update does not wait.
@@ -490,7 +580,7 @@ func TestInstallDoesNotWaitForAControlPlaneThatDoesNotSay(t *testing.T) {
 	require.NoError(t, selfupdate.Install(t.Context(), o, from))
 
 	assert.Equal(t, "systemctl stop hypomnema-cp.service", log.all()[0])
-	assert.Contains(t, out.String(), "not waiting for Bots' turns")
+	assert.Contains(t, out.String(), "not waiting for work to end")
 	assert.Contains(t, out.String(), "the control plane did not mark the update", "the update marks itself then")
 }
 
@@ -550,4 +640,52 @@ func TestAMarkerOfAnUpdateThatIsGoneIsNoUpdate(t *testing.T) {
 
 	write(t, marker, "nonsense")
 	assert.False(t, selfupdate.Updating(dir))
+}
+
+// Scenario (issue #1060, review round 1): the control plane answers slowly once the wait has begun. The last
+// question is bounded by what is left of the wait, so the update stops it at the bound, not seconds after. The time
+// is taken from the first question to the stop, not over the whole install, whose backup and fsyncs are slow on a
+// loaded machine (issue #1405).
+func TestTheWaitForTurnsEndsAtItsBoundWhenTheControlPlaneIsSlow(t *testing.T) {
+	t.Parallel()
+
+	log := &events{}
+	o := installWaiting(t, log)
+	o.TurnsWithin = 300 * time.Millisecond
+	from := filepath.Join(o.State, "hypomnema-v0.9.5")
+	write(t, from, "the new control plane")
+
+	asked := make(chan time.Time, 1)
+
+	serveTurns(t, o.Home, log, func(n int) selfupdate.Turns {
+		if n == 0 {
+			asked <- time.Now()
+		} else {
+			time.Sleep(3 * time.Second)
+		}
+
+		return selfupdate.Turns{ToolCalls: 1}
+	})
+
+	run := o.Run
+
+	var stopped time.Time
+
+	o.Run = func(ctx context.Context, name string, args ...string) error {
+		if name == "systemctl" && args[0] == "stop" {
+			stopped = time.Now()
+		}
+
+		return run(ctx, name, args...)
+	}
+
+	var out strings.Builder
+	o.Out = &out
+
+	require.NoError(t, selfupdate.Install(t.Context(), o, from))
+
+	require.Len(t, asked, 1, "the control plane was asked what runs")
+	require.False(t, stopped.IsZero(), "the control plane was stopped")
+	assert.Less(t, stopped.Sub(<-asked), 2*time.Second, "the slow answer is not waited for past the bound")
+	assert.Contains(t, out.String(), "still runs after 300ms, 1 tool call")
 }

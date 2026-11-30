@@ -61,6 +61,14 @@ func (g *gatewayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		if call.Tool == agenttool.ToolBrowserScreenshot {
+			shot := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\npage"))
+			_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"/srv/engine/shot.png"},`+
+				`{"type":"image","data":"`+shot+`","mimeType":"image/png"}],"isError":false}`)
+
+			return
+		}
+
 		if call.Tool == agenttool.ToolAudioSpeak {
 			spoken := base64.StdEncoding.EncodeToString([]byte("ID3 hello"))
 			_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"Spoken by soniox with tts-rt-v2."},`+
@@ -292,6 +300,14 @@ func TestABotsPiUsesTheGatewaysToolsThroughMCP(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ID3 hello", string(saved))
 
+	// A screenshot asked with save_to is written in the Bot's folder, and the answer is its path (issue #1059).
+	assert.Equal(t, "Screenshot saved to: "+filepath.Join(work, "shots", "page.png"),
+		m.text(21, agenttool.ToolBrowserScreenshot, map[string]any{"save_to": "shots/page.png"}))
+
+	saved, err = os.ReadFile(filepath.Join(work, "shots", "page.png")) //nolint:gosec // the test's own file
+	require.NoError(t, err)
+	assert.Equal(t, "\x89PNG\r\n\x1a\npage", string(saved))
+
 	outside := filepath.Join(t.TempDir(), "fox.png")
 	answer = m.text(5, "generate_image", map[string]any{"prompt": "a fox", "path": outside})
 	assert.Contains(t, answer, "Saved to "+outside)
@@ -323,7 +339,7 @@ func TestPiMCPNamesTheToolsServer(t *testing.T) {
 			Command  string   `json:"command"`
 			Args     []string `json:"args"`
 			Timeout  int      `json:"timeout"`
-			Exposure string   `json:"exposure"`
+			Exposure *string  `json:"exposure"`
 		} `json:"mcpServers"`
 	}
 
@@ -333,6 +349,6 @@ func TestPiMCPNamesTheToolsServer(t *testing.T) {
 	server := file.MCPServers["hypomnema"]
 	assert.Equal(t, "/usr/local/bin/hypomnema", server.Command)
 	assert.Equal(t, []string{"mcp"}, server.Args)
-	assert.Equal(t, "direct", server.Exposure)
+	assert.Nil(t, server.Exposure, "pi's default exposure, codemode")
 	assert.Greater(t, server.Timeout, 11*60, "pi waits longer than an image may take")
 }

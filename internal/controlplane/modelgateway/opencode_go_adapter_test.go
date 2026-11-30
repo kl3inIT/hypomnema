@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -68,23 +71,35 @@ func (b *goBackend) lastPath(t *testing.T) string {
 func newGoGateway(t *testing.T, backend *goBackend, subs modelgateway.Subscriptions) chatGateway {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	return newGoGatewayPriced(t, backend, subs, nil)
+}
+
+// newGoGatewayPriced is newGoGateway whose provider also has the models of free, each given free by Go's list when
+// its value is true and priced when false (issue #1424); a model absent from it has no price there.
+func newGoGatewayPriced(
+	t *testing.T, backend *goBackend, subs modelgateway.Subscriptions, free map[string]bool,
+) chatGateway {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
 	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 
-	seeded, err := orch.GetProvider(t.Context(), "opencode-go")
+	seeded, err := orch.Profiles().GetProvider(t.Context(), "opencode-go")
 	require.NoError(t, err, "the migration seeds the provider")
-	assert.Equal(t, orchestration.ProviderOpenCodeGo, seeded.Kind)
+	assert.Equal(t, profilestore.ProviderOpenCodeGo, seeded.Kind)
 
-	_, err = orch.ApplyProvider(t.Context(), "",
-		"name: opencode-go\nkind: opencode_go\nmodels: [glm-5.3, minimax-m3, gpt-6-luna]\n")
+	models := append([]string{"glm-5.3", "minimax-m3", "gpt-6-luna"}, slices.Sorted(maps.Keys(free))...)
+
+	_, err = orch.Profiles().ApplyProvider(t.Context(), "",
+		"name: opencode-go\nkind: opencode_go\nmodels: ["+strings.Join(models, ", ")+"]\n")
 	require.NoError(t, err)
 
 	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-			p, err := orch.GetProvider(ctx, name)
+			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {
 				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 			}
@@ -98,17 +113,21 @@ func newGoGateway(t *testing.T, backend *goBackend, subs modelgateway.Subscripti
 		WithServedWire(func(_ context.Context, kind, upstream string) (string, bool) {
 			wire, ok := goWires[upstream]
 
-			return wire, ok && kind == orchestration.ProviderOpenCodeGo
+			return wire, ok && kind == profilestore.ProviderOpenCodeGo
+		}).
+		WithServedFree(func(_ context.Context, kind, upstream string) bool {
+			return kind == profilestore.ProviderOpenCodeGo && free[upstream]
 		})
 
 	_, key, err := svc.AddKey(t.Context(), "pi", []string{modelgateway.AllModels}, nil)
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
-	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
-		modelgateway.Config{Subscriptions: subs, OpenCodeGoBaseURL: backend.URL}).Register(mux)
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{Subscriptions: subs, OpenCodeGoBaseURL: backend.URL})
+	server.Register(mux)
 
-	return chatGateway{svc: svc, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
 }
 
 const askGo = `{"model":"opencode-go/%s","messages":[{"role":"user","content":"hi"}],"stream":true}`
@@ -279,7 +298,9 @@ func TestAUsedUpGoKeyRestsAndTheNextKeyServes(t *testing.T) {
 
 	assert.WithinDuration(t, time.Now().Add(13*24*time.Hour), rest, time.Minute,
 		"the key rests until the reset Go named, past the two hours other resets are held to")
-	assert.Equal(t, "OpenCode Go usage limit", reason)
+	assert.Equal(t, "[429] Monthly usage limit reached. Resets in 13 days. To continue using this model now, "+
+		"enable usage from your available balance", reason, "Go's own words (issue #1305)")
+	assert.Equal(t, modelgateway.CoolingUsageLimit, subs.codeOf("acc_1"))
 
 	status, _, body = g.call(t, g.key, fmt.Sprintf(askGo, "glm-5.3"))
 	require.Equal(t, http.StatusOK, status, body)
@@ -290,6 +311,8 @@ func TestAUsedUpGoKeyRestsAndTheNextKeyServes(t *testing.T) {
 // /v1/messages, and the Codex CLI a Go model served on Responses through
 // /v1/responses. Each body is passed on as the client sent it, under the
 // model's name at Go, and the answer comes back in the client's own format.
+// A Go model on Messages is not reached from /v1/responses; one on chat is
+// translated (responses_translated_test.go).
 func TestGoPassesARouteItsOwnWire(t *testing.T) {
 	t.Parallel()
 
@@ -327,40 +350,44 @@ func TestGoPassesARouteItsOwnWire(t *testing.T) {
 	_, sent = backend.got.last(t)
 	assert.JSONEq(t, `{"model":"gpt-6-luna","input":"hi","stream":true}`, sent)
 
-	status, _, body = g.respond(t, g.key, `{"model":"opencode-go/glm-5.3","input":"hi"}`)
-	assert.Equal(t, http.StatusBadRequest, status, "a chat-only Go model is not served on /v1/responses: %s", body)
+	status, _, body = g.respond(t, g.key, `{"model":"opencode-go/minimax-m3","input":"hi"}`)
+	assert.Equal(t, http.StatusBadRequest, status, "a Messages Go model is not served on /v1/responses: %s", body)
+	assert.Contains(t, body, "model_not_served_here")
 }
 
-// Scenario: Go's refusals, as omniroute and opencode read them. A 429 naming
-// a monthly limit and its countdown is a used-up allowance until then; a
-// GoUsageLimitError is one with no reset named; a plain 429 or another error
-// is not.
-func TestGoUsageLimitsAreReadFromTheRefusal(t *testing.T) {
+// Scenario: Go's refusals, as opencode reads them (provider-error.ts classifyProviderFailure, issue #1305). A 429
+// whose words say a usage limit, 5-hour, weekly or monthly, or a GoUsageLimitError, is a used-up allowance; a 402 is
+// billing whatever its body; a plain 429 is a rate limit; a limit's words on another status say nothing.
+func TestGoRefusalsAreReadAsOpencodeReadsThem(t *testing.T) {
 	t.Parallel()
-
-	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
 
 	for name, c := range map[string]struct {
 		status int
 		body   string
-		usedUp bool
-		reset  time.Duration
+		code   modelgateway.CoolingCode
 	}{
 		"monthly, days": {429, `{"error":{"message":"Monthly usage limit reached. Resets in 13 days. To continue ` +
-			`using this model now, enable usage from your available balance"}}`, true, 13 * 24 * time.Hour},
-		"monthly, one hour":   {429, `"[429] Monthly usage limit reached. Resets in 1 hour."`, true, time.Hour},
-		"typed, no countdown": {429, `{"error":{"type":"GoUsageLimitError","limitName":"5 hour"}}`, true, 0},
-		"typed, other status": {402, `{"type":"GoUsageLimitError"}`, true, 0},
-		"a rate limit":        {429, `{"error":{"message":"Too many requests"}}`, false, 0},
-		"monthly but not 429": {400, `Monthly usage limit reached. Resets in 2 days`, false, 0},
+			`using this model now, enable usage from your available balance"}}`, modelgateway.CoolingUsageLimit},
+		"5-hour":  {429, `"429 5-hour usage limit reached. Resets in 2hr 15min."`, modelgateway.CoolingUsageLimit},
+		"weekly":  {429, `Weekly usage limit reached. Resets in 3 days.`, modelgateway.CoolingUsageLimit},
+		"typed":   {429, `{"error":{"type":"GoUsageLimitError","limitName":"5 hour"}}`, modelgateway.CoolingUsageLimit},
+		"402":     {402, `{"type":"GoUsageLimitError"}`, modelgateway.CoolingBilling},
+		"a limit": {429, `{"error":{"message":"Too many requests"}}`, modelgateway.CoolingRateLimit},
+		"not 429": {400, `Monthly usage limit reached. Resets in 2 days`, modelgateway.CoolingUnknown},
+		"token quota, a throttle": {429, `{"error":{"code":"token_quota_exceeded","message":"token_quota_exceeded"}}`,
+			modelgateway.CoolingRateLimit},
 	} {
-		usedUp, reset := modelgateway.GoUsageLimit(c.status, []byte(c.body), now)
-		assert.Equal(t, c.usedUp, usedUp, name)
-
-		if c.reset == 0 {
-			assert.True(t, reset.IsZero(), name)
-		} else {
-			assert.Equal(t, now.Add(c.reset), reset, name)
+		var answer struct {
+			Error struct {
+				Type string `json:"type"`
+				Code string `json:"code"`
+			} `json:"error"`
+			Type string `json:"type"`
 		}
+
+		_ = json.Unmarshal([]byte(c.body), &answer)
+
+		codes := []string{answer.Error.Type, answer.Error.Code, answer.Type}
+		assert.Equal(t, c.code, modelgateway.ClassifyFailure(c.status, codes, c.body), name)
 	}
 }

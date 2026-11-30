@@ -17,10 +17,10 @@ SELECT * FROM videos ORDER BY created_at DESC, id;
 DELETE FROM videos WHERE id = @id;
 
 -- name: InsertRevision :exec
-INSERT INTO video_revisions (video_id, rev, parent, state, lines, voice, captions, aspect, requested_by, request_id,
-                             request_hash, created_at, updated_at)
-VALUES (@video_id, @rev, @parent, 'queued', @lines, @voice, @captions, @aspect, @requested_by, @request_id,
-        @request_hash, @now, @now);
+INSERT INTO video_revisions (video_id, rev, parent, state, lines, voice, speed, captions, aspect, look, pin_provider,
+                             pin_voice, pin_model, requested_by, request_id, request_hash, created_at, updated_at)
+VALUES (@video_id, @rev, @parent, 'queued', @lines, @voice, @speed, @captions, @aspect, @look, @pin_provider,
+        @pin_voice, @pin_model, @requested_by, @request_id, @request_hash, @now, @now);
 
 -- name: GetRevision :one
 SELECT * FROM video_revisions WHERE video_id = @video_id AND rev = @rev;
@@ -68,11 +68,16 @@ WHERE video_id = @video_id AND rev = @rev AND state IN ('composing', 'captioning
 UPDATE video_revisions SET state = 'failed', failed_stage = @stage, failed_cause = @cause, updated_at = @now
 WHERE video_id = @video_id AND rev = @rev AND state IN ('queued', 'voicing', 'composing', 'captioning');
 
--- A revision being made when the control plane stopped is failed, at the stage it was in.
+-- Count a stop once. The third stop fails the revision at the stage it was in.
 -- name: InterruptRevisions :many
-UPDATE video_revisions SET failed_stage = state, state = 'failed', failed_cause = 'interrupted', updated_at = @now
+UPDATE video_revisions
+SET attempts = attempts + 1,
+    failed_stage = CASE WHEN attempts + 1 >= 3 THEN state ELSE '' END,
+    failed_cause = CASE WHEN attempts + 1 >= 3 THEN 'interrupted' ELSE '' END,
+    state = CASE WHEN attempts + 1 >= 3 THEN 'failed' ELSE 'queued' END,
+    updated_at = @now
 WHERE state IN ('voicing', 'composing', 'captioning')
-RETURNING video_id, rev;
+RETURNING video_id, rev, state, attempts;
 
 -- name: UnapproveOthers :exec
 UPDATE video_revisions SET state = 'review', updated_at = @now
@@ -89,3 +94,30 @@ WHERE video_id = @video_id AND rev = @rev AND state IN ('review', 'changes_reque
 -- name: TakesInWork :many
 SELECT DISTINCT v.take_id FROM videos v JOIN video_revisions r ON r.video_id = v.id
 WHERE r.state IN ('queued', 'voicing', 'composing', 'captioning');
+
+-- The look a make that sends none gets (issue #908, row 15): one row, written by the migration.
+-- name: GetVideoSettings :one
+SELECT look FROM video_settings WHERE id = 1;
+
+-- name: SetVideoSettings :exec
+UPDATE video_settings SET look = @look, updated_at = @now WHERE id = 1;
+
+-- The owner's music library (issue #910, rows 6a and 6d).
+-- name: InsertMusic :exec
+INSERT INTO video_music (id, name, file, media_type, length_ms, bytes, created_at)
+VALUES (@id, @name, @file, @media_type, @length_ms, @bytes, @now);
+
+-- name: GetMusic :one
+SELECT * FROM video_music WHERE id = @id;
+
+-- name: ListMusic :many
+SELECT * FROM video_music ORDER BY created_at DESC, id;
+
+-- name: DeleteMusic :execrows
+DELETE FROM video_music WHERE id = @id;
+
+-- The revisions queued or being made whose look names a track: the track may not be deleted then.
+-- name: CountMakingWithMusic :one
+SELECT COUNT(*) FROM video_revisions
+WHERE state IN ('queued', 'voicing', 'composing', 'captioning')
+  AND json_extract(look, '$.music.track') = CAST(@track AS TEXT);

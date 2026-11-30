@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 func roleWorld(t *testing.T) *world {
@@ -20,12 +21,13 @@ func roleWorld(t *testing.T) *world {
 	w.gatewayAccount("claude")
 	w.gatewayAccount("codex")
 	w.gatewayAccount(OpenCodeGoRuntime)
-	_, err := w.s.AddProviderModels(ctx, "codex-subscription", []string{"gpt-6.2-sol"})
+	_, err := w.s.Profiles().AddProviderModels(ctx, "codex-subscription", []string{"gpt-6.2-sol"})
 	require.NoError(t, err)
-	_, err = w.s.AddProviderModels(ctx, "opencode-go", []string{"deepseek-v4.1-flash", "glm-5.3-flash"})
+	_, err = w.s.Profiles().AddProviderModels(ctx, "opencode-go", []string{"deepseek-v4.1-flash", "glm-5.3-flash",
+		"hy4-flash-free", "hungerg-free"})
 	require.NoError(t, err)
-	for _, role := range roles {
-		_, _, err := w.s.ApplyProfile(ctx, role, "name: "+role+"\ndescription: role\n")
+	for _, role := range profilestore.Roles {
+		_, _, err := w.s.Profiles().ApplyProfile(ctx, role, "name: "+role+"\ndescription: role\n")
 		require.NoError(t, err)
 	}
 	return w
@@ -35,11 +37,12 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	ctx := t.Context()
-	source, err := w.s.RoleRouting(ctx)
+	source, err := w.s.Profiles().RoleRouting(ctx)
 	require.NoError(t, err)
-	require.NoError(t, w.s.ApplyRoleRouting(ctx, source))
-	require.ErrorIs(t, w.s.ApplyRoleRouting(ctx, strings.ReplaceAll(source, "gpt-6.2-sol", "unknown-model")), ErrInvalid)
-	kept, err := w.s.RoleRouting(ctx)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, source))
+	require.ErrorIs(t, w.s.Profiles().ApplyRoleRouting(ctx, strings.ReplaceAll(source, "gpt-6.2-sol", "unknown-model")),
+		ErrInvalid)
+	kept, err := w.s.Profiles().RoleRouting(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, source, kept)
 	_, err = w.s.CreateTasks(ctx, w.run.ID, []NewTask{{Ref: "invalid", Kind: "large", Spec: "test"}})
@@ -86,6 +89,34 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	}
 }
 
+// Scenario (issue #1336, review of PR #1344): a reviewer Task of a review_of runs down the role's chain even when the
+// reviewer profile names its own runtime and effort, so it takes the role's effort, as it did before profiles had
+// fallbacks, and is offered as the role.
+func TestAReviewOfTakesTheRolesEffortOverItsProfiles(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "reviewer", "name: reviewer\ndescription: d\nruntime: claude\n"+
+		"model: {provider: claude-subscription, name: claude-sonnet-5-5, effort: low}\n")
+	require.NoError(t, err)
+	author := w.tasks(NewTask{Ref: "author", Kind: "narrow", Spec: "code"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.NoError(t, w.finish(w.begin(created[0]), success("code")))
+
+	w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow", ReviewOf: author.ID, Spec: "review"})
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	review := w.dispatchOf(created[0])
+	assert.Equal(t, "claude-subscription/claude-opus-5-5", review.Model)
+	assert.Equal(t, "high", review.Effort, "the role's effort, not the profile's")
+	row, err := w.s.read().GetDispatch(ctx, review.ID)
+	require.NoError(t, err)
+	offer, err := offerOf(ctx, w.s.read(), row)
+	require.NoError(t, err)
+	assert.True(t, offer.RoleRouted)
+}
+
 func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
@@ -118,6 +149,7 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	offer, err := offerOf(ctx, w.s.read(), row)
 	require.NoError(t, err)
 	assert.Equal(t, "Shared role fact.", offer.Memory)
+	assert.True(t, offer.RoleRouted, "a role's backup is still the role")
 	require.NoError(t, w.finish(w.begin(second.ID), success("done")))
 	metrics, err := w.s.RoleMetrics(ctx, time.Time{})
 	require.NoError(t, err)
@@ -160,9 +192,62 @@ func TestRoleRoutingWaitsForPinsAndReportsMissingModels(t *testing.T) {
 	assert.False(t, dispatch.Handoff)
 
 	require.NoError(t, w.s.write(ctx, func(q *store.Queries, _ int64) error {
-		return q.SetRoleRouting(ctx, strings.ReplaceAll(defaultRoleRouting, "gpt-6.2-sol", "missing-model"))
+		return q.SetRoleRouting(ctx, strings.ReplaceAll(profilestore.DefaultRoleRouting, "gpt-6.2-sol", "missing-model"))
 	}))
 	missing := w.tasks(NewTask{Ref: "missing", Kind: "narrow", Spec: "do not substitute"})[0]
 	assert.Empty(t, w.schedule().Created)
 	assert.Contains(t, w.task(missing.ID).WaitingReason, "missing-model")
+}
+
+// Scenario (issue #1437): Tencent's Hy models are a known vendor, so Hy4 flash Free can end the reviewer's chain,
+// and a chain with a model of unknown vendor is still refused.
+func TestReviewerChainAcceptsHy4AndStillRefusesAnUnknownVendor(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	source, err := w.s.Profiles().RoleRouting(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, source, "model: hy4-flash-free")
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, source))
+	unknown := strings.ReplaceAll(source, "hy4-flash-free", "hungerg-free")
+	require.ErrorIs(t, w.s.Profiles().ApplyRoleRouting(ctx, unknown), ErrInvalid)
+}
+
+func TestModelVendorKnowsTencentsHyModels(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{
+		"hy3", "hy4", "hy4-preview", "hy4-flash-free", "opencode-go/hy4-flash-free", "tencent/hy4-flash",
+	} {
+		assert.Equal(t, "tencent", profilestore.ModelVendor("omp", model), model)
+	}
+	for _, model := range []string{"hypernova-1", "hungerg-free", "hy", "hy40", ""} {
+		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
+	}
+}
+
+func TestReviewFallsToHy4WhenTheOtherVendorsCannotRun(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	author := w.tasks(NewTask{Ref: "author", Kind: "narrow", Spec: "code"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.NoError(t, w.finish(w.begin(created[0]), success("code")))
+	w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow", ReviewOf: author.ID, Spec: "review"})
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	require.Equal(t, "claude", first.Runtime, "the author ran on Codex, so its vendor is skipped")
+	w.gatewayCooling("/v1/messages", first.Model, t0.Add(time.Hour))
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureRateLimited}))
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	require.Equal(t, "opencode-go/deepseek-v4.1-flash", second.Model)
+	require.NoError(t, w.finish(w.begin(second.ID), Outcome{Class: FailureRateLimited}))
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	last := w.dispatchOf(created[0])
+	assert.Equal(t, "opencode-go/hy4-flash-free", last.Model)
+	require.NotNil(t, last.ChainEntry)
+	assert.Equal(t, 3, *last.ChainEntry, "counted in the chain without the author's vendor")
 }

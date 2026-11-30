@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
@@ -32,6 +33,11 @@ type Act struct {
 	Fields []orchestration.Field
 	// Hash is the digest of everything the act does, so that the same act asked again is the same Approval.
 	Hash string
+	// AttemptID is the attempt at an Inbox item the act is made in (issue #1004), which its Approval records.
+	AttemptID string
+	// Opened is the agent's request the act is made in, whose credential is read again when an Approval the act
+	// waited for is answered (issue #1071); nil keeps Caller as it is.
+	Opened *http.Request
 }
 
 // Judge answers an act: nil when it may be done now, a *RefusedError with what the caller is told otherwise.
@@ -48,7 +54,11 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 
 	s := session{
 		caller: a.Caller, integration: a.Integration, label: a.Label, chatID: a.ChatID, runKey: a.RunKey,
-		catalog: catalog,
+		catalog: catalog, attempt: a.AttemptID, opened: a.Opened,
+	}
+
+	if err := p.readsOnly(ctx, &s); err != nil {
+		return err
 	}
 
 	title := action.Name
@@ -56,7 +66,7 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 		title += ": " + clipTitle(a.Subject)
 	}
 
-	_, verdict, message, err := p.decide(ctx, action, s, func(Action) asking {
+	_, verdict, message, err := p.decide(ctx, action, s, false, func(Action) asking {
 		return asking{title: title, fields: a.Fields, hash: a.Hash}
 	})
 	if err != nil {

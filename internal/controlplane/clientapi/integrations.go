@@ -24,12 +24,18 @@ import (
 type Integrations interface {
 	List(ctx context.Context) ([]integration.Integration, error)
 	SetClient(ctx context.Context, id, clientID, clientSecret string) error
-	Begin(ctx context.Context, id, label string, services []string) (integration.SignIn, error)
+	// chats, here and below, is the owner's choice of "Use in chats" while connecting (issue #1412); nil when he
+	// made none.
+	Begin(ctx context.Context, id, label string, services []string, chats *bool) (integration.SignIn, error)
 	// BeginAsUser starts the owner's own sign-in to an app Integration through one of its app Connections.
-	BeginAsUser(ctx context.Context, id, label, app string) (integration.SignIn, error)
+	BeginAsUser(ctx context.Context, id, label, app string, chats *bool) (integration.SignIn, error)
 	Complete(ctx context.Context, id, signInID, pasted string) (integration.Connection, error)
 	// Code answers the current QR code of a linking in progress, for an Integration of kind device.
 	Code(ctx context.Context, id, signInID string) (integration.SignIn, error)
+	// LinkByPhone starts linking an account by its phone number, for a service that also links so (Telegram).
+	LinkByPhone(ctx context.Context, id, label string, chats *bool) (integration.SignIn, error)
+	// Answer gives a linking in progress what it asks the owner to type (issue #1184).
+	Answer(ctx context.Context, id, signInID, value string) (integration.SignIn, error)
 	// Connect connects an Integration that is an app: each Connection is an app of its own.
 	Connect(ctx context.Context, id, label string, app integration.App) (integration.Connection, error)
 	// ConnectAccount connects an Integration of kind account: an address, a user name and a password.
@@ -118,6 +124,8 @@ func toIntegration(i integration.Integration) openapi.Integration {
 		out.ClientId = &i.ClientID
 	}
 
+	out.Unready = opt(i.Unready)
+
 	for _, s := range i.Services {
 		out.Services = append(out.Services, s.Name)
 	}
@@ -149,8 +157,8 @@ func (s *Server) ListIntegrations(ctx context.Context, _ openapi.ListIntegration
 	return out, nil
 }
 
-// PutIntegrationClient keeps the OAuth client of an Integration. The secret
-// is not logged and is not in the answer.
+// PutIntegrationClient keeps an Integration's OAuth or Telegram client.
+// Telegram credentials and OAuth client secrets never leave the vault through this API.
 func (s *Server) PutIntegrationClient(ctx context.Context, req openapi.PutIntegrationClientRequestObject,
 ) (openapi.PutIntegrationClientResponseObject, error) {
 	if s.integrations == nil {
@@ -190,9 +198,11 @@ func (s *Server) BeginIntegrationSignIn(ctx context.Context, req openapi.BeginIn
 	)
 
 	if app := val(req.Body.App); app != "" {
-		started, err = s.integrations.BeginAsUser(ctx, req.Integration, req.Body.Label, app)
+		started, err = s.integrations.BeginAsUser(ctx, req.Integration, req.Body.Label, app, req.Body.Chats)
+	} else if val(req.Body.Flow) == openapi.NewSignInFlowPhone {
+		started, err = s.integrations.LinkByPhone(ctx, req.Integration, req.Body.Label, req.Body.Chats)
 	} else {
-		started, err = s.integrations.Begin(ctx, req.Integration, req.Body.Label, val(req.Body.Services))
+		started, err = s.integrations.Begin(ctx, req.Integration, req.Body.Label, val(req.Body.Services), req.Body.Chats)
 	}
 
 	if err != nil {
@@ -211,7 +221,29 @@ func toSignIn(in integration.SignIn) openapi.SignIn {
 		out.QrExpiresAt = &in.CodeExpires
 	}
 
+	if in.Ask != nil {
+		out.Ask = &openapi.SignInAsk{
+			Field: openapi.SignInAskField(in.Ask.Field), Hint: opt(in.Ask.Hint), Again: in.Ask.Again,
+		}
+	}
+
 	return out
+}
+
+// AnswerIntegrationSignIn gives a linking in progress what it asks the owner to type (issue #1184): his phone
+// number, the code sent to it, or his two-step password. The answer is not logged.
+func (s *Server) AnswerIntegrationSignIn(ctx context.Context, req openapi.AnswerIntegrationSignInRequestObject,
+) (openapi.AnswerIntegrationSignInResponseObject, error) {
+	if s.integrations == nil {
+		return nil, errNoIntegrations
+	}
+
+	next, err := s.integrations.Answer(ctx, req.Integration, req.SignInId, val(req.Body.Value))
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.AnswerIntegrationSignIn200JSONResponse(toSignIn(next)), nil
 }
 
 // GetIntegrationSignIn answers the current QR code of a linking in progress (issue #615).
@@ -275,20 +307,21 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 				BillingProject: val(b.BillingProject), Datasets: val(b.Datasets), Location: val(b.Location),
 				MaxBytesBilled: val(b.MaxBytesBilled),
 			},
+			Chats: b.Chats,
 		})
 	case val(b.RoleArn) != "" || val(b.Key) != "":
 		conn, err = s.integrations.ConnectRole(ctx, req.Integration, req.Label, integration.Role{
 			ARN: val(b.RoleArn), Key: val(b.Key), AccessKeyID: val(b.AccessKeyId),
-			SecretAccessKey: val(b.SecretAccessKey),
+			SecretAccessKey: val(b.SecretAccessKey), Chats: b.Chats,
 		})
 	case val(b.Address) != "" || val(b.Username) != "" || val(b.Password) != "":
 		conn, err = s.integrations.ConnectAccount(ctx, req.Integration, req.Label, integration.Account{
 			Address: val(b.Address), User: val(b.Username), Password: val(b.Password), Proxy: val(b.Proxy),
-			DialAddress: val(b.DialAddress),
+			DialAddress: val(b.DialAddress), Chats: b.Chats,
 		})
 	default:
 		conn, err = s.integrations.Connect(ctx, req.Integration, req.Label, integration.App{
-			ID: val(b.AppId), Secret: val(b.AppSecret),
+			ID: val(b.AppId), Secret: val(b.AppSecret), Chats: b.Chats,
 		})
 	}
 
@@ -429,7 +462,7 @@ func (s *Server) ListMessagingChats(ctx context.Context, req openapi.ListMessagi
 		return nil, errNoMessaging
 	}
 
-	chats, err := s.messaging.Chats(ctx, req.Integration, req.Label, val(req.Params.Limit))
+	chats, err := s.messaging.Chats(ctx, req.Integration, req.Label, min(val(req.Params.Limit), messaging.MaxPage))
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +484,9 @@ func (s *Server) ListMessagingMessages(ctx context.Context, req openapi.ListMess
 		return nil, errNoMessaging
 	}
 
-	q := messaging.Query{Chat: val(req.Params.Chat), Search: val(req.Params.Q), Limit: val(req.Params.Limit)}
+	q := messaging.Query{
+		Chat: val(req.Params.Chat), ID: val(req.Params.Id), Search: val(req.Params.Q), Limit: val(req.Params.Limit),
+	}
 	if req.Params.Before != nil {
 		q.Before = *req.Params.Before
 	}

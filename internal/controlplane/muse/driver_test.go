@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -105,12 +109,21 @@ type museSite struct {
 	composerSticks bool
 	answerText     string
 	links          []Link
-	auth           map[string]any
-	session        map[string]any
+	// messages, when set, are every answer in the thread once sent, each with its links: what a read from the
+	// script's first answer shows (readAnswer's "from").
+	messages []answerMessage
+	auth     map[string]any
+	session  map[string]any
 	// woken are the machines a wake was asked for; awake, when set, is the session read after one.
-	woken     []string
-	awake     map[string]any
-	usageText string
+	woken           []string
+	awake           map[string]any
+	usageText       string
+	usageReads      int
+	settingsMissing bool
+	// historyAfter counts the reads of whether the page shows the thread's last prompt before it does (a thread's
+	// history that loads late); history, when set, is the conversation before the send once it does.
+	historyAfter, historyReads int
+	history                    *chat
 }
 
 func (m *museSite) eval(script string) (any, error) {
@@ -128,6 +141,17 @@ func (m *museSite) eval(script string) (any, error) {
 	case script == softNewThread:
 		if m.routerWorks {
 			m.newThread()
+		}
+
+		return true, nil
+	case strings.Contains(script, "replace(/\\s+/g, ' ').includes("):
+		m.historyReads++
+		if m.historyReads <= m.historyAfter {
+			return false, nil
+		}
+
+		if m.history != nil {
+			m.before = *m.history
 		}
 
 		return true, nil
@@ -159,7 +183,11 @@ func (m *museSite) eval(script string) (any, error) {
 		}
 
 		return c, nil
-	case script == readAnswer:
+	case strings.Contains(script, "'img, video, source'"):
+		if m.messages != nil {
+			return m.readFrom(script), nil
+		}
+
 		return map[string]any{"matched": "message-item", "text": m.answerText, "links": m.links,
 			"media": []string{"https://muse.ai/files/a.png"}}, nil
 	case script == threadPath:
@@ -176,13 +204,51 @@ func (m *museSite) eval(script string) (any, error) {
 		m.woken = append(m.woken, script)
 
 		return map[string]any{"status": 200}, nil
-	case script == settingsEntry, script == settingsItem:
+	case script == settingsEntry:
+		m.usageReads++
+		if m.settingsMissing {
+			return json.RawMessage("null"), nil
+		}
+
+		return map[string]float64{"x": 1, "y": 2}, nil
+	case script == settingsItem:
 		return map[string]float64{"x": 1, "y": 2}, nil
 	case script == dialogText:
 		return m.usageText, nil
 	}
 
 	return nil, errors.New("an unknown script")
+}
+
+// answerMessage is one of Muse's messages: its text and links.
+type answerMessage struct {
+	text  string
+	links []Link
+}
+
+var fromPattern = regexp.MustCompile(`const from = Math\.min\((\d+),`)
+
+// readFrom answers readAnswer as the page would: the messages from the script's "from" on, joined, or the last
+// message alone when the script names none.
+func (m *museSite) readFrom(script string) map[string]any {
+	from := len(m.messages) - 1
+	if g := fromPattern.FindStringSubmatch(script); g != nil {
+		n, _ := strconv.Atoi(g[1])
+		from = min(n, len(m.messages)-1)
+	}
+
+	var (
+		texts []string
+		links []Link
+	)
+
+	for _, msg := range m.messages[from:] {
+		texts = append(texts, msg.text)
+		links = append(links, msg.links...)
+	}
+
+	return map[string]any{"matched": "message-item", "text": strings.Join(texts, "\n\n"), "links": links,
+		"media": []string{}}
 }
 
 // newThread is a blank thread: nothing sent in it yet.
@@ -209,7 +275,7 @@ func TestAQuestionIsAskedInANewThreadAndAnswered(t *testing.T) {
 	m := site()
 	page := &fakePage{answer: m.eval}
 
-	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 	require.NoError(t, err)
 	assert.True(t, sent)
 	assert.Equal(t, "The answer [1]", a.Text)
@@ -231,7 +297,7 @@ func TestTheRouterNotReachingANewThreadNavigates(t *testing.T) {
 	// The navigation lands where it was sent.
 	nav := &navigating{fakePage: page, site: m}
 
-	_, _, err := newDriver(nav).ask(t.Context(), "hello", "", deadline())
+	_, _, err := newDriver(nav).ask(t.Context(), "hello", "", "", deadline())
 	require.NoError(t, err)
 	assert.Contains(t, page.took(), "navigate https://muse.ai/thread/new")
 }
@@ -253,47 +319,98 @@ func (n *navigating) Navigate(ctx context.Context, address string) error {
 
 // In a continued thread the answers already shown are the baseline: the old
 // last answer is not taken for the new one.
+//
+// It runs in a synctest bubble, on its fake clock: on the wall clock a
+// loaded -race runner paused the test past firstToken (80 ms) before the
+// fake's next read showed the new answer (#1431). The page pauses for 100 ms
+// of wall time on the wait's first read, which the fake clock does not count.
 func TestAnOldAnswerInAContinuedThreadIsNotTheNewOne(t *testing.T) {
 	t.Parallel()
 
-	m := site()
-	m.path = "/thread/" + aThread
-	m.before = chat{Count: 2, Last: "the old answer"}
-	m.after = []chat{
-		{Count: 2, Last: "the old answer"}, {Count: 2, Last: "the old answer", Busy: true},
-		{Count: 3, Last: "The new", Busy: true}, {Count: 3, Last: "The new answer"},
-	}
-	m.answerText = "The new answer"
-	page := &navigating{fakePage: &fakePage{answer: m.eval}, site: m}
+	pause := runnerPause(t, 100*time.Millisecond)
 
-	a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, deadline())
-	require.NoError(t, err)
-	assert.Equal(t, "The new answer", a.Text)
-	assert.Contains(t, page.took(), "navigate https://muse.ai/thread/"+aThread)
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.path = "/thread/" + aThread
+		m.before = chat{Count: 2, Last: "the old answer"}
+		// The old answer stays at rest past stable (5 ms at a poll of 1 ms) before the new one begins.
+		m.after = slices.Repeat([]chat{{Count: 2, Last: "the old answer"}}, 10)
+		m.after = append(m.after, chat{Count: 2, Last: "the old answer", Busy: true},
+			chat{Count: 3, Last: "The new", Busy: true}, chat{Count: 3, Last: "The new answer"})
+		m.answerText = "The new answer"
+
+		var reads int
+
+		page := &navigating{fakePage: &fakePage{answer: func(script string) (any, error) {
+			// The reads are the baseline's, the send's, then the wait's.
+			if script == chatState {
+				if reads++; reads == 3 {
+					pause()
+				}
+			}
+
+			return m.eval(script)
+		}}, site: m}
+
+		a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, "", deadline())
+		require.NoError(t, err)
+		assert.Equal(t, "The new answer", a.Text)
+		assert.GreaterOrEqual(t, m.shown, len(m.after), "the wait went on until the new answer ended")
+		assert.Contains(t, page.took(), "navigate https://muse.ai/thread/"+aThread)
+	})
+}
+
+// runnerPause gives a pause of wall time, as a busy machine stops a test's
+// goroutine. Its timer runs outside any synctest bubble, so the bubble's fake
+// clock does not move while it waits.
+func runnerPause(t *testing.T, wall time.Duration) func() {
+	t.Helper()
+
+	start, done := make(chan struct{}), make(chan struct{})
+
+	go func() {
+		select {
+		case <-start:
+			time.Sleep(wall)
+			close(done)
+		case <-t.Context().Done():
+		}
+	}()
+
+	return func() {
+		close(start)
+		<-done
+	}
 }
 
 // A prompt that stays in the composer is sent once more, then fails; it
 // never reached Muse.
+//
+// It runs in a synctest bubble, on its fake clock: on the wall clock a poll
+// that a loaded -race runner paused from before the resend (20 ms) to past
+// the failure (60 ms) went straight to the failure, with one click (#984).
 func TestASendThatFailsIsTriedOnceMoreThenFails(t *testing.T) {
 	t.Parallel()
 
-	m := site()
-	m.composerSticks = true
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.composerSticks = true
 
-	var clicks int
+		var clicks int
 
-	page := &fakePage{answer: func(script string) (any, error) {
-		if script == clickSend {
-			clicks++
-		}
+		page := &fakePage{answer: func(script string) (any, error) {
+			if script == clickSend {
+				clicks++
+			}
 
-		return m.eval(script)
-	}}
+			return m.eval(script)
+		}}
 
-	_, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
-	require.ErrorIs(t, err, ErrSendFailed)
-	assert.False(t, sent)
-	assert.Equal(t, 2, clicks, "Send is clicked once more, and no more")
+		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
+		require.ErrorIs(t, err, ErrSendFailed)
+		assert.False(t, sent)
+		assert.Equal(t, 2, clicks, "Send is clicked once more, and no more")
+	})
 }
 
 // A Stop that never ends meets the total deadline; the result is unknown.
@@ -303,7 +420,7 @@ func TestAnAnswerThatNeverEndsMeetsTheDeadline(t *testing.T) {
 	m := site()
 	m.after = []chat{{Count: 1, Last: "still", Busy: true}}
 
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "",
+	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "",
 		time.Now().Add(50*time.Millisecond))
 	require.ErrorIs(t, err, ErrUnknown)
 	assert.True(t, sent)
@@ -319,7 +436,7 @@ func TestTheCallerCancelling(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer cancel()
 
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(ctx, "hello", "", deadline())
+	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(ctx, "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrUnknown)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.True(t, sent)
@@ -343,7 +460,7 @@ func TestChromeDyingAfterTheSend(t *testing.T) {
 		return m.eval(script)
 	}}
 
-	_, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+	_, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, browser.ErrPageGone)
 	assert.True(t, sent)
 }
@@ -368,7 +485,7 @@ func TestTheOwnerTakingTheBrowserInterrupts(t *testing.T) {
 			return m.eval(script)
 		}}
 
-		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 		require.ErrorIs(t, err, ErrInterrupted, at)
 		assert.Equal(t, at == "wait", sent, at)
 	}
@@ -382,7 +499,7 @@ func TestAPermissionCardStopsTheQuestion(t *testing.T) {
 	m.after = []chat{{Count: 1, Last: "I will upload", Busy: true, Approval: "Allow Muse to publish a link?"}}
 	page := &fakePage{answer: m.eval}
 
-	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrAsksPermission)
 	assert.True(t, sent)
 	assert.Equal(t, "Allow Muse to publish a link?", a.Approval)
@@ -397,13 +514,13 @@ func TestAQuotaHintCountsInTheReplyOnly(t *testing.T) {
 	m.answerText = "Sorry, you have reached your weekly limit. Try again later."
 	m.after = answered(m.answerText)
 
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrQuota)
 
 	// The page's own text (a thread's title in the sidebar, the prompt) is not read for it.
 	m = site()
 	m.before = chat{Composer: ""}
-	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "what is a usage limit?", "", deadline())
+	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "what is a usage limit?", "", "", deadline())
 	require.NoError(t, err)
 
 	assert.Empty(t, quotaHint("No limit here."))
@@ -416,38 +533,63 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 
 	m := site()
 	m.after = []chat{{Stalled: true}}
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrUnknown)
 	assert.Contains(t, err.Error(), "connecting")
 
 	m = site()
 	m.after = []chat{{Error: "Something went wrong"}}
-	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrAnswerError)
 	assert.Equal(t, "Something went wrong", a.Error)
 
 	m = site()
 	m.after = []chat{{Count: 1, Last: "partial", Busy: true, Undelivered: true}}
-	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrUnknown)
 	assert.Contains(t, err.Error(), "delivery")
 }
 
-// A page that hydrates slowly is waited for.
+// A page that hydrates slowly is waited for; one that never does is not
+// ready, and nothing is sent.
+//
+// It runs in a synctest bubble, on its fake clock: on the wall clock a
+// loaded -race runner paused the test past ready (60 ms) before the page was
+// ready (#1435). The page pauses for 100 ms of wall time on its 2nd and 4th
+// reads, which fall in the two waits (the router's, then the navigation's):
+// on the wall clock both waits run out and the test fails, as the
+// reproduction (de8d8317) showed. The fake clock does not count the pauses.
 func TestSlowHydrationIsWaitedFor(t *testing.T) {
 	t.Parallel()
 
-	m := site()
-	m.readyAfter = 10
+	pauses := map[int]func(){2: runnerPause(t, 100*time.Millisecond), 4: runnerPause(t, 100*time.Millisecond)}
 
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.readyAfter = 10
 
-	m = site()
-	m.readyAfter = 1 << 30
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.ErrorIs(t, err, ErrPageNotReady)
-	assert.False(t, sent)
+		var reads int
+
+		page := &fakePage{answer: func(script string) (any, error) {
+			if script == pageState {
+				reads++
+				if pause, ok := pauses[reads]; ok {
+					pause()
+				}
+			}
+
+			return m.eval(script)
+		}}
+
+		_, _, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
+		require.NoError(t, err)
+
+		m = site()
+		m.readyAfter = 1 << 30
+		_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
+		require.ErrorIs(t, err, ErrPageNotReady)
+		assert.False(t, sent)
+	})
 }
 
 // The account's check: 401 needs a sign-in, 403 is refused, a session not
@@ -569,6 +711,17 @@ func TestTheResetIsKeptAsText(t *testing.T) {
 	assert.Equal(t, "unknown", none.Text())
 }
 
+func TestParseUsageFromTheVietnameseMuseDialog(t *testing.T) {
+	t.Parallel()
+
+	// Muse on zm, 2026-11-27, with account values replaced.
+	text := "Cài đặt\n[account details omitted]\nMức sử dụng\nGói miễn phí\n" +
+		"Giới hạn hàng tuần sẽ đặt lại vào 12 tháng 1\nĐã dùng 6.5%\nToken bổ sung\n" +
+		"Không bao giờ hết hạn\nĐã dùng 0% (còn 2\u00a0tỷ token)\nNâng cấp\nNgôn ngữ"
+	assert.Equal(t, Usage{Plan: "Gói miễn phí", UsedPercent: 6.5, Reset: "12 tháng 1",
+		ExtraLeft: "còn 2 tỷ token", Found: true}, ParseUsage(text))
+}
+
 func TestThreadIDs(t *testing.T) {
 	t.Parallel()
 
@@ -577,4 +730,50 @@ func TestThreadIDs(t *testing.T) {
 	assert.Equal(t, aThread, ThreadID(aThread))
 	assert.Empty(t, ThreadID("/thread/new"))
 	assert.Empty(t, ThreadID("/thread/x/../../etc"))
+}
+
+// An answer Muse gives in several messages, its list and then a link card, is read whole: every message after those
+// the thread showed before the send, never the last one alone (owner, 2026-11-28: a Threads list ended with a link
+// card, and only the card was read).
+func TestAnAnswerInSeveralMessagesIsReadWhole(t *testing.T) {
+	t.Parallel()
+
+	m := site()
+	m.path = "/thread/" + aThread
+	m.before = chat{Count: 2, Last: "an earlier answer"}
+	m.after = []chat{{Count: 4, Last: "TH threads.com", Busy: true}, {Count: 4, Last: "TH threads.com"}}
+	card := Link{URL: "https://l.meta.ai/?u=https%3A%2F%2Fwww.threads.com%2F%40a%2Fpost%2FDfe40MVAZjj", Text: "TH"}
+	m.messages = []answerMessage{
+		{text: "an older answer"},
+		{text: "an earlier answer", links: []Link{{URL: "https://example.com/old"}}},
+		{text: "post: 1\nlink: Bài đăng\nquote: Vào web đọc truyện", links: []Link{card}},
+		{text: "TH threads.com", links: []Link{card}},
+	}
+
+	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "Continue", aThread, "", deadline())
+	require.NoError(t, err)
+	assert.Equal(t, "post: 1\nlink: Bài đăng\nquote: Vào web đọc truyện\n\nTH threads.com", a.Text)
+	assert.Equal(t, []Link{card, card}, a.Links, "the links of every new message, in order; the fake does not dedupe")
+}
+
+// Review round 1, P1 5: words about a quota quoted inside an answer of several messages are not Muse saying the
+// account is out of quota: the quota is read from the final message alone, and the whole answer is kept.
+func TestQuotaWordsInsideAnAnswerOfSeveralMessagesAreNotAQuota(t *testing.T) {
+	t.Parallel()
+
+	m := site()
+	m.path = "/thread/" + aThread
+	m.before = chat{Count: 1, Last: "an earlier answer"}
+	m.after = []chat{{Count: 3, Last: "TH threads.com", Busy: true}, {Count: 3, Last: "TH threads.com"}}
+	card := Link{URL: "https://example.com/doc", Text: "TH"}
+	m.messages = []answerMessage{
+		{text: "an earlier answer"},
+		{text: "The document says: \"each plan has a usage limit of 100 calls a day\".", links: []Link{card}},
+		{text: "TH threads.com", links: []Link{card}},
+	}
+
+	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "Continue", aThread, "", deadline())
+	require.NoError(t, err)
+	assert.Contains(t, a.Text, "usage limit of 100 calls")
+	assert.Contains(t, a.Text, "TH threads.com")
 }

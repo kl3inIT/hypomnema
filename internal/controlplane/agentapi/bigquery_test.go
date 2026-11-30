@@ -83,7 +83,7 @@ func newBigQueryWorldWith(t *testing.T, connected bool, hold, writeTimeout time.
 		_, err = w.svc.SaveServiceConnection(t.Context(), orchestration.Connection{
 			Integration: serviceproxy.BigQueryID, Label: "ga4", Account: "sa@p.iam.gserviceaccount.com",
 			Secret: "integration-bigquery-ga4",
-		})
+		}, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(t.Context(), serviceproxy.BigQueryID, "ga4", true)
 		require.NoError(t, err)

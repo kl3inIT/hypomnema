@@ -400,6 +400,35 @@ func (d *driver) untilReady(ctx context.Context, there func(pageInfo) bool) erro
 	}
 }
 
+// untilShown waits for a continued thread's history: the page reads ready
+// before its earlier messages render, and the baseline must count them all
+// (issue #1351). The history is there once the page shows the thread's last
+// prompt (www's _live_continuation, drivers/browser/driver.py:672-687); a
+// thread that never shows it is not ready, and nothing is sent (www's
+// _open_saved, :689-698).
+func (d *driver) untilShown(ctx context.Context, last string) error {
+	end := d.now().Add(d.t.ready)
+
+	for {
+		var there bool
+		if err := d.eval(ctx, shows(last), &there); err != nil {
+			return err
+		}
+
+		if there {
+			return nil
+		}
+
+		if d.now().After(end) {
+			return fmt.Errorf("%w: the thread's history did not load", ErrPageNotReady)
+		}
+
+		if err := d.sleep(ctx, d.t.poll); err != nil {
+			return err
+		}
+	}
+}
+
 type chat struct {
 	Count       int    `json:"count"`
 	Last        string `json:"last"`
@@ -599,8 +628,8 @@ func (d *driver) wait(ctx context.Context, base chat, deadline time.Time) (chat,
 	}
 }
 
-// read reads the last answer and the thread's id (row 14).
-func (d *driver) read(ctx context.Context) (answer, error) {
+// read reads the answer after the base messages and the thread's id (row 14).
+func (d *driver) read(ctx context.Context, base int) (answer, error) {
 	var got struct {
 		Matched string   `json:"matched"`
 		Text    string   `json:"text"`
@@ -608,7 +637,7 @@ func (d *driver) read(ctx context.Context) (answer, error) {
 		Media   []string `json:"media"`
 	}
 
-	if err := d.eval(ctx, readAnswer, &got); err != nil {
+	if err := d.eval(ctx, readAnswer(base), &got); err != nil {
 		return answer{}, err
 	}
 
@@ -666,10 +695,15 @@ func quotaHint(text string) string {
 }
 
 // ask asks one question: in thread when it is given, else in a new one.
-// sent says whether the prompt may have reached Muse.
-func (d *driver) ask(ctx context.Context, prompt, thread string, deadline time.Time) (a answer, sent bool, err error) {
+// last is the prompt of the thread's last answered question, empty when none
+// is known. sent says whether the prompt may have reached Muse.
+func (d *driver) ask(
+	ctx context.Context, prompt, thread, last string, deadline time.Time,
+) (a answer, sent bool, err error) {
 	if thread != "" {
-		err = d.openThread(ctx, thread)
+		if err = d.openThread(ctx, thread); err == nil && last != "" {
+			err = d.untilShown(ctx, last)
+		}
 	} else {
 		err = d.newThread(ctx)
 	}
@@ -707,7 +741,7 @@ func (d *driver) ask(ctx context.Context, prompt, thread string, deadline time.T
 		return a, true, err
 	}
 
-	if a, err = d.read(ctx); err != nil {
+	if a, err = d.read(ctx, base.Count); err != nil {
 		return a, true, err
 	}
 
@@ -715,7 +749,9 @@ func (d *driver) ask(ctx context.Context, prompt, thread string, deadline time.T
 		a.Text = done.Last
 	}
 
-	if hint := quotaHint(a.Text); hint != "" {
+	// The quota is Muse's final word, its last message, never words an answer of several messages quotes before it
+	// (review of #1292: a quoted "usage limit" rested an account).
+	if hint := quotaHint(done.Last); hint != "" {
 		return a, true, fmt.Errorf("%w: …%s…", ErrQuota, hint)
 	}
 

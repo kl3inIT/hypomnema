@@ -26,7 +26,8 @@ import (
 // authorized request and then opens a WebSocket the ticket names, which works
 // once and for a short time. On it the page receives a tab's frames as binary
 // JPEG messages, each of which it acknowledges before the next one comes, and
-// JSON messages for the tab's size, its address and who controls; it sends
+// JSON messages for the tab's size, its address, who controls and, after the
+// owner's own copy key, the text it copied (issue #1375); it sends
 // JSON messages for taking and releasing control and, while it holds control,
 // for the mouse, the keys and navigation. The messages are T3 Code's
 // (apps/server/src/preview/ServerBrowser.ts).
@@ -148,7 +149,9 @@ func (s *Server) GetBrowser(ctx context.Context, _ openapi.GetBrowserRequestObje
 // (agentapi): a worker's tab is its Run's chat's, and a Bot's pi's, "b-"
 // and its chat, is that chat's.
 func (s *Server) browserTab(ctx context.Context, t shared.Tab) openapi.BrowserTab {
-	tab := openapi.BrowserTab{Id: t.ID, Kind: openapi.BrowserTabKindToken, Url: t.URL, Title: t.Title, Views: t.Views}
+	tab := openapi.BrowserTab{
+		Id: t.ID, Kind: openapi.BrowserTabKindToken, Url: t.URL, Title: t.Title, Views: t.Views, Held: t.Held,
+	}
 	if t.Favicon != "" {
 		tab.Favicon = &t.Favicon
 	}
@@ -379,6 +382,11 @@ func writeBrowserUpdate(ctx context.Context, conn *websocket.Conn, up shared.Upd
 
 	if up.URL != "" {
 		messages = append(messages, map[string]any{"type": "url", "url": up.URL})
+	}
+
+	// What the owner copied, for this page only (issue #1375); it may be a secret and is never logged.
+	if up.Clipboard != "" {
+		messages = append(messages, map[string]any{"type": "clipboard", "text": up.Clipboard})
 	}
 
 	for _, message := range messages {

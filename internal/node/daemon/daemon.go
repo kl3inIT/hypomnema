@@ -85,6 +85,9 @@ type Runner interface {
 	Answer(id string, q nodeproto.Question)
 	// Asked tells the worker the id of the question it asked with reportID.
 	Asked(id, reportID, questionID string)
+	// Refused tells the worker the control plane refused for good the question it asked with reportID, and why
+	// (issue #1518); a failure that may pass is never one: the question is sent again.
+	Refused(id, reportID, reason string)
 	// ItemsAcked passes on the control plane's answer to a transcript batch sent with SendItems.
 	ItemsAcked(ack nodeproto.ItemsAck)
 }
@@ -114,12 +117,19 @@ type Config struct {
 	// TempIsolation says whether workers get their temp directory as /tmp, said at hello (issue #895); nil: the
 	// node says nothing.
 	TempIsolation *nodeproto.TempIsolation
+	// MemoryLimit says whether workers run under the node's memory ceiling, said at hello (issue #1313); nil: the
+	// node says nothing.
+	MemoryLimit *nodeproto.MemoryLimit
+	// WorkerMemoryMax is given the ceiling the control plane sends at hello and with each heartbeat's
+	// acknowledgement, 0 for none, when it sends one (issue #1313); nil: the node applies none.
+	WorkerMemoryMax func(ctx context.Context, memoryMax int64)
 	// Phone is the phone the node holds, started and stopped when the control plane asks; nil: none.
 	Phone Phone
 	// WatchPhone opens a view of that phone's screen for the owner (issue #417, step 3); nil: none.
 	WatchPhone func(ctx context.Context) PhoneView
-	// InstallTool has a tool the control plane named on this machine; nil: the node installs none.
-	InstallTool func(ctx context.Context, tool nodeproto.Tool) error
+	// InstallTool has a tool the control plane named on this machine and says what the node has of it; nil: the node
+	// installs none. A node that installs tools keeps its own copies of the agent CLIs too (issue #919).
+	InstallTool func(ctx context.Context, tool nodeproto.Tool) nodeproto.ToolState
 	// FindRuntimes finds the agent CLIs again once the tools installed changed, since the control plane has the
 	// node install some (issue #107); nil: Runtimes stay as found at start.
 	FindRuntimes func(ctx context.Context, tools []nodeproto.ToolState) []nodeproto.RuntimeInfo
@@ -149,14 +159,24 @@ type Phone interface {
 type Daemon struct {
 	diskWorkers sync.RWMutex
 	maintenance chan struct{}
-	diskProbe   chan struct{}
-	statsProbe  chan struct{}
-	cfg         Config
-	db          *statedb.DB
-	runner      Runner
-	logger      *slog.Logger
-	http        *http.Client
-	newID       func(prefix string) string
+	// dryRuns are the requests of `hypomnema-node cleanup --dry-run`, which the maintenance loop of the session
+	// answers between its passes (issue #1472).
+	dryRuns chan chan<- CleanupReport
+	// diskBlocked says the last trim of the caches left the worktree volume below its floor (issue #1017).
+	// diskRecoveries counts the heartbeats that found it at or above the floor again, each of which clears
+	// diskBlocked, so that a trim that began before one does not set it. diskMu guards both, so a heartbeat never
+	// reads what such a trim found.
+	diskMu         sync.Mutex
+	diskBlocked    bool
+	diskRecoveries uint64
+	diskProbe      chan struct{}
+	statsProbe     chan struct{}
+	cfg            Config
+	db             *statedb.DB
+	runner         Runner
+	logger         *slog.Logger
+	http           *http.Client
+	newID          func(prefix string) string
 	// instance identifies this process to the control plane.
 	instance string
 
@@ -172,7 +192,10 @@ type Daemon struct {
 	// version, both "" until the first hello; hellos is signaled after each hello (issue #783).
 	releaseURL          string
 	controlPlaneVersion string
-	hellos              chan struct{}
+	// questionParts is what the control plane said at the last hello: it keeps a question's several decisions
+	// (issue #1219). A question reported on a connection without it is folded into one (oneQuestionOf).
+	questionParts bool
+	hellos        chan struct{}
 	// uploadNow has the takes' uploads tried at once (takes.go).
 	uploadNow chan struct{}
 	// base is Run's context, for what outlives one socket: a terminal's connection.
@@ -207,7 +230,8 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 		ephemeral: map[string]nodeproto.Report{}, known: map[string]bool{},
 		starts: map[string]context.CancelFunc{}, stops: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
-		hellos: make(chan struct{}, 1), uploadNow: make(chan struct{}, 1),
+		dryRuns: make(chan chan<- CleanupReport),
+		hellos:  make(chan struct{}, 1), uploadNow: make(chan struct{}, 1),
 	}
 }
 
@@ -318,6 +342,7 @@ func (d *Daemon) connectOnce(ctx context.Context) (bool, error) {
 	d.mu.Lock()
 	d.releaseURL = resp.ReleaseURL
 	d.controlPlaneVersion = resp.ControlPlaneVersion
+	d.questionParts = resp.QuestionParts
 	d.mu.Unlock()
 
 	d.settleTakes(ctx, resp)
@@ -329,8 +354,16 @@ func (d *Daemon) connectOnce(ctx context.Context) (bool, error) {
 
 	d.hosts.ask(resp.GitHosts)
 	d.tools.ask(resp.Tools)
+	d.workerMemory(ctx, resp.WorkerMemoryMax)
 
 	return d.session(ctx, time.Duration(resp.HeartbeatAfterMs)*time.Millisecond)
+}
+
+// workerMemory passes the control plane's ceiling for the workers on, when it said one (issue #1313).
+func (d *Daemon) workerMemory(ctx context.Context, memoryMax *int64) {
+	if d.cfg.WorkerMemoryMax != nil && memoryMax != nil {
+		d.cfg.WorkerMemoryMax(ctx, *memoryMax)
+	}
 }
 
 // Hello says hello once, claiming nothing, and returns the node's id. It
@@ -349,12 +382,12 @@ func (d *Daemon) Hello(ctx context.Context) (string, error) {
 func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []string) (nodeproto.HelloResponse, error) {
 	body, err := json.Marshal(nodeproto.HelloRequest{
 		Held: held, ListsHeld: held != nil,
-		DiskPolicy: d.cfg.Disk != nil, TaskBranches: true,
+		DiskPolicy: d.cfg.Disk != nil, TaskBranches: true, ManagedCLIs: d.cfg.InstallTool != nil,
 		InstanceID: d.instance, DaemonVersion: d.cfg.Version, WorktreeRoot: d.cfg.WorktreeRoot,
 		Runtimes: d.currentRuntimes(), System: d.cfg.System, Claims: claims, Terminal: d.cfg.Terminal != nil,
 		Device: d.cfg.Device, KVM: d.cfg.KVM != nil && d.cfg.KVM(), DeviceState: d.phoneState(),
-		StoreGuides: true, Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
-		TempIsolation: d.cfg.TempIsolation,
+		QuestionParts: true, GitHubApp: true, Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
+		TempIsolation: d.cfg.TempIsolation, MemoryLimit: d.cfg.MemoryLimit,
 	})
 	if err != nil {
 		return nodeproto.HelloResponse{}, fmt.Errorf("encoding hello: %w", err)
@@ -401,6 +434,11 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		kinds[x.DispatchID] = x.Kind
 	}
 
+	reattaching, err := d.reattaching(ctx)
+	if err != nil {
+		return err
+	}
+
 	for _, h := range held {
 		switch kinds[h.ID] {
 		case nodeproto.DispositionRelease:
@@ -412,11 +450,16 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 				return err
 			}
 		case nodeproto.DispositionReattach:
-			if err := d.submit(ctx, nodeproto.Report{
-				Kind: nodeproto.ReportReattach, DispatchID: h.ID, Epoch: h.Epoch,
-				Payload: mustJSON(nodeproto.Reattach{ProcessRef: h.ProcessRef}),
-			}); err != nil {
-				return err
+			// A reattach still queued, from before a restart, is the one sent: a second would be refused once the
+			// first is taken, and its refusal would release the worker the first kept (issue #1498; Omnara keeps one
+			// report per slot, statedb reportBySlotTx).
+			if !reattaching[h.ID] {
+				if err := d.submit(ctx, nodeproto.Report{
+					Kind: nodeproto.ReportReattach, DispatchID: h.ID, Epoch: h.Epoch,
+					Payload: mustJSON(nodeproto.Reattach{ProcessRef: h.ProcessRef}),
+				}); err != nil {
+					return err
+				}
 			}
 
 			if err := d.adopt(ctx, h); err != nil {
@@ -489,10 +532,13 @@ func (d *Daemon) session(ctx context.Context, heartbeat time.Duration) (bool, er
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	out := make(chan nodeproto.Message, 256)
-	d.setOut(out)
+	out, err := d.openOut(ctx)
+	if err != nil {
+		_ = conn.Close(websocket.StatusGoingAway, "")
+		return false, err
+	}
 
-	defer d.setOut(nil)
+	defer d.closeOut()
 
 	errs := make(chan error, 2)
 	in := make(chan nodeproto.Message)
@@ -537,10 +583,6 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 	lease := time.NewTicker(every)
 	defer lease.Stop()
 
-	if err := d.replay(ctx); err != nil {
-		return false, err
-	}
-
 	healthy := false
 
 	// A change of the phone's state is said at once, with a heartbeat; a node without one never hears of any.
@@ -582,6 +624,7 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 
 					d.hosts.ask(ack.GitHosts)
 					d.tools.ask(ack.Tools)
+					d.workerMemory(ctx, ack.WorkerMemoryMax)
 				}
 
 				continue
@@ -594,18 +637,34 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 	}
 }
 
-// replay sends every queued report again, in order (Omnara report_outbox.go).
-func (d *Daemon) replay(ctx context.Context) error {
+// openOut replays the outbox in order (Omnara report_outbox.go) before live sends can use the session.
+func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	pending, err := d.db.Pending(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
+	out := make(chan nodeproto.Message, len(pending)+256)
+	starting := map[string]bool{}
 	for _, r := range pending {
-		d.sendReport(r)
-	}
+		if starting[r.DispatchID] && waitsForStart(r) {
+			continue
+		}
 
-	return nil
+		if r.Kind == nodeproto.ReportStarted {
+			starting[r.DispatchID] = true
+		}
+
+		if msg, err := reportMessage(r, d.questionParts); err == nil {
+			out <- msg
+		}
+	}
+	d.out = out
+
+	return out, nil
 }
 
 // renewLeases sends a lease heartbeat for each running Dispatch. One whose
@@ -618,16 +677,9 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
-	pending, err := d.db.Pending(ctx)
+	reattaching, err := d.reattaching(ctx)
 	if err != nil {
 		return err
-	}
-
-	reattaching := map[string]bool{}
-	for _, r := range pending {
-		if r.Kind == nodeproto.ReportReattach {
-			reattaching[r.DispatchID] = true
-		}
 	}
 
 	for _, h := range held {
@@ -639,11 +691,28 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	return nil
 }
 
-func (d *Daemon) setOut(out chan nodeproto.Message) {
+// reattaching lists the Dispatches whose reattach waits in the outbox.
+func (d *Daemon) reattaching(ctx context.Context) (map[string]bool, error) {
+	pending, err := d.db.Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := map[string]bool{}
+	for _, r := range pending {
+		if r.Kind == nodeproto.ReportReattach {
+			out[r.DispatchID] = true
+		}
+	}
+
+	return out, nil
+}
+
+func (d *Daemon) closeOut() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.out = out
+	d.out = nil
 }
 
 // send queues a message on the current session and reports whether it did;
@@ -654,6 +723,13 @@ func (d *Daemon) heartbeat(ctx context.Context) nodeproto.Message {
 	hb := nodeproto.Heartbeat{Reaches: d.hosts.said(), Tools: d.tools.said(), Device: d.phoneState()}
 	if d.cfg.Disk != nil {
 		disk := d.measureDisk(ctx)
+		d.diskMu.Lock()
+		if disk.AllowsWork() {
+			d.diskRecoveries++
+			d.diskBlocked = false
+		}
+		disk.Blocked = d.diskBlocked && disk.FreeBytes != nil && !disk.AllowsWork()
+		d.diskMu.Unlock()
 		hb.Disk = &disk
 	}
 	hb.Stats = d.measureStats(ctx)
@@ -706,10 +782,125 @@ func (d *Daemon) SendItems(b nodeproto.Items) bool {
 }
 
 func (d *Daemon) sendReport(r nodeproto.Report) {
-	msg, err := nodeproto.Encode(nodeproto.TypeReport, r)
-	if err == nil {
+	d.mu.Lock()
+	parts := d.questionParts
+	d.mu.Unlock()
+
+	if msg, err := reportMessage(r, parts); err == nil {
 		d.send(msg)
 	}
+}
+
+// waitsForStart says a durable report of a Dispatch must not reach the control plane before the Dispatch's start
+// does: what the worker did after it started (issue #1444).
+func waitsForStart(r nodeproto.Report) bool {
+	switch r.Kind {
+	case nodeproto.ReportEffect, nodeproto.ReportPublishedHead, nodeproto.ReportQuestion, nodeproto.ReportAnswerAck,
+		nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// held says a report waits in the outbox behind its Dispatch's start, which the control plane has not acknowledged:
+// order is kept through the acknowledgement, not only the send (Omnara's report_outbox.go blocks a process's later
+// reports behind an unsettled one; review round 1 of PR #1467). It is sent once the start is settled (release),
+// or replayed after a reconnect.
+func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
+	if !waitsForStart(r) {
+		return false
+	}
+
+	pending, err := d.db.StartPending(ctx, r.DispatchID)
+	if err != nil {
+		d.logger.WarnContext(ctx, "could not read whether a start is pending; the report waits for the next replay",
+			slog.String("event", "node.report_held"), slog.String("dispatch_id", r.DispatchID),
+			slog.String("error", err.Error()))
+
+		return true
+	}
+
+	return pending
+}
+
+// sendDurable sends a queued report unless it waits for its Dispatch's start.
+func (d *Daemon) sendDurable(ctx context.Context, r nodeproto.Report) {
+	if !d.held(ctx, r) {
+		d.sendReport(r)
+	}
+}
+
+// release sends the reports of a Dispatch that waited for its start, now settled, in the order queued.
+func (d *Daemon) release(ctx context.Context, dispatchID string) error {
+	pending, err := d.db.Pending(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, r := range pending {
+		if r.DispatchID == dispatchID && waitsForStart(r) {
+			d.sendDurable(ctx, r)
+		}
+	}
+
+	return nil
+}
+
+func reportMessage(r nodeproto.Report, parts bool) (nodeproto.Message, error) {
+	if !parts {
+		r = oneQuestionOf(r)
+	}
+
+	return nodeproto.Encode(nodeproto.TypeReport, r)
+}
+
+// oneQuestionOf is a question or a final report's Gate as a control plane that did not say at hello that it keeps
+// several decisions takes it (issue #1219): folded into one by Ask.OneQuestion, so nothing is lost there. The
+// capability is the connection's, not the offer's: a Dispatch offered by a later control plane may report to an
+// earlier one after a reconnect (review of PR #1228). The outbox keeps the report as the worker made it, so a later
+// control plane is sent it whole.
+func oneQuestionOf(r nodeproto.Report) nodeproto.Report {
+	switch r.Kind {
+	case nodeproto.ReportQuestion:
+		var a nodeproto.Ask
+		if json.Unmarshal(r.Payload, &a) != nil || !needsFolding(a) {
+			return r
+		}
+
+		if raw, err := json.Marshal(a.OneQuestion()); err == nil {
+			r.Payload = raw
+		}
+	case nodeproto.ReportFinished:
+		var f nodeproto.Finished
+		if json.Unmarshal(r.Payload, &f) != nil || f.Gate == nil || !needsFolding(*f.Gate) {
+			return r
+		}
+
+		folded := f.Gate.OneQuestion()
+		f.Gate = &folded
+
+		if raw, err := json.Marshal(f); err == nil {
+			r.Payload = raw
+		}
+	}
+
+	return r
+}
+
+// needsFolding reports whether a question holds what a control plane before issue #1219 does not keep.
+func needsFolding(a nodeproto.Ask) bool {
+	if a.Header != "" || len(a.More) > 0 {
+		return true
+	}
+
+	for _, o := range a.Options {
+		if o.Description != "" {
+			return true
+		}
+	}
+
+	return false
 }
 
 // submit queues a durable report in the outbox and sends it.
@@ -722,7 +913,7 @@ func (d *Daemon) submit(ctx context.Context, r nodeproto.Report) error {
 		return err
 	}
 
-	d.sendReport(r)
+	d.sendDurable(ctx, r)
 
 	return nil
 }

@@ -30,6 +30,10 @@ type Account struct {
 	VerifyFailures     int64
 	VerifyRetryAt      sql.NullInt64
 	VerifyLoginVersion int64
+	FreedAt            sql.NullInt64
+	OffCode            sql.NullString
+	OffReason          sql.NullString
+	OffAt              sql.NullInt64
 }
 
 type AccountCooldown struct {
@@ -37,6 +41,8 @@ type AccountCooldown struct {
 	AccountRef string
 	Until      int64
 	Reason     string
+	Code       string
+	Revision   int64
 }
 
 type ActionPolicy struct {
@@ -48,12 +54,14 @@ type ActionPolicy struct {
 }
 
 type AgentSession struct {
-	ID         string
-	KeyHash    string
-	DispatchID string
-	Uses       string
-	CreatedAt  int64
-	RevokedAt  sql.NullInt64
+	ID           string
+	KeyHash      string
+	DispatchID   string
+	Uses         string
+	CreatedAt    int64
+	RevokedAt    sql.NullInt64
+	RevokeReason sql.NullString
+	LastUsedAt   sql.NullInt64
 }
 
 type AntigravityPromptRewrite struct {
@@ -126,13 +134,16 @@ type ArtifactRevision struct {
 }
 
 type ArtifactShare struct {
-	ID           string
-	ArtifactID   string
-	Token        string
-	Label        string
-	CreatedAt    int64
-	Views        int64
-	LastViewedAt sql.NullInt64
+	ID              string
+	ArtifactID      string
+	TokenHash       string
+	SecretVersionID sql.NullString
+	Label           string
+	CreatedAt       int64
+	Views           int64
+	LastViewedAt    sql.NullInt64
+	RevokedAt       sql.NullInt64
+	RevokeReason    sql.NullString
 }
 
 type Bot struct {
@@ -140,7 +151,7 @@ type Bot struct {
 	Provider             sql.NullString
 	Model                sql.NullString
 	Effort               sql.NullString
-	Persona              string
+	Instructions         string
 	Memory               string
 	CreatedAt            int64
 	UpdatedAt            int64
@@ -151,7 +162,6 @@ type Bot struct {
 	ToolDisplay          string
 	Name                 string
 	Position             int64
-	Pinned               int64
 	Tools                string
 	ToolsOff             string
 	ConnectionScopes     sql.NullString
@@ -159,6 +169,27 @@ type Bot struct {
 	Fallbacks            string
 	Preset               string
 	MainChat             sql.NullString
+	Department           sql.NullString
+	OwnerAccounts        string
+}
+
+type BotRepo struct {
+	Host      string
+	Path      string
+	BotID     string
+	CreatedAt int64
+}
+
+type BotVersion struct {
+	ID           string
+	BotID        string
+	Version      int64
+	Settings     string
+	Source       string
+	SavedBy      sql.NullString
+	ChatID       sql.NullString
+	RestoredFrom sql.NullString
+	CreatedAt    int64
 }
 
 type Channel struct {
@@ -233,6 +264,14 @@ type Chat struct {
 	TurnStartedAt  sql.NullInt64
 	TurnToken      sql.NullString
 	TurnAttempts   int64
+	TurnCutAt      sql.NullInt64
+}
+
+type ChatBackgroundCommand struct {
+	ChatID    string
+	ID        string
+	Pi        string
+	StartedAt int64
 }
 
 type ChatMessage struct {
@@ -251,6 +290,14 @@ type ChatMessage struct {
 	SenderName    sql.NullString
 	Kind          string
 	ReadRun       int64
+	Recall        sql.NullString
+	WakeBy        sql.NullString
+	WakeTodo      sql.NullString
+	Via           sql.NullString
+}
+
+type ChatMessagesFt struct {
+	Text string
 }
 
 type ChatQueue struct {
@@ -261,35 +308,54 @@ type ChatQueue struct {
 	CreatedAt   int64
 	SenderID    sql.NullString
 	SenderName  sql.NullString
+	Via         sql.NullString
 }
 
 type ClientToken struct {
-	ID        string
-	Name      string
-	Kind      string
-	TokenHash string
-	CreatedAt int64
-	RevokedAt sql.NullInt64
+	ID           string
+	Name         string
+	Kind         string
+	TokenHash    string
+	CreatedAt    int64
+	RevokedAt    sql.NullInt64
+	RevokeReason sql.NullString
+	LastUsedAt   sql.NullInt64
 }
 
 type Connection struct {
-	Integration  string
-	Label        string
-	Account      sql.NullString
-	Secret       string
-	CreatedAt    int64
-	UpdatedAt    int64
-	Services     sql.NullString
-	Chats        int64
-	Address      sql.NullString
-	Version      sql.NullString
-	SignInFailed int64
-	AppID        sql.NullString
-	AppLabel     sql.NullString
-	Access       sql.NullString
-	Proxy        sql.NullString
-	DialAddress  sql.NullString
-	Settings     sql.NullString
+	Integration        string
+	Label              string
+	Account            sql.NullString
+	Secret             string
+	CreatedAt          int64
+	UpdatedAt          int64
+	Services           sql.NullString
+	Chats              int64
+	Address            sql.NullString
+	Version            sql.NullString
+	SignInFailed       int64
+	AppID              sql.NullString
+	AppLabel           sql.NullString
+	Access             sql.NullString
+	Proxy              sql.NullString
+	DialAddress        sql.NullString
+	GitName            sql.NullString
+	GitEmail           sql.NullString
+	GitSecretVersionID sql.NullString
+	Settings           sql.NullString
+}
+
+type ConnectionRequest struct {
+	ID          string
+	BotID       string
+	ChatID      string
+	Integration string
+	Label       string
+	Reason      string
+	Turn        string
+	State       string
+	CreatedAt   int64
+	DecidedAt   sql.NullInt64
 }
 
 type Conversation struct {
@@ -304,6 +370,13 @@ type Conversation struct {
 	CloseReason   sql.NullString
 	CreatedAt     int64
 	UpdatedAt     int64
+}
+
+type Department struct {
+	ID        string
+	Name      string
+	Position  int64
+	CreatedAt int64
 }
 
 type Dispatch struct {
@@ -368,15 +441,6 @@ type DispatchItem struct {
 	CreatedAt  int64
 }
 
-type DispatchResource struct {
-	DispatchID string
-	Kind       string
-	Ref        string
-	Custody    string
-	CreatedAt  int64
-	ReleasedAt sql.NullInt64
-}
-
 type DispatchSkill struct {
 	DispatchID string
 	Skill      string
@@ -416,6 +480,8 @@ type GatewayAudioProvider struct {
 	TtsPosition sql.NullInt64
 	UpdatedAt   int64
 	Voice       string
+	TtsModel    string
+	SttModel    string
 }
 
 type GatewayImageProvider struct {
@@ -426,19 +492,34 @@ type GatewayImageProvider struct {
 }
 
 type GatewayKey struct {
-	ID              string
-	Name            string
-	KeyHash         string
-	Models          string
-	CreatedAt       int64
-	RevokedAt       sql.NullInt64
-	DispatchID      sql.NullString
-	ChatID          sql.NullString
-	KeyPrefix       string
-	BotID           sql.NullString
-	Endpoints       sql.NullString
-	SecretVersionID sql.NullString
-	MaskedValue     string
+	ID                 string
+	Name               string
+	KeyHash            string
+	Models             string
+	CreatedAt          int64
+	RevokedAt          sql.NullInt64
+	DispatchID         sql.NullString
+	ChatID             sql.NullString
+	KeyPrefix          string
+	BotID              sql.NullString
+	Endpoints          sql.NullString
+	SecretVersionID    sql.NullString
+	MaskedValue        string
+	RevokeReason       sql.NullString
+	LastUsedAt         sql.NullInt64
+	CoordinatorTokenID sql.NullString
+	OwnAccounts        int64
+}
+
+type GatewayKeyAccount struct {
+	KeyID     string
+	AccountID string
+}
+
+type GatewayKeySearchOrder struct {
+	KeyID    string
+	Provider string
+	Position int64
 }
 
 type GatewayModel struct {
@@ -509,6 +590,8 @@ type GatewayUsage struct {
 	TtftMs             sql.NullInt64
 	VideoID            string
 	VideoRev           int64
+	CoolingCode        string
+	Refusal            string
 }
 
 type GatewayUsageDaily struct {
@@ -543,6 +626,7 @@ type GatewayUsageDaily struct {
 	MeasuredPromptTokens  int64
 	MeasuredCachedTokens  int64
 	NoAccount             int64
+	PolicyRefusals        int64
 }
 
 type GitHost struct {
@@ -551,12 +635,88 @@ type GitHost struct {
 	CreatedAt int64
 }
 
+type GithubAppInstallation struct {
+	Repository     string
+	RepositoryID   int64
+	InstallationID int64
+	Account        string
+	UpdatedAt      int64
+}
+
+type GithubDelivery struct {
+	ID         string
+	Event      string
+	Action     string
+	Repository string
+	Payload    sql.NullString
+	ReceivedAt int64
+}
+
+type HiddenModel struct {
+	Provider string
+	Model    string
+}
+
+type InboxChatRead struct {
+	Integration string
+	Label       string
+	ChatID      string
+	Reads       int64
+	SetAt       int64
+}
+
 type IntegrationClient struct {
 	Integration string
 	ClientID    string
 	Secret      string
 	CreatedAt   int64
 	UpdatedAt   int64
+}
+
+type LegacyProfileFallback struct {
+	VersionID string
+	Fallbacks string
+}
+
+type ListeningAccount struct {
+	Source     string
+	Label      string
+	Secret     string
+	State      string
+	Cause      string
+	SignedInAt int64
+	CheckedAt  sql.NullInt64
+	UpdatedAt  int64
+}
+
+type ListeningBackend struct {
+	Source      string
+	Backend     string
+	Position    sql.NullInt64
+	LastOkAt    sql.NullInt64
+	LastErrorAt sql.NullInt64
+	LastCode    string
+	LastDetail  string
+	UpdatedAt   int64
+}
+
+type ListeningSource struct {
+	Source           string
+	Off              int64
+	Told             int64
+	LastReadAt       sql.NullInt64
+	LastResult       string
+	LastCode         string
+	PreviousResult   string
+	LastSuccessAt    sql.NullInt64
+	LastErrorAt      sql.NullInt64
+	LastErrorCode    string
+	LastErrorDetail  string
+	LastErrorBackend string
+	UpdatedAt        int64
+	ConsentedAt      sql.NullInt64
+	StoppedUntil     sql.NullInt64
+	StopCause        string
 }
 
 type MachineProvider struct {
@@ -673,6 +833,17 @@ type Model struct {
 	Name     string
 }
 
+type NoReviewRequest struct {
+	TaskID      string
+	RepoHost    string
+	Repo        string
+	Branch      string
+	PullRequest string
+	Since       int64
+	LookedAt    int64
+	DoneAt      sql.NullInt64
+}
+
 type Node struct {
 	ID                  string
 	Name                string
@@ -721,16 +892,21 @@ type Node struct {
 	TempIsolation       sql.NullInt64
 	TempIsolationReason string
 	TaskBranches        int64
+	DiskAlert           string
+	DiskAlertUntil      int64
+	MemoryLimit         sql.NullInt64
+	MemoryLimitReason   string
 }
 
 type NodeToken struct {
-	ID         string
-	NodeID     string
-	Name       string
-	TokenHash  string
-	CreatedAt  int64
-	LastUsedAt sql.NullInt64
-	RevokedAt  sql.NullInt64
+	ID           string
+	NodeID       string
+	Name         string
+	TokenHash    string
+	CreatedAt    int64
+	LastUsedAt   sql.NullInt64
+	RevokedAt    sql.NullInt64
+	RevokeReason sql.NullString
 }
 
 type Profile struct {
@@ -751,7 +927,7 @@ type ProfileVersion struct {
 	Provider           sql.NullString
 	Model              sql.NullString
 	Effort             sql.NullString
-	Instruction        sql.NullString
+	Instructions       sql.NullString
 	CreatedAt          int64
 	Description        string
 	Fallbacks          string
@@ -762,6 +938,7 @@ type ProfileVersion struct {
 	CpuRequestMillis   sql.NullInt64
 	MemoryRequestBytes sql.NullInt64
 	Preset             string
+	MemoryLimitBytes   sql.NullInt64
 }
 
 type Provider struct {
@@ -770,6 +947,41 @@ type Provider struct {
 	BaseUrl   sql.NullString
 	ApiKeyRef sql.NullString
 	Source    string
+	CreatedAt int64
+	UpdatedAt int64
+}
+
+type PullRequestCi struct {
+	Repository string
+	Number     int64
+	Head       string
+	State      string
+	Failed     string
+	ReadAt     int64
+	Version    int64
+	Completed  string
+	UpdatedAt  int64
+}
+
+type PullRequestLookup struct {
+	DispatchID string
+	Url        string
+	Since      int64
+}
+
+type PushOutbox struct {
+	Seq       int64
+	Kind      string
+	ItemID    string
+	CreatedAt int64
+}
+
+type PushSubscription struct {
+	ID        string
+	Endpoint  string
+	P256dh    string
+	Auth      string
+	Label     string
 	CreatedAt int64
 	UpdatedAt int64
 }
@@ -792,6 +1004,8 @@ type Question struct {
 	RemindAt     sql.NullInt64
 	CreatedAt    int64
 	UpdatedAt    int64
+	Header       string
+	More         string
 }
 
 type Receipt struct {
@@ -801,6 +1015,11 @@ type Receipt struct {
 	PayloadHash string
 	Response    string
 	CreatedAt   int64
+}
+
+type RemovedBot struct {
+	ID   string
+	Name string
 }
 
 type Repo struct {
@@ -816,6 +1035,32 @@ type Repo struct {
 
 type RestartBoot struct {
 	At int64
+}
+
+type ReviewStallTodo struct {
+	RunID       string
+	HeadSha     sql.NullString
+	PullRequest string
+	TodoID      string
+	LongReport  string
+}
+
+type ReviewStatus struct {
+	PullRequest string
+	HeadSha     string
+	TaskID      string
+	Reason      string
+	QueuedAt    int64
+	DoneAt      sql.NullInt64
+	Outcome     sql.NullString
+}
+
+type ReviewVerdict struct {
+	TaskID      string
+	PullRequest string
+	HeadSha     string
+	Verdict     string
+	CreatedAt   int64
 }
 
 type RoleRouting struct {
@@ -852,6 +1097,7 @@ type Routine struct {
 	CreatedAt      int64
 	UpdatedAt      int64
 	Access         string
+	ResumeRunID    sql.NullString
 }
 
 type RoutineGrant struct {
@@ -866,17 +1112,23 @@ type RoutineGrant struct {
 }
 
 type RoutineRun struct {
-	ID        string
-	RoutineID string
-	StartedBy string
-	State     string
-	StartedAt int64
-	EndedAt   sql.NullInt64
-	ExitCode  sql.NullInt64
-	Output    string
-	Error     string
-	ChatID    sql.NullString
-	KeyHash   sql.NullString
+	ID             string
+	RoutineID      string
+	StartedBy      string
+	State          string
+	StartedAt      int64
+	EndedAt        sql.NullInt64
+	ExitCode       sql.NullInt64
+	Output         string
+	Error          string
+	ChatID         sql.NullString
+	KeyHash        sql.NullString
+	Access         string
+	Prompt         string
+	Script         string
+	ScriptText     string
+	TimeoutSeconds int64
+	ResumesRunID   sql.NullString
 }
 
 type Run struct {
@@ -895,6 +1147,7 @@ type Run struct {
 	Uses               sql.NullString
 	BotID              sql.NullString
 	WakeAfter          int64
+	RoutedBy           sql.NullString
 }
 
 type Secret struct {
@@ -970,6 +1223,14 @@ type SkillRevision struct {
 	Requires     sql.NullString
 }
 
+type SubscriptionLimitReading struct {
+	AccountID   string
+	WindowName  string
+	UsedPercent float64
+	ResetsAt    sql.NullInt64
+	ReadAt      int64
+}
+
 type Task struct {
 	ID                string
 	RunID             string
@@ -1016,6 +1277,7 @@ type Todo struct {
 	Title           string
 	Notes           string
 	DoneWhen        string
+	Draft           string
 	DueKind         string
 	DueDate         sql.NullString
 	DueZone         sql.NullString
@@ -1051,6 +1313,22 @@ type Todo struct {
 	IdempotencyHash sql.NullString
 	CreatedAt       int64
 	UpdatedAt       int64
+	WhyOpen         sql.NullString
+	ChatID          sql.NullString
+	PassedBy        sql.NullString
+	Priority        int64
+	PriorityReason  string
+	ProjectID       sql.NullString
+	NotPassed       sql.NullString
+}
+
+type TodoChatDepartment struct {
+	SourceKind    string
+	SourceAccount string
+	SourceID      string
+	DepartmentID  string
+	TodoID        string
+	UpdatedAt     int64
 }
 
 type TodoEvent struct {
@@ -1065,12 +1343,32 @@ type TodoEvent struct {
 	After     string
 }
 
+type TodoGithubCall struct {
+	Delivery       string
+	TodoID         string
+	Repository     string
+	Number         int64
+	Kind           string
+	CommentID      int64
+	ReplyTo        int64
+	Login          string
+	Url            string
+	RepliedAt      sql.NullInt64
+	ReplyUrl       string
+	CreatedAt      int64
+	ClosedRevision sql.NullInt64
+	ClosedState    sql.NullString
+	ClosedReason   sql.NullString
+	ClosedEvidence sql.NullString
+}
+
 type User struct {
-	ID           string
-	Name         string
-	PasswordHash string
-	CreatedAt    int64
-	UpdatedAt    int64
+	ID             string
+	Name           string
+	PasswordHash   string
+	CreatedAt      int64
+	UpdatedAt      int64
+	ChatBackground string
 }
 
 type Video struct {
@@ -1080,6 +1378,16 @@ type Video struct {
 	MadeBy     string
 	MadeByName string
 	CreatedAt  int64
+}
+
+type VideoMusic struct {
+	ID        string
+	Name      string
+	File      string
+	MediaType string
+	LengthMs  int64
+	Bytes     int64
+	CreatedAt int64
 }
 
 type VideoRevision struct {
@@ -1104,12 +1412,27 @@ type VideoRevision struct {
 	RequestHash string
 	CreatedAt   int64
 	UpdatedAt   int64
+	Look        string
+	PinProvider string
+	PinVoice    string
+	PinModel    string
+	Speed       float64
+	Attempts    int64
+}
+
+type VideoSetting struct {
+	ID        int64
+	Look      string
+	UpdatedAt int64
 }
 
 type WebSession struct {
-	ID         string
-	UserID     string
-	SecretHash string
-	CreatedAt  int64
-	ExpiresAt  int64
+	ID           string
+	UserID       string
+	SecretHash   string
+	CreatedAt    int64
+	ExpiresAt    int64
+	RevokedAt    sql.NullInt64
+	RevokeReason sql.NullString
+	LastUsedAt   sql.NullInt64
 }

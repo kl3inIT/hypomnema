@@ -96,6 +96,35 @@ func (q *Queries) ActiveDispatchOfTask(ctx context.Context, taskID string) (Disp
 	return i, err
 }
 
+const clearDispatchReset = `-- name: ClearDispatchReset :exec
+UPDATE dispatches SET resets_at = NULL WHERE id = ?1 AND resets_at = ?2
+`
+
+type ClearDispatchResetParams struct {
+	ID       string
+	ResetsAt sql.NullInt64
+}
+
+func (q *Queries) ClearDispatchReset(ctx context.Context, arg ClearDispatchResetParams) error {
+	_, err := q.db.ExecContext(ctx, clearDispatchReset, arg.ID, arg.ResetsAt)
+	return err
+}
+
+const clearTaskNotBefore = `-- name: ClearTaskNotBefore :exec
+UPDATE tasks SET not_before = NULL, updated_at = ?1 WHERE id = ?2 AND not_before = ?3
+`
+
+type ClearTaskNotBeforeParams struct {
+	Now       int64
+	ID        string
+	NotBefore sql.NullInt64
+}
+
+func (q *Queries) ClearTaskNotBefore(ctx context.Context, arg ClearTaskNotBeforeParams) error {
+	_, err := q.db.ExecContext(ctx, clearTaskNotBefore, arg.Now, arg.ID, arg.NotBefore)
+	return err
+}
+
 const closeConversation = `-- name: CloseConversation :execrows
 UPDATE conversations SET status = 'closed', close_reason = ?1, updated_at = ?2
 WHERE id = ?3 AND status = 'open'
@@ -180,6 +209,37 @@ func (q *Queries) CountRecentNodeExpiries(ctx context.Context, arg CountRecentNo
 	return count, err
 }
 
+const deleteCooldownIfUnchanged = `-- name: DeleteCooldownIfUnchanged :execrows
+DELETE FROM account_cooldowns
+WHERE runtime = ?1 AND account_ref = ?2 AND until = ?3 AND code = ?4 AND reason = ?5
+  AND revision = ?6
+`
+
+type DeleteCooldownIfUnchangedParams struct {
+	Runtime    string
+	AccountRef string
+	Until      int64
+	Code       string
+	Reason     string
+	Revision   int64
+}
+
+// An account's cooldown ends only when it is still the one read (issue #1438).
+func (q *Queries) DeleteCooldownIfUnchanged(ctx context.Context, arg DeleteCooldownIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteCooldownIfUnchanged,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.Until,
+		arg.Code,
+		arg.Reason,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteExpiredCooldowns = `-- name: DeleteExpiredCooldowns :execrows
 DELETE FROM account_cooldowns WHERE until <= ?1
 `
@@ -228,7 +288,7 @@ func (q *Queries) GetConversation(ctx context.Context, id string) (Conversation,
 }
 
 const getCooldown = `-- name: GetCooldown :one
-SELECT runtime, account_ref, until, reason FROM account_cooldowns WHERE runtime = ?1 AND account_ref = ?2 AND until > ?3
+SELECT runtime, account_ref, until, reason, code, revision FROM account_cooldowns WHERE runtime = ?1 AND account_ref = ?2 AND until > ?3
 `
 
 type GetCooldownParams struct {
@@ -245,6 +305,8 @@ func (q *Queries) GetCooldown(ctx context.Context, arg GetCooldownParams) (Accou
 		&i.AccountRef,
 		&i.Until,
 		&i.Reason,
+		&i.Code,
+		&i.Revision,
 	)
 	return i, err
 }
@@ -432,58 +494,6 @@ func (q *Queries) InsertReceipt(ctx context.Context, arg InsertReceiptParams) er
 	return err
 }
 
-const lastDispatchOfConversation = `-- name: LastDispatchOfConversation :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk FROM dispatches WHERE conversation_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
-`
-
-func (q *Queries) LastDispatchOfConversation(ctx context.Context, conversationID string) (Dispatch, error) {
-	row := q.db.QueryRowContext(ctx, lastDispatchOfConversation, conversationID)
-	var i Dispatch
-	err := row.Scan(
-		&i.ID,
-		&i.TaskID,
-		&i.ConversationID,
-		&i.NodeID,
-		&i.Status,
-		&i.Epoch,
-		&i.FailureClass,
-		&i.UnknownCause,
-		&i.Recovery,
-		&i.ProcessRef,
-		&i.Result,
-		&i.ResetsAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.AcceptedAt,
-		&i.StartedAt,
-		&i.LeaseExpiresAt,
-		&i.ProgressAt,
-		&i.StopRequestedAt,
-		&i.StopAckedAt,
-		&i.StalledAt,
-		&i.OverrunAt,
-		&i.SettledAt,
-		&i.WaitingSince,
-		&i.WaitedMs,
-		&i.GateQuestionID,
-		&i.Model,
-		&i.Effort,
-		&i.ProfileVersionID,
-		&i.Activity,
-		&i.FallbackFor,
-		&i.FallbackUntil,
-		&i.Handoff,
-		&i.StalledReason,
-		&i.FollowUpID,
-		&i.CpuMillis,
-		&i.MemoryBytes,
-		&i.RoleChain,
-		&i.ChainEntry,
-		&i.DeclinedLowDisk,
-	)
-	return i, err
-}
-
 const lastDispatchOfTask = `-- name: LastDispatchOfTask :one
 SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
@@ -650,6 +660,142 @@ func (q *Queries) ListEffects(ctx context.Context, dispatchID string) ([]Dispatc
 	return items, nil
 }
 
+const listGatewayTasksWaitingUntil = `-- name: ListGatewayTasksWaitingUntil :many
+SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
+FROM tasks t
+JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+                             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
+JOIN conversations c ON c.id = d.conversation_id
+WHERE t.status = 'ready' AND c.account_ref = ?1 AND d.failure_class = 'rate_limited'
+  AND d.resets_at = ?2
+ORDER BY t.id
+`
+
+type ListGatewayTasksWaitingUntilParams struct {
+	AccountRef string
+	ResetsAt   sql.NullInt64
+}
+
+type ListGatewayTasksWaitingUntilRow struct {
+	TaskID     string
+	NotBefore  sql.NullInt64
+	DispatchID string
+	Model      sql.NullString
+}
+
+// Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
+// wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).
+func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGatewayTasksWaitingUntilParams) ([]ListGatewayTasksWaitingUntilRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayTasksWaitingUntil, arg.AccountRef, arg.ResetsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGatewayTasksWaitingUntilRow{}
+	for rows.Next() {
+		var i ListGatewayTasksWaitingUntilRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.NotBefore,
+			&i.DispatchID,
+			&i.Model,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastDispatchesOfTasks = `-- name: ListLastDispatchesOfTasks :many
+SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk FROM tasks t
+JOIN dispatches d ON d.id = (
+    SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+    ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
+)
+WHERE t.id IN (/*SLICE:task_ids*/?)
+`
+
+func (q *Queries) ListLastDispatchesOfTasks(ctx context.Context, taskIds []string) ([]Dispatch, error) {
+	query := listLastDispatchesOfTasks
+	var queryParams []interface{}
+	if len(taskIds) > 0 {
+		for _, v := range taskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(taskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Dispatch{}
+	for rows.Next() {
+		var i Dispatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.ConversationID,
+			&i.NodeID,
+			&i.Status,
+			&i.Epoch,
+			&i.FailureClass,
+			&i.UnknownCause,
+			&i.Recovery,
+			&i.ProcessRef,
+			&i.Result,
+			&i.ResetsAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.StartedAt,
+			&i.LeaseExpiresAt,
+			&i.ProgressAt,
+			&i.StopRequestedAt,
+			&i.StopAckedAt,
+			&i.StalledAt,
+			&i.OverrunAt,
+			&i.SettledAt,
+			&i.WaitingSince,
+			&i.WaitedMs,
+			&i.GateQuestionID,
+			&i.Model,
+			&i.Effort,
+			&i.ProfileVersionID,
+			&i.Activity,
+			&i.FallbackFor,
+			&i.FallbackUntil,
+			&i.Handoff,
+			&i.StalledReason,
+			&i.FollowUpID,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.RoleChain,
+			&i.ChainEntry,
+			&i.DeclinedLowDisk,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLeaseExpired = `-- name: ListLeaseExpired :many
 SELECT id, status FROM dispatches
 WHERE status IN ('starting', 'running', 'stopping') AND lease_expires_at <= CAST(?1 AS INTEGER)
@@ -736,40 +882,6 @@ func (q *Queries) ListQueuedSince(ctx context.Context, createdBefore int64) ([]s
 			return nil, err
 		}
 		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listResources = `-- name: ListResources :many
-SELECT dispatch_id, kind, ref, custody, created_at, released_at FROM dispatch_resources WHERE dispatch_id = ?1 ORDER BY created_at, kind, ref
-`
-
-func (q *Queries) ListResources(ctx context.Context, dispatchID string) ([]DispatchResource, error) {
-	rows, err := q.db.QueryContext(ctx, listResources, dispatchID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []DispatchResource{}
-	for rows.Next() {
-		var i DispatchResource
-		if err := rows.Scan(
-			&i.DispatchID,
-			&i.Kind,
-			&i.Ref,
-			&i.Custody,
-			&i.CreatedAt,
-			&i.ReleasedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1242,56 +1354,6 @@ func (q *Queries) RecordPublishedHead(ctx context.Context, arg RecordPublishedHe
 	return err
 }
 
-const recordResource = `-- name: RecordResource :exec
-INSERT INTO dispatch_resources (dispatch_id, kind, ref, custody, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
-ON CONFLICT (dispatch_id, kind, ref) DO NOTHING
-`
-
-type RecordResourceParams struct {
-	DispatchID string
-	Kind       string
-	Ref        string
-	Custody    string
-	Now        int64
-}
-
-func (q *Queries) RecordResource(ctx context.Context, arg RecordResourceParams) error {
-	_, err := q.db.ExecContext(ctx, recordResource,
-		arg.DispatchID,
-		arg.Kind,
-		arg.Ref,
-		arg.Custody,
-		arg.Now,
-	)
-	return err
-}
-
-const releaseResource = `-- name: ReleaseResource :execrows
-UPDATE dispatch_resources SET released_at = CAST(?1 AS INTEGER)
-WHERE dispatch_id = ?2 AND kind = ?3 AND ref = ?4 AND released_at IS NULL
-`
-
-type ReleaseResourceParams struct {
-	Now        int64
-	DispatchID string
-	Kind       string
-	Ref        string
-}
-
-func (q *Queries) ReleaseResource(ctx context.Context, arg ReleaseResourceParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, releaseResource,
-		arg.Now,
-		arg.DispatchID,
-		arg.Kind,
-		arg.Ref,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const renewLease = `-- name: RenewLease :execrows
 UPDATE dispatches
 SET updated_at       = ?1,
@@ -1496,16 +1558,18 @@ func (q *Queries) TrimReceipts(ctx context.Context, keep int64) (int64, error) {
 }
 
 const upsertCooldown = `-- name: UpsertCooldown :exec
-INSERT INTO account_cooldowns (runtime, account_ref, until, reason)
-VALUES (?1, ?2, ?3, ?4)
+INSERT INTO account_cooldowns (runtime, account_ref, until, code, reason)
+VALUES (?1, ?2, ?3, ?4, ?5)
 ON CONFLICT (runtime, account_ref) DO UPDATE
-SET until = max(account_cooldowns.until, excluded.until), reason = excluded.reason
+SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
+    revision = account_cooldowns.revision + 1
 `
 
 type UpsertCooldownParams struct {
 	Runtime    string
 	AccountRef string
 	Until      int64
+	Code       string
 	Reason     string
 }
 
@@ -1514,6 +1578,7 @@ func (q *Queries) UpsertCooldown(ctx context.Context, arg UpsertCooldownParams) 
 		arg.Runtime,
 		arg.AccountRef,
 		arg.Until,
+		arg.Code,
 		arg.Reason,
 	)
 	return err

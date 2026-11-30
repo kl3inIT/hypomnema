@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
 )
@@ -31,11 +32,11 @@ func TestAProfilesToolSwitchesReachItsDispatch(t *testing.T) {
 		"tools: [web_*, web_*]\n",
 		"tools: [agent_*_open]\n",
 	} {
-		_, _, err := w.s.ApplyProfile(ctx, "", head+bad)
+		_, _, err := w.s.Profiles().ApplyProfile(ctx, "", head+bad)
 		require.ErrorIs(t, err, ErrInvalid, bad)
 	}
 
-	p, _, err := w.s.ApplyProfile(ctx, "", head+"preset: report\ntools: [phone]\ntools_off: [web_fetch]\n")
+	p, _, err := w.s.Profiles().ApplyProfile(ctx, "", head+"preset: report\ntools: [phone]\ntools_off: [web_fetch]\n")
 	require.NoError(t, err)
 	assert.Equal(t, agenttool.PresetReport, p.Preset)
 	assert.Equal(t, []string{"phone"}, p.Tools)
@@ -43,7 +44,7 @@ func TestAProfilesToolSwitchesReachItsDispatch(t *testing.T) {
 
 	d := w.dispatch(w.tasks(NewTask{Ref: "a", Spec: "do a"})[0].ID)
 
-	_, _, err = w.s.ApplyProfile(ctx, "", head)
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", head)
 	require.NoError(t, err)
 
 	switches, err := w.s.ToolSwitchesOfDispatch(ctx, d.ID)
@@ -62,10 +63,13 @@ func TestDispatchToolAccessIsCappedOnlyForBotRuns(t *testing.T) {
 
 	w := newWorld(t)
 	ctx := t.Context()
-	_, _, err := w.s.ApplyProfile(ctx, "", "name: implementer\ndescription: d\nruntime: claude\n"+
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "", "name: implementer\ndescription: d\nruntime: claude\n"+
 		"model: {provider: model-gateway}\ntools: [phone]\ntools_off: [web_fetch]\n")
 	require.NoError(t, err)
-	bot, err := w.s.PutBot(ctx, Bot{Name: "reporter", Preset: agenttool.PresetReport, ToolsOff: []string{"web_search"}})
+	bot, err := w.s.PutBot(ctx, Bot{
+		Name:      "reporter",
+		AgentSpec: AgentSpec{Preset: agenttool.PresetReport, ToolsOff: []string{"web_search"}},
+	})
 	require.NoError(t, err)
 
 	for _, botID := range []string{"", bot.ID} {
@@ -102,7 +106,7 @@ func TestABotsToolSwitchesAreKeptAndUndone(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.PutBot(ctx, Bot{Name: "vmap", ToolsOff: []string{"not-a-tool"}})
+	_, err := w.s.PutBot(ctx, Bot{Name: "vmap", AgentSpec: AgentSpec{ToolsOff: []string{"not-a-tool"}}})
 	require.ErrorIs(t, err, ErrInvalid)
 
 	vmapBot, err := w.s.PutBot(ctx, Bot{Name: "vmap"})
@@ -130,8 +134,28 @@ func TestABotsToolSwitchesAreKeptAndUndone(t *testing.T) {
 	assert.Equal(t, agenttool.PresetFull, back.Preset)
 }
 
-// familiesAfterPresets are the tool families added after the presets' migration (00123_tool_presets.sql).
-var familiesAfterPresets = []string{"bigquery"}
+// familiesAfterPresets are the tool families added after the presets' migration (00123), whose catalog of tools it
+// froze: a Bot or profile it moved to the full preset gets them as the preset says, which no legacy list named.
+var familiesAfterPresets = []string{"inbox", "requests", "meetings", "chats", "listening", "telegram", "bigquery"}
+
+// toolsAfterPresets are the tools added after that migration to a family it knew: the browser take's (issue
+// #1189). A legacy list named none of them either, so they go as their family goes in the full preset.
+var toolsAfterPresets = []string{
+	devicetool.BrowserVideoStart, devicetool.BrowserVideoSay, devicetool.BrowserVideoStop,
+}
+
+// inPhoneToo says whether a tool of another family is also the phone's: the video tools that read and make a take,
+// which the browser's family names too since issue #1189. The migration knew them as the phone's, and they are
+// checked there.
+func inPhoneToo(family agenttool.ToolFamily, tool string) bool {
+	if family.Name == "phone" {
+		return false
+	}
+
+	return slices.ContainsFunc(agenttool.ToolFamilies, func(f agenttool.ToolFamily) bool {
+		return f.Name == "phone" && slices.Contains(f.Tools, tool)
+	})
+}
 
 func TestToolPresetMigrationPreservesBotAndProfileAccess(t *testing.T) {
 	t.Parallel()
@@ -167,13 +191,15 @@ func TestToolPresetMigrationPreservesBotAndProfileAccess(t *testing.T) {
 			assert.Equal(t, agenttool.PresetFull, preset)
 			switches := agenttool.ToolSwitches{Preset: preset, On: splitNames(on), Off: splitNames(off)}
 			for _, family := range agenttool.ToolFamilies {
-				// The migration keeps access to the tools that existed then; a family added since is not one of
-				// them, and the full preset takes it (issue #976).
 				if slices.Contains(familiesAfterPresets, family.Name) {
 					continue
 				}
 
 				for _, tool := range family.Tools {
+					if slices.Contains(toolsAfterPresets, tool) || inPhoneToo(family, tool) {
+						continue
+					}
+
 					match := func(entry string) bool {
 						prefix, wild := strings.CutSuffix(entry, "*")
 						return entry == tool || entry == family.Pattern || wild && strings.HasPrefix(tool, prefix)
@@ -193,11 +219,11 @@ func TestToolPresetMigrationPreservesBotAndProfileAccess(t *testing.T) {
 
 	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_1" })
 
-	edited, err := s.GetProfile(ctx, "implementer")
+	edited, err := s.Profiles().GetProfile(ctx, "implementer")
 	require.NoError(t, err)
 
-	var source profileSource
-	require.NoError(t, decodeStrict(edited.Source, &source))
+	source, err := profilestore.DecodeSource(edited.Source)
+	require.NoError(t, err)
 	assert.Equal(t, edited.Preset, source.Preset)
 	assert.Equal(t, edited.Tools, source.Tools)
 	assert.Equal(t, edited.ToolsOff, source.ToolsOff)

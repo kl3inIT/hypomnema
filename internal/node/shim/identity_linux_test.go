@@ -35,8 +35,7 @@ func startIdentityFixture(t *testing.T, argv ...string) (*os.Root, *exec.Cmd) {
 
 func startIdentitySpec(t *testing.T, spec Spec) (*os.Root, *exec.Cmd) {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	dir := shimTestDir(t)
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, root.Close()) })
@@ -235,7 +234,7 @@ func TestKillRecordedRejectsMatchingWorkerOutsideShimGroupAndSession(t *testing.
 	require.ErrorContains(t, err, "orphaned shim group identity does not match")
 }
 
-func TestKillRecordedDoesNotSignalOrphanedLegacyGroup(t *testing.T) {
+func TestKillRecordedDoesNotSignalAGroupWithoutItsIdentity(t *testing.T) {
 	t.Parallel()
 	root, child := startOrphanedGroupFixture(t)
 	require.NoError(t, root.Remove(identityFile))

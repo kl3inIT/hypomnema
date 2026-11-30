@@ -48,7 +48,7 @@ func TestEachWebCallIsRecordedOnTheKeyOfWhoAsked(t *testing.T) {
 
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -63,24 +63,26 @@ func TestEachWebCallIsRecordedOnTheKeyOfWhoAsked(t *testing.T) {
 	}))
 	t.Cleanup(exa.Close)
 
-	metered := meteredWeb{
-		web: websearch.New(websearch.Config{
+	metered := modelgateway.MeteredWeb{
+		Web: websearch.New(websearch.Config{
 			ExaMCPURL: exa.URL, ParallelMCPURL: exa.URL, TavilyURL: exa.URL, FirecrawlURL: exa.URL, YouMCPURL: exa.URL,
 			Settings: func(context.Context) (websearch.Settings, error) {
 				return websearch.Settings{Off: []string{"parallel", "firecrawl", "tavily", "you"}}, nil
 			},
 		}),
-		gateway: gateway, logger: slog.New(slog.DiscardHandler),
+		Gateway: gateway, Logger: slog.New(slog.DiscardHandler),
 	}
 
 	_, err = gateway.AddDispatchKey(ctx, "dsp_1", "gpt-sol")
 	require.NoError(t, err)
 
+	chatFor(t, db.ExecContext, "chat_1", "")
+
 	chatKey, chatSecret, err := gateway.AddChatKey(ctx, "chat_1", "", "")
 	require.NoError(t, err)
 
-	worker := workerWeb{metered}
-	bot := botWeb{meteredWeb: metered, chats: chatsWith{"chat_1": chatSecret}}
+	worker := modelgateway.WorkerWeb{MeteredWeb: metered}
+	bot := modelgateway.BotWeb{MeteredWeb: metered, Chats: chatsWith{"chat_1": chatSecret}}
 	agents := agentWeb{worker: worker, bot: bot}
 
 	_, err = agents.Search(ctx, agentapi.Who{DispatchID: "dsp_1"}, "q", 0, "")
@@ -125,7 +127,7 @@ func TestTheWebSearchKeysAreReadFromTheVault(t *testing.T) {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

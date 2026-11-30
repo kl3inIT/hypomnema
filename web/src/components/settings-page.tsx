@@ -3,9 +3,7 @@ import { HypomnemaIcon } from "@/components/icons/brand-icons"
 import {
   ArrowLeft,
   AudioLines,
-  BookA,
   BookOpen,
-  Cable,
   ChevronLeft,
   ChevronRight,
   Box,
@@ -19,7 +17,9 @@ import {
   Link2,
   MessagesSquare,
   Plug,
-  Sparkles,
+  Radar,
+  Server,
+  SquareTerminal,
   UserRound,
   type LucideIcon,
 } from "lucide-react"
@@ -36,15 +36,14 @@ import { cn } from "@/lib/utils"
 // with a way back as Omnigent's does (web/src/shell/settingsNav.tsx). A section appears here once it has a page.
 type Section = {
   to:
+    | "/settings/general"
     | "/settings/models"
     | "/settings/web-search"
     | "/settings/images"
     | "/settings/muse"
+    | "/settings/social-listening"
     | "/settings/audio"
-    | "/settings/dictionary"
-    | "/settings/notes-model"
     | "/settings/gateway-keys"
-    | "/settings/connect"
     | "/settings/usage"
     | "/settings/repositories"
     | "/settings/integrations"
@@ -52,60 +51,77 @@ type Section = {
     | "/settings/shared-links"
     | "/settings/vault"
     | "/settings/skills"
-    | "/settings/about-you"
+    | "/settings/agents"
+    | "/settings/machines"
   label: string
   icon: LucideIcon
 }
 
-// The group "Meetings" holds what every meeting is set up with, out of Gateway since issue #762: the dictionary and the
-// model that writes the notes, as Hyprnote's Settings has Dictionary and AI (apps/desktop/src/settings/). The group "Gateway" holds the model gateway's models and keys (issue #199), as LiteLLM's sidebar heading "AI
+// What every meeting is set up with, the dictionary and the notes model, was the group "Meetings" from issue #762 until
+// issue #1121 moved it behind a gear on the Meetings page (owner, 2026-11-23). The group "Gateway" holds the model gateway's models and keys (issue #199), as LiteLLM's sidebar heading "AI
 // Gateway" and Coder's "AI Gateway keys": called "Models" until the owner renamed it, so that no item reads like its
 // group (issue #293, 2026-11-13), and its web search (issue #354), images (issue #431) and audio (issue #694), as
-// OmniRoute and 9router keep their search and media providers beside their models; not "Agents", which the app's sidebar already has (2026-11-12). "Connections" holds
+// OmniRoute and 9router keep their search and media providers beside their models; not "Agents", a group of its own (2026-11-12). "Connections" holds
 // what reaches outside, as OpenClaw's group of that name holds its Channels and t3code's its Secrets, and the
 // view-only links to artifacts (issue #765), as LibreChat, Open WebUI and Metabase keep theirs in settings. The group "Agents" holds what is given to the agents' CLIs:
-// their skills (issue #21; prototype the owner accepted, 2026-11-12), and the memory about the owner every agent
-// gets, as OpenClaw keeps Memory beside Skills in its group of agents; and the repositories agents work in, as
+// their skills (issue #21; prototype the owner accepted, 2026-11-12) and the repositories agents work in, as
 // t3code's Settings lists its Projects (apps/web/src/components/settings/settingsSearch.ts) and Orca's its
 // repositories (src/renderer/src/components/settings/navigation/SettingsSidebar.tsx), in this group by the owner's
-// choice (issue #647, 2026-11-16).
-const groups: { heading: string; sections: Section[] }[] = [
+// choice (issue #647, 2026-11-16). "Workers", last, holds what the workers are and run on: the agents (worker Profiles)
+// and the machines (Nodes), out of the app's sidebar since issue #857 (owner, 2026-11-18), as OpenClaw's Settings
+// holds its agents, devices and cloud workers (ui/src/app-navigation.ts SETTINGS_NAVIGATION_GROUPS), ordered by
+// attention with the system's plumbing last, and Coder's deployment settings hold its infrastructure
+// (site/src/modules/management/DeploymentSidebarView.tsx). Their pages keep their own heads.
+// A group without a heading is shown without one; its name stays for a screen reader on the phone's list.
+const groups: { name: string; heading?: string; sections: Section[] }[] = [
+  // General, the owner's own settings on one page (issue #1377, owner, 2026-11-29), comes first with no heading, as
+  // OpenClaw's first entry (ui/src/app-navigation.ts:255, labelKey: null), and is named as MemoryOS's and t3code's
+  // (apps/web/src/components/settings/settingsSearch.ts:102) with MemoryOS's icon (app-shell.tsx). It replaced the group
+  // "Preferences", which held About you (issue #1296) and Notifications (issue #1047).
   {
+    name: "General",
+    sections: [{ to: "/settings/general", label: "General", icon: UserRound }],
+  },
+  {
+    name: "Gateway",
     heading: "Gateway",
     sections: [
       { to: "/settings/models", label: "Models", icon: Box },
       { to: "/settings/web-search", label: "Web search", icon: Globe },
       { to: "/settings/images", label: "Images", icon: ImageIcon },
       { to: "/settings/muse", label: "Muse", icon: Telescope },
+      // Social listening (issue #1290) after Web search and Muse, with no group of its own: a group of one entry adds
+      // nothing (docs/research/2026-11-27-social-listening.md, §5b "Menu").
+      { to: "/settings/social-listening", label: "Social listening", icon: Radar },
       { to: "/settings/audio", label: "Audio", icon: AudioLines },
       { to: "/settings/gateway-keys", label: "Gateway keys", icon: KeySquare },
-      // Connect a tool sits next to the keys it uses (issue #907), as 9router's CLI tools page beside its keys.
-      { to: "/settings/connect", label: "Connect a tool", icon: Cable },
       { to: "/settings/usage", label: "Usage", icon: ChartColumn },
     ],
   },
   {
-    heading: "Meetings",
-    sections: [
-      { to: "/settings/dictionary", label: "Dictionary", icon: BookA },
-      { to: "/settings/notes-model", label: "Notes model", icon: Sparkles },
-    ],
-  },
-  {
+    name: "Agents",
     heading: "Agents",
     sections: [
       { to: "/settings/skills", label: "Skills", icon: BookOpen },
-      { to: "/settings/about-you", label: "About you", icon: UserRound },
       { to: "/settings/repositories", label: "Repositories", icon: FolderGit2 },
     ],
   },
   {
+    name: "Connections",
     heading: "Connections",
     sections: [
       { to: "/settings/integrations", label: "Integrations", icon: Plug },
       { to: "/settings/channels", label: "Channels", icon: MessagesSquare },
       { to: "/settings/shared-links", label: "Shared links", icon: Link2 },
       { to: "/settings/vault", label: "Vault", icon: KeyRound },
+    ],
+  },
+  {
+    name: "Workers",
+    heading: "Workers",
+    sections: [
+      { to: "/settings/agents", label: "Agents", icon: SquareTerminal },
+      { to: "/settings/machines", label: "Machines", icon: Server },
     ],
   },
 ]
@@ -143,8 +159,12 @@ export function SettingsSidebar() {
           Back to app
         </a>
         {groups.map((group) => (
-          <div key={group.heading} className="flex flex-col gap-px">
-            <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{group.heading}</p>
+          <div key={group.name} className="flex flex-col gap-px">
+            {group.heading && (
+              <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                {group.heading}
+              </p>
+            )}
             {group.sections.map((section) => (
               <Link key={section.to} to={section.to} className={rowClass}>
                 <section.icon className="size-4" />
@@ -171,14 +191,12 @@ export function SettingsList() {
         <nav aria-label="Settings" className="mx-auto flex w-full max-w-3xl flex-col gap-4 pt-2">
           <h1 className="px-2 text-2xl leading-tight font-semibold text-foreground">Settings</h1>
           {groups.map((group) => (
-            <section
-              key={group.heading}
-              aria-label={group.heading}
-              className="flex flex-col gap-0.5"
-            >
-              <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-                {group.heading}
-              </h2>
+            <section key={group.name} aria-label={group.name} className="flex flex-col gap-0.5">
+              {group.heading && (
+                <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                  {group.heading}
+                </h2>
+              )}
               {group.sections.map((section) => (
                 <Link
                   key={section.to}
@@ -218,17 +236,7 @@ export function SettingsPage({
 }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <PageHeader
-        back={
-          <Link
-            to="/settings"
-            className="flex h-8 items-center gap-0.5 rounded-lg pe-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ChevronLeft className="size-4" aria-hidden />
-            Settings
-          </Link>
-        }
-      />
+      <PageHeader back={<SettingsBack />} />
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-8 sm:px-5">
         <div
           className={cn(
@@ -246,7 +254,21 @@ export function SettingsPage({
   )
 }
 
-// SettingsSection is a group of a page under a heading with its icon and a line of what it is for, as the Models page
+// SettingsBack is a phone's way back from a section to the list of sections, "‹ Settings", for a page with a head of its
+// own, such as Agents and Machines (issue #857), as SettingsPage's.
+export function SettingsBack() {
+  return (
+    <Link
+      to="/settings"
+      className="flex h-8 items-center gap-0.5 rounded-lg pe-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      <ChevronLeft className="size-4" aria-hidden />
+      Settings
+    </Link>
+  )
+}
+
+// SettingsSection is a group of a page under a heading with its icon and an optional note, as the Models page
 // has its subscriptions, gateway models and API providers.
 export function SettingsSection({
   id,
@@ -258,7 +280,7 @@ export function SettingsSection({
   id: string
   icon: LucideIcon
   title: string
-  note: string
+  note?: string
   children: ReactNode
 }) {
   return (
@@ -268,7 +290,7 @@ export function SettingsSection({
           <Icon className="size-4 text-muted-foreground" aria-hidden />
           {title}
         </h2>
-        <p className="text-xs text-muted-foreground">{note}</p>
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
       </div>
       {children}
     </section>

@@ -9,12 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // The Codex subscription (issue #20, step 3): a built-in provider kind. The
@@ -81,7 +84,16 @@ var ErrAccountResting = errors.New("the account rests until its next try")
 var ErrTokenUnavailable = errors.New("the refused account token cannot be renewed")
 
 // CoolingError says every account of a kind waits for a usage limit to end.
-type CoolingError struct{ Until time.Time }
+type CoolingError struct {
+	Until time.Time
+	// Code is why the account free first rests (issue #1305); empty when nothing says. Reason is the provider's own
+	// words for it.
+	Code   CoolingCode
+	Reason string
+	// ListUnknown says no account is known to have the model asked for while an account's list of models is not
+	// known yet (issue #814).
+	ListUnknown bool
+}
 
 func (e *CoolingError) Error() string {
 	return "every account waits for its usage limit, until " + e.Until.UTC().Format(time.RFC3339)
@@ -95,13 +107,15 @@ type Subscriptions interface {
 	// conversation keeps one account) or round-robin when the session is empty;
 	// ErrNoAccount or a *CoolingError when none can.
 	Token(ctx context.Context, runtime, session string, skip ...string) (AccountToken, error)
-	FirstFree(ctx context.Context, runtime string, modelReset func(string) time.Time) (time.Time, error)
+	// FirstFree is when the first account of a runtime is free again and why it rests, a model's own rest
+	// (modelReset, by account) counted; zero when one is free now.
+	FirstFree(ctx context.Context, runtime string, modelReset func(string) Rest) (Rest, error)
 	// TokenAfterRefusal refreshes an account whose token the vendor refused
 	// and returns the new one.
 	TokenAfterRefusal(ctx context.Context, refused AccountToken) (AccountToken, error)
 	MarkTokenRefused(ctx context.Context, refused AccountToken) error
-	// CoolDown keeps an account out of use until its usage limit ends.
-	CoolDown(ctx context.Context, runtime, accountID string, until time.Time, reason string) error
+	// CoolDown keeps an account out of use until a time, with why (code) and the provider's own words (reason).
+	CoolDown(ctx context.Context, runtime, accountID string, until time.Time, code CoolingCode, reason string) error
 	// Quota asks the vendor what is left of an account's quota for each
 	// model, from 0 to 1; a model the vendor gives no quota for is absent.
 	Quota(ctx context.Context, accountID string) (map[string]float64, error)
@@ -113,6 +127,54 @@ type Subscriptions interface {
 	// what they say of its limits (issue #199).
 	NoteAnswer(runtime, accountID string, h http.Header)
 }
+
+// ModelTokens is Subscriptions that can give, for a request for a model, a
+// token of only the accounts whose own list of models has it (issue #814), as
+// CLIProxyAPI routes a model only to the auths that registered it
+// (sdk/cliproxy/auth/conductor_selection.go:1419-1431 authSupportsRouteModel,
+// applied at :1687). While no account is known to have it and one's list is
+// not known yet, it answers a *CoolingError; once every list is known and none
+// has it, ErrModelNotServed. Subscriptions without it give any account, as
+// Token does.
+type ModelTokens interface {
+	TokenFor(ctx context.Context, runtime, model, session string, skip ...string) (AccountToken, error)
+	// TokenAfterRefusalFor is TokenAfterRefusal for a request for a model:
+	// ErrModelNotServed when the account is no longer usable or its list no
+	// longer has the model.
+	TokenAfterRefusalFor(ctx context.Context, refused AccountToken, model string) (AccountToken, error)
+	// Serves says an account is still usable, not cooling, and its list has
+	// the model.
+	Serves(ctx context.Context, accountID, model string) bool
+}
+
+// ErrModelNotServed says no account's list of models has the model asked for
+// (issue #814); a client is told so with codeModelNotServed.
+var ErrModelNotServed = errors.New("the model is not served by any account")
+
+const codeModelNotServed = "model_not_served"
+
+// ErrNoModel says a token was asked for without the model it will call, of a
+// runtime whose accounts are each served their own models (issue #814).
+var ErrNoModel = errors.New("a token is asked for without its model")
+
+// forModel is the model a request calls under a runtime's accounts (issue
+// #814). A Codex or Antigravity request names it: underAccounts refuses one
+// that does not.
+type forModel struct {
+	name string
+	// listed says the vendor's list of an account's models names the model,
+	// so it goes only to the accounts whose list has it (ModelTokens). Codex's
+	// image and search models and Antigravity's search model are not on those
+	// lists: their requests go to any account, as before (owner, 2026-11-18).
+	listed bool
+}
+
+// listedModel is a model the accounts' lists name; unlistedModel one they do not.
+func listedModel(name string) forModel   { return forModel{name: name, listed: true} }
+func unlistedModel(name string) forModel { return forModel{name: name} }
+
+// namesModels are the runtimes whose requests name their model (issue #814).
+var namesModels = map[string]bool{codexRuntime: true, antigravityRuntime: true, openCodeZenRuntime: true}
 
 // codexSubscription serves chat from the Codex backend.
 type codexSubscription struct{}
@@ -134,15 +196,22 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 		}, s.svc.clock.Now()), nil
 	}
 
-	resp, err := s.underModelAccounts(ctx, codexRuntime, built.CacheKey, nil, nil,
+	model := call.upstream.Model
+
+	resp, err := s.underModelAccounts(ctx, codexRuntime, listedModel(model), built.CacheKey, nil,
+		s.codexModelReset(model),
 		func(token AccountToken) (*http.Response, error) {
-			resp, err := s.codexCall(ctx, &token, built)
+			if resting := s.codexResting(token, model); resting != nil {
+				return resting, nil
+			}
+
+			resp, err := s.codexCall(ctx, &token, listedModel(model), built)
 			if err != nil {
 				return nil, err
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				return s.codexRefused(ctx, token, resp), nil
+				return s.codexRefused(ctx, token, model, resp), nil
 			}
 
 			s.accountState.served(token.AccountID)
@@ -156,16 +225,18 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 	return resp, nil
 }
 
-// codexCall sends a built request under an account. A token the backend
-// refuses is refreshed once and the request sent again; token is then the
-// new one.
-func (s *Server) codexCall(ctx context.Context, token *AccountToken, built codex.Request) (*http.Response, error) {
+// codexCall sends a built request for model under an account. A token the
+// backend refuses is refreshed once and the request sent again; token is then
+// the new one.
+func (s *Server) codexCall(
+	ctx context.Context, token *AccountToken, model forModel, built codex.Request,
+) (*http.Response, error) {
 	resp, err := s.codexPost(ctx, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, err
 	}
 
-	return s.retryRefusedAccount(ctx, resp, token, true, func(fresh AccountToken) (*http.Response, error) {
+	return s.retryRefusedAccount(ctx, resp, token, model, true, func(fresh AccountToken) (*http.Response, error) {
 		return s.codexPost(ctx, fresh, built)
 	})
 }
@@ -194,7 +265,7 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 		req.Header[codexLiteHeader] = []string{"true"}
 	}
 
-	resp, err := s.client.Do(req)
+	resp, err := doChatHTTP(s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Codex: %w", err)
 	}
@@ -205,15 +276,17 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 	return resp, nil
 }
 
-// codexRefused passes on a request the backend refused: its status and its
-// body, as 9router-go does. The account cools down for as long as the kind of
-// failure calls for (accounts.go).
-func (s *Server) codexRefused(ctx context.Context, token AccountToken, resp *http.Response) *http.Response {
+// codexRefused passes on a request for model the backend refused: its status
+// and its body, as 9router-go does. The account, or that model of it, cools
+// down for as long as the kind of failure calls for (codexCool).
+func (s *Server) codexRefused(
+	ctx context.Context, token AccountToken, model string, resp *http.Response,
+) *http.Response {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
 
 	failure := codex.ParseFailure(resp.StatusCode, body)
-	s.codexCool(ctx, token, failure)
+	s.codexCool(ctx, token, model, failure)
 
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
@@ -229,9 +302,126 @@ func (s *Server) codexRefused(ctx context.Context, token AccountToken, resp *htt
 	return out
 }
 
-func (s *Server) codexCool(ctx context.Context, token AccountToken, failure *codex.Failure) {
-	s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt,
-		"usage limit")
+// codexCool keeps an account out of use after the backend refused it a request
+// for model, as long as the failure calls for (accounts.go), and names the
+// refusal (issue #1147). A lack of capacity for the model (an overload) rests
+// that model of the account only, as OmniRoute locks only the exact model on a
+// Codex server_is_overloaded (src/sse/services/auth.ts:3460-3482); a usage
+// limit, a rate limit or a refused token cools the whole account as before.
+// The model rests for the delay the backend names, or the growing backoff, at
+// most maxModelRest (issue #1159).
+func (s *Server) codexCool(ctx context.Context, token AccountToken, model string, failure *codex.Failure) {
+	// A refusal for the provider's safety policy is the request's: the account rests neither whole nor for the model,
+	// whatever the status (issue #1413; Codex never retries it, codex-rs/protocol/src/error.rs RetryPolicy::Never).
+	if failure.PolicyRefusal() != policyrefusal.None {
+		return
+	}
+
+	if failure.WorkspaceDeactivated() && s.takeWorkspaceOff(ctx, codexRuntime, token, failure.Code, failure.Message) {
+		return
+	}
+
+	if model == "" || !failure.ModelCapacity() {
+		code, reason := codexCode(failure), failure.Message
+		if code == CoolingBilling && failure.Code != "" && !strings.Contains(reason, failure.Code) {
+			// The code that says credits are spent is kept with the words: the card offers "Add credits" only when a
+			// code or the words say so, as OpenAI's 402 also covers a payment or a workspace problem (issue #1414,
+			// row 7).
+			reason = failure.Code + ": " + reason
+		}
+
+		s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt, code, reason)
+
+		return
+	}
+
+	until, ok := s.coolingUntil(token, failure.Status, false, failure.ResetsAt, codexCode(failure))
+	if !ok {
+		return
+	}
+
+	if latest := s.svc.clock.Now().Add(maxModelRest); until.After(latest) {
+		until = latest
+	}
+
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded)
+	s.logger.WarnContext(ctx, "a model of an account rests",
+		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
+		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))
+}
+
+// WorkspaceAccounts is Subscriptions that can take every account of a vendor's workspace out of use at once, until
+// the owner turns them on again (issue #1414): sub2api stops every account with the same chatgpt_account_id and saves
+// that state (openai_team_linked_error.go), where a timed rest would let them back into use by themselves.
+type WorkspaceAccounts interface {
+	// TakeWorkspaceOff takes the account and every account of its runtime with the same vendor id (Codex: the
+	// ChatGPT workspace) out of use; reason is the provider's code and message, which it keeps short and without
+	// secrets.
+	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error
+}
+
+// takeWorkspaceOff takes an account's workspace out of use after ChatGPT said it was deactivated (issue #1414);
+// false when the accounts cannot, so the account rests as for the 402 it came with. Only the code is logged: the
+// message is the store's to keep short and clean of secrets.
+func (s *Server) takeWorkspaceOff(ctx context.Context, runtime string, token AccountToken, code, message string) bool {
+	workspaces, ok := s.accounts.(WorkspaceAccounts)
+	if !ok {
+		return false
+	}
+
+	reason := code
+	if message != "" {
+		reason += ": " + message
+	}
+
+	if err := workspaces.TakeWorkspaceOff(context.WithoutCancel(ctx), runtime, token.AccountID, reason); err != nil {
+		s.logger.ErrorContext(ctx, "taking a deactivated workspace's accounts out of use",
+			slog.String("event", "modelgateway.workspace_off_failed"), slog.String("account_id", token.AccountID),
+			slog.String("code", code), slog.String("error", err.Error()))
+
+		return false
+	}
+
+	s.logger.WarnContext(ctx, "a deactivated workspace's accounts are out of use",
+		slog.String("event", "modelgateway.workspace_off"), slog.String("account_id", token.AccountID),
+		slog.String("code", code))
+
+	return true
+}
+
+// codexResting is the answer of an account whose model rests (codexCool): a
+// 429 the backend is not asked for, so the request goes on to the next account,
+// as an Antigravity model that waits answers (antigravityAttempt); nil when the
+// model does not rest.
+func (s *Server) codexResting(token AccountToken, model string) *http.Response {
+	now := s.svc.clock.Now()
+
+	until := s.accountState.restsUntil(token.AccountID, model, now)
+	if until.IsZero() {
+		return nil
+	}
+
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+		fmt.Sprintf("the Codex account rests for model %s after the backend refused it", model), until.Sub(now))
+}
+
+// codexModelReset is until when model rests on an account, for FirstFree: a lack of capacity for the model, so an
+// overload (codexCool).
+func (s *Server) codexModelReset(model string) func(string) Rest {
+	return func(account string) Rest {
+		until := s.accountState.restsUntil(account, model, s.svc.clock.Now())
+		if until.IsZero() {
+			return Rest{}
+		}
+
+		return Rest{Until: until, Code: CoolingOverloaded}
+	}
+}
+
+// codexCode is why a Codex refusal rests the account (classifyFailure): its type and code, then its status and its
+// words.
+func codexCode(failure *codex.Failure) CoolingCode {
+	return classifyFailure(failure.Status, []string{failure.Type, failure.Code}, failure.Message)
 }
 
 // codexAnswer turns the backend's event stream into the answer.
@@ -253,7 +443,9 @@ func (s *Server) codexAnswer(
 				}
 			}
 
-			s.codexCool(ctx, token, failure)
+			s.codexCool(ctx, token, call.upstream.Model, failure)
+			// Read only when the refusal is the answer, before any output.
+			noteStreamRefusal(ctx, failure.Text())
 
 			return codexRefusal(failure, now)
 		},

@@ -59,8 +59,11 @@ type openAI struct {
 	pendingPolls int
 	// challenge is the PKCE challenge of the browser login in progress.
 	challenge string
-	// plan is the plan the next id token claims.
-	plan string
+	// plan is the plan the next id token claims, and account its ChatGPT account (chatGPTAccount when empty).
+	plan    string
+	account string
+	// email is the email the next id token claims (ownerEmail when empty).
+	email string
 	// refreshFailure, when set, is the status and body every refresh gets.
 	refreshFailure struct {
 		status int
@@ -176,7 +179,7 @@ func (o *openAI) token(w http.ResponseWriter, r *http.Request) {
 	o.validRefresh = fmt.Sprintf("refresh-%d", o.issued)
 
 	_, _ = fmt.Fprintf(w, `{"access_token":"access-%d","refresh_token":%q,"id_token":%q,"expires_in":3600}`,
-		o.issued, o.validRefresh, idToken(o.plan))
+		o.issued, o.validRefresh, idToken(o.plan, o.account, o.email))
 }
 
 func (o *openAI) set(change func(*openAI)) {
@@ -194,9 +197,17 @@ func (o *openAI) refreshCalls() int {
 }
 
 // idToken is an unsigned JWT with the claims the Codex CLI reads.
-func idToken(plan string) string {
+func idToken(plan, account, email string) string {
+	if account == "" {
+		account = chatGPTAccount
+	}
+
+	if email == "" {
+		email = ownerEmail
+	}
+
 	claims := fmt.Sprintf(`{"email":%q,"https://api.openai.com/auth":{"chatgpt_account_id":%q,"chatgpt_plan_type":%q}}`,
-		ownerEmail, chatGPTAccount, plan)
+		email, account, plan)
 
 	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
 }
@@ -214,7 +225,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -512,7 +523,7 @@ func TestTheGatewayGetsAValidTokenOfAnAccountThatCanBeUsed(t *testing.T) {
 	assert.Equal(t, 2, w.openai.refreshCalls(), "the token was already replaced; it is not exchanged again")
 
 	until := w.clock.Now().Add(3 * time.Hour)
-	require.NoError(t, w.subs.CoolDown(t.Context(), "codex", a.ID, until, "usage limit"))
+	require.NoError(t, w.subs.CoolDown(t.Context(), "codex", a.ID, until, "usage_limit", "5-hour limit reached"))
 	broken, err := w.orch.SaveAccountLogin(t.Context(), orchestration.AccountLogin{
 		Runtime: "codex", ExternalID: "another-workspace", Email: "broken@example.com",
 	}, func(string) string { return "vault:missing-codex-tokens" })
@@ -524,13 +535,15 @@ func TestTheGatewayGetsAValidTokenOfAnAccountThatCanBeUsed(t *testing.T) {
 	var cooling *subscription.CoolingError
 	require.ErrorAs(t, err, &cooling)
 	assert.Equal(t, until, cooling.Until)
+	assert.Equal(t, "usage_limit", cooling.Code, "why the account free first rests (issue #1305)")
 	free, err := w.subs.FirstFree(t.Context(), "codex", nil)
 	require.NoError(t, err)
-	assert.Equal(t, until, free)
-	modelReset := until.Add(time.Hour)
-	free, err = w.subs.FirstFree(t.Context(), "codex", func(string) time.Time { return modelReset })
+	assert.Equal(t, subscription.Rest{Until: until, Code: "usage_limit", Reason: "5-hour limit reached"}, free)
+	assert.Equal(t, "5-hour limit reached", cooling.Reason, "the provider's words (review of PR #1307)")
+	modelReset := subscription.Rest{Until: until.Add(time.Hour), Code: "overloaded"}
+	free, err = w.subs.FirstFree(t.Context(), "codex", func(string) subscription.Rest { return modelReset })
 	require.NoError(t, err)
-	assert.Equal(t, modelReset, free)
+	assert.Equal(t, modelReset, free, "a model's own longer rest, with its own code")
 
 	w.clock.advance(3*time.Hour + time.Second)
 

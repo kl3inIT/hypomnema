@@ -59,8 +59,8 @@ func sonioxKeys(names ...string) func(context.Context) ([]speech.Key, error) {
 	}
 }
 
-// Scenario: the owner has two Soniox keys. The first is rate limited: it
-// rests for the minute Soniox named and the second key answers at once;
+// Scenario: the owner has two Soniox keys. The first is rate limited: asked
+// again twice, it rests for the minute Soniox named and the second key answers;
 // while the first rests the next call goes to the second only. When both
 // rest, the call is refused until the first is free, and no key is asked.
 func TestAKeyThatIsLimitedRestsWhileTheNextAnswers(t *testing.T) {
@@ -73,7 +73,8 @@ func TestAKeyThatIsLimitedRestsWhileTheNextAnswers(t *testing.T) {
 		Settings: func(context.Context) (speech.Settings, error) {
 			return speech.Settings{Off: []string{"elevenlabs"}}, nil
 		},
-		Now: func() time.Time { return now },
+		Now:  func() time.Time { return now },
+		Wait: func(context.Context, time.Duration) error { return nil },
 	})
 
 	out, err := svc.Speak(t.Context(), speech.SpeakRequest{Input: "hi"})
@@ -84,7 +85,11 @@ func TestAKeyThatIsLimitedRestsWhileTheNextAnswers(t *testing.T) {
 
 	_, err = svc.Speak(t.Context(), speech.SpeakRequest{Input: "hi"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"speech-soniox-value", "speech-soniox-2-value", "speech-soniox-2-value"}, tts.asked)
+	// The first key is asked again twice after its Retry-After before it rests (retry.go; review of #1302).
+	assert.Equal(t, []string{
+		"speech-soniox-value", "speech-soniox-value", "speech-soniox-value", "speech-soniox-2-value",
+		"speech-soniox-2-value",
+	}, tts.asked)
 
 	links, _, err := svc.Chain(t.Context())
 	require.NoError(t, err)
@@ -107,7 +112,7 @@ func TestAKeyThatIsLimitedRestsWhileTheNextAnswers(t *testing.T) {
 
 	require.ErrorAs(t, err, &resting)
 	assert.Equal(t, now.Add(time.Minute), resting.Until)
-	assert.Len(t, tts.asked, 4, "no key was asked while both rest")
+	assert.Len(t, tts.asked, 8, "no key was asked while both rest")
 }
 
 // Scenario: with no key for any provider that is on, a call says to add one;
@@ -156,4 +161,34 @@ func TestKeyNames(t *testing.T) {
 	}
 
 	assert.Equal(t, "speech-soniox-2", speech.NextKeyName("soniox", []string{"speech-soniox", "speech-soniox-3"}))
+}
+
+// Scenario: a video revision made again with the voice it was spoken with is pinned to its provider (issue #908,
+// row 4; review of #1001): that provider is asked though the owner turned it off since, and the settings are not
+// read; a pin names its provider.
+func TestAPinnedCallAsksItsProviderWithoutTheSettings(t *testing.T) {
+	t.Parallel()
+
+	tts := &sonioxTTS{}
+	reads := 0
+	svc := speech.New(speech.Config{
+		Keys: sonioxKeys("speech-soniox"), SonioxTTSURL: tts.serve(t).URL,
+		Settings: func(context.Context) (speech.Settings, error) {
+			reads++
+
+			return speech.Settings{Off: []string{"soniox"}}, nil
+		},
+	})
+
+	_, err := svc.Speak(t.Context(), speech.SpeakRequest{Input: "hi", Provider: "soniox"})
+	require.ErrorIs(t, err, speech.ErrInvalid, "named, not pinned: refused while off")
+	assert.Equal(t, 1, reads)
+
+	out, err := svc.Speak(t.Context(), speech.SpeakRequest{Input: "hi", Provider: "soniox", Pinned: true})
+	require.NoError(t, err)
+	assert.Equal(t, "soniox", out.Provider)
+	assert.Equal(t, 1, reads, "a pinned call reads no settings")
+
+	_, err = svc.Speak(t.Context(), speech.SpeakRequest{Input: "hi", Pinned: true})
+	require.ErrorIs(t, err, speech.ErrInvalid, "a pin names its provider")
 }

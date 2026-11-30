@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // placement is a snapshot of capacity read inside one transaction: the
@@ -23,9 +24,15 @@ type placement struct {
 	groups         map[string]int
 	accounts       []store.Account
 	cooling        map[[2]string]int64
-	gatewayCooling map[[2]string]int64
-	// reasons says why each cooling account cools.
+	gatewayCooling map[[2]string]storedWait
+	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
+	// request of has been answered yet (issue #1424): a Task let past a stale wait asks alone.
+	unanswered map[string]int64
+	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for a model.
+	answered map[string]int64
+	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons map[[2]string]string
+	codes   map[[2]string]string
 }
 
 type nodeLoad struct {
@@ -98,13 +105,35 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 	if err != nil {
 		return nil, fmt.Errorf("listing gateway model cooldowns: %w", err)
 	}
+	unanswered, err := q.ListUnansweredGatewayDispatches(ctx, activeDispatchStatuses())
+	if err != nil {
+		return nil, fmt.Errorf("listing the gateway's unanswered dispatches: %w", err)
+	}
 
 	p := &placement{
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
-		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, gatewayCooling: map[[2]string]int64{},
+		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
+		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
+		answered: map[string]int64{},
 	}
 	for _, fact := range gatewayCooldowns {
-		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = fact.ResetsAt
+		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt}
+	}
+	for _, d := range unanswered {
+		p.unanswered[d.Model.String] = d.CreatedAt
+	}
+	if len(gatewayCooldowns) > 0 {
+		since := gatewayCooldowns[0].ObservedAt
+		for _, fact := range gatewayCooldowns {
+			since = min(since, fact.ObservedAt)
+		}
+		answered, err := q.ListAnsweredGatewayModels(ctx, since)
+		if err != nil {
+			return nil, fmt.Errorf("listing the gateway's answered models: %w", err)
+		}
+		for _, a := range answered {
+			p.answered[a.Model.String] = a.AnsweredAt
+		}
 	}
 
 	for _, row := range nodes {
@@ -146,6 +175,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 	for _, c := range cooldowns {
 		p.cooling[[2]string{c.Runtime, c.AccountRef}] = c.Until
 		p.reasons[[2]string{c.Runtime, c.AccountRef}] = c.Reason
+		p.codes[[2]string{c.Runtime, c.AccountRef}] = c.Code
 	}
 
 	return p, nil
@@ -253,6 +283,19 @@ func (n *nodeLoad) allocatable() request {
 	}
 }
 
+// WorkerMemoryMax is the memory all of a node's workers may use together: its allocatable memory, as placement
+// computes it, which the node makes its workers' slice's MemoryMax (issue #1313), as the kubelet sets a node's
+// allocatable as the limit of the cgroup of all its pods (pkg/kubelet/cm/node_container_manager_linux.go:69-85). 0
+// for a node that never said its size: it has no ceiling.
+func (s *Service) WorkerMemoryMax(ctx context.Context, nodeID string) (int64, error) {
+	row, err := s.read().GetNode(ctx, nodeID)
+	if err != nil {
+		return 0, notFound(err, "node", nodeID)
+	}
+
+	return (&nodeLoad{row: row}).allocatable().memoryBytes, nil
+}
+
 // less is have - take, never below 0. Both are 0 or more, so it cannot
 // overflow, however large a reserve the owner set (PR #759).
 func less(have, take int64) int64 {
@@ -314,7 +357,7 @@ func (n *nodeLoad) room(r request) string {
 
 // checkAccount says why an account cannot take a Dispatch of the runtime now.
 func (p *placement) checkAccount(runtime, id string) error {
-	if id == GatewayAccountRef {
+	if id == profilestore.GatewayAccountRef {
 		return nil // the gateway serves the model; its accounts are its own to choose and to cool down
 	}
 
@@ -330,7 +373,7 @@ func (p *placement) checkAccount(runtime, id string) error {
 		return fmt.Errorf("%w: account %s is for %s, not %s", ErrInvalid, id, a.Runtime, runtime)
 	case AccountStatus(a.Status) != AccountActive:
 		return fmt.Errorf("%w: account %s is disabled", ErrUnavailable, id)
-	case gatewayOnly(runtime):
+	case profilestore.GatewayOnly(runtime):
 		return fmt.Errorf("%w: a %s worker runs through the model gateway, not under account %s", ErrInvalid,
 			runtime, id)
 	case !runsOnNode(a):
@@ -370,32 +413,32 @@ func (p *placement) serves(n *nodeLoad, runtime string) error {
 // root, then an account that is not cooling down, or none for a model the
 // gateway serves. A node at its limit still counts: the Task waits its turn.
 // A runtime that runs only through the gateway cannot start without it.
-func (p *placement) availability(runtime string, gateway bool, accounts string) Availability {
-	if !gateway && gatewayOnly(runtime) {
-		return Availability{Reason: ReasonNeedsGateway}
+func (p *placement) availability(runtime string, gateway bool, accounts string) profilestore.Availability {
+	if !gateway && profilestore.GatewayOnly(runtime) {
+		return profilestore.Availability{Reason: ReasonNeedsGateway}
 	}
 
 	if !slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
 		return p.serves(n, runtime) == nil && n.row.WorktreeRoot.String != ""
 	}) {
-		return Availability{Reason: ReasonNoNode}
+		return profilestore.Availability{Reason: ReasonNoNode}
 	}
 
 	if gateway && !p.gatewayHasAccount(accounts) {
-		return Availability{Reason: ReasonNoAccount}
+		return profilestore.Availability{Reason: ReasonNoAccount}
 	}
 
 	if gateway {
-		return Availability{Available: true}
+		return profilestore.Availability{Available: true}
 	}
 
 	id, cooling := p.pickAccount(runtime)
 
 	switch {
 	case id != "":
-		return Availability{Available: true}
+		return profilestore.Availability{Available: true}
 	case !cooling:
-		return Availability{Reason: ReasonNoAccount}
+		return profilestore.Availability{Reason: ReasonNoAccount}
 	}
 
 	var first int64
@@ -408,7 +451,7 @@ func (p *placement) availability(runtime string, gateway bool, accounts string) 
 
 	at := millis(first)
 
-	return Availability{Reason: ReasonAccountsCooling, At: &at}
+	return profilestore.Availability{Reason: ReasonAccountsCooling, At: &at}
 }
 
 // checkAccountKnown reports whether an id is an active account of the
@@ -674,6 +717,11 @@ const MuseRuntime = "muse"
 // the vault. No worker runs under it; the model gateway serves the provider of kind ProviderOpenCodeGo with it.
 const OpenCodeGoRuntime = "opencode_go"
 
+// OpenCodeZenRuntime is the runtime of an OpenCode Zen key (issue #965), kept as an OpenCode Go key is. It is a
+// runtime of its own, as 9router and omniroute keep opencode-go and opencode-zen two providers with a key each, so a
+// Go key resting on its monthly limit does not stop Zen and an empty balance does not stop Go.
+const OpenCodeZenRuntime = "opencode_zen"
+
 // runsOnNode reports whether a worker on a node can run under an account:
 // one whose CLI was logged in on that node. An account whose secret the
 // control plane keeps is the gateway's to serve.
@@ -695,7 +743,7 @@ func (p *placement) gatewayHasAccount(runtime string) bool {
 // pickAccount is the first active account of the runtime a node holds, by
 // position, that is not cooling down. cooling reports whether one exists but cools.
 func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
-	if gatewayOnly(runtime) {
+	if profilestore.GatewayOnly(runtime) {
 		return "", false
 	}
 
@@ -757,7 +805,8 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 		LastSeenAt:    optionalTime(n.row.LastSeenAt),
 		UnavailableAt: optionalTime(n.row.UnavailableAt), Connected: p.connected(n), Active: n.active,
 		Terminal: n.row.Terminal == 1, Device: n.row.Device, KVM: n.row.Kvm == 1,
-		TempIsolation: tempIsolationOut(n.row), CreatedAt: millis(n.row.CreatedAt), UpdatedAt: millis(n.row.UpdatedAt),
+		TempIsolation: tempIsolationOut(n.row), MemoryLimit: memoryLimitOut(n.row),
+		CreatedAt: millis(n.row.CreatedAt), UpdatedAt: millis(n.row.UpdatedAt),
 	}
 }
 
@@ -768,6 +817,15 @@ func tempIsolationOut(row store.Node) *TempIsolation {
 	}
 
 	return &TempIsolation{On: row.TempIsolation.Int64 == 1, Reason: row.TempIsolationReason}
+}
+
+// memoryLimitOut is what the node said of its workers' memory ceiling at its last hello; nil when it did not say.
+func memoryLimitOut(row store.Node) *MemoryLimit {
+	if !row.MemoryLimit.Valid {
+		return nil
+	}
+
+	return &MemoryLimit{On: row.MemoryLimit.Int64 == 1, Reason: row.MemoryLimitReason}
 }
 
 func (p *placement) accountOut(a store.Account) Account {
@@ -781,11 +839,13 @@ func (p *placement) accountOut(a store.Account) Account {
 	}
 
 	out.Verification = verificationFromRow(a)
+	out.OffCode, out.OffReason, out.OffAt = a.OffCode.String, a.OffReason.String, optionalTime(a.OffAt)
 
 	if until, ok := p.cooling[[2]string{a.Runtime, a.ID}]; ok {
 		t := millis(until)
 		out.CoolingUntil = &t
 		out.CoolingReason = p.reasons[[2]string{a.Runtime, a.ID}]
+		out.CoolingCode = p.codes[[2]string{a.Runtime, a.ID}]
 	}
 
 	return out

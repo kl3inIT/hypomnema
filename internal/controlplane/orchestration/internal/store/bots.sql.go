@@ -20,6 +20,27 @@ func (q *Queries) CloseBotPosition(ctx context.Context, position int64) error {
 	return err
 }
 
+const closeDepartmentPosition = `-- name: CloseDepartmentPosition :exec
+UPDATE departments SET position = position - 1 WHERE position > ?1
+`
+
+// The departments after a removed one move up a place, so the order stays 0 to n-1.
+func (q *Queries) CloseDepartmentPosition(ctx context.Context, position int64) error {
+	_, err := q.db.ExecContext(ctx, closeDepartmentPosition, position)
+	return err
+}
+
+const countBotVersions = `-- name: CountBotVersions :one
+SELECT count(*) FROM bot_versions WHERE bot_id = ?1
+`
+
+func (q *Queries) CountBotVersions(ctx context.Context, botID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countBotVersions, botID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countRepliesOfBotSince = `-- name: CountRepliesOfBotSince :one
 SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id
 WHERE c.bot_id = ?1 AND m.role = 'coordinator' AND m.created_at >= ?2 AND m.chat_id <> ?3
@@ -48,8 +69,37 @@ func (q *Queries) DeleteBot(ctx context.Context, id string) error {
 	return err
 }
 
+const deleteDepartment = `-- name: DeleteDepartment :exec
+DELETE FROM departments WHERE id = ?1
+`
+
+// Its Bots go back to the list of Bots in no department.
+func (q *Queries) DeleteDepartment(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteDepartment, id)
+	return err
+}
+
+const deleteReposOfBot = `-- name: DeleteReposOfBot :exec
+DELETE FROM bot_repos WHERE bot_id = ?1
+`
+
+func (q *Queries) DeleteReposOfBot(ctx context.Context, botID string) error {
+	_, err := q.db.ExecContext(ctx, deleteReposOfBot, botID)
+	return err
+}
+
+const forgetRemovedBotName = `-- name: ForgetRemovedBotName :exec
+DELETE FROM removed_bots WHERE id = ?1
+`
+
+// A Bot put back by an undo is no longer removed.
+func (q *Queries) ForgetRemovedBotName(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, forgetRemovedBotName, id)
+	return err
+}
+
 const getBot = `-- name: GetBot :one
-SELECT id, provider, model, effort, persona, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, pinned, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat FROM bots WHERE id = ?1
+SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts FROM bots WHERE id = ?1
 `
 
 func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
@@ -60,7 +110,7 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.Provider,
 		&i.Model,
 		&i.Effort,
-		&i.Persona,
+		&i.Instructions,
 		&i.Memory,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -71,7 +121,6 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.ToolDisplay,
 		&i.Name,
 		&i.Position,
-		&i.Pinned,
 		&i.Tools,
 		&i.ToolsOff,
 		&i.ConnectionScopes,
@@ -79,41 +128,50 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.Fallbacks,
 		&i.Preset,
 		&i.MainChat,
+		&i.Department,
+		&i.OwnerAccounts,
 	)
 	return i, err
 }
 
-const getBotByName = `-- name: GetBotByName :one
-SELECT id, provider, model, effort, persona, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, pinned, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat FROM bots WHERE name = ?1
+const getBotVersion = `-- name: GetBotVersion :one
+SELECT id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at FROM bot_versions WHERE id = ?1 AND bot_id = ?2
 `
 
-func (q *Queries) GetBotByName(ctx context.Context, name string) (Bot, error) {
-	row := q.db.QueryRowContext(ctx, getBotByName, name)
-	var i Bot
+type GetBotVersionParams struct {
+	ID    string
+	BotID string
+}
+
+func (q *Queries) GetBotVersion(ctx context.Context, arg GetBotVersionParams) (BotVersion, error) {
+	row := q.db.QueryRowContext(ctx, getBotVersion, arg.ID, arg.BotID)
+	var i BotVersion
 	err := row.Scan(
 		&i.ID,
-		&i.Provider,
-		&i.Model,
-		&i.Effort,
-		&i.Persona,
-		&i.Memory,
+		&i.BotID,
+		&i.Version,
+		&i.Settings,
+		&i.Source,
+		&i.SavedBy,
+		&i.ChatID,
+		&i.RestoredFrom,
 		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Skills,
-		&i.SkillsOff,
-		&i.Connections,
-		&i.Workers,
-		&i.ToolDisplay,
+	)
+	return i, err
+}
+
+const getDepartment = `-- name: GetDepartment :one
+SELECT id, name, position, created_at FROM departments WHERE id = ?1
+`
+
+func (q *Queries) GetDepartment(ctx context.Context, id string) (Department, error) {
+	row := q.db.QueryRowContext(ctx, getDepartment, id)
+	var i Department
+	err := row.Scan(
+		&i.ID,
 		&i.Name,
 		&i.Position,
-		&i.Pinned,
-		&i.Tools,
-		&i.ToolsOff,
-		&i.ConnectionScopes,
-		&i.GuaranteedDispatches,
-		&i.Fallbacks,
-		&i.Preset,
-		&i.MainChat,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -140,11 +198,12 @@ func (q *Queries) GetSetupChange(ctx context.Context, id string) (SetupChange, e
 }
 
 const insertBot = `-- name: InsertBot :exec
-INSERT INTO bots (id, name, provider, model, effort, persona, skills, skills_off, tools, tools_off, connections,
-                  workers, tool_display, position, connection_scopes, guaranteed_dispatches, preset, created_at, updated_at, fallbacks)
+INSERT INTO bots (id, name, provider, model, effort, instructions, skills, skills_off, tools, tools_off, connections,
+                  workers, tool_display, position, connection_scopes, guaranteed_dispatches, preset, created_at, updated_at, fallbacks,
+                  owner_accounts)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
         ?12, ?13, (SELECT coalesce(max(position) + 1, 0) FROM bots), ?14,
-        ?15, ?16, ?17, ?17, ?18)
+        ?15, ?16, ?17, ?17, ?18, ?19)
 `
 
 type InsertBotParams struct {
@@ -153,7 +212,7 @@ type InsertBotParams struct {
 	Provider             sql.NullString
 	Model                sql.NullString
 	Effort               sql.NullString
-	Persona              string
+	Instructions         string
 	Skills               string
 	SkillsOff            string
 	Tools                string
@@ -166,6 +225,7 @@ type InsertBotParams struct {
 	Preset               string
 	Now                  int64
 	Fallbacks            string
+	OwnerAccounts        string
 }
 
 // A new Bot goes last in the order (issue #470).
@@ -176,7 +236,7 @@ func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 		arg.Provider,
 		arg.Model,
 		arg.Effort,
-		arg.Persona,
+		arg.Instructions,
 		arg.Skills,
 		arg.SkillsOff,
 		arg.Tools,
@@ -189,7 +249,79 @@ func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 		arg.Preset,
 		arg.Now,
 		arg.Fallbacks,
+		arg.OwnerAccounts,
 	)
+	return err
+}
+
+const insertBotRepo = `-- name: InsertBotRepo :exec
+INSERT INTO bot_repos (host, path, bot_id, created_at) VALUES (?1, ?2, ?3, ?4)
+`
+
+type InsertBotRepoParams struct {
+	Host  string
+	Path  string
+	BotID string
+	Now   int64
+}
+
+// A repository has at most one owning Bot: a second claim breaks the key.
+func (q *Queries) InsertBotRepo(ctx context.Context, arg InsertBotRepoParams) error {
+	_, err := q.db.ExecContext(ctx, insertBotRepo,
+		arg.Host,
+		arg.Path,
+		arg.BotID,
+		arg.Now,
+	)
+	return err
+}
+
+const insertBotVersion = `-- name: InsertBotVersion :exec
+INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at)
+VALUES (?1, ?2, (SELECT coalesce(max(version), 0) + 1 FROM bot_versions WHERE bot_id = ?2), ?3,
+        ?4, ?5, ?6, ?7, ?8)
+`
+
+type InsertBotVersionParams struct {
+	ID           string
+	BotID        string
+	Settings     string
+	Source       string
+	SavedBy      sql.NullString
+	ChatID       sql.NullString
+	RestoredFrom sql.NullString
+	Now          int64
+}
+
+// One save of a Bot's settings (issue #1336); its number follows the Bot's last.
+func (q *Queries) InsertBotVersion(ctx context.Context, arg InsertBotVersionParams) error {
+	_, err := q.db.ExecContext(ctx, insertBotVersion,
+		arg.ID,
+		arg.BotID,
+		arg.Settings,
+		arg.Source,
+		arg.SavedBy,
+		arg.ChatID,
+		arg.RestoredFrom,
+		arg.Now,
+	)
+	return err
+}
+
+const insertDepartment = `-- name: InsertDepartment :exec
+INSERT INTO departments (id, name, position, created_at)
+VALUES (?1, ?2, (SELECT coalesce(max(position) + 1, 0) FROM departments), ?3)
+`
+
+type InsertDepartmentParams struct {
+	ID   string
+	Name string
+	Now  int64
+}
+
+// A new department goes last (issue #471).
+func (q *Queries) InsertDepartment(ctx context.Context, arg InsertDepartmentParams) error {
+	_, err := q.db.ExecContext(ctx, insertDepartment, arg.ID, arg.Name, arg.Now)
 	return err
 }
 
@@ -220,6 +352,22 @@ func (q *Queries) InsertSetupChange(ctx context.Context, arg InsertSetupChangePa
 		arg.After,
 		arg.Now,
 	)
+	return err
+}
+
+const keepRemovedBotName = `-- name: KeepRemovedBotName :exec
+INSERT INTO removed_bots (id, name) VALUES (?1, ?2)
+ON CONFLICT (id) DO UPDATE SET name = excluded.name
+`
+
+type KeepRemovedBotNameParams struct {
+	ID   string
+	Name string
+}
+
+// A removed Bot's name stays with its id (issue #1139).
+func (q *Queries) KeepRemovedBotName(ctx context.Context, arg KeepRemovedBotNameParams) error {
+	_, err := q.db.ExecContext(ctx, keepRemovedBotName, arg.ID, arg.Name)
 	return err
 }
 
@@ -313,8 +461,78 @@ func (q *Queries) ListBotModels(ctx context.Context) ([]ListBotModelsRow, error)
 	return items, nil
 }
 
+const listBotRepos = `-- name: ListBotRepos :many
+SELECT host, path, bot_id, created_at FROM bot_repos ORDER BY bot_id, host, path
+`
+
+// Every repository a Bot owns (issue #1334), by Bot and then by repository.
+func (q *Queries) ListBotRepos(ctx context.Context) ([]BotRepo, error) {
+	rows, err := q.db.QueryContext(ctx, listBotRepos)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotRepo{}
+	for rows.Next() {
+		var i BotRepo
+		if err := rows.Scan(
+			&i.Host,
+			&i.Path,
+			&i.BotID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBotVersions = `-- name: ListBotVersions :many
+SELECT id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at FROM bot_versions WHERE bot_id = ?1 ORDER BY version DESC
+`
+
+func (q *Queries) ListBotVersions(ctx context.Context, botID string) ([]BotVersion, error) {
+	rows, err := q.db.QueryContext(ctx, listBotVersions, botID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotVersion{}
+	for rows.Next() {
+		var i BotVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.BotID,
+			&i.Version,
+			&i.Settings,
+			&i.Source,
+			&i.SavedBy,
+			&i.ChatID,
+			&i.RestoredFrom,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBots = `-- name: ListBots :many
-SELECT id, provider, model, effort, persona, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, pinned, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat FROM bots ORDER BY created_at, name
+SELECT id, provider, model, effort, instructions, memory, created_at, updated_at, skills, skills_off, connections, workers, tool_display, name, position, tools, tools_off, connection_scopes, guaranteed_dispatches, fallbacks, preset, main_chat, department, owner_accounts FROM bots ORDER BY created_at, name
 `
 
 func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
@@ -331,7 +549,7 @@ func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
 			&i.Provider,
 			&i.Model,
 			&i.Effort,
-			&i.Persona,
+			&i.Instructions,
 			&i.Memory,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -342,7 +560,6 @@ func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
 			&i.ToolDisplay,
 			&i.Name,
 			&i.Position,
-			&i.Pinned,
 			&i.Tools,
 			&i.ToolsOff,
 			&i.ConnectionScopes,
@@ -350,6 +567,99 @@ func (q *Queries) ListBots(ctx context.Context) ([]Bot, error) {
 			&i.Fallbacks,
 			&i.Preset,
 			&i.MainChat,
+			&i.Department,
+			&i.OwnerAccounts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDepartments = `-- name: ListDepartments :many
+SELECT id, name, position, created_at FROM departments ORDER BY position, created_at, name
+`
+
+func (q *Queries) ListDepartments(ctx context.Context) ([]Department, error) {
+	rows, err := q.db.QueryContext(ctx, listDepartments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Department{}
+	for rows.Next() {
+		var i Department
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Position,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRemovedBots = `-- name: ListRemovedBots :many
+SELECT id, name FROM removed_bots ORDER BY id
+`
+
+func (q *Queries) ListRemovedBots(ctx context.Context) ([]RemovedBot, error) {
+	rows, err := q.db.QueryContext(ctx, listRemovedBots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RemovedBot{}
+	for rows.Next() {
+		var i RemovedBot
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReposOfBot = `-- name: ListReposOfBot :many
+SELECT host, path, bot_id, created_at FROM bot_repos WHERE bot_id = ?1 ORDER BY host, path
+`
+
+func (q *Queries) ListReposOfBot(ctx context.Context, botID string) ([]BotRepo, error) {
+	rows, err := q.db.QueryContext(ctx, listReposOfBot, botID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BotRepo{}
+	for rows.Next() {
+		var i BotRepo
+		if err := rows.Scan(
+			&i.Host,
+			&i.Path,
+			&i.BotID,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -416,6 +726,28 @@ func (q *Queries) MarkSetupChangeUndone(ctx context.Context, arg MarkSetupChange
 	return err
 }
 
+const ownerOfRepo = `-- name: OwnerOfRepo :one
+SELECT r.bot_id, b.name FROM bot_repos r JOIN bots b ON b.id = r.bot_id WHERE r.host = ?1 AND r.path = ?2
+`
+
+type OwnerOfRepoParams struct {
+	Host string
+	Path string
+}
+
+type OwnerOfRepoRow struct {
+	BotID string
+	Name  string
+}
+
+// The Bot that owns a repository, with its name; the path compares without case.
+func (q *Queries) OwnerOfRepo(ctx context.Context, arg OwnerOfRepoParams) (OwnerOfRepoRow, error) {
+	row := q.db.QueryRowContext(ctx, ownerOfRepo, arg.Host, arg.Path)
+	var i OwnerOfRepoRow
+	err := row.Scan(&i.BotID, &i.Name)
+	return i, err
+}
+
 const renameBot = `-- name: RenameBot :execrows
 UPDATE bots SET name = ?1, updated_at = ?2 WHERE id = ?3
 `
@@ -428,6 +760,41 @@ type RenameBotParams struct {
 
 func (q *Queries) RenameBot(ctx context.Context, arg RenameBotParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, renameBot, arg.Name, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const renameDepartment = `-- name: RenameDepartment :execrows
+UPDATE departments SET name = ?1 WHERE id = ?2
+`
+
+type RenameDepartmentParams struct {
+	Name string
+	ID   string
+}
+
+func (q *Queries) RenameDepartment(ctx context.Context, arg RenameDepartmentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renameDepartment, arg.Name, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setBotDepartment = `-- name: SetBotDepartment :execrows
+UPDATE bots SET department = ?1 WHERE id = ?2
+`
+
+type SetBotDepartmentParams struct {
+	Department sql.NullString
+	ID         string
+}
+
+// The department a Bot is listed in, or none (issue #471).
+func (q *Queries) SetBotDepartment(ctx context.Context, arg SetBotDepartmentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setBotDepartment, arg.Department, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -449,21 +816,21 @@ func (q *Queries) SetBotMemory(ctx context.Context, arg SetBotMemoryParams) erro
 	return err
 }
 
-const setBotPinned = `-- name: SetBotPinned :execrows
-UPDATE bots SET pinned = ?1 WHERE id = ?2
+const setBotOwnerAccounts = `-- name: SetBotOwnerAccounts :exec
+UPDATE bots SET owner_accounts = ?1, updated_at = ?2 WHERE id = ?3
 `
 
-type SetBotPinnedParams struct {
-	Pinned int64
-	ID     string
+type SetBotOwnerAccountsParams struct {
+	OwnerAccounts string
+	Now           int64
+	ID            string
 }
 
-func (q *Queries) SetBotPinned(ctx context.Context, arg SetBotPinnedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setBotPinned, arg.Pinned, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+// What a Bot may do with the owner's own accounts (issue #1023); only the owner sets it, so UpdateBot, which a
+// Bot's change and its undo use, never does.
+func (q *Queries) SetBotOwnerAccounts(ctx context.Context, arg SetBotOwnerAccountsParams) error {
+	_, err := q.db.ExecContext(ctx, setBotOwnerAccounts, arg.OwnerAccounts, arg.Now, arg.ID)
+	return err
 }
 
 const setBotPosition = `-- name: SetBotPosition :exec
@@ -480,6 +847,20 @@ func (q *Queries) SetBotPosition(ctx context.Context, arg SetBotPositionParams) 
 	return err
 }
 
+const setDepartmentPosition = `-- name: SetDepartmentPosition :exec
+UPDATE departments SET position = ?1 WHERE id = ?2
+`
+
+type SetDepartmentPositionParams struct {
+	Position int64
+	ID       string
+}
+
+func (q *Queries) SetDepartmentPosition(ctx context.Context, arg SetDepartmentPositionParams) error {
+	_, err := q.db.ExecContext(ctx, setDepartmentPosition, arg.Position, arg.ID)
+	return err
+}
+
 const toolDisplayOfChat = `-- name: ToolDisplayOfChat :one
 SELECT b.tool_display FROM chats c JOIN bots b ON b.id = c.bot_id WHERE c.id = ?1
 `
@@ -493,7 +874,7 @@ func (q *Queries) ToolDisplayOfChat(ctx context.Context, chatID string) (string,
 }
 
 const updateBot = `-- name: UpdateBot :exec
-UPDATE bots SET provider = ?1, model = ?2, effort = ?3, persona = ?4, skills = ?5,
+UPDATE bots SET provider = ?1, model = ?2, effort = ?3, instructions = ?4, skills = ?5,
     skills_off = ?6, tools = ?7, tools_off = ?8, connections = ?9, workers = ?10, tool_display = ?11,
     connection_scopes = ?12, guaranteed_dispatches = ?13, preset = ?14, updated_at = ?15,
     fallbacks = ?16
@@ -504,7 +885,7 @@ type UpdateBotParams struct {
 	Provider             sql.NullString
 	Model                sql.NullString
 	Effort               sql.NullString
-	Persona              string
+	Instructions         string
 	Skills               string
 	SkillsOff            string
 	Tools                string
@@ -526,7 +907,7 @@ func (q *Queries) UpdateBot(ctx context.Context, arg UpdateBotParams) error {
 		arg.Provider,
 		arg.Model,
 		arg.Effort,
-		arg.Persona,
+		arg.Instructions,
 		arg.Skills,
 		arg.SkillsOff,
 		arg.Tools,

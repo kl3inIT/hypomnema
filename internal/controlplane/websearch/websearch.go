@@ -19,7 +19,9 @@
 //     start to spread their per-address limits (Hermes
 //     plugins/web/keyless_mcp.py, _ring_order); then the subscriptions,
 //     last (OmniRoute's fallbackOnly); a call that names one gets that one
-//     only: OmniRoute's autoSearchCandidates;
+//     only: OmniRoute's autoSearchCandidates; a gateway key with its own
+//     order has its providers asked first, the rest after in this order
+//     (Scope, issue #1277);
 //   - a provider that fails is noted and the next one is asked, and the answer
 //     says which one answered after which failed: omp web/search/index.ts
 //     (fallbackNotes);
@@ -46,6 +48,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -111,6 +114,8 @@ var (
 	ErrInvalid = errors.New("invalid request")
 	// ErrFailed: every provider tried failed; the error says why each did.
 	ErrFailed = errors.New("no search provider answered")
+	// ErrNoResults: every provider asked answered and none found anything; such an error is an ErrFailed too.
+	ErrNoResults = errors.New("no provider found anything")
 	// ErrRefused: the page is not on the public internet.
 	ErrRefused = errors.New("the address is not on the public internet")
 	// ErrUnreadable: the page could not be read.
@@ -143,9 +148,10 @@ type Failure struct {
 // Answer is a search's results and where they came from.
 type Answer struct {
 	// Provider is the provider that answered.
-	Provider string
-	Query    string
-	Results  []Result
+	Provider    string
+	Query       string
+	Results     []Result
+	WindowBasis WindowBasis
 	// Cached says the answer was not asked of the provider for this call.
 	Cached bool
 	// Errors are the providers tried before Provider answered, and why each did not.
@@ -161,6 +167,12 @@ type Page struct {
 	// Truncated says Content was cut at MaxContent characters, or the page at
 	// its byte limit.
 	Truncated bool
+	// Published is when the page says it was published, from its own
+	// metadata (Readability's: JSON-LD datePublished, article:published_time,
+	// Dublin Core) or Jina Reader's "Published Time:" line, as Agent-Reach
+	// reads it (agent_reach/channels/web.py:141-150); nil when it says none
+	// (issue #1306: a page's own date, not a search snippet's).
+	Published *time.Time
 }
 
 // Key is one of the owner's API keys for a provider, as the vault holds it.
@@ -282,15 +294,66 @@ func New(cfg Config) *Service {
 // Search asks the web for query: limit results at most (0: DefaultResults),
 // from the provider named, or from the first that answers when none is.
 func (s *Service) Search(ctx context.Context, query string, limit int, provider string) (Answer, error) {
+	return s.SearchIn(ctx, Scope{}, query, limit, provider)
+}
+
+// Scope is what one caller sets of a search's chain (issue #1277): a gateway key's own order, and a name for the
+// accounts its subscription searches may use. The zero Scope is the owner's chain as Settings has it.
+//
+// A search asked with a context from KeylessOnly uses the keyless providers only, never the owner's keys or
+// subscriptions: social listening's rule (owner, 2026-11-27: no paid services; last30days reads Reddit through its
+// keyless web rungs, reddit_discover.py:322-350).
+type Scope struct {
+	// Order are the providers asked first, in this order, by a search that names none; the others follow in the
+	// chain's order. A provider switched off stays off. OmniRoute's preferred_connections: the next eligible one
+	// when a preferred is unavailable.
+	Order []string
+	// Accounts names the accounts the caller's subscription searches go to, empty for every account: its searches
+	// are kept apart from the others' in the cache, and a subscription that rests for them rests for them alone.
+	Accounts string
+	// Keyless: only the providers asked without a key (KeylessOnly).
+	Keyless bool
+}
+
+// first puts the routes of the scope's providers first, in its order; the others keep theirs.
+func (sc Scope) first(routes []route) []route {
+	if len(sc.Order) == 0 {
+		return routes
+	}
+
+	rank := func(r route) int {
+		if i := slices.Index(sc.Order, r.provider); i >= 0 {
+			return i
+		}
+
+		return len(sc.Order)
+	}
+
+	out := slices.Clone(routes)
+	slices.SortStableFunc(out, func(a, b route) int { return rank(a) - rank(b) })
+
+	return out
+}
+
+// SearchIn is Search with a caller's own Scope.
+func (s *Service) SearchIn(ctx context.Context, scope Scope, query string, limit int, provider string,
+) (Answer, error) {
+	if keyless, _ := ctx.Value(keylessKey{}).(bool); keyless {
+		scope.Keyless = true
+	}
+
 	query = strings.TrimSpace(query)
 	provider = strings.ToLower(strings.TrimSpace(provider))
 
+	dates := searchWindow(ctx)
 	set, err := s.settings(ctx)
 	if err != nil {
 		return Answer{}, err
 	}
 
 	switch {
+	case dates.from > dates.to:
+		return Answer{}, fmt.Errorf("%w: the search window ends before it starts", ErrInvalid)
 	case query == "":
 		return Answer{}, fmt.Errorf("%w: a search needs a query", ErrInvalid)
 	case provider != "" && !validProvider(provider):
@@ -307,12 +370,15 @@ func (s *Service) Search(ctx context.Context, query string, limit int, provider 
 
 	limit = min(limit, MaxResults)
 	// A setting the owner changes makes another search: an answer kept from before is not given for it.
-	key := cacheKey(query, provider, limit, set)
+	key := cacheKey(query, provider, limit, set, scope, dates)
 
-	if a, ok := s.cached(key); ok {
-		a.Cached = true
+	// A fresh search (Fresh) is never answered from the cache: a live test must read the source now.
+	if fresh, _ := ctx.Value(freshKey{}).(bool); !fresh {
+		if a, ok := s.cached(key); ok {
+			a.Cached = true
 
-		return a, nil
+			return a, nil
+		}
 	}
 
 	// The same search asked while one is out waits for it, as OmniRoute's
@@ -325,7 +391,7 @@ func (s *Service) Search(ctx context.Context, query string, limit int, provider 
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), searchBudget)
 		defer cancel()
 
-		a, err := s.search(run, query, limit, provider, set)
+		a, err := s.search(run, query, limit, provider, set, scope)
 		if err == nil {
 			s.keep(key, a)
 		}
@@ -366,31 +432,57 @@ func (s *Service) settings(ctx context.Context) (Settings, error) {
 }
 
 // search asks each way the call may use in turn until one answers.
-func (s *Service) search(ctx context.Context, query string, limit int, provider string, set Settings,
+func (s *Service) search(ctx context.Context, query string, limit int, provider string, set Settings, scope Scope,
 ) (Answer, error) {
-	routes, failures := s.routes(ctx, provider, set, true)
+	routes, failures := s.routes(ctx, provider, set, true, scope.Accounts)
+	routes = scope.first(routes)
+
+	if scope.Keyless {
+		routes = slices.DeleteFunc(routes, func(r route) bool { return r.source != SourcePublic })
+		failures = nil
+	}
 
 	var (
 		tried     bool
+		asked     int
+		empty     int
 		firstFree time.Time
 		// skipKeys is a provider whose failure was not its key's: its other keys are not asked.
 		skipKeys = map[string]bool{}
+		// rests are the rests of the routes this search could not use, for a caller that tells them apart.
+		rests []RouteRest
+		// others counts the providers asked that failed without resting and not for want of results; timeouts those
+		// of them that did not answer in time.
+		others, timeouts int
 	)
+
+	// skipResting notes a resting route as a failure, and says whether it rests.
+	skipResting := func(r route) bool {
+		rs, ok := s.restOf(r.id)
+		if !ok {
+			return false
+		}
+
+		failures = append(failures, Failure{
+			Provider: r.provider, Reason: r.label + restWords(rs.why) + " until " + rs.until.UTC().Format(time.RFC3339),
+		})
+		rests = append(rests, RouteRest{Provider: r.provider, Why: rs.why, Until: rs.until})
+
+		if firstFree.IsZero() || rs.until.Before(firstFree) {
+			firstFree = rs.until
+		}
+
+		return true
+	}
+
+	pace, _ := ctx.Value(paceKey{}).(Pace)
 
 	for _, r := range routes {
 		if r.source == SourceKey && skipKeys[r.provider] {
 			continue
 		}
 
-		if until, why, ok := s.restingUntil(r.id); ok {
-			failures = append(failures, Failure{
-				Provider: r.provider, Reason: r.label + why + " until " + until.UTC().Format(time.RFC3339),
-			})
-
-			if firstFree.IsZero() || until.Before(firstFree) {
-				firstFree = until
-			}
-
+		if skipResting(r) {
 			continue
 		}
 
@@ -400,9 +492,39 @@ func (s *Service) search(ctx context.Context, query string, limit int, provider 
 			continue
 		}
 
+		// A caller that paces (social listening, issue #1287) waits for the route's turn: one call at a time per key
+		// or keyless provider, the account or host the chain knows, and checks its rest again once it has the turn,
+		// as Agent-Reach checks the cooldown again inside its slot (runtime/dispatch.py:247-257).
+		done := func() {}
+
+		if pace != nil {
+			turn, err := pace(ctx, r.id)
+			if err != nil {
+				return Answer{}, err
+			}
+
+			done = turn
+
+			if skipResting(r) {
+				done()
+
+				continue
+			}
+		}
+
 		s.use(r.id)
 
 		rep, err := s.ask(ctx, r, query, limit)
+
+		// The route's rest is stored before its turn ends, so a search waiting for the turn sees it: Agent-Reach
+		// records a backend's failure inside its slot, before the slot is left (runtime/dispatch.py:247-274).
+		keyFailure := false
+		if err != nil && ctx.Err() == nil && !errors.Is(err, ErrNoAccount) {
+			keyFailure = s.failed(r, err)
+		}
+
+		done()
+
 		if errors.Is(err, ErrNoAccount) {
 			// A subscription with no account is not in the chain; named, it cannot be asked.
 			if provider != "" {
@@ -413,10 +535,12 @@ func (s *Service) search(ctx context.Context, query string, limit int, provider 
 		}
 
 		tried = true
+		asked++
 
 		if err == nil && len(rep.results) == 0 {
 			// A provider with nothing to show is not an answer: the next is asked (omp: no renderable content).
-			err = errors.New("no results")
+			err = errNoResults
+			empty++
 		}
 
 		s.record(ctx, r, err == nil, rep.costDollars)
@@ -428,8 +552,18 @@ func (s *Service) search(ctx context.Context, query string, limit int, provider 
 
 			failures = append(failures, Failure{Provider: r.provider, Reason: r.label + reasonOf(err)})
 
-			if !s.failed(r, err) && r.source == SourceKey {
+			if !keyFailure && r.source == SourceKey {
 				skipKeys[r.provider] = true
+			}
+
+			if rs, ok := s.restOf(r.id); ok {
+				rests = append(rests, RouteRest{Provider: r.provider, Why: rs.why, Until: rs.until})
+			} else if len(rep.results) > 0 || !errors.Is(err, errNoResults) {
+				others++
+
+				if timedOut(err) {
+					timeouts++
+				}
 			}
 
 			s.cfg.Logger.WarnContext(ctx, "a web search provider failed",
@@ -443,6 +577,7 @@ func (s *Service) search(ctx context.Context, query string, limit int, provider 
 
 		return Answer{
 			Provider: r.provider, Query: query, Results: rep.results[:min(len(rep.results), limit)], Errors: failures,
+			WindowBasis: rep.windowBasis,
 		}, nil
 	}
 
@@ -450,7 +585,84 @@ func (s *Service) search(ctx context.Context, query string, limit int, provider 
 		return Answer{}, &RestingError{Until: firstFree}
 	}
 
-	return Answer{}, fmt.Errorf("%w: %s", ErrFailed, failureText(failures))
+	return Answer{}, &FailedError{
+		Failures: failures, Rests: rests, Asked: asked, Empty: empty, Others: others, Timeouts: timeouts,
+	}
+}
+
+// FailedError is a search no provider answered (an ErrFailed): why each failed, and the rests the routes it could
+// not use are in, so that a caller keeps a provider's rate limit as a rate limit with its real wait (issue #1287;
+// Agent-Reach keeps a typed code from the backend to the envelope, runtime/result.py:64-79). When every provider
+// asked answered with nothing it is ErrNoResults too: a clean zero, not a failure (last30days lib/health.py:37).
+type FailedError struct {
+	Failures []Failure
+	Rests    []RouteRest
+	// Asked counts the providers asked; Empty those that answered with nothing; Others those that failed without
+	// resting (a 5xx, a timeout, an answer that could not be read); Timeouts those of Others that did not answer in
+	// time, which a caller keeps as a timeout (issue #1290, review round 1; Agent-Reach classifies a network timeout
+	// as TIMEOUT, runtime/result.py:74-78).
+	Asked, Empty, Others, Timeouts int
+}
+
+// timedOut says a provider did not answer in time: its deadline or the network's passed, as Agent-Reach classifies a
+// network timeout as TIMEOUT (runtime/result.py:74-78), or it answered 408 or 504. The HTTP statuses are
+// Hypomnema's own rule, the one the listening sources already read (listening.HTTPFailure,
+// internal/controlplane/listening/failure.go:132-133): Agent-Reach puts an HTTP 408 or 504 under UPSTREAM_BROKEN
+// (runtime/result.py:68-73).
+func timedOut(err error) bool {
+	var refused *providerError
+	if errors.As(err, &refused) {
+		return refused.status == http.StatusRequestTimeout || refused.status == http.StatusGatewayTimeout
+	}
+
+	var netErr net.Error
+
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// errNoResults is a provider's empty answer, which is not an answer: the next is asked (omp: no renderable content).
+var errNoResults = errors.New("no results")
+
+// RouteRest is a route's rest: its provider, why (RestRateLimited, RestNoCredits, RestRefused, RestDailyLimit) and
+// until when.
+type RouteRest struct {
+	Provider string
+	Why      string
+	Until    time.Time
+}
+
+func (e *FailedError) Error() string { return ErrFailed.Error() + ": " + failureText(e.Failures) }
+
+func (e *FailedError) Is(target error) bool {
+	return target == ErrFailed || target == ErrNoResults && e.Asked > 0 && e.Empty == e.Asked
+}
+
+// Pace waits for a route's turn, the route named by its id (a key or a keyless provider), and gives the function
+// that ends the turn.
+type Pace func(ctx context.Context, route string) (func(), error)
+
+type paceKey struct{}
+
+type keylessKey struct{}
+
+type freshKey struct{}
+
+// Fresh makes the searches asked with ctx ask a provider now, never answered from the cache: social listening's live
+// test (issue #1290, review round 1), as an explicit last30days doctor always runs live and never serves its cached
+// report (skills/last30days/scripts/lib/doctor.py:2882-2902) and probes the sources when no fresh run exists
+// (:2954-2958). The answer is kept for the searches after it.
+func Fresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freshKey{}, true)
+}
+
+// KeylessOnly makes the searches asked with ctx use the keyless providers only.
+func KeylessOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keylessKey{}, true)
+}
+
+// WithPace makes the searches asked with ctx wait for each route's turn.
+func WithPace(ctx context.Context, p Pace) context.Context {
+	return context.WithValue(ctx, paceKey{}, p)
 }
 
 func failureText(failures []Failure) string {
@@ -471,6 +683,7 @@ func failureText(failures []Failure) string {
 type reply struct {
 	results     []Result
 	costDollars float64
+	windowBasis WindowBasis
 }
 
 // route is one way of asking a provider: with one of its keys, without a
@@ -494,8 +707,10 @@ type route struct {
 
 // routes are the ways a call may ask, in the order they are tried, and the
 // failures of those that could not even be set up. turn moves the keyless
-// ring's start: a search does, the page's listing does not.
-func (s *Service) routes(ctx context.Context, provider string, set Settings, turn bool) ([]route, []Failure) {
+// ring's start: a search does, the page's listing does not. accounts is the
+// Scope's, which the subscriptions' routes rest under.
+func (s *Service) routes(ctx context.Context, provider string, set Settings, turn bool, accounts string,
+) ([]route, []Failure) {
 	var failures []Failure
 
 	keys, err := s.keys(ctx)
@@ -542,7 +757,7 @@ func (s *Service) routes(ctx context.Context, provider string, set Settings, tur
 	if s.subs != nil {
 		for _, p := range SubscriptionProviders() {
 			if !off(p) && (provider == "" || provider == p) {
-				out = append(out, subscriptionRoute(p))
+				out = append(out, subscriptionRoute(p, accounts))
 			}
 		}
 	}

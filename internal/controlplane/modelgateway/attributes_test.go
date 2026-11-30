@@ -2,6 +2,7 @@ package modelgateway_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -208,7 +209,7 @@ func TestAModelModelsDevDoesNotKnowIsUnknown(t *testing.T) {
 func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 	t.Parallel()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -244,4 +245,130 @@ func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, modelgateway.SourceSet, got.ContextWindow.Source)
 	assert.Equal(t, modelgateway.SourceAntigravity, got.MaxOutput.Source)
+}
+
+// With no live list, subscription models use their route's published limits.
+// Antigravity's effort names share limits and take the base model's price (#1502); -sonar has no price yet (#1402).
+func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
+	t.Parallel()
+
+	const (
+		antigravity       = "antigravity-subscription"
+		zen               = "opencode-zen"
+		antigravitySource = modelgateway.SourceAntigravity
+		snapshotSource    = modelgateway.SourceModelsDev
+		unknown           = modelgateway.SourceUnknown
+	)
+	g := newSubscriptionGateway(t)
+
+	for _, family := range []struct {
+		provider, base string
+		variants       []string
+		window, output int64
+		source         modelgateway.Source
+	}{
+		{antigravity, "claude-opus-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
+		{antigravity, "claude-sonnet-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
+		{antigravity, "gemini-3.8-flash", []string{"-low", "-medium", "-tiered"},
+			1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-argon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-hydrogen",
+			[]string{"-low", "-medium", "-high", "-xhigh", "-sonar", "-tiered-high", "-tiered-xhigh"},
+			1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 1048576, 65536, antigravitySource},
+		{zen, "glm-5.3", []string{""}, 1000000, 131072, snapshotSource},
+		{zen, "kimi-k3", []string{""}, 1048576, 1048576, snapshotSource},
+		{zen, "minimax-m3", []string{""}, 512000, 128000, snapshotSource},
+		{antigravity, "gemini-4-neon-unlisted-low", []string{""}, 0, 0, unknown},
+	} {
+		for _, variant := range family.variants {
+			upstream := family.base + variant
+			t.Run(upstream, func(t *testing.T) {
+				t.Parallel()
+
+				got, err := g.Resolve(t.Context(), modelgateway.Model{
+					Name:    family.provider + "/" + upstream,
+					Targets: []modelgateway.Target{{Provider: family.provider, UpstreamModel: upstream}},
+				})
+				require.NoError(t, err)
+
+				assert.Equal(t, family.source, got.ContextWindow.Source)
+				assert.Equal(t, family.source, got.MaxOutput.Source)
+				if family.source == unknown {
+					assert.Nil(t, got.ContextWindow.Value)
+					assert.Nil(t, got.MaxOutput.Value)
+				} else {
+					assert.Equal(t, ptr(family.window), got.ContextWindow.Value)
+					assert.Equal(t, ptr(family.output), got.MaxOutput.Value)
+				}
+
+				switch upstream {
+				case "gemini-4-hydrogen-sonar", "gemini-4-neon-unlisted-low":
+					assert.Nil(t, got.Price)
+				default:
+					if family.provider == antigravity {
+						require.NotNil(t, got.Price)
+						assert.Equal(t, family.base, got.Price.Model)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Scenario: the Models dialog lists every model with its attributes (issue #1582). ResolveAll gives each model what
+// Resolve gives it, in their order, a model of a provider that is gone and one with no target included, and reads
+// each provider once for the whole list.
+func TestResolveAllGivesWhatResolveGivesReadingEachProviderOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	_, err = orch.Profiles().ApplyProvider(ctx, "", "name: router\nkind: openai_compatible\n"+
+		"base_url: https://router.example/v1\napi_key_ref: vault:router\nmodels: [small]\n")
+	require.NoError(t, err)
+
+	reads := map[string]int{}
+	g := modelgateway.New(db, fixedClock{}, platform.NewID,
+		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
+			reads[name]++
+
+			p, err := orch.Profiles().GetProvider(ctx, name)
+			if err != nil {
+				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
+			}
+
+			return modelgateway.ProviderInfo{Name: p.Name, Kind: p.Kind}, nil
+		}, func(context.Context, string) (string, error) { return "", nil })
+
+	target := func(provider, model string) []modelgateway.Target {
+		return []modelgateway.Target{{Provider: provider, UpstreamModel: model}}
+	}
+	models := []modelgateway.Model{
+		{Name: "sol", Targets: target("codex-subscription", "gpt-6.1-sol")},
+		{Name: "small", Targets: target("router", "small")},
+		{Name: "astra", Targets: target("codex-subscription", "gpt-6.2-astra"),
+			Attributes: modelgateway.Attributes{ContextWindow: ptr(int64(1000))}},
+		{Name: "gone", Targets: target("gone", "x")},
+		{Name: "again", Targets: target("gone", "y")},
+		{Name: "nowhere"},
+	}
+
+	want := make([]modelgateway.Resolved, 0, len(models))
+	for _, m := range models {
+		r, err := g.Resolve(ctx, m)
+		require.NoError(t, err)
+		want = append(want, r)
+	}
+	clear(reads)
+
+	got, err := g.ResolveAll(ctx, models)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Equal(t, map[string]int{"codex-subscription": 1, "router": 1, "gone": 1}, reads)
 }

@@ -61,19 +61,6 @@ func (q *Queries) CountDispatchesOfProfileVersion(ctx context.Context, versionID
 	return count, err
 }
 
-const countFallbacksNaming = `-- name: CountFallbacksNaming :one
-SELECT count(*) FROM profiles p JOIN profile_versions v ON v.id = p.current_version_id
-WHERE p.name <> ?1 AND p.deleted_at IS NULL AND (',' || v.fallbacks || ',') LIKE ('%,' || ?1 || ',%')
-`
-
-// The profiles, not deleted, whose current version names a profile among its backups.
-func (q *Queries) CountFallbacksNaming(ctx context.Context, profile string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countFallbacksNaming, profile)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countTasksOfProfileSince = `-- name: CountTasksOfProfileSince :one
 SELECT count(*) FROM tasks WHERE profile = ?1 AND created_at >= ?2
 `
@@ -105,7 +92,7 @@ func (q *Queries) CountUnfinishedTasksOfProfile(ctx context.Context, profile str
 }
 
 const currentProfileVersion = `-- name: CurrentProfileVersion :one
-SELECT v.id, v.profile, v.version, v.source, v.digest, v.runtime, v.provider, v.model, v.effort, v.instruction, v.created_at, v.description, v.fallbacks, v.skills, v.skills_off, v.tools, v.tools_off, v.cpu_request_millis, v.memory_request_bytes, v.preset FROM profiles p JOIN profile_versions v ON v.id = p.current_version_id
+SELECT v.id, v.profile, v.version, v.source, v.digest, v.runtime, v.provider, v.model, v.effort, v.instructions, v.created_at, v.description, v.fallbacks, v.skills, v.skills_off, v.tools, v.tools_off, v.cpu_request_millis, v.memory_request_bytes, v.preset, v.memory_limit_bytes FROM profiles p JOIN profile_versions v ON v.id = p.current_version_id
 WHERE p.name = ?1 AND p.deleted_at IS NULL
 `
 
@@ -123,7 +110,7 @@ func (q *Queries) CurrentProfileVersion(ctx context.Context, name string) (Profi
 		&i.Provider,
 		&i.Model,
 		&i.Effort,
-		&i.Instruction,
+		&i.Instructions,
 		&i.CreatedAt,
 		&i.Description,
 		&i.Fallbacks,
@@ -134,6 +121,7 @@ func (q *Queries) CurrentProfileVersion(ctx context.Context, name string) (Profi
 		&i.CpuRequestMillis,
 		&i.MemoryRequestBytes,
 		&i.Preset,
+		&i.MemoryLimitBytes,
 	)
 	return i, err
 }
@@ -213,7 +201,7 @@ func (q *Queries) GetProfileEvenDeleted(ctx context.Context, name string) (Profi
 }
 
 const getProfileVersion = `-- name: GetProfileVersion :one
-SELECT id, profile, version, source, digest, runtime, provider, model, effort, instruction, created_at, description, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis, memory_request_bytes, preset FROM profile_versions WHERE id = ?1
+SELECT id, profile, version, source, digest, runtime, provider, model, effort, instructions, created_at, description, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis, memory_request_bytes, preset, memory_limit_bytes FROM profile_versions WHERE id = ?1
 `
 
 func (q *Queries) GetProfileVersion(ctx context.Context, id string) (ProfileVersion, error) {
@@ -229,7 +217,7 @@ func (q *Queries) GetProfileVersion(ctx context.Context, id string) (ProfileVers
 		&i.Provider,
 		&i.Model,
 		&i.Effort,
-		&i.Instruction,
+		&i.Instructions,
 		&i.CreatedAt,
 		&i.Description,
 		&i.Fallbacks,
@@ -240,6 +228,7 @@ func (q *Queries) GetProfileVersion(ctx context.Context, id string) (ProfileVers
 		&i.CpuRequestMillis,
 		&i.MemoryRequestBytes,
 		&i.Preset,
+		&i.MemoryLimitBytes,
 	)
 	return i, err
 }
@@ -261,6 +250,20 @@ func (q *Queries) GetProvider(ctx context.Context, name string) (Provider, error
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const hideModel = `-- name: HideModel :exec
+INSERT INTO hidden_models (provider, model) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type HideModelParams struct {
+	Provider string
+	Model    string
+}
+
+func (q *Queries) HideModel(ctx context.Context, arg HideModelParams) error {
+	_, err := q.db.ExecContext(ctx, hideModel, arg.Provider, arg.Model)
+	return err
 }
 
 const insertModel = `-- name: InsertModel :exec
@@ -294,10 +297,11 @@ func (q *Queries) InsertProfile(ctx context.Context, arg InsertProfileParams) er
 
 const insertProfileVersion = `-- name: InsertProfileVersion :exec
 INSERT INTO profile_versions (id, profile, version, source, digest, description, runtime, provider, model, effort,
-                              instruction, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis,
-                              memory_request_bytes, preset, created_at)
+                              instructions, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis,
+                              memory_request_bytes, memory_limit_bytes, preset, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-        ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+        ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+        ?19, ?20, ?21)
 `
 
 type InsertProfileVersionParams struct {
@@ -311,7 +315,7 @@ type InsertProfileVersionParams struct {
 	Provider           sql.NullString
 	Model              sql.NullString
 	Effort             sql.NullString
-	Instruction        sql.NullString
+	Instructions       sql.NullString
 	Fallbacks          string
 	Skills             string
 	SkillsOff          string
@@ -319,6 +323,7 @@ type InsertProfileVersionParams struct {
 	ToolsOff           string
 	CpuRequestMillis   sql.NullInt64
 	MemoryRequestBytes sql.NullInt64
+	MemoryLimitBytes   sql.NullInt64
 	Preset             string
 	Now                int64
 }
@@ -335,7 +340,7 @@ func (q *Queries) InsertProfileVersion(ctx context.Context, arg InsertProfileVer
 		arg.Provider,
 		arg.Model,
 		arg.Effort,
-		arg.Instruction,
+		arg.Instructions,
 		arg.Fallbacks,
 		arg.Skills,
 		arg.SkillsOff,
@@ -343,6 +348,7 @@ func (q *Queries) InsertProfileVersion(ctx context.Context, arg InsertProfileVer
 		arg.ToolsOff,
 		arg.CpuRequestMillis,
 		arg.MemoryRequestBytes,
+		arg.MemoryLimitBytes,
 		arg.Preset,
 		arg.Now,
 	)
@@ -350,7 +356,7 @@ func (q *Queries) InsertProfileVersion(ctx context.Context, arg InsertProfileVer
 }
 
 const listCurrentProfileVersions = `-- name: ListCurrentProfileVersions :many
-SELECT v.id, v.profile, v.version, v.source, v.digest, v.runtime, v.provider, v.model, v.effort, v.instruction, v.created_at, v.description, v.fallbacks, v.skills, v.skills_off, v.tools, v.tools_off, v.cpu_request_millis, v.memory_request_bytes, v.preset FROM profiles p JOIN profile_versions v ON v.id = p.current_version_id
+SELECT v.id, v.profile, v.version, v.source, v.digest, v.runtime, v.provider, v.model, v.effort, v.instructions, v.created_at, v.description, v.fallbacks, v.skills, v.skills_off, v.tools, v.tools_off, v.cpu_request_millis, v.memory_request_bytes, v.preset, v.memory_limit_bytes FROM profiles p JOIN profile_versions v ON v.id = p.current_version_id
 WHERE p.deleted_at IS NULL ORDER BY p.name
 `
 
@@ -373,7 +379,7 @@ func (q *Queries) ListCurrentProfileVersions(ctx context.Context) ([]ProfileVers
 			&i.Provider,
 			&i.Model,
 			&i.Effort,
-			&i.Instruction,
+			&i.Instructions,
 			&i.CreatedAt,
 			&i.Description,
 			&i.Fallbacks,
@@ -384,7 +390,35 @@ func (q *Queries) ListCurrentProfileVersions(ctx context.Context) ([]ProfileVers
 			&i.CpuRequestMillis,
 			&i.MemoryRequestBytes,
 			&i.Preset,
+			&i.MemoryLimitBytes,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHiddenModels = `-- name: ListHiddenModels :many
+SELECT provider, model FROM hidden_models ORDER BY provider, model
+`
+
+func (q *Queries) ListHiddenModels(ctx context.Context) ([]HiddenModel, error) {
+	rows, err := q.db.QueryContext(ctx, listHiddenModels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HiddenModel{}
+	for rows.Next() {
+		var i HiddenModel
+		if err := rows.Scan(&i.Provider, &i.Model); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -433,7 +467,7 @@ func (q *Queries) ListModels(ctx context.Context) ([]ListModelsRow, error) {
 }
 
 const listProfileVersions = `-- name: ListProfileVersions :many
-SELECT id, profile, version, source, digest, runtime, provider, model, effort, instruction, created_at, description, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis, memory_request_bytes, preset FROM profile_versions WHERE profile = ?1 ORDER BY version DESC
+SELECT id, profile, version, source, digest, runtime, provider, model, effort, instructions, created_at, description, fallbacks, skills, skills_off, tools, tools_off, cpu_request_millis, memory_request_bytes, preset, memory_limit_bytes FROM profile_versions WHERE profile = ?1 ORDER BY version DESC
 `
 
 func (q *Queries) ListProfileVersions(ctx context.Context, profile string) ([]ProfileVersion, error) {
@@ -455,7 +489,7 @@ func (q *Queries) ListProfileVersions(ctx context.Context, profile string) ([]Pr
 			&i.Provider,
 			&i.Model,
 			&i.Effort,
-			&i.Instruction,
+			&i.Instructions,
 			&i.CreatedAt,
 			&i.Description,
 			&i.Fallbacks,
@@ -466,6 +500,7 @@ func (q *Queries) ListProfileVersions(ctx context.Context, profile string) ([]Pr
 			&i.CpuRequestMillis,
 			&i.MemoryRequestBytes,
 			&i.Preset,
+			&i.MemoryLimitBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -630,6 +665,20 @@ type SetProfileVersionParams struct {
 // A new version of a deleted profile brings it back (issue #485).
 func (q *Queries) SetProfileVersion(ctx context.Context, arg SetProfileVersionParams) error {
 	_, err := q.db.ExecContext(ctx, setProfileVersion, arg.VersionID, arg.Now, arg.Name)
+	return err
+}
+
+const showModel = `-- name: ShowModel :exec
+DELETE FROM hidden_models WHERE provider = ?1 AND model = ?2
+`
+
+type ShowModelParams struct {
+	Provider string
+	Model    string
+}
+
+func (q *Queries) ShowModel(ctx context.Context, arg ShowModelParams) error {
+	_, err := q.db.ExecContext(ctx, showModel, arg.Provider, arg.Model)
 	return err
 }
 

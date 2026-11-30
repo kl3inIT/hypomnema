@@ -35,9 +35,14 @@ export const profileSchema = {
         effort: { enum: efforts.map((e) => e.value), description: "The reasoning effort." },
       },
     },
-    instruction: {
+    instructions: {
       type: "string",
       description: "Added after the rules every worker gets, which it may not override.",
+    },
+    instruction: {
+      type: "string",
+      deprecationMessage: "Named instructions since 2026-11-28; this name is read for one release.",
+      description: "Instructions under their name until 2026-11-28.",
     },
     preset: {
       enum: ["full", "report"],
@@ -59,9 +64,9 @@ export const profileSchema = {
       type: "array",
       maxItems: maxFallbacks,
       uniqueItems: true,
-      items: { type: "string" },
+      items: { type: "string", pattern: "^[^/]+/.+$" },
       description:
-        "Agents, in order, that take this one's Tasks while its accounts wait for a limit to reset.",
+        "Models, each provider/model, in order, a worker runs while its own model cannot be served.",
     },
     requests: {
       type: "object",
@@ -78,6 +83,21 @@ export const profileSchema = {
           type: ["string", "number"],
           description:
             "Bytes, or a number with Ki, Mi, Gi, Ti, k, M, G or T (512Mi, 3Gi), more than 0.",
+        },
+      },
+    },
+    limits: {
+      type: "object",
+      additionalProperties: false,
+      description:
+        "The most a worker of this agent may use; left out, none of its own, only its machine's limit for all its " +
+        "workers.",
+      properties: {
+        memory: {
+          type: ["string", "number"],
+          description:
+            "Bytes, or a number with Ki, Mi, Gi, Ti, k, M, G or T (4Gi), at least requests.memory. Its machine " +
+            "kills a process of a worker that goes over it.",
         },
       },
     },

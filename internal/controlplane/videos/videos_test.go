@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -63,10 +65,23 @@ type fakeSpeech struct {
 	noWords   bool
 	// lines are the lines spoken, in order, for a speech that hears them back.
 	lines []string
+	// off are the providers the owner turned off: one named is refused unless the call is pinned, as the speech
+	// service refuses it.
+	off []string
+	// aligned makes ElevenLabs answer a line asked with timings with its words, as its alignment gives them, an
+	// audio tag kept out; models are the models each line was asked with, in order.
+	aligned bool
+	models  []string
+	// timed makes Soniox answer a line asked with timings with the words of its timestamps, an audio tag spoken
+	// before them (issue #1285, row 2); speeds are the speeds each line was asked with, by its text.
+	timed  bool
+	speeds map[string][]float64
 }
 
 func newFakeSpeech() *fakeSpeech {
-	return &fakeSpeech{spoken: map[string]int{}, down: map[string]bool{}, failAfter: map[string]int{}}
+	return &fakeSpeech{
+		spoken: map[string]int{}, down: map[string]bool{}, failAfter: map[string]int{}, speeds: map[string][]float64{},
+	}
 }
 
 func (f *fakeSpeech) Speak(_ context.Context, _ AudioSource, req speech.SpeakRequest) (speech.Speech, error) {
@@ -81,6 +96,10 @@ func (f *fakeSpeech) Speak(_ context.Context, _ AudioSource, req speech.SpeakReq
 		return speech.Speech{}, errors.New(req.Provider + " is down")
 	}
 
+	if !req.Pinned && slices.Contains(f.off, req.Provider) {
+		return speech.Speech{}, errors.New(req.Provider + " is turned off on this control plane")
+	}
+
 	n := 0
 	for k, c := range f.spoken {
 		if strings.HasPrefix(k, req.Provider+"|") {
@@ -93,8 +112,29 @@ func (f *fakeSpeech) Speak(_ context.Context, _ AudioSource, req speech.SpeakReq
 	}
 
 	f.spoken[req.Provider+"|"+req.Voice+"|"+req.Input]++
+	f.models = append(f.models, req.Model)
+	f.speeds[req.Input] = append(f.speeds[req.Input], req.Speed)
 
-	return speech.Speech{Audio: []byte(req.Input), Provider: req.Provider}, nil
+	out := speech.Speech{Audio: []byte(req.Input), Provider: req.Provider, Model: req.Model}
+	if f.aligned && req.Timings && req.Provider == speech.ProviderElevenLabs {
+		for i, w := range strings.Fields(req.Input) {
+			at := time.Duration(i) * time.Second / 2
+			out.Words = append(out.Words, speech.Word{Word: w, Start: at, End: at + 400*time.Millisecond})
+		}
+	}
+
+	if f.timed && req.Timings && req.Provider == speech.ProviderSoniox {
+		var a speech.Alignment
+
+		for i, c := range []rune("[excited] " + req.Input) {
+			at := float64(i) / 10
+			a.Add(speech.Alignment{Characters: []string{string(c)}, Starts: []float64{at}, Ends: []float64{at + 0.1}})
+		}
+
+		out.Words = speech.AlignedWords("[excited] "+req.Input, a)
+	}
+
+	return out, nil
 }
 
 func (f *fakeSpeech) Transcribe(_ context.Context, _ AudioSource, req speech.TranscribeRequest,
@@ -215,7 +255,7 @@ func (f *fakeMaker) Burn(_ context.Context, _ ffmpeg.Tools, video, captions, wor
 	return out, os.WriteFile(out, []byte("burned:"+filepath.Base(video)), 0o600)
 }
 
-func (f *fakeMaker) Thumbnail(_ context.Context, _ ffmpeg.Tools, _, out string) error {
+func (f *fakeMaker) Thumbnail(_ context.Context, _ ffmpeg.Tools, _, out string, _ int64) error {
 	f.mu.Lock()
 	fail := f.fail
 	f.mu.Unlock()
@@ -236,13 +276,17 @@ type rig struct {
 	free   uint64
 	off    []string
 	voices map[string]string
-	mu     sync.Mutex
+	// models are the owner's choice of each provider's speech model; empty: the default.
+	models map[string]string
+	// order is the owner's order of the speaking providers; empty: the default.
+	order []string
+	mu    sync.Mutex
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -262,14 +306,27 @@ func newRig(t *testing.T) *rig {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 
-			return speech.Settings{Off: r.off, Voices: r.voices}, nil
+			return speech.Settings{Off: r.off, Voices: r.voices, TTS: r.order, Models: r.models}, nil
 		},
 		Tools:     func(context.Context) (ffmpeg.Tools, error) { return ffmpeg.Tools{FFmpeg: "/x/ffmpeg"}, nil },
 		FreeBytes: func(string) (uint64, error) { r.mu.Lock(); defer r.mu.Unlock(); return r.free, nil },
 	})
 	require.NoError(t, err)
 
+	// The fake ffmpeg draws no preset: the rig's makes keep the captions made before the presets, with no frame,
+	// unless a test sets another default.
+	r.setDefault(t, legacyLook)
+
 	return r
+}
+
+// setDefault sets the saved default look.
+func (r *rig) setDefault(t *testing.T, l Look) {
+	t.Helper()
+
+	require.NoError(t, store.New(r.svc.db).SetVideoSettings(t.Context(), store.SetVideoSettingsParams{
+		Look: l.encode(), Now: 1,
+	}))
 }
 
 func (r *rig) make(t *testing.T, requestID string) (Video, Revision) {
@@ -442,50 +499,100 @@ func TestAMakeNeedsAnAvailableTakeWithSteps(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
-// A revision being made when the control plane stopped is failed as interrupted at the next start, at the stage
-// it was in, and its files are removed; one still queued stays queued.
-func TestARestartInterruptsEachStage(t *testing.T) {
+// A stop is counted at startup. Two stops leave the revision queued; the third preserves the failed stage.
+func TestARestartCountsAnInterruptionAtEachStage(t *testing.T) {
 	t.Parallel()
 
 	r := newRig(t)
 	q := store.New(r.svc.db)
+	v, rev := r.make(t, "")
 	now := time.Now().UnixMilli()
 
-	for _, stage := range []string{Voicing, Composing, Captioning} {
-		v, rev := r.make(t, "")
-
+	for i, stage := range []string{Voicing, Composing, Captioning} {
 		n, err := q.ClaimRevision(t.Context(), store.ClaimRevisionParams{VideoID: v.ID, Rev: int64(rev.Rev), Now: now})
 		require.NoError(t, err)
 		require.Equal(t, int64(1), n)
-
 		if stage != Voicing {
 			require.NoError(t, r.svc.advance(t.Context(), v.ID, rev.Rev, Voicing, stage))
 		}
 
 		require.NoError(t, os.MkdirAll(r.svc.revDir(v.ID, rev.Rev, workDir), 0o700))
-	}
-
-	v, _ := r.make(t, "")
-
-	r.svc.interrupt(t.Context())
-
-	got, err := r.svc.Get(t.Context(), v.ID)
-	require.NoError(t, err)
-	require.Len(t, got.Revisions, 4)
-
-	for k, stage := range []string{Voicing, Composing, Captioning} {
-		rev := got.Revisions[k]
-		assert.Equal(t, Failed, rev.State)
-		assert.Equal(t, stage, rev.FailedStage)
-		assert.Equal(t, "interrupted", rev.FailedCause)
+		r.svc.interrupt(t.Context())
+		got := r.revision(t, v.ID, rev.Rev)
+		if i < 2 {
+			require.Equal(t, Queued, got.State)
+			assert.Empty(t, got.FailedCause)
+		} else {
+			assert.Equal(t, Failed, got.State)
+			assert.Equal(t, stage, got.FailedStage)
+			assert.Equal(t, "interrupted", got.FailedCause)
+		}
+		assert.Equal(t, i+1, r.attempts(t, v.ID, rev.Rev))
 		r.noFiles(t, v.ID, rev.Rev)
 	}
 
-	assert.Equal(t, Queued, got.Revisions[3].State)
-	assert.Empty(t, r.speech.spoken, "no paid speech is asked again on its own")
+	r.runAll(t)
+	assert.Empty(t, r.maker.inputs)
+	assert.Empty(t, r.speech.spoken)
+}
+
+func (r *rig) attempts(t *testing.T, id string, rev int) int {
+	t.Helper()
+
+	var count int
+	err := r.svc.db.QueryRowContext(t.Context(), "SELECT attempts FROM video_revisions WHERE video_id = ? AND rev = ?",
+		id, rev).Scan(&count)
+	require.NoError(t, err)
+
+	return count
+}
+
+// A graceful stop during Compose leaves the revision active. Startup retries from voicing and uses the prior voice
+// clips, even if the owner's voice setting changed while the service was down.
+func TestAStoppedRenderStartsAgainWithItsCachedSpeech(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t)
+	r.voices = map[string]string{speech.ProviderSoniox: "Linh"}
+	v, rev := r.make(t, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	assert.Zero(t, r.svc.Renders(), "queued work does not count")
+	r.maker.during = func() {
+		assert.Equal(t, 1, r.svc.Renders())
+		cancel()
+	}
+	r.maker.block = true
+	r.svc.Run(ctx)
+
+	assert.Zero(t, r.svc.Renders(), "stopped work does not count")
+	assert.Equal(t, Composing, r.revision(t, v.ID, rev.Rev).State)
+	require.Len(t, r.speech.spoken, 2)
+
+	r.voices[speech.ProviderSoniox] = "Mai"
+	r.maker.during = nil
+	r.maker.block = false
+	r.svc.interrupt(t.Context())
+	require.Equal(t, Queued, r.revision(t, v.ID, rev.Rev).State)
+	assert.Equal(t, 1, r.attempts(t, v.ID, rev.Rev))
+
+	r.runAll(t)
+
+	got := r.revision(t, v.ID, rev.Rev)
+	assert.Equal(t, Review, got.State)
+	assert.Equal(t, "Linh", got.UsedVoice)
+	assert.Equal(t, 1, r.speech.count(speech.ProviderSoniox, "Mở ứng dụng"))
+	assert.Equal(t, 1, r.speech.count(speech.ProviderSoniox, "Chạm vào Đăng nhập"))
+	assert.Equal(t, 1, r.attempts(t, v.ID, rev.Rev))
+	_, err := r.svc.File(t.Context(), v.ID, rev.Rev)
+	require.NoError(t, err)
 }
 
 // Each failure fails the revision at its stage and leaves no MP4.
+//
+// Each case runs in a synctest bubble, on its fake clock: the 50 ms of the timeout pass only while Compose waits,
+// as the stages before it take no time there. On the wall clock a loaded runner spent them in voicing (#1006).
 func TestAFailureLeavesNoMP4(t *testing.T) {
 	t.Parallel()
 
@@ -510,20 +617,25 @@ func TestAFailureLeavesNoMP4(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			r := newRig(t)
-			c.set(r)
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				c.set(r)
 
-			v, _ := r.make(t, "")
-			r.runAll(t)
+				v, _ := r.make(t, "")
+				r.runAll(t)
 
-			got := r.revision(t, v.ID, 1)
-			assert.Equal(t, Failed, got.State)
-			assert.Equal(t, c.stage, got.FailedStage)
-			assert.Contains(t, got.FailedCause, c.cause)
-			r.noFiles(t, v.ID, 1)
+				got := r.revision(t, v.ID, 1)
+				assert.Equal(t, Failed, got.State)
+				assert.Equal(t, c.stage, got.FailedStage)
+				assert.Contains(t, got.FailedCause, c.cause)
+				r.svc.interrupt(t.Context())
+				assert.Equal(t, Failed, r.revision(t, v.ID, 1).State)
+				assert.Zero(t, r.attempts(t, v.ID, 1))
+				r.noFiles(t, v.ID, 1)
 
-			_, err := r.svc.File(t.Context(), v.ID, 1)
-			require.ErrorIs(t, err, ErrNotFound)
+				_, err := r.svc.File(t.Context(), v.ID, 1)
+				require.ErrorIs(t, err, ErrNotFound)
+			})
 		})
 	}
 }

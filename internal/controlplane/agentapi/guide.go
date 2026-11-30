@@ -60,17 +60,34 @@ func (s *Server) WorkerTools(ctx context.Context, dispatchID, key string) []stri
 func (s *Server) BotTools(ctx context.Context, bot orchestration.Bot) []string {
 	return s.standingTools(ctx, agent{
 		name: "bot " + bot.ID, coordinator: true, chatID: anyChat, bot: bot.ID, botSwitches: bot.ToolSwitches(),
-		may: bot.MayUse, offered: bot.MayUse,
+		may: bot.MayUse, offered: bot.MayUse, botRow: bot,
 	})
 }
 
 func (s *Server) standingTools(ctx context.Context, a agent) []string {
 	var names []string
 
-	for _, t := range []func(agent) (agenttool.BrowserTool, bool){memoryTool, artifactTool, routineTool} {
+	for _, t := range []func(agent) (agenttool.BrowserTool, bool){memoryTool, artifactTool, routineTool,
+		chatSearchTool} {
 		if tool, ok := t(a); ok {
 			names = append(names, tool.Name)
 		}
+	}
+
+	// The Inbox's and the meetings' tools, which a Bot's pi lists in each of its chats (inboxTools, meetingTools): their
+	// lines say how the Bot keeps the owner's Inbox (issue #1206), which no other place of its prompt does.
+	if keepsInbox(a) {
+		names = append(names, agenttool.InboxTools...)
+	}
+
+	if s.readsMeetings(a) {
+		names = append(names, agenttool.MeetingTools...)
+	}
+
+	// request_connection while the Bot has a Connection to ask for: the block is the same for each of its chats,
+	// and the tool's line says it is its main chat's (agenttool.ToolFamilies).
+	if t, ok := s.requestConnectionTool(ctx, a); ok {
+		names = append(names, t.Name)
 	}
 
 	names = append(names, s.gatewayTools(ctx, a)...)
@@ -85,6 +102,10 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 
 	if s.hasBrowser(a) {
 		names = append(names, agenttool.BrowserTools...)
+	}
+
+	if s.hasBrowserTakes(a) {
+		names = append(names, browserTakeTools...)
 	}
 
 	// The phone's, as its own route lists them: none while no node holds it.

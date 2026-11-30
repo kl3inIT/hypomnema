@@ -15,12 +15,13 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 func openTestStore(t *testing.T) *store {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "muse.db")})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "muse.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -104,7 +105,7 @@ func TestAnAccountsStateIsKept(t *testing.T) {
 
 	require.NoError(t, s.setState(ctx, "acc_1", StateSignedIn, "", "v1", now))
 	require.NoError(t, s.rest(ctx, "acc_1", true, "out of quota"))
-	require.NoError(t, s.setUsage(ctx, "acc_1", Usage{UsedPercent: 100, Reset: "Sep 30", Found: true}, now))
+	require.NoError(t, s.setUsage(ctx, "acc_1", Usage{UsedPercent: 100, Reset: "Sep 30", Found: true}, "", now))
 	require.NoError(t, s.setState(ctx, "acc_1", StateSignedIn, "", "", now))
 
 	st, err := s.state(ctx, "acc_1")

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -41,6 +43,8 @@ type world struct {
 	url               string
 	home              string
 	coordinatorSecret string
+	// messageReads counts the pages of chat messages the CLI read.
+	messageReads *atomic.Int64
 }
 
 const testChatCoordinator = "cli-chat-coordinator"
@@ -55,11 +59,17 @@ func newWorld(t *testing.T) *world {
 func newWorldWith(t *testing.T, coord clientapi.Coordinator, with ...func(*clientapi.Server)) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	// Share links' tokens are sealed in a vault, as the control plane wires it (issue #996).
+	entry, err := vault.GenerateKey("k1")
+	require.NoError(t, err)
+	keys, err := vault.ParseKeyring(entry, "k1")
+	require.NoError(t, err)
+	svc.WithShareVault(vault.New(db, platform.SystemClock{}, platform.NewID, keys, nil).Copies())
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 
@@ -79,10 +89,20 @@ func newWorldWith(t *testing.T, coord clientapi.Coordinator, with ...func(*clien
 
 	require.NoError(t, srv.Register(mux))
 
-	hs := httptest.NewServer(mux)
+	reads := &atomic.Int64{}
+	hs := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/messages") {
+			reads.Add(1)
+		}
+
+		mux.ServeHTTP(rw, r)
+	}))
 	t.Cleanup(hs.Close)
 
-	return &world{svc: svc, url: hs.URL, home: filepath.Join(t.TempDir(), "home"), coordinatorSecret: coordinatorSecret}
+	return &world{
+		svc: svc, url: hs.URL, home: filepath.Join(t.TempDir(), "home"), coordinatorSecret: coordinatorSecret,
+		messageReads: reads,
+	}
 }
 
 // login makes a token of kind and logs the CLI in with it.
@@ -463,7 +483,7 @@ type keptTokens struct {
 	got map[string]string
 }
 
-func (k *keptTokens) Connect(ctx context.Context, host, label, token string) error {
+func (k *keptTokens) Connect(ctx context.Context, host, label, token string, chats *bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
@@ -473,7 +493,7 @@ func (k *keptTokens) Connect(ctx context.Context, host, label, token string) err
 
 	k.got[host+":"+label] = token
 
-	_, err := k.svc.SetConnection(ctx, host, label, "", "kept")
+	_, err := k.svc.SetConnection(ctx, host, label, "", "kept", chats)
 
 	return err
 }
@@ -526,10 +546,26 @@ func TestSeveralAccountsOfAHostFromTheCLI(t *testing.T) {
 	out, err = w.cmdIn(t, "ghp_personal\n", "integrations", "connect", "https://github.com/", "--label", "personal",
 		"--token-file", "-")
 	require.NoError(t, err)
-	assert.Equal(t, "github.com:personal is connected\n", out)
+	assert.Equal(t, "github.com:personal is connected\n"+
+		"off for chats; turn it on with `hypomnema integrations chats github.com:personal on`\n", out)
 
-	_, err = w.cmdIn(t, "ghp_work\n", "integrations", "connect", "github.com", "--label", "work", "--token-file", "-")
+	out, err = w.cmdIn(t, "ghp_work\n", "integrations", "connect", "github.com", "--label", "work", "--token-file", "-",
+		"--chats", "on")
 	require.NoError(t, err)
+	assert.Contains(t, out, "\non for chats: ")
+
+	work, err := w.svc.ConnectionOf(t.Context(), "github.com", "work")
+	require.NoError(t, err)
+	assert.True(t, work.Chats, "the choice is saved with the token (issue #1412)")
+
+	out, err = w.cmdIn(t, "ghp_work2\n", "integrations", "connect", "github.com", "--label", "work", "--token-file",
+		"-")
+	require.NoError(t, err)
+	assert.Contains(t, out, "its switch for chats is as it was")
+
+	work, err = w.svc.ConnectionOf(t.Context(), "github.com", "work")
+	require.NoError(t, err)
+	assert.True(t, work.Chats, "connected again with no choice, it keeps its own")
 
 	_, err = w.cmdIn(t, "ghp_x\n", "integrations", "connect", "github.com", "--label", "My Work", "--token-file", "-")
 	require.Error(t, err, "a label is lower-case letters, digits and dashes")
@@ -568,7 +604,7 @@ func TestSeveralAccountsOfAHostFromTheCLI(t *testing.T) {
 
 	out, err = w.cmd(t, "repos", "list")
 	require.NoError(t, err)
-	assert.Equal(t, "shop\tacme/shop\t\twork\t\n", out)
+	assert.Equal(t, "shop\tacme/shop\t\twork\t\tbot: main bot\n", out)
 
 	_, err = w.cmd(t, "integrations", "disconnect", "github.com")
 	require.ErrorContains(t, err, "<integration>:<label>")
@@ -586,8 +622,8 @@ func TestSeveralAccountsOfAHostFromTheCLI(t *testing.T) {
 	_, err = w.cmd(t, "integrations", "disconnect", "github.com:work")
 	require.NoError(t, err)
 
-	// The older commands act on the connection "default".
-	_, err = w.cmdIn(t, "ghp_default\n", "hosts", "token", "set", "github.com", "--token-file", "-")
+	// Without a label the connection is "default".
+	_, err = w.cmdIn(t, "ghp_default\n", "integrations", "connect", "github.com", "--token-file", "-")
 	require.NoError(t, err)
 
 	out, err = w.cmd(t, "integrations", "list")
@@ -604,10 +640,10 @@ func TestSeveralAccountsOfAHostFromTheCLI(t *testing.T) {
 	require.Error(t, err, "only the owner connects an account")
 }
 
-// Scenario: the owner gives a git host its token from a file, sees which hosts
-// have one, and takes it away. The token is never an argument and never
-// printed; a coordinator cannot set one.
-func TestAHostsTokenFromTheCLI(t *testing.T) {
+// Scenario: the owner gives a git host its token from a file, as its
+// connection "default", sees which hosts have one, and takes it away. The
+// token is never an argument and never printed; a coordinator cannot set one.
+func TestAHostsDefaultConnectionFromTheCLI(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -619,14 +655,15 @@ func TestAHostsTokenFromTheCLI(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "gitlab.token")
 	require.NoError(t, os.WriteFile(file, []byte("glpat-never-printed\n"), 0o600))
 
-	_, err = w.cmd(t, "hosts", "token", "set", "gitlab.company.example")
+	_, err = w.cmd(t, "integrations", "connect", "gitlab.company.example")
 	require.ErrorContains(t, err, "--token-file")
 
-	out, err := w.cmd(t, "hosts", "token", "set", "gitlab.company.example", "--token-file", file)
+	out, err := w.cmd(t, "integrations", "connect", "gitlab.company.example", "--token-file", file)
 	require.NoError(t, err)
-	assert.Equal(t, "host gitlab.company.example has a token\n", out)
+	assert.Equal(t, "gitlab.company.example:default is connected\n"+
+		"off for chats; turn it on with `hypomnema integrations chats gitlab.company.example:default on`\n", out)
 
-	out, err = w.cmdIn(t, "ghp_from_stdin\n", "hosts", "token", "set", "github.com", "--token-file", "-")
+	out, err = w.cmdIn(t, "ghp_from_stdin\n", "integrations", "connect", "github.com", "--token-file", "-")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "ghp_from_stdin")
 
@@ -639,16 +676,16 @@ func TestAHostsTokenFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, out, "glpat", "the API never returns a token")
 
-	out, err = w.cmd(t, "hosts", "token", "rm", "github.com")
+	out, err = w.cmd(t, "integrations", "disconnect", "github.com:default")
 	require.NoError(t, err)
-	assert.Equal(t, "host github.com has no token\n", out)
+	assert.Equal(t, "github.com:default is forgotten\n", out)
 
 	_, err = w.cmd(t, "hosts", "rm", "gitlab.company.example")
 	require.NoError(t, err, "a host is forgotten with its token")
 
 	w.login(t, bearertoken.Coordinator)
 
-	_, err = w.cmdIn(t, "glpat-x", "hosts", "token", "set", "gitlab.com", "--token-file", "-")
+	_, err = w.cmdIn(t, "glpat-x", "integrations", "connect", "gitlab.com", "--token-file", "-")
 	require.Error(t, err, "only the owner gives a host a token")
 }
 
@@ -683,8 +720,8 @@ func TestHostsAndRepositoriesFromTheCLI(t *testing.T) {
 
 	out, err = w.cmd(t, "repos", "list")
 	require.NoError(t, err)
-	assert.Equal(t, "hyp\tkl3inIT/hypomnema\t\t\t\n"+
-		"platform-api\thttps://gitlab.company.example/team/Platform-API\tdevelop\t\t\n", out)
+	assert.Equal(t, "hyp\tkl3inIT/hypomnema\t\t\t\tbot: main bot\n"+
+		"platform-api\thttps://gitlab.company.example/team/Platform-API\tdevelop\t\t\tbot: main bot\n", out)
 
 	// The host cuts a large clone over HTTPS, so the repository is cloned over SSH (issue #625); what else it
 	// says is kept, and an empty address clones it over HTTPS again.
@@ -707,7 +744,7 @@ func TestHostsAndRepositoriesFromTheCLI(t *testing.T) {
 	out, err = w.cmd(t, "repos", "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "platform-api\thttps://gitlab.company.example/team/Platform-API\tdevelop\t\t"+
-		"ssh://git@167.254.68.172:222/team/Platform-API.git\n")
+		"ssh://git@167.254.68.172:222/team/Platform-API.git\tbot: main bot\n")
 
 	out, err = w.cmd(t, "repos", "set", "platform-api", "--ssh-url", "")
 	require.NoError(t, err)
@@ -794,6 +831,26 @@ func TestWorkerTextCannotDriveTheTerminal(t *testing.T) {
 	e := &env{out: &out}
 	e.printf("%s (%d)\n", "done\x1b[31m", 3)
 	assert.Equal(t, `done\x1b[31m (3)`+"\n", out.String())
+}
+
+// Scenario: a Task's model is named with its provider (issue #1002). A bare name is refused with the form to
+// write it in; the same model named with its provider is the Task's.
+func TestATasksModelIsNamedWithItsProvider(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "--repo", "kl3inIT/demo", "look around")
+
+	_, err := w.cmd(t, "tasks", "create", run.Id, "--spec", "s", "--model", "deepseek-v4-pro")
+	require.ErrorContains(t, err, "name it <provider>/<model>, such as opencode-go/deepseek-v4-pro")
+
+	var tasks openapi.TaskList
+	w.jsonCmd(t, &tasks, "", "tasks", "create", run.Id, "--spec", "s", "--model", "opencode-go/deepseek-v4-pro")
+	require.Len(t, tasks.Data, 1)
+	assert.Equal(t, "opencode-go/deepseek-v4-pro", val(tasks.Data[0].Model))
 }
 
 // Scenario: the owner watches a worker from a terminal, without the web. The
@@ -894,6 +951,22 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 	require.NoError(t, err)
 	assert.Contains(t, out, "# Coordinating Hypomnema workers")
 
+	for _, want := range []string{
+		"Ask CodeRabbit only on important GitHub pull requests",
+		"adds a migration, changes security or permissions, changes merging or auto-merge, or is a large change",
+		"without asking for approval",
+		"at most once an hour across the owner's repositories",
+		"Only a CodeRabbit Rate limited check or the coordinator's hourly limit skips the CodeRabbit review",
+		"Create the reviewer Task only after the head's CodeRabbit check has completed with a review",
+		"Wait while the check is missing, queued or in progress",
+		"Ask once more on Failed or Cancelled, within the hourly limit", //nolint:misspell // CodeRabbit state
+		"Request a fix round's new head only when a Critical or Major finding was fixed",
+		"CodeRabbit is never a merge condition",
+	} {
+		assert.Contains(t, strings.Join(strings.Fields(out), " "), want,
+			"the coordinator's CodeRabbit rules (issue #1339): %s", want)
+	}
+
 	out, err = w.cmd(t, "skills", "get", "hypomnema-coordinator", "--references")
 	require.NoError(t, err)
 	assert.Equal(t, "investigate\nrecovery\nreview\n", out)
@@ -909,15 +982,78 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 
 	out, err = w.cmd(t, "skills", "get", "hypomnema-coordinator", "--reference", "review")
 	require.NoError(t, err)
-	assert.Contains(t, out, "A review first reads what CodeRabbit (`coderabbitai[bot]`) already left",
-		"a review answers CodeRabbit's findings (issue #766)")
-	assert.Contains(t, out, `gh pr comment <url> --body
-   "@coderabbitai review"`, "the coordinator may ask CodeRabbit on an important pull request")
+	for _, want := range []string{
+		"`gh pr checks <url> --required --watch --interval 60`",
+		"If GitHub reports a rate limit, run `gh api rate_limit`",
+		"does not count against the primary limit",
+		"Wait until the exhausted quota resets (`X-RateLimit-Reset`) before resuming.",
+		"For a secondary limit, honor `Retry-After`",
+		"Report the limit and the wait in your review report.",
+	} {
+		assert.Contains(t, out, want, "the coordinator conserves GitHub API quota (issue #1259)")
+	}
+	assert.Contains(t, out, "how it answers CodeRabbit",
+		"a review answers CodeRabbit's findings, as the reviewer profile says (issues #766, #1051)")
+	assert.Contains(t, out, `gh api --method POST repos/<repo>/issues/<number>/comments -f body='@coderabbitai review'`,
+		"the coordinator triggers an incremental CodeRabbit review (issue #1339)")
+	for _, want := range []string{
+		"Skip the request if you already asked within the past hour",
+		"Only Rate limited or the coordinator's hourly limit lets an eligible review proceed without CodeRabbit",
+		"Wait while the check is missing, queued or in progress",
+		"Create the reviewer Task only once the check has completed with a review on that head",
+		"For Failed or Cancelled, ask once more within the same hourly limit", //nolint:misspell // CodeRabbit state
+		"Request CodeRabbit on a fix round's new head only when a Critical or Major finding was fixed",
+	} {
+		assert.Contains(t, strings.Join(strings.Fields(out), " "), want,
+			"the CodeRabbit review reference (issue #1339): %s", want)
+	}
 	assert.Contains(t, out, "CodeRabbit is never a condition of its own")
+	assert.Contains(t, out, "Do not rerun a failing test to get a green check.", "flake policy (issue #1281)")
+	assert.Contains(t, out, "the test is quarantined with an issue and a note visible to the owner",
+		"flake policy (issue #1281)")
+	assert.Contains(t, out,
+		"copy its [test repeat rules](recovery.md#flaky-tests-and-repeat-runs) into the Task's spec.",
+		"review and fix specs include the test repeat rules (issue #1313)")
+	for _, want := range []string{
+		"only `git diff <reviewed_sha>..<head>`",
+		"an `incorrect` verdict where\n   none does is handled as `blocked` (below), never as a pass",
+		"A verdict of `blocked` is not a pass and not a fix round.",
+	} {
+		assert.Contains(t, out, want, "reviews converge faster (issue #952)")
+	}
+
+	out, err = w.cmd(t, "skills", "get", "hypomnema-coordinator", "--reference", "recovery")
+	require.NoError(t, err)
+	assert.Contains(t, out, "never offer a third identical attempt", "retries by failure class (issue #952)")
+	for _, want := range []string{
+		"Run one package's repeats at a time.",
+		"`GOMAXPROCS=4` and pass `-p 2`",
+		"`--workers=2`",
+		"Do not start a busy-loop load generator.",
+		"Run `free -g` between runs.",
+		"falls below about 20% of total memory, stop the repeats and report the memory stop in the Task result.",
+	} {
+		assert.Contains(t, out, want, "the worker spec has the memory rules for repeated tests (issue #1313)")
+	}
 
 	out, err = w.cmd(t, "skills", "get", "hypomnema-coordinator")
 	require.NoError(t, err)
-	assert.Contains(t, out, "it\n  is never a merge condition")
+	assert.Contains(t, out, "For a bug fix, ask for a test that fails without the fix, committed before the fix",
+		"a disputed finding is settled by a test (issue #952)")
+	assert.Contains(t, out,
+		"copy its [test repeat rules](references/recovery.md#flaky-tests-and-repeat-runs) into the worker's spec.",
+		"the spec recipe includes the test repeat rules (issue #1313)")
+	for _, want := range []string{
+		"The control plane finds that pull request\n  by the Task's branch, whatever the summary says, and follows " +
+			"it, on GitHub and GitLab, until it merges",
+		"Do not wait for its CI yourself.",
+		"keep the Run open (step 4 of the Recipe), since a finished Run takes no follow-up",
+		"has ended only once a `pull_request` wake says its pull request\n   merged, was closed, or is not followed",
+		"A repository the control plane holds no token for is not\n  followed",
+	} {
+		assert.Contains(t, out, want, "the control plane follows a PR left with auto-merge on, and the Run stays "+
+			"open until it lands (issue #1053)")
+	}
 
 	_, err = w.cmd(t, "skills", "get", "hypomnema-coordinator", "--reference", "nothing")
 	require.ErrorIs(t, err, ErrUsage)
@@ -1079,12 +1215,53 @@ func TestParseAnswer(t *testing.T) {
 		{"2", openapi.Answer{Option: option(1)}},
 		{"green", openapi.Answer{Option: option(1)}},
 		{" RED ", openapi.Answer{Option: option(0)}},
-		{"blue please", openapi.Answer{Text: text("blue please")}},
 	} {
-		assert.Equal(t, c.want, ParseAnswer(options, c.typed), c.typed)
+		got, err := ParseAnswer(options, c.typed)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, got, c.typed)
 	}
 
-	assert.Equal(t, openapi.Answer{Text: text("8080")}, ParseAnswer(nil, "8080"), "a number without options is text")
+	_, err := ParseAnswer(options, "blue please")
+	require.ErrorIs(t, err, ErrUsage)
+	require.ErrorContains(t, err, "pick one of the following options")
+	require.ErrorContains(t, err, "1. red")
+	require.ErrorContains(t, err, "2. Green")
+
+	options = append(options,
+		openapi.Option{Label: "Other", AllowsText: new(true)},
+		openapi.Option{Label: "Describe", AllowsText: new(true)},
+	)
+	got, err := ParseAnswer(options, "blue please\n")
+	require.NoError(t, err)
+	assert.Equal(t, openapi.Answer{Option: option(2), Text: text("blue please\n")}, got,
+		"keep the text and select the first option that allows text")
+
+	got, err = ParseAnswer(nil, "8080")
+	require.NoError(t, err)
+	assert.Equal(t, openapi.Answer{Text: text("8080")}, got, "a number without options is text")
+}
+
+// Scenario: the owner answers a Gate of two decisions from the CLI (issue
+// #1219): one argument for each, each read as one decision's answer, and a
+// count that does not match is refused, naming how many it asks.
+func TestParseAnswersOfSeveralDecisions(t *testing.T) {
+	t.Parallel()
+
+	options := []openapi.Option{{Label: "Yes", Description: new("Do it now.")}, {Label: "Other", AllowsText: new(true)}}
+	q := openapi.Question{
+		Header: new("Items"), Text: "One item each?", Options: options,
+		More: &[]openapi.QuestionPart{{Header: new("Server"), Text: "Fix it now?", Options: options}},
+	}
+
+	got, err := parseAnswers(q, []string{"yes", "after the release"})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.Answer{
+		Option: new(0), More: &[]openapi.Choice{{Option: new(1), Text: new("after the release")}},
+	}, got)
+
+	_, err = parseAnswers(q, []string{"yes"})
+	require.ErrorIs(t, err, ErrUsage)
+	require.ErrorContains(t, err, "asks 2 decisions")
 }
 
 // syncBuffer is a bytes.Buffer safe for one writer and one reader.
@@ -1117,7 +1294,8 @@ func TestProfilesFromTheCLI(t *testing.T) {
 	w.login(t, bearertoken.Owner)
 
 	file := filepath.Join(t.TempDir(), "reviewer.yaml")
-	source := "name: reviewer\ndescription: d\nruntime: claude\nmodel:\n  name: claude-opus-5-5\n"
+	source := "name: reviewer\ndescription: d\nruntime: claude\n" +
+		"model:\n  provider: claude-subscription\n  name: claude-opus-5-5\n"
 	require.NoError(t, os.WriteFile(file, []byte(source), 0o600))
 
 	out, err := w.cmd(t, "profiles", "apply", file)
@@ -1250,6 +1428,32 @@ func TestChatFromTheTerminal(t *testing.T) {
 	assert.NotContains(t, out, "chat "+chatID)
 }
 
+// Scenario: the owner shows the end of a long chat from the terminal (issue #1129). The CLI reads the chat from its
+// end, one page, rather than every page from its first message, which took a minute for a chat of 2,400 messages
+// on a slow link.
+func TestTheCLIShowsALongChatFromItsEnd(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldWith(t, nil)
+	w.login(t, bearertoken.Owner)
+	ctx := t.Context()
+
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	for i := range 250 {
+		_, err := w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatSystem, fmt.Sprintf("notice %03d", i))
+		require.NoError(t, err)
+	}
+
+	out, err := w.cmd(t, "chat", "--chat", chat.ID, "--last", "3")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"notice 247", "notice 248", "notice 249"},
+		regexp.MustCompile(`notice \d+`).FindAllString(out, -1), "the last three, oldest first")
+	assert.Equal(t, int64(1), w.messageReads.Load(), "one page from the chat's end")
+}
+
 // Without a coordinator on the server, a message is kept and the CLI says so.
 func TestChatWithoutACoordinator(t *testing.T) {
 	t.Parallel()
@@ -1357,6 +1561,49 @@ func TestChatWritesToTheBotsMainChat(t *testing.T) {
 	assert.NotEqual(t, freshID, startedID)
 }
 
+// Scenario: the owner makes an older chat of a Bot its main chat from the terminal (issue #923). chats main moves the
+// main chat to it, and the next message with no chat named goes there; a Lark chat is refused and leaves it.
+func TestChatsMainSetsTheBotsMainChat(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldWith(t, nil)
+	w.login(t, bearertoken.Owner)
+	ctx := t.Context()
+
+	var vmap openapi.Bot
+	w.jsonCmd(t, &vmap, "", "bots", "set", "vmap")
+
+	first, err := w.cmd(t, "chat", "--bot", vmap.Id, "the first topic")
+	require.NoError(t, err)
+	olderID := regexp.MustCompile(`chat (cht_\w+)`).FindStringSubmatch(first)[1]
+
+	_, err = w.cmd(t, "chat", "--bot", vmap.Id, "/new")
+	require.NoError(t, err)
+
+	out, err := w.cmd(t, "chats", "main", olderID)
+	require.NoError(t, err)
+	assert.Contains(t, out, "chat "+olderID+" is the main chat of bot "+vmap.Id)
+
+	again, err := w.cmd(t, "chat", "--bot", vmap.Id, "back to it")
+	require.NoError(t, err)
+	assert.Contains(t, again, "chat "+olderID, "the next message goes to the chat chosen")
+
+	// A chat someone other than the owner wrote in, as at Lark.
+	lark, err := w.svc.CreateChatWithID(ctx, "", vmap.Id, "a Lark DM", orchestration.ChatModel{})
+	require.NoError(t, err)
+	_, err = w.svc.AddChatMessages(ctx, lark.ID, orchestration.NewChatMessage{
+		Role: orchestration.ChatOwner, Text: "hi", Sender: &orchestration.ChatSender{ID: "ou_x", Name: "X"},
+	})
+	require.NoError(t, err)
+
+	_, err = w.cmd(t, "chats", "main", lark.ID)
+	require.ErrorContains(t, err, "a Lark chat, which is never a main chat")
+
+	var bot openapi.Bot
+	w.jsonCmd(t, &bot, "", "bots", "show", vmap.Id)
+	assert.Equal(t, olderID, val(bot.MainChat))
+}
+
 // Scenario: the owner sets a Bot's guaranteed share of the room (issue
 // #731; its limit before). bots show prints it, a later change of another
 // setting keeps it, and a number out of range is refused.
@@ -1416,19 +1663,45 @@ func TestDiskWaitUsesPlainLanguage(t *testing.T) {
 	assert.Equal(t, "no suitable node has enough measured free disk space", waitingLine(orchestration.ReasonNodesLowDisk))
 }
 
-// pi's environment names its chat; the Runs it creates record it.
-func TestRunsCreatedByPiRecordItsChat(t *testing.T) { //nolint:paralleltest // sets HYPOMNEMA_CHAT_ID
+// Scenario: issue #1334. The owner gives a project Bot its repository with `bots set --repos`, and `repos list` names
+// that Bot. pi, with its own token and no --chat, creates a Run on that repository: the Run goes to the project Bot's
+// main chat and the CLI prints why; a Run on a repository no Bot owns stays in pi's own chat, which its token names.
+func TestRunsCreatedByPiGoToTheBotThatOwnsTheRepository(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	w.login(t, bearertoken.Coordinator)
+	ctx := t.Context()
+	w.login(t, bearertoken.Owner)
 
-	chat, err := w.svc.CreateChat(t.Context(), "", "")
+	chat, _, err := w.svc.OpenMainChat(ctx, "", "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+	atlas, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "Atlas"})
 	require.NoError(t, err)
 
-	t.Setenv("HYPOMNEMA_CHAT_ID", chat.ID)
+	out, err := w.cmd(t, "bots", "set", "Atlas", "--repos", "acme/atlas")
+	require.NoError(t, err)
+	assert.Contains(t, out, "repositories: acme/atlas")
 
-	var run openapi.Run
-	w.jsonCmd(t, &run, "", "runs", "create", "--repo", "kl3inIT/demo", "health page")
-	assert.Equal(t, chat.ID, val(run.ChatId))
+	_, err = w.cmd(t, "repos", "add", "acme/atlas")
+	require.NoError(t, err)
+	out, err = w.cmd(t, "repos", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bot: Atlas")
+
+	secret, err := w.svc.AddBotToken(ctx, testChatCoordinator, chat.ID, chat.Bot)
+	require.NoError(t, err)
+	w.loginWith(t, secret)
+
+	out, err = w.cmd(t, "runs", "create", "--repo", "acme/atlas", "fix the report")
+	require.NoError(t, err)
+	owned, err := w.svc.GetBot(ctx, atlas.ID)
+	require.NoError(t, err)
+	assert.Contains(t, out, "in chat "+owned.MainChat)
+	assert.Contains(t, out, "routed_by repo_owner: bot "+atlas.ID+" owns acme/atlas")
+
+	var own openapi.Run
+	w.jsonCmd(t, &own, "", "runs", "create", "--repo", "kl3inIT/demo", "health page")
+	assert.Equal(t, chat.ID, val(own.ChatId))
+	assert.Equal(t, openapi.RoutedByOwnChat, val(own.RoutedBy))
 }
 
 func TestTheOwnerCanNameTheChatToCreateOrAdoptARunIn(t *testing.T) {
@@ -1470,6 +1743,17 @@ type signIns struct {
 	userApp string
 	// access is what a check finds the account can do (issue #567).
 	access orchestration.ConnectionAccess
+	// chats is the choice of "Use in chats" the last sign-in was begun with (issue #1412).
+	chats *bool
+}
+
+// chatsOf is a new Connection's "Use in chats", as the control plane decides it: the owner's choice, else start.
+func chatsOf(chosen *bool, start bool) bool {
+	if chosen != nil {
+		return *chosen
+	}
+
+	return start
 }
 
 func (s *signIns) List(context.Context) ([]integration.Integration, error) {
@@ -1504,7 +1788,9 @@ func (s *signIns) Connect(_ context.Context, id, label string, app integration.A
 	}
 
 	s.appSecret = app.Secret
-	c := integration.Connection{Integration: id, Label: label, Account: "Hypomnema", AppID: app.ID}
+	c := integration.Connection{
+		Integration: id, Label: label, Account: "Hypomnema", AppID: app.ID, Chats: chatsOf(app.Chats, false),
+	}
 	s.apps = append(s.apps, c)
 
 	return c, nil
@@ -1527,11 +1813,12 @@ func (s *signIns) SetMaxBytes(context.Context, string, string, int64) (integrati
 	return integration.Connection{}, integration.ErrInvalid
 }
 
-func (s *signIns) Begin(_ context.Context, _, label string, services []string) (integration.SignIn, error) {
+func (s *signIns) Begin(_ context.Context, _, label string, services []string, chats *bool,
+) (integration.SignIn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.state, s.label, s.asked = "state-1", label, services
+	s.state, s.label, s.asked, s.chats = "state-1", label, services, chats
 
 	return integration.SignIn{
 		ID: "signin-1", URL: "https://accounts.example/auth?state=state-1", ExpiresIn: 30 * time.Minute,
@@ -1539,7 +1826,7 @@ func (s *signIns) Begin(_ context.Context, _, label string, services []string) (
 }
 
 // BeginAsUser starts the owner's sign-in through an app, by a code to enter.
-func (s *signIns) BeginAsUser(_ context.Context, id, label, app string) (integration.SignIn, error) {
+func (s *signIns) BeginAsUser(_ context.Context, id, label, app string, chats *bool) (integration.SignIn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1549,7 +1836,7 @@ func (s *signIns) BeginAsUser(_ context.Context, id, label, app string) (integra
 		return integration.SignIn{}, integration.ErrInvalid
 	}
 
-	s.label, s.userApp = label, app
+	s.label, s.userApp, s.chats = label, app, chats
 
 	return integration.SignIn{
 		ID: "signin-device", URL: "https://accounts.example/device?code=WXYZ-1234", UserCode: "WXYZ-1234",
@@ -1561,6 +1848,14 @@ func (s *signIns) Code(context.Context, string, string) (integration.SignIn, err
 	return integration.SignIn{}, integration.ErrNotFound
 }
 
+func (s *signIns) LinkByPhone(context.Context, string, string, *bool) (integration.SignIn, error) {
+	return integration.SignIn{}, integration.ErrInvalid
+}
+
+func (s *signIns) Answer(context.Context, string, string, string) (integration.SignIn, error) {
+	return integration.SignIn{}, integration.ErrNotFound
+}
+
 func (s *signIns) Complete(_ context.Context, _, id, pasted string) (integration.Connection, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1569,7 +1864,7 @@ func (s *signIns) Complete(_ context.Context, _, id, pasted string) (integration
 	if id == "signin-device" && pasted == "" && s.userApp != "" {
 		c := integration.Connection{
 			Integration: integration.LarkID, Label: s.label, Account: "The Owner", AppID: "cli_a1b2",
-			AppLabel: s.userApp,
+			AppLabel: s.userApp, Chats: chatsOf(s.chats, true),
 		}
 		s.apps = append(s.apps, c)
 
@@ -1587,6 +1882,7 @@ func (s *signIns) Complete(_ context.Context, _, id, pasted string) (integration
 
 	c := integration.Connection{
 		Integration: integration.GoogleID, Label: s.label, Account: "owner@example.com", Grants: grants,
+		Chats: chatsOf(s.chats, false),
 	}
 	s.connections = append(s.connections, c)
 
@@ -1714,7 +2010,8 @@ func TestConnectingALarkAppFromTheCLI(t *testing.T) {
 	out, err = w.cmdIn(t, `{"app_id":"cli_a1b2","app_secret":"never-printed"}`, "integrations", "connect", "lark",
 		"-label", "work", "-app-file", "-")
 	require.NoError(t, err)
-	assert.Equal(t, "lark:work is connected as the app Hypomnema (cli_a1b2)\n", out)
+	assert.Equal(t, "lark:work is connected as the app Hypomnema (cli_a1b2)\n"+
+		"off for chats; turn it on with `hypomnema integrations chats lark:work on`\n", out)
 	assert.Equal(t, "never-printed", services.appSecret)
 
 	out, err = w.cmd(t, "integrations", "list")
@@ -1756,6 +2053,15 @@ func TestSigningInToLarkAsTheOwnerFromTheCLI(t *testing.T) {
 	assert.Contains(t, out, "enter the code WXYZ-1234")
 	assert.Contains(t, out, "https://accounts.example/device?code=WXYZ-1234")
 	assert.Contains(t, out, "lark:me is connected as you, The Owner, through the app work.")
+	assert.Contains(t, out, "\non for chats: ", "the owner's own account starts on (issue #1412)")
+	assert.Nil(t, services.chats, "no --chats: the control plane decides")
+
+	out, err = w.cmd(t, "integrations", "connect", "lark", "--label", "me", "--app", "work", "--as-user",
+		"--chats", "off")
+	require.NoError(t, err)
+	assert.Contains(t, out, "off for chats; turn it on with `hypomnema integrations chats lark:me on`")
+	require.NotNil(t, services.chats)
+	assert.False(t, *services.chats, "the choice goes with the sign-in")
 
 	out, err = w.cmd(t, "integrations", "connect", "lark", "--label", "me", "--app", "work", "--as-user", "--json")
 	require.NoError(t, err)
@@ -1904,7 +2210,7 @@ func TestTheOwnerSetsActionsAndAnswersApprovals(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "google", Label: "work", Account: "owner@example.com", Secret: "conn-google-work",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	chat, err := w.svc.CreateChat(ctx, "", "Reply to the invoice")

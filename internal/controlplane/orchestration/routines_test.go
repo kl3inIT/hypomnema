@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
@@ -370,8 +372,9 @@ func TestTheNextRunAfterAFailure(t *testing.T) {
 // the schedule. After the second failure in a row the owner is to be told,
 // and again only an hour later. After the tenth the Routine is paused with
 // the reason. A canceled run and a run a restart interrupted are recorded
-// and not counted; an interrupted prompt is run again after the backoff, a
-// script is not. Resumed, it starts clean.
+// and not counted; the interrupted run's Routine is due at once for its
+// catch-up, which, interrupted in turn, gets none (issue #1170). Resumed, it
+// starts clean.
 func TestARoutineThatKeepsFailingIsToldOfAndPaused(t *testing.T) {
 	t.Parallel()
 
@@ -395,7 +398,7 @@ func TestARoutineThatKeepsFailingIsToldOfAndPaused(t *testing.T) {
 	assert.Equal(t, 1,
 		byHand(runResult{State: routinestore.RunFailed, Interrupted: true, Error: "restarted"}).Routine.Failures,
 		"nor is one a restart interrupted")
-	assert.Equal(t, t0.Add(time.Hour), *w.theRoutine(sync.ID).NextRunAt, "an interrupted script waits for its schedule")
+	assert.Equal(t, w.clock.now, *w.theRoutine(sync.ID).NextRunAt, "an interrupted script is caught up at once")
 
 	assert.True(t, byHand(failed("boom")).Alert, "the second failure in a row tells the owner")
 
@@ -434,7 +437,7 @@ func TestARoutineThatKeepsFailingIsToldOfAndPaused(t *testing.T) {
 	assert.Equal(t, "paused by the owner", paused.PausedReason)
 	assert.Nil(t, paused.NextRunAt)
 
-	// A prompt run a restart interrupted is run again after the backoff of its streak.
+	// A prompt run a restart interrupted is caught up at once, by its next run, once.
 	brief := w.routine(daily("brief"))
 
 	run, err := w.s.RunRoutineNow(t.Context(), brief.ID)
@@ -442,7 +445,16 @@ func TestARoutineThatKeepsFailingIsToldOfAndPaused(t *testing.T) {
 
 	again := w.end(run.Run.ID, runResult{State: routinestore.RunFailed, Interrupted: true, Error: "restarted"})
 	assert.Zero(t, again.Routine.Failures)
-	assert.Equal(t, w.clock.now.Add(30*time.Second), *again.Routine.NextRunAt)
+	assert.Equal(t, w.clock.now, *again.Routine.NextRunAt)
+	assert.Equal(t, run.Run.ID, again.Routine.ResumeRunID)
+
+	catchUp := w.tick()
+	require.Len(t, catchUp, 1)
+	assert.Equal(t, run.Run.ID, catchUp[0].Run.ResumesRunID)
+
+	cut := w.end(catchUp[0].Run.ID, runResult{State: routinestore.RunFailed, Interrupted: true, Error: "restarted"})
+	assert.Empty(t, cut.Routine.ResumeRunID, "a cut catch-up gets none")
+	assert.True(t, cut.Routine.NextRunAt.After(w.clock.now), "it waits for its schedule")
 }
 
 // Scenario: a Bot makes a Routine from its chat with the owner's command. It
@@ -613,7 +625,9 @@ func TestAlwaysForThisRoutine(t *testing.T) {
 	assert.Equal(t, "sync.sh", launch.Script)
 	assert.Equal(t, syncScript, launch.Text)
 	assert.Equal(t, routinestore.ScriptTimeout, launch.Timeout)
-	require.NotEmpty(t, launch.Key)
+	kind, parseErr := bearertoken.Parse(launch.Key)
+	require.NoError(t, parseErr)
+	assert.Equal(t, bearertoken.Kind("run"), kind)
 
 	_, err = w.s.Routines().ClaimRoutineScript(ctx, sync.ID, DefaultBotID)
 	require.ErrorIs(t, err, ErrConflict, "a run's key is given once")
@@ -687,15 +701,22 @@ func TestAlwaysForThisRoutine(t *testing.T) {
 		w.end(live.ID, succeeded)
 	}
 
-	_, err = w.s.RunRoutineNow(ctx, other.ID)
+	legacy, err := w.s.RunRoutineNow(ctx, other.ID)
 	require.NoError(t, err)
 
-	otherKey, err := w.s.Routines().ClaimRoutineScript(ctx, other.ID, DefaultBotID)
+	_, err = w.s.Routines().ClaimRoutineScript(ctx, other.ID, DefaultBotID)
 	require.NoError(t, err)
 
-	_, granted, err = w.s.AskApproval(ctx, write(otherKey.Key, "rows-2"))
+	// Simulate a live run that claimed its key before the server was upgraded.
+	const oldRunKey = "hrk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	_, err = w.s.db.ExecContext(ctx, "UPDATE routine_runs SET key_hash = ? WHERE id = ?",
+		bearertoken.Hash(oldRunKey), legacy.Run.ID)
+	require.NoError(t, err)
+
+	legacyApproval, granted, err := w.s.AskApproval(ctx, write(oldRunKey, "rows-2"))
 	require.NoError(t, err)
 	assert.False(t, granted, "another routine is asked")
+	assert.Equal(t, legacy.Run.ID, legacyApproval.RoutineRunID, "an old key still identifies its live run")
 
 	grants, err := w.s.Routines().RoutineGrants(ctx, sync.ID)
 	require.NoError(t, err)
@@ -889,4 +910,61 @@ func TestARoutinesRunsComeAPageAtATime(t *testing.T) {
 
 	_, _, err := w.s.Routines().RoutineRunPage(t.Context(), "rtn_gone", 2, 0)
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// Scenario: issue #1119: the main Bot keeps what it learned of the owner's people, recurring processes and links in
+// its note /memories/context/owner.md. Each prompt run of its Routines begins with that note as it was when the run's
+// chat opened, a frozen snapshot as Hermes gives USER.md (tools/memory_tool.py:1-5): after the run's notice, before
+// what its check printed and before its prompt. A Bot without the note gets nothing more.
+func TestAPromptRunBeginsWithTheOwnersContext(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	firstPrompt := func(chatID string) string {
+		t.Helper()
+
+		msgs, err := w.s.ListChatMessages(ctx, chatID, 0, 0)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+
+		return msgs[0].Text
+	}
+
+	brief := w.routine(daily("brief"))
+	started, err := w.s.RunRoutineNow(ctx, brief.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, firstPrompt(started.Run.ChatID), "## The owner's context",
+		"no note, nothing before the prompt")
+	w.end(started.Run.ID, succeeded)
+
+	learned := "## Recurring processes\n- ThanhTV sends a CV on Lark: add it to cô Laura's candidate sheet, tell anh " +
+		"Thanh (lark chat oc_1, messages om_19, om_20)\n"
+	_, err = w.s.Memories().WriteNote(ctx, memorystore.BotDir(DefaultBotID), memorystore.ContextFile, learned)
+	require.NoError(t, err)
+
+	started, err = w.s.RunRoutineNow(ctx, brief.ID)
+	require.NoError(t, err)
+	prompt := firstPrompt(started.Run.ChatID)
+	assert.Contains(t, prompt, "## The owner's context\n")
+	assert.Contains(t, prompt, learned)
+	assert.Less(t, strings.Index(prompt, learned), strings.Index(prompt, "Summarize what changed overnight."),
+		"the context comes before the prompt")
+	w.end(started.Run.ID, succeeded)
+
+	triage := w.routine(routineSpec{
+		Bot: DefaultBotID, Name: "triage", Kind: routinestore.RoutinePrompt, Prompt: "Triage the new messages.",
+		Script: "new-messages.mjs", ScriptText: "#!/usr/bin/env node\n", EveryMinutes: 15,
+		Access: routinestore.AccessRead,
+	})
+	started, err = w.s.RunRoutineNow(ctx, triage.ID)
+	require.NoError(t, err)
+	woke, err := w.s.WakeRoutineRun(ctx, started.Run.ID, "- Lark chat ThanhTV: 1 new\n")
+	require.NoError(t, err)
+
+	prompt = firstPrompt(woke.Run.ChatID)
+	assert.True(t, strings.HasPrefix(prompt, `Routine "triage" runs`), "the read-only notice stays first")
+	assert.Less(t, strings.Index(prompt, learned), strings.Index(prompt, "## Script Output"),
+		"the context comes before what the check printed")
 }

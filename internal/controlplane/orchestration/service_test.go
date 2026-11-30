@@ -25,7 +25,7 @@ func (c *fakeClock) Now() time.Time { return c.now }
 func newTestService(t *testing.T) (*Service, *sql.DB, *fakeClock) {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -271,7 +271,7 @@ func TestOperationsReportNotFoundAndConflict(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = w.s.CreateRun(t.Context(), NewRun{Objective: " ", CreatedBy: "owner"})
 	require.ErrorIs(t, err, ErrInvalid)
-	require.ErrorIs(t, w.s.ReopenTask(t.Context(), tasks[0].ID), ErrConflict)
+	require.ErrorIs(t, w.s.ReopenTask(t.Context(), tasks[0].ID, false), ErrConflict)
 	_, err = w.s.Heartbeat(t.Context(), NodeCall{NodeID: "node_a", DispatchID: "dsp_missing", RequestID: "r"})
 	require.ErrorIs(t, err, ErrNotFound)
 }
@@ -297,14 +297,7 @@ func TestMigrationKeepsDataFromTheFirstSchema(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-
-	p, err := provider(db)
-	require.NoError(t, err)
-	_, err = p.UpTo(ctx, 1)
-	require.NoError(t, err)
+	db, _ := databaseAt(t, 1)
 
 	for _, stmt := range []string{
 		`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at) VALUES ('r', 'o', 'open', 'owner', 1, 1)`,
@@ -328,6 +321,6 @@ func TestMigrationKeepsDataFromTheFirstSchema(t *testing.T) {
 	assert.Zero(t, violations)
 
 	// The rebuilt table takes the new reason, and the dependency still links the two.
-	require.NoError(t, s.ReopenTask(ctx, "a"))
+	require.NoError(t, s.ReopenTask(ctx, "a", false))
 	assert.Equal(t, map[string]string{"a": "ready:", "b": "pending:"}, statuses(t, s, "r"))
 }

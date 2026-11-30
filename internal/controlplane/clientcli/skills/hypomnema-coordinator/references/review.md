@@ -1,60 +1,90 @@
 # Review
 
-<!-- Omnigent examples/polly/config.yaml:182-199; no reference for the quick exception (owner, 2026-11-18) -->
 `quick` work (for example a README rename) needs green CI and no worker review. `narrow` and `broad` work (for
 example a queue fix or a refactor) needs a reviewer from another vendor. The author's spec says "A review comes
 before the merge: do not turn on auto-merge." Hold the PR if no independent reviewer can run.
 
-<!-- oh-my-opencode packages/senpi-task/src/agents/builtin/plan-reviewer.ts:120-151; no reference for approval and copying specs (owner, 2026-11-18) -->
+The control plane posts the commit status `review` on a PR's head: success where a verdict on that head is
+`correct`, failure with the first finding where it is `incorrect` or `blocked`, and success "no review needed" on
+each head of a `quick` Task's PR. A new head has none until it is reviewed; where `review` is a required check,
+the PR merges only at a head a reviewer judged correct.
+
 Review a plan before showing it to the owner: use `profile: reviewer`, `kind: broad` and `review_of` set to the
 succeeded planner Task's id. For example, "Check whether this retry design is executable; verify the cited paths
 and the acceptance checks", followed by the plan verbatim. Ask the planner to address blockers. Once the owner
 approves, put the plan on the issue and pass it verbatim to the implementer.
 
+If GitHub reports a rate limit, run `gh api rate_limit` on the affected host.
+This call does not count against the primary limit.
+Wait until the exhausted quota resets (`X-RateLimit-Reset`) before resuming.
+For a secondary limit, honor `Retry-After` if present. If neither delay is given for a secondary limit,
+wait at least one minute before resuming. Report the limit and the wait in your review report.
+
 1. Start from a Task that succeeded with a pull request in its evidence (`hypomnema tasks show <task_id> --json`).
-   Look at its checks first, read-only (`gh pr checks <url>`): while they are red there is nothing to review yet.
-   For an important pull request you may first ask CodeRabbit to review it: `gh pr comment <url> --body
-   "@coderabbitai review"`, a write the owner approves like any other. Important means it adds a migration,
-   changes security or permissions, merging or auto-merge, or is a large change. When CodeRabbit is rate-limited or
-   does not answer, nothing waits for it: go on with the review. Workers and reviewers never ask it (owner,
-   2026-11-17, issue #766).
-<!-- Omnigent examples/polly/config.yaml:182-199; no reference for review_of (owner, 2026-11-18) -->
+   Look at its checks first (`gh pr checks <url>`).
+   Do not rerun a failing test to get a green check. Hold the merge until the failure is fixed or, for a flaky
+   test, the test is quarantined with an issue and a note visible to the owner (issue #1281).
+   When a review or fix Task investigates a flaky test or asks for repeated test runs, load the `recovery`
+   reference and copy its [test repeat rules](recovery.md#flaky-tests-and-repeat-runs) into the Task's spec.
+   Ask CodeRabbit only for an important GitHub pull request after its author Task succeeds. An important pull
+   request adds a migration, changes security or permissions, changes merging or auto-merge, or is a large
+   change. For other pull requests, follow the usual review path. If you already requested this head, resume
+   the check wait below. Before each new request, check the time of the last request across the owner's
+   repositories, including other Runs. Use the owner's trigger comments and their GitHub `created_at` timestamps
+   as the record. Skip the request if you already asked within the past hour. Otherwise send:
+   ```sh
+   gh api --method POST repos/<repo>/issues/<number>/comments -f body='@coderabbitai review'
+   ```
+   Use the Hypomnema GitHub launcher with the owner's Connection. This comment needs no approval. Keep the
+   comment and head in the Run's review report so a wake or handoff can resume the same wait.
+
+   Read the `CodeRabbit` check on the exact head:
+   ```sh
+   gh api --method GET repos/<repo>/commits/<sha>/check-runs -f check_name=CodeRabbit
+   ```
+   Read the check's status, conclusion and title. Only Rate limited or the coordinator's hourly limit lets an
+   eligible review proceed without CodeRabbit. After sending the comment, watch the check. Wait while the check
+   is missing, queued or in progress, reading no more often than once a minute. Create the reviewer Task only once the check has completed with a review
+   on that head, unless one of the rate limits applies. Check that the PR still has that head before dispatch.
+   For Failed or Cancelled, ask once more within the same hourly limit. Count the retry as a request and wait
+   for its result on the same head. If the hourly limit prevents the retry, proceed under that exception.
+   A Skipped check, a failed comment, or another failure after the retry leaves the review waiting. Report the
+   blocker and keep the Run open.
 2. Set `profile: reviewer`, `kind` to the work's kind and `review_of` to the succeeded author Task's id. Use
    the same Run so the scheduler excludes the vendor that actually did the work. Never specify a model yourself.
 3. Create the review as a Task in the same Run:
    ```text
    hypomnema tasks create <run_id> --file <tasks.json> --key <new key> --json
    ```
-   Start every review spec with `Review pull request: <canonical PR URL>` on its own line. In the first round,
+   Start every review spec with `Review pull request: <canonical PR URL>` on its own line, then `Head: <sha>`, the
+   pull request's head now (`gh pr view <url> --json headRefOid`), on the next. A head gets one verdict: the
+   control plane refuses a review of a head that already has a `correct` or `incorrect` verdict, from any Run, and
+   names that Task and verdict; read that Task instead of asking again. A `blocked` verdict does not count. A
+   review of a pull request that has a verdict gets a `## Reviewed head` section with the head that verdict covers,
+   for step 7's `git diff <reviewed_sha>..<head>`. In the first round,
    give the reviewer the spec the change was made from, but not the author's report or transcript, so the
    reviewer judges the change itself.
 
-   Ask the reviewer to include the reviewed PR or MR in `finish` evidence, not an earlier PR mentioned in the spec.
-   Include these four lines in the summary before its findings:
-   `Verdict: correct` (or `incorrect`), `Merge state: <mergeStateStatus>`, `Mergeable: <mergeable>` and
-   `Checks: <PASSING|FAILING|PENDING|UNKNOWN>`, one field per line. Just before reporting, use `gh pr view <url>
-   --json mergeable,mergeStateStatus` and `gh pr checks <url> --required --json bucket`. Failing or canceled checks
-   take precedence over pending ones; a nonempty set of successful or skipped required checks is PASSING. Use
-   UNKNOWN for an unavailable read or when there are no required checks. For GitLab, report the equivalent
-   conflict and check states, and UNKNOWN for any field you cannot verify. Do not change the PR while reviewing it.
+   Do not restate the reviewer's rules in the spec: the `reviewer` profile holds how it reviews, which findings
+   block, what it runs, how it answers CodeRabbit and the lines its summary starts with
+   (`hypomnema profiles show reviewer --json`). The control plane records a verdict only when the summary has both
+   its `Verdict:` and `Head:` lines.
 
-   A review first reads what CodeRabbit (`coderabbitai[bot]`) already left on the pull request: its reviews and
-   their bodies, which hold the findings outside the diff (`gh api repos/<repo>/pulls/<n>/reviews`), its inline
-   comments (`gh api repos/<repo>/pulls/<n>/comments --paginate`) and its comments on the pull request
-   (`gh api repos/<repo>/issues/<n>/comments`). It checks each Critical or Major finding against the code at the
-   head commit and reports it as fixed, still open (a P1 finding of its own, so the verdict is not correct) or
-   wrong, with the reason; Minor findings are listed as follow-ups. A notice that CodeRabbit was rate-limited or
-   skipped the pull request is not a review; with no CodeRabbit review the review goes on without it.
+   Copy an owner's acceptance condition into the spec word for word, as one line. Never restate it as a general
+   property for the reviewer to hunt: "only delete what is safe to delete" stays that line, not "check every
+   deletion this change could make".
 4. Wait as for any Run. When woken, read `hypomnema runs show <run_id> --json` and the review Task's summary and
    findings (`hypomnema tasks show <task_id> --json`). If the Run is closed or the next Task is already queued,
    do not dispatch it again. When the review left `review_stall`, act on the branch below before ending your
-   turn. If the verdict is unknown, get the actual verdict; never treat it as correct.
+   turn. If the verdict is unknown, get the actual verdict from the summary's `Verdict:` line (`review_stall`
+   shows `blocked` as `unknown`); never treat it as correct.
 5. A verdict of correct: read the PR's current merge state, head and required checks, since the wake is a snapshot.
    If the PR already merged, report it and finish the Run. If it conflicts or must be brought up to date, send
-   the author a follow-up to merge the base, resolve any conflict, rerun checks, and report the new head; have the
-   resulting change reviewed again.
-   For red checks, have the author fix the failure and report the updated head; for pending checks, have the author
-   watch them. For an unmet policy or permission the author cannot fix, tell the owner what is blocking the PR and
+   the author a follow-up to merge the base, resolve any conflict, rerun checks, and report the new head. A head
+   past the verdict's `Head:` gets what step 7 says for its change.
+   For red checks, follow step 1 and have the author report the updated head once the failure is resolved.
+   For pending checks, have the author use `gh pr checks <url> --required --watch --interval 60`.
+   For an unmet policy or permission the author cannot fix, tell the owner what is blocking the PR and
    leave the Run open. A correct verdict with green checks on a mergeable PR: send the author a follow-up that
    the review passed and asks it to turn on auto-merge only if the spec permits it, as its rules say for its
    repository:
@@ -63,9 +93,13 @@ approves, put the plan on the issue and pass it verbatim to the implementer.
    ```
    Report the pull request as reviewed, then report what the author says: merged, auto-merge on, or what the
    repository lacks for it, which the owner settles. You never merge nor turn on auto-merge yourself.
-   CodeRabbit is never a condition of its own: its findings count through the verdict, as in step 3.
+   Auto-merge on is not merged: the control plane follows it and wakes you, as the guide's Results say (issue #1053).
+   CodeRabbit is never a condition of its own: its findings count through the verdict, which the reviewer
+   profile says how to reach.
 6. Findings that make the change incorrect: if `review_stall.waiting_for_owner` is true, use the stop rule below.
-   Otherwise send them to the worker that made the change at once, without asking
+   Only a finding that blocks by the reviewer profile's rule makes it incorrect; an `incorrect` verdict where
+   none does is handled as `blocked` (below), never as a pass.
+   Otherwise send the proven ones to the worker that made the change at once, without asking
    the owner (owner, 2026-11-18, issue #871), as a follow-up on that Task, the findings pasted word for word:
    ```text
    hypomnema tasks follow-up <task_id> --note-file <file> --json
@@ -74,21 +108,41 @@ approves, put the plan on the issue and pass it verbatim to the implementer.
    uses `publish_branch` so the node records the updated head for the Run. When the
    follow-up is refused, create a fix Task with `"continues": "<task_id>"` whose spec lists them: it pushes into the
    same branch and pull request (issue #690).
-7. Have the updated pull request reviewed by a new review Task. Unlike the first round, its spec carries what the
-   rounds before found, so it can tell what was fixed: the pull request's URL and the spec as before, then
-   - `## Earlier review (Task <review_task_id>)`: that review's verdict and findings, pasted word for word;
+   An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull
+   request's Verification section (`gh pr edit <url> --body-file <file>`), with a commit when it needs a test.
+   When the author's answer leaves the pull request's head at the verdict's `Head:` (only the body changed), a new
+   review Task of that head is refused. Send the review Task itself a follow-up instead, with the author's answer
+   word for word, asking it to review the same head again:
+   ```text
+   hypomnema tasks follow-up <review_task_id> --note-file <file> --json
+   ```
+   Its new verdict at that head replaces the old one. Step 7's new review Task is for a head that moved.
+
+   A verdict of `blocked` is not a pass and not a fix round. When its cause is gone, create one new review Task
+   with the same spec and `## Blocked review (Task <review_task_id>)`, that review's summary word for word. When
+   the cause needs the owner (an account, a login), or the new review is blocked too, tell the owner in one line
+   what stops it and leave the Run and pull request open with auto-merge off.
+7. Request CodeRabbit on a fix round's new head only when a Critical or Major finding was fixed on an important
+   pull request. Use the same hourly limit and wait in step 1. The `review` command requests an incremental
+   review. Have the updated pull request, at its new head, reviewed by a new review Task. Unlike the first round, its spec carries
+   what the rounds before found, so it can tell what was fixed: the pull request's URL, `Head:` set to the updated head, and
+   the spec as before, then
+   - `## Earlier review (Task <review_task_id>)`: that review's verdict, its `Head:` and its findings, pasted word
+     for word;
    - `## The author's answer (Task <task_id>)`: the report the worker gave after the follow-up, word for word;
    - `## Still disputed`: each finding the author did not fix and said why, or none.
 
-   Ask the reviewer to say, for each earlier finding, whether it is fixed, still open or disputed, and to report
-   new findings as before.
-   <!-- Three rounds: Codex codex-rs/ext/guardian-reviewer/src/lib.rs:87 (MAX_REVIEW_ATTEMPTS = 3) and
-   oh-my-opencode packages/memory-core/src/reflection/completion-validation.ts:127 (MAX_REPAIR_ROUNDS = 3, then
-   stop); both run their rounds with no human approval in between. Hermes agent/background_review.py:249 caps the
-   iterations inside one review, not the rounds. No reference has a one-line report to the owner after the last
-   round (owner, 2026-11-18, issue #871). -->
-   After round 3, if any P0 or P1 remains, give the owner a one-line report with the verdict
-   and remaining blockers, then stop without waiting for an answer (issue #871). Leave the Run and pull request open
-   with auto-merge off and add no Task. The "Waiting for you" label may stay until work is added or the Run ends.
+   Size the review to the change. Round 1 was the full review at the code-ready head. From round 2, ask the
+   reviewer to check each earlier finding (fixed, still open or disputed) and only `git diff <reviewed_sha>..<head>`,
+   where `<reviewed_sha>` is the earlier `Head:`, and set `"effort": "medium"` on the Task. Review the whole change
+   again, at the usual effort, only for new behavior, a redesign or a large new diff. A head whose only change
+   since the reviewed head is a clean merge of the base, a `make migration-fix` rename of the change's migrations
+   or wording needs only a review of that diff, at `"effort": "medium"`, for its `review` status. Every verdict
+   names the head it covers.
+   After round 3, if any blocking finding remains, the control plane reports the verdict and remaining blockers in
+   the owner's Inbox (issues #871 and #1331). Use `inbox_comment` on the item named in the wake-up to post your own
+   recommendation and why. The owner can reply in the item's comments or in this chat with “one more round”,
+   “merge as is and open an issue for the rest”, or “stop”. End your turn without waiting for a reply. Leave the
+   Run and pull request open with auto-merge off and add no Task.
 
 Other findings go into your report as follow-ups; they do not hold the pull request back.

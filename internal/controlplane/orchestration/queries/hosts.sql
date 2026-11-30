@@ -34,14 +34,17 @@ SELECT * FROM repos ORDER BY name;
 DELETE FROM repos WHERE name = @name;
 
 -- name: UpsertConnection :exec
+-- @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
+-- choice while connecting again is set beside, with SetConnectionChats.
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    settings, created_at, updated_at)
-VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @settings, @now,
-    @now)
+    settings, chats, created_at, updated_at)
+VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @settings,
+    @chats, @now, @now)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
-    settings = excluded.settings, sign_in_failed = 0, updated_at = excluded.updated_at;
+    settings = excluded.settings, sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
+    updated_at = excluded.updated_at;
 
 -- name: SetConnectionSettings :execrows
 -- What the owner set beside the credential (issue #976): a BigQuery Connection's cap.
@@ -55,6 +58,16 @@ WHERE integration = @integration AND label = @label AND sign_in_failed <> @faile
 -- name: SetConnectionAccess :execrows
 -- What the account can do, action by action (issue #567). It is not a change of the Connection: updated_at stays.
 UPDATE connections SET access = @access WHERE integration = @integration AND label = @label;
+
+-- name: SetConnectionGitIdentity :execrows
+-- The account a git host Connection's token belongs to (issue #991), read with the token of the vault secret
+-- version @git_secret_version_id. It is kept only while that version is still the Connection's secret's current
+-- one, so a read that ends after a newer token's never overwrites the newer account. It is not a change of the
+-- Connection: updated_at stays.
+UPDATE connections SET git_name = @git_name, git_email = @git_email, git_secret_version_id = @git_secret_version_id
+WHERE integration = @integration AND label = @label
+  AND EXISTS (SELECT 1 FROM secrets
+              WHERE secrets.name = connections.secret AND secrets.current_version_id = @git_secret_version_id);
 
 -- name: SetConnectionProxy :execrows
 UPDATE connections SET proxy = @proxy, updated_at = @now WHERE integration = @integration AND label = @label;
@@ -74,7 +87,18 @@ VALUES (@id, @key_hash, @dispatch_id, @uses, @now);
 SELECT * FROM agent_sessions WHERE key_hash = @key_hash AND revoked_at IS NULL;
 
 -- name: RevokeAgentSessionsOfDispatch :execrows
-UPDATE agent_sessions SET revoked_at = @now WHERE dispatch_id = @dispatch_id AND revoked_at IS NULL;
+UPDATE agent_sessions SET revoked_at = @now, revoke_reason = @reason
+WHERE dispatch_id = @dispatch_id AND revoked_at IS NULL;
+
+-- name: RevokeAgentSessionsOfNode :exec
+-- The agent sessions of a removed node's Dispatches (issue #996).
+UPDATE agent_sessions SET revoked_at = @now, revoke_reason = @reason
+WHERE revoked_at IS NULL AND dispatch_id IN (SELECT id FROM dispatches WHERE node_id = CAST(@node_id AS TEXT));
+
+-- name: TouchAgentSession :exec
+-- A session's last use, written at most once an hour (issue #996).
+UPDATE agent_sessions SET last_used_at = CAST(@now AS INTEGER)
+WHERE id = @id AND (last_used_at IS NULL OR last_used_at <= CAST(@before AS INTEGER));
 
 -- name: ListDispatchesWithAgentSessions :many
 SELECT DISTINCT dispatch_id FROM agent_sessions WHERE revoked_at IS NULL ORDER BY dispatch_id;
@@ -138,3 +162,15 @@ JOIN runs ON runs.id = tasks.run_id
 JOIN repos ON repos.host = runs.repo_host AND repos.path = runs.repo
 WHERE dispatches.id = @dispatch_id AND repos.ssh_url IS NOT NULL
 ORDER BY repos.name LIMIT 1;
+
+-- name: DispatchCredentialsEnded :one
+-- Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
+-- revoked, or its node removed or being removed (a provider's machine deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read
+-- before the revocation and sent after it carries none. A Dispatch not found is not refused here.
+SELECT count(*) FROM dispatches d
+LEFT JOIN nodes n ON n.id = d.node_id
+LEFT JOIN tasks t ON t.id = d.task_id
+LEFT JOIN runs r ON r.id = t.run_id
+LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
+WHERE d.id = @dispatch_id
+  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL);

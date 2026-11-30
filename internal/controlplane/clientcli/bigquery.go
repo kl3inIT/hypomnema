@@ -87,7 +87,12 @@ func integrationsConnectServiceAccount(ctx context.Context, e *env, fs *flag.Fla
 			"service account's JSON key, or - for standard input (%s)", id)
 	}
 
-	body := openapi.NewAccountConnection{Datasets: &datasets}
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	body := openapi.NewAccountConnection{Datasets: &datasets, Chats: chats}
 
 	if file := str(fs, "key-file"); file != "" {
 		raw, err := e.read(file)
@@ -134,6 +139,8 @@ func integrationsConnectServiceAccount(ctx context.Context, e *env, fs *flag.Fla
 			e.printf("datasets %s, billed to %s, at most %s a query\n", strings.Join(b.Datasets, ", "),
 				b.BillingProject, binarySize(b.MaxBytesBilled))
 		}
+
+		printChats(ctx, e, id, c.Label, c.Chats)
 	})
 }
 

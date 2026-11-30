@@ -92,7 +92,7 @@ func (q *Queries) GetFollowUp(ctx context.Context, id string) (TaskFollowUp, err
 }
 
 const getRun = `-- name: GetRun :one
-SELECT id, objective, status, created_by, created_at, updated_at, finished_at, repo, base, coordinator_token_id, chat_id, repo_host, uses, bot_id, wake_after FROM runs WHERE id = ?1
+SELECT id, objective, status, created_by, created_at, updated_at, finished_at, repo, base, coordinator_token_id, chat_id, repo_host, uses, bot_id, wake_after, routed_by FROM runs WHERE id = ?1
 `
 
 func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
@@ -114,12 +114,13 @@ func (q *Queries) GetRun(ctx context.Context, id string) (Run, error) {
 		&i.Uses,
 		&i.BotID,
 		&i.WakeAfter,
+		&i.RoutedBy,
 	)
 	return i, err
 }
 
 const getRunWithBot = `-- name: GetRunWithBot :one
-SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
+SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, runs.routed_by, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
 FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
 WHERE runs.id = ?1
 `
@@ -149,6 +150,7 @@ func (q *Queries) GetRunWithBot(ctx context.Context, id string) (GetRunWithBotRo
 		&i.Run.Uses,
 		&i.Run.BotID,
 		&i.Run.WakeAfter,
+		&i.Run.RoutedBy,
 		&i.Bot,
 	)
 	return i, err
@@ -216,9 +218,9 @@ func (q *Queries) InsertFollowUp(ctx context.Context, arg InsertFollowUpParams) 
 
 const insertRun = `-- name: InsertRun :exec
 INSERT INTO runs (id, objective, status, created_by, repo, repo_host, base, coordinator_token_id, chat_id, uses,
-                  bot_id, created_at, updated_at)
+                  bot_id, routed_by, created_at, updated_at)
 VALUES (?1, ?2, 'open', ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-        ?10, ?11, ?11)
+        ?10, ?11, ?12, ?12)
 `
 
 type InsertRunParams struct {
@@ -232,6 +234,7 @@ type InsertRunParams struct {
 	ChatID             sql.NullString
 	Uses               sql.NullString
 	Bot                sql.NullString
+	RoutedBy           sql.NullString
 	Now                int64
 }
 
@@ -247,6 +250,7 @@ func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 		arg.ChatID,
 		arg.Uses,
 		arg.Bot,
+		arg.RoutedBy,
 		arg.Now,
 	)
 	return err
@@ -482,8 +486,53 @@ func (q *Queries) ListFollowUpsOfTask(ctx context.Context, taskID string) ([]Tas
 	return items, nil
 }
 
+const listFollowUpsOfTasks = `-- name: ListFollowUpsOfTasks :many
+SELECT id, task_id, note, asked_by, created_at FROM task_follow_ups
+WHERE task_id IN (/*SLICE:task_ids*/?)
+ORDER BY task_id, created_at, rowid
+`
+
+func (q *Queries) ListFollowUpsOfTasks(ctx context.Context, taskIds []string) ([]TaskFollowUp, error) {
+	query := listFollowUpsOfTasks
+	var queryParams []interface{}
+	if len(taskIds) > 0 {
+		for _, v := range taskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(taskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskFollowUp{}
+	for rows.Next() {
+		var i TaskFollowUp
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.Note,
+			&i.AskedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
-SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
+SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, runs.routed_by, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
 FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
 WHERE (CAST(?1 AS TEXT) = '' OR runs.status = ?1)
   AND (CAST(?2 AS TEXT) = '' OR runs.chat_id = ?2)
@@ -541,6 +590,69 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]ListRunsR
 			&i.Run.Uses,
 			&i.Run.BotID,
 			&i.Run.WakeAfter,
+			&i.Run.RoutedBy,
+			&i.Bot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsWithBotByID = `-- name: ListRunsWithBotByID :many
+SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, runs.routed_by, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
+FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
+WHERE runs.id IN (/*SLICE:run_ids*/?)
+`
+
+type ListRunsWithBotByIDRow struct {
+	Run Run
+	Bot string
+}
+
+func (q *Queries) ListRunsWithBotByID(ctx context.Context, runIds []string) ([]ListRunsWithBotByIDRow, error) {
+	query := listRunsWithBotByID
+	var queryParams []interface{}
+	if len(runIds) > 0 {
+		for _, v := range runIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(runIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunsWithBotByIDRow{}
+	for rows.Next() {
+		var i ListRunsWithBotByIDRow
+		if err := rows.Scan(
+			&i.Run.ID,
+			&i.Run.Objective,
+			&i.Run.Status,
+			&i.Run.CreatedBy,
+			&i.Run.CreatedAt,
+			&i.Run.UpdatedAt,
+			&i.Run.FinishedAt,
+			&i.Run.Repo,
+			&i.Run.Base,
+			&i.Run.CoordinatorTokenID,
+			&i.Run.ChatID,
+			&i.Run.RepoHost,
+			&i.Run.Uses,
+			&i.Run.BotID,
+			&i.Run.WakeAfter,
+			&i.Run.RoutedBy,
 			&i.Bot,
 		); err != nil {
 			return nil, err
@@ -687,6 +799,44 @@ func (q *Queries) ListUnfinishedTaskIDs(ctx context.Context, arg ListUnfinishedT
 	return items, nil
 }
 
+const moveOpenRuns = `-- name: MoveOpenRuns :many
+UPDATE runs SET chat_id = ?1, updated_at = ?2,
+    wake_after = coalesce((SELECT max(seq) FROM events WHERE run_id = runs.id), 0)
+WHERE chat_id = ?3 AND status = 'open'
+RETURNING id
+`
+
+type MoveOpenRunsParams struct {
+	ToChat   sql.NullString
+	Now      int64
+	FromChat sql.NullString
+}
+
+// The open Runs of a Bot's former main chat move to its new main chat (issue #1169), as BindRunToChat binds one:
+// the new chat is woken by their events from now on, and their coordinator token stays.
+func (q *Queries) MoveOpenRuns(ctx context.Context, arg MoveOpenRunsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, moveOpenRuns, arg.ToChat, arg.Now, arg.FromChat)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextTaskPosition = `-- name: NextTaskPosition :one
 SELECT CAST(coalesce(max(position), 0) + 1 AS INTEGER) AS next FROM tasks WHERE run_id = ?1
 `
@@ -796,6 +946,61 @@ func (q *Queries) SetTaskWaitingReason(ctx context.Context, arg SetTaskWaitingRe
 	return err
 }
 
+const succeededTasksOfOpenRuns = `-- name: SucceededTasksOfOpenRuns :many
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM tasks t JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND t.status = 'succeeded'
+ORDER BY t.run_id, t.position
+`
+
+// The Tasks whose pull request the control plane may follow after they succeeded (issue #1053).
+func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, succeededTasksOfOpenRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Position,
+			&i.Profile,
+			&i.Spec,
+			&i.Runtime,
+			&i.Model,
+			&i.Effort,
+			&i.Status,
+			&i.BlockedReason,
+			&i.FailureCount,
+			&i.Result,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.NotBefore,
+			&i.CancelRequestedAt,
+			&i.WaitingReason,
+			&i.Kind,
+			&i.AuthorVendor,
+			&i.Continues,
+			&i.PushBranch,
+			&i.StartFrom,
+			&i.PrBase,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const transitionRun = `-- name: TransitionRun :execrows
 UPDATE runs
 SET status = ?1, updated_at = ?2, finished_at = ?2
@@ -887,4 +1092,23 @@ func (q *Queries) UnfinishedTaskPushingTo(ctx context.Context, arg UnfinishedTas
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const voidOpenRunWakes = `-- name: VoidOpenRunWakes :exec
+UPDATE chat_messages SET delivered_at = ?1
+WHERE chat_messages.chat_id = ?2 AND chat_messages.delivered_at IS NULL
+  AND chat_messages.event_seq IN (SELECT e.seq FROM events e JOIN runs r ON r.id = e.run_id
+                                  WHERE r.chat_id = ?2 AND r.status = 'open')
+`
+
+type VoidOpenRunWakesParams struct {
+	Now    sql.NullInt64
+	ChatID string
+}
+
+// The wake-ups of the chat's open Runs that its pi was not given yet go to it no more (issue #1169): the Runs move
+// to the Bot's new main chat (MoveOpenRuns), whose pi reads them, and the former chat's pi may no longer change them.
+func (q *Queries) VoidOpenRunWakes(ctx context.Context, arg VoidOpenRunWakesParams) error {
+	_, err := q.db.ExecContext(ctx, voidOpenRunWakes, arg.Now, arg.ChatID)
+	return err
 }

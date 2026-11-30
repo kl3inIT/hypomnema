@@ -7,19 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"path"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/chatfile"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/storeutil"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/artifactpack"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
-	"github.com/kl3inIT/hypomnema/internal/shared/workspacefs"
 )
 
 // Chats with the coordinator on the server (issue #41, PR 3), after Omnara
@@ -86,7 +86,14 @@ type Chat struct {
 	// Usage is how full its context window is, nil before pi first reported it (issue #384).
 	Usage *ContextUsage
 	// LastLine is the first line of its latest message of the owner or its Bot, read in a list only (issue #471).
-	LastLine  string
+	LastLine string
+	// Routine says the chat was opened for a Routine's run, and Channel that it is a Lark chat: a person's or a
+	// group's at a Channel, one someone other than the owner wrote in, or another person's from before sender ids,
+	// titled "Lark: <name>" with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines
+	// (issue #923). Neither is ever a Bot's main chat, as OpenMausBot's main thread is never a routine's run nor a
+	// channel's thread (server/main-thread.ts, server/index.ts mainThreadTasks).
+	Routine   bool
+	Channel   bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -99,6 +106,21 @@ type ContextUsage struct {
 	Tokens  *int64
 	Window  int64
 	Percent *float64
+}
+
+// piReserveShare and piReserveFloor: pi compacts a chat once fewer than max(15% of the model's window, 16,384)
+// tokens are free, as omp (packages/agent/src/compaction/compaction.ts) and opencode
+// (packages/core/src/session/compaction.ts) reserve (issue #395). pi's own reserve is 16,384 whatever the window.
+const (
+	piReserveShare = 0.15
+	piReserveFloor = 16384
+)
+
+// CompactReserve is the reserve each chat's pi is given for a model with this window (pi's
+// compaction.modelOverrides reserveTokens), and so what the context meter shows pi compacting at, the window less
+// this (issue #1009). It is the one place the reserve is computed: pi's settings and the API both read it.
+func CompactReserve(window int64) int64 {
+	return max(int64(float64(window)*piReserveShare), piReserveFloor)
 }
 
 // SetChatContextUsage keeps pi's last report of the chat's context window (issue #384). The chat's updated_at stays:
@@ -150,7 +172,7 @@ func checkChatModel(ctx context.Context, q *store.Queries, m ChatModel) (ChatMod
 		return m, nil
 	}
 
-	provider, err := checkModel(ctx, q, botRuntime, m.Provider, m.Model, "")
+	provider, err := profilestore.CheckModelTx(ctx, q, botRuntime, m.Provider, m.Model, "")
 	if err != nil {
 		return ChatModel{}, err
 	}
@@ -230,6 +252,9 @@ type ChatMessage struct {
 	// Sender is who wrote a person's message when it was not the owner (issue #468); nil for the owner's and for
 	// every message that is not a person's.
 	Sender *ChatSender
+	// Recall is the owner's words a wake-up carries, which the turn it starts is recalled by (issue #805): his
+	// comment on an Inbox item, or its title and his prompt when he handed it over; empty for other messages.
+	Recall string
 	// DeliveredAt is when pi got an owner message or a wake-up.
 	DeliveredAt *time.Time
 	CreatedAt   time.Time
@@ -237,8 +262,7 @@ type ChatMessage struct {
 
 // ChatSender is a person other than the owner who wrote a chat message (issue #468): a person of a Channel, by
 // their id at the service and their name, as OpenMausBot keeps a message's sender {name, id} (server/store.ts).
-// A person message with no sender is the owner's. ID is empty for a message written before senders were kept,
-// whose writer is not known.
+// A person message with no sender is the owner's. ID is empty when the service did not say who wrote it.
 type ChatSender struct {
 	ID   string
 	Name string
@@ -273,58 +297,11 @@ type ChatApprovalAnswer struct {
 	DecidedAt *time.Time
 }
 
-// ChatAttachment is a file the owner attached to a message (issue #343), as t3code's chat attachment (name, size,
-// type) and OpenMausBot's file by path: the file was uploaded into the chat's Bot's folder, and pi reads it there.
-type ChatAttachment struct {
-	// Name is the file's name as the owner picked it.
-	Name string `json:"name"`
-	// Path is where it is in the Bot's folder: attachments/<chat id>/<file>.
-	Path string `json:"path"`
-	Size int64  `json:"size"`
-	// Type is its media type as the browser named it; empty when it named none.
-	Type string `json:"type,omitempty"`
-}
+// ChatAttachment is a file uploaded to a chat's Bot's folder for a message or an Inbox wake.
+type ChatAttachment = chatfile.Attachment
 
-// AttachmentsDir is the folder of a chat's attachments in its Bot's folder (issue #343), kept apart from the work
-// as Orca's agent-session-attachments and OpenMausBot's DATA_DIR/attachments are.
-func AttachmentsDir(chatID string) string { return "attachments/" + chatID }
-
-// maxAttachmentField bounds an attachment's name and type.
-const maxAttachmentField = 255
-
-func (a ChatAttachment) check(chatID string) error {
-	dir, file := path.Split(a.Path)
-
-	switch {
-	case dir != AttachmentsDir(chatID)+"/" || file == "" || file == "." || file == ".." || !plainLine(file):
-		return fmt.Errorf("%w: an attachment is a file of %s, not %q", ErrInvalid, AttachmentsDir(chatID), a.Path)
-	case strings.TrimSpace(a.Name) == "":
-		return fmt.Errorf("%w: an attachment needs its name", ErrInvalid)
-	case len(a.Name) > maxAttachmentField || len(a.Type) > maxAttachmentField:
-		return fmt.Errorf("%w: an attachment's name and type are at most %d bytes", ErrInvalid, maxAttachmentField)
-	case !plainLine(a.Name) || !plainLine(a.Type):
-		return fmt.Errorf("%w: an attachment's name and type are one line of text", ErrInvalid)
-	case a.Size < 0 || a.Size > workspacefs.MaxUpload:
-		return fmt.Errorf("%w: an attachment is at most %d MiB", ErrInvalid, workspacefs.MaxUpload>>20)
-	}
-
-	return nil
-}
-
-// plainLine says whether s is UTF-8 without a control character, so that a name is one line of what pi is given.
-func plainLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-
-	return true
-}
+// AttachmentsDir is where files attached in a chat are uploaded in its Bot's folder.
+func AttachmentsDir(chatID string) string { return chatfile.Dir(chatID) }
 
 // WakeEvent is what a wake-up's event says (issue #303, for the web's
 // wake-up cards, after t3code's TimelineSystemDivider): it is read from the
@@ -388,8 +365,9 @@ func (s *Service) CreateChatWithID(ctx context.Context, id, bot, title string, m
 
 // StartMainChat is CreateChatWithID for the web's New chat and the CLI's --new or /new (issue #471): the chat made
 // becomes its Bot's main chat, the one a click on the Bot opens, as OpenClaw's /new starts a new session under the
-// agent's main key (docs/concepts/session.md). The Bot's former main chat stays as it was, with its id and whatever
-// still runs in it; it is only no longer the Bot's row. Lark's chats and a Routine's never take this path.
+// agent's main key (docs/concepts/session.md). The Bot's former main chat stays as it was, with its id and its
+// history; it is only no longer the Bot's row, and its open Runs move to the chat made (issue #1169, moveMainRunsTx).
+// Lark's chats and a Routine's never take this path.
 func (s *Service) StartMainChat(ctx context.Context, id, bot, title string, m ChatModel) (Chat, error) {
 	chat, _, err := s.createChat(ctx, id, bot, title, m, moveMain)
 	return chat, err
@@ -493,6 +471,11 @@ func (s *Service) createChatTx(ctx context.Context, q *store.Queries, now int64,
 		if err := q.SetBotMainChat(ctx, store.SetBotMainChatParams{ChatID: nullString(id), Bot: bot}); err != nil {
 			return "", false, err
 		}
+
+		// The open Runs of the former main chat move with it (issue #1169).
+		if err := moveMainRunsTx(ctx, q, now, row.MainChat.String, id); err != nil {
+			return "", false, err
+		}
 	}
 
 	return id, true, nil
@@ -500,17 +483,78 @@ func (s *Service) createChatTx(ctx context.Context, q *store.Queries, now int64,
 
 // GetChat returns one chat.
 func (s *Service) GetChat(ctx context.Context, id string) (Chat, error) {
-	row, err := s.read().GetChat(ctx, id)
+	q := s.read()
+
+	row, err := q.GetChat(ctx, id)
 	if err != nil {
 		return Chat{}, notFound(err, "chat", id)
 	}
 
-	return chatFromRow(row), nil
+	marks, err := q.GetChatMarks(ctx, id)
+	if err != nil {
+		return Chat{}, notFound(err, "chat", id)
+	}
+
+	c := chatFromRow(row)
+	c.Routine, c.Channel = marks.Routine != 0, marks.Channel != 0
+
+	return c, nil
+}
+
+// SetMainChat makes one of a Bot's chats its main chat, the one a click on the Bot opens and the web and the CLI
+// write to (issue #923): the owner's Set as main chat, as OpenMausBot's "Set as main thread" stores the bot's
+// mainThreadChoice (server/routes/bot-patch.ts). A chat that is not the Bot's, a Routine's chat and a Lark chat are
+// refused, as OpenMausBot refuses a routine's run, another bot's thread and one its resolver cannot pick, alike
+// (server/routes/bot-patch.test.ts). The Bot's former main chat stays as it was, but for its open Runs, which move to
+// the chat set (issue #1169, moveMainRunsTx).
+func (s *Service) SetMainChat(ctx context.Context, bot, chatID string) (Bot, error) {
+	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		former, err := q.GetBot(ctx, bot)
+		if err != nil {
+			return notFound(err, "bot", bot)
+		}
+
+		row, err := q.GetChat(ctx, chatID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		// A chat that is not there is refused as another Bot's is, as OpenMausBot answers both with one 400.
+		if err != nil || row.BotID != bot {
+			return fmt.Errorf("%w: chat %s is not one of bot %s's chats", ErrInvalid, chatID, bot)
+		}
+
+		marks, err := q.GetChatMarks(ctx, chatID)
+		if err != nil {
+			return err
+		}
+
+		switch {
+		case marks.Routine != 0:
+			return fmt.Errorf("%w: chat %s is a Routine's run; a Routine's chat is never a main chat", ErrInvalid,
+				chatID)
+		case marks.Channel != 0:
+			return fmt.Errorf("%w: chat %s is a Lark chat, which is never a main chat", ErrInvalid, chatID)
+		}
+
+		if err := q.SetBotMainChat(ctx, store.SetBotMainChatParams{ChatID: nullString(chatID), Bot: bot}); err != nil {
+			return err
+		}
+
+		// The open Runs of the former main chat move with it (issue #1169).
+		return moveMainRunsTx(ctx, q, now, former.MainChat.String, chatID)
+	}); err != nil {
+		return Bot{}, fmt.Errorf("setting the main chat of bot %s: %w", bot, err)
+	}
+
+	return s.GetBot(ctx, bot)
 }
 
 // ListChats returns a page of the chats, of one Bot when bot names one, the most recently active first, after
-// skipping offset of them, each with its last line. The first page also carries every Bot's main chat and every chat
-// an Approval waits in, whatever their age (queries/chats.sql ListChats).
+// skipping offset of them, each with its last line and its marks. The first page also carries every Bot's main chat,
+// every chat an Approval waits in and the chat a Bot with no main chat opens, its latest that is not a Routine's run
+// (issue #923), whatever their age
+// (queries/chats.sql ListChats).
 func (s *Service) ListChats(ctx context.Context, bot string, limit, offset int) ([]Chat, error) {
 	rows, err := s.read().ListChats(ctx, store.ListChatsParams{
 		Bot: bot, Lim: int64(pageLimit(limit)), Skip: int64(max(offset, 0)),
@@ -523,6 +567,7 @@ func (s *Service) ListChats(ctx context.Context, bot string, limit, offset int) 
 	for _, r := range rows {
 		c := chatFromRow(r.Chat)
 		c.LastLine = lastLine(r.LastText)
+		c.Routine, c.Channel = r.Routine != 0, r.Channel != 0
 		out = append(out, c)
 	}
 
@@ -530,7 +575,7 @@ func (s *Service) ListChats(ctx context.Context, bot string, limit, offset int) 
 }
 
 // DeleteChat deletes a chat for good (issue #484), as OpenMausBot deletes a room, Hermes a session and opencode a
-// session, with no archive: its messages, setup changes, artifacts and Lark chat go; ended Runs, Routines' runs and
+// session, with no archive: its messages, setup changes, Connection requests, artifacts and Lark chat go; ended Runs, Routines' runs and
 // approvals made in it stay and lose the chat; its gateway keys are revoked and kept. A Bot's main chat deleted
 // leaves the Bot without one until the next message from the web or the CLI makes another (issue #471). A chat a Routine tells its runs
 // in, or whose Routine's run is live, is refused, as OpenMausBot refuses a working room (409): the Routine is removed
@@ -556,6 +601,9 @@ func (s *Service) DeleteChat(ctx context.Context, id string) (Chat, error) {
 	if err != nil {
 		return Chat{}, fmt.Errorf("deleting chat %s: %w", id, err)
 	}
+
+	// A pi's token bound to the chat ends with it (issue #996), once the delete is committed.
+	s.endBotTokens(func(b botToken) bool { return b.chat == id })
 
 	return chat, nil
 }
@@ -597,6 +645,11 @@ func (s *Service) deleteChatTx(ctx context.Context, tx *sql.Tx, q *store.Queries
 		return fmt.Errorf("%w: chat %s has open Runs; settle them before deleting the chat", ErrConflict, id)
 	}
 
+	// What a Bot was doing in the chat is given back (issue #1004).
+	if err := s.inbox.EndAttemptsTx(ctx, q, now, inboxstore.WorkChat, id, "the chat was deleted"); err != nil {
+		return err
+	}
+
 	blobs, err := q.ListArtifactBlobsOfChat(ctx, id)
 	if err != nil {
 		return err
@@ -607,20 +660,34 @@ func (s *Service) deleteChatTx(ctx context.Context, tx *sql.Tx, q *store.Queries
 		func(ctx context.Context, id string) error { return routinestore.DetachFromChatTx(ctx, q, id) },
 		q.DetachApprovalsFromChat,
 		func(ctx context.Context, id string) error {
-			if s.chatKeys == nil {
+			if s.gatewayKeys == nil {
 				return nil
 			}
 
-			return s.chatKeys(ctx, tx, id, now)
+			return s.gatewayKeys.RevokeDeletedChatKeysTx(ctx, tx, id, now)
 		},
 		q.DeleteSetupChangesOfChat,
+		q.DeleteConnectionRequestsOfChat,
 		func(ctx context.Context, id string) error { return channelstore.DeleteChannelChatOfChatTx(ctx, q, id) },
+		// An Inbox item's own chat is no more (issue #1111): the next hand-over opens another.
+		func(ctx context.Context, id string) error { return q.ClearTodoChats(ctx, nullString(id)) },
 		q.ClearMainChat, q.DeleteArtifactsOfChat, q.DeleteChatQueue, q.DeleteChatMessages, q.DeleteChat,
 	}
+
+	// The sealed copies of its links' tokens go with the links its artifacts take (issue #996).
+	shareSecrets, err := q.ListShareSecretsOfChat(ctx, id)
+	if err != nil {
+		return fmt.Errorf("listing the links of chat %s: %w", id, err)
+	}
+
 	for _, step := range steps {
 		if err := step(ctx, id); err != nil {
 			return err
 		}
+	}
+
+	if err := s.deleteShareSecrets(ctx, tx, shareSecrets); err != nil {
+		return err
 	}
 
 	if len(blobs) == 0 {
@@ -704,6 +771,15 @@ func (s *Service) AddChatMessageParts(ctx context.Context, chatID string, role C
 	return msgs[0], nil
 }
 
+// ChatVia records how a person's message reached the server. Its zero value means unknown.
+type ChatVia string
+
+const (
+	ChatViaWeb     ChatVia = "web"
+	ChatViaAPI     ChatVia = "api"
+	ChatViaChannel ChatVia = "channel"
+)
+
 // NewChatMessage is a message to append.
 type NewChatMessage struct {
 	Role ChatRole
@@ -716,6 +792,8 @@ type NewChatMessage struct {
 	// Sender is who wrote a person's message when it is not the owner (issue #468), and only a person's: a role
 	// owner message is a person's, the owner's or a Channel person's.
 	Sender *ChatSender
+	// Via is the source of a person's message, set by the server at ingress.
+	Via ChatVia
 }
 
 func (m NewChatMessage) check(chatID string) error {
@@ -739,7 +817,7 @@ func (m NewChatMessage) check(chatID string) error {
 	}
 
 	for _, a := range m.Attachments {
-		if err := a.check(chatID); err != nil {
+		if err := a.Check(chatID); err != nil {
 			return err
 		}
 	}
@@ -783,7 +861,7 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 
 			seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
 				ChatID: chatID, Role: string(m.Role), Kind: string(m.Kind), Text: m.Text, Parts: stored,
-				Attachments: files, SenderID: senderID, SenderName: senderName, Now: now,
+				Attachments: files, SenderID: senderID, SenderName: senderName, Via: nullString(string(m.Via)), Now: now,
 			})
 			if err != nil {
 				return fmt.Errorf("inserting a message: %w", err)
@@ -944,6 +1022,7 @@ func chatMessage(r store.ChatMessage) ChatMessage {
 		EventSeq:    r.EventSeq.Int64,
 		ApprovalID:  r.ApprovalID.String,
 		Sender:      senderOf(r.SenderID, r.SenderName),
+		Recall:      r.Recall.String,
 		DeliveredAt: optionalTime(r.DeliveredAt), CreatedAt: millis(r.CreatedAt),
 	}
 }
@@ -970,18 +1049,56 @@ func (s *Service) ChatTurn(ctx context.Context, chatID string) (string, error) {
 // the owner, a wake-up (a Run's events, a Routine's run, an Approval answered after its request ended) and a
 // message whose writer is not known each end his turn, whether pi has it yet or not, as OpenMausBot lets the last
 // sender decide (server/host/outside-lineage.ts) and OpenClaw never counts a wake as an owner turn
-// (docs/plugins/tool-plugins.md). A chat with no such message is no turn of his.
+// (docs/plugins/tool-plugins.md). A chat with no such message is no turn of his. In an Inbox item's chat (issue
+// #1229), his own words typed in the Inbox (his prompt as he hands the item over, his comment) are his turn as his
+// message is, and so is the hand-off that marked the chat for him.
 func (s *Service) OwnerTurn(ctx context.Context, chatID string) (bool, error) {
-	last, err := s.read().LastTurnInput(ctx, chatID)
+	t, err := whoseTurn(ctx, s.read(), chatID)
+
+	return t.owner(), err
+}
+
+// whose is whose a chat's turn is now.
+type whose struct {
+	// own: the last input is the owner's own words, his message in the chat or what he typed in the Inbox for the
+	// item (decision 7 of issue #1229), as OpenClaw takes owner status from the verified sender
+	// (src/auto-reply/command-auth.ts) and OpenMausBot's answersOwnersLine a line he wrote (server/cloud-lending.ts).
+	own bool
+	// marked is the item the chat's mark is for, when the last input is the hand-off that marked it and nobody else's
+	// input ever came in the chat (issue #1229, rules 1 to 3); empty otherwise.
+	marked string
+}
+
+// owner says the turn is the owner's, which his own accounts are used on (OwnerTurn).
+func (w whose) owner() bool { return w.own || w.marked != "" }
+
+// lineFor says whether a Bot passing the item todo on from this turn passes it on the owner's line (issue #1229, rules 1
+// and 5): his own words are behind any item it passes, as his message is; a mark only behind the item it is for, as
+// OpenMausBot's handsOnLending reaches "never further than this turn itself can" (server/host/cloud-lending-turns.ts).
+func (w whose) lineFor(todo string) bool { return w.own || (w.marked != "" && w.marked == todo) }
+
+// whoseTurn reads whose turn a chat is, in the caller's transaction or read. The mark (issue #1229) is the control
+// plane's record that a Bot passed an Inbox item into the chat on the owner's line, as OpenMausBot's harness records
+// forOwner on the work it hands on and OpenClaw spawnedBySenderIsOwner on a child
+// (src/agents/subagents/spawn/spawn-parent-lineage.ts), never the model: it holds in that chat for that item, and keeps
+// no timer. A Run's events there are no turn of his and leave it; anyone else's input clears it for good
+// (LastTurnInput).
+func whoseTurn(ctx context.Context, q *store.Queries, chatID string) (whose, error) {
+	last, err := q.LastTurnInput(ctx, chatID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return whose{}, nil
 	}
 
 	if err != nil {
-		return false, fmt.Errorf("reading whose turn chat %s is: %w", chatID, err)
+		return whose{}, fmt.Errorf("reading whose turn chat %s is: %w", chatID, err)
 	}
 
-	return ChatRole(last.Role) == ChatOwner && !last.SenderID.Valid, nil
+	w := whose{own: (ChatRole(last.Role) == ChatOwner && !last.SenderID.Valid) || last.WakeBy.String == wakeByOwner}
+	if last.WakeBy.String == wakeByBotForOwner && last.OwnerOnly == 1 {
+		w.marked = last.WakeTodo.String
+	}
+
+	return w, nil
 }
 
 func (s *Service) ReadRun(ctx context.Context, chatID string) (bool, error) {
@@ -1079,12 +1196,7 @@ func (s *Service) wakeChat(ctx context.Context, chatID string) (int, error) {
 	added := 0
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		after, err := q.ChatWokenAfter(ctx, chatID)
-		if err != nil {
-			return fmt.Errorf("reading the wake-ups of chat %s: %w", chatID, err)
-		}
-
-		rows, err := q.ChatRunEvents(ctx, store.ChatRunEventsParams{ChatID: nullString(chatID), After: after, Lim: wakeScan})
+		rows, err := q.ChatRunEvents(ctx, store.ChatRunEventsParams{ChatID: nullString(chatID), Lim: wakeScan})
 		if err != nil {
 			return fmt.Errorf("reading the events of chat %s: %w", chatID, err)
 		}
@@ -1131,7 +1243,11 @@ func wakeText(e store.Event) string {
 		switch to := str("to"); to {
 		case "succeeded", "failed", "blocked", "canceled":
 			if review, ok := p["review"].(map[string]any); ok {
-				return reviewWakeText(e, review)
+				return reviewWakeText(e, review, str("review_inbox_item"))
+			}
+
+			if to == "blocked" && str("reason") == string(BlockedPolicyRefusal) {
+				return refusalWakeText(e, str)
 			}
 
 			if to == "blocked" && str("reason") != "" {
@@ -1147,6 +1263,10 @@ func wakeText(e store.Event) string {
 				e.TaskID.String, e.QuestionID.String, e.QuestionID.String)
 		}
 	case EventEscalation:
+		if str("kind") == string(EscalationPullRequest) {
+			return pullRequestWakeText(e, p)
+		}
+
 		return fmt.Sprintf("Escalation (%s) on task %s of run %s: hypomnema tasks show %s --json", str("kind"),
 			e.TaskID.String, e.RunID.String, e.TaskID.String)
 	case EventRunFinished, EventRunCanceled:
@@ -1159,10 +1279,48 @@ func wakeText(e store.Event) string {
 	return ""
 }
 
-func reviewWakeText(e store.Event, review map[string]any) string {
+// refusalWakeText tells the coordinator a provider refused a Task's worker for its safety policy (issue #1413): what
+// to tell the owner, and that only the owner lets the Task go on. The coordinator does nothing to get past it: no
+// reopen, no replacement Task, no reworded work, as Codex offers no way round its typed refusal and never retries it
+// (codex-rs/protocol/src/error.rs, RetryPolicy::Never).
+func refusalWakeText(e store.Event, str func(string) string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Task %s of run %s is blocked (policy_refusal): the provider refused the worker's request for its "+
+		"safety policy.", e.TaskID.String, e.RunID.String)
+
+	if m := str("message"); m != "" {
+		fmt.Fprintf(&b, " Its message: %q.", m)
+	}
+
+	if m := str("model"); m != "" {
+		fmt.Fprintf(&b, " Model: %s.", m)
+	}
+
+	if a := str("account"); a != "" {
+		fmt.Fprintf(&b, " Account: %s.", a)
+	}
+
+	b.WriteString(" Tell the owner, with the provider's message")
+
+	if u := str("access_url"); u != "" {
+		fmt.Fprintf(&b, " and where to ask for access: %s", u)
+	}
+
+	fmt.Fprintf(&b, ". Do not reopen the Task, create a replacement, or reword the work to get past the refusal: "+
+		"only the owner can let it continue. Read it: hypomnema tasks show %s --json", e.TaskID.String)
+
+	return b.String()
+}
+
+func reviewWakeText(e store.Event, review map[string]any, item string) string {
 	action := "Run stalled after review; follow the coordinator's review reference."
 	if review["waiting_for_owner"] == true {
-		action = "Review limit reached. Leave the Run waiting for the owner; add no Task and report the verdict and findings."
+		action = "Review limit reached. Leave the Run open and add no Task."
+		if item != "" {
+			action += fmt.Sprintf(" Post your own recommendation and reason on Inbox item %s with inbox_comment, "+
+				"then end your turn without waiting for a reply.", item)
+		}
 	}
 
 	return fmt.Sprintf("Review Task %s of run %s: %s on %s (mergeable: %s, merge state: %s, required checks: %s). "+

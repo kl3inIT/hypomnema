@@ -2,11 +2,14 @@ package modelgateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -53,22 +56,23 @@ func (g subscriptionSearch) Search(ctx context.Context, provider, query string, 
 
 	var (
 		runtime string
+		model   forModel
 		attempt searchAttempt
 	)
 
 	switch provider {
 	case websearch.ProviderCodex:
-		runtime = codexRuntime
+		runtime, model = codexRuntime, unlistedModel(codex.SearchModel)
 		attempt = func(token AccountToken) ([]websearch.Result, *http.Response, error) {
 			return s.codexSearch(ctx, token, query, limit)
 		}
 	case websearch.ProviderClaude:
-		runtime = claudeAccountRuntime
+		runtime, model = claudeAccountRuntime, unlistedModel(claude.SearchModel)
 		attempt = func(token AccountToken) ([]websearch.Result, *http.Response, error) {
 			return s.claudeSearch(ctx, token, query, limit)
 		}
 	case websearch.ProviderAntigravity:
-		runtime = antigravityRuntime
+		runtime, model = antigravityRuntime, unlistedModel(antigravity.SearchModel)
 		attempt = func(token AccountToken) ([]websearch.Result, *http.Response, error) {
 			return s.antigravitySearch(ctx, token, query, limit)
 		}
@@ -76,16 +80,18 @@ func (g subscriptionSearch) Search(ctx context.Context, provider, query string, 
 		return nil, fmt.Errorf("%w: no subscription search %q", websearch.ErrInvalid, provider)
 	}
 
-	return s.searchUnder(ctx, runtime, attempt)
+	return s.searchUnder(ctx, runtime, model, attempt)
 }
 
-// searchUnder runs a search under the accounts of a runtime in their order,
-// the next one asked when one is refused as chat moves on. A refusal is
+// searchUnder runs a search on model under the accounts of a runtime in their
+// order, the next one asked when one is refused as chat moves on. A refusal is
 // given to the web search package with its status and wait, for its rest.
-func (s *Server) searchUnder(ctx context.Context, runtime string, attempt searchAttempt) ([]websearch.Result, error) {
+func (s *Server) searchUnder(
+	ctx context.Context, runtime string, model forModel, attempt searchAttempt,
+) ([]websearch.Result, error) {
 	var found []websearch.Result
 
-	resp, err := s.underAccounts(ctx, runtime, "", nil, func(token AccountToken) (*http.Response, error) {
+	resp, err := s.tryAccounts(ctx, runtime, model, "", nil, func(token AccountToken) (*http.Response, error) {
 		results, refusal, err := attempt(token)
 		if err != nil || refusal != nil {
 			return refusal, err
@@ -94,9 +100,18 @@ func (s *Server) searchUnder(ctx context.Context, runtime string, attempt search
 		found = results
 
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
-	})
+	}, nil)
+
+	var cooling *CoolingError
 
 	switch {
+	case errors.As(err, &cooling):
+		// Every account rests: the search rests as a 429 does, saying why the first account free again rests and
+		// the provider's words for it (issue #1305), not a plain rate limit.
+		return nil, websearch.AccountRefused(http.StatusTooManyRequests, cooling.Until.Sub(s.svc.clock.Now()),
+			string(cmp.Or(cooling.Code, CoolingUnknown)), cooling.Reason)
+	case errors.Is(err, ErrModelNotServed):
+		resp = modelNotServed(model.name, runtime)
 	case errors.Is(err, ErrNoAccount):
 		return nil, fmt.Errorf("%w: %w", websearch.ErrNoAccount, err)
 	case err != nil:
@@ -116,7 +131,50 @@ func (s *Server) searchUnder(ctx context.Context, runtime string, attempt search
 		wait = time.Duration(secs) * time.Second
 	}
 
-	return nil, websearch.Refused(resp.StatusCode, wait, errorText(body))
+	// The provider's own refusal of the search says why too: the code its adapter read while the provider's
+	// structured reason was known (withCoolingCode), else as every adapter reads a refusal.
+	code := refusalCoolingCode(body)
+	if code == "" {
+		code = classifyFailure(resp.StatusCode, providerCodes(body), string(body))
+	}
+
+	return nil, websearch.AccountRefused(resp.StatusCode, wait, string(code), errorText(body))
+}
+
+// withCoolingCode puts why a refusal rests its account into the refusal's error body (cooling_code), for a caller
+// that reads only the body (searchUnder).
+func withCoolingCode(resp *http.Response, code CoolingCode) *http.Response {
+	var body errorBody
+
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if json.Unmarshal(raw, &body) != nil {
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+
+		return resp
+	}
+
+	body.Error.CoolingCode = code
+	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
+	resp.Body = io.NopCloser(bytes.NewReader(encoded))
+
+	return resp
+}
+
+// refusalCoolingCode is the cooling_code a refusal's error body carries (withCoolingCode); empty when none, or one
+// outside the set.
+func refusalCoolingCode(body []byte) CoolingCode {
+	var refusal errorBody
+	if json.Unmarshal(body, &refusal) != nil {
+		return ""
+	}
+
+	if slices.Contains(CoolingCodes(), refusal.Error.CoolingCode) {
+		return refusal.Error.CoolingCode
+	}
+
+	return ""
 }
 
 // readSearch reads a search's answer, within maxSearchAnswer.
@@ -139,7 +197,8 @@ func readSearch(resp *http.Response) ([]byte, error) {
 func (s *Server) codexSearch(
 	ctx context.Context, token AccountToken, query string, limit int,
 ) ([]websearch.Result, *http.Response, error) {
-	resp, err := s.codexCall(ctx, &token, codex.Request{Body: codex.SearchBody(query, limit)})
+	resp, err := s.codexCall(ctx, &token, unlistedModel(codex.SearchModel),
+		codex.Request{Body: codex.SearchBody(query, limit)})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -202,12 +261,12 @@ func (s *Server) claudeSearch(
 		req.Header.Set("X-App", claudeApp)
 		req.Header.Set("X-Stainless-Retry-Count", "0")
 
-		return s.claudeDo(token, req)
+		return s.claudeDo(token, req, s.client)
 	}
 
 	resp, err := send(token)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
-		resp, err = s.retryRefusedAccount(ctx, resp, &token, false, send)
+		resp, err = s.retryRefusedAccount(ctx, resp, &token, forModel{}, false, send)
 	}
 
 	if err != nil {
@@ -215,7 +274,6 @@ func (s *Server) claudeSearch(
 	}
 
 	now := s.svc.clock.Now()
-	resetsAt := claudeResetsAt(resp, now)
 	status := resp.StatusCode
 
 	raw, err := readSearch(resp)
@@ -225,7 +283,7 @@ func (s *Server) claudeSearch(
 
 	if status != http.StatusOK {
 		failure := claude.ParseFailure(status, raw)
-		failure.ResetsAt = resetsAt
+		failure.ResetsAt = claudeResetsAt(resp, raw, now, claudeCode(failure, resp.Header))
 
 		return nil, claudeRefusal(failure, now), nil
 	}
@@ -280,7 +338,7 @@ func (s *Server) antigravitySearch(
 
 	resp, err := send(token)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
-		resp, err = s.retryRefusedAccount(ctx, resp, &token, false, send)
+		resp, err = s.retryRefusedAccount(ctx, resp, &token, forModel{}, false, send)
 	}
 
 	if errors.Is(err, ErrAccountResting) {
@@ -305,7 +363,11 @@ func (s *Server) antigravitySearch(
 			kind = typeRateLimit
 		}
 
-		return nil, openAIError(f.Status, kind, f.Code, f.Message, f.RetryAfter), nil
+		// Why Google refused, read while ErrorInfo's reason is still known (issue #1305): the answer passed on
+		// carries only its status word, so the code goes with it.
+		refusal := openAIError(f.Status, kind, f.Code, f.Message, f.RetryAfter)
+
+		return nil, withCoolingCode(refusal, antigravityLimitCode(f, f.RetryAfter)), nil
 	}
 
 	found, err := antigravity.ParseSearch(raw, limit)

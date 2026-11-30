@@ -12,6 +12,7 @@ package muse
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Selectors, Muse-Chat-MCP's (muse-driver.mjs:32-45) and www's (dom.py:16-22).
@@ -60,6 +61,25 @@ var pageState = fmt.Sprintf(`(() => {
     login: !ta && %[6]s.some(h => body.toLowerCase().includes(h)),
   };
 })()`, q(selComposer), q(selHydration), q(selMessage), q(selBubble), q(connectingHit), jsList(loginHints))
+
+// shownPrefix is how much of a prompt the page must show: www's _live_continuation looks for the last user turn's
+// first 80 characters (drivers/browser/driver.py:672-687).
+const shownPrefix = 80
+
+// shows says whether the page's text holds text's start, white space folded on both sides (www's
+// _live_continuation, drivers/browser/driver.py:682-684, compares the text as given; the folding is ours, as a
+// prompt's line breaks may render as spaces).
+func shows(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > shownPrefix {
+		text = strings.TrimSpace(string(r[:shownPrefix]))
+	}
+
+	return fmt.Sprintf(`(() => {
+  const body = document.body ? document.body.innerText : '';
+  return body.replace(/\s+/g, ' ').includes(%s);
+})()`, q(text))
+}
 
 // softNewThread opens a blank thread with the page's own router (www's
 // SOFT_NEW_THREAD): a full navigation reloads the app and its workspace's
@@ -148,28 +168,38 @@ var chatState = fmt.Sprintf(`(() => {
   };
 })()`, q(selMessage), q(selBubble), q(selApproval), q(selError), q(selComposer), q(selStop), jsList(stallHints))
 
-// readAnswer reads the last answer: its text, and the links and media inside
-// it (MCP's readChat at muse-driver.mjs:539-555, www's LAST_BUBBLE_MEDIA),
-// saying which selector found it.
-var readAnswer = fmt.Sprintf(`(() => {
+// readAnswer reads the answer a question got: every message from the from-th
+// on, from being how many the thread showed before the send, their texts joined and the links and
+// media inside them in order (MCP's readChat at muse-driver.mjs:539-555 and
+// www's LAST_BUBBLE_MEDIA read the last message only; Muse may end a list
+// with a link card of its own, which alone is not the answer: owner,
+// 2026-11-28, issue #1292), saying which selector found it. At least the
+// last message is read, for an answer that grew in place.
+func readAnswer(from int) string {
+	return fmt.Sprintf(`(() => {
   let matched = 'message-item';
   let answers = [...document.querySelectorAll(%[1]s)];
   if (!answers.length) { matched = 'bubble'; answers = [...document.querySelectorAll(%[2]s)]; }
   if (!answers.length) return {matched: 'none', text: '', links: [], media: []};
-  const b = answers[answers.length - 1];
-  const links = [], media = [], seen = new Set();
-  b.querySelectorAll('a[href]').forEach(a => {
-    if (/^https?:/i.test(a.href) && !seen.has(a.href)) {
-      seen.add(a.href);
-      links.push({url: a.href, text: (a.innerText || '').trim().slice(0, 300)});
-    }
+  const from = Math.min(%[3]d, answers.length - 1);
+  const texts = [], links = [], media = [], seen = new Set();
+  answers.slice(from).forEach(b => {
+    const t = (b.innerText || '').trim();
+    if (t) texts.push(t);
+    b.querySelectorAll('a[href]').forEach(a => {
+      if (/^https?:/i.test(a.href) && !seen.has(a.href)) {
+        seen.add(a.href);
+        links.push({url: a.href, text: (a.innerText || '').trim().slice(0, 300)});
+      }
+    });
+    b.querySelectorAll('img, video, source').forEach(m => {
+      const u = m.currentSrc || m.src || '';
+      if (/^(https?:|blob:)/i.test(u) && !seen.has(u)) { seen.add(u); media.push(u); }
+    });
   });
-  b.querySelectorAll('img, video, source').forEach(m => {
-    const u = m.currentSrc || m.src || '';
-    if (/^(https?:|blob:)/i.test(u) && !seen.has(u)) { seen.add(u); media.push(u); }
-  });
-  return {matched: matched, text: (b.innerText || '').trim(), links: links, media: media};
-})()`, q(selMessage), q(selBubble))
+  return {matched: matched, text: texts.join('\n\n'), links: links, media: media};
+})()`, q(selMessage), q(selBubble), max(from, 0))
+}
 
 // threadPath is the page's path.
 const threadPath = `location.pathname`
@@ -221,14 +251,14 @@ var (
   const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const b = [...document.querySelectorAll(%s)].find(visible)
     || [...document.querySelectorAll('button,[role=button]')]
-      .find(e => visible(e) && (e.getAttribute('aria-label') || '').trim() === 'Settings');
+      .find(e => visible(e) && ['Settings', 'Cài đặt'].includes((e.getAttribute('aria-label') || '').trim()));
   if (!b) return null;
   const r = b.getBoundingClientRect();
   return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
 })()`, q(selSettings))
 	settingsItem = `(() => {
   const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
-  const exact = e => (e.textContent || '').trim() === 'Settings';
+  const exact = e => ['Settings', 'Cài đặt'].includes((e.textContent || '').trim());
   const b = [...document.querySelectorAll('[role=menuitem]')]
     .find(e => visible(e) && (exact(e) || [...e.querySelectorAll('span,div')].some(exact)));
   if (!b) return null;

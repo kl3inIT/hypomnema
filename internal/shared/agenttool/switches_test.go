@@ -1,6 +1,7 @@
 package agenttool
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -73,14 +74,15 @@ func TestThePhoneFamilyIsThePhonesTools(t *testing.T) {
 	}
 
 	// video_make and video_get are the control plane's, served on its own tools route, apart from the phone
-	// (issue #818); the phone's switch names them too.
-	offered = append(offered, devicetool.VideoMake, devicetool.VideoGet)
+	// (issue #818), and so is video_templates (issue #1230); the phone's switch names them too.
+	offered = append(offered, devicetool.VideoMake, devicetool.VideoGet, devicetool.VideoTemplates)
 
 	phone := ToolFamilies[len(ToolFamilies)-1]
 	require.Equal(t, "phone", phone.Name)
 	assert.ElementsMatch(t, offered, phone.Tools)
 	assert.False(t, devicetool.Routed(devicetool.VideoMake), "a render is not the phone's")
 	assert.False(t, devicetool.Routed(devicetool.VideoGet))
+	assert.False(t, devicetool.Routed(devicetool.VideoTemplates))
 	assert.True(t, devicetool.Routed(devicetool.VideoStatus))
 }
 
@@ -101,4 +103,87 @@ func TestThePhonesSwitchTakesItsVideoTools(t *testing.T) {
 	assert.False(t, one.Allows(devicetool.VideoStart))
 	assert.True(t, one.Allows(devicetool.VideoSay))
 	require.NoError(t, CheckToolSwitches(nil, []string{devicetool.VideoStart}))
+}
+
+// The owner's rule that a Bot reading his messages never sends one as him (2026-11-17, and 2026-11-21 on #838: by
+// the tools' access, not the prompt): the Inbox's family has no send, and a Routine's run that reads only is given
+// the Inbox and no tool that sends as him.
+func TestAReadRunKeepsTheInboxAndNoSend(t *testing.T) {
+	t.Parallel()
+
+	sends := []string{ToolZaloSend, ToolWhatsAppSend, ToolTelegramSend}
+
+	for _, tool := range InboxTools {
+		assert.True(t, ReadRunAllows(tool), tool)
+		assert.NotContains(t, sends, tool)
+	}
+
+	for _, tool := range sends {
+		assert.False(t, ReadRunAllows(tool), tool)
+	}
+}
+
+// Scenario: issue #1023, section 5: the Bot that keeps the Inbox reads the owner's meetings in a run that reads
+// only, and that run is given exactly the reads of his accounts, his meetings and its memory, and the Inbox, which
+// writes only in the control plane: no tool of any family that writes outside, sends or acts is allowed.
+func TestAReadRunReadsMeetingsAndNothingThatWrites(t *testing.T) {
+	t.Parallel()
+
+	reads := []string{ToolMeetingList, ToolMeetingGet, ToolMemory, ToolSupersetDashboards, ToolSupersetDashboard,
+		ToolSupersetChartData, ToolSupersetFilterValues, ToolWhatsAppChats, ToolWhatsAppMessages, ToolWhatsAppMedia,
+		ToolWhatsAppHistory, ToolZaloChats, ToolZaloMessages, ToolZaloMedia, ToolZaloHistory, ToolTelegramChats,
+		ToolTelegramMessages, ToolTelegramMedia, ToolTelegramHistory}
+
+	var allowed []string
+
+	for _, family := range ToolFamilies {
+		for _, tool := range family.Tools {
+			if ReadRunAllows(tool) && !slices.Contains(InboxTools, tool) {
+				allowed = append(allowed, tool)
+			}
+		}
+	}
+
+	assert.ElementsMatch(t, reads, allowed)
+	assert.True(t, ReadRunAllows(ToolAccountRead))
+
+	for _, tool := range []string{ToolZaloSend, ToolWhatsAppSend, ToolTelegramSend, ToolSupersetAPI, ToolShowArtifact,
+		ToolRoutines, ToolWebFetch, ToolNodeExec, ToolGenerateImage, ToolAudioSpeak} {
+		assert.False(t, ReadRunAllows(tool), tool)
+	}
+}
+
+// A browser take is followed and made with the video tools the phone's family names too (issue #1189, review of PR
+// #1193): the full preset, which leaves the phone off, gives them with the browser, and a switch off of either
+// family takes them away, as a deny of either of OpenClaw's groups does.
+func TestTheBrowserFamilyGivesTheVideoToolsThatReadATake(t *testing.T) {
+	t.Parallel()
+
+	read := []string{devicetool.VideoStatus, devicetool.VideoList, devicetool.VideoMake, devicetool.VideoGet,
+		devicetool.VideoTemplates}
+	full := ToolSwitches{Preset: PresetFull}
+
+	for _, tool := range append([]string{devicetool.BrowserVideoStart, devicetool.BrowserVideoSay}, read...) {
+		assert.True(t, full.Allows(tool), tool)
+	}
+
+	assert.False(t, full.Allows(devicetool.VideoStart), "filming the phone stays the phone's")
+
+	for _, off := range []string{"browser", "agent_browser_*", "phone", devicetool.Prefix + "*"} {
+		switches := ToolSwitches{Preset: PresetFull, Off: []string{off}}
+		for _, tool := range read {
+			assert.False(t, switches.Allows(tool), "%s off: %s", off, tool)
+		}
+	}
+}
+
+// The browser's video tools do not turn the phone on: its family is on only with a tool of its own (issue #1189).
+func TestTheBrowsersVideoToolsDoNotGiveThePhone(t *testing.T) {
+	t.Parallel()
+
+	full := ToolSwitches{Preset: PresetFull}
+	assert.False(t, full.AllowsFamily("phone"))
+	assert.True(t, full.AllowsAnyOf("phone"), "its route still lists video_status and video_list")
+	assert.True(t, ToolSwitches{Preset: PresetFull, On: []string{"phone"}}.AllowsFamily("phone"))
+	assert.True(t, full.AllowsFamily("browser"))
 }

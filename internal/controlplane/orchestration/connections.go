@@ -69,9 +69,15 @@ type Connection struct {
 	Access ConnectionAccess
 	// Settings are what the owner set beside the credential, as JSON its Integration reads (issue #976): a
 	// BigQuery Connection's billing project, datasets, location and bytes cap. Not a secret. Empty for most.
-	Settings  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Settings string
+	// GitName and GitEmail are the account a git host Connection's token belongs to, as a worker's commits name it
+	// (issue #991), read from the host with the token of the vault secret version GitSecretVersionID; empty until
+	// read.
+	GitName            string
+	GitEmail           string
+	GitSecretVersionID string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // The access of an action (issue #567): what the account can do at the service, beside the owner's answer for it.
@@ -131,12 +137,13 @@ func (c Connection) User() bool {
 
 // ownAccountIntegrations are the Integrations every Connection of which is the owner's own account: those of kind
 // device (integration.KindDevice), named here as scopedIntegration names Superset (botaccess.go).
-var ownAccountIntegrations = []string{"whatsapp", "zalo"}
+var ownAccountIntegrations = []string{"whatsapp", "zalo", "telegram"}
 
 // SetConnection records a Connection and the secret that holds its
 // credential, or changes the secret and account of an existing one. The
-// Integration must be a git host a Run can be on.
-func (s *Service) SetConnection(ctx context.Context, integration, label, account, secret string,
+// Integration must be a git host a Run can be on. chats is the owner's choice of "Use in chats" while connecting
+// (issue #1412), nil when he made none: then a new Connection starts off and one connected again keeps its own.
+func (s *Service) SetConnection(ctx context.Context, integration, label, account, secret string, chats *bool,
 ) (Connection, error) {
 	if !ValidConnectionLabel(label) {
 		return Connection{}, fmt.Errorf("%w: a label is lower-case letters, digits and dashes, such as work", ErrInvalid)
@@ -151,9 +158,15 @@ func (s *Service) SetConnection(ctx context.Context, integration, label, account
 			return err
 		}
 
-		return q.UpsertConnection(ctx, store.UpsertConnectionParams{
-			Integration: integration, Label: label, Account: nullString(account), Secret: secret, Now: now,
+		err := q.UpsertConnection(ctx, store.UpsertConnectionParams{
+			Integration: integration, Label: label, Account: nullString(account), Secret: secret,
+			Chats: boolInt(chatsAtStart(Connection{Integration: integration}, chats)), Now: now,
 		})
+		if err != nil {
+			return err
+		}
+
+		return chooseChats(ctx, q, integration, label, chats, now)
 	})
 	if err != nil {
 		return Connection{}, fmt.Errorf("recording connection %s:%s: %w", integration, label, err)
@@ -164,8 +177,11 @@ func (s *Service) SetConnection(ctx context.Context, integration, label, account
 
 // SaveServiceConnection records a Connection of an Integration that is not a
 // git host, with the services it was granted, or replaces the one under that
-// label. The caller knows the Integration: this package holds no catalog.
-func (s *Service) SaveServiceConnection(ctx context.Context, c Connection) (Connection, error) {
+// label. The caller knows the Integration: this package holds no catalog. chats is the owner's choice of "Use in
+// chats" while connecting (issue #1412), nil when he made none: a new Connection then starts as its kind does
+// (chatsAtStart), and one connected again keeps its own. The choice is saved with the Connection, in one
+// transaction, so the Connection is never usable for a moment under another.
+func (s *Service) SaveServiceConnection(ctx context.Context, c Connection, chats *bool) (Connection, error) {
 	if !ValidConnectionLabel(c.Label) {
 		return Connection{}, fmt.Errorf("%w: a label is lower-case letters, digits and dashes, such as work", ErrInvalid)
 	}
@@ -175,12 +191,17 @@ func (s *Service) SaveServiceConnection(ctx context.Context, c Connection) (Conn
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.UpsertConnection(ctx, store.UpsertConnectionParams{
+		err := q.UpsertConnection(ctx, store.UpsertConnectionParams{
 			Integration: c.Integration, Label: c.Label, Account: nullString(c.Account), Secret: c.Secret,
 			Services: nullString(strings.Join(c.Services, ",")), Address: nullString(c.Address),
 			Version: nullString(c.Version), AppID: nullString(c.AppID), AppLabel: nullString(c.AppLabel),
-			Settings: nullString(c.Settings), Now: now,
+			Settings: nullString(c.Settings), Chats: boolInt(chatsAtStart(c, chats)), Now: now,
 		})
+		if err != nil {
+			return err
+		}
+
+		return chooseChats(ctx, q, c.Integration, c.Label, chats, now)
 	})
 	if err != nil {
 		return Connection{}, fmt.Errorf("recording connection %s:%s: %w", c.Integration, c.Label, err)
@@ -189,15 +210,15 @@ func (s *Service) SaveServiceConnection(ctx context.Context, c Connection) (Conn
 	return s.ConnectionOf(ctx, c.Integration, c.Label)
 }
 
-// Tx is a write transaction of this package's that another package's own store takes part in (the vault's
-// CreateTx and RotateTx), passed through a package that runs no SQL itself.
-type Tx = sql.Tx
+// TxStep is another package's write in one of this package's transactions: the type of a vault.TxStep, named here
+// so that a package that may not import database/sql can still name it (issue #976).
+type TxStep = func(ctx context.Context, tx *sql.Tx, now int64) error
 
-// SaveServiceConnectionTx is SaveServiceConnection with another package's write in the same transaction, run first:
-// the vault's key of a Connection and the Connection that names it are kept together or not at all (issue #976).
-// A Connection that cannot be read back after the commit is still saved: the error says so, and nothing is undone.
-func (s *Service) SaveServiceConnectionTx(ctx context.Context, c Connection,
-	with func(tx *Tx, now int64) error,
+// SaveServiceConnectionTx is SaveServiceConnection with another package's write in the same transaction, run first
+// (a vault.TxStep, as ReplacePushKeys takes one; nil for none): the vault's key of a Connection and the Connection that names it
+// are kept together or not at all (issue #976). A Connection that cannot be read back after the commit is still
+// saved: the error says so, and nothing is undone.
+func (s *Service) SaveServiceConnectionTx(ctx context.Context, c Connection, chats *bool, with TxStep,
 ) (Connection, error) {
 	if !ValidConnectionLabel(c.Label) {
 		return Connection{}, fmt.Errorf("%w: a label is lower-case letters, digits and dashes, such as work", ErrInvalid)
@@ -208,22 +229,56 @@ func (s *Service) SaveServiceConnectionTx(ctx context.Context, c Connection,
 	}
 
 	err := s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
-		if err := with(tx, now); err != nil {
-			return err
+		if with != nil {
+			if err := with(ctx, tx, now); err != nil {
+				return err
+			}
 		}
 
-		return q.UpsertConnection(ctx, store.UpsertConnectionParams{
+		err := q.UpsertConnection(ctx, store.UpsertConnectionParams{
 			Integration: c.Integration, Label: c.Label, Account: nullString(c.Account), Secret: c.Secret,
 			Services: nullString(strings.Join(c.Services, ",")), Address: nullString(c.Address),
 			Version: nullString(c.Version), AppID: nullString(c.AppID), AppLabel: nullString(c.AppLabel),
-			Settings: nullString(c.Settings), Now: now,
+			Settings: nullString(c.Settings), Chats: boolInt(chatsAtStart(c, chats)), Now: now,
 		})
+		if err != nil {
+			return err
+		}
+
+		return chooseChats(ctx, q, c.Integration, c.Label, chats, now)
 	})
 	if err != nil {
 		return Connection{}, fmt.Errorf("recording connection %s:%s: %w", c.Integration, c.Label, err)
 	}
 
 	return s.ConnectionOf(ctx, c.Integration, c.Label)
+}
+
+// chatsAtStart is a new Connection's "Use in chats" (issue #1412): the owner's choice while connecting, else on for
+// his own account (User: a device he linked, his sign-in through an app), as OpenMausBot gives a bot with no record
+// every connected app (packages/phone-protocol/src/connector-scopes.ts:1-4), which only the owner's turn and his
+// read Routines reach; and off for every other, as Omnara, Onyx, Omnigent, Open WebUI, Dify and LibreChat start
+// (docs/research/2026-11-29-agent-access-after-connecting.md).
+func chatsAtStart(c Connection, chats *bool) bool {
+	if chats != nil {
+		return *chats
+	}
+
+	return c.User()
+}
+
+// chooseChats sets the owner's choice of "Use in chats" made while connecting a label again; no choice keeps the
+// label's own, as Onyx keeps enable_chat unset (server/features/mcp/api.py:3224-3225).
+func chooseChats(ctx context.Context, q *store.Queries, integration, label string, chats *bool, now int64) error {
+	if chats == nil {
+		return nil
+	}
+
+	_, err := q.SetConnectionChats(ctx, store.SetConnectionChatsParams{
+		Chats: boolInt(*chats), Now: now, Integration: integration, Label: label,
+	})
+
+	return err
 }
 
 // SetConnectionSignInFailed records whether the service refused a
@@ -289,6 +344,26 @@ func (s *Service) SetConnectionSettings(ctx context.Context, integration, label,
 	}
 
 	return s.ConnectionOf(ctx, integration, label)
+}
+
+// SetConnectionGitIdentity keeps the account a git host Connection's token belongs to (issue #991), read with the
+// token of the vault secret version versionID. Nothing is kept once versionID is no longer the current version of
+// the Connection's secret: a newer token's account is never overwritten.
+func (s *Service) SetConnectionGitIdentity(ctx context.Context, integration, label, versionID, name, email string,
+) error {
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		_, err := q.SetConnectionGitIdentity(ctx, store.SetConnectionGitIdentityParams{
+			GitName: nullString(name), GitEmail: nullString(email), GitSecretVersionID: nullString(versionID),
+			Integration: integration, Label: label,
+		})
+
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("recording the git identity of %s:%s: %w", integration, label, err)
+	}
+
+	return nil
 }
 
 // ConnectionsOf returns an Integration's Connections, oldest first.
@@ -561,12 +636,15 @@ func connectionFromRow(r store.Connection) Connection {
 	return Connection{
 		Integration: r.Integration, Label: r.Label, Account: r.Account.String, Secret: r.Secret, Services: services,
 		Address: r.Address.String, Version: r.Version.String, AppID: r.AppID.String, AppLabel: r.AppLabel.String,
-		SignInFailed: r.SignInFailed != 0,
-		Chats:        r.Chats != 0,
-		Proxy:        r.Proxy.String,
-		DialAddress:  r.DialAddress.String,
-		Access:       access,
-		Settings:     r.Settings.String,
-		CreatedAt:    millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
+		SignInFailed:       r.SignInFailed != 0,
+		Chats:              r.Chats != 0,
+		Proxy:              r.Proxy.String,
+		DialAddress:        r.DialAddress.String,
+		Access:             access,
+		Settings:           r.Settings.String,
+		GitName:            r.GitName.String,
+		GitEmail:           r.GitEmail.String,
+		GitSecretVersionID: r.GitSecretVersionID.String,
+		CreatedAt:          millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
 }

@@ -226,6 +226,9 @@ type AgentSession struct {
 	// scope was set; every one of Uses when that Bot is gone. Read when
 	// asked, as ByCoordinator is.
 	Scoped []string
+	// OwnerReadOnly says the Bot whose Run it is only reads the owner's own accounts (Bot.OwnerAccounts, issue
+	// #1023): its workers only read his Google too.
+	OwnerReadOnly bool
 }
 
 // AddAgentSession makes a Dispatch's key and returns it once; only its hash
@@ -242,6 +245,17 @@ func (s *Service) AddAgentSession(ctx context.Context, dispatchID string, uses [
 	}
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		// Read in the transaction that makes the key, so a revocation committed before it is seen (issue #996).
+		ended, err := q.DispatchCredentialsEnded(ctx, dispatchID)
+		if err != nil {
+			return fmt.Errorf("checking what dispatch %s's key hangs from: %w", dispatchID, err)
+		}
+
+		if ended > 0 {
+			return fmt.Errorf("%w: the coordinator token of dispatch %s's run is revoked or its node removed",
+				ErrConflict, dispatchID)
+		}
+
 		return q.InsertAgentSession(ctx, store.InsertAgentSessionParams{
 			ID: s.newID("ags"), KeyHash: bearertoken.Hash(secret), DispatchID: dispatchID,
 			Uses: strings.Join(uses, ","), Now: now,
@@ -270,6 +284,16 @@ func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSessi
 		return AgentSession{}, fmt.Errorf("reading an agent session: %w", err)
 	}
 
+	before := s.clock.Now().Add(-bearertoken.TouchEvery).UnixMilli()
+	if !row.LastUsedAt.Valid || row.LastUsedAt.Int64 <= before {
+		err := s.write(ctx, func(q *store.Queries, now int64) error {
+			return q.TouchAgentSession(ctx, store.TouchAgentSessionParams{Now: now, ID: row.ID, Before: before})
+		})
+		if err != nil {
+			return AgentSession{}, fmt.Errorf("recording the use of agent session %s: %w", row.ID, err)
+		}
+	}
+
 	byCoordinator, bot, err := s.runOrigin(ctx, row.DispatchID)
 	if err != nil {
 		return AgentSession{}, err
@@ -287,6 +311,8 @@ func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSessi
 		if err != nil {
 			return AgentSession{}, err
 		}
+
+		session.OwnerReadOnly = b.ReadsOwnerAccountsOnly()
 
 		// A Bot that is gone cannot say what it may reach: its Run's workers get none of its Connections.
 		for _, use := range uses {
@@ -347,12 +373,12 @@ func (s *Service) runOrigin(ctx context.Context, dispatchID string) (byCoordinat
 	return run.CoordinatorTokenID.Valid, run.BotID.String, nil
 }
 
-// RevokeAgentSessions stops every key of a Dispatch from working; none is no
-// error.
+// RevokeAgentSessions stops every key of a Dispatch that settled from working;
+// none is no error.
 func (s *Service) RevokeAgentSessions(ctx context.Context, dispatchID string) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		_, err := q.RevokeAgentSessionsOfDispatch(ctx, store.RevokeAgentSessionsOfDispatchParams{
-			Now: sql.NullInt64{Int64: now, Valid: true}, DispatchID: dispatchID,
+			Now: validInt(now), Reason: revokeReason(bearertoken.RevokedDispatchEnded), DispatchID: dispatchID,
 		})
 		if err != nil {
 			return fmt.Errorf("revoking the agent sessions of dispatch %s: %w", dispatchID, err)

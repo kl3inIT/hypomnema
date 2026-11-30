@@ -76,6 +76,20 @@ func (q *Queries) ClaimRevision(ctx context.Context, arg ClaimRevisionParams) (i
 	return result.RowsAffected()
 }
 
+const countMakingWithMusic = `-- name: CountMakingWithMusic :one
+SELECT COUNT(*) FROM video_revisions
+WHERE state IN ('queued', 'voicing', 'composing', 'captioning')
+  AND json_extract(look, '$.music.track') = CAST(?1 AS TEXT)
+`
+
+// The revisions queued or being made whose look names a track: the track may not be deleted then.
+func (q *Queries) CountMakingWithMusic(ctx context.Context, track string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMakingWithMusic, track)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countQueued = `-- name: CountQueued :one
 SELECT COUNT(*) FROM video_revisions WHERE state = 'queued'
 `
@@ -97,6 +111,18 @@ func (q *Queries) CountUnfinished(ctx context.Context, videoID string) (int64, e
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deleteMusic = `-- name: DeleteMusic :execrows
+DELETE FROM video_music WHERE id = ?1
+`
+
+func (q *Queries) DeleteMusic(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteMusic, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteRevisions = `-- name: DeleteRevisions :exec
@@ -171,8 +197,27 @@ func (q *Queries) FinishRevision(ctx context.Context, arg FinishRevisionParams) 
 	return result.RowsAffected()
 }
 
+const getMusic = `-- name: GetMusic :one
+SELECT id, name, file, media_type, length_ms, bytes, created_at FROM video_music WHERE id = ?1
+`
+
+func (q *Queries) GetMusic(ctx context.Context, id string) (VideoMusic, error) {
+	row := q.db.QueryRowContext(ctx, getMusic, id)
+	var i VideoMusic
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.File,
+		&i.MediaType,
+		&i.LengthMs,
+		&i.Bytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getRevision = `-- name: GetRevision :one
-SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at FROM video_revisions WHERE video_id = ?1 AND rev = ?2
+SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at, look, pin_provider, pin_voice, pin_model, speed, attempts FROM video_revisions WHERE video_id = ?1 AND rev = ?2
 `
 
 type GetRevisionParams struct {
@@ -205,6 +250,12 @@ func (q *Queries) GetRevision(ctx context.Context, arg GetRevisionParams) (Video
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Look,
+		&i.PinProvider,
+		&i.PinVoice,
+		&i.PinModel,
+		&i.Speed,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -245,11 +296,52 @@ func (q *Queries) GetVideoOfTake(ctx context.Context, takeID string) (Video, err
 	return i, err
 }
 
+const getVideoSettings = `-- name: GetVideoSettings :one
+SELECT look FROM video_settings WHERE id = 1
+`
+
+// The look a make that sends none gets (issue #908, row 15): one row, written by the migration.
+func (q *Queries) GetVideoSettings(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, getVideoSettings)
+	var look string
+	err := row.Scan(&look)
+	return look, err
+}
+
+const insertMusic = `-- name: InsertMusic :exec
+INSERT INTO video_music (id, name, file, media_type, length_ms, bytes, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+`
+
+type InsertMusicParams struct {
+	ID        string
+	Name      string
+	File      string
+	MediaType string
+	LengthMs  int64
+	Bytes     int64
+	Now       int64
+}
+
+// The owner's music library (issue #910, rows 6a and 6d).
+func (q *Queries) InsertMusic(ctx context.Context, arg InsertMusicParams) error {
+	_, err := q.db.ExecContext(ctx, insertMusic,
+		arg.ID,
+		arg.Name,
+		arg.File,
+		arg.MediaType,
+		arg.LengthMs,
+		arg.Bytes,
+		arg.Now,
+	)
+	return err
+}
+
 const insertRevision = `-- name: InsertRevision :exec
-INSERT INTO video_revisions (video_id, rev, parent, state, lines, voice, captions, aspect, requested_by, request_id,
-                             request_hash, created_at, updated_at)
-VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9,
-        ?10, ?11, ?11)
+INSERT INTO video_revisions (video_id, rev, parent, state, lines, voice, speed, captions, aspect, look, pin_provider,
+                             pin_voice, pin_model, requested_by, request_id, request_hash, created_at, updated_at)
+VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+        ?11, ?12, ?13, ?14, ?15, ?16, ?16)
 `
 
 type InsertRevisionParams struct {
@@ -258,8 +350,13 @@ type InsertRevisionParams struct {
 	Parent      sql.NullInt64
 	Lines       string
 	Voice       string
+	Speed       float64
 	Captions    int64
 	Aspect      string
+	Look        string
+	PinProvider string
+	PinVoice    string
+	PinModel    string
 	RequestedBy string
 	RequestID   string
 	RequestHash string
@@ -273,8 +370,13 @@ func (q *Queries) InsertRevision(ctx context.Context, arg InsertRevisionParams) 
 		arg.Parent,
 		arg.Lines,
 		arg.Voice,
+		arg.Speed,
 		arg.Captions,
 		arg.Aspect,
+		arg.Look,
+		arg.PinProvider,
+		arg.PinVoice,
+		arg.PinModel,
 		arg.RequestedBy,
 		arg.RequestID,
 		arg.RequestHash,
@@ -312,17 +414,24 @@ func (q *Queries) InsertVideo(ctx context.Context, arg InsertVideoParams) error 
 }
 
 const interruptRevisions = `-- name: InterruptRevisions :many
-UPDATE video_revisions SET failed_stage = state, state = 'failed', failed_cause = 'interrupted', updated_at = ?1
+UPDATE video_revisions
+SET attempts = attempts + 1,
+    failed_stage = CASE WHEN attempts + 1 >= 3 THEN state ELSE '' END,
+    failed_cause = CASE WHEN attempts + 1 >= 3 THEN 'interrupted' ELSE '' END,
+    state = CASE WHEN attempts + 1 >= 3 THEN 'failed' ELSE 'queued' END,
+    updated_at = ?1
 WHERE state IN ('voicing', 'composing', 'captioning')
-RETURNING video_id, rev
+RETURNING video_id, rev, state, attempts
 `
 
 type InterruptRevisionsRow struct {
-	VideoID string
-	Rev     int64
+	VideoID  string
+	Rev      int64
+	State    string
+	Attempts int64
 }
 
-// A revision being made when the control plane stopped is failed, at the stage it was in.
+// Count a stop once. The third stop fails the revision at the stage it was in.
 func (q *Queries) InterruptRevisions(ctx context.Context, now int64) ([]InterruptRevisionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, interruptRevisions, now)
 	if err != nil {
@@ -332,7 +441,12 @@ func (q *Queries) InterruptRevisions(ctx context.Context, now int64) ([]Interrup
 	items := []InterruptRevisionsRow{}
 	for rows.Next() {
 		var i InterruptRevisionsRow
-		if err := rows.Scan(&i.VideoID, &i.Rev); err != nil {
+		if err := rows.Scan(
+			&i.VideoID,
+			&i.Rev,
+			&i.State,
+			&i.Attempts,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -357,8 +471,43 @@ func (q *Queries) LastRev(ctx context.Context, videoID string) (int64, error) {
 	return column_1, err
 }
 
+const listMusic = `-- name: ListMusic :many
+SELECT id, name, file, media_type, length_ms, bytes, created_at FROM video_music ORDER BY created_at DESC, id
+`
+
+func (q *Queries) ListMusic(ctx context.Context) ([]VideoMusic, error) {
+	rows, err := q.db.QueryContext(ctx, listMusic)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VideoMusic{}
+	for rows.Next() {
+		var i VideoMusic
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.File,
+			&i.MediaType,
+			&i.LengthMs,
+			&i.Bytes,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRevisions = `-- name: ListRevisions :many
-SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at FROM video_revisions WHERE video_id = ?1 ORDER BY rev
+SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at, look, pin_provider, pin_voice, pin_model, speed, attempts FROM video_revisions WHERE video_id = ?1 ORDER BY rev
 `
 
 func (q *Queries) ListRevisions(ctx context.Context, videoID string) ([]VideoRevision, error) {
@@ -392,6 +541,12 @@ func (q *Queries) ListRevisions(ctx context.Context, videoID string) ([]VideoRev
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Look,
+			&i.PinProvider,
+			&i.PinVoice,
+			&i.PinModel,
+			&i.Speed,
+			&i.Attempts,
 		); err != nil {
 			return nil, err
 		}
@@ -441,7 +596,7 @@ func (q *Queries) ListVideos(ctx context.Context) ([]Video, error) {
 }
 
 const nextQueued = `-- name: NextQueued :one
-SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at FROM video_revisions WHERE state = 'queued' ORDER BY created_at, video_id, rev LIMIT 1
+SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at, look, pin_provider, pin_voice, pin_model, speed, attempts FROM video_revisions WHERE state = 'queued' ORDER BY created_at, video_id, rev LIMIT 1
 `
 
 func (q *Queries) NextQueued(ctx context.Context) (VideoRevision, error) {
@@ -469,6 +624,12 @@ func (q *Queries) NextQueued(ctx context.Context) (VideoRevision, error) {
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Look,
+		&i.PinProvider,
+		&i.PinVoice,
+		&i.PinModel,
+		&i.Speed,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -499,7 +660,7 @@ func (q *Queries) RequestChanges(ctx context.Context, arg RequestChangesParams) 
 }
 
 const revisionByRequest = `-- name: RevisionByRequest :one
-SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at FROM video_revisions WHERE requested_by = ?1 AND request_id = ?2
+SELECT video_id, rev, parent, state, lines, voice, captions, aspect, provider, model, used_voice, length_ms, failed_stage, failed_cause, note, warnings, requested_by, request_id, request_hash, created_at, updated_at, look, pin_provider, pin_voice, pin_model, speed, attempts FROM video_revisions WHERE requested_by = ?1 AND request_id = ?2
 `
 
 type RevisionByRequestParams struct {
@@ -532,6 +693,12 @@ func (q *Queries) RevisionByRequest(ctx context.Context, arg RevisionByRequestPa
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Look,
+		&i.PinProvider,
+		&i.PinVoice,
+		&i.PinModel,
+		&i.Speed,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -559,6 +726,20 @@ func (q *Queries) SetRevisionVoice(ctx context.Context, arg SetRevisionVoicePara
 		arg.VideoID,
 		arg.Rev,
 	)
+	return err
+}
+
+const setVideoSettings = `-- name: SetVideoSettings :exec
+UPDATE video_settings SET look = ?1, updated_at = ?2 WHERE id = 1
+`
+
+type SetVideoSettingsParams struct {
+	Look string
+	Now  int64
+}
+
+func (q *Queries) SetVideoSettings(ctx context.Context, arg SetVideoSettingsParams) error {
+	_, err := q.db.ExecContext(ctx, setVideoSettings, arg.Look, arg.Now)
 	return err
 }
 

@@ -1,13 +1,17 @@
 package orchestration
 
-import "time"
+import (
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
+)
 
 // DispatchStatus is where a Dispatch, one attempt at a Task, stands.
 type DispatchStatus string
 
 // Dispatch statuses. unknown and stop_unknown are not final: a report from
 // the proven epoch, a reattach, or the node's next hello (NodeConnect) ends
-// them. SettleUnknown and AbandonDispatch are called only from tests.
+// them.
 const (
 	DispatchQueued      DispatchStatus = "queued"
 	DispatchStarting    DispatchStatus = "starting"
@@ -41,6 +45,10 @@ const (
 	FailureWorkerError FailureClass = "worker_error"
 	// FailureLost: an unknown Dispatch was settled as gone. Counts toward the breaker.
 	FailureLost FailureClass = "lost"
+	// FailurePolicyRefusal: the provider refused the worker's request for its safety policy (issue #1413). The Task
+	// is blocked, never retried automatically, and the failure is not counted, as Codex never retries its typed
+	// CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs, RetryPolicy::Never).
+	FailurePolicyRefusal FailureClass = policyrefusal.Class
 )
 
 // UnknownCause says why a Dispatch's outcome is unknown.
@@ -78,6 +86,10 @@ const (
 	CloseNeverStarted CloseReason = "never_started"
 	// CloseSuperseded: a new Conversation was opened for the Task.
 	CloseSuperseded CloseReason = "superseded"
+	// CloseContextOverflow: its CLI session outgrew the model's context window, so resuming it fails again; the
+	// next Dispatch starts a new one, as Codex's error says to (codex-rs/protocol/src/error.rs:146-149) and OpenClaw
+	// tells the user to /new (src/shared/assistant-error-format.ts:38) (issue #1052).
+	CloseContextOverflow CloseReason = "context_overflow"
 )
 
 // RecoveryNote is what a worker is told when its Dispatch opens a new
@@ -179,6 +191,8 @@ type Exit struct {
 	Kind   string `json:"kind"`
 	Code   *int   `json:"code,omitempty"`
 	Signal string `json:"signal,omitempty"`
+	// Reason is oom_killed when the kernel killed a process of the worker for memory (issue #1313).
+	Reason string `json:"reason,omitempty"`
 }
 
 // Usage is what the runtime reports it used, when it reports it.
@@ -217,6 +231,10 @@ type Outcome struct {
 	Result   Result
 	// Gate: the worker ended to wait for this decision.
 	Gate *Ask
+	// ContextOverflow: the worker_error was the CLI's session outgrowing the model's context window; the
+	// Conversation is closed so the next Dispatch starts a new session (issue #1052). Left out of the JSON when
+	// false, so a report hashes as before it (payloadHash) and a node's repeat across the upgrade matches its receipt.
+	ContextOverflow bool `json:",omitempty"`
 }
 
 // Accepted is the reply to AcceptDispatch and ReattachDispatch.
@@ -259,21 +277,6 @@ type Effect struct {
 	Payload string
 }
 
-// Resource is something a Dispatch holds on its node.
-type Resource struct {
-	Kind       string
-	Ref        string
-	Custody    string
-	ReleasedAt *time.Time
-}
-
-// Settlement is the coordinator's decision about an unknown Dispatch, after
-// checking its effects: it succeeded (Result says how) or it is lost.
-type Settlement struct {
-	Succeeded bool
-	Result    Result
-}
-
 // EscalationKind names something the coordinator or the owner must look at.
 type EscalationKind string
 
@@ -301,6 +304,9 @@ const (
 	// Dispatch (issue #856). Raised at each such failure from the second; the
 	// Task is not stopped, its retries go on.
 	EscalationRepeatedFailure EscalationKind = "repeated_failure"
+	// EscalationPullRequest: the pull request a succeeded Task left with auto-merge on merged, was closed,
+	// conflicts or failed a required check (issue #1053, pullrequests.go).
+	EscalationPullRequest EscalationKind = "pull_request"
 )
 
 // Reasons a Task is unplaceable.

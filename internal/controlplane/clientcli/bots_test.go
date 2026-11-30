@@ -39,7 +39,7 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 
 	var vmap openapi.Bot
 	w.jsonCmd(t, &vmap, "", "bots", "set", "vmap", "--effort", "high")
-	assert.Equal(t, "You answer questions about VMAP.", vmap.Persona, "what the flags leave out stays")
+	assert.Equal(t, "You answer questions about VMAP.", vmap.Instructions, "what the flags leave out stays")
 	assert.Equal(t, "high", *vmap.Effort)
 
 	pi := &world{svc: w.svc, url: w.url, home: filepath.Join(t.TempDir(), "coordinator")}
@@ -147,7 +147,7 @@ func TestBotFallbacksFromTheCLI(t *testing.T) {
 
 	w := newWorld(t)
 	w.login(t, bearertoken.Owner)
-	_, err := w.svc.ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\n"+
+	_, err := w.svc.Profiles().ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\n"+
 		"models: [primary, first, second]\n")
 	require.NoError(t, err)
 
@@ -162,6 +162,28 @@ func TestBotFallbacksFromTheCLI(t *testing.T) {
 	assert.Contains(t, out, "fallbacks: gateway/first, gateway/second")
 	w.jsonCmd(t, &bot, "", "bots", "set", "vmap", "--fallbacks", "")
 	assert.Empty(t, bot.Fallbacks)
+
+	// --model names the provider too, as <provider>/<model> (issue #1002).
+	w.jsonCmd(t, &bot, "", "bots", "set", "vmap", "--model", "gateway/first")
+	assert.Equal(t, [2]string{"gateway", "first"}, [2]string{val(bot.Provider), val(bot.Model)})
+}
+
+// Scenario (review of PR #1000, round 3): a Bot runs router's qwen/qwen3, a model whose own name has a slash. Setting
+// only its effort keeps its provider and model as stored; only a --model given is read as <provider>/<model>.
+func TestABotsEffortAloneKeepsItsModel(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+	_, err := w.svc.Profiles().ApplyProvider(t.Context(), "", "name: router\nkind: openai_compatible\n"+
+		"base_url: https://router.example/v1\napi_key_ref: ROUTER_KEY\nmodels: [qwen/qwen3]\n")
+	require.NoError(t, err)
+
+	var bot openapi.Bot
+	w.jsonCmd(t, &bot, "", "bots", "set", "vmap", "--provider", "router", "--model", "qwen/qwen3")
+	w.jsonCmd(t, &bot, "", "bots", "set", "vmap", "--effort", "high")
+	assert.Equal(t, [3]string{"router", "qwen/qwen3", "high"},
+		[3]string{val(bot.Provider), val(bot.Model), val(bot.Effort)})
 }
 
 // Scenario: the owner limits what a Bot may use from the terminal (issue
@@ -245,11 +267,10 @@ func TestABotIsRenamedFromTheCLI(t *testing.T) {
 }
 
 // Scenario (issue #723, decisions 2.2 to 2.4): pi's prompt opens with the
-// "Tools" block built from the tools the control plane says its Bot gets,
-// before the persona, in a direct chat and in a group's, with a line for
-// each family and command it has (issue #789); a Bot with none of them gets
-// no block.
-func TestABotsPromptOpensWithItsToolsBlock(t *testing.T) {
+// "Tools" block built from the tools the control plane says its Bot gets.
+// The shared search rule (issue #1562) follows the guide, even when it is
+// empty, and precedes the persona in direct chats and groups.
+func TestABotsPromptOpensWithItsToolGuidance(t *testing.T) {
 	t.Parallel()
 
 	w := newWorldWith(t, nil, func(s *clientapi.Server) {
@@ -264,25 +285,48 @@ func TestABotsPromptOpensWithItsToolsBlock(t *testing.T) {
 	})
 	w.login(t, bearertoken.Owner)
 
-	_, err := w.cmdIn(t, "You answer questions about VMAP.\n", "bots", "set", "vmap", "--persona-file", "-")
-	require.NoError(t, err)
-	_, err = w.cmdIn(t, "You say little.\n", "bots", "set", "quiet", "--persona-file", "-")
-	require.NoError(t, err)
-
 	block := agenttool.ToolGuide([]string{agenttool.ToolMemory, agenttool.ToolWebSearch,
 		agenttool.ToolAudioTranscribe, "lark-cli"})
 	require.Contains(t, block, "\n- lark-cli: ")
 
-	out, err := w.cmd(t, "bots", "prompt", "vmap")
-	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(out, block+"\nYou answer questions about VMAP.\n"), out)
+	// Check the rendered text, including the conditions needed for read-only Runs.
+	const rule = "To search file contents, use the `grep` tool when you have it. " +
+		"When you search from a shell (bash or `node_exec`), prefer `rg`, or `rg --files` to find files. " +
+		"If `rg` is not found, use another command."
 
-	out, err = w.cmd(t, "bots", "prompt", "--group", "vmap")
-	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(out, block+"\nYou answer questions about VMAP.\n\n## Conversation"), out)
+	bots := []struct {
+		name, persona, guide string
+	}{
+		{"vmap", "You answer questions about VMAP.", block + "\n"},
+		{"maps", "You read maps.", block + "\n"},
+		{"quiet", "You say little.", ""},
+	}
+	for _, bot := range bots {
+		_, err := w.cmdIn(t, bot.persona+"\n", "bots", "set", bot.name, "--persona-file", "-")
+		require.NoError(t, err)
+	}
 
-	out, err = w.cmd(t, "bots", "prompt", "quiet")
-	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(out, "You say little.\n"), out)
-	assert.NotContains(t, out, "## Tools")
+	pi := &world{svc: w.svc, url: w.url, home: filepath.Join(t.TempDir(), "coordinator")}
+	pi.login(t, bearertoken.Coordinator)
+
+	chats := []struct {
+		name, nextSection string
+		flags             []string
+	}{
+		{name: "direct", nextSection: "## Who is speaking"},
+		{name: "group", nextSection: "## Conversation", flags: []string{"--group"}},
+	}
+	for _, bot := range bots {
+		for _, chat := range chats {
+			t.Run(bot.name+"/"+chat.name, func(t *testing.T) {
+				t.Parallel()
+
+				args := append([]string{"bots", "prompt"}, chat.flags...)
+				out, err := pi.cmd(t, append(args, bot.name)...)
+				require.NoError(t, err)
+				assert.True(t, strings.HasPrefix(out, bot.guide+rule+"\n\n"+bot.persona+"\n\n"+chat.nextSection), out)
+				assert.Equal(t, 1, strings.Count(out, rule))
+			})
+		}
+	}
 }

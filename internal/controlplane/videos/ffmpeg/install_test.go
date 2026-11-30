@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/ulikunitz/xz"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // fakeFFmpeg answers -filters and -encoders as ffmpeg does, listing what is given.
@@ -116,8 +118,19 @@ func TestEnsureInstallsTheBuildOnce(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"LICENSE.txt", "ffmpeg", "ffprobe"}, names)
-	assert.FileExists(t, filepath.Join(dir, "fonts", "BeVietnamPro-SemiBold.ttf"))
-	assert.FileExists(t, filepath.Join(dir, "fonts", "OFL.txt"))
+
+	fonts, err := os.ReadDir(filepath.Join(dir, "fonts"))
+	require.NoError(t, err)
+
+	names = nil
+	for _, e := range fonts {
+		names = append(names, e.Name())
+	}
+
+	assert.Equal(t, []string{
+		"BeVietnamPro-Bold.ttf", "BeVietnamPro-ExtraBold.ttf", "BeVietnamPro-Medium.ttf", "BeVietnamPro-SemiBold.ttf",
+		"JetBrainsMono-OFL.txt", "JetBrainsMono-SemiBold.ttf", "OFL.txt",
+	}, names, "each family's license next to it")
 	assert.NoDirExists(t, filepath.Join(dir, downloadsDir))
 
 	current, err := os.ReadFile(filepath.Join(dir, currentFile)) //nolint:gosec // The test's folder.
@@ -191,7 +204,7 @@ func TestCheckNamesWhatIsMissing(t *testing.T) {
 
 	dir := t.TempDir()
 	probe := filepath.Join(dir, "ffprobe")
-	require.NoError(t, os.WriteFile(probe, []byte("#!/bin/sh\n"), 0o700)) //nolint:gosec // A command for the test.
+	require.NoError(t, platform.WriteExecutable(probe, "#!/bin/sh\n"))
 
 	for _, tc := range []struct {
 		filters, encoders, want string
@@ -201,7 +214,7 @@ func TestCheckNamesWhatIsMissing(t *testing.T) {
 		{allFilters, " A....D aac AAC\\n", "ffmpeg has no encoder libx264"},
 	} {
 		bin := filepath.Join(dir, "ffmpeg")
-		require.NoError(t, os.WriteFile(bin, []byte(fakeFFmpeg(tc.filters, tc.encoders)), 0o700)) //nolint:gosec // A command.
+		require.NoError(t, platform.WriteExecutable(bin, fakeFFmpeg(tc.filters, tc.encoders)))
 
 		err := Check(t.Context(), Tools{FFmpeg: bin, FFprobe: probe})
 		if tc.want == "" {
@@ -224,4 +237,56 @@ func TestThePinCoversTheControlPlanesSystems(t *testing.T) {
 		assert.Positive(t, rel.Bytes)
 		assert.Contains(t, rel.URL, rel.Root+".tar.xz")
 	}
+}
+
+// Ready answers at once, never waiting for an install under way: no programs while the first install runs, the
+// programs once installed, and none once they are gone from the disk (review of #1001: the look sample's 503).
+func TestReadyNeverWaitsForAnInstall(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	root := "ffmpeg-n1-linux64-gpl"
+	body := tarXZ(t, root, fakeFFmpeg(allFilters, allEncoders))
+	unblock := make(chan struct{})
+	asked := make(chan struct{}, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked <- struct{}{}
+		<-unblock
+
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+
+	sum := sha256.Sum256(body)
+	in := installer(dir, build{Version: "n1", Releases: map[string]release{runtime.GOOS + "/" + runtime.GOARCH: {
+		URL: server.URL, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(body)), Root: root,
+	}}})
+
+	_, err := in.Ready()
+	require.Error(t, err, "nothing installed")
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := in.Ensure(t.Context())
+		done <- err
+	}()
+
+	<-asked
+
+	_, err = in.Ready()
+	require.Error(t, err, "being installed: no wait")
+
+	close(unblock)
+	require.NoError(t, <-done)
+
+	tools, err := in.Ready()
+	require.NoError(t, err)
+	assert.Equal(t, "n1", tools.Version)
+
+	require.NoError(t, os.Remove(tools.FFmpeg))
+
+	_, err = in.Ready()
+	require.Error(t, err, "gone from the disk")
 }

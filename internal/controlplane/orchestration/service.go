@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/githubstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/storeutil"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/userstore"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
@@ -44,24 +46,67 @@ type Service struct {
 	routines *routinestore.Store
 	// meetings is the domain store of the meetings (issue #721).
 	meetings *meetingstore.Store
+	// github is the domain store of the owner's GitHub App (issue #1262).
+	github *githubstore.Store
 	// inbox is the domain store of the Inbox's to-dos (issue #845).
 	inbox *inboxstore.Store
-	// chatKeys revokes a deleted chat's gateway keys (issue #405).
-	chatKeys ChatKeys
+	// profiles is the domain store of the profiles, the role routing, and the
+	// providers and models they name (issue #1241).
+	profiles *profilestore.Store
+	// gatewayKeys revokes the gateway keys of what ends here (issues #405, #996).
+	gatewayKeys GatewayKeys
+	// shareVault keeps the sealed copies of share links' tokens (issue #996); nil keeps none.
+	shareVault ShareVault
+	// shareViews are the openings of links not written yet (issue #996).
+	shareViews *shareViews
 }
 
-// ChatKeys revokes the gateway keys of a chat being deleted, in the
-// transaction tx that deletes it, without beginning one: the model gateway
-// owns that table and writes it with its own queries
-// (modelgateway.RevokeDeletedChatKeysTx), as vault.Referrers lets the vault
-// ask orchestration without importing it.
-type ChatKeys func(ctx context.Context, tx *sql.Tx, chatID string, now int64) error
+// GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
+// without beginning one: the model gateway owns that table and writes it with its own queries
+// (modelgateway.Revocations), as vault.Referrers lets the vault ask orchestration without importing it. Each ends
+// the children of a credential or a record with it (issue #996), as Orca revokes a device's children recursively
+// (runtime-rpc-mobile-devices.ts) and Omnara a machine's daemon tokens with the machine
+// (executionstore/machine_lifecycle_store.go).
+type GatewayKeys interface {
+	// RevokeDeletedChatKeysTx ends a deleted chat's keys, which lose the chat (issues #405, #484).
+	RevokeDeletedChatKeysTx(ctx context.Context, tx *sql.Tx, chatID string, now int64) error
+	// RevokeBotKeysTx ends a deleted Bot's keys.
+	RevokeBotKeysTx(ctx context.Context, tx *sql.Tx, botID string, now int64) error
+	// RevokeCoordinatorKeysTx ends the keys of the chats whose pi runs under a revoked coordinator token and of
+	// the Dispatches of the Runs it created.
+	RevokeCoordinatorKeysTx(ctx context.Context, tx *sql.Tx, tokenID string, now int64) error
+	// RevokeNodeKeysTx ends the keys of a removed node's Dispatches.
+	RevokeNodeKeysTx(ctx context.Context, tx *sql.Tx, nodeID string, now int64) error
+}
 
-// WithChatKeys gives the Service the gateway's revocation of a deleted chat's
-// keys. Without it, deleting a chat touches no key: a Service made without
-// the gateway has made none.
-func WithChatKeys(k ChatKeys) ServiceOption {
-	return func(s *Service) { s.chatKeys = k }
+// WithGatewayKeys gives the Service the gateway's revocations. Without them, ending a chat, a Bot, a coordinator
+// token or a node touches no gateway key: a Service made without the gateway has made none.
+func WithGatewayKeys(k GatewayKeys) ServiceOption {
+	return func(s *Service) { s.gatewayKeys = k }
+}
+
+// ShareVault keeps a sealed copy of each share link's token, so the owner can read a link again while only its
+// SHA-256 finds it (issue #996), as an owner-made gateway key's value is kept (modelgateway key_values.go). The
+// control plane's wiring gives the vault's (vault.Copies): orchestration never imports the vault.
+type ShareVault interface {
+	// Ready says whether the vault can seal here: it is configured.
+	Ready() bool
+	// SealTx keeps value under name in tx and returns the version's id; "" when no vault is configured.
+	SealTx(ctx context.Context, tx *sql.Tx, name, value string, now int64) (string, error)
+	// Open returns the value kept under a version; "" when the vault cannot open it here (not configured, or its
+	// root key is gone).
+	Open(ctx context.Context, versionID string) (string, error)
+	// DeleteTx removes the secret of a version in tx.
+	DeleteTx(ctx context.Context, tx *sql.Tx, versionID string) error
+}
+
+// WithShareVault gives the Service the vault that keeps share links' tokens, once the vault is made: the vault is
+// made after the Service, which it asks what refers to a secret. Without one, a link's token is kept only hashed and
+// cannot be read again.
+func (s *Service) WithShareVault(v ShareVault) *Service {
+	s.shareVault = v
+
+	return s
 }
 
 // New returns a Service over an opened, migrated database. The clock and id
@@ -69,6 +114,7 @@ func WithChatKeys(k ChatKeys) ServiceOption {
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opts ...ServiceOption) *Service {
 	s := &Service{
 		db: db, clock: clock, newID: newID, random: rand.Float64, notify: newNotifier(), botTokens: newBotTokens(),
+		shareViews: newShareViews(),
 	}
 	for _, o := range opts {
 		o(s)
@@ -79,7 +125,10 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.channels = channelstore.New(s.db, s.clock, s.notify.signal)
 	s.routines = routinestore.New(s.db, s.clock, s.newID, s.notify.signal)
 	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signal)
-	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signal)
+	s.github = githubstore.New(s.db, s.clock, s.notify.signal)
+	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signal).WithWaker(inboxWaker{s}).
+		WithMainBot(DefaultBotID)
+	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signal).WithPlacement(profilePlacement{s})
 
 	return s
 }
@@ -107,6 +156,10 @@ func (s *Service) Routines() *routinestore.Store { return s.routines }
 // Meetings returns the store of the meetings, their transcripts and notes (issue #721), over the same connection,
 // clock and ids, waking the same event readers.
 func (s *Service) Meetings() *meetingstore.Store { return s.meetings }
+
+// GitHub returns the store of the owner's GitHub App's installations, deliveries and waited CI (issue #1262), over
+// the same connection and clock.
+func (s *Service) GitHub() *githubstore.Store { return s.github }
 
 // Inbox returns the store of the Inbox's to-dos and their history (issue #845), over the same connection, clock and
 // ids, waking the same event readers.
@@ -157,19 +210,6 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 		var err error
 
 		id, err = once(ctx, q, now, o, "runs.create", nr, func() (string, error) {
-			if coordinator != "" {
-				chat, parent, err := s.bindNewRun(ctx, q, now, nr, coordinator)
-				if err != nil {
-					return "", err
-				}
-
-				nr.ChatID, nr.CoordinatorTokenID, nr.Bot = chat.ID, parent, chat.BotID
-			} else if nr.ChatID != "" {
-				if _, err := q.GetChat(ctx, nr.ChatID); err != nil {
-					return "", notFound(err, "chat", nr.ChatID)
-				}
-			}
-
 			var (
 				repo githost.Repo
 				base string
@@ -182,6 +222,12 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 				}
 
 				repo, base = resolved, or(nr.Base, or(registeredBase, DefaultBase))
+			}
+
+			// The chat is chosen once the repository is known: the Bot that owns it may take the Run (issue #1334).
+			route, err := s.routeRun(ctx, q, now, &nr, repo, coordinator)
+			if err != nil {
+				return "", err
 			}
 
 			var bot *Bot
@@ -211,9 +257,13 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 				ID:   id, Objective: objective, CreatedBy: createdBy, Repo: nullString(repo.Path),
 				RepoHost: nullString(repo.Host), Base: nullString(base),
 				CoordinatorTokenID: nullString(nr.CoordinatorTokenID), ChatID: nullString(nr.ChatID),
-				Bot: nullString(nr.Bot), Now: now,
+				Bot: nullString(nr.Bot), RoutedBy: nullString(string(route.by)), Now: now,
 			}); err != nil {
 				return "", fmt.Errorf("inserting run: %w", err)
+			}
+
+			if err := tellRouted(ctx, q, now, id, repo, route, nr.ChatID, nr.Bot); err != nil {
+				return "", err
 			}
 
 			return id, emit(ctx, q, now, event{
@@ -301,7 +351,7 @@ func (s *Service) FinishRun(ctx context.Context, id string) error {
 			return fmt.Errorf("%w: run %s has %d unfinished tasks", ErrConflict, id, open)
 		}
 
-		return transitionRun(ctx, q, now, id, RunOpen, RunFinished)
+		return s.transitionRun(ctx, q, now, id, RunOpen, RunFinished)
 	})
 }
 
@@ -310,7 +360,7 @@ func (s *Service) FinishRun(ctx context.Context, id string) error {
 // (Omnigent's _best_effort_stop walks every running worker the same way).
 func (s *Service) CancelRun(ctx context.Context, id string) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		if err := transitionRun(ctx, q, now, id, RunOpen, RunCanceled); err != nil {
+		if err := s.transitionRun(ctx, q, now, id, RunOpen, RunCanceled); err != nil {
 			return err
 		}
 
@@ -408,7 +458,7 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 
 	for i, nt := range tasks {
 		if nt.Profile == "" {
-			nt.Profile = DefaultProfile
+			nt.Profile = profilestore.DefaultProfile
 		}
 		nt.Kind = or(nt.Kind, "broad")
 
@@ -421,6 +471,9 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			return nil, err
 		}
 		if err := checkTaskProfile(ctx, q, nt, vendor); err != nil {
+			return nil, err
+		}
+		if nt.Spec, err = reviewedHead(ctx, q, nt); err != nil {
 			return nil, err
 		}
 
@@ -466,12 +519,16 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 		ids = append(ids, id)
 	}
 
+	if err := s.inbox.CloseRunReviewStallsTx(ctx, q, now, runID, "New work was added to the Run."); err != nil {
+		return nil, err
+	}
+
 	return ids, nil
 }
 
 func validNewTask(nt NewTask, byRef map[string]string) error {
 	switch {
-	case !validTaskKind(nt.Kind):
+	case !profilestore.ValidTaskKind(nt.Kind):
 		return fmt.Errorf("%w: task kind must be broad, narrow or quick", ErrInvalid)
 	case nt.Ref == "":
 		return fmt.Errorf("%w: a task needs a ref", ErrInvalid)
@@ -604,37 +661,34 @@ func (s *Service) ListTasks(ctx context.Context, runID string) ([]Task, error) {
 	return out, nil
 }
 
-// BoardLimitMax caps the Tasks one ListBoardTasks returns.
-const BoardLimitMax = 500
-
-// ListBoardTasks returns every Task of an open Run and the other Runs' Tasks
-// changed at or after since, most recently changed first: what a board of the
-// work in flight shows (Orca's agent dashboard, Omnara's agents list).
-func (s *Service) ListBoardTasks(ctx context.Context, since time.Time, limit int) ([]Task, error) {
-	if limit <= 0 {
-		limit = 200
-	}
-
-	rows, err := s.read().ListBoardTasks(ctx, store.ListBoardTasksParams{
-		Since: since.UnixMilli(), Lim: int64(min(limit, BoardLimitMax)),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("listing board tasks: %w", err)
-	}
-
-	out := make([]Task, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, taskFromRow(r))
-	}
-
-	return out, nil
-}
-
 // completeTask records a Task's success and makes ready every dependent whose
 // dependencies have now all succeeded, in the same transaction (Orca's
 // promoteReadyTasks).
-func completeTask(ctx context.Context, q *store.Queries, now int64, id, result string) error {
-	if err := transitionTask(ctx, q, now, id, TaskSucceeded, BlockedNone, result); err != nil {
+func (s *Service) completeTask(ctx context.Context, q *store.Queries, now int64, id, result string) error {
+	current, event, err := moveTask(ctx, q, now, id, TaskSucceeded, BlockedNone, result)
+	if err != nil {
+		return err
+	}
+	review, err := reviewAfterTask(ctx, q, now, current, result)
+	if err != nil {
+		return err
+	}
+	if review.TaskID != "" {
+		event.payload["review"] = review
+	}
+	if review.WaitingForOwner {
+		item, err := s.reportReviewStall(ctx, q, now, current, review, result)
+		if err != nil {
+			return err
+		}
+		if item != "" {
+			event.payload["review_inbox_item"] = item
+		}
+	}
+	if err := keepNoReview(ctx, q, now, current); err != nil {
+		return err
+	}
+	if err := emit(ctx, q, now, event); err != nil {
 		return err
 	}
 
@@ -734,8 +788,9 @@ func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, i
 // ReopenTask gives a failed Task, or one blocked because its account needed a
 // login, a new start: its failure count is reset, and the Tasks blocked only
 // because of it go back to waiting (Orca resets its breaker the same way,
-// failed-start-circuit-breaker.test.ts).
-func (s *Service) ReopenTask(ctx context.Context, id string) error {
+// failed-start-circuit-breaker.test.ts). A Task the provider refused for its
+// safety policy reopens only when the owner asks (byOwner; issue #1413).
+func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		task, err := q.GetTask(ctx, id)
 		if err != nil {
@@ -747,12 +802,17 @@ func (s *Service) ReopenTask(ctx context.Context, id string) error {
 			return notFound(err, "run", task.RunID)
 		}
 
+		blocked := TaskStatus(task.Status) == TaskBlocked
+		refused := blocked && BlockedReason(task.BlockedReason.String) == BlockedPolicyRefusal
 		reopenable := TaskStatus(task.Status) == TaskFailed ||
-			(TaskStatus(task.Status) == TaskBlocked && BlockedReason(task.BlockedReason.String) == BlockedNeedsAuth)
+			(blocked && BlockedReason(task.BlockedReason.String) == BlockedNeedsAuth) || (refused && byOwner)
 
 		switch {
 		case RunStatus(run.Status) != RunOpen:
 			return fmt.Errorf("%w: run %s is %s", ErrConflict, run.ID, run.Status)
+		case refused && !byOwner:
+			return fmt.Errorf("%w: task %s was refused by its provider for its safety policy; only the owner reopens it",
+				ErrConflict, id)
 		case !reopenable:
 			return fmt.Errorf("%w: task %s is %s; only a failed task or one that needs a login reopens",
 				ErrConflict, id, task.Status)
@@ -767,6 +827,10 @@ func (s *Service) ReopenTask(ctx context.Context, id string) error {
 		}
 
 		if err := transitionTask(ctx, q, now, id, TaskReady, BlockedNone, ""); err != nil {
+			return err
+		}
+
+		if err := s.inbox.CloseRunReviewStallsTx(ctx, q, now, run.ID, "Work resumed on the Run."); err != nil {
 			return err
 		}
 
@@ -854,14 +918,25 @@ func blockDependents(ctx context.Context, q *store.Queries, now int64, id string
 func transitionTask(ctx context.Context, q *store.Queries, now int64, id string,
 	to TaskStatus, reason BlockedReason, result string,
 ) error {
+	_, e, err := moveTask(ctx, q, now, id, to, reason, result)
+	if err != nil {
+		return err
+	}
+	return emit(ctx, q, now, e)
+}
+
+// moveTask updates the Task and prepares its status event. Completion adds review data before emitting it.
+func moveTask(ctx context.Context, q *store.Queries, now int64, id string, to TaskStatus, reason BlockedReason,
+	result string,
+) (store.Task, event, error) {
 	current, err := q.GetTask(ctx, id)
 	if err != nil {
-		return notFound(err, "task", id)
+		return store.Task{}, event{}, notFound(err, "task", id)
 	}
 
 	from := TaskStatus(current.Status)
 	if !canTask(from, to) {
-		return fmt.Errorf("%w: task %s is %s, cannot become %s", ErrConflict, id, from, to)
+		return store.Task{}, event{}, fmt.Errorf("%w: task %s is %s, cannot become %s", ErrConflict, id, from, to)
 	}
 
 	finished := sql.NullInt64{}
@@ -874,11 +949,11 @@ func transitionTask(ctx context.Context, q *store.Queries, now int64, id string,
 		Now: now, FinishedAt: finished, ID: id, FromStatuses: taskFrom(to),
 	})
 	if err != nil {
-		return fmt.Errorf("moving task %s to %s: %w", id, to, err)
+		return store.Task{}, event{}, fmt.Errorf("moving task %s to %s: %w", id, to, err)
 	}
 
 	if n != 1 {
-		return fmt.Errorf("%w: task %s changed while becoming %s", ErrConflict, id, to)
+		return store.Task{}, event{}, fmt.Errorf("%w: task %s changed while becoming %s", ErrConflict, id, to)
 	}
 
 	// The reason is why a Task is blocked, or why it failed (its result), so a wake-up can say it (issue #303).
@@ -888,23 +963,10 @@ func transitionTask(ctx context.Context, q *store.Queries, now int64, id string,
 	}
 
 	payload := map[string]any{"from": string(from), "to": string(to), "reason": why}
-	if to == TaskSucceeded {
-		review, err := reviewAfterTask(ctx, q, current, result)
-		if err != nil {
-			return err
-		}
-		if review.TaskID != "" {
-			payload["review"] = review
-		}
-	}
-
-	return emit(ctx, q, now, event{
-		kind: EventTaskStatus, run: current.RunID, task: id,
-		payload: payload,
-	})
+	return current, event{kind: EventTaskStatus, run: current.RunID, task: id, payload: payload}, nil
 }
 
-func transitionRun(ctx context.Context, q *store.Queries, now int64, id string, from, to RunStatus) error {
+func (s *Service) transitionRun(ctx context.Context, q *store.Queries, now int64, id string, from, to RunStatus) error {
 	if !canRun(from, to) {
 		return fmt.Errorf("%w: a run cannot go from %s to %s", ErrConflict, from, to)
 	}
@@ -920,6 +982,10 @@ func transitionRun(ctx context.Context, q *store.Queries, now int64, id string, 
 		kind := EventRunFinished
 		if to == RunCanceled {
 			kind = EventRunCanceled
+		}
+
+		if err := s.inbox.CloseRunReviewStallsTx(ctx, q, now, id, "The Run "+string(to)+"."); err != nil {
+			return err
 		}
 
 		return emit(ctx, q, now, event{kind: kind, run: id})
@@ -949,6 +1015,15 @@ func nullMillis(t *time.Time) sql.NullInt64 {
 
 func millis(ms int64) time.Time { return storeutil.Millis(ms) }
 
+// splitNames reads names stored in order, separated by commas.
+func splitNames(stored string) []string {
+	if stored == "" {
+		return nil
+	}
+
+	return strings.Split(stored, ",")
+}
+
 func optionalTime(v sql.NullInt64) *time.Time { return storeutil.OptionalMillis(v) }
 
 func runFromRow(r store.Run) Run {
@@ -956,6 +1031,7 @@ func runFromRow(r store.Run) Run {
 		ID: r.ID, Objective: r.Objective, Status: RunStatus(r.Status), CreatedBy: r.CreatedBy,
 		Repo: r.Repo.String, RepoHost: r.RepoHost.String, Base: r.Base.String,
 		CoordinatorTokenID: r.CoordinatorTokenID.String, ChatID: r.ChatID.String, Uses: splitUses(r.Uses),
+		RoutedBy:  RoutedBy(r.RoutedBy.String),
 		CreatedAt: millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt), FinishedAt: optionalTime(r.FinishedAt),
 	}
 }

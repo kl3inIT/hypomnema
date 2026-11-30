@@ -7,6 +7,8 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { effortLabel } from "@/features/agents/profiles-state"
 import { IntegrationMark } from "@/features/settings/service-cards"
+import { opensTo } from "@/features/shell/bot-rows"
+import { useChats } from "@/features/shell/chats"
 import { useHostKinds, useServices } from "@/features/settings/use-integrations"
 import { PageHeader, PageHeading } from "@/components/page-header"
 import { modelIsId } from "@/lib/model-name"
@@ -97,7 +99,7 @@ export function BotsScreen() {
         ) : list.length === 0 ? (
           <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-16 text-center">
             <p className="text-sm text-muted-foreground">
-              No Bots yet. A Bot has a name, a model, a persona you write and a memory it keeps.
+              No Bots yet. A Bot has a name, a model, instructions you write and a memory it keeps.
             </p>
             <Link to="/bots/new" className={buttonVariants()}>
               New bot
@@ -117,7 +119,7 @@ export function BotsScreen() {
   )
 }
 
-// BotCard is the Agents page's card: a header with the face and the name, then the persona and one row a fact,
+// BotCard is the Agents page's card: a header with the face and the name, then the instructions and one row a fact,
 // each with its icon and its name. The name is a link that covers the card and opens the Bot's main chat (issue
 // #471); Settings beside it opens the Bot's page. names are the Integrations' names by their id.
 function BotCard({ bot, names }: { bot: Bot; names: Record<string, string> }) {
@@ -178,7 +180,7 @@ function BotCard({ bot, names }: { bot: Bot; names: Record<string, string> }) {
         <SettingsLink bot={bot} />
       </header>
       <p className="line-clamp-3 px-5 pt-3.5 text-sm text-foreground/85">
-        {bot.persona || "No persona."}
+        {bot.instructions || "No instructions."}
       </p>
       <dl
         className="grid gap-2.5 px-5 pt-3.5 pb-4 text-sm"
@@ -196,11 +198,18 @@ function BotCard({ bot, names }: { bot: Bot; names: Record<string, string> }) {
   )
 }
 
-// BotLink is a Bot's name as a link to its main chat, as every link to a Bot is (issue #471), or to a new chat with it
-// when it has none; its settings are the Settings link beside it.
+// BotLink is a Bot's name as a link to the chat it opens to, as every link to a Bot is: its main chat (issue #471),
+// or with none its latest chat (issue #923, shell/bot-rows.ts opensTo), or a new chat with it when it has no chat;
+// its settings are the Settings link beside it.
 function BotLink({ bot, className }: { bot: Bot; className?: string }) {
-  return bot.main_chat ? (
-    <Link to="/chats/$chatId" params={{ chatId: bot.main_chat }} className={className}>
+  const chats = useChats().data ?? []
+  const home = opensTo(
+    bot.main_chat,
+    chats.filter((c) => c.bot === bot.id),
+  )
+
+  return home ? (
+    <Link to="/chats/$chatId" params={{ chatId: home }} className={className}>
       {bot.name}
     </Link>
   ) : (
@@ -210,7 +219,7 @@ function BotLink({ bot, className }: { bot: Bot; className?: string }) {
   )
 }
 
-// SettingsLink opens a Bot's page: its model, persona, memory, access, Routines and other chats.
+// SettingsLink opens a Bot's page: its model, instructions, memory, access, Routines and other chats.
 function SettingsLink({ bot }: { bot: Bot }) {
   return (
     <Link
@@ -284,7 +293,7 @@ function BotsTable({ bots }: { bots: Bot[] }) {
                   <span className="min-w-0 flex-1">
                     <BotLink bot={bot} className="font-medium hover:underline" />
                     <span className="block truncate text-xs text-muted-foreground">
-                      {bot.persona || "No persona."}
+                      {bot.instructions || "No instructions."}
                     </span>
                   </span>
                   <SettingsLink bot={bot} />

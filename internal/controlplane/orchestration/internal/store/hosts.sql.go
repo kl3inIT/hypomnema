@@ -107,8 +107,28 @@ func (q *Queries) DeleteRepo(ctx context.Context, name string) (int64, error) {
 	return result.RowsAffected()
 }
 
+const dispatchCredentialsEnded = `-- name: DispatchCredentialsEnded :one
+SELECT count(*) FROM dispatches d
+LEFT JOIN nodes n ON n.id = d.node_id
+LEFT JOIN tasks t ON t.id = d.task_id
+LEFT JOIN runs r ON r.id = t.run_id
+LEFT JOIN client_tokens c ON c.id = r.coordinator_token_id
+WHERE d.id = ?1
+  AND (n.status = 'deleted' OR n.machine_state IN ('deleting', 'delete_failed') OR c.revoked_at IS NOT NULL)
+`
+
+// Whether what a Dispatch's keys hang from has ended (issue #996): the coordinator token that created its Run is
+// revoked, or its node removed or being removed (a provider's machine deleting or failing to be). A key is not made then, in the transaction that would make it, so an offer read
+// before the revocation and sent after it carries none. A Dispatch not found is not refused here.
+func (q *Queries) DispatchCredentialsEnded(ctx context.Context, dispatchID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, dispatchCredentialsEnded, dispatchID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getAgentSessionByHash = `-- name: GetAgentSessionByHash :one
-SELECT id, key_hash, dispatch_id, uses, created_at, revoked_at FROM agent_sessions WHERE key_hash = ?1 AND revoked_at IS NULL
+SELECT id, key_hash, dispatch_id, uses, created_at, revoked_at, revoke_reason, last_used_at FROM agent_sessions WHERE key_hash = ?1 AND revoked_at IS NULL
 `
 
 func (q *Queries) GetAgentSessionByHash(ctx context.Context, keyHash string) (AgentSession, error) {
@@ -121,12 +141,14 @@ func (q *Queries) GetAgentSessionByHash(ctx context.Context, keyHash string) (Ag
 		&i.Uses,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.RevokeReason,
+		&i.LastUsedAt,
 	)
 	return i, err
 }
 
 const getConnection = `-- name: GetConnection :one
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, settings FROM connections WHERE integration = ?1 AND label = ?2
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, settings FROM connections WHERE integration = ?1 AND label = ?2
 `
 
 type GetConnectionParams struct {
@@ -154,6 +176,9 @@ func (q *Queries) GetConnection(ctx context.Context, arg GetConnectionParams) (C
 		&i.Access,
 		&i.Proxy,
 		&i.DialAddress,
+		&i.GitName,
+		&i.GitEmail,
+		&i.GitSecretVersionID,
 		&i.Settings,
 	)
 	return i, err
@@ -247,7 +272,7 @@ func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadPara
 }
 
 const listConnections = `-- name: ListConnections :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, settings FROM connections ORDER BY integration, created_at, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, settings FROM connections ORDER BY integration, created_at, label
 `
 
 func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
@@ -276,6 +301,9 @@ func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
 			&i.Access,
 			&i.Proxy,
 			&i.DialAddress,
+			&i.GitName,
+			&i.GitEmail,
+			&i.GitSecretVersionID,
 			&i.Settings,
 		); err != nil {
 			return nil, err
@@ -292,7 +320,7 @@ func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
 }
 
 const listConnectionsBySecret = `-- name: ListConnectionsBySecret :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, settings FROM connections WHERE secret = ?1 ORDER BY integration, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, settings FROM connections WHERE secret = ?1 ORDER BY integration, label
 `
 
 func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([]Connection, error) {
@@ -321,6 +349,9 @@ func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([
 			&i.Access,
 			&i.Proxy,
 			&i.DialAddress,
+			&i.GitName,
+			&i.GitEmail,
+			&i.GitSecretVersionID,
 			&i.Settings,
 		); err != nil {
 			return nil, err
@@ -337,7 +368,7 @@ func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([
 }
 
 const listConnectionsOf = `-- name: ListConnectionsOf :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, settings FROM connections WHERE integration = ?1 ORDER BY created_at, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, settings FROM connections WHERE integration = ?1 ORDER BY created_at, label
 `
 
 func (q *Queries) ListConnectionsOf(ctx context.Context, integration string) ([]Connection, error) {
@@ -366,6 +397,9 @@ func (q *Queries) ListConnectionsOf(ctx context.Context, integration string) ([]
 			&i.Access,
 			&i.Proxy,
 			&i.DialAddress,
+			&i.GitName,
+			&i.GitEmail,
+			&i.GitSecretVersionID,
 			&i.Settings,
 		); err != nil {
 			return nil, err
@@ -575,20 +609,39 @@ func (q *Queries) ListUserConnectionsOfApp(ctx context.Context, arg ListUserConn
 }
 
 const revokeAgentSessionsOfDispatch = `-- name: RevokeAgentSessionsOfDispatch :execrows
-UPDATE agent_sessions SET revoked_at = ?1 WHERE dispatch_id = ?2 AND revoked_at IS NULL
+UPDATE agent_sessions SET revoked_at = ?1, revoke_reason = ?2
+WHERE dispatch_id = ?3 AND revoked_at IS NULL
 `
 
 type RevokeAgentSessionsOfDispatchParams struct {
 	Now        sql.NullInt64
+	Reason     sql.NullString
 	DispatchID string
 }
 
 func (q *Queries) RevokeAgentSessionsOfDispatch(ctx context.Context, arg RevokeAgentSessionsOfDispatchParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, revokeAgentSessionsOfDispatch, arg.Now, arg.DispatchID)
+	result, err := q.db.ExecContext(ctx, revokeAgentSessionsOfDispatch, arg.Now, arg.Reason, arg.DispatchID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const revokeAgentSessionsOfNode = `-- name: RevokeAgentSessionsOfNode :exec
+UPDATE agent_sessions SET revoked_at = ?1, revoke_reason = ?2
+WHERE revoked_at IS NULL AND dispatch_id IN (SELECT id FROM dispatches WHERE node_id = CAST(?3 AS TEXT))
+`
+
+type RevokeAgentSessionsOfNodeParams struct {
+	Now    sql.NullInt64
+	Reason sql.NullString
+	NodeID string
+}
+
+// The agent sessions of a removed node's Dispatches (issue #996).
+func (q *Queries) RevokeAgentSessionsOfNode(ctx context.Context, arg RevokeAgentSessionsOfNodeParams) error {
+	_, err := q.db.ExecContext(ctx, revokeAgentSessionsOfNode, arg.Now, arg.Reason, arg.NodeID)
+	return err
 }
 
 const sSHOfDispatch = `-- name: SSHOfDispatch :one
@@ -700,6 +753,39 @@ func (q *Queries) SetConnectionDialAddress(ctx context.Context, arg SetConnectio
 	return result.RowsAffected()
 }
 
+const setConnectionGitIdentity = `-- name: SetConnectionGitIdentity :execrows
+UPDATE connections SET git_name = ?1, git_email = ?2, git_secret_version_id = ?3
+WHERE integration = ?4 AND label = ?5
+  AND EXISTS (SELECT 1 FROM secrets
+              WHERE secrets.name = connections.secret AND secrets.current_version_id = ?3)
+`
+
+type SetConnectionGitIdentityParams struct {
+	GitName            sql.NullString
+	GitEmail           sql.NullString
+	GitSecretVersionID sql.NullString
+	Integration        string
+	Label              string
+}
+
+// The account a git host Connection's token belongs to (issue #991), read with the token of the vault secret
+// version @git_secret_version_id. It is kept only while that version is still the Connection's secret's current
+// one, so a read that ends after a newer token's never overwrites the newer account. It is not a change of the
+// Connection: updated_at stays.
+func (q *Queries) SetConnectionGitIdentity(ctx context.Context, arg SetConnectionGitIdentityParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setConnectionGitIdentity,
+		arg.GitName,
+		arg.GitEmail,
+		arg.GitSecretVersionID,
+		arg.Integration,
+		arg.Label,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setConnectionProxy = `-- name: SetConnectionProxy :execrows
 UPDATE connections SET proxy = ?1, updated_at = ?2 WHERE integration = ?3 AND label = ?4
 `
@@ -775,15 +861,33 @@ func (q *Queries) SetConnectionSignInFailed(ctx context.Context, arg SetConnecti
 	return result.RowsAffected()
 }
 
+const touchAgentSession = `-- name: TouchAgentSession :exec
+UPDATE agent_sessions SET last_used_at = CAST(?1 AS INTEGER)
+WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at <= CAST(?3 AS INTEGER))
+`
+
+type TouchAgentSessionParams struct {
+	Now    int64
+	ID     string
+	Before int64
+}
+
+// A session's last use, written at most once an hour (issue #996).
+func (q *Queries) TouchAgentSession(ctx context.Context, arg TouchAgentSessionParams) error {
+	_, err := q.db.ExecContext(ctx, touchAgentSession, arg.Now, arg.ID, arg.Before)
+	return err
+}
+
 const upsertConnection = `-- name: UpsertConnection :exec
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    settings, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-    ?11)
+    settings, chats, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+    ?11, ?12, ?12)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
-    settings = excluded.settings, sign_in_failed = 0, updated_at = excluded.updated_at
+    settings = excluded.settings, sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
+    updated_at = excluded.updated_at
 `
 
 type UpsertConnectionParams struct {
@@ -797,9 +901,12 @@ type UpsertConnectionParams struct {
 	AppID       sql.NullString
 	AppLabel    sql.NullString
 	Settings    sql.NullString
+	Chats       int64
 	Now         int64
 }
 
+// @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
+// choice while connecting again is set beside, with SetConnectionChats.
 func (q *Queries) UpsertConnection(ctx context.Context, arg UpsertConnectionParams) error {
 	_, err := q.db.ExecContext(ctx, upsertConnection,
 		arg.Integration,
@@ -812,6 +919,7 @@ func (q *Queries) UpsertConnection(ctx context.Context, arg UpsertConnectionPara
 		arg.AppID,
 		arg.AppLabel,
 		arg.Settings,
+		arg.Chats,
 		arg.Now,
 	)
 	return err

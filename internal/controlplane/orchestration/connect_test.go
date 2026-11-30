@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // Scenario: a node restarts holding four Dispatches. The running one at its
@@ -75,7 +76,7 @@ func TestNodePendingListsOffersStopsAndAnswers(t *testing.T) {
 	assert.Equal(t, queued.ID, p.Offers[0].DispatchID)
 	assert.Equal(t, "c", p.Offers[0].Spec)
 	assert.Equal(t, "/srv/wt/a", p.Offers[0].Worktree)
-	assert.Equal(t, GatewayAccountRef, p.Offers[0].AccountRef)
+	assert.Equal(t, profilestore.GatewayAccountRef, p.Offers[0].AccountRef)
 
 	assert.Equal(t, []StopRequest{{DispatchID: stopping.ID, Epoch: 1}}, p.Stops)
 
@@ -284,4 +285,31 @@ func TestARestartLongerThanTheLeaseEndsWithAReattach(t *testing.T) {
 	assert.Equal(t, TaskRunning, w.task(tasks[0].ID).Status)
 	assert.Equal(t, DispatchFailed, w.dispatchOf(gone.ID).Status)
 	assert.Equal(t, FailureLost, w.dispatchOf(gone.ID).FailureClass)
+}
+
+// Scenario: the implementer's profile caps each worker at 4 GiB (issue #1313 row 5). Its Dispatch's offer carries the
+// limit, which the node makes the worker's scope's MemoryMax; a profile without one offers none.
+func TestAProfilesMemoryLimitIsOffered(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(specs(1)...)
+	plain := w.dispatch(tasks[0].ID)
+
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
+		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\nlimits: {memory: 4Gi}\n")
+	require.NoError(t, err)
+
+	more := w.tasks(specs(1)...)
+	capped := w.dispatch(more[0].ID)
+
+	p, err := w.s.NodePending(t.Context(), w.node.ID)
+	require.NoError(t, err)
+
+	limits := map[string]int64{}
+	for _, o := range p.Offers {
+		limits[o.DispatchID] = o.MemoryLimit
+	}
+
+	assert.Equal(t, map[string]int64{plain.ID: 0, capped.ID: 4 << 30}, limits)
 }

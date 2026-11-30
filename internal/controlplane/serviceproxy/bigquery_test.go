@@ -21,7 +21,7 @@ func (w *world) bigqueryConnection() {
 	_, err := w.svc.SaveServiceConnection(w.t.Context(), orchestration.Connection{
 		Integration: serviceproxy.BigQueryID, Label: "ga4", Account: "sa@p.iam.gserviceaccount.com",
 		Secret: "integration-bigquery-ga4", Settings: `{"billing_project":"p","datasets":["p.analytics_1"]}`,
-	})
+	}, nil)
 	require.NoError(w.t, err)
 }
 

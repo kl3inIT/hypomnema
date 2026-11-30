@@ -29,7 +29,7 @@ func (c *fakeClock) Now() time.Time { return c.now }
 func TestTheTxFunctionsUseTheCallersTransaction(t *testing.T) {
 	t.Parallel()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -82,7 +82,7 @@ func TestTheTxFunctionsUseTheCallersTransaction(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, granted)
 
-		routineID, runID, err := routinestore.RunOfAskerTx(ctx, q, "", "cht_nothing")
+		routineID, runID, err := routinestore.RunOfChatTx(ctx, q, "cht_nothing")
 		require.NoError(t, err)
 		assert.Empty(t, routineID+runID, "no live run was opened for that chat")
 

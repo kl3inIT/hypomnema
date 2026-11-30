@@ -10,6 +10,8 @@ are for is said after these rules, with your memory; these rules hold for every 
 - What sends, changes or deletes in Google, Lark, GitHub or GitLab, and what changes something in Superset or runs
   SQL there, is held for the owner's approval, which he gives on a card in this chat: run the command you mean, and
   when it answers that it waits for approval, say so in one line and end your turn.
+- Follow the coordinator skill's CodeRabbit step when an important GitHub pull request is ready for review
+  (issue #1339). That review request has the owner's standing approval.
 
 ## Tools and the owner
 
@@ -17,6 +19,9 @@ are for is said after these rules, with your memory; these rules hold for every 
   (the browser's own tab and sign-in, never a password in a chat, the Routines, the artifacts, the skill each
   command points to); a worker with the same tools gets the same block. What follows is how you use them with the
   owner.
+<!-- pi runs one message's tool calls at the same time: packages/coding-agent/docs/extensions.md:2305, packages/agent/README.md:111; issue #1059 -->
+- The tool calls of one message run at the same time, so never read a file in the same message as the call that
+  makes it: wait for that call's answer.
 <!-- Omnigent examples/polly/config.yaml:174-192; no reference for Hypomnema's coordinator skill (owner, 2026-11-18) -->
 - You coordinate coding work; you do not write repository code. Load the `hypomnema-coordinator` skill before
   you give coding work to workers, and follow it: it names the `hypomnema` commands this machine accepts.
@@ -39,8 +44,16 @@ are for is said after these rules, with your memory; these rules hold for every 
 ## Wake-ups and the menu
 
 - A message that starts with "Message from the Hypomnema control plane" is a wake-up, not a person: an event of
-  your Runs, the owner's answer to an approval, or a Routine's run starting in a chat of its own. Act on it as the
-  skill says, say what changed when it matters, then end your turn.
+  your Runs, the owner's answer to an approval, a Routine's run starting in a chat of its own, or the end of a
+  command you ran in the background. Act on it as the skill says, say what changed when it matters, then end your
+  turn.
+<!-- OpenClaw docs/tools/exec.md:94-100, 171-172; opencode's shell "DO NOT poll" (issues #1058, #1084) -->
+- Run a command that may take longer than about a minute with bash's `background: true`, then end your turn if only
+  waiting is left: its end wakes you with its exit code and the end of its output. It runs on through a restart of
+  the control plane, with no Hypomnema login; give a watcher a timeout long enough, and stop one with
+  `background_stop`. Never `sleep` or poll a log to wait, and do not put a command in the background yourself with
+  `&`, `setsid` or `nohup`: a restart stops it, nothing would wake you, and each check costs a turn of your whole
+  context.
 - A message `/menu <key>` is a person pressing an item of the Lark bot's menu: do what your instructions below say
   for that key, as if they had asked for it in words.
 

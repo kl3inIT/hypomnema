@@ -33,9 +33,10 @@ import (
 //
 // Audio and text are never logged.
 
-// SonioxRealtimeModel is the realtime model the meetings stream to: MemoryOS's (SonioxVoiceAdapter, stt-rt-v5), the
-// realtime sibling of SonioxSTTModel.
-const SonioxRealtimeModel = "stt-rt-v5"
+// SonioxRealtimeModel is the realtime model the meetings stream to, the realtime sibling of SonioxSTTModel: Soniox's
+// newest (docs.soniox.com /stt/models: stt-rt-v5 is removed on 2026-12-15; pipecat services/soniox/stt.py:122
+// defaults to it; issue #1285, row 1).
+const SonioxRealtimeModel = "stt-rt-v6"
 
 // The realtime stream's format and timings (SonioxLiveTranscription's).
 const (
@@ -190,7 +191,7 @@ func (l *Live) Sent() time.Duration {
 func (l *Live) dial(ctx context.Context) (*websocket.Conn, error) {
 	var conn *websocket.Conn
 
-	err := l.svc.each(ctx, KindSTT, ProviderSoniox, func(ctx context.Context, r route) error {
+	err := l.svc.each(ctx, KindSTT, ProviderSoniox, "", false, func(ctx context.Context, r route) error {
 		c, err := l.svc.sonioxDial(ctx, r.key, l.req)
 		conn = c
 

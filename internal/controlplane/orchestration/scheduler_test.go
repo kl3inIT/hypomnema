@@ -2,8 +2,6 @@ package orchestration
 
 import (
 	"context"
-	"database/sql"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,9 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // The scheduler scenarios: admission at the limit, the order of ready Tasks,
@@ -43,7 +39,7 @@ func newAccountWorld(t *testing.T) (*world, Account) {
 
 	w.held = w.addAccount("codex", "acct_1")
 
-	_, _, err := w.s.ApplyProfile(t.Context(), "", "name: implementer\ndescription: d\nruntime: codex\n")
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "", "name: implementer\ndescription: d\nruntime: codex\n")
 	require.NoError(t, err)
 
 	return w, w.held
@@ -170,6 +166,42 @@ func TestSchedulerWaitsForTheBackOffThenContinues(t *testing.T) {
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	assert.Equal(t, first.ConversationID, w.dispatchOf(created[0]).ConversationID)
+}
+
+// Scenario: a worker whose CLI session outgrew the model's context window
+// (issue #1052). Resuming it would fail the same way, so after the back-off
+// the Task starts a new Conversation, with no session to resume; the failure
+// still counts toward the breaker.
+func TestAnOverflowStartsANewConversation(t *testing.T) {
+	t.Parallel()
+
+	w := newSchedWorld(t)
+	task := w.tasks(specs(1)...)[0]
+
+	first, c := w.start(task.ID)
+	require.NoError(t, w.finish(c, Outcome{
+		Class: FailureWorkerError, ContextOverflow: true,
+		Result: Result{Summary: "stopped without finish: Codex ran out of room in the model's context window."},
+	}))
+
+	closed, err := w.s.GetConversation(t.Context(), first.ConversationID)
+	require.NoError(t, err)
+	assert.Equal(t, ConversationClosed, closed.Status)
+	assert.Equal(t, CloseContextOverflow, closed.CloseReason)
+	assert.Equal(t, 1, w.task(task.ID).FailureCount)
+
+	w.advance(BackoffBase)
+	w.alive(w.node)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	next := w.dispatchOf(created[0])
+	assert.NotEqual(t, first.ConversationID, next.ConversationID)
+	assert.False(t, next.Recovery)
+
+	accepted, err := w.s.AcceptDispatch(t.Context(), w.call(next, 0))
+	require.NoError(t, err)
+	assert.Empty(t, accepted.CLISessionRef)
 }
 
 // Scenario: an open Conversation and its node is away. The Task waits for
@@ -336,20 +368,20 @@ func TestTaskValuesWinOverProfileDefaults(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	implementer, _, err := w.s.ApplyProfile(t.Context(), "",
+	implementer, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: implementer\ndescription: d\nruntime: claude\n"+
 			"model: {provider: claude-subscription, name: claude-opus-5-5, effort: high}\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(t.Context(), "", "name: reviewer\ndescription: d\nruntime: codex\n")
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "", "name: reviewer\ndescription: d\nruntime: codex\n")
 	require.NoError(t, err)
 
 	w.gatewayAccount("claude")
 	w.gatewayAccount("codex")
 	w.tasks(
 		NewTask{Ref: "a", Profile: "implementer", Spec: "a"},
-		NewTask{Ref: "b", Profile: "implementer", Spec: "b", Model: "claude-haiku-5-5"},
+		NewTask{Ref: "b", Profile: "implementer", Spec: "b", Model: "claude-subscription/claude-haiku-5-5"},
 		NewTask{Ref: "c", Profile: "reviewer", Spec: "c"},
-		NewTask{Ref: "d", Profile: "implementer", Spec: "d", Model: "gpt-6.1-sol"},
+		NewTask{Ref: "d", Profile: "implementer", Spec: "d", Model: "codex-subscription/gpt-6.1-sol"},
 	)
 
 	created := w.schedule().Created
@@ -366,6 +398,68 @@ func TestTaskValuesWinOverProfileDefaults(t *testing.T) {
 		"a": {"claude-subscription/claude-opus-5-5", "high", v}, "b": {"claude-subscription/claude-haiku-5-5", "high", v},
 		"d": {"codex-subscription/gpt-6.1-sol", "high", v},
 	}, got, "the gateway's names of the subscription's models (issue #549); a Task's model under its own provider")
+}
+
+// Scenario: OpenCode Zen comes to offer the models a profile and a Task name (issues #965, #1002). The profile keeps
+// the provider it names and the Task the one its model names, so both dispatch where they did before.
+func TestAProviderAddedLaterChangesNoDispatch(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	implementer, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
+		"name: implementer\ndescription: d\nruntime: claude\n"+
+			"model: {provider: claude-subscription, name: claude-opus-5-5, effort: high}\n")
+	require.NoError(t, err)
+
+	_, err = w.s.Profiles().ApplyProvider(t.Context(), "",
+		"name: opencode-zen\nkind: opencode_zen\nmodels: [claude-opus-5-5, claude-haiku-5-5]\n")
+	require.NoError(t, err)
+
+	w.gatewayAccount("claude")
+	w.tasks(
+		NewTask{Ref: "a", Profile: "implementer", Spec: "a"},
+		NewTask{Ref: "b", Profile: "implementer", Spec: "b", Model: "claude-subscription/claude-haiku-5-5"},
+	)
+
+	got := map[string]string{}
+	for _, id := range w.schedule().Created {
+		d := w.dispatchOf(id)
+		assert.Equal(t, implementer.VersionID, d.ProfileVersionID)
+		got[w.task(d.TaskID).Spec] = d.Model
+	}
+
+	assert.Equal(t, map[string]string{
+		"a": "claude-subscription/claude-opus-5-5", "b": "claude-subscription/claude-haiku-5-5",
+	}, got)
+}
+
+// Scenario (review of PR #1000): a Task holds a model the migration could not place, a bare name two providers offer
+// (issue #1002). That Task waits with the reason and the form to write its model in; a Task after it in the same
+// pass is dispatched, and the pass is not undone.
+func TestABareModelHoldsOnlyItsOwnTask(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
+		"name: implementer\ndescription: d\nruntime: claude\n"+
+			"model: {provider: claude-subscription, name: claude-opus-5-5, effort: high}\n")
+	require.NoError(t, err)
+	_, err = w.s.Profiles().AddProviderModels(t.Context(), "opencode-go", []string{"claude-haiku-5-5"})
+	require.NoError(t, err)
+
+	w.gatewayAccount("claude")
+	tasks := w.tasks(
+		NewTask{Ref: "held", Profile: "implementer", Spec: "held", Model: "claude-subscription/claude-haiku-5-5"},
+		NewTask{Ref: "next", Profile: "implementer", Spec: "next"},
+	)
+	_, err = w.db.ExecContext(t.Context(), `UPDATE tasks SET model = 'claude-haiku-5-5' WHERE id = ?`, tasks[0].ID)
+	require.NoError(t, err)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1, "the other Task is dispatched")
+	assert.Equal(t, tasks[1].ID, w.dispatchOf(created[0]).TaskID)
+	assert.Contains(t, w.task(tasks[0].ID).WaitingReason,
+		"name it <provider>/<model>, such as claude-subscription/claude-haiku-5-5 or opencode-go/claude-haiku-5-5")
 }
 
 // Scenario: a ready Task no node can run. After UnplaceableAfter the owner is
@@ -499,7 +593,7 @@ func TestNodeTokenAuthenticatesAndIsNotStored(t *testing.T) {
 	n, token, err := w.s.AddNode(t.Context(), "node_new", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 0, n.MaxDispatches, "a new node has no cap (issue #731)")
-	assert.True(t, strings.HasPrefix(token, "hyn_"))
+	assert.True(t, strings.HasPrefix(token, "hyp_node_v1_"))
 
 	got, _, err := w.s.AuthenticateNodeToken(t.Context(), token)
 	require.NoError(t, err)
@@ -542,16 +636,9 @@ func TestMigrationMovesCooldownsToAccounts(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	db, _ := databaseAt(t, 4)
 
-	p, err := provider(db)
-	require.NoError(t, err)
-	_, err = p.UpTo(ctx, 4)
-	require.NoError(t, err)
-
-	_, err = db.ExecContext(ctx, `INSERT INTO slot_cooldowns (node_id, runtime, account_ref, until, reason) VALUES
+	_, err := db.ExecContext(ctx, `INSERT INTO slot_cooldowns (node_id, runtime, account_ref, until, reason) VALUES
 		('node_a', 'claude', 'acct_1', 100, 'rate_limited'),
 		('node_b', 'claude', 'acct_1', 300, 'rate_limited'),
 		('node_a', 'codex', 'acct_2', 200, 'rate_limited')`)
@@ -692,16 +779,9 @@ func TestMigrationKeepsProvidersAndWhatNamesThem(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	db, _ := databaseAt(t, 26)
 
-	p, err := provider(db)
-	require.NoError(t, err)
-	_, err = p.UpTo(ctx, 26)
-	require.NoError(t, err)
-
-	_, err = db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO providers (name, kind, base_url, api_key_ref, source, created_at, updated_at)
 		VALUES ('router', 'openai_compatible', 'http://router/v1', 'vault:router', 'name: router', 5, 6);
 		INSERT INTO models (provider, name) VALUES ('router', 'cx/gpt');
@@ -721,19 +801,19 @@ func TestMigrationKeepsProvidersAndWhatNamesThem(t *testing.T) {
 
 	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_1" })
 
-	router, err := s.GetProvider(ctx, "router")
+	router, err := s.Profiles().GetProvider(ctx, "router")
 	require.NoError(t, err)
 	assert.Equal(t, "http://router/v1", router.BaseURL)
 	assert.Equal(t, "vault:router", router.APIKeyRef)
 	assert.Equal(t, []string{"cx/gpt"}, router.Models)
 
-	claude, err := s.GetProvider(ctx, "claude-subscription")
+	claude, err := s.Profiles().GetProvider(ctx, "claude-subscription")
 	require.NoError(t, err)
 	assert.Contains(t, claude.Models, "claude-opus-5-5")
 
-	antigravity, err := s.GetProvider(ctx, "antigravity-subscription")
+	antigravity, err := s.Profiles().GetProvider(ctx, "antigravity-subscription")
 	require.NoError(t, err)
-	assert.Equal(t, ProviderAntigravitySubscription, antigravity.Kind)
+	assert.Equal(t, profilestore.ProviderAntigravitySubscription, antigravity.Kind)
 	assert.Contains(t, antigravity.Models, "gemini-3.8-flash-high")
 
 	var named int
@@ -742,10 +822,10 @@ func TestMigrationKeepsProvidersAndWhatNamesThem(t *testing.T) {
 		(SELECT count(*) FROM gateway_model_targets WHERE provider = 'router')`).Scan(&named))
 	assert.Equal(t, 1, named, "the versions of pi's profile left with it when it became a Bot (00045)")
 
-	_, err = s.ApplyProvider(ctx, "", "name: agy2\nkind: antigravity_subscription\nmodels: [m]\n")
+	_, err = s.Profiles().ApplyProvider(ctx, "", "name: agy2\nkind: antigravity_subscription\nmodels: [m]\n")
 	require.NoError(t, err)
 
-	_, err = s.ApplyProvider(ctx, "", "name: odd\nkind: telepathy\nmodels: [m]\n")
+	_, err = s.Profiles().ApplyProvider(ctx, "", "name: odd\nkind: telepathy\nmodels: [m]\n")
 	require.ErrorIs(t, err, ErrInvalid)
 }
 
@@ -759,12 +839,12 @@ func TestAModelTheGatewayServesNeedsNoAccountOnANode(t *testing.T) {
 	w := newSchedWorld(t)
 	w.addNode("node_codex", 2, "codex")
 
-	_, err := w.s.ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\nmodels: [gpt-sol]\n")
+	_, err := w.s.Profiles().ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\nmodels: [gpt-sol]\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(t.Context(), "",
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: codex-worker\ndescription: d\nruntime: codex\nmodel: {provider: gateway, name: gpt-sol}\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(t.Context(), "", "name: codex-own\ndescription: d\nruntime: codex\n")
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "", "name: codex-own\ndescription: d\nruntime: codex\n")
 	require.NoError(t, err)
 
 	w.tasks(
@@ -778,7 +858,7 @@ func TestAModelTheGatewayServesNeedsNoAccountOnANode(t *testing.T) {
 	d := w.dispatchOf(created[0])
 	assert.Equal(t, "g", w.task(d.TaskID).Spec)
 	assert.Equal(t, "gpt-sol", d.Model)
-	assert.Equal(t, GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
+	assert.Equal(t, profilestore.GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
 
 	before := w.lastSeq()
 	resets := t0.Add(2 * time.Hour)
@@ -793,7 +873,7 @@ func TestAModelTheGatewayServesNeedsNoAccountOnANode(t *testing.T) {
 	}
 
 	// pi runs on the control plane with a key of its own, not under a Dispatch.
-	_, _, err = w.s.ApplyProfile(t.Context(), "",
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: pi-worker\ndescription: d\nruntime: pi\nmodel: {provider: gateway, name: gpt-sol}\n")
 	require.ErrorIs(t, err, ErrInvalid)
 }
@@ -807,9 +887,10 @@ func TestAClaudeCodeWorkerMayRunThroughTheGateway(t *testing.T) {
 	w := newSchedWorld(t)
 	w.addNode("node_claude", 2, "claude")
 
-	_, err := w.s.ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\nmodels: [claude-sonnet]\n")
+	_, err := w.s.Profiles().ApplyProvider(t.Context(), "",
+		"name: gateway\nkind: model_gateway\nmodels: [claude-sonnet]\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(t.Context(), "",
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: claude-gateway\ndescription: d\nruntime: claude\nmodel: {provider: gateway, name: claude-sonnet}\n")
 	require.NoError(t, err)
 
@@ -820,7 +901,7 @@ func TestAClaudeCodeWorkerMayRunThroughTheGateway(t *testing.T) {
 
 	d := w.dispatchOf(created[0])
 	assert.Equal(t, "claude-sonnet", d.Model)
-	assert.Equal(t, GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
+	assert.Equal(t, profilestore.GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
 }
 
 // Scenario: Codex speaks only OpenAI Responses, which the gateway passes on to a Codex subscription alone, so a
@@ -830,7 +911,7 @@ func TestACodexProfileNamesNoOtherSubscription(t *testing.T) {
 
 	w := newSchedWorld(t)
 
-	_, _, err := w.s.ApplyProfile(t.Context(), "",
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: codex-claude\ndescription: d\nruntime: codex\nmodel: {provider: claude-subscription, name: claude-opus-5-5}\n")
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.ErrorContains(t, err, "runtime codex cannot run against provider claude-subscription")
@@ -847,11 +928,11 @@ func TestACodexWorkerUnderTheSubscriptionRunsThroughTheGateway(t *testing.T) {
 	codexNode := w.addNode("node_codex", 2, "codex")
 	w.gatewayAccount("codex")
 
-	_, _, err := w.s.ApplyProfile(t.Context(), "",
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
 		"name: codex-sub\ndescription: d\nruntime: codex\nmodel: {provider: codex-subscription, name: gpt-6.1-sol}\n")
 	require.NoError(t, err)
 
-	_, _, err = w.s.ApplyProfile(t.Context(), "", "name: claude-table\ndescription: d\nruntime: claude\n"+
+	_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "", "name: claude-table\ndescription: d\nruntime: claude\n"+
 		"model: {provider: model-gateway, name: claude-sonnet-5-5}\n")
 	require.NoError(t, err)
 
@@ -870,7 +951,7 @@ func TestACodexWorkerUnderTheSubscriptionRunsThroughTheGateway(t *testing.T) {
 
 		for _, o := range pending.Offers {
 			d := w.dispatchOf(o.DispatchID)
-			assert.Equal(t, GatewayAccountRef, w.conversation(d.ConversationID).AccountRef, d.Model)
+			assert.Equal(t, profilestore.GatewayAccountRef, w.conversation(d.ConversationID).AccountRef, d.Model)
 			apis[d.Model] = o.ModelAPI
 		}
 	}
@@ -890,21 +971,21 @@ func TestProfilesSayWhetherAWorkerCanStartNow(t *testing.T) {
 	w := newSchedWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [gpt-sol]\n")
+	_, err := w.s.Profiles().ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [gpt-sol]\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(ctx, "",
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "",
 		"name: codex-worker\ndescription: d\nruntime: codex\nmodel: {provider: gateway, name: gpt-sol}\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
 	require.NoError(t, err)
 
-	availability := func() map[string]*Availability {
+	availability := func() map[string]*profilestore.Availability {
 		t.Helper()
 
-		profiles, err := w.s.ListProfiles(ctx)
+		profiles, err := w.s.Profiles().ListProfiles(ctx)
 		require.NoError(t, err)
 
-		out := map[string]*Availability{}
+		out := map[string]*profilestore.Availability{}
 		for _, p := range profiles {
 			out[p.Name] = p.Availability
 		}
@@ -913,29 +994,32 @@ func TestProfilesSayWhetherAWorkerCanStartNow(t *testing.T) {
 	}
 
 	got := availability()
-	assert.Equal(t, &Availability{Available: true}, got["implementer"], "node_a has claude; the gateway serves it")
-	assert.Equal(t, &Availability{Reason: ReasonNoNode}, got["codex-worker"], "no node has codex")
+	assert.Equal(t, &profilestore.Availability{Available: true}, got["implementer"],
+		"node_a has claude; the gateway serves it")
+	assert.Equal(t, &profilestore.Availability{Reason: ReasonNoNode}, got["codex-worker"], "no node has codex")
 	assert.Nil(t, got["coordinator"], "pi is not a worker's runtime")
 
 	codexNode := w.addNode("node_codex", 2, "codex")
 
 	got = availability()
-	assert.Equal(t, &Availability{Available: true}, got["codex-worker"], "the gateway serves it: no account needed")
-	assert.Equal(t, &Availability{Reason: ReasonNoAccount}, got["codex-own"], "codex has no account on a node")
+	assert.Equal(t, &profilestore.Availability{Available: true}, got["codex-worker"],
+		"the gateway serves it: no account needed")
+	assert.Equal(t, &profilestore.Availability{Reason: ReasonNoAccount}, got["codex-own"],
+		"codex has no account on a node")
 
-	one, err := w.s.GetProfile(ctx, "codex-own")
+	one, err := w.s.Profiles().GetProfile(ctx, "codex-own")
 	require.NoError(t, err)
-	assert.Equal(t, &Availability{Reason: ReasonNoAccount}, one.Availability)
+	assert.Equal(t, &profilestore.Availability{Reason: ReasonNoAccount}, one.Availability)
 
 	w.addAccount("codex", "acct_1")
-	assert.Equal(t, &Availability{Available: true}, availability()["codex-own"], "acct_1 is free")
+	assert.Equal(t, &profilestore.Availability{Available: true}, availability()["codex-own"], "acct_1 is free")
 
 	// A node at its limit still counts: the Task waits its turn.
 	w.tasks(NewTask{Ref: "g", Profile: "codex-worker", Spec: "g"}, NewTask{Ref: "c", Profile: "codex-own", Spec: "c"})
 
 	created := w.schedule().Created
 	require.Len(t, created, 2)
-	assert.Equal(t, &Availability{Available: true}, availability()["codex-worker"], "node_codex runs 2 of 2")
+	assert.Equal(t, &profilestore.Availability{Available: true}, availability()["codex-worker"], "node_codex runs 2 of 2")
 
 	// The only account of the runtime cools down until its limit resets.
 	var own string
@@ -948,16 +1032,17 @@ func TestProfilesSayWhetherAWorkerCanStartNow(t *testing.T) {
 
 	resets := t0.Add(2 * time.Hour)
 	require.NoError(t, w.finish(w.begin(own), Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
-	assert.Equal(t, &Availability{Reason: ReasonAccountsCooling, At: &resets}, availability()["codex-own"])
-	assert.Equal(t, &Availability{Available: true}, availability()["codex-worker"], "the gateway cools its own")
+	assert.Equal(t, &profilestore.Availability{Reason: ReasonAccountsCooling, At: &resets}, availability()["codex-own"])
+	assert.Equal(t, &profilestore.Availability{Available: true}, availability()["codex-worker"],
+		"the gateway cools its own")
 
 	second := w.addAccount("codex", "acct_2")
-	assert.Equal(t, &Availability{Available: true}, availability()["codex-own"], "acct_2 is free")
+	assert.Equal(t, &profilestore.Availability{Available: true}, availability()["codex-own"], "acct_2 is free")
 	require.NoError(t, w.s.DisableAccount(ctx, second.ID))
 
 	// A drained node runs no new worker.
 	require.NoError(t, w.s.DrainNode(ctx, codexNode.ID))
-	assert.Equal(t, &Availability{Reason: ReasonNoNode}, availability()["codex-own"])
+	assert.Equal(t, &profilestore.Availability{Reason: ReasonNoNode}, availability()["codex-own"])
 }
 
 // Scenario: a Claude Code Task whose profile names no provider of kind
@@ -979,9 +1064,9 @@ func TestAClaudeCodeTaskWithoutTheGatewayIsNotPlaced(t *testing.T) {
 	_, err = w.s.AddTokenAccount(ctx, "codex", "work", func(id string) string { return "vault:" + id })
 	require.ErrorIs(t, err, ErrInvalid, "only Claude Code's token is one to paste")
 
-	_, _, err = w.s.ApplyProfile(ctx, "", "name: claude-own\ndescription: d\nruntime: claude\n")
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: claude-own\ndescription: d\nruntime: claude\n")
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
 	require.NoError(t, err)
 
 	w.addNode("node_codex", 2, "codex")
@@ -999,9 +1084,9 @@ func TestAClaudeCodeTaskWithoutTheGatewayIsNotPlaced(t *testing.T) {
 	assert.Equal(t, "x", w.task(d.TaskID).Spec)
 	assert.Equal(t, "codex", w.conversation(d.ConversationID).Runtime)
 
-	profile, err := w.s.GetProfile(ctx, "claude-own")
+	profile, err := w.s.Profiles().GetProfile(ctx, "claude-own")
 	require.NoError(t, err)
-	assert.Equal(t, &Availability{Reason: ReasonNeedsGateway}, profile.Availability)
+	assert.Equal(t, &profilestore.Availability{Reason: ReasonNeedsGateway}, profile.Availability)
 
 	w.advance(UnplaceableAfter)
 
@@ -1013,326 +1098,80 @@ func TestAClaudeCodeTaskWithoutTheGatewayIsNotPlaced(t *testing.T) {
 	assert.Equal(t, map[string]string{"c": ReasonNeedsGateway, "r": ReasonNeedsGateway}, reasons)
 }
 
-// Scenario: out of quota (issue #171). While every account of a profile's
-// runtime waits for a limit to reset, a Task that has not started runs under
-// the first backup the owner listed that a worker can start under; the Run
-// is told once for that stretch, and work returns when the limit has reset.
-func TestTaskMovesToABackupProfileWhenItsOwnIsOutOfQuota(t *testing.T) {
+// Scenario: the migration that lets a Conversation close for its overflow
+// rebuilds conversations under the Dispatches that reference it (issue
+// #1052). Rolled back, the overflow reads as superseded and every Dispatch
+// keeps its Conversation; migrated again, the rows are all there.
+func TestTheOverflowMigrationKeepsTheConversations(t *testing.T) {
 	t.Parallel()
 
 	w := newSchedWorld(t)
-	ctx := t.Context()
-
-	_, _, err := w.s.ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
-	require.NoError(t, err)
-	backup, _, err := w.s.ApplyProfile(ctx, "",
-		"name: claude-worker\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway, name: claude-sonnet-5-5}\n")
-	require.NoError(t, err)
-	writer, _, err := w.s.ApplyProfile(ctx, "",
-		"name: writer\ndescription: d\nruntime: codex\nfallbacks: [codex-own, claude-worker]\n")
-	require.NoError(t, err)
-	assert.Equal(t, []string{"codex-own", "claude-worker"}, writer.Fallbacks)
-
-	// Claude Code runs only through the gateway (issue #381): the profile that meets a limit is Codex's.
-	codex := w.addNode("node_codex", 4, "codex")
-	w.addAccount("codex", "acct_1")
-
-	// The Task that meets the limit has a Conversation: it waits for the reset.
-	first := w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "a"})[0]
-	created := w.schedule().Created
-	require.Len(t, created, 1)
-	assert.Equal(t, codex.ID, w.dispatchOf(created[0]).NodeID, "the profile's own runtime while it has quota")
-	assert.Empty(t, w.dispatchOf(created[0]).FallbackFor)
-
-	resets := t0.Add(2 * time.Hour)
-	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
-	require.NoError(t, w.s.NodeDisk(ctx, codex.ID, w.diskSample(0)))
-
-	w.tasks(
-		NewTask{Ref: "b", Profile: "writer", Spec: "b"},
-		NewTask{Ref: "c", Profile: "writer", Spec: "c"},
-		NewTask{Ref: "strict", Profile: "writer", Spec: "strict", Runtime: "codex"},
-		NewTask{Ref: "plain", Profile: "codex-own", Spec: "plain"},
-	)
-
-	out := w.schedule()
-	require.Len(t, out.Created, 2, "b and c; the Task that names its runtime and the profile with no list wait")
-
-	for _, id := range out.Created {
-		d := w.dispatchOf(id)
-		assert.Contains(t, []string{"b", "c"}, w.task(d.TaskID).Spec)
-		assert.Equal(t, w.node.ID, d.NodeID)
-		assert.Equal(t, backup.VersionID, d.ProfileVersionID, "codex-own's account cools too, so the second backup runs")
-		assert.Equal(t, "claude-sonnet-5-5", d.Model)
-		assert.Equal(t, "writer", d.FallbackFor)
-		require.NotNil(t, d.FallbackUntil)
-		assert.Equal(t, resets, *d.FallbackUntil)
-		assert.Equal(t, GatewayAccountRef, w.conversation(d.ConversationID).AccountRef)
-	}
-
-	require.Len(t, out.Escalations, 1, "one notice for the stretch, not one per Task")
-	assert.Equal(t, Escalation{
-		Kind: EscalationFallback, DispatchID: out.Created[0], Profile: "writer", Fallback: "claude-worker",
-		Until: resets.UnixMilli(),
-	}, out.Escalations[0])
-	assert.Equal(t, TaskReady, w.task(first.ID).Status, "the Task that met the limit still waits")
-
-	// The limit has reset: a new Task runs under its own profile again.
-	w.advance(2*time.Hour + time.Minute)
-	w.alive(w.node)
-	w.alive(codex)
-	require.NoError(t, w.s.NodeDisk(ctx, codex.ID, w.diskSample(testDiskFloor)))
-	w.tasks(NewTask{Ref: "later", Profile: "writer", Spec: "later"})
-
-	back := w.schedule().Created
-	require.NotEmpty(t, back)
-
-	for _, id := range back {
-		d := w.dispatchOf(id)
-		assert.Equal(t, codex.ID, d.NodeID, w.task(d.TaskID).Spec)
-		assert.Empty(t, d.FallbackFor)
-	}
-}
-
-// Scenario: the limit comes under way (issue #187). The Task's worker had begun; a backup takes the Task over on
-// the same node, in the same worktree, with a session of its own, and is told so with the end of the previous
-// worker's transcript. A Task is handed off once, never when it names its own runtime, and never after a request
-// to a service was approved for it.
-func TestTaskUnderWayIsHandedToABackupInItsWorktree(t *testing.T) {
-	t.Parallel()
-
-	w := newSchedWorld(t)
-	ctx := t.Context()
-
-	backup, _, err := w.s.ApplyProfile(ctx, "",
-		"name: claude-worker\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway, name: claude-sonnet-5-5}\n")
-	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(ctx, "",
-		"name: writer\ndescription: d\nruntime: codex\nfallbacks: [claude-worker]\n")
-	require.NoError(t, err)
-
-	// Both CLIs on one node: the worktree is there.
-	both := w.addNode("node_both", 4, "claude", "codex")
-	w.addAccount("codex", "acct_1")
-	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
-
-	tasks := w.tasks(
-		NewTask{Ref: "a", Profile: "writer", Spec: "do a"},
-		NewTask{Ref: "strict", Profile: "writer", Spec: "strict", Runtime: "codex"},
-	)
-
-	created := w.schedule().Created
-	require.Len(t, created, 2)
-
-	byTask := map[string]Dispatch{}
-	for _, id := range created {
-		d := w.dispatchOf(id)
-		byTask[d.TaskID] = d
-	}
-
-	first := byTask[tasks[0].ID]
-	old := w.conversation(first.ConversationID)
-	call := w.begin(first.ID)
-	_, err = w.s.AddItems(ctx, both.ID, first.ID, []Item{
-		{Seq: 1, Kind: ItemMessage, Text: "I will write the\nhandler first."},
-		{Seq: 2, Kind: ItemReasoning, Text: "private thoughts"},
-		{Seq: 3, Kind: ItemToolCall, CallID: "c1", Tool: "Bash", Input: []byte(`{"command":"go test ./..."}`)},
-		{Seq: 4, Kind: ItemToolResult, CallID: "c1", Text: "ok"},
-	})
-	require.NoError(t, err)
-
-	resets := t0.Add(48 * time.Hour)
-	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
-	require.NoError(t, w.finish(w.begin(byTask[tasks[1].ID].ID), Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
-	assert.Nil(t, w.task(tasks[0].ID).NotBefore, "a Task a backup may take over is not held until the reset")
-	assert.NotNil(t, w.task(tasks[1].ID).NotBefore, "a Task that names its runtime waits for the reset")
-
-	require.NoError(t, w.s.NodeDisk(ctx, both.ID, w.diskSample(0)))
-	assert.Empty(t, w.schedule().Created, "the backup cannot move the pinned worktree")
-	assert.Equal(t, ReasonNodesLowDisk, w.task(tasks[0].ID).WaitingReason)
-	require.NoError(t, w.s.NodeDisk(ctx, both.ID, w.diskSample(testDiskFloor)))
-
-	out := w.schedule()
-	require.Len(t, out.Created, 1, "the Task that names its runtime waits")
-
-	d := w.dispatchOf(out.Created[0])
-	require.NoError(t, w.s.DeclineLowDisk(ctx, w.call(d, 0), w.diskSample(0)))
-	moved, err := w.s.read().CountFallbacksOfTask(ctx, d.TaskID)
-	require.NoError(t, err)
-	assert.Zero(t, moved, "a disk decline does not consume the backup turn")
-	require.NoError(t, w.s.NodeDisk(ctx, both.ID, w.diskSample(testDiskFloor)))
-	out = w.schedule()
-	require.Len(t, out.Created, 1)
-	d = w.dispatchOf(out.Created[0])
-	conv := w.conversation(d.ConversationID)
-	assert.Equal(t, tasks[0].ID, d.TaskID)
-	assert.True(t, d.Handoff)
-	assert.Equal(t, "writer", d.FallbackFor)
-	assert.Equal(t, backup.VersionID, d.ProfileVersionID)
-	assert.Equal(t, both.ID, d.NodeID)
-	assert.Equal(t, old.Worktree, conv.Worktree, "the same worktree")
-	assert.Equal(t, "claude", conv.Runtime)
-	assert.NotEqual(t, old.ID, conv.ID, "a session of its own")
-	assert.Equal(t, ConversationClosed, w.conversation(old.ID).Status)
-	require.Len(t, out.Escalations, 1)
-	assert.Equal(t, EscalationFallback, out.Escalations[0].Kind)
-
-	// The worker that takes over gets the Task again, the note, and what the first one said and did.
-	row, err := w.s.read().GetDispatch(ctx, d.ID)
-	require.NoError(t, err)
-	offer, err := offerOf(ctx, w.s.read(), row)
-	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(offer.Spec, "do a\n\nAnother worker began this task"), offer.Spec)
-	assert.Contains(t, offer.Spec, "The files are what is true")
-	assert.Contains(t, offer.Spec, "Do not redo or rewrite a finished step")
-	assert.Contains(t, offer.Spec, "<previous_transcript>\nworker: I will write the handler first.\n"+
-		"tool Bash: {\"command\":\"go test ./...\"}\nresult: ok\n</previous_transcript>\n")
-	assert.Greater(t, strings.Index(offer.Spec, "The files are what is true"),
-		strings.Index(offer.Spec, "</previous_transcript>"), "the rules follow the transcript (issue #672)")
-	assert.NotContains(t, offer.Spec, "private thoughts")
-	assert.Empty(t, offer.CLISessionRef, "no session of the first CLI is resumed")
-
-	// A later Dispatch of the Task continues the backup's session with the backup's profile; it is not a second
-	// hand-off, and the Run is not told again.
-	require.NoError(t, w.finish(w.begin(d.ID), Outcome{Class: FailureWorkerError}))
-	w.advance(time.Hour)
-	w.alive(both)
-	require.NoError(t, w.s.NodeDisk(ctx, both.ID, w.diskSample(testDiskFloor)))
-
-	next := w.schedule()
-	require.Len(t, next.Created, 1)
-	assert.Empty(t, next.Escalations)
-
-	again := w.dispatchOf(next.Created[0])
-	assert.Equal(t, conv.ID, again.ConversationID)
-	assert.Equal(t, backup.VersionID, again.ProfileVersionID)
-	assert.Equal(t, "claude-sonnet-5-5", again.Model)
-	assert.Equal(t, "writer", again.FallbackFor)
-	assert.False(t, again.Handoff)
-
-	row, err = w.s.read().GetDispatch(ctx, again.ID)
-	require.NoError(t, err)
-	offer, err = offerOf(ctx, w.s.read(), row)
-	require.NoError(t, err)
-	assert.Equal(t, "do a", offer.Spec, "the note is given once, to the worker that takes over")
-}
-
-// A Task for which a request to a service was approved is not handed off: its worker acted outside the worktree.
-func TestTaskThatWroteThroughAnAccountIsNotHandedOff(t *testing.T) {
-	t.Parallel()
-
-	w := newSchedWorld(t)
-	ctx := t.Context()
-
-	_, _, err := w.s.ApplyProfile(ctx, "",
-		"name: claude-worker\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway, name: claude-sonnet-5-5}\n")
-	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(ctx, "", "name: writer\ndescription: d\nruntime: codex\nfallbacks: [claude-worker]\n")
-	require.NoError(t, err)
-	w.addNode("node_both", 4, "claude", "codex")
-	w.addAccount("codex", "codex_1")
-	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
-
-	task := w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "a"})[0]
-	created := w.schedule().Created
-	require.Len(t, created, 1)
-
-	call := w.begin(created[0])
-	require.NoError(t, w.s.write(ctx, func(q *store.Queries, now int64) error {
-		if err := q.InsertApproval(ctx, store.InsertApprovalParams{
-			ID: "apr_1", Integration: "google", Label: "work", Action: "gmail.send", ActionName: "Send a mail",
-			DispatchID: nullString(created[0]), TaskID: nullString(task.ID), RunID: nullString(task.RunID),
-			AskedBy: "worker", Title: "Send a mail", Payload: "{}", MatchHash: "h", Now: now,
-		}); err != nil {
-			return err
-		}
-
-		_, err := q.DecideApproval(ctx, store.DecideApprovalParams{
-			ID: "apr_1", Status: "approved", Scope: nullString("once"), Now: sql.NullInt64{Int64: now, Valid: true},
-		})
-
-		return err
+	tasks := w.tasks(specs(2)...)
+	overflowed, c := w.start(tasks[0].ID)
+	require.NoError(t, w.finish(c, Outcome{
+		Class: FailureWorkerError, ContextOverflow: true, Result: Result{Summary: "out of the context window"},
 	}))
+	open := w.dispatch(tasks[1].ID)
 
-	resets := t0.Add(48 * time.Hour)
-	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
-	assert.NotNil(t, w.task(task.ID).NotBefore, "it waits for the reset")
-	assert.Empty(t, w.schedule().Created)
-}
+	migrations, err := provider(w.db)
+	require.NoError(t, err)
+	version := migrationVersion(t, "_conversation_context_overflow.sql")
 
-// A profile's backups are checked when it is applied.
-func TestFallbacksNameOtherWorkerProfiles(t *testing.T) {
-	t.Parallel()
+	reasons := func() map[string]string {
+		t.Helper()
 
-	w := newWorld(t)
-	apply := func(source string) error {
-		_, _, err := w.s.ApplyProfile(t.Context(), "", source)
+		rows, err := w.db.QueryContext(t.Context(), `SELECT d.id, coalesce(c.close_reason, c.status)
+			FROM dispatches d JOIN conversations c ON c.id = d.conversation_id`)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
 
-		return err
+		out := map[string]string{}
+		for rows.Next() {
+			var id, reason string
+			require.NoError(t, rows.Scan(&id, &reason))
+			out[id] = reason
+		}
+		require.NoError(t, rows.Err())
+
+		return out
 	}
+	assert.Equal(t, map[string]string{overflowed.ID: "context_overflow", open.ID: "open"}, reasons())
 
-	require.ErrorIs(t, apply("name: a\ndescription: d\nruntime: claude\nfallbacks: [a]\n"), ErrInvalid)
-	require.ErrorIs(t, apply("name: a\ndescription: d\nruntime: claude\nfallbacks: [missing]\n"), ErrNotFound)
-	require.ErrorIs(t, apply("name: a\ndescription: d\nruntime: claude\nfallbacks: [reviewer, reviewer]\n"),
-		ErrInvalid)
-	require.ErrorIs(t, apply("name: lead\ndescription: d\nruntime: pi\nfallbacks: [reviewer]\n"), ErrInvalid)
-	require.NoError(t, apply("name: a\ndescription: d\nruntime: claude\nfallbacks: [reviewer, explorer]\n"))
+	_, err = migrations.DownTo(t.Context(), version-1)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{overflowed.ID: "superseded", open.ID: "open"}, reasons())
+
+	_, err = migrations.UpTo(t.Context(), version)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{overflowed.ID: "superseded", open.ID: "open"}, reasons())
+
+	var violations int
+	require.NoError(t, w.db.QueryRowContext(t.Context(), "SELECT count(*) FROM pragma_foreign_key_check").
+		Scan(&violations))
+	assert.Zero(t, violations)
 }
 
-// Scenario: a Bot may give work to one profile only (issue #169). Its Task
-// meets the limit of that profile's runtime: it does not move to a backup the
-// Bot may not give work to, and waits; the owner's Task of the same profile
-// moves to the backup.
-func TestABotsTaskFallsBackOnlyToItsWorkers(t *testing.T) {
+// mainOutcome is a finished report as main's control plane encoded it, before
+// ContextOverflow (issue #1052).
+type mainOutcome struct {
+	Class    FailureClass
+	ResetsAt *time.Time
+	Result   Result
+	Gate     *Ask
+}
+
+// Scenario: a node repeats a finished report across the control plane's
+// upgrade (review of PR #1057). The report hashes as before, so the receipt
+// kept for it still matches and the repeat is not refused as another call.
+func TestAFinishedReportHashesAsBeforeTheOverflowFlag(t *testing.T) {
 	t.Parallel()
 
-	w := newSchedWorld(t)
-	ctx := t.Context()
+	call := NodeCall{NodeID: "node_a", DispatchID: "dsp_1", Epoch: 2, RequestID: "req_1"}
+	result := Result{Summary: "tests failed", Exit: Exit{Kind: "exited"}}
 
-	_, _, err := w.s.ApplyProfile(ctx, "",
-		"name: claude-worker\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway, name: claude-sonnet-5-5}\n")
+	before, err := payloadHash("finished", call, mainOutcome{Class: FailureWorkerError, Result: result})
 	require.NoError(t, err)
-	_, _, err = w.s.ApplyProfile(ctx, "", "name: writer\ndescription: d\nruntime: codex\nfallbacks: [claude-worker]\n")
+	after, err := payloadHash("finished", call, Outcome{Class: FailureWorkerError, Result: result})
 	require.NoError(t, err)
-
-	vmapBot, err := w.s.PutBot(ctx, Bot{Name: "vmap", Workers: AllowList{Limited: true, Names: []string{"writer"}}})
-	require.NoError(t, err)
-
-	w.addNode("node_codex", 4, "codex")
-	w.addAccount("codex", "acct_1")
-
-	w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "a"})
-	first := w.schedule().Created
-	require.Len(t, first, 1)
-
-	resets := t0.Add(2 * time.Hour)
-	require.NoError(t, w.finish(w.begin(first[0]), Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
-
-	botRun, err := w.s.CreateRun(ctx, NewRun{Objective: "maps", CreatedBy: "pi", Bot: vmapBot.ID})
-	require.NoError(t, err)
-
-	_, err = w.s.CreateTasks(ctx, botRun.ID, []NewTask{{Ref: "b", Profile: "writer", Spec: "the bot's"}})
-	require.NoError(t, err)
-	w.tasks(NewTask{Ref: "c", Profile: "writer", Spec: "the owner's"})
-
-	// A Run a Bot's pi created in its chat before Runs recorded their Bot is that chat's Bot's.
-	tok, _, err := w.s.AddToken(ctx, "pi-coordinator", bearertoken.Coordinator)
-	require.NoError(t, err)
-
-	chat, err := w.s.CreateChat(ctx, vmapBot.ID, "")
-	require.NoError(t, err)
-
-	older, err := w.s.CreateRun(ctx, NewRun{
-		Objective: "older", CreatedBy: "pi", CoordinatorTokenID: tok.ID, ChatID: chat.ID,
-	})
-	require.NoError(t, err)
-
-	_, err = w.s.CreateTasks(ctx, older.ID, []NewTask{{Ref: "d", Profile: "writer", Spec: "the older run's"}})
-	require.NoError(t, err)
-
-	out := w.schedule()
-	require.Len(t, out.Created, 1, "the Bot's Tasks wait")
-	d := w.dispatchOf(out.Created[0])
-	assert.Equal(t, "the owner's", w.task(d.TaskID).Spec)
-	assert.Equal(t, "writer", d.FallbackFor)
+	assert.Equal(t, before, after)
 }

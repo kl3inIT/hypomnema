@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -59,15 +60,29 @@ type google struct {
 	operations int
 	// listed counts the calls to fetchAvailableModels.
 	listed int
-	agents []string
-	extra  []string
-	hosts  []string
+	// rosters, by Google's user id, is the list of models fetchAvailableModels answers that user instead of the
+	// usual one, and rosterFails the users it answers 503; owners says whose each access token is.
+	rosters     map[string]string
+	rosterFails map[string]bool
+	owners      map[string]string
+	// holds, by user, keeps fetchAvailableModels from answering that user until it is closed; arrived is told the
+	// user of each such call as it starts. revokedUsers are the users whose refresh token is refused.
+	holds        map[string]chan struct{}
+	arrived      chan string
+	revokedUsers map[string]bool
+	agents       []string
+	extra        []string
+	hosts        []string
 }
 
 func newGoogle(t *testing.T) *google {
 	t.Helper()
 
-	g := &google{t: t, project: "bright-wave-1234", user: "1122334455", email: googleEmail}
+	g := &google{
+		t: t, project: "bright-wave-1234", user: "1122334455", email: googleEmail,
+		rosters: map[string]string{}, rosterFails: map[string]bool{}, owners: map[string]string{},
+		holds: map[string]chan struct{}{}, revokedUsers: map[string]bool{},
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", g.token)
 	mux.HandleFunc("GET /userinfo", func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +117,28 @@ func newGoogle(t *testing.T) *google {
 
 			g.mu.Lock()
 			g.listed++
+			user := g.owners[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+			roster, own := g.rosters[user]
+			fails := g.rosterFails[user]
+			hold, arrived := g.holds[user], g.arrived
 			g.mu.Unlock()
+
+			if hold != nil {
+				arrived <- user
+				<-hold
+			}
+
+			if fails {
+				http.Error(w, `{"error":{"status":"UNAVAILABLE"}}`, http.StatusServiceUnavailable)
+
+				return
+			}
+
+			if own {
+				_, _ = io.WriteString(w, roster)
+
+				return
+			}
 
 			// Each model's window and largest output as zm's account was served them on 2026-11-16 (issue #587). An
 			// internal, a disabled and a denied model (omp's list, issue #639) are not offered.
@@ -226,7 +262,7 @@ func (g *google) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	refresh := ""
+	refresh, user := "", g.user
 
 	switch r.PostForm.Get("grant_type") {
 	case "authorization_code":
@@ -236,13 +272,32 @@ func (g *google) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		refresh = `"refresh_token":"google-refresh",`
+		// A user other than the first gets a refresh token of their own, so that a refreshed token is still theirs.
+		given := "google-refresh"
+		if g.user != "1122334455" {
+			given += "." + g.user
+		}
+
+		refresh = `"refresh_token":"` + given + `",`
 	case "refresh_token":
 		if g.onRefresh != nil {
 			g.onRefresh(r.Context())
 		}
 
-		if g.revoked || r.PostForm.Get("refresh_token") != "google-refresh" {
+		given, ok := strings.CutPrefix(r.PostForm.Get("refresh_token"), "google-refresh")
+		if g.revoked || !ok || (given != "" && !strings.HasPrefix(given, ".")) {
+			http.Error(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`,
+				http.StatusBadRequest)
+
+			return
+		}
+
+		user = "1122334455"
+		if given != "" {
+			user = given[1:]
+		}
+
+		if g.revokedUsers[user] {
 			http.Error(w, `{"error":"invalid_grant","error_description":"Token has been expired or revoked."}`,
 				http.StatusBadRequest)
 
@@ -251,8 +306,10 @@ func (g *google) token(w http.ResponseWriter, r *http.Request) {
 	}
 
 	g.issued++
+	access := fmt.Sprintf("ya29.access-%d", g.issued)
+	g.owners[access] = user
 
-	_, _ = fmt.Fprintf(w, `{"access_token":"ya29.access-%d",%s"expires_in":3599}`, g.issued, refresh)
+	_, _ = fmt.Fprintf(w, `{"access_token":%q,%s"expires_in":3599}`, access, refresh)
 }
 
 func (g *google) loadCodeAssist(w http.ResponseWriter, r *http.Request, host string) {
@@ -311,12 +368,13 @@ type antigravityWorld struct {
 	clock  *fakeClock
 	vault  *vault.Service
 	subs   *subscription.Service
+	orch   *orchestration.Service
 }
 
 func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -327,6 +385,7 @@ func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
 
 	w := &antigravityWorld{t: t, google: newGoogle(t), clock: &fakeClock{now: t0}}
 	orch := orchestration.New(db, w.clock, platform.NewID)
+	w.orch = orch
 	w.vault = vault.New(db, w.clock, platform.NewID, keys, orch.AccountsUsingSecretRef)
 
 	base := w.google.srv.URL
@@ -538,6 +597,37 @@ func TestOwnerSeesEveryRowOfAnAccountsList(t *testing.T) {
 		{Name: "gemini-3.8-flash-high"},
 		{Name: "gemini-4-argon-disabled", Disabled: true},
 		{Name: "gpt-oss-120b-medium"},
+	}, rows)
+}
+
+// Google's tab entries stay in the diagnostic roster but do not come back
+// into the provider when its model list is refreshed (issue #1491).
+func TestAntigravityRefreshDoesNotPublishTabModels(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t, ideSecret)
+	w.google.set(func(g *google) {
+		g.rosters[g.user] = `{"models":{
+		  "gemini-4-hydrogen-sonar":{},
+		  "tab_flash_lite_preview":{},
+		  "tab_jump_flash_lite_preview":{}}}`
+	})
+
+	a, err := w.login()
+	require.NoError(t, err)
+
+	ctx := t.Context()
+	subscription.NewVendorModels(w.subs, w.orch.Profiles(), slog.New(slog.DiscardHandler)).Update(ctx)
+	provider, err := w.orch.Profiles().GetProvider(ctx, "antigravity-subscription")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-4-hydrogen-sonar"}, provider.Models)
+
+	rows, err := w.subs.Roster(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []subscription.RosterRow{
+		{Name: "gemini-4-hydrogen-sonar"},
+		{Name: "tab_flash_lite_preview", Denied: true},
+		{Name: "tab_jump_flash_lite_preview", Denied: true},
 	}, rows)
 }
 

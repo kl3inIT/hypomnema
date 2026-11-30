@@ -81,9 +81,9 @@ func (s *Service) RecordWebCall(ctx context.Context, c WebCall) error {
 	return s.recordUsage(ctx, u)
 }
 
-// DispatchKey is the key a Dispatch's worker uses now, so that what it does
-// through the control plane is recorded with what it asked the gateway; an
-// error wrapping ErrNotFound when the Dispatch has none that works.
+// DispatchKey selects the newest live key for calls made on a Dispatch's behalf.
+// The worker may use an earlier key. Both attribute usage to the same Dispatch.
+// It returns an error wrapping ErrNotFound when there is no live key.
 func (s *Service) DispatchKey(ctx context.Context, dispatchID string) (Key, error) {
 	row, err := store.New(s.db).GetLiveGatewayKeyOfDispatch(ctx, sql.NullString{String: dispatchID, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -180,7 +180,7 @@ func (s *Service) agentUsageKey(ctx context.Context, owner keyOwner, name string
 		}
 
 		if _, err := q.RevokeGatewayKey(ctx, store.RevokeGatewayKeyParams{
-			ID: id, Now: sql.NullInt64{Int64: now, Valid: true},
+			ID: id, Now: at(now), Reason: reasonOf(bearertoken.RevokedUsageOnly),
 		}); err != nil {
 			return fmt.Errorf("revoking the %s usage key: %w", name, err)
 		}
@@ -253,7 +253,8 @@ func (s *Server) webSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := s.svc.clock.Now()
-	answer, err := s.web.Search(r.Context(), in.Query, in.MaxResults, in.Provider)
+	ctx := keyContext(r.Context(), k)
+	answer, err := s.web.SearchIn(ctx, searchScope(ctx, k), in.Query, in.MaxResults, in.Provider)
 	s.recordWeb(r, WebCall{
 		KeyID: k.ID, Model: ModelWebSearch, Provider: answer.Provider, Attempts: len(answer.Errors) + 1, Err: err,
 		Duration: s.svc.clock.Now().Sub(start),

@@ -8,7 +8,11 @@
 package nodeproto
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
@@ -193,6 +197,9 @@ type RuntimeInfo struct {
 	Runtime string `json:"runtime"`
 	Path    string `json:"path"`
 	Version string `json:"version"`
+	// Managed says the CLI is a copy the node installed and keeps (issue
+	// #919), not one a person installed.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // SystemInfo is the machine the node runs on. A zero field was not found.
@@ -264,17 +271,44 @@ type Tool struct {
 	// SHA256 is the checksum of that file, in hex. A file that does not match
 	// is not unpacked.
 	SHA256 string `json:"sha256"`
+	// SHA512 is the file's SHA-512 in hex, given in place of SHA256 for a
+	// release whose publisher gives only that: npm's dist.integrity (issue
+	// #919; Orca's archiveSha512). Only a node that says ManagedCLIs knows it.
+	SHA512 string `json:"sha512,omitempty"`
 	// Binary is the path of the command inside the file.
 	Binary string `json:"binary"`
+	// Size is the release file's size in bytes, when its publisher gives it:
+	// a download is bounded by it, and the node starts one only with room
+	// for it above its disk floor (issue #919, Orca's archiveBytes).
+	Size int64 `json:"size,omitempty"`
+	// Whole says the .tar.gz is unpacked whole as the version's folder, with
+	// Binary the command's path in it and Requires the other files that must
+	// be there: Codex's package, whose command finds its helpers beside it
+	// (issue #919; Orca's codex-managed-runtime.ts). Only a node that says
+	// ManagedCLIs knows it.
+	Whole    bool     `json:"whole,omitempty"`
+	Requires []string `json:"requires,omitempty"`
+	// Retry is raised when a person asks to try an agent CLI's release again:
+	// a node that gave up on the release tries it anew (issue #919).
+	Retry int `json:"retry,omitempty"`
 }
 
 // ToolState is what a node has of one Tool.
 type ToolState struct {
 	Name string `json:"name"`
-	// Version is the version installed; empty when the install failed.
+	// Version is the version installed; empty when the install failed. For an
+	// agent CLI the node keeps a copy of (issue #919) it is the version new
+	// Dispatches use, which an install that failed leaves as it was.
 	Version string `json:"version,omitempty"`
 	// Error says why the install failed.
 	Error string `json:"error,omitempty"`
+	// Wanted is the agent CLI's version the control plane named when the node
+	// uses another, with Error saying why (issue #919).
+	Wanted string `json:"wanted,omitempty"`
+	// Tries is how often the node tried to install Wanted, at most three;
+	// RetryAt is when it tries again, zero when it will not by itself.
+	Tries   int       `json:"tries,omitempty"`
+	RetryAt time.Time `json:"retry_at,omitzero"`
 }
 
 // Claim is a Dispatch the node still holds when it connects.
@@ -285,8 +319,13 @@ type Claim struct {
 
 // HelloRequest is the node's registration, sent at every connect.
 type HelloRequest struct {
-	TaskBranches  bool          `json:"task_branches,omitempty"`
-	DiskPolicy    bool          `json:"disk_policy,omitempty"`
+	TaskBranches bool `json:"task_branches,omitempty"`
+	DiskPolicy   bool `json:"disk_policy,omitempty"`
+	// ManagedCLIs says the node keeps its own copies of the agent CLIs (issue
+	// #919): it installs Claude Code and Codex too, a Tool's SHA512, Whole and
+	// Retry, and keeps the version that works when an install fails. An older
+	// node is not told to install them.
+	ManagedCLIs   bool          `json:"managed_clis,omitempty"`
 	InstanceID    string        `json:"instance_id"`
 	DaemonVersion string        `json:"daemon_version"`
 	WorktreeRoot  string        `json:"worktree_root"`
@@ -304,18 +343,13 @@ type HelloRequest struct {
 	KVM bool `json:"kvm,omitempty"`
 	// DeviceState is the state of the phone the node holds; nil for none.
 	DeviceState *DeviceState `json:"device_state,omitempty"`
-	// StoreGuides says the node writes no guide of an Integration or of the
-	// phone itself: they come with an offer's skills (issue #536). A node of
-	// an earlier release, which writes them, does not say it and is sent
-	// none of the skills that require something (Skill.Requires).
-	StoreGuides bool `json:"store_guides,omitempty"`
 	// Held lists every Dispatch the node holds, when ListsHeld is set: the
 	// ones in Claims, and the ones whose accept or final report is still
 	// queued (Omnara's daemon claims its preparing and terminal processes too,
 	// daemonprotocol/protocol.go:559-562). The control plane then ends as lost
 	// a Dispatch of the node's that may still run and is in neither list
-	// (issue #590). A node of an earlier release does not set ListsHeld, and
-	// nothing is ended; a hello that only checks an install does not either.
+	// (issue #590). A hello that only checks an install does not set
+	// ListsHeld, and nothing is ended.
 	Held      []string `json:"held,omitempty"`
 	ListsHeld bool     `json:"lists_held,omitempty"`
 	// Takes are the takes the node holds when ListsTakes is set (issue #817): the control plane ends one it
@@ -326,6 +360,33 @@ type HelloRequest struct {
 	// directory as /tmp and /var/tmp (issue #895); nil: a node of an earlier
 	// release, which does not say.
 	TempIsolation *TempIsolation `json:"temp_isolation,omitempty"`
+	// QuestionParts says the node tells its worker every decision of a
+	// question and each one's answer (issue #1219). A node of an earlier
+	// release does not say it, and is sent a question of several decisions
+	// folded into one, its text and its answer's text holding them all.
+	QuestionParts bool `json:"question_parts,omitempty"`
+	// GitHubApp says the node gives a worker whose offer has GitHubApp set a fresh token of the owner's GitHub App
+	// at each gh and git call, and its `hypomnema ci wait` (issue #1262). A node of an earlier release does not
+	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
+	// token, as before, since an App's token ends after an hour.
+	GitHubApp bool `json:"github_app,omitempty"`
+	// MemoryLimit says whether the node runs its workers in its systemd user slice WorkerSlice, under the memory
+	// ceiling the control plane sends as WorkerMemoryMax (issue #1313); nil: a node of an earlier release, which
+	// does not say.
+	MemoryLimit *MemoryLimit `json:"memory_limit,omitempty"`
+}
+
+// WorkerSlice is the systemd user slice every worker of a node runs in, each in a scope of its own, so that one
+// memory ceiling covers them all and the node daemon stays outside it (issue #1313, as Buildkite's Elastic CI Stack
+// runs its agent's jobs in buildkite-agent.slice).
+const WorkerSlice = "hypomnema-workers.slice"
+
+// MemoryLimit is whether a node's workers run under a memory ceiling (issue #1313), and why not when they do not.
+type MemoryLimit struct {
+	On bool `json:"on"`
+	// Reason says why it is off: the machine is not Linux, has no systemd, or its user manager does not delegate
+	// the memory controller.
+	Reason string `json:"reason,omitempty"`
 }
 
 // TempIsolation is whether a node runs its workers with their Dispatch's
@@ -424,14 +485,37 @@ const (
 	ExecOutput = "output"
 	// ExecKill kills a background process and what it started.
 	ExecKill = "kill"
+	// ExecList answers with the agent's processes the node keeps, running first, then the newest (issue #1060).
+	ExecList = "list"
 )
+
+// ExecListMost is how many processes ExecList answers with at most, as Coder's process list
+// (agent/agentproc/api.go handleListProcesses, maxListProcesses).
+const ExecListMost = 10
+
+// ExecProcess is one process ExecList answers with.
+type ExecProcess struct {
+	ProcessID string `json:"process_id"`
+	Command   string `json:"command"`
+	Running   bool   `json:"running,omitempty"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	// StartedAt is when it started, in Unix milliseconds.
+	StartedAt int64 `json:"started_at"`
+}
 
 // Exec is one agent's command on a node (issue #543), or a question about
 // one it started in the background. SudoPassword is the node's sudo
 // password from the owner's vault, given to sudo through its askpass
-// helper; it is never logged or answered.
+// helper; it is never logged or answered. ProcessID, on a run or a start,
+// is the id the caller chose for it (IsProcessID), so that its result can
+// be asked for with ExecOutput when the answer is lost on the way, as when
+// the control plane restarts (issue #1060); the node makes one when empty.
 type Exec struct {
-	RequestID      string `json:"request_id"`
+	RequestID string `json:"request_id"`
+	// Agent names the agent as the control plane knows it ("b-<chat>", "d-<dispatch>"), as a DeviceCall's does: a
+	// process is that agent's, read and killed by it alone (issue #1060), as Coder keys a process by its chat
+	// (agent/agentproc/process.go get). It is no credential; a control plane from before it names none.
+	Agent          string `json:"agent,omitempty"`
 	Action         string `json:"action"`
 	Command        string `json:"command,omitempty"`
 	Cwd            string `json:"cwd,omitempty"`
@@ -452,6 +536,8 @@ type ExecAnswer struct {
 	Output    string `json:"output,omitempty"`
 	CutBytes  int64  `json:"cut_bytes,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// Processes are ExecList's answer.
+	Processes []ExecProcess `json:"processes,omitempty"`
 }
 
 // DeviceAnswer is a phone tool's result as MCP has it: what the tool says,
@@ -567,6 +653,17 @@ type HelloResponse struct {
 	// EndTakes are takes the node is to end, and DropTakes ones it is to remove, of those it said it holds.
 	EndTakes  []TakeEnd `json:"end_takes,omitempty"`
 	DropTakes []string  `json:"drop_takes,omitempty"`
+	// QuestionParts says this control plane keeps a question's several
+	// decisions (issue #1219), as its offers do. The node folds a question it
+	// sends on a connection whose hello did not say it into one
+	// (Ask.OneQuestion): a Dispatch offered by a later control plane may
+	// report to an earlier one after a reconnect.
+	QuestionParts bool `json:"question_parts,omitempty"`
+	// WorkerMemoryMax is the memory, in bytes, that all the node's workers may use together: its allocatable
+	// memory as the control plane computes it (issue #1313). The node makes it WorkerSlice's MemoryMax. Zero (a
+	// node that never said its memory, or whose owner reserved all of it) and nil (not said, by a control plane of
+	// an earlier release or one that could not read it): the node keeps the ceiling it applied last, never none.
+	WorkerMemoryMax *int64 `json:"worker_memory_max,omitempty"`
 }
 
 // HeartbeatAck answers a heartbeat with the interval to the next one.
@@ -576,6 +673,8 @@ type HeartbeatAck struct {
 	GitHosts []string `json:"git_hosts,omitempty"`
 	// Tools are the tools the node should have now.
 	Tools []Tool `json:"tools,omitempty"`
+	// WorkerMemoryMax is HelloResponse's, as it is now: the owner's reserve may have changed since.
+	WorkerMemoryMax *int64 `json:"worker_memory_max,omitempty"`
 }
 
 // Offer is a queued Dispatch for the node, with what it needs to prepare it.
@@ -595,7 +694,6 @@ type Offer struct {
 	OwnerMemory string `json:"owner_memory,omitempty"`
 	// MemoryNotes lists the notes of the agent's memory (issue #589), each its
 	// path and size, which the worker reads with the memory's tool when needed.
-	// A node of an earlier release ignores it.
 	MemoryNotes []string `json:"memory_notes,omitempty"`
 	Spec        string   `json:"spec"`
 	Repo        string   `json:"repo,omitempty"`
@@ -608,6 +706,14 @@ type Offer struct {
 	// node keeps it with the offer until the Dispatch ends; there is no proxy
 	// on the node (docs/decisions/2026-11-13-worker-credentials-in-the-environment.md).
 	RepoToken string `json:"repo_token,omitempty"`
+	// GitName and GitEmail name the commit author. With a personal token they also name the committer.
+	GitName  string `json:"git_name,omitempty"`
+	GitEmail string `json:"git_email,omitempty"`
+	// GitCommitterName and GitCommitterEmail name the App's bot for an App-backed offer (issue #1312).
+	GitCommitterName  string `json:"git_committer_name,omitempty"`
+	GitCommitterEmail string `json:"git_committer_email,omitempty"`
+	// GitCoAuthor is the fallback Co-authored-by trailer when the App's bot authors a commit.
+	GitCoAuthor string `json:"git_co_author,omitempty"`
 	// RepoSSHURL is where the node clones and fetches Repo from over SSH,
 	// when the owner registered it with one (issue #625). Git then runs
 	// `hypomnema-node gitssh` as its ssh, which asks the agent API for the
@@ -621,6 +727,11 @@ type Offer struct {
 	// ModelAPI is the wire a worker that can choose one speaks to the gateway for the model: "anthropic-messages"
 	// for a Claude subscription's, "openai-responses" for a Codex subscription's, empty for chat (issue #549).
 	ModelAPI string `json:"model_api,omitempty"`
+	// ModelContextWindow and ModelMaxOutput are the gateway's sizes of the offer's model, in tokens, when it knows
+	// them (issue #1019): the worker's CLI is told them, so it compacts before the window is full rather than at a
+	// size it guesses. Zero when unknown.
+	ModelContextWindow int64 `json:"model_context_window,omitempty"`
+	ModelMaxOutput     int64 `json:"model_max_output,omitempty"`
 	// Uses are the Connections the Run's workers may use ("google:work");
 	// AgentKey is this Dispatch's own key to the control plane's agent API,
 	// with which the tool launcher asks for a token of one of them. It is
@@ -653,8 +764,22 @@ type Offer struct {
 	// profile's switches, and the commands it reaches an account with
 	// through the service proxy (issue #723, decision 2.3; issue #789): the
 	// node writes the "Tools" block of its rules from them
-	// (agenttool.ToolGuide). A node of an earlier release ignores them.
+	// (agenttool.ToolGuide).
 	Tools []string `json:"tools,omitempty"`
+	// QuestionParts says the control plane keeps a question's several
+	// decisions, their headers and their options' descriptions (issue #1219):
+	// the node then lets the worker ask them. A control plane of an earlier
+	// release does not say it, and its workers ask one question as before.
+	QuestionParts bool `json:"question_parts,omitempty"`
+	// GitHubApp says the owner's GitHub App is installed on Repo (issue #1262): the offer carries no RepoToken, and
+	// the node asks the agent API (agenttool.PathGitHubToken) with AgentKey for a token of the App's, good for an
+	// hour and for Repo alone, at each use: its own clone and push, and the worker's gh and git. The worker waits
+	// for its pull request's CI with `hypomnema ci wait`, which the App's events end. Sent only to a node that said
+	// GitHubApp at hello.
+	GitHubApp bool `json:"github_app,omitempty"`
+	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile's limits.memory (issue #1313): the
+	// node makes it the MemoryMax of the worker's scope. Zero: none of its own, only the node's WorkerSlice.
+	MemoryLimit int64 `json:"memory_limit,omitempty"`
 }
 
 // Skill is one skill a worker is given, at one revision; its digest names
@@ -664,9 +789,7 @@ type Skill struct {
 	Revision int    `json:"revision"`
 	Digest   string `json:"digest"`
 	// Requires is what the agent had to have to be given it
-	// ("integration:superset", issue #536): an Integration's guide is one. A
-	// node that writes guides of its own is not sent one
-	// (HelloRequest.StoreGuides).
+	// ("integration:superset", issue #536): an Integration's guide is one.
 	Requires []string `json:"requires,omitempty"`
 }
 
@@ -678,20 +801,18 @@ type Stop struct {
 
 // Report kinds: the node calls of the orchestration core (issue #19).
 const (
-	ReportAccept          = "accept"
-	ReportLowDisk         = "low_disk"
-	ReportStarted         = "started"
-	ReportHeartbeat       = "heartbeat"
-	ReportEffect          = "effect"
-	ReportPublishedHead   = "published_head"
-	ReportResource        = "resource"
-	ReportReleaseResource = "release_resource"
-	ReportQuestion        = "question"
-	ReportAnswerAck       = "answer_ack"
-	ReportFinished        = "finished"
-	ReportExited          = "exited"
-	ReportStopped         = "stopped"
-	ReportReattach        = "reattach"
+	ReportAccept        = "accept"
+	ReportLowDisk       = "low_disk"
+	ReportStarted       = "started"
+	ReportHeartbeat     = "heartbeat"
+	ReportEffect        = "effect"
+	ReportPublishedHead = "published_head"
+	ReportQuestion      = "question"
+	ReportAnswerAck     = "answer_ack"
+	ReportFinished      = "finished"
+	ReportExited        = "exited"
+	ReportStopped       = "stopped"
+	ReportReattach      = "reattach"
 )
 
 // PublishedHead reports a branch update performed by the node for this Dispatch.
@@ -757,25 +878,103 @@ type Effect struct {
 	Payload string `json:"payload,omitempty"`
 }
 
-// Resource is the payload of a resource or release_resource report.
-type Resource struct {
-	Kind    string `json:"kind"`
-	Ref     string `json:"ref"`
-	Custody string `json:"custody,omitempty"`
+// The bounds of a question the control plane keeps, counted in characters
+// (runes) of the trimmed text, declared here once for the control plane that
+// enforces them and the worker's tools that check them before asking (issue
+// #1518), as Omnara's ask_question tool checks its input with the
+// interactionform package its store parses with (internal/harness/tools/
+// interaction_tools.go:26-28 at 2ef7f95). MaxQuestionText bounds a decision's
+// text and each option's description; MaxMoreQuestions the decisions after
+// the first; MaxQuestionHeader a decision's header; MaxOptions a decision's
+// options, "Other" included.
+const (
+	MaxQuestionText   = 4000
+	MaxMoreQuestions  = 2
+	MaxQuestionHeader = 30
+	MaxOptions        = 10
+)
+
+// Option is one choice of a question. Description, one sentence on what
+// choosing it changes, came with issue #1219; a node or a control plane
+// before it leaves it out.
+type Option struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	AllowsText  bool   `json:"allows_text,omitempty"`
 }
 
-// Option is one choice of a question.
-type Option struct {
-	Label      string `json:"label"`
-	AllowsText bool   `json:"allows_text,omitempty"`
+// Part is one decision a question asks after its first (issue #1219).
+type Part struct {
+	Header  string   `json:"header,omitempty"`
+	Text    string   `json:"text"`
+	Options []Option `json:"options,omitempty"`
 }
 
 // Ask is the payload of a question report, and a Gate in a finished one.
+// Text and Options are its first decision, as before issue #1219, so a
+// control plane before it reads that one; Header and More came with it.
 type Ask struct {
+	Header  string   `json:"header,omitempty"`
 	Text    string   `json:"text"`
 	Options []Option `json:"options,omitempty"`
+	More    []Part   `json:"more,omitempty"`
 	// To is "coordinator" or "owner".
 	To string `json:"to"`
+}
+
+// OneQuestion is the question as a control plane before issue #1219 keeps
+// it, which stores one question's text and options' labels only: the header
+// before the text and each option's description after it. A question of
+// several decisions becomes one free-text question that lists each with its
+// options, to be answered in turn, since that control plane would keep only
+// the first decision and its choice; nothing is lost either way.
+func (a Ask) OneQuestion() Ask {
+	if len(a.More) == 0 {
+		var b strings.Builder
+
+		b.WriteString(titled(a.Header, a.Text))
+
+		options := make([]Option, len(a.Options))
+		for i, o := range a.Options {
+			if o.Description != "" {
+				b.WriteString("\n" + strconv.Itoa(i+1) + ". " + o.Label + ": " + o.Description)
+			}
+
+			options[i] = Option{Label: o.Label, AllowsText: o.AllowsText}
+		}
+
+		if len(a.Options) == 0 {
+			options = nil
+		}
+
+		return Ask{Text: b.String(), Options: options, To: a.To}
+	}
+
+	var b strings.Builder
+
+	b.WriteString("Answer each decision in turn:")
+
+	for i, p := range append([]Part{{Header: a.Header, Text: a.Text, Options: a.Options}}, a.More...) {
+		b.WriteString("\n" + strconv.Itoa(i+1) + ". " + titled(p.Header, p.Text))
+
+		for _, o := range p.Options {
+			b.WriteString("\n   - " + o.Label)
+
+			if o.Description != "" {
+				b.WriteString(": " + o.Description)
+			}
+		}
+	}
+
+	return Ask{Text: b.String(), To: a.To}
+}
+
+func titled(header, text string) string {
+	if header == "" {
+		return text
+	}
+
+	return header + ": " + text
 }
 
 // AnswerAck is the payload of an answer_ack report.
@@ -794,7 +993,15 @@ type Exit struct {
 	Kind   string `json:"kind"`
 	Code   *int   `json:"code,omitempty"`
 	Signal string `json:"signal,omitempty"`
+	// Reason is ExitOOMKilled when the kernel killed a process of the worker for memory (issue #1313); empty
+	// otherwise.
+	Reason string `json:"reason,omitempty"`
 }
+
+// ExitOOMKilled is the Exit reason of a worker one of whose processes the kernel killed for memory, from its scope's
+// memory.events oom_kill count (issue #1313), as Kubernetes says OOMKilled for a container's (containerd
+// internal/cri/server/helpers.go oomExitReason).
+const ExitOOMKilled = "oom_killed"
 
 // Usage is what the worker spent.
 type Usage struct {
@@ -805,7 +1012,7 @@ type Usage struct {
 }
 
 // Finished is the payload of a finished report. Class is empty for success,
-// else a failure class (start_failed, needs_auth, rate_limited, worker_error).
+// else a failure class (start_failed, needs_auth, rate_limited, worker_error, policy_refusal).
 type Finished struct {
 	Class    string     `json:"class,omitempty"`
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
@@ -814,6 +1021,10 @@ type Finished struct {
 	Exit     Exit       `json:"exit"`
 	Usage    *Usage     `json:"usage,omitempty"`
 	Gate     *Ask       `json:"gate,omitempty"`
+	// ContextOverflow says a worker_error was the CLI's session outgrowing the model's context window (issue #1052),
+	// as Codex tells its ContextWindowExceeded apart (codex-rs/protocol/src/error.rs:146-149): resuming the session
+	// fails again, so the next Dispatch starts a new one.
+	ContextOverflow bool `json:"context_overflow,omitempty"`
 }
 
 // Reattach is the payload of a reattach report.
@@ -823,6 +1034,14 @@ type Reattach struct {
 
 // Answer is the owner's or the coordinator's answer: an option, a text, or both.
 type Answer struct {
+	Option *int   `json:"option,omitempty"`
+	Text   string `json:"text,omitempty"`
+	// More answers the question's more decisions, in their order (issue #1219).
+	More []Choice `json:"more,omitempty"`
+}
+
+// Choice is the answer to one of a question's more decisions.
+type Choice struct {
 	Option *int   `json:"option,omitempty"`
 	Text   string `json:"text,omitempty"`
 }
@@ -835,8 +1054,10 @@ type Question struct {
 	DispatchID  string   `json:"dispatch_id"`
 	Mode        string   `json:"mode"`
 	AddressedTo string   `json:"addressed_to"`
+	Header      string   `json:"header,omitempty"`
 	Text        string   `json:"text"`
 	Options     []Option `json:"options"`
+	More        []Part   `json:"more,omitempty"`
 	Status      string   `json:"status"`
 	Answer      *Answer  `json:"answer,omitempty"`
 	AnsweredBy  string   `json:"answered_by,omitempty"`
@@ -923,4 +1144,37 @@ type ItemsAck struct {
 	Seq        int64  `json:"seq"`
 	Status     string `json:"status"`
 	Error      string `json:"error,omitempty"`
+}
+
+// A process's id on a node (issue #1060): "proc_" and lowercase hex. The node
+// makes one for a command, or takes the one its caller chose, as Coder's
+// agent names a process after the tool call that started it
+// (agent/agentproc/api.go:92-98 handleStartProcess); one chosen must have the
+// shape the node makes and not be taken, as a chat's id a client chooses
+// (orchestration/chats.go:458-461,504-511, after t3code's
+// apps/web/src/hooks/useHandleNewThread.ts:404-405).
+const (
+	processIDPrefix  = "proc_"
+	processIDMinHex  = 12
+	processIDMaxHex  = 32
+	processIDNewHex  = 24
+	processIDHexBase = "0123456789abcdef"
+)
+
+// NewProcessID is a new process id, chosen by a caller before it asks.
+func NewProcessID() string {
+	raw := make([]byte, processIDNewHex/2)
+	_, _ = rand.Read(raw)
+
+	return processIDPrefix + hex.EncodeToString(raw)
+}
+
+// IsProcessID says whether id has the shape of a process's id.
+func IsProcessID(id string) bool {
+	digits, ok := strings.CutPrefix(id, processIDPrefix)
+	if !ok || len(digits) < processIDMinHex || len(digits) > processIDMaxHex {
+		return false
+	}
+
+	return strings.Trim(digits, processIDHexBase) == ""
 }

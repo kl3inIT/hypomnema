@@ -15,6 +15,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
@@ -42,7 +43,7 @@ func newVaultAPI(t *testing.T) *vaultAPI {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -201,6 +202,30 @@ func TestTheOwnerReadsASecretsValue(t *testing.T) {
 	assert.Equal(t, "host", reads[0].TokenID, "a read on the host is recorded too")
 }
 
+func TestTelegramCredentialsAreWriteOnlyInTheVault(t *testing.T) {
+	t.Parallel()
+
+	a := newVaultAPI(t)
+
+	for name, value := range map[string]string{
+		telegram.APIIDSecret:   "12345678",
+		telegram.APIHashSecret: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	} {
+		status, _, raw, _ := a.call(a.owner, http.MethodPut, "/secrets/"+name, map[string]string{"value": value})
+		require.Equal(t, http.StatusOK, status)
+		assert.NotContains(t, raw, value)
+
+		status, _, raw, _ = a.call(a.owner, http.MethodGet, "/secrets/"+name+"/value", nil)
+		assert.Equal(t, http.StatusForbidden, status)
+		assert.NotContains(t, raw, value)
+
+		var out bytes.Buffer
+		err := Command(t.Context(), a.cfg, []string{"secrets", "show", name}, strings.NewReader(""), &out)
+		require.ErrorIs(t, err, orchestration.ErrForbidden)
+		assert.Empty(t, out.String())
+	}
+}
+
 // Scenario: pi's token asks for the vault. Every operation on a secret is
 // refused, and what it was refused never appears in the answer.
 func TestACoordinatorNeverReadsASecret(t *testing.T) {
@@ -242,7 +267,7 @@ func TestAConnectionsSecretIsShownWithWhatUsesIt(t *testing.T) {
 
 	a := newVaultAPI(t)
 
-	require.NoError(t, a.tokens.Connect(t.Context(), githost.GitHubHost, "work", "ghp_work_token"))
+	require.NoError(t, a.tokens.Connect(t.Context(), githost.GitHubHost, "work", "ghp_work_token", nil))
 
 	const name = "conn-github-com-work"
 
@@ -258,7 +283,7 @@ func TestAConnectionsSecretIsShownWithWhatUsesIt(t *testing.T) {
 	status, _, _, _ = a.call(a.owner, http.MethodPut, "/secrets/"+name, map[string]string{"value": "ghp_replaced"})
 	require.Equal(t, http.StatusOK, status)
 
-	got, ok := a.tokens.Token(t.Context(), githost.GitHubHost, "acme/shop")
+	got, ok := tokenOf(t.Context(), a.tokens, githost.GitHubHost, "acme/shop")
 	require.True(t, ok)
 	assert.Equal(t, "ghp_replaced", got, "what uses the secret gets the new value")
 

@@ -75,6 +75,9 @@ type ServiceAccount struct {
 	Key []byte
 	// Settings; a cap of zero keeps the label's cap, or is the default for a new label.
 	Settings bigquery.Settings
+	// Chats is the owner's choice of "Use in chats" while connecting (issue #1412); nil keeps a label's own, and a
+	// new label starts as its kind does.
+	Chats *bool
 }
 
 // serviceAccountKey is what is read of a key; the rest of the file is kept as it came.
@@ -445,20 +448,28 @@ func (s *Service) ConnectServiceAccount(ctx context.Context, integration, label 
 		return Connection{}, err
 	}
 
-	var version string
-
 	saved, err := s.store.SaveServiceConnectionTx(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: key.ClientEmail, Secret: secret, Settings: string(encoded),
-	}, func(tx *orchestration.Tx, now int64) error {
-		var err error
-		version, err = write(tx, now)
+	}, sa.Chats, write)
+	if errors.Is(err, vault.ErrNotConfigured) || errors.Is(err, vault.ErrInvalid) {
+		return Connection{}, vaultError(err)
+	}
 
-		return err
-	})
 	if err != nil {
 		// Committed or not, the key and the Connection agree: a Connection that was saved but not read back is
 		// read with its own key at its next call.
 		return Connection{}, err
+	}
+
+	// The version committed is the label's current one: every write of the key holds saMu, held here.
+	version := keptVersion
+	if len(sa.Key) > 0 {
+		committed, err := s.vault.Get(ctx, secret)
+		if err != nil {
+			return Connection{}, vaultError(err)
+		}
+
+		version = keyVersion(committed)
 	}
 
 	// The token the check got serves the Connection's first calls, under the version of its own key.
@@ -493,12 +504,12 @@ func (s *Service) previousSettings(ctx context.Context, integration, label strin
 }
 
 // keyWrite is the write of a Connection's key, run in the transaction that saves the Connection: a key given makes
-// or rotates the label's secret, and the version id it answers is the one the Connection uses. With no key given,
-// the kept one must still be the version that was checked. What can be read is read before the transaction, under
-// saMu, which every write of the key takes.
+// or rotates the label's secret. With no key given, the kept one must still be the version that was checked, and
+// there is no write (nil). What can be read is read before the transaction, under saMu, which every write of the key
+// takes.
 func (s *Service) keyWrite(ctx context.Context, d Definition, label, secret string, key serviceAccountKey,
 	given []byte, keptVersion string,
-) (func(tx *orchestration.Tx, now int64) (string, error), error) {
+) (vault.TxStep, error) {
 	kept, err := s.vault.Get(ctx, secret)
 
 	switch {
@@ -510,38 +521,18 @@ func (s *Service) keyWrite(ctx context.Context, d Definition, label, secret stri
 				orchestration.Use(d.ID, label))
 		}
 
-		return func(*orchestration.Tx, int64) (string, error) { return keptVersion, nil }, nil
+		return nil, nil
 	case err != nil && !errors.Is(err, vault.ErrNotFound):
 		return nil, vaultError(err)
 	}
 
-	payload := vault.Payload{vault.KeyValue: string(given)}
-
-	if errors.Is(err, vault.ErrNotFound) {
-		return func(tx *orchestration.Tx, now int64) (string, error) {
-			id, err := s.vault.CreateTx(ctx, tx, vault.NewSecret{
-				Name: secret, Kind: vault.KindGeneric, Payload: payload,
-				Metadata: map[string]string{
-					"integration": d.ID, "connection": label, "account": key.ClientEmail,
-					"what": "a service account's JSON key",
-				},
-			}, now)
-			if err != nil {
-				return "", vaultError(err)
-			}
-
-			return id, nil
-		}, nil
-	}
-
-	return func(tx *orchestration.Tx, now int64) (string, error) {
-		id, err := s.vault.RotateTx(ctx, tx, secret, payload, now)
-		if err != nil {
-			return "", vaultError(err)
-		}
-
-		return id, nil
-	}, nil
+	return s.vault.PutStep(vault.NewSecret{
+		Name: secret, Kind: vault.KindGeneric, Payload: vault.Payload{vault.KeyValue: string(given)},
+		Metadata: map[string]string{
+			"integration": d.ID, "connection": label, "account": key.ClientEmail,
+			"what": "a service account's JSON key",
+		},
+	}), nil
 }
 
 // logged writes a failure of a write that cleans up after another, which has its own error to answer.

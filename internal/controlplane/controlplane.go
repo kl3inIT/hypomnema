@@ -22,14 +22,20 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
@@ -48,6 +54,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webui"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -60,6 +67,9 @@ const (
 	binary    = "hypomnema"
 	envPrefix = "HYPOMNEMA"
 )
+
+// larkIntegration is the Integration of the owner's Lark sign-in.
+const larkIntegration = "lark"
 
 // Config is the control plane's configuration, read from the environment.
 type Config struct {
@@ -90,6 +100,13 @@ type Config struct {
 	// [sudo -n -u coordinator /usr/local/bin/hypomnema-chat-rm]; empty: a
 	// deleted chat's files there stay, and the deletion says so.
 	ChatRmCommand []string
+	// BackgroundCommand runs a Bot's background commands as systemd user units of the coordinator user (issue
+	// #1084), with the launcher's arguments appended, from HYPOMNEMA_BACKGROUND_COMMAND as a JSON array, such as
+	// [sudo -n -u coordinator /usr/local/bin/hypomnema-background]. Unset, it is the coordinator's launcher's
+	// command with hypomnema-background beside hypomnema-pi, which setup-coordinator.sh installs together under one
+	// sudoers rule, so an update needs no new line in the env (backgroundBeside). Empty: a background command is
+	// refused, saying so.
+	BackgroundCommand []string
 	// Node runs the Zalo bridge (issue #657), from HYPOMNEMA_NODE; empty is the machine's Node the coordinator's
 	// setup installs (zalo.DefaultNode).
 	Node string
@@ -156,6 +173,15 @@ type Config struct {
 	// FFmpegOff installs no ffmpeg at start, from HYPOMNEMA_FFMPEG=0: for tests and a control plane that makes no
 	// videos, as BrowserOff is for the browser. It is installed otherwise (issue #818, row 9).
 	FFmpegOff bool
+	// YtDlpOff installs no yt-dlp, from HYPOMNEMA_YTDLP=0: for tests, as FFmpegOff. It is installed otherwise, for
+	// YouTube's and TikTok's listening reads (issue #1374).
+	YtDlpOff bool
+	// ListeningReviewModel is the gateway chat model social listening's semantic pass scores its shortlist and
+	// reviews its clusters with, from HYPOMNEMA_LISTENING_REVIEW_MODEL; ListeningReadModel the one it reads the final
+	// items in full with, from HYPOMNEMA_LISTENING_READ_MODEL (issue #1306). `off` keeps that step deterministic;
+	// empty: listening.DefaultReviewModel and listening.DefaultReadModel.
+	ListeningReviewModel string
+	ListeningReadModel   string
 	// PprofAddr serves Go's profiles (net/http/pprof) on a listener of its
 	// own (issue #586), from HYPOMNEMA_PPROF_ADDR, such as 127.0.0.1:6060, as
 	// Coder's --pprof-address; only a loopback address is taken. Empty: no
@@ -193,6 +219,10 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		BrowserTimeZone:  browser.TimeZone(env.String(envPrefix+"_BROWSER_TIMEZONE", ""), getenv),
 		PprofAddr:        env.String(envPrefix+"_PPROF_ADDR", ""),
 		FFmpegOff:        env.String(envPrefix+"_FFMPEG", "1") == "0",
+		YtDlpOff:         env.String(envPrefix+"_YTDLP", "1") == "0",
+
+		ListeningReviewModel: env.String(envPrefix+"_LISTENING_REVIEW_MODEL", ""),
+		ListeningReadModel:   env.String(envPrefix+"_LISTENING_READ_MODEL", ""),
 	}
 
 	if cfg.BrowserDir == "" {
@@ -228,6 +258,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		if err := json.Unmarshal([]byte(raw), &cfg.ChatRmCommand); err != nil || len(cfg.ChatRmCommand) == 0 {
 			cmdErr = errors.Join(cmdErr, fmt.Errorf("%s_CHAT_RM_COMMAND is not a JSON array of strings", envPrefix))
 		}
+	}
+
+	if raw := env.String(envPrefix+"_BACKGROUND_COMMAND", ""); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &cfg.BackgroundCommand); err != nil || len(cfg.BackgroundCommand) == 0 {
+			cmdErr = errors.Join(cmdErr, fmt.Errorf("%s_BACKGROUND_COMMAND is not a JSON array of strings", envPrefix))
+		}
+	} else {
+		cfg.BackgroundCommand = backgroundBeside(cfg.CoordinatorCommand)
 	}
 
 	cfg.Node = env.String(envPrefix+"_NODE", "")
@@ -290,9 +328,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return err
 	}
 
-	// A deleted chat's gateway keys end in its transaction, written by the gateway (issue #405).
+	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
+	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
-		orchestration.WithChatKeys(modelgateway.RevokeDeletedChatKeysTx))
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
 	publishBuiltinSkills(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
@@ -303,11 +342,31 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	platform.RegisterHealth(mux, sqlite.Ready(db), logger)
 	referrers := secretReferrers(svc)
 	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers)
-	tokens := connections{svc: svc, vault: secrets}
+	svc.WithShareVault(secrets.Copies())
+
+	// The account each git host token belongs to is read at its host once, so workers commit as it (issue #991).
+	tokens := connections{svc: svc, vault: secrets, identities: &gitIdentities{
+		ways: &connproxy.Transports{
+			Direct: connproxy.NewTransport(identityTimeout),
+			New:    func() *http.Transport { return connproxy.NewTransport(identityTimeout) },
+		},
+		logger: logger,
+	}}
+	// The owner's GitHub App (issue #1262): its installations' tokens stand in for the owner's on the repositories
+	// it is installed on, and its events end the waits for CI.
+	app := githubapp.New(svc, secrets, cfg.PublicURL, &http.Client{Timeout: 30 * time.Second}, logger)
+	tokens.app = app
+	// GitHub's deliveries, signed with the App's secret, which is their only credential.
+	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
+	go tokens.readIdentities(ctx)
 	sshKey := &gitSSHKey{vault: secrets}
+	// Web Push (issue #1047): what waits on the owner is pushed to his devices, signed with a key kept in the vault.
+	pusher := webpush.New(webpush.Config{
+		Store: svc, Keys: webpush.NewKeys(secrets), PublicURL: cfg.PublicURL, Logger: logger,
+	})
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
-		integration.Zalo(), integration.BigQuery())
+		integration.Zalo(), integration.Telegram(), integration.BigQuery())
 	integrations.WithLogger(logger)
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
@@ -329,6 +388,16 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 		integrations.WithDevices(integration.ZaloID, zl)
 	}
+
+	// The owner's Telegram (issue #1184): gotd's user client in process, its session and chats in telegram.db; it
+	// links once his api_id and api_hash are in the vault.
+	tgm, err := telegram.Open(ctx, filepath.Join(filepath.Dir(cfg.Database.Path), "telegram.db"), secrets, logger)
+	if err != nil {
+		return err
+	}
+	defer tgm.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+
+	integrations.WithDevices(integration.TelegramID, tgm.Device())
 
 	if err := integrations.OpenDevices(ctx); err != nil {
 		logger.WarnContext(ctx, "a linked account's session could not be opened", slog.String("error", err.Error()))
@@ -357,10 +426,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
-		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions))
+		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions)).
+		WithServedFree(gatewayServedFree(subscriptions))
+	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
-	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Token).WithModelKeys(workerKeys.Key).
+	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
+		WithModelKeys(workerKeys.Key).
+		WithModelSizes(workerKeys.Sizes).
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithRuntimeTools(agenttool.RuntimeTools).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
@@ -409,15 +482,16 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	// The web's search and pages (issue #354). A page is read only where the shared browser may go: the same
 	// rules, the owner's list of private destinations and the control plane's own port.
+	searchRules := egress.Rules{Allow: cfg.BrowserAllow, OwnPort: func(port uint16) bool {
+		return slices.Contains(ownPorts, port)
+	}}
 	webSearch := websearch.New(websearch.Config{
 		// What the owner set on the Web search page and the keys in the vault, read at each search.
 		Keys: searchKeys(secrets, logger), Settings: gateway.SearchSettings, Usage: gateway,
 		Logger: logger,
-		Rules: egress.Rules{Allow: cfg.BrowserAllow, OwnPort: func(port uint16) bool {
-			return slices.Contains(ownPorts, port)
-		}},
+		Rules:  searchRules,
 	})
-	metered := meteredWeb{web: webSearch, gateway: gateway, logger: logger}
+	metered := modelgateway.MeteredWeb{Web: webSearch, Gateway: gateway, Logger: logger}
 
 	// Speech-to-text and text-to-speech (issue #694), with the owner's keys in the vault and what the owner set on
 	// the Audio page, read at each call.
@@ -434,22 +508,23 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	// The ffmpeg videos are made with (issue #818, row 9): a pinned build installed beside the database, in the
 	// background so that serving does not wait for it.
-	ffmpegTools := func(context.Context) (ffmpeg.Tools, error) {
-		return ffmpeg.Tools{}, errors.New("ffmpeg is off on this control plane (HYPOMNEMA_FFMPEG=0)")
-	}
+	ffmpegOff := errors.New("ffmpeg is off on this control plane (HYPOMNEMA_FFMPEG=0)")
+	ffmpegTools := func(context.Context) (ffmpeg.Tools, error) { return ffmpeg.Tools{}, ffmpegOff }
+	ffmpegReady := func() (ffmpeg.Tools, error) { return ffmpeg.Tools{}, ffmpegOff }
 
 	if !cfg.FFmpegOff {
 		installer := ffmpeg.New(ffmpeg.Config{Dir: filepath.Join(filepath.Dir(cfg.Database.Path), "ffmpeg"), Logger: logger})
 		installer.Start(ctx)
-		ffmpegTools = installer.Ensure
+		ffmpegTools, ffmpegReady = installer.Ensure, installer.Ready
 	}
 
 	// The videos made of the takes (issue #818, rows 1, 2, 5 and 6): rows beside the others, files in videos/
 	// beside the database, one runner making them one at a time.
-	videoSvc, err := videos.New(videos.Config{
+	// New sweeps the music folder once, before anything is served; no request's context is there yet.
+	videoSvc, err := videos.New(videos.Config{ //nolint:contextcheck // As above.
 		DB: db, Dir: filepath.Join(filepath.Dir(cfg.Database.Path), "videos"), Takes: phoneTakes,
-		Speech:   videoAudio{speech: voice, gateway: gateway, chats: svc, logger: logger},
-		Settings: gateway.AudioSettings, Tools: ffmpegTools, Logger: logger,
+		Speech:   modelgateway.VideoAudio{Speech: voice, Gateway: gateway, BotOf: chatBot(svc), Logger: logger},
+		Settings: gateway.AudioSettings, Tools: ffmpegTools, Ready: ffmpegReady, Logger: logger,
 	})
 	if err != nil {
 		return err
@@ -462,8 +537,21 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	agents.WithDevice(sharedPhone)
 	agents.WithVideos(videoSvc, phoneTakes)
 
+	// The takes agents film of their tabs of the shared browser (issue #1189), kept with the phone's and encoded
+	// with the videos' ffmpeg.
+	browserTakes := browsertake.New(browsertake.Config{
+		Browser: browsertake.Engine(shared), Takes: phoneTakes, Tools: ffmpegTools, WorkAlive: workAlive(svc, logger),
+		Logger: logger,
+	})
+	if !cfg.BrowserOff {
+		agents.WithBrowserTakes(browserTakes)
+
+		go browserTakes.Run(ctx)
+	}
+
 	// An agent's commands on a node's machine (issue #543), sudo given the node's password from the vault.
-	agents.WithNodeExec(svc, nodes, nodeSudo(secrets))
+	// A command on the phone's node starts its machine stopped for idleness, as a phone call does (issue #1083).
+	agents.WithNodeExec(svc, nodes, nodeSudo(secrets)).WithNodeUse(sharedPhone)
 
 	// The owner's hold on the phone ends as the browser's does (issue #417, step 3).
 	go sharedPhone.Run(ctx)
@@ -485,6 +573,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 			return token.AccessToken, err
 		},
+		// A Bot's gh on a repository the owner's GitHub App is installed on goes with the App's token (issue #1262).
+		RepoToken: func(ctx context.Context, id, repo string) (string, bool) {
+			token, ok, err := app.TokenFor(ctx, id, repo)
+
+			return token.Value, err == nil && ok
+		},
+		// A review the App makes through it is its Bot's attempt's work (issue #1232).
+		AppReviews: appReviews{svc: svc, logger: logger},
 		// A request to AWS is signed again with the session of the role it was made for (issue #331).
 		AWS: integrations.RoleCredentials,
 		// A Connection that has its own address (Superset) is sent a relayed request by the service that signs
@@ -507,6 +603,37 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// client API's Superset routes; the proxy is made after the agent API it asks who an agent is.
 	agents.WithRelay(proxy)
 	agents.WithMessaging(integrations).WithJudge(proxy).WithBigQuery(integrations)
+	// The owner's own Lark sign-in, by its label.
+	larkToken := func(ctx context.Context, label string) (string, error) {
+		if !integrations.Has(larkIntegration) {
+			return tokens.Of(ctx, larkIntegration, label)
+		}
+
+		token, err := integrations.Token(ctx, larkIntegration, label)
+
+		return token.AccessToken, err
+	}
+	// The Inbox checks the message the owner sent that a Bot gives as evidence that he answered (issue #1004).
+	svc.Inbox().WithSent(inbox.NewSent(inbox.Config{
+		Messages: integrations.Messages, Members: integrations.Members, LarkToken: larkToken,
+		LarkURL: "https://" + serviceproxy.LarkHost, Client: &http.Client{Timeout: 30 * time.Second},
+	}))
+	// The owner sends a reply from the Inbox through his own accounts (issue #1111), tagging whom it names (#1200).
+	ownerReplies := inbox.NewSender(inbox.Config{
+		Send: integrations.Send, Messages: integrations.Messages, Members: integrations.Members, LarkToken: larkToken,
+		GoogleToken: func(ctx context.Context, label string) (string, error) {
+			token, err := integrations.Token(ctx, integration.GoogleID, label)
+
+			return token.AccessToken, err
+		},
+		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
+		Client: &http.Client{Timeout: 30 * time.Second}, Log: logger,
+	})
+	// The owner's chats with whether the secretary reads each (issue #1270).
+	secretaryChats := inbox.NewChats(inbox.Config{
+		Chats: integrations.Chats, KeptChat: integrations.KeptChat, ChatReads: svc.Inbox().ChatReads, LarkToken: larkToken,
+		LarkURL: "https://" + serviceproxy.LarkHost, Client: &http.Client{Timeout: 30 * time.Second},
+	})
 	gatewayServer := modelgateway.NewServer(gateway, logger, modelgateway.Config{
 		ChatFallbacks: svc.ChatFallbacks,
 		Subscriptions: gatewayAccounts{subs: subscriptions}, CodexBaseURL: cfg.CodexBaseURL,
@@ -526,21 +653,67 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	sup := coordinator.New(svc, coordinator.Config{
-		Command: cfg.CoordinatorCommand, Keys: chatKeys{gateway: gateway, chats: svc},
+		Command: cfg.CoordinatorCommand, Keys: chatKeys{gateway: gateway, chats: svc, coordinator: cfg.CoordinatorToken},
 		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Logger: logger,
-		Updating: func() bool { return selfupdate.Updating(filepath.Dir(cfg.Database.Path)) },
+		Updating:   func() bool { return selfupdate.Updating(filepath.Dir(cfg.Database.Path)) },
+		Background: cfg.BackgroundCommand,
 	})
+	agents.WithBackground(sup)
 
 	// Every worker's and every Bot's pi's web tools, generate_image and speech tools (issues #354, #492, #723), each
 	// call recorded on its Dispatch's key or on the key of the chat's running pi; before anything is served.
-	agents.WithWeb(agentWeb{worker: workerWeb{metered}, bot: botWeb{meteredWeb: metered, chats: sup}}).
+	agentsWeb := agentWeb{
+		worker: modelgateway.WorkerWeb{MeteredWeb: metered}, bot: modelgateway.BotWeb{MeteredWeb: metered, Chats: sup},
+	}
+	// Social listening (issues #1287, #1290): the web and Reddit, keyless, its web searches on the caller's key; the
+	// owner's switches and each source's readings kept in the database. The owner is told when a source breaks once
+	// the Channels below exist.
+	var tellListening func(ctx context.Context, b listening.Broken)
+
+	// Facebook, Instagram and Threads through the Muse pool (issue #1292), then X, LinkedIn and TikTok as the owner's
+	// signed-in accounts (issues #1291 and #1294), and Zhihu, Weibo, Douyin and Xiaohongshu the same way (issue #1362),
+	// their cookies in the vault, LinkedIn, TikTok and the Chinese sites read in the shared browser. YouTube and
+	// TikTok's fallback run the control plane's own pinned yt-dlp and Deno, installed beside the database in the
+	// background as ffmpeg is, never one a server happens to have on its PATH (issue #1374).
+	ytDlp := listeningYtDlp(ctx, cfg, logger)
+	listenPlatforms := listening.Sources(listening.Endpoints{Pages: websearch.PageClient(searchRules), YtDlp: ytDlp},
+		http.DefaultClient)
+	listenPlatforms = append(listenPlatforms, listening.MuseSources(listeningMuse(musePool), http.DefaultClient)...)
+	listenPlatforms = append(listenPlatforms, listening.SignedSources(listening.Endpoints{YtDlp: ytDlp},
+		http.DefaultClient)...)
+	listenPlatforms = append(listenPlatforms, listening.SignedChineseSources(listening.Endpoints{}, http.DefaultClient)...)
+	listenBrowser, listenSecrets := listeningAccounts(cfg, secrets, shared)
+
+	listen := listening.New(listening.Config{
+		Platforms: listenPlatforms,
+		Logger:    logger, DB: db, ReviewModel: cfg.ListeningReviewModel, ReadModel: cfg.ListeningReadModel,
+		Browser: listenBrowser, Secrets: listenSecrets, SecretName: listeningSecretName,
+		Tell: func(ctx context.Context, b listening.Broken) {
+			if tellListening != nil {
+				tellListening(ctx, b)
+			}
+		},
+	})
+
+	agents.WithWeb(agentsWeb).
+		// Social listening (issues #1287, #1289): keyless sources, its web searches, page reads and model calls
+		// (issue #1306) on the caller's key, the pages a search names read through the web fetch's address check; Facebook, Instagram and Threads through
+		// the Muse pool (issue #1292).
+		WithListening(agentListening{
+			svc: listen,
+			web: agentsWeb,
+			models: agentModels{
+				worker: modelgateway.WorkerModels{Server: gatewayServer, Gateway: gateway, Logger: logger},
+				bot:    modelgateway.BotModels{Server: gatewayServer, Gateway: gateway, Chats: sup},
+			},
+		}).
 		WithImages(agentImages{
-			worker: workerImages{server: gatewayServer, gateway: gateway, logger: logger},
-			bot:    botImages{server: gatewayServer, gateway: gateway, chats: sup, logger: logger},
+			worker: modelgateway.WorkerImages{Server: gatewayServer, Gateway: gateway, Logger: logger},
+			bot:    modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 		}).
 		WithAudio(agentAudio{
-			worker: workerAudio{speech: voice, gateway: gateway, logger: logger},
-			bot:    botAudio{speech: voice, gateway: gateway, chats: sup, logger: logger},
+			worker: modelgateway.WorkerAudio{Speech: voice, Gateway: gateway, Logger: logger},
+			bot:    modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
 		})
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
@@ -556,12 +729,19 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	channelData := channelStore{Service: svc, Store: svc.Channels()}
 
 	runtime := channels.New(channelData, sup, registry, secrets, logger).WithWebURL(cfg.PublicURL).
-		WithHearer(channelVoice{speech: voice, gateway: gateway, chats: svc, logger: logger})
+		WithHearer(modelgateway.ChannelVoice{Speech: voice, Gateway: gateway, BotOf: chatBot(svc), Logger: logger})
 	if bots != nil {
 		runtime.WithFiles(bots)
 	}
 
 	larkSettings := larkchannel.NewService(channels.NewService(channelData, secrets, runtime))
+
+	// A node still out of disk after trimming its caches, and its recovery, are told to the owner as a failing
+	// Routine is (issue #1017).
+	nodes.WithDiskAlerts(tellDiskAlert(svc, runtime, logger))
+
+	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
+	tellListening = tellListeningBroken(svc, runtime, logger)
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
@@ -571,6 +751,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
 	agents.WithGitSSHKey(sshKey.Pair)
+	agents.WithGitHubApp(app)
 
 	// The meetings (issue #721): a recording heard by the gateway's speech service and written up by the owner's
 	// notes model, in the background, both counted on the meetings' gateway key.
@@ -582,35 +763,46 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return err
 	}
 
+	// A Bot reads them with its meetings' tools, to add their actions to the owner's Inbox (issue #1023).
+	agents.WithMeetings(meetingWork)
+
+	// A file a Bot's Inbox comment names is its work only when its folder holds it (issue #1206).
+	if bots != nil {
+		agents.WithBotFiles(bots)
+	}
+
 	api := clientapi.New(svc, logger, ctx.Done()).WithCoordinator(sup).WithRunCoordinator(cfg.CoordinatorToken).
 		WithAccounts(subscriptions).WithGatewayModels(gateway).WithGatewayKeys(gateway).WithGatewayUsage(gateway).
-		WithHostTokens(tokens).WithGitSSHKey(sshKey).
+		WithHostTokens(tokens).WithGitSSHKey(sshKey).WithGitHubApp(clientGitHubApp{app}, cfg.PublicURL).
 		WithMachines(machineMgr).WithTerminals(nodeTerminals(nodes)).WithDevices(nodes).
 		WithWorkspaces(nodes.Files, bots).WithChatFiles(newChatFiles(cfg.ChatRmCommand)).
 		WithSecrets(ownerSecrets{vault: secrets, referrers: referrers}).
-		WithIntegrations(integrations).WithMessaging(integrations).
+		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).
+		WithInboxChats(secretaryChats).
 		WithApprovals(proxy).WithRelay(proxy).WithBigQuery(integrations, proxy).WithLarkChannels(larkSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).
 		WithRoutines(routineRunner).
 		WithMeetings(meetingWork).
-		WithWeb(botWeb{meteredWeb: metered, chats: sup}).
+		WithWeb(modelgateway.BotWeb{MeteredWeb: metered, Chats: sup}).
 		WithWebSearch(webSearchSettings{web: webSearch, gateway: gateway}).
-		WithImages(botImages{server: gatewayServer, gateway: gateway, chats: sup, logger: logger},
+		WithListening(listeningSettings{svc: listen, web: webSearch}).
+		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
-		WithAudio(botAudio{speech: voice, gateway: gateway, chats: sup, logger: logger},
+		WithAudio(modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
 			audioSettings{Service: gateway, speech: voice}).
 		WithBotTools(agents.BotTools).WithToolUnavailability(agents.ToolUnavailability)
 	if cfg.VaultKeys != nil {
 		api.WithTokenAccounts(accountTokens{svc: svc, vault: secrets})
+		api.WithPusher(pusher)
 	}
 	if !cfg.BrowserOff {
 		api.WithBrowser(ownersBrowser{shared})
 	}
 
 	api.WithPhone(ownersPhone{sharedPhone})
-	api.WithTakes(ownerTakes{Store: phoneTakes, phone: sharedPhone, videos: videoSvc})
+	api.WithTakes(ownerTakes{Store: phoneTakes, phone: sharedPhone, browser: browserTakes, videos: videoSvc})
 	api.WithVideos(videoSvc)
 
 	if musePool != nil {
@@ -698,16 +890,20 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		subscriptions.Loop(ctx)
 	}()
 
-	// The subscription providers are given the models their vendors serve (issue #623).
+	// The subscription providers are given the models their vendors serve (issue #623), and again as soon as an
+	// account's first list of models is read (issue #814).
 	vendorModelsDone := make(chan struct{})
+	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger)
+
+	subscriptions.OnFirstList(func(string) { vendor.Update(ctx) })
 
 	go func() {
 		defer close(vendorModelsDone)
 
-		vendorModelsLoop(ctx, subscriptions, svc, logger)
+		vendor.Loop(ctx)
 	}()
 
-	// Old requests and the revoked keys no request names are deleted once a day (issue #628).
+	// Old requests, unused revoked keys and old limit readings are deleted once a day.
 	purgeDone := make(chan struct{})
 
 	go func() {
@@ -716,12 +912,44 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		gateway.PurgeLoop(ctx, logger)
 	}()
 
+	// The openings of share links are written together once a minute, and a last time once the server has stopped
+	// and answered its last request (issue #996).
+	shareViewsCtx, stopShareViews := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopShareViews()
+
+	shareViewsDone := make(chan struct{})
+
+	go func() {
+		defer close(shareViewsDone)
+
+		writeShareViews(shareViewsCtx, svc, logger, shareViewsWriteEvery)
+	}()
+
+	// The pull requests that succeeded Tasks left with auto-merge on are followed until they merge (issue #1053).
+	pullRequestsDone := make(chan struct{})
+
+	go func() {
+		defer close(pullRequestsDone)
+
+		followPullRequests(ctx, svc, tokens, logger, cfg.PublicURL, orchestration.LookUpEvery,
+			followPullRequestsEvery)
+	}()
+
 	supDone := make(chan struct{})
 
 	go func() {
 		defer close(supDone)
 
 		_ = sup.Run(ctx)
+	}()
+
+	// A social listening source not read for a day is tested, every hour (issue #1290).
+	listeningDone := make(chan struct{})
+
+	go func() {
+		defer close(listeningDone)
+
+		listen.Run(ctx, listeningSettings{svc: listen, web: webSearch}.search)
 	}()
 
 	routinesDone := make(chan struct{})
@@ -758,23 +986,55 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		shared.Run(ctx)
 	}()
 
-	// `hypomnema update` asks which Bots' turns run before it stops the control plane (issue #716).
+	// What waits on the owner is pushed to his devices once its transaction commits (issue #1047).
+	pushDone := make(chan struct{})
+
+	go func() {
+		defer close(pushDone)
+
+		pusher.Run(ctx)
+	}()
+
+	// The GitHub App's calls are answered on GitHub once their Inbox item closes (issue #1232).
+	callsDone := make(chan struct{})
+
+	go func() {
+		defer close(callsDone)
+
+		app.Run(ctx)
+	}()
+
+	// `hypomnema update` waits for Bots' turns, tool calls and video renders (issues #716, #1060, #1328).
+	// If the socket cannot listen, log the error and serve without it.
 	controlDone := make(chan struct{})
 
 	go func() {
 		defer close(controlDone)
 
-		serveControl(ctx, controlSocket(cfg.Database.Path), sup.WorkingChats, sup.BeginUpdate, logger)
+		path := controlSocket(cfg.Database.Path)
+		controlListener, err := listenControl(ctx, path)
+		if err != nil {
+			logger.ErrorContext(ctx, "control socket cannot listen", slog.String("event", "controlplane.control.failed"),
+				slog.String("path", path), slog.String("error", err.Error()))
+
+			return
+		}
+
+		serveControl(ctx, controlListener, sup.WorkingChats, agents.ToolCalls, videoSvc.Renders, sup.BeginUpdate, logger)
 	}()
 
 	serveErr := platform.Serve(ctx, ln, mux, logger)
 
+	stopShareViews()
 	cancel(nil)
 	<-controlDone
+	<-pushDone
+	<-callsDone
 	<-pprofDone
 	<-browserDone
 	<-meetingsDone
 	<-routinesDone
+	<-listeningDone
 	<-channelsDone
 	<-loopDone
 	<-machinesDone
@@ -783,7 +1043,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	<-vendorModelsDone
 	<-keysDone
 	<-purgeDone
+	<-limitHistoryDone
 	<-supDone
+	<-shareViewsDone
+	<-pullRequestsDone
 
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return errors.Join(serveErr, cause)
@@ -870,12 +1133,13 @@ func workAlive(svc *orchestration.Service, logger *slog.Logger) func(ctx context
 }
 
 // ownerTakes are the takes as the owner reads and deletes them: a take still
-// filmed is ended on its node before its files go, and a take a video is
+// filmed is ended on its node, or in the browser (issue #1189), before its files go, and a take a video is
 // being made of is not deleted (issue #818, row 2).
 type ownerTakes struct {
 	*takes.Store
-	phone  *phone.Phone
-	videos *videos.Service
+	phone   *phone.Phone
+	browser *browsertake.Recorder
+	videos  *videos.Service
 }
 
 func (o ownerTakes) Delete(ctx context.Context, id string) error {
@@ -890,6 +1154,7 @@ func (o ownerTakes) Delete(ctx context.Context, id string) error {
 	}
 
 	o.phone.EndTake(ctx, id)
+	o.browser.End(ctx, id)
 
 	return o.Store.Delete(id)
 }
@@ -977,4 +1242,80 @@ func builtinSkills() ([]clientapi.BuiltinSkill, error) {
 type channelStore struct {
 	*orchestration.Service
 	*channelstore.Store
+}
+
+// shareViewsWriteEvery is how often the openings of share links counted in memory are written (issue #996), and
+// shareViewsLastWrite how long the last write may take as the control plane stops.
+const (
+	shareViewsWriteEvery = time.Minute
+	shareViewsLastWrite  = 15 * time.Second
+)
+
+// writeShareViews writes the openings of share links every interval, and once more when ctx ends, so none waits for
+// a later opening and the stop loses none, as Coder's stats batcher flushes on its ticker and as it exits
+// (coderd/workspacestats/batcher.go).
+func writeShareViews(ctx context.Context, svc *orchestration.Service, logger *slog.Logger, every time.Duration) {
+	write := func(ctx context.Context) {
+		if err := svc.WriteShareViews(ctx); err != nil {
+			logger.WarnContext(ctx, "writing the views of share links",
+				slog.String("event", "controlplane.share_views_failed"), slog.String("error", err.Error()))
+		}
+	}
+
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareViewsLastWrite)
+			write(last)
+			cancel()
+
+			return
+		case <-tick.C:
+			write(ctx)
+		}
+	}
+}
+
+// backgroundBeside is the background launcher's command for the coordinator's launcher's: the same command, such as
+// sudo -n -u coordinator, with /usr/local/bin/hypomnema-background in place of /usr/local/bin/hypomnema-pi, the two
+// launchers setup-coordinator.sh installs side by side and lets the control plane's user run (issue #1084). Nil when
+// the coordinator's command is not that launcher, as in tests that play pi.
+func backgroundBeside(coordinator []string) []string {
+	if len(coordinator) == 0 || filepath.Base(coordinator[len(coordinator)-1]) != "hypomnema-pi" {
+		return nil
+	}
+
+	out := append([]string{}, coordinator...)
+	out[len(out)-1] = filepath.Join(filepath.Dir(coordinator[len(coordinator)-1]), "hypomnema-background")
+
+	return out
+}
+
+// appReviews ties a review the owner's GitHub App makes through the service proxy to the Inbox attempt it is made in,
+// as its Bot's work (issue #1232, review rounds 2 and 3 of PR #1323). A review it cannot record is only logged: GitHub
+// has it, and the Bot is told that inbox_done refuses it.
+type appReviews struct {
+	svc    *orchestration.Service
+	logger *slog.Logger
+}
+
+func (a appReviews) AppReviewAttempt(ctx context.Context, chat, bot, repository string, number int) (string, error) {
+	return a.svc.AppReviewAttempt(ctx, chat, bot, repository, number)
+}
+
+func (a appReviews) AppReviewed(ctx context.Context, r serviceproxy.AppReview) {
+	recorded, err := a.svc.RecordAppReview(ctx, r.Chat, r.Bot, r.Attempt, r.Repository, r.Number, r.ID, r.URL)
+	if err != nil {
+		a.logger.WarnContext(ctx, "a review the GitHub App made could not be recorded",
+			slog.String("event", "githubapp.review_failed"), slog.String("repository", r.Repository),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	a.logger.InfoContext(ctx, "the GitHub App made a review", slog.String("event", "githubapp.reviewed"),
+		slog.String("repository", r.Repository), slog.Int("number", r.Number), slog.Bool("recorded", recorded))
 }

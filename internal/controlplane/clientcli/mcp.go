@@ -22,9 +22,7 @@ import (
 // web_fetch, generate_image, audio_transcribe, audio_speak, the shared browser's, and Superset's superset_*
 // when its Bot may use a Superset account) and the phone's (PathDeviceTools,
 // issue #536 step 4), as a worker's server does (internal/node/workertools),
-// so that a Bot is offered none of a worker's own (ask, finish). The phone's
-// stay on their own route because a node of the release before this one lists
-// both routes, and would list the phone's twice were they on the one list. An image is saved under images/ in the folder pi
+// so that a Bot is offered none of a worker's own (ask, finish). An image is saved under images/ in the folder pi
 // works in, the Bot's, whose files its chat sends, and the answer gives the
 // MEDIA line that sends it; show_artifact's path and a Routine's script are
 // read in that folder.
@@ -61,9 +59,22 @@ func mcpServe(ctx context.Context, e *env, _ *flag.FlagSet) error {
 }
 
 func callAgentTool(ctx context.Context, agent *toolsmcp.Agent, name string, args json.RawMessage) (any, error) {
+	// A screenshot asked with save_to is written in the Bot's folder (issue #1059).
+	if path, within, ok := toolsmcp.ShotRoute(name); ok {
+		dir, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("reading the working folder: %w", err)
+		}
+
+		return agent.ShotCall(ctx, path, within, name, args, dir)
+	}
+
 	switch {
 	case devicetool.Routed(name):
 		return agent.ToolCall(ctx, agenttool.PathDeviceCall, toolsmcp.DeviceCallTimeout, name, args)
+	case agenttool.NodeRereadable(name):
+		// A command on a node is read again when the control plane restarts while it runs (issue #1060).
+		return agent.NodeCall(ctx, agenttool.PathToolsCall, name, args)
 	case name == agenttool.ToolGenerateImage:
 		return agent.ImageCall(ctx, args, toolsmcp.Images{Path: agenttool.PathToolsCall, Folder: mcpImages})
 	case name == agenttool.ToolAudioTranscribe:
@@ -98,16 +109,17 @@ type piMCPServer struct {
 	Command string   `json:"command"`
 	Args    []string `json:"args"`
 	Timeout int      `json:"timeout"`
-	// Exposure is direct: each tool is declared to the model like a built-in one, not found through codemode or
-	// tool_search (owner, 2026-11-15), as OpenMausBot's pi registers every tool it is given.
-	Exposure string `json:"exposure"`
+	// No exposure: pi's default, codemode, applies (pi docs/mcp.md, "Control tool exposure"). The model reaches the
+	// tools from a codemode script, which receives each result whole and can filter it before the model sees it,
+	// where a direct call has a result over 20 KB cut in the middle (owner, 2026-11-21, issue #1015;
+	// docs/research/2026-11-21-code-mode.md). Until then it was direct.
 }
 
 // piMCP prints the mcp.json a chat's pi starts with: one server, this
 // binary's `mcp`, at the path the launcher names, which the box binds.
 func piMCP(_ context.Context, e *env, fs *flag.FlagSet) error {
 	out, err := json.MarshalIndent(piMCPFile{MCPServers: map[string]piMCPServer{
-		mcpName: {Command: fs.Arg(0), Args: []string{"mcp"}, Timeout: mcpTimeout, Exposure: "direct"},
+		mcpName: {Command: fs.Arg(0), Args: []string{"mcp"}, Timeout: mcpTimeout},
 	}}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding pi's mcp.json: %w", err)

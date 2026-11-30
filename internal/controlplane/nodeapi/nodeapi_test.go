@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +22,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/skillpack"
@@ -39,25 +43,34 @@ type plane struct {
 	node    orchestration.Node
 	token   string
 	reports int
-	// storeGuides is what the node says at hello: it writes no guides of its own (issue #536).
-	storeGuides bool
 	// tempIsolation is what the node says at hello of its workers' temp isolation (issue #895).
 	tempIsolation *nodeproto.TempIsolation
+	// questionParts is what the node says at hello: it tells its worker every decision of a question (issue #1219).
+	questionParts bool
+	// githubApp is what the node says at hello: it gives its workers fresh tokens of the owner's GitHub App (issue
+	// #1262).
+	githubApp bool
+	// memoryLimit is what the node says at hello of its workers' memory ceiling, and cpus and memoryBytes its size
+	// (issue #1313).
+	memoryLimit *nodeproto.MemoryLimit
+	cpus        int
+	memoryBytes int64
 }
 
 func newPlane(t *testing.T) *plane {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 
 	// A Claude Code worker runs through the model gateway (issue #381).
-	_, err = svc.ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
+	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
+		"name: gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
 	require.NoError(t, err)
-	_, _, err = svc.ApplyProfile(t.Context(), "",
+	_, _, err = svc.Profiles().ApplyProfile(t.Context(), "",
 		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: gateway, name: claude-opus-5-5}\n")
 	require.NoError(t, err)
 
@@ -80,8 +93,9 @@ func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.H
 	body, err := json.Marshal(nodeproto.HelloRequest{
 		InstanceID: "inst_1", DaemonVersion: "test", WorktreeRoot: "/srv/wt",
 		Runtimes: []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}},
-		System:   nodeproto.SystemInfo{OS: "linux", Arch: "arm64"},
-		Claims:   claims, StoreGuides: p.storeGuides, TempIsolation: p.tempIsolation,
+		System:   nodeproto.SystemInfo{OS: "linux", Arch: "arm64", CPUs: p.cpus, MemoryBytes: p.memoryBytes},
+		Claims:   claims, TempIsolation: p.tempIsolation, QuestionParts: p.questionParts, GitHubApp: p.githubApp,
+		MemoryLimit: p.memoryLimit,
 	})
 	require.NoError(p.t, err)
 
@@ -287,7 +301,7 @@ func TestDispatchRunsOverTheSocket(t *testing.T) {
 	assert.Equal(t, orchestration.DefaultBase, offer.Base)
 	assert.Equal(t, "/srv/wt/"+task.RunID+"/"+task.ID, offer.Worktree)
 	assert.Equal(t, "claude", offer.Runtime)
-	assert.Equal(t, orchestration.GatewayAccountRef, offer.AccountRef)
+	assert.Equal(t, profilestore.GatewayAccountRef, offer.AccountRef)
 	assert.Equal(t, "claude-opus-5-5", offer.Model)
 
 	accept := nodeproto.Report{ReportID: "rep_accept", Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}
@@ -382,6 +396,198 @@ func TestANodeIsAskedWhichGitHostsItReaches(t *testing.T) {
 	assert.Equal(t, []string{"github.com"}, nodes[0].GitHosts)
 }
 
+// Scenario (issue #991): the first offer after a token is given, while its account is still being read. The offer is
+// held, and the node's heartbeats are answered meanwhile; once the read ends the offer goes out with the account.
+func TestAnOfferWaitsForItsTokensAccount(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+
+	pending := make(chan struct{})
+	var read atomic.Bool
+
+	p.api.WithHostTokens(func(context.Context, string, string) (HostCredential, bool) {
+		if !read.Load() {
+			return HostCredential{Token: "ghp_new", Pending: pending}, true
+		}
+
+		return HostCredential{
+			Token: "ghp_new", Identity: githost.Identity{Name: "octo", Email: "1+octo@users.noreply.github.com"},
+		}, true
+	})
+
+	conn := p.connect()
+	p.task()
+
+	p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	for {
+		var msg nodeproto.Message
+		require.NoError(t, wsjson.Read(ctx, conn, &msg))
+		require.NotEqual(t, nodeproto.TypeOffer, msg.Type, "the offer is held while its account is read")
+
+		if msg.Type == nodeproto.TypeHeartbeatAck {
+			break
+		}
+	}
+
+	read.Store(true)
+	close(pending)
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	assert.Equal(t, [3]string{"ghp_new", "octo", "1+octo@users.noreply.github.com"},
+		[3]string{offer.RepoToken, offer.GitName, offer.GitEmail})
+}
+
+// Scenario (issue #991, review round 3): the token is replaced while its offer waits for the old token's account.
+// The old read ending does not end the offer's wait: the offer goes out with the new token only once the new
+// token's account is read, and carries that account.
+func TestReviewPendingOfferTokenRotation(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+
+	oldRead, newRead, askedNew := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+
+	var state atomic.Int32 // 0: the old token, being read; 1: the new token, being read; 2: the new token, read
+
+	p.api.WithHostTokens(func(context.Context, string, string) (HostCredential, bool) {
+		switch state.Load() {
+		case 0:
+			return HostCredential{Token: "ghp_old", Pending: oldRead}, true
+		case 1:
+			select {
+			case askedNew <- struct{}{}:
+			default:
+			}
+
+			return HostCredential{Token: "ghp_new", Pending: newRead}, true
+		default:
+			return HostCredential{
+				Token: "ghp_new", Identity: githost.Identity{Name: "hubot", Email: "2+hubot@users.noreply.github.com"},
+			}, true
+		}
+	})
+
+	conn := p.connect()
+	p.task()
+
+	// The offer is held for the old token's account; then the token is replaced and the old read ends.
+	heartbeat := func() {
+		p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{})
+
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		for {
+			var msg nodeproto.Message
+			require.NoError(t, wsjson.Read(ctx, conn, &msg))
+			require.NotEqual(t, nodeproto.TypeOffer, msg.Type, "the offer is held while its account is read")
+
+			if msg.Type == nodeproto.TypeHeartbeatAck {
+				return
+			}
+		}
+	}
+
+	heartbeat()
+	state.Store(1)
+	close(oldRead)
+
+	select {
+	case <-askedNew:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the offer was not looked at again after the old read ended")
+	}
+
+	// The end of the old read may reach the session after a heartbeat: the offer must stay unsent for a while, with
+	// the new read still pending, not only until the next heartbeat.
+	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
+		heartbeat()
+	}
+
+	state.Store(2)
+	close(newRead)
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	assert.Equal(t, [3]string{"ghp_new", "hubot", "2+hubot@users.noreply.github.com"},
+		[3]string{offer.RepoToken, offer.GitName, offer.GitEmail})
+}
+
+// Scenario (issue #1262): the owner's GitHub App is installed on the Task's repository. A node that said at hello
+// that it asks for the App's token at each use gets an offer marked as the App's and carrying no token, so none is
+// kept with the offer on the node (review round 1); a node of an earlier release, which would need a token in the
+// offer for the whole Dispatch, gets the owner's, as before.
+func TestAnOfferCarriesTheAppsTokenOnlyToANodeThatRefreshesIt(t *testing.T) {
+	t.Parallel()
+
+	owner := githost.Identity{Name: "octo", Email: "1+octo@users.noreply.github.com"}
+	bot := githost.Identity{Name: "hypo-bot[bot]", Email: "2+hypo-bot[bot]@users.noreply.github.com"}
+
+	for _, tc := range []struct {
+		name      string
+		refreshes bool
+		account   githost.Identity
+		app       bool
+		author    githost.Identity
+		trailer   string
+	}{
+		{"older node with owner token", false, owner, false, owner, ""},
+		{"App with owner Connection", true, owner, true, owner, ""},
+		{"App without Connection", true, githost.Identity{}, true, bot,
+			"Co-authored-by: octo <1+octo@users.noreply.github.com>"},
+		{"App with another account", true, githost.Identity{Name: "other", Email: "3+other@users.noreply.github.com"},
+			true, bot, "Co-authored-by: octo <1+octo@users.noreply.github.com>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newPlane(t)
+			p.githubApp = tc.refreshes
+
+			p.api.WithHostTokens(func(context.Context, string, string) (HostCredential, bool) {
+				if !tc.account.Known() {
+					return HostCredential{}, false
+				}
+
+				return HostCredential{Token: "ghp_the_owners", Identity: tc.account}, true //nolint:gosec // test token
+			}).WithGitHubApp(func(_ context.Context, host, path string) (githost.Identity, githost.Identity) {
+				if host == "github.com" && path == "kl3inIT/second-bite" {
+					return bot, owner
+				}
+
+				return githost.Identity{}, githost.Identity{}
+			})
+
+			conn := p.connect()
+			p.task()
+
+			var offer nodeproto.Offer
+			require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+
+			assert.Equal(t, tc.app, offer.GitHubApp)
+			if tc.app {
+				assert.Empty(t, offer.RepoToken, "the node asks for the App's token at each use")
+				actualCommitter := githost.Identity{Name: offer.GitCommitterName, Email: offer.GitCommitterEmail}
+				assert.Equal(t, bot, actualCommitter)
+			} else {
+				assert.Equal(t, "ghp_the_owners", offer.RepoToken)
+				assert.Empty(t, offer.GitCommitterName)
+				assert.Empty(t, offer.GitCommitterEmail)
+			}
+
+			actualAuthor := githost.Identity{Name: offer.GitName, Email: offer.GitEmail}
+			assert.Equal(t, tc.author, actualAuthor)
+			assert.Equal(t, tc.trailer, offer.GitCoAuthor)
+		})
+	}
+}
+
 // Scenario: the owner gave github.com a token. The offer of a Task on GitHub
 // carries it, read as the offer is sent; a host without a token, or a control
 // plane that keeps none, sends the offer without one.
@@ -391,10 +597,13 @@ func TestAnOfferCarriesItsHostsToken(t *testing.T) {
 	p := newPlane(t)
 
 	asked := make(chan string, 4)
-	p.api.WithHostTokens(func(_ context.Context, host, path string) (string, bool) {
+	p.api.WithHostTokens(func(_ context.Context, host, path string) (HostCredential, bool) {
 		asked <- host + " " + path
 
-		return "ghp_for_this_dispatch", host == "github.com"
+		return HostCredential{ //nolint:gosec // a test's made-up token
+			Token:    "ghp_for_this_dispatch",
+			Identity: githost.Identity{Name: "octo", Email: "1+octo@users.noreply.github.com"},
+		}, host == "github.com"
 	})
 
 	conn := p.connect()
@@ -405,6 +614,8 @@ func TestAnOfferCarriesItsHostsToken(t *testing.T) {
 	assert.Equal(t, "github.com kl3inIT/second-bite", <-asked, "asked by host and repository")
 	assert.Equal(t, [3]string{"github.com", "github", "ghp_for_this_dispatch"},
 		[3]string{offer.RepoHost, offer.RepoKind, offer.RepoToken})
+	assert.Equal(t, [2]string{"octo", "1+octo@users.noreply.github.com"}, [2]string{offer.GitName, offer.GitEmail},
+		"with the account the token belongs to (issue #991)")
 
 	stored, err := p.svc.NodePending(t.Context(), p.node.ID)
 	require.NoError(t, err)
@@ -412,7 +623,9 @@ func TestAnOfferCarriesItsHostsToken(t *testing.T) {
 	assert.Empty(t, stored.Offers[0].RepoToken, "orchestration never holds the token")
 
 	// Another connection of the node is told again; a host that has no token gives an offer without one.
-	p.api.WithHostTokens(func(context.Context, string, string) (string, bool) { return "", false })
+	p.api.WithHostTokens(func(context.Context, string, string) (HostCredential, bool) {
+		return HostCredential{}, false
+	})
 
 	again := p.connect()
 
@@ -420,6 +633,7 @@ func TestAnOfferCarriesItsHostsToken(t *testing.T) {
 	require.NoError(t, json.Unmarshal(p.next(again, nodeproto.TypeOffer).Payload, &second))
 	assert.Equal(t, offer.DispatchID, second.DispatchID)
 	assert.Empty(t, second.RepoToken)
+	assert.Empty(t, second.GitName+second.GitEmail, "no token, no account")
 }
 
 // Scenario: the node sends a running worker's transcript. Each batch is
@@ -521,6 +735,143 @@ func TestAnswerAndStopArePushed(t *testing.T) {
 	var stop nodeproto.Stop
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeStop).Payload, &stop))
 	assert.Equal(t, nodeproto.Stop{DispatchID: offer.DispatchID, Epoch: 1}, stop)
+}
+
+// Scenario: a worker asks two decisions at once, with headers and options
+// that say what they change (issue #1219). The control plane keeps them, and
+// says so in the offer. A node that said at hello that it reads several
+// decisions is pushed the answer with each decision's choice. A node of an
+// earlier release, which tells its worker only a question's text and one
+// answer, is pushed the question folded into one, every decision in its text
+// and every answer in its answer's text, through the push and the
+// heartbeat's reply alike, so none is lost (review of PR #1228).
+func TestAQuestionOfTwoDecisionsCrossesTheWire(t *testing.T) {
+	t.Parallel()
+
+	// before is a Question as a node before issue #1219 reads it.
+	type before struct {
+		Text    string `json:"text"`
+		Options []struct {
+			Label string `json:"label"`
+		} `json:"options"`
+		Answer struct {
+			Option *int   `json:"option"`
+			Text   string `json:"text"`
+		} `json:"answer"`
+	}
+
+	for _, current := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a node that reads them", false: "a node of an earlier release"}[current],
+			func(t *testing.T) {
+				t.Parallel()
+
+				p := newPlane(t)
+				p.questionParts = current
+				conn := p.connect()
+				p.task()
+
+				var offer nodeproto.Offer
+				require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+				assert.True(t, offer.QuestionParts, "this control plane says it keeps several decisions")
+				require.Equal(t, nodeproto.AckCommitted,
+					p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+				require.Equal(t, nodeproto.AckCommitted, p.report(conn, nodeproto.Report{
+					Kind: nodeproto.ReportStarted, DispatchID: offer.DispatchID, Epoch: 1,
+					Payload: payload(t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
+				}).Status)
+
+				options := []nodeproto.Option{
+					{Label: "goth", Description: "A library. From: Gitea."}, {Label: "Other", AllowsText: true},
+				}
+				ack := p.report(conn, nodeproto.Report{
+					Kind: nodeproto.ReportQuestion, DispatchID: offer.DispatchID, Epoch: 1,
+					Payload: payload(t, nodeproto.Ask{
+						Header: "OAuth", Text: "goth or hand-written OAuth?", Options: options, To: "owner",
+						More: []nodeproto.Part{{Header: "Scope", Text: "Ask for email too?", Options: options}},
+					}),
+				})
+				require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+				var asked struct {
+					QuestionID string `json:"question_id"`
+				}
+				require.NoError(t, json.Unmarshal(ack.Response, &asked))
+
+				stored, err := p.svc.GetQuestion(t.Context(), asked.QuestionID)
+				require.NoError(t, err)
+				assert.Equal(t, "OAuth", stored.Header)
+				assert.Equal(t, "A library. From: Gitea.", stored.Options[0].Description)
+				require.Len(t, stored.More, 1)
+				assert.Equal(t, "Scope", stored.More[0].Header)
+
+				first, other := 0, 1
+				_, err = p.svc.AnswerQuestion(t.Context(), asked.QuestionID, orchestration.AddressOwner,
+					orchestration.Answer{Option: &first, More: []orchestration.Choice{{Option: &other, Text: "only the name"}}})
+				require.NoError(t, err)
+
+				pushed := p.next(conn, nodeproto.TypeAnswer).Payload
+				beat := p.report(conn, nodeproto.Report{
+					Kind: nodeproto.ReportHeartbeat, DispatchID: offer.DispatchID, Epoch: 1,
+				})
+				require.Equal(t, nodeproto.AckCommitted, beat.Status, beat.Error)
+
+				var replied struct {
+					Answers []json.RawMessage `json:"answers"`
+				}
+				require.NoError(t, json.Unmarshal(beat.Response, &replied))
+				require.Len(t, replied.Answers, 1)
+
+				for _, raw := range []json.RawMessage{pushed, replied.Answers[0]} {
+					if current {
+						var answer nodeproto.Question
+						require.NoError(t, json.Unmarshal(raw, &answer))
+						assert.Equal(t, []nodeproto.Part{{Header: "Scope", Text: "Ask for email too?", Options: options}},
+							answer.More)
+						assert.Equal(t, &nodeproto.Answer{
+							Option: &first, More: []nodeproto.Choice{{Option: &other, Text: "only the name"}},
+						}, answer.Answer)
+
+						continue
+					}
+
+					var old before
+					require.NoError(t, json.Unmarshal(raw, &old))
+					assert.Equal(t, "1. OAuth: goth or hand-written OAuth?\n2. Scope: Ask for email too?", old.Text)
+					assert.Empty(t, old.Options, "nothing to pick: the answer is the text")
+					assert.Nil(t, old.Answer.Option)
+					assert.Equal(t, "1. OAuth: goth\n2. Scope: Other only the name", old.Answer.Text)
+				}
+			})
+	}
+}
+
+// Scenario: review of PR #1228. A resolved Gate of several decisions is sent to the node that takes the next
+// Dispatch: whole to a node that reads them, folded into its text and its answer's text for one that does not, and a
+// Gate of one decision as it is to both.
+func TestAResolvedGateReachesANodeOfEitherRelease(t *testing.T) {
+	t.Parallel()
+
+	s := &Server{questionParts: map[string]bool{"node_new": true}}
+	first, second := 0, 1
+	options := []orchestration.Option{{Label: "Yes", Description: "Do it now."}, {Label: "No"}}
+	gate := orchestration.Question{
+		ID: "qst_1", Mode: orchestration.QuestionGate, Header: "Items", Text: "One item each?", Options: options,
+		More:   []orchestration.Part{{Header: "Server", Text: "Fix it now?", Options: options}},
+		Answer: &orchestration.Answer{Option: &first, More: []orchestration.Choice{{Option: &second}}},
+	}
+
+	whole := s.acceptedFor("node_new", orchestration.Accepted{Epoch: 2, Gate: &gate})
+	assert.Equal(t, &gate, whole.Gate)
+
+	old := s.acceptedFor("node_old", orchestration.Accepted{Epoch: 2, Gate: &gate})
+	require.NotNil(t, old.Gate)
+	assert.Equal(t, "1. Items: One item each?\n2. Server: Fix it now?", old.Gate.Text)
+	assert.Equal(t, &orchestration.Answer{Text: "1. Items: Yes\n2. Server: No"}, old.Gate.Answer)
+	assert.Equal(t, 2, old.Epoch)
+
+	one := gate
+	one.More, one.Answer = nil, &orchestration.Answer{Option: &first}
+	assert.Equal(t, &one, s.acceptedFor("node_old", orchestration.Accepted{Gate: &one}).Gate)
 }
 
 // Scenario: reports that can never apply are rejected for good, so the node
@@ -625,6 +976,78 @@ func TestHeartbeatCarriesTheNodesMeasurement(t *testing.T) {
 	assert.InDelta(t, 1.5, n.Stats.Load1, 0)
 }
 
+// Scenario: a node still below its disk floor after trimming says so in its heartbeats (issue #1017). The owner is
+// told once for the episode and once when it recovers.
+func TestBlockedDiskInHeartbeatsTellsTheOwnerOncePerEpisode(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	alerts := make(chan orchestration.DiskAlert, 8)
+	p.api.WithDiskAlerts(func(_ context.Context, alert orchestration.DiskAlert) { alerts <- alert })
+	conn := p.connect()
+	beat := func(free int64, blocked bool) {
+		p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{Disk: &nodeproto.DiskSpace{
+			FreeBytes: &free, FloorBytes: 5 << 30, TrimBytes: 15 << 30, Blocked: blocked,
+		}})
+		p.next(conn, nodeproto.TypeHeartbeatAck)
+	}
+
+	for range 3 {
+		beat(1<<30, true)
+	}
+	beat(20<<30, false)
+
+	told := []orchestration.DiskAlert{<-alerts, <-alerts}
+	assert.Equal(t, orchestration.DiskAlert{NodeID: p.node.ID, Node: p.node.Name, FreeBytes: 1 << 30,
+		FloorBytes: 5 << 30}, told[0])
+	assert.True(t, told[1].Recovered)
+	assert.Empty(t, alerts, "the episode is told once")
+}
+
+// Scenario: telling the owner of a drop is slow, and the node recovers meanwhile (review round 2 of #1017). He is
+// told of the drop first and of the recovery after it.
+func TestDiskAlertsOfANodeAreToldInOrder(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var told []bool
+	done := make(chan struct{}, 2)
+	p.api.WithDiskAlerts(func(_ context.Context, alert orchestration.DiskAlert) {
+		if !alert.Recovered {
+			<-release
+		}
+		mu.Lock()
+		told = append(told, alert.Recovered)
+		mu.Unlock()
+		done <- struct{}{}
+	})
+	conn := p.connect()
+	beat := func(free int64, blocked bool) {
+		p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{Disk: &nodeproto.DiskSpace{
+			FreeBytes: &free, FloorBytes: 5 << 30, TrimBytes: 15 << 30, Blocked: blocked,
+		}})
+		p.next(conn, nodeproto.TypeHeartbeatAck)
+	}
+
+	beat(1<<30, true)
+	beat(20<<30, false)
+	select {
+	case <-done:
+		close(release)
+		t.Fatal("the recovery was told while the drop was still being told")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []bool{false, true}, told, "the drop, then the recovery")
+}
+
 // Scenario: hello after a restart. Each claimed Dispatch is answered.
 func TestHelloAnswersEachClaim(t *testing.T) {
 	t.Parallel()
@@ -677,6 +1100,74 @@ func TestHelloKeepsWhatTheNodeSaysOfTempIsolation(t *testing.T) {
 	n, err = p.svc.GetNode(t.Context(), p.node.ID)
 	require.NoError(t, err)
 	assert.Nil(t, n.TempIsolation)
+}
+
+// Scenario: a node says at hello whether its workers run under a memory ceiling, and why not (issue #1313 row 6).
+// The control plane keeps what it said; a node of an earlier release, which says nothing, is shown saying nothing.
+func TestHelloKeepsWhatTheNodeSaysOfItsMemoryLimit(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	p.memoryLimit = &nodeproto.MemoryLimit{Reason: "the systemd user manager does not delegate the memory controller"}
+	status, _ := p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+
+	n, err := p.svc.GetNode(t.Context(), p.node.ID)
+	require.NoError(t, err)
+	assert.Equal(t, &orchestration.MemoryLimit{
+		Reason: "the systemd user manager does not delegate the memory controller",
+	}, n.MemoryLimit)
+
+	p.memoryLimit = &nodeproto.MemoryLimit{On: true}
+	status, _ = p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+	n, err = p.svc.GetNode(t.Context(), p.node.ID)
+	require.NoError(t, err)
+	assert.Equal(t, &orchestration.MemoryLimit{On: true}, n.MemoryLimit)
+
+	p.memoryLimit = nil
+	status, _ = p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+	n, err = p.svc.GetNode(t.Context(), p.node.ID)
+	require.NoError(t, err)
+	assert.Nil(t, n.MemoryLimit)
+}
+
+// Scenario: the control plane tells a node the memory all its workers may use, its allocatable memory (its memory
+// less the owner's reserve and the 1 GiB floor), at hello and with each heartbeat's answer, so a reserve the owner
+// changes reaches the node without a new hello (issue #1313 row 2). A node that never said its memory gets none.
+func TestANodeIsToldItsWorkersMemoryCeiling(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+
+	status, hello := p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+	require.NotNil(t, hello.WorkerMemoryMax)
+	assert.Zero(t, *hello.WorkerMemoryMax, "a node that never said its memory has no ceiling")
+
+	p.cpus, p.memoryBytes = 8, 16<<30
+	status, hello = p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+	require.NotNil(t, hello.WorkerMemoryMax)
+	assert.Equal(t, int64(15<<30), *hello.WorkerMemoryMax)
+
+	n, err := p.svc.GetNode(t.Context(), p.node.ID)
+	require.NoError(t, err)
+	assert.Equal(t, n.Allocatable.MemoryBytes, *hello.WorkerMemoryMax, "the ceiling is the node's allocatable memory")
+
+	conn := p.connect()
+
+	reserve := int64(4 << 30)
+	_, err = p.svc.UpdateNode(t.Context(), p.node.ID, orchestration.NodeChange{ReservedMemoryBytes: &reserve})
+	require.NoError(t, err)
+
+	p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{})
+
+	var ack nodeproto.HeartbeatAck
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeHeartbeatAck).Payload, &ack))
+	require.NotNil(t, ack.WorkerMemoryMax)
+	assert.Equal(t, int64(11<<30), *ack.WorkerMemoryMax)
 }
 
 // Scenario: a node says hello. The control plane names where the node's
@@ -750,9 +1241,8 @@ func TestANodeIsToldWhichToolsToHave(t *testing.T) {
 	assert.Equal(t, []orchestration.NodeTool{{Name: "gws", Version: "0.22.5"}}, nodes[0].Tools)
 }
 
-// A node is told to have the agent CLIs before the Integrations' tools, from the first release that installs
-// them; an older one is told only the tools it can install (issue #107).
-func TestOnlyANodeThatInstallsThemIsToldToHaveTheAgentCLIs(t *testing.T) {
+// A node is told to have the agent CLIs before the Integrations' tools (issue #107).
+func TestANodeIsToldToHaveTheAgentCLIsFirst(t *testing.T) {
 	t.Parallel()
 
 	omp := nodeproto.Tool{Name: "omp", Version: "18.18.6"}
@@ -762,12 +1252,7 @@ func TestOnlyANodeThatInstallsThemIsToldToHaveTheAgentCLIs(t *testing.T) {
 		WithTools(func(context.Context, string, string) []nodeproto.Tool { return []nodeproto.Tool{gws} }).
 		WithRuntimeTools(func(string, string) []nodeproto.Tool { return []nodeproto.Tool{omp} })
 
-	for version, want := range map[string][]nodeproto.Tool{
-		"v0.9.16": {gws}, "v0.9.16-4-gabcdef0": {gws},
-		"v0.9.17": {omp, gws}, "v0.10.0": {omp, gws}, "v0.9.17-2-gabcdef0": {omp, gws},
-	} {
-		assert.Equal(t, want, s.toolsFor(t.Context(), "linux", "amd64", version), version)
-	}
+	assert.Equal(t, []nodeproto.Tool{omp, gws}, s.toolsFor(t.Context(), "linux", "amd64"))
 }
 
 // Scenario: a node installs the agent CLIs the control plane named, then says the runtimes it now has in a
@@ -817,7 +1302,7 @@ func TestARunsAccountsReachItsWorkerWithAKeyOfItsOwn(t *testing.T) {
 	_, err := p.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "google", Label: "work", Account: "owner@example.com", Secret: "conn-google-work",
 		Services: []string{"gmail:read"},
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	_, err = p.svc.CreateRun(ctx, orchestration.NewRun{
@@ -961,11 +1446,8 @@ func TestANodeFetchesTheSkillsItsOfferNames(t *testing.T) {
 }
 
 // Scenario: a Run given a Superset account is offered the Superset guide, a
-// skill that requires its Integration (issue #536). A node of an earlier
-// release, which writes the guide itself and does not say otherwise at
-// hello, is sent the offer without it, so its worker gets the guide once; a
-// node that says it writes none is sent it.
-func TestANodeThatWritesItsOwnGuidesIsSentNone(t *testing.T) {
+// skill that requires its Integration (issue #536).
+func TestAnOfferCarriesTheGuideOfItsIntegration(t *testing.T) {
 	t.Parallel()
 
 	p := newPlane(t)
@@ -984,7 +1466,7 @@ func TestANodeThatWritesItsOwnGuidesIsSentNone(t *testing.T) {
 
 	_, err = p.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "superset", Label: "vmaps", Secret: "s",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	run, err := p.svc.CreateRun(ctx, orchestration.NewRun{
@@ -1004,12 +1486,65 @@ func TestANodeThatWritesItsOwnGuidesIsSentNone(t *testing.T) {
 	var offer nodeproto.Offer
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
 	assert.Equal(t, []string{"superset:vmaps"}, offer.Uses)
-	assert.Empty(t, offer.Skills, "the node writes the guide itself")
-
-	p.storeGuides = true
-
-	require.NoError(t, json.Unmarshal(p.next(p.connect(), nodeproto.TypeOffer).Payload, &offer))
 	assert.Equal(t, []nodeproto.Skill{
 		{Name: "superset", Revision: 1, Digest: sk.Digest, Requires: []string{"integration:superset"}},
 	}, offer.Skills)
+}
+
+// Scenario: telling the owner hangs while a node's disk keeps changing (fix round 4 of #1017). Its alerts do not
+// pile up: what waits is the node's latest state, as client-go's workqueue keeps an item dirty once however often
+// it is added while it is processed (util/workqueue/queue.go:210-221,243-264,306-319). The owner is told the drop
+// in flight, then the latest state when it differs from what he was told.
+func TestDiskAlertsOfANodeWaitAsItsLatestStateOnly(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		flips []bool
+		told  []bool
+	}{
+		{name: "ends low", flips: []bool{true, false, true, false}, told: []bool{false}},
+		{name: "ends recovered", flips: []bool{true, false, true}, told: []bool{false, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			release := make(chan struct{})
+			var mu sync.Mutex
+			var told []bool
+			s := New(nil, slog.New(slog.DiscardHandler)).WithDiskAlerts(
+				func(_ context.Context, alert orchestration.DiskAlert) {
+					if !alert.Recovered {
+						<-release
+					}
+					mu.Lock()
+					told = append(told, alert.Recovered)
+					mu.Unlock()
+				})
+			queue := func(recovered bool) {
+				s.diskReports.Lock()
+				s.queueDiskAlert(t.Context(), "node_a", orchestration.DiskAlert{NodeID: "node_a", Recovered: recovered})
+				s.diskReports.Unlock()
+			}
+
+			queue(false)
+			for _, recovered := range tc.flips {
+				queue(recovered)
+			}
+			s.diskReports.Lock()
+			assert.LessOrEqual(t, len(s.diskAlerts["node_a"]), 2, "the alert in flight and the latest state")
+			s.diskReports.Unlock()
+			close(release)
+			require.Eventually(t, func() bool {
+				s.diskReports.Lock()
+				defer s.diskReports.Unlock()
+				_, busy := s.diskAlerts["node_a"]
+				return !busy
+			}, 5*time.Second, time.Millisecond, "the sender ends once the latest state is told")
+
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, tc.told, told)
+		})
+	}
 }

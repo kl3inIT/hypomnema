@@ -1,6 +1,7 @@
 package subscription_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -197,12 +198,45 @@ type claudeWorld struct {
 	oauth *anthropicOAuth
 	clock *fakeClock
 	subs  *subscription.Service
+	orch  *orchestration.Service
+	// logs are what the service logged, a JSON object a line.
+	logs *lockedBuffer
+}
+
+// lockedBuffer is a log written from more than one goroutine.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+// events are the lines logged with that event, each as its attributes.
+func (b *lockedBuffer) events(event string) []map[string]any {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	var out []map[string]any
+
+	for line := range bytes.Lines(b.buf.Bytes()) {
+		var attrs map[string]any
+		if json.Unmarshal(line, &attrs) == nil && attrs["event"] == event {
+			out = append(out, attrs)
+		}
+	}
+
+	return out
 }
 
 func newClaudeWorld(t *testing.T) *claudeWorld {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -211,14 +245,15 @@ func newClaudeWorld(t *testing.T) *claudeWorld {
 	keys, err := vault.ParseKeyring(entry, "k1")
 	require.NoError(t, err)
 
-	w := &claudeWorld{t: t, oauth: newAnthropicOAuth(t), clock: &fakeClock{now: t0}}
+	w := &claudeWorld{t: t, oauth: newAnthropicOAuth(t), clock: &fakeClock{now: t0}, logs: &lockedBuffer{}}
 	orch := orchestration.New(db, w.clock, platform.NewID)
+	w.orch = orch
 	vlt := vault.New(db, w.clock, platform.NewID, keys, orch.AccountsUsingSecretRef)
 
 	vendor := subscription.NewClaude(subscription.ClaudeOptions{
 		AuthBase: w.oauth.srv.URL, TokenBase: w.oauth.srv.URL, ProfileBase: w.oauth.srv.URL,
 	}, w.clock)
-	w.subs = subscription.New(orch, vlt, w.clock, slog.New(slog.DiscardHandler), vendor)
+	w.subs = subscription.New(orch, vlt, w.clock, slog.New(slog.NewJSONHandler(w.logs, nil)), vendor)
 
 	return w
 }
@@ -360,7 +395,7 @@ func TestAClaudeSessionDetoursWhileItsHomeCools(t *testing.T) {
 
 	home := w.account("conversation-1")
 
-	require.NoError(t, w.subs.CoolDown(t.Context(), "claude", home, w.clock.Now().Add(time.Hour), "test"))
+	require.NoError(t, w.subs.CoolDown(t.Context(), "claude", home, w.clock.Now().Add(time.Hour), "rate_limit", "test"))
 
 	detour := w.account("conversation-1")
 	assert.NotEqual(t, home, detour, "a cooling home is stepped over")
@@ -392,7 +427,8 @@ func TestAClaudeAccountNearItsQuotaIsUsedLast(t *testing.T) {
 	assert.Equal(t, other, w.account(""), "every time")
 	assert.Equal(t, home, w.account("conversation-1", other), "the reserve serves when the other cannot")
 
-	require.NoError(t, w.subs.CoolDown(t.Context(), "claude", other, w.clock.Now().Add(10*time.Minute), "test"))
+	require.NoError(t, w.subs.CoolDown(t.Context(), "claude", other, w.clock.Now().Add(10*time.Minute), "rate_limit",
+		"test"))
 	assert.Equal(t, home, w.account("conversation-1"), "and while the other cools down")
 
 	w.clock.advance(31 * time.Minute)
@@ -436,4 +472,25 @@ func TestAClaudeSessionStaysHomeWhenEveryAccountIsInReserve(t *testing.T) {
 	}
 
 	assert.Equal(t, home, w.account("conversation-1"))
+}
+
+// Scenario (review of PR #1298): a gateway key limited to one account takes it between the requests of the others,
+// which still go round all three accounts: the key's turn does not move theirs.
+func TestALimitedKeyDoesNotMoveTheOthersTurn(t *testing.T) {
+	t.Parallel()
+
+	w := newClaudeWorld(t)
+	ids := w.loginN(3)
+	limited := subscription.WithAccounts(t.Context(), ids[:1])
+
+	seen := map[string]bool{}
+	for range ids {
+		seen[w.account("")] = true
+
+		token, err := w.subs.Token(limited, "claude", "")
+		require.NoError(t, err)
+		assert.Equal(t, ids[0], token.AccountID)
+	}
+
+	assert.Len(t, seen, 3, "three requests of the others reached three accounts")
 }

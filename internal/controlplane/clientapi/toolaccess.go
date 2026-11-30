@@ -35,6 +35,13 @@ func (s *Server) toolAccess(ctx context.Context, bot *orchestration.Bot, runtime
 		for _, name := range family.Tools {
 			item := toolAccessItem(name, family.Name, bot, switches, connections, unavailable)
 			access.Tools = append(access.Tools, item)
+
+			// A family's state is its own tools': the phone is not on because the browser's family gives the video
+			// tools both name (issue #1189).
+			if agenttool.FamilyOf(name) != family.Name {
+				continue
+			}
+
 			if access.State == "" || stateRank(item.State) > stateRank(access.State) {
 				access.State, access.Reason, access.Source = item.State, item.Reason, item.Source
 			}
@@ -91,7 +98,7 @@ func toolAccessItem(name, family string, bot *orchestration.Bot, switches agentt
 	}
 
 	item.State = "available"
-	if bot == nil && (family == "routines" || family == "whatsapp" || family == "zalo") {
+	if bot == nil && (family == "routines" || family == "whatsapp" || family == "zalo" || family == "telegram") {
 		item.State, item.Reason = "unavailable", "Workers do not get this tool"
 
 		return item
@@ -101,7 +108,7 @@ func toolAccessItem(name, family string, bot *orchestration.Bot, switches agentt
 		item.State, item.Reason = "on", "Requires a Run linked to a chat"
 	}
 
-	if family == "superset" || family == "whatsapp" || family == "zalo" {
+	if family == "superset" || family == "whatsapp" || family == "zalo" || family == "telegram" {
 		item.Source = "connection"
 		title := connectionTitle(family)
 		if !slices.ContainsFunc(connections, func(conn orchestration.Connection) bool {
@@ -132,6 +139,8 @@ func connectionTitle(integration string) string {
 		return "WhatsApp"
 	case "zalo":
 		return "Zalo"
+	case "telegram":
+		return "Telegram"
 	case "superset":
 		return "Superset"
 	default:

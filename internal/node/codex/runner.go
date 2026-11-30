@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
@@ -41,7 +42,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/skills"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // toolTimeout lets an ask wait a day for its answer.
@@ -61,28 +64,48 @@ type CodexRuntime struct {
 	Home string
 	// Exe is the node binary, run as `Exe mcp --dir D`.
 	Exe string
-	// Codex is the codex binary.
+	// Codex is the codex binary; SetCLI changes it while the node runs (issue #919).
 	Codex string
 	// URL is the control plane's base URL; the gateway is at URL/v1.
 	URL string
 	// Env is added to each worker's environment (tests).
 	Env []string
+
+	mu sync.Mutex
+	// managed says Codex is a copy the node installed and keeps (issue #919).
+	managed bool
 }
 
 var _ runner.Runtime = (*CodexRuntime)(nil)
 
+// SetCLI sets the codex binary new Dispatches start, found again once the node installed a new copy, and whether
+// it is the node's own (issue #919). A worker that runs keeps the binary it started with.
+func (rt *CodexRuntime) SetCLI(path string, managed bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	rt.Codex, rt.managed = path, managed
+}
+
+func (rt *CodexRuntime) cli() (string, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	return rt.Codex, rt.managed
+}
+
 // quote writes a string as a TOML value for a -c override.
 func quote(s string) string { return strconv.Quote(s) }
 
-// argv is the command of one turn.
-func (rt *CodexRuntime) argv(o nodeproto.Offer, dir, session string) []string {
+// argv is the command of one turn of codex, the node's own copy when managed.
+func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir, session string) []string {
 	provider := "model_providers." + providerID
 	tools := "mcp_servers.hypomnema"
 
 	args, _ := json.Marshal([]string{"mcp", "--dir", bridge.Dir(dir)}) //nolint:errchkjson // Strings always encode.
 
 	argv := []string{
-		rt.Codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
+		codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
 		"--dangerously-bypass-approvals-and-sandbox",
 		"-c", "model_provider=" + quote(providerID),
 		"-c", provider + ".name=" + quote("Hypomnema"),
@@ -97,6 +120,26 @@ func (rt *CodexRuntime) argv(o nodeproto.Offer, dir, session string) []string {
 		"-c", tools + ".command=" + quote(rt.Exe),
 		"-c", tools + ".args=" + string(args),
 		"-c", tools + ".tool_timeout_sec=" + strconv.Itoa(int(toolTimeout.Seconds())),
+		// No subagents, plugins or apps: a worker starts no other agent, as a Claude Code worker has Task and Agent
+		// denied, and its tools are Hypomnema's (issue #1019), as OpenClaw's bounded turns turn them off
+		// (extensions/codex/src/app-server/bounded-turn.ts) and t3code's codex exec turns off plugins and apps.
+		"-c", "agents.enabled=false",
+		"-c", "features.multi_agent=false",
+		"-c", "features.multi_agent_v2=false",
+		"-c", "features.plugins=false",
+		"-c", "features.apps=false",
+	}
+
+	// The model's window as the gateway knows it (issue #1019): for a model it does not know Codex assumes 272,000
+	// tokens (models-manager/src/model_info.rs), too large for a smaller one, which then fails before compacting.
+	if o.ModelContextWindow > 0 {
+		argv = append(argv, "-c", "model_context_window="+strconv.FormatInt(o.ModelContextWindow, 10))
+	}
+
+	// Codex's own check for an update is off for the node's own copy, which the node updates (issue #919; Orca's
+	// agent-startup-update-prompt.ts); a person's CLI keeps it.
+	if managed {
+		argv = append(argv, "-c", "check_for_update_on_startup=false")
 	}
 
 	if o.Model != "" {
@@ -129,8 +172,10 @@ func effort(e string) string {
 func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Launch, error) {
 	o := d.Offer
 
+	codex, managed := rt.cli()
+
 	switch {
-	case rt.Codex == "":
+	case codex == "":
 		return runner.Launch{}, errors.New("codex is not on this node's PATH")
 	case o.ModelKey == "":
 		return runner.Launch{}, errors.New("the offer carries no key of the model gateway: " +
@@ -150,13 +195,13 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 	}
 
 	write := func(dir string, hostEnv []string) (shim.Spec, error) {
-		toolEnv, err := agenttool.ForDispatch(rt.Home, rt.Exe, rt.URL, o.Uses, o.AgentKey, runner.Path())
+		toolEnv, err := agenttool.ForDispatch(rt.Home, rt.Exe, rt.URL, o.Uses, o.AgentKey, runner.PathOf(hostEnv))
 		if err != nil {
 			return shim.Spec{}, err
 		}
 
 		return shim.Spec{
-			Argv: rt.argv(o, dir, runner.Session(d)),
+			Argv: rt.argv(codex, managed, o, dir, runner.Session(d)),
 			Env:  append(append(rt.env(codexHome, o.ModelKey), hostEnv...), toolEnv...),
 		}, nil
 	}
@@ -264,13 +309,18 @@ func (t *turn) State() []byte {
 	return raw
 }
 
-// Outcome is a worker that exited without calling finish: the gateway's key
-// or the account behind it refused, a limit, or else a failure.
+// Outcome is a worker that exited without calling finish: the provider refused the request for its safety policy,
+// the gateway's key or the account behind it refused, a limit, or else a failure.
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	f := nodeproto.Finished{Summary: t.failure, Exit: ex, Usage: t.usage}
 	lower := strings.ToLower(t.failure)
 
 	switch {
+	case policyrefusal.OfText(t.failure) != policyrefusal.None:
+		// Codex prints a typed CyberPolicy or BioPolicy error as the provider's own message, and never retries it
+		// (codex-rs/protocol/src/error.rs, RetryPolicy::Never); the summary keeps that message for the owner
+		// (issue #1413).
+		f.Class = policyrefusal.Class
 	case strings.Contains(lower, "usage limit") || strings.Contains(lower, "429") ||
 		strings.Contains(lower, "rate limit"):
 		f.Class = "rate_limited"
@@ -280,6 +330,10 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	default:
 		f.Class = "worker_error"
 		f.Summary = strings.TrimSpace("stopped without finish: " + t.failure)
+		// Codex compacts on its own and ends the turn only when that did not help; its message says to start a new
+		// thread (codex-rs/protocol/src/error.rs:146-149), as OpenClaw tells the user to /new
+		// (src/shared/assistant-error-format.ts:38) (issue #1052).
+		f.ContextOverflow = contextwindow.Exceeded(t.failure)
 	}
 
 	return f

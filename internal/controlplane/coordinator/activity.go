@@ -37,8 +37,10 @@ type Part struct {
 
 // record is the part of a pi stdout record the supervisor reads.
 type record struct {
-	Type    string          `json:"type"`
-	ID      string          `json:"id"`
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	// Command is the command a response answers.
+	Command string          `json:"command"`
 	Success bool            `json:"success"`
 	Error   string          `json:"error"`
 	Data    json.RawMessage `json:"data"`
@@ -84,15 +86,23 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 	case "response":
 		p.mu.Lock()
 		ch := p.waiting[rec.ID]
+		p.answered(rec)
 		p.mu.Unlock()
 
 		if ch != nil {
+			// Apply the prompt acknowledgement in stdout order, before a fast turn can settle.
+			if rec.Success && rec.Command == "prompt" && dispositionOf(rec.Data) == "started" {
+				p.setWorking(true)
+			}
+
 			ch <- response{Success: rec.Success, Error: rec.Error, Data: rec.Data}
 		}
 	case "agent_start":
 		p.setWorking(true)
 		p.s.turnStarted(ctx, p)
 	case "agent_settled":
+		p.settleSteers(ctx)
+
 		// A stopped turn whose end said neither error nor aborted is said stopped here.
 		if p.stopping() {
 			p.keepMessages(ctx, orchestration.NewChatMessage{
@@ -100,8 +110,10 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 			})
 		}
 
-		p.stopSettled()
+		// Not working before the stop clears, so that no pass sees a working pi without the stop and steers it
+		// with what the stop dropped (unsent, issue #1192).
 		p.setWorking(false)
+		p.stopSettled()
 		p.s.turnSettled(ctx, p)
 		p.s.settled()
 	case "turn_end":
@@ -110,8 +122,12 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 		p.keepCompactionFailure(ctx, rec)
 		p.refreshUsage(ctx)
 	case "message_start":
-		if rec.Message != nil && rec.Message.Role == "assistant" {
+		switch {
+		case rec.Message == nil:
+		case rec.Message.Role == "assistant":
 			p.s.publish(p.chatID, Frame{Event: FrameReset})
+		case rec.Message.Role == "user":
+			p.steerRead(ctx)
 		}
 	case "message_update":
 		p.relayDelta(rec)

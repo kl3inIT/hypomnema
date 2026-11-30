@@ -24,6 +24,8 @@ type phone struct {
 	opened  []string
 	// pictures makes its codes pictures, as Zalo gives them.
 	pictures bool
+	// answers are what the owner typed for its questions, field=value.
+	answers chan string
 }
 
 type device struct {
@@ -168,7 +170,7 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 	w, p := deviceWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, started.URL)
 	assert.Equal(t, "code-1", started.Code)
@@ -185,9 +187,9 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 		done <- conn
 	}()
 
-	first := p.scan("84912345678:11@s.whatsapp.net", "+84912345678")
+	first := p.scan("9996612345:11@s.whatsapp.net", "+9996612345")
 	conn := <-done
-	assert.Equal(t, "+84912345678", conn.Account)
+	assert.Equal(t, "+9996612345", conn.Account)
 	require.NotNil(t, conn.Session)
 	assert.Equal(t, messaging.StatusConnected, conn.Session.Status)
 	assert.False(t, conn.SignInRequired)
@@ -195,9 +197,9 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 	_, err = w.svc.Code(ctx, integration.WhatsAppID, started.ID)
 	require.ErrorIs(t, err, integration.ErrNotFound, "a completed link has no code")
 
-	again, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	again, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
-	p.scan("84912345678:12@s.whatsapp.net", "+84912345678")
+	p.scan("9996612345:12@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, again.ID, "")
 	require.NoError(t, err)
 	assert.True(t, first.loggedOut(), "the phone keeps only the new device")
@@ -206,9 +208,9 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 	w.svc = integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.WhatsApp()).
 		WithDevices(integration.WhatsAppID, p)
 	require.NoError(t, w.svc.OpenDevices(ctx))
-	assert.Equal(t, []string{"84912345678:12@s.whatsapp.net"}, p.opened)
+	assert.Equal(t, []string{"9996612345:12@s.whatsapp.net"}, p.opened)
 
-	second := p.devices["84912345678:12@s.whatsapp.net"]
+	second := p.devices["9996612345:12@s.whatsapp.net"]
 	second.mu.Lock()
 	second.state = messaging.State{Status: messaging.StatusLoggedOut, Reason: "401"}
 	second.mu.Unlock()
@@ -239,7 +241,7 @@ func TestALinkWhoseServiceGivesPicturesShowsThem(t *testing.T) {
 	p.pictures = true
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, started.Code)
 	assert.Equal(t, "data:image/png;base64,code-1", started.CodeImage)
@@ -260,7 +262,7 @@ func TestALinkNoPhoneScannedKeepsNothing(t *testing.T) {
 	w, p := deviceWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 
 	p.mu.Lock()
@@ -285,19 +287,19 @@ func TestDisconnectingALabelEndsItsWaitingLink(t *testing.T) {
 	w, p := deviceWorld(t)
 	ctx := t.Context()
 
-	first, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	first, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
-	p.scan("84912345678:11@s.whatsapp.net", "+84912345678")
+	p.scan("9996612345:11@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, first.ID, "")
 	require.NoError(t, err)
 
-	waiting, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	waiting, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.Disconnect(ctx, integration.WhatsAppID, "main")
 	require.NoError(t, err)
 
-	late := p.scan("84912345678:12@s.whatsapp.net", "+84912345678")
+	late := p.scan("9996612345:12@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, waiting.ID, "")
 	require.ErrorIs(t, err, integration.ErrSignInFailed)
 	assert.True(t, late.loggedOut(), "the device linked after the disconnect does not stay on the phone")
@@ -305,4 +307,277 @@ func TestDisconnectingALabelEndsItsWaitingLink(t *testing.T) {
 	all, err := w.svc.List(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, all[0].Connections)
+}
+
+// telephone is a messaging service that also links by phone number (Telegram, issue #1184): its linking by phone
+// asks for the number first.
+type telephone struct{ *phone }
+
+func (p telephone) LinkByPhone(context.Context) (<-chan messaging.LinkStep, error) {
+	steps := make(chan messaging.LinkStep, 4)
+	steps <- p.question(messaging.AskPhone, "", false)
+
+	p.mu.Lock()
+	p.linking = steps
+	p.mu.Unlock()
+
+	return steps, nil
+}
+
+// question is a step that asks the owner to type field; his answers come to the test on p.answers.
+func (p *phone) question(field, hint string, again bool) messaging.LinkStep {
+	return messaging.LinkStep{Ask: &messaging.Ask{
+		Field: field, Hint: hint, Again: again,
+		Answer: func(ctx context.Context, value string) error {
+			select {
+			case p.answers <- field + "=" + value:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}}
+}
+
+// ask sends the linking a question.
+func (p *phone) ask(field, hint string, again bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.linking <- p.question(field, hint, again)
+}
+
+// answerWorld is deviceWorld whose service links by phone too and hears the owner's answers.
+func answerWorld(t *testing.T) (*world, *phone) {
+	t.Helper()
+
+	w := newWorld(t)
+	p := &phone{devices: map[string]*device{}, answers: make(chan string, 4)}
+	w.svc = integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.Telegram()).
+		WithDevices(integration.TelegramID, telephone{p})
+
+	return w, p
+}
+
+// answer gives the linking the owner's answer while the service plays the next step after it.
+func answer(t *testing.T, w *world, p *phone, id, value string, next func()) (integration.SignIn, string) {
+	t.Helper()
+
+	type got struct {
+		in  integration.SignIn
+		err error
+	}
+
+	done := make(chan got, 1)
+
+	go func() {
+		in, err := w.svc.Answer(t.Context(), integration.TelegramID, id, value)
+		done <- got{in, err}
+	}()
+
+	var heard string
+
+	select {
+	case heard = <-p.answers:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the service never heard the answer")
+	}
+
+	next()
+
+	r := <-done
+	require.NoError(t, r.err)
+
+	return r.in, heard
+}
+
+// Scenario: issue #1184, the owner links his Telegram by QR and his account has a two-step password. The QR code
+// shows first; once his phone accepted it, the link asks for the password instead of a code, and the page answers
+// it; then the Connection is his.
+func TestALinkByQRAsksForThePasswordOfTheAccount(t *testing.T) {
+	t.Parallel()
+
+	w, p := answerWorld(t)
+	ctx := t.Context()
+
+	started, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "code-1", started.Code)
+	assert.Nil(t, started.Ask, "a QR code asks nothing yet")
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := w.svc.Complete(ctx, integration.TelegramID, started.ID, "")
+		done <- err
+	}()
+
+	p.ask(messaging.AskPassword, "my cat", false)
+	require.Eventually(t, func() bool {
+		got, err := w.svc.Code(ctx, integration.TelegramID, started.ID)
+
+		return err == nil && got.Ask != nil && got.Ask.Field == messaging.AskPassword && got.Code == ""
+	}, 5*time.Second, 10*time.Millisecond, "the QR code gives way to the password")
+
+	got, err := w.svc.Code(ctx, integration.TelegramID, started.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "my cat", got.Ask.Hint)
+
+	_, heard := answer(t, w, p, started.ID, " hunter2", func() { p.scan("user:42", "+9996612345") })
+	assert.Equal(t, "password= hunter2", heard, "a password is given as typed")
+	require.NoError(t, <-done)
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, all[0].Connections, 1)
+	assert.Equal(t, "+9996612345", all[0].Connections[0].Account)
+}
+
+// Scenario: issue #1184, the QR code cannot be scanned, so the owner links by his phone number: the link asks for
+// the number, then for the code Telegram sent; a wrong code asks for it again, and the right one links the account.
+// The answers keep their spaces trimmed, a password's excepted.
+func TestALinkByPhoneAsksTheNumberThenTheCodeAgainWhenWrong(t *testing.T) {
+	t.Parallel()
+
+	w, p := answerWorld(t)
+	ctx := t.Context()
+
+	started, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main", nil)
+	require.NoError(t, err)
+	assert.Empty(t, started.Code)
+	require.NotNil(t, started.Ask)
+	assert.Equal(t, messaging.AskPhone, started.Ask.Field)
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := w.svc.Complete(ctx, integration.TelegramID, started.ID, "")
+		done <- err
+	}()
+
+	next, heard := answer(t, w, p, started.ID, " +9996612345 ",
+		func() { p.ask(messaging.AskCode, "Telegram app", false) })
+	assert.Equal(t, "phone=+9996612345", heard)
+	require.NotNil(t, next.Ask, "the answer brings the next step")
+	assert.Equal(t, messaging.AskCode, next.Ask.Field)
+	assert.Equal(t, "Telegram app", next.Ask.Hint)
+
+	next, _ = answer(t, w, p, started.ID, "11111", func() { p.ask(messaging.AskCode, "Telegram app", true) })
+	require.NotNil(t, next.Ask)
+	assert.True(t, next.Ask.Again, "a wrong code is asked again")
+
+	answer(t, w, p, started.ID, "22222", func() { p.scan("user:42", "+9996612345") })
+	require.NoError(t, <-done)
+}
+
+// Issue #1360, review of #1333: the owner left the QR code for his phone number, and his phone accepted the QR code
+// late, while the new link asks for the number. A new link of a label ends the one it replaces, as mautrix ends a
+// login process before another (bridgev2/commands/login.go, Cancel): the late QR keeps nothing, its account is
+// logged out, and the link by phone goes on.
+func TestALateQRConfirmAfterSwitchingToThePhoneKeepsNothing(t *testing.T) {
+	t.Parallel()
+
+	w, p := answerWorld(t)
+	ctx := t.Context()
+
+	byQR, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
+	require.NoError(t, err)
+
+	p.mu.Lock()
+	qr := p.linking
+	p.mu.Unlock()
+
+	qrDone := make(chan error, 1)
+
+	go func() {
+		_, err := w.svc.Complete(ctx, integration.TelegramID, byQR.ID, "")
+		qrDone <- err
+	}()
+
+	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main", nil)
+	require.NoError(t, err)
+	require.NotNil(t, byPhone.Ask)
+
+	late := &device{id: "user:42", name: "+9996612345", state: messaging.State{Status: messaging.StatusConnected}}
+	qr <- messaging.LinkStep{Account: late}
+	close(qr)
+
+	select {
+	case err = <-qrDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the QR link never ended")
+	}
+
+	require.ErrorIs(t, err, integration.ErrSignInFailed, "the QR link was replaced")
+	assert.True(t, late.loggedOut(), "the account the late QR linked does not stay linked")
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, all[0].Connections, "nothing is kept while the link by phone asks")
+
+	now, err := w.svc.Code(ctx, integration.TelegramID, byPhone.ID)
+	require.NoError(t, err)
+	require.NotNil(t, now.Ask, "the link by phone still asks for the number")
+	assert.Equal(t, messaging.AskPhone, now.Ask.Field)
+}
+
+// A link that asks nothing now refuses an answer, a blank answer is refused before the service hears it, and a
+// service that has no phone login refuses one.
+func TestAnAnswerNobodyAskedForIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w, _ := answerWorld(t)
+	ctx := t.Context()
+
+	started, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
+	require.NoError(t, err)
+
+	_, err = w.svc.Answer(ctx, integration.TelegramID, started.ID, "12345")
+	require.ErrorIs(t, err, integration.ErrInvalid, "a QR code waits for the phone, not for an answer")
+
+	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "work", nil)
+	require.NoError(t, err)
+
+	_, err = w.svc.Answer(ctx, integration.TelegramID, byPhone.ID, "  ")
+	require.ErrorIs(t, err, integration.ErrInvalid)
+
+	wa, _ := deviceWorld(t)
+	_, err = wa.svc.LinkByPhone(ctx, integration.WhatsAppID, "main", nil)
+	require.ErrorIs(t, err, integration.ErrInvalid, "WhatsApp links by its QR code only")
+}
+
+// unready is a service that cannot link until the owner set it up, as Telegram until his api_id is in the vault.
+type unready struct {
+	telephone
+	err error
+}
+
+func (u unready) Ready(context.Context) error { return u.err }
+
+// Until the owner's api_id is in the vault the Integration says what is missing, for the page to show, and a link
+// does not start; once it is there the Integration says nothing.
+func TestAnIntegrationSaysWhatItLacksBeforeALink(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := &phone{devices: map[string]*device{}, answers: make(chan string, 4)}
+	svc := &unready{telephone: telephone{p}, err: errors.New("telegram: the api_id is missing: make it")}
+	w.svc = integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.Telegram()).
+		WithDevices(integration.TelegramID, svc)
+	ctx := t.Context()
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "the api_id is missing: make it", all[0].Unready)
+
+	_, err = w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
+	require.ErrorIs(t, err, integration.ErrSignInFailed)
+	assert.Contains(t, err.Error(), "api_id is missing")
+
+	svc.err = nil
+	w.svc.WithDevices(integration.TelegramID, svc)
+
+	all, err = w.svc.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, all[0].Unready)
 }

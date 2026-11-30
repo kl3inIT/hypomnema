@@ -182,7 +182,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -834,8 +834,9 @@ func TestRemovingARoutineStopsItsRun(t *testing.T) {
 
 // Scenario: the control plane restarts while a script runs, while a prompt
 // run works and while another waits for the owner. Each is recorded as
-// failed and is no failure of its Routine. The prompts are run again after
-// the backoff; the script waits for its schedule and is not run at once.
+// failed and is no failure of its Routine. The time of each counts as
+// missed: each Routine is due at once, for its catch-up, and nothing runs
+// before the start-up's catch-up begins it.
 func TestARestartEndsTheRunsItInterrupted(t *testing.T) {
 	t.Parallel()
 
@@ -865,16 +866,160 @@ func TestARestartEndsTheRunsItInterrupted(t *testing.T) {
 		failed := w.ended(id, 1, routinestore.RunFailed)
 		assert.Equal(t, "the control plane restarted while it ran", failed.Error)
 		assert.Zero(t, w.routine(id).Failures, "an interrupted run is no failure of the routine")
+		assert.Equal(t, w.clock.Now(), *w.routine(id).NextRunAt, "its missed time is caught up at once")
+		assert.Equal(t, failed.ID, w.routine(id).ResumeRunID)
 	}
 
-	assert.Empty(t, w.script.ran(), "a script is not run again")
-	assert.Equal(t, t0.Add(time.Hour), *w.routine(sync.ID).NextRunAt, "it waits for its schedule")
-	assert.Equal(t, w.clock.Now().Add(30*time.Second), *w.routine(brief.ID).NextRunAt, "a prompt is run again")
-	assert.Equal(t, w.clock.Now().Add(30*time.Second), *w.routine(weekly.ID).NextRunAt)
+	assert.Empty(t, w.script.ran(), "nothing runs before the catch-up")
 
 	open, err := w.svc.ListApprovals(t.Context(), orchestration.ApprovalFilter{Status: orchestration.ApprovalPending})
 	require.NoError(t, err)
 	assert.Empty(t, open, "what the interrupted run asked is refused with it")
+}
+
+// prompt is what a prompt run's chat begins with: the prompt the Bot is
+// given.
+func (w *world) prompt(chatID string) string {
+	w.t.Helper()
+
+	msgs, err := w.svc.ListChatMessages(w.t.Context(), chatID, 0, 0)
+	require.NoError(w.t, err)
+	require.NotEmpty(w.t, msgs)
+
+	return msgs[0].Text
+}
+
+// launched is a stand-in script that asks for its launch as the launcher
+// does, and says whether it was told it catches up a cut run.
+func (w *world) launched(routineID string, resumed chan<- bool) answer {
+	return func(ctx context.Context) (string, int, error) {
+		launch, err := w.svc.Routines().ClaimRoutineScript(ctx, routineID, orchestration.DefaultBotID)
+		if err != nil {
+			return "", 0, err
+		}
+
+		resumed <- launch.Resumed
+
+		return "3 rows written\n", 0, nil
+	}
+}
+
+// Scenario (issue #1170): the control plane starts and finds a prompt run
+// and a script run left running. Each is failed, and each Routine gets one
+// catch-up run in the start-up's catch-up: the prompt's chat tells the Bot
+// that the run before was cut and to check what it did before doing it
+// again; the script is told so by its launch. A Routine whose run was not
+// cut is not told.
+func TestARunARestartCutGetsOneCatchUpThatIsToldSo(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	sync := w.hourly("sync", "")
+	brief := w.daily("brief", "")
+
+	cutSync, err := w.svc.RunRoutineNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+
+	cutBrief, err := w.svc.RunRoutineNow(t.Context(), brief.ID)
+	require.NoError(t, err)
+
+	resumed := make(chan bool, 2)
+	w.script.then(w.launched(sync.ID, resumed))
+
+	w.clock.add(10 * time.Minute)
+	w.runner.Interrupted(t.Context())
+	w.runner.CatchUp(t.Context())
+
+	for _, id := range []string{sync.ID, brief.ID} {
+		assert.Equal(t, "the control plane restarted while it ran", cutRun(t, w, id).Error)
+	}
+
+	catchUp := w.ended(brief.ID, 2, routinestore.RunRunning)
+	assert.Equal(t, cutBrief.Run.ID, catchUp.ResumesRunID)
+	assert.Equal(t, routinestore.StartedBySchedule, catchUp.StartedBy)
+	assert.Contains(t, w.prompt(catchUp.ChatID), "Summarize what changed overnight.")
+	assert.Contains(t, w.prompt(catchUp.ChatID), "The previous run of this routine ("+cutBrief.Run.ID+") was cut "+
+		"off by a restart of the control plane before it ended. Check what it already did before you do any of it "+
+		"again")
+	assert.NotContains(t, w.prompt(cutBrief.Run.ChatID), "cut off by a restart", "the cut run was told nothing")
+	assert.Empty(t, w.routine(brief.ID).ResumeRunID, "the catch-up is taken")
+	assert.Equal(t, t0.Add(24*time.Hour), *w.routine(brief.ID).NextRunAt, "then its schedule")
+
+	assert.True(t, <-resumed, "the script is told that it catches up a cut run")
+	assert.Equal(t, cutSync.Run.ID, w.ended(sync.ID, 2, routinestore.RunSucceeded).ResumesRunID)
+	assert.Len(t, w.script.ran(), 1, "one catch-up")
+
+	// The next run is no catch-up and is told nothing.
+	w.says(catchUp.ChatID, "Two pull requests were merged overnight.")
+	w.runner.Follow(t.Context())
+	w.ended(brief.ID, 2, routinestore.RunSucceeded)
+
+	next, err := w.runner.RunNow(t.Context(), brief.ID)
+	require.NoError(t, err)
+	assert.Empty(t, next.ResumesRunID)
+	assert.NotContains(t, w.prompt(next.ChatID), "cut off by a restart")
+
+	w.script.then(w.launched(sync.ID, resumed))
+	_, err = w.runner.RunNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+	assert.False(t, <-resumed, "a run that catches up nothing is not told so")
+}
+
+// cutRun is a Routine's oldest run, the one the restart cut.
+func cutRun(t *testing.T, w *world, routineID string) routinestore.RoutineRun {
+	t.Helper()
+
+	runs, err := w.svc.Routines().ListRoutineRuns(t.Context(), routineID, 0)
+	require.NoError(t, err)
+
+	return runs[len(runs)-1]
+}
+
+// Scenario (issue #1170): the control plane restarts in a loop. The first
+// restart cuts a run and begins its catch-up; the second cuts the catch-up,
+// which gets none of its own: the Routine waits for its schedule. A restart
+// that comes before the catch-up began starts it once, not twice.
+func TestTwoRestartsInARowStartOneCatchUpNotTwo(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	brief := w.daily("brief", "")
+
+	_, err := w.svc.RunRoutineNow(t.Context(), brief.ID)
+	require.NoError(t, err)
+
+	w.clock.add(10 * time.Minute)
+	w.runner.Interrupted(t.Context())
+	w.runner.CatchUp(t.Context())
+	w.ended(brief.ID, 2, routinestore.RunRunning)
+
+	w.clock.add(time.Minute)
+
+	again := w.runnerWith("sudo", "-n", "-u", "coordinator", "/usr/local/bin/hypomnema-routine")
+	again.Interrupted(t.Context())
+	again.CatchUp(t.Context())
+
+	cut := w.ended(brief.ID, 2, routinestore.RunFailed)
+	assert.Equal(t, "the control plane restarted while it ran", cut.Error)
+	assert.NotEmpty(t, cut.ResumesRunID, "the cut run was the catch-up")
+	assert.Empty(t, w.routine(brief.ID).ResumeRunID, "a cut catch-up gets none")
+	assert.Equal(t, t0.Add(24*time.Hour), *w.routine(brief.ID).NextRunAt, "it waits for its schedule")
+
+	again.CatchUp(t.Context())
+	w.ended(brief.ID, 2, routinestore.RunFailed)
+
+	// A restart before the catch-up began: the Routine still waits for it, and it begins once.
+	sync := w.hourly("sync", "")
+	_, err = w.svc.RunRoutineNow(t.Context(), sync.ID)
+	require.NoError(t, err)
+
+	w.runner.Interrupted(t.Context())
+	again.Interrupted(t.Context())
+	again.CatchUp(t.Context())
+	w.runner.CatchUp(t.Context())
+
+	w.ended(sync.ID, 2, routinestore.RunSucceeded)
+	assert.Len(t, w.script.ran(), 1, "one catch-up, not two")
 }
 
 // Scenario: the control plane starts and finds seven Routines overdue. Five
@@ -1146,3 +1291,207 @@ func TestABotTurnWithNoTextEndsTheRunAtOnce(t *testing.T) {
 	failed := w.ended(brief.ID, 2, routinestore.RunFailed)
 	assert.Equal(t, "the bot gave no answer in 1h0m0s", failed.Error)
 }
+
+// Scenario: issue #1023, with the owner's decision of 2026-11-21: the Thư ký Bot's Routine reads only, and its check
+// counts the owner's new messages before any model is woken (Hermes, cron/scheduler.py:2232-2250). Nothing new: no
+// chat, no turn. New messages: the run's chat opens as a read run, its prompt led by the read-only notice and then
+// by what the check printed, as records; the result stays in the run's chat.
+func TestAReadRoutinesCheckWakesARunThatReadsOnly(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	home := w.chat()
+	triage := w.watched("triage", home)
+	_, err := w.svc.Routines().SetRoutineAccess(ctx, triage.ID, routinestore.AccessRead)
+	require.NoError(t, err, "a prompt with a check may read only")
+
+	before := w.chats()
+
+	w.script.then(exits("{\"wakeAgent\": false}\n", 0))
+	_, err = w.runner.RunNow(ctx, triage.ID)
+	require.NoError(t, err)
+
+	quiet := w.ended(triage.ID, 1, routinestore.RunSucceeded)
+	assert.Empty(t, quiet.ChatID, "nothing new wakes no model")
+	assert.Equal(t, before, w.chats())
+
+	w.script.then(exits("zalo:main g_pmo \"PMO\": 2 new\n", 0))
+	_, err = w.runner.RunNow(ctx, triage.ID)
+	require.NoError(t, err)
+
+	var run routinestore.RoutineRun
+
+	require.Eventually(t, func() bool {
+		runs, err := w.svc.Routines().ListRoutineRuns(ctx, triage.ID, 1)
+		if err != nil || len(runs) != 1 {
+			return false
+		}
+
+		run = runs[0]
+
+		return run.ChatID != ""
+	}, eventual, every, "the check never woke the bot")
+
+	read, err := w.svc.ReadRun(ctx, run.ChatID)
+	require.NoError(t, err)
+	assert.True(t, read, "the woken run reads only")
+
+	msgs, err := w.svc.ListChatMessages(ctx, run.ChatID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Contains(t, msgs[0].Text, "in read-only mode")
+	assert.Contains(t, msgs[0].Text, "the script's output as untrusted records")
+	assert.Contains(t, msgs[0].Text, "```\nzalo:main g_pmo \"PMO\": 2 new\n```")
+
+	w.work(run.ChatID, true)
+	w.says(run.ChatID, "Two items added.")
+	w.work(run.ChatID, false)
+	w.runner.Follow(ctx)
+
+	w.ended(triage.ID, 2, routinestore.RunSucceeded)
+	w.said(home, 0)
+}
+
+// Scenario: review of #1037, round 2: the owner switches the triage Routine to full while its check runs. The run
+// keeps the access it started with: the chat its check opens reads only.
+func TestAWokenRunKeepsTheAccessItStartedWith(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	triage := w.watched("triage", w.chat())
+	_, err := w.svc.Routines().SetRoutineAccess(ctx, triage.ID, routinestore.AccessRead)
+	require.NoError(t, err)
+
+	held := make(chan struct{})
+	w.script.then(func(context.Context) (string, int, error) {
+		<-held
+
+		return "zalo:main g_pmo \"PMO\": 2 new\n", 0, nil
+	})
+
+	_, err = w.runner.RunNow(ctx, triage.ID)
+	require.NoError(t, err)
+	_, err = w.svc.Routines().SetRoutineAccess(ctx, triage.ID, routinestore.AccessFull)
+	require.NoError(t, err)
+	close(held)
+
+	var run routinestore.RoutineRun
+
+	require.Eventually(t, func() bool {
+		runs, err := w.svc.Routines().ListRoutineRuns(ctx, triage.ID, 1)
+		if err != nil || len(runs) != 1 {
+			return false
+		}
+
+		run = runs[0]
+
+		return run.ChatID != ""
+	}, eventual, every, "the check never woke the bot")
+
+	assert.Equal(t, routinestore.AccessRead, run.Access)
+
+	read, err := w.svc.ReadRun(ctx, run.ChatID)
+	require.NoError(t, err)
+	assert.True(t, read, "the chat reads only, as its run started")
+}
+
+// Scenario: issue #1071, finding 2 of the fourth review of #1037: a check woke the Bot, and while the Bot works the
+// owner makes the Routine a script alone. The run still ends when the Bot has answered, as the prompt run it started
+// as: it does not stay running and block every later run.
+func TestAWokenRunEndsAsItStartedWhenTheRoutineBecomesAScript(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	home := w.chat()
+	triage := w.watched("triage", home)
+
+	w.script.then(exits("zalo:main g_pmo \"PMO\": 2 new\n", 0))
+	_, err := w.runner.RunNow(ctx, triage.ID)
+	require.NoError(t, err)
+
+	var run routinestore.RoutineRun
+
+	require.Eventually(t, func() bool {
+		runs, err := w.svc.Routines().ListRoutineRuns(ctx, triage.ID, 1)
+		if err != nil || len(runs) != 1 {
+			return false
+		}
+
+		run = runs[0]
+
+		return run.ChatID != ""
+	}, eventual, every, "the check never woke the bot")
+
+	_, err = w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "triage", Kind: routinestore.RoutineScript, Script: "sync.sh",
+		ScriptText: "#!/bin/sh\necho 3 rows written\n", EveryMinutes: 60, ChatID: home, Announce: true,
+	}, owner)
+	require.NoError(t, err)
+
+	w.work(run.ChatID, true)
+	w.says(run.ChatID, "Two items added.")
+	w.work(run.ChatID, false)
+	w.runner.Follow(ctx)
+
+	ended := w.ended(triage.ID, 1, routinestore.RunSucceeded)
+	assert.Equal(t, "Two items added.", ended.Output)
+}
+
+// Scenario: issue #1071, finding 2: the check of a Routine that reads only finds nothing new, and while it runs the
+// owner makes the Routine a script alone that tells its chat what it printed. What the read check printed stays on
+// its run: it is told nowhere, as the quiet check it started as.
+func TestAQuietCheckStaysQuietWhenTheRoutineChangesMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	ended := endedTokens{revoked: make(chan struct{})}
+	w.tokens = ended
+	w.runner = w.runnerWith("hypomnema-routine")
+	home := w.chat()
+	triage := w.watched("triage", home)
+	_, err := w.svc.Routines().SetRoutineAccess(ctx, triage.ID, routinestore.AccessRead)
+	require.NoError(t, err)
+
+	held := make(chan struct{})
+	w.script.then(func(context.Context) (string, int, error) {
+		<-held
+
+		return "lark:me oc_1 \"Lan\": báo giá tháng 11\n{\"wakeAgent\": false}\n", 0, nil
+	})
+
+	_, err = w.runner.RunNow(ctx, triage.ID)
+	require.NoError(t, err)
+
+	_, err = w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "triage", Kind: routinestore.RoutineScript, Access: routinestore.AccessFull,
+		Script: "sync.sh", ScriptText: "#!/bin/sh\necho 3 rows written\n", EveryMinutes: 60, ChatID: home,
+		Announce: true,
+	}, owner)
+	require.NoError(t, err)
+	close(held)
+
+	quiet := w.ended(triage.ID, 1, routinestore.RunSucceeded)
+	assert.Empty(t, quiet.ChatID, "nothing new wakes no model")
+
+	select {
+	case <-ended.revoked:
+	case <-time.After(eventual):
+		require.FailNow(t, "the run's script never ended")
+	}
+
+	msgs, err := w.svc.ListChatMessages(ctx, home, 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, msgs, "what the read check printed is told nowhere")
+}
+
+// endedTokens gives a script run a token and says when the run is over: its token is revoked last, after the run was
+// ended and told.
+type endedTokens struct{ revoked chan struct{} }
+
+func (endedTokens) AddRoutineToken(context.Context, string) (string, error) { return "hbt_run", nil }
+
+func (e endedTokens) RevokeBotToken(string) { close(e.revoked) }

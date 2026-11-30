@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
@@ -62,7 +64,8 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 		}, s.svc.clock.Now()), nil
 	}
 
-	resp, err := s.underModelAccounts(ctx, claudeAccountRuntime, built.Session, nil, nil,
+	resp, err := s.underModelAccounts(
+		ctx, claudeAccountRuntime, unlistedModel(call.upstream.Model), built.Session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
 			resp, err := s.claudeCall(ctx, &token, built)
 			if err != nil {
@@ -102,7 +105,7 @@ func (s *Server) claudeCall(ctx context.Context, token *AccountToken, built clau
 		return resp, err
 	}
 
-	return s.retryRefusedAccount(ctx, resp, token, true, func(fresh AccountToken) (*http.Response, error) {
+	return s.retryRefusedAccount(ctx, resp, token, forModel{}, true, func(fresh AccountToken) (*http.Response, error) {
 		return s.claudePost(ctx, fresh, built)
 	})
 }
@@ -128,13 +131,13 @@ func (s *Server) claudePost(ctx context.Context, token AccountToken, built claud
 	req.Header.Set("X-Stainless-Helper-Method", "stream")
 	req.Header.Set("X-Stainless-Retry-Count", "0")
 
-	return s.claudeDo(token, req)
+	return s.claudeDo(token, req, s.client)
 }
 
 // claudeDo sends a request to the backend under an account and notes what the
 // answer's headers say of the account's limits.
-func (s *Server) claudeDo(token AccountToken, req *http.Request) (*http.Response, error) {
-	resp, err := s.client.Do(req)
+func (s *Server) claudeDo(token AccountToken, req *http.Request, client *http.Client) (*http.Response, error) {
+	resp, err := doChatHTTP(client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Claude: %w", err)
 	}
@@ -152,8 +155,9 @@ func (s *Server) claudeRefused(ctx context.Context, token AccountToken, resp *ht
 	_ = resp.Body.Close()
 
 	failure := claude.ParseFailure(resp.StatusCode, body)
-	failure.ResetsAt = claudeResetsAt(resp, s.svc.clock.Now())
-	s.claudeCool(ctx, token, failure)
+	code := claudeCode(failure, resp.Header)
+	failure.ResetsAt = claudeResetsAt(resp, body, s.svc.clock.Now(), code)
+	s.claudeCool(ctx, token, failure, code)
 
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
@@ -167,9 +171,37 @@ func (s *Server) claudeRefused(ctx context.Context, token AccountToken, resp *ht
 	return out
 }
 
-func (s *Server) claudeCool(ctx context.Context, token AccountToken, failure *claude.Failure) {
-	usageLimit := failure.Status == http.StatusTooManyRequests
-	s.cool(ctx, claudeAccountRuntime, token, failure.Status, usageLimit, failure.ResetsAt, "usage limit")
+// claudeCool rests an account by why Anthropic refused it (issue #1335, row 3): a used-up window (usage_limit) until
+// its reset, or the usage wait when none is named; a throttle (rate_limit) for the short doubling wait, or the
+// Retry-After it names; anything else as every account rests (cool). It was every 429 resting as a used-up window,
+// an hour when no reset was named. opencode's classifyProviderFailure, which #1305 follows, and OmniRoute's
+// isClaudeUsageWall (open-sse/services/claudeLowPriority.ts:241-246) tell the two apart the same way.
+func (s *Server) claudeCool(ctx context.Context, token AccountToken, failure *claude.Failure, code CoolingCode) {
+	usageLimit := code == CoolingUsageLimit
+	s.cool(ctx, claudeAccountRuntime, token, failure.Status, usageLimit, failure.ResetsAt, code, failure.Message)
+}
+
+// claudeWindowText is a Claude refusal naming one of its subscription's windows: the 5-hour or the weekly limit.
+var claudeWindowText = regexp.MustCompile(
+	`(?i)\b(?:5-hour|five[- ]hour|weekly|7-day|seven[- ]day)\s+(?:usage\s+)?limit`)
+
+// claudeCode is why an Anthropic refusal rests the account: its 5-hour or weekly window used up when the 429 says
+// `anthropic-ratelimit-unified-status: rejected` (OmniRoute open-sse/services/claudeLowPriority.ts:241-246
+// isClaudeUsageWall), else what classifyFailure reads of its type, status and message. h is nil for a failure inside
+// the stream.
+func claudeCode(failure *claude.Failure, h http.Header) CoolingCode {
+	if failure.Status == http.StatusTooManyRequests && h != nil &&
+		strings.EqualFold(strings.TrimSpace(h.Get("Anthropic-Ratelimit-Unified-Status")), "rejected") {
+		return CoolingUsageLimit
+	}
+
+	// A 429 whose words name the window it used up, its 5-hour or weekly limit (issue #1335, row 3, "or a named
+	// window"; review of PR #1342).
+	if failure.Status == http.StatusTooManyRequests && claudeWindowText.MatchString(failure.Message) {
+		return CoolingUsageLimit
+	}
+
+	return classifyFailure(failure.Status, []string{failure.Type}, failure.Message)
 }
 
 // claudeAnswer turns the backend's event stream into the answer.
@@ -191,7 +223,7 @@ func (s *Server) claudeAnswer(
 				}
 			}
 
-			s.claudeCool(ctx, token, failure)
+			s.claudeCool(ctx, token, failure, claudeCode(failure, nil))
 
 			return claudeRefusal(failure, now)
 		},
@@ -220,22 +252,18 @@ func claudeRefusal(failure *claude.Failure, now time.Time) *http.Response {
 	return resp
 }
 
-// claudeResetsAt reads when a usage limit ends from the answer's headers:
-// Anthropic's unified reset (a Unix second), else Retry-After (seconds from now).
-func claudeResetsAt(resp *http.Response, now time.Time) time.Time {
-	if reset := resp.Header.Get("Anthropic-Ratelimit-Unified-Reset"); reset != "" {
+// claudeResetsAt reads when a refusal ends: for a used-up window (usage_limit), Anthropic's unified reset (a Unix
+// second); else the reset the other headers or the words name, as every adapter reads one (providerReset).
+// Anthropic names the window's reset on every answer, so a throttle reading it would rest to the window's end
+// (issue #1335, row 3).
+func claudeResetsAt(resp *http.Response, body []byte, now time.Time, code CoolingCode) time.Time {
+	if reset := resp.Header.Get("Anthropic-Ratelimit-Unified-Reset"); reset != "" && code == CoolingUsageLimit {
 		if secs, ok := claude.RetrySeconds(reset); ok && int64(secs) > now.Unix() {
 			return time.Unix(int64(secs), 0)
 		}
 	}
 
-	if retry := resp.Header.Get("Retry-After"); retry != "" {
-		if secs, ok := claude.RetrySeconds(retry); ok {
-			return now.Add(time.Duration(secs) * time.Second)
-		}
-	}
-
-	return time.Time{}
+	return providerReset(resp.Header, body, now)
 }
 
 func claudeRetryAfter(failure *claude.Failure, now time.Time) string {

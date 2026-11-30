@@ -29,22 +29,42 @@ func TestRoutedReadOnlyPromptsDoNotAskForPullRequests(t *testing.T) {
 
 	d := offered()
 	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
 	d.Offer.RoleRouted = true
 	for _, role := range []string{"planner", "explorer", "reviewer"} {
 		d.Offer.Profile = role
 		prompt := Prompt(d)
 		assert.Contains(t, prompt, "Do not edit project files")
+		assert.Contains(t, prompt, "You may run code to check a claim (the tests, a repro script) in a scratch "+
+			"copy of this worktree under $TMPDIR. Leave the tracked files here unchanged.",
+			"a reviewer may run a repro (issue #952)")
+		// Every "only here" line names the scratch copy, so none forbids it (issue #952, review round 1).
+		assert.Contains(t, prompt, "\nWork only in this directory and your scratch copy under $TMPDIR; this "+
+			"directory is a git worktree of kl3inIT/second-bite")
+		assert.NotContains(t, prompt, "outside this directory.", "no line forbids the scratch copy")
+		assert.NotContains(t, prompt, "outside this directory\n")
+		assert.NotContains(t, prompt, "is a flake", "a read-only worker fixes no check")
 		assert.NotContains(t, prompt, "gh pr create")
 		assert.NotContains(t, prompt, "publish_branch")
+		assert.Contains(t, prompt, "If GitHub reports a rate limit, run `gh api rate_limit`",
+			"a %s shares the GitHub quota too (issue #1259)", role)
 		assert.NotContains(t, prompt, "Do not end your turn on a plan")
-		assert.NotContains(t, prompt, "never with a polling loop", "a read-only worker pushes nothing")
+		assert.NotContains(t, prompt, "never a polling loop", "a read-only worker pushes nothing")
 		if role == "planner" {
 			assert.Contains(t, prompt, "this CLI's subagents for independent read-only lookups")
 			assert.NotContains(t, prompt, "Do not start subagents")
 		} else {
-			assert.Contains(t, prompt, "Do not start subagents")
+			assert.Contains(t, prompt, "Do not start subagents, and do not work outside this directory and your "+
+				"scratch copy under $TMPDIR.")
 		}
 	}
+
+	d.Offer.Repo = ""
+	assert.Contains(t, Prompt(d), "\nWork only in this directory and your scratch copy under $TMPDIR.\n",
+		"without a repository too")
+
+	d.Offer.Profile = "implementer"
+	assert.NotContains(t, Prompt(d), "scratch copy", "a writer has its worktree for that")
 }
 
 func TestPromptCarriesTheGateAndTheRecoveryNote(t *testing.T) {
@@ -84,10 +104,23 @@ func TestPromptCarriesTheGateAndTheRecoveryNote(t *testing.T) {
 		"pushing; CI runs the full suite.", "a worker runs the touched checks once (issue #894)")
 	assert.Contains(t, p, "Merge the base branch into yours only for a conflict, a red check whose cause is on "+
 		"the base, or when the repository's rules ask", "the base is merged only when needed (issue #894)")
-	assert.Contains(t, p, "never with a polling loop. When the task says a review comes first, do not wait for "+
-		"CI: report the pushed commit and finish", "CI is waited for with one command, or not at all (issue #894)")
-	assert.Less(t, strings.Index(p, "never with a polling loop"), strings.Index(p, "Task (implementer):"),
+	assert.Contains(t, p, "When you wait, use one command that blocks until it ends (the host's watch command, as "+
+		"in the merge steps below when they are given), never a polling loop.",
+		"CI is waited for with one command, or not at all (issues #894, #1053)")
+	assert.Less(t, strings.Index(p, "never a polling loop"), strings.Index(p, "Task (implementer):"),
 		"the rules come before the task, for the prompt cache (issue #672)")
+	assert.Contains(t, p, "Fix only the failures your diff causes. A red check that fails outside your diff and "+
+		"is also red on the base, or green on one rerun, is a flake: rerun it once, do not fix it in this pull "+
+		"request, and open an issue", "a flake earns one fresh build (issue #952)")
+	assert.Contains(t, p, "For a bug fix, commit a test that fails without the fix first, then the fix",
+		"the failing test lands before the fix (issue #952)")
+	assert.Contains(t, p, "The pull request's body has a Verification section: what you ran and what you saw",
+		"a pull request shows what was run and seen (issue #1280)")
+	assert.Contains(t, p, "A bug fix shows its test failing on the base and passing with the fix",
+		"a fix shows red then green (issue #1280)")
+	assert.Contains(t, p, "A UI change embeds desktop and phone screenshots of each changed screen and state",
+		"a UI change shows its screenshots (issue #1280)")
+	assert.NotContains(t, p, "You may run code to check a claim", "a writer has its worktree for that")
 	assert.Contains(t, p, "outcome is unknown")
 	assert.Contains(t, p, "The owner answered the question you asked at `finish`.\n"+
 		"You asked: PR #7 is green. Merge it?\nThe answer: merge")
@@ -99,6 +132,41 @@ func TestPromptCarriesTheGateAndTheRecoveryNote(t *testing.T) {
 	assert.Contains(t, p, "Rules:")
 	assert.Greater(t, strings.Index(p, "For this kind of task:\nReport problems; change nothing."),
 		strings.Index(p, "Rules:"), "the profile's instruction follows the rules")
+}
+
+// Scenario: the owner must decide before a worker can go on (issue #1219).
+// The rule says the gate stands alone: one decision a question, at most
+// three, each naming its case, each option with what it changes and its
+// reference, the recommended one first. When the owner answers a gate of two
+// decisions, the next turn tells each decision with its own answer.
+func TestTheGateStandsAloneAndEachAnswerIsTold(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	p := Prompt(d)
+	assert.Contains(t, p, "pass that question as `gate` to `finish` instead of waiting. The owner reads the gate on "+
+		"its own, without your report, and may not remember the work: ask one decision a question, at most three, "+
+		"each naming the case it is about; give each option a sentence on what changes if it is chosen and the "+
+		"reference it is learned from, or say that no reference does it; put the option you recommend first.\n")
+	assert.Less(t, strings.Index(p, "The owner reads the gate on its own"), strings.Index(p, "Task (implementer):"),
+		"the rule comes before the task, for the prompt cache (issue #672)")
+
+	first, second := 0, 1
+	options := []nodeproto.Option{
+		{Label: "One item each", Description: "Each request is its own item."}, {Label: "Other", AllowsText: true},
+	}
+	d.Accepted = &nodeproto.Accepted{Epoch: 1, Gate: &nodeproto.Question{
+		Header: "Items", Text: "Is each request one item?", Options: options,
+		More:   []nodeproto.Part{{Header: "Server", Text: "Fix the server now?", Options: options}},
+		Answer: &nodeproto.Answer{Option: &first, More: []nodeproto.Choice{{Option: &second, Text: "after the release"}}},
+	}}
+
+	assert.Contains(t, Prompt(d), "The owner answered the questions you asked at `finish`.\n"+
+		"- Items: Is each request one item?\n  The answer: One item each\n"+
+		"- Server: Fix the server now?\n  The answer: Other after the release\n"+
+		"Continue from there.\n")
+	assert.Equal(t, "Items: One item each\nServer: Other after the release", answerText(*d.Accepted.Gate),
+		"a waiting ask is told each answer after its header")
 }
 
 // Scenario: the offer carries the agent's memory and the one about the owner
@@ -199,6 +267,13 @@ func TestPromptPutsTheTaskAfterTheRules(t *testing.T) {
 		"deploying or changing a server", "merging is not asked: auto-merge is turned on (issue #714)")
 	assert.Contains(t, p, "turning on its auto-merge as said below. Never merge it directly.")
 	assert.NotContains(t, p, "When a decision is not yours to make")
+	// The options a task leaves open are the worker's, said in its pull request, not asked (issue #1069); it asks
+	// only when no option keeps the goal.
+	assert.Contains(t, p, "The options the task leaves open, such as how to fix a review finding or which limit "+
+		"or library to use, are yours too: take the one most references take, or the one you would recommend, say "+
+		"in the pull request which you took and what it is learned from, and do not ask about it.")
+	assert.Contains(t, p, "acting outside this directory and this task's pull request, and when no option keeps "+
+		"the task's goal.")
 
 	order := []string{
 		"Rules:", "For this kind of task:", "Memory of your agent", "Work only in this directory",
@@ -214,8 +289,10 @@ func TestPromptPutsTheTaskAfterTheRules(t *testing.T) {
 // #714). On GitHub it checks, read-only, that the repository allows
 // auto-merge and that the base branch requires a check, by ruleset or branch
 // protection; a draft stays open; a conflict is resolved by merging the base;
-// auto-merge is pinned to the pushed commit; it waits for the required checks
-// and no longer. A repository lacking a setting gets the pull request left
+// auto-merge is pinned to the pushed commit; it reads the request back and
+// finishes without waiting for the checks, which the control plane follows
+// (issue #1053), and waits for them only without auto-merge when the task
+// needs their result. A repository lacking a setting gets the pull request left
 // open, with what it lacks said first, and no gate. A task that says a review
 // comes first or to ask before merging skips it. GitLab has its own commands
 // and waits for a pipeline; a Task without a repository has none of this.
@@ -227,9 +304,15 @@ func TestPromptTurnsOnTheHostsAutoMerge(t *testing.T) {
 
 	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
 	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+	d.Offer.RepoToken = "ghp_x" // the control plane holds the repository's token, so it can follow the PR
 	p := Prompt(d)
 
 	for _, want := range []string{
+		"If GitHub reports a rate limit, run `gh api rate_limit`",
+		"does not count against the primary limit",
+		"Wait until the exhausted quota resets (`X-RateLimit-Reset`) before resuming.",
+		"For a secondary limit, honor `Retry-After`",
+		"Report the limit and the wait in your summary.",
 		"never merge it directly",
 		"When the task says a review comes first, that the owner merges, or to ask before merging, skip this",
 		"`gh api --hostname github.com repos/kl3inIT/second-bite --jq .allow_auto_merge`: prints true",
@@ -244,11 +327,26 @@ func TestPromptTurnsOnTheHostsAutoMerge(t *testing.T) {
 		"On a conflict (mergeStateStatus is DIRTY), merge main into your branch, resolve it keeping the intent " +
 			"of both sides, rerun the checks the merge affects and push",
 		"`gh pr merge <url> --auto --merge --match-head-commit <sha>`, where <sha> is the commit you pushed",
-		"`gh pr checks <url> --required --watch`; fix a red one at its cause and push",
-		"Once they are green, call `finish` without waiting longer",
+		"Then do what the repository's instructions ask right before a merge, such as merging main and " +
+			"numbering a migration after its last, and push that too.",
+		"4. Read the pull request back with `gh pr view <url> --json state,mergedAt`, since a requested " +
+			"auto-merge is not a merge, then call `finish` at once, without waiting for the checks, saying that " +
+			"it merged or \"auto-merge on at <sha>\".",
+		"The control plane follows the pull request from there and sends you a follow-up if a check goes red or " +
+			"a conflict appears.",
+		"When auto-merge is not turned on, wait for the required checks with " +
+			"`gh pr checks <url> --required --watch --interval 60` only when the task needs their result.",
+		"Wait for CI only when the task needs its result or the merge steps below say to. When the task says a " +
+			"review comes first, do not wait: report the pushed commit and finish; the coordinator follows CI.",
 	} {
 		assert.Contains(t, p, want)
 	}
+
+	// Issue #1053: a worker that turned auto-merge on finishes; it no longer waits for the checks to go green.
+	assert.NotContains(t, p, "Wait for the required checks with")
+	assert.NotContains(t, p, "Once they are green, call `finish`")
+	assert.Less(t, strings.Index(p, "instructions ask right before a merge"), strings.Index(p, "3. Turn auto-merge on"),
+		"what the repository asks before a merge comes before auto-merge lands the head")
 
 	assert.Less(t, strings.Index(p, "gh pr create"), strings.Index(p, "gh pr merge"),
 		"auto-merge follows the pull request it is for")
@@ -267,17 +365,43 @@ func TestPromptTurnsOnTheHostsAutoMerge(t *testing.T) {
 			"read it one more time, never in a loop; if it is still null, do not enable auto-merge: finish and " +
 			"say the merge request has no pipeline.",
 		"`glab mr merge <iid> --auto-merge --yes --sha <sha>`",
-		"`glab ci status --live --branch hyp/tsk_1`",
+		"wait for the required checks with `glab ci status --live --branch hyp/tsk_1` only when the task needs " +
+			"their result",
 	} {
 		assert.Contains(t, p, want)
 	}
 
 	assert.NotContains(t, p, "gh pr merge")
+	assert.NotContains(t, p, "gh api rate_limit")
 
 	d.Offer.Repo, d.Offer.RepoHost, d.Offer.RepoKind = "kl3inIT/second-bite", "github.example.com", "github"
 	assert.Contains(t, Prompt(d),
 		"`gh api --hostname github.example.com repos/kl3inIT/second-bite --jq .allow_auto_merge`",
 		"a GitHub Enterprise host is named apart too")
+}
+
+// Scenario (issue #1053, review round 2): a Dispatch without the repository's token runs git and the host's CLI
+// with the node's own login, so the control plane cannot read its pull request. Its worker stays in charge, as
+// before #1053: once auto-merge is on it waits for the required checks with one blocking command, fixes a red one
+// its diff causes, and finishes once they are green. With a token the worker finishes at once and Hypomnema
+// follows the pull request.
+func TestPromptWaitsForTheChecksWhenTheControlPlaneCannotFollow(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+
+	p := Prompt(d)
+	assert.Contains(t, p, "4. Wait for the required checks with `gh pr checks <url> --required --watch --interval 60`; "+
+		"fix a red one your diff causes and push, rerun a flake once as the rules say, and do step 2 again if a "+
+		"conflict appears. Once they are green, call `finish`")
+	assert.NotContains(t, p, "The control plane follows the pull request")
+
+	d.Offer.RepoToken = "ghp_x"
+	p = Prompt(d)
+	assert.Contains(t, p, "then call `finish` at once, without waiting for the checks")
+	assert.NotContains(t, p, "4. Wait for the required checks")
 }
 
 // Scenario (issue #723, decisions 2.2 to 2.4): the offer names the tools the
@@ -355,4 +479,39 @@ func TestPromptOfAStackedTask(t *testing.T) {
 
 	d.Offer.PRBase = ""
 	assert.Contains(t, Prompt(d), "`gh pr create --base main --head hyp/tsk_1`", "or the Run's base")
+}
+
+// Scenario (issue #1262): the offer is the owner's GitHub App's. The worker waits for its pull request's CI
+// with `hypomnema ci wait <url>`, which the App's events end, instead of polling GitHub with gh; without the App it
+// waits with gh, as before.
+func TestPromptWaitsForCIOnTheAppsEventsWhenItsTokenIsTheApps(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+	d.Offer.GitHubApp = true // the App's offer carries no token: the node asks for it at each use
+
+	p := Prompt(d)
+	assert.Contains(t, p, "then call `finish` at once, without waiting for the checks",
+		"the control plane follows the pull request with the App's token")
+	assert.Contains(t, p, "When auto-merge is not turned on, wait for the required checks with "+
+		"`hypomnema ci wait <url>` only when the task needs their result.")
+	assert.NotContains(t, p, "--required --watch")
+
+	d.Offer.RepoToken, d.Offer.GitHubApp = "ghp_x", false
+	assert.Contains(t, Prompt(d), "`gh pr checks <url> --required --watch --interval 60`")
+}
+
+func TestPromptGivesTheWorkerTheFallbackCoAuthorTrailer(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+	d.Offer.GitHubApp = true
+	const trailer = "Co-authored-by: octo <1+octo@users.noreply.github.com>"
+	d.Offer.GitCoAuthor = trailer
+
+	assert.Contains(t, Prompt(d), trailer)
 }

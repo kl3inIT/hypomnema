@@ -30,6 +30,10 @@ const (
 	// command on a node (issue #543), 5 minutes and its node's answer
 	// (nodeproto.ExecTimeoutMax and ExecAnswerSlack).
 	CallTimeout = 7 * time.Minute
+	// NodeCallTimeout is longer than a command on a node may take at the
+	// control plane: the phone's node's machine woken first (2 minutes, issue
+	// #1083), then the command and its node's answer, as CallTimeout.
+	NodeCallTimeout = CallTimeout + 2*time.Minute
 	// DeviceCallTimeout is longer than a phone's call may take at the control
 	// plane: its machine woken (2 minutes), then the node's answer
 	// (nodeproto.DeviceAnswerWithin and half a minute).
@@ -98,13 +102,13 @@ func (a *Agent) doWithin(ctx context.Context, method, path string, body any, lim
 			err = urlErr.Err
 		}
 
-		return nil, fmt.Errorf("the control plane could not be reached: %w", err)
+		return nil, unreachable{fmt.Errorf("the control plane could not be reached: %w", err)}
 	}
 	defer resp.Body.Close() //nolint:errcheck // The answer was read or the read failed; closing adds nothing.
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return nil, fmt.Errorf("reading the control plane's answer: %w", err)
+		return nil, unreachable{fmt.Errorf("reading the control plane's answer: %w", err)}
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -114,6 +118,14 @@ func (a *Agent) doWithin(ctx context.Context, method, path string, body any, lim
 
 		if json.Unmarshal(raw, &refused) == nil && refused.Message != "" {
 			return nil, errors.New(refused.Message)
+		}
+
+		// A proxy in front of the control plane answers so, without the control plane's message, while it
+		// restarts, as Nginx does when its upstream closes or refuses the connection (issue #1060): the answer did
+		// not arrive.
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable ||
+			resp.StatusCode == http.StatusGatewayTimeout {
+			return nil, unreachable{fmt.Errorf("the control plane answered %d", resp.StatusCode)}
 		}
 
 		return nil, fmt.Errorf("the control plane answered %d", resp.StatusCode)
@@ -178,3 +190,9 @@ func (a *Agent) toolCall(ctx context.Context, path string, within time.Duration,
 
 	return json.RawMessage(raw), nil
 }
+
+// unreachable is a request whose answer did not arrive: the control plane could not be reached, or the connection
+// ended before its answer did, as when it restarts.
+type unreachable struct{ error }
+
+func (u unreachable) Unwrap() error { return u.error }

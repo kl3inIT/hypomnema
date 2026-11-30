@@ -33,10 +33,49 @@ type LinkStep struct {
 	Code    string
 	Image   string
 	Expires time.Time
+	// Ask is a question the linking waits on before it goes on, instead of a code (Telegram, issue #1184): the
+	// account's phone number, the code sent to it, or its two-step password.
+	Ask *Ask
 	// Account is the account linked, on the last step of a linking that succeeded.
 	Account Account
 	// Err ended the linking, on the last step of one that did not.
 	Err error
+}
+
+// What a linking asks the owner to type, as mautrix-telegram's login steps ask (pkg/connector/loginphone.go:33-40:
+// phone_number, code, password).
+const (
+	AskPhone    = "phone"
+	AskCode     = "code"
+	AskPassword = "password"
+)
+
+// Ask is a question a linking waits on. The owner's answer goes back with Answer, and the linking's next step
+// follows on its channel: the next question (the same one with Again after a wrong answer), a code, or its end. The
+// shape is the smallest that carries mautrix-telegram's user-input step (a field to fill, its instructions, the step
+// again when refused, login.go:231-257) through a linking that is followed in the background.
+type Ask struct {
+	// Field is AskPhone, AskCode or AskPassword.
+	Field string
+	// Hint says more of it: where the code was sent, the password's hint the owner set.
+	Hint string
+	// Again says the last answer was refused: a wrong code or password, or a number the service does not know.
+	Again bool
+	// Answer gives the owner's answer to the linking. It is refused once the linking moved on or ended.
+	Answer func(ctx context.Context, value string) error
+}
+
+// Readier is a service that links and connects no account until the owner set something up: Telegram until his
+// api_id and api_hash are in the vault (issue #1184). Ready says what is missing, nil once nothing is.
+type Readier interface {
+	Ready(ctx context.Context) error
+}
+
+// PhoneLinker is a service that also links an account by its phone number and the code sent to it, when its QR
+// code cannot be scanned (Telegram, issue #1184), as mautrix-telegram offers its phone login beside its QR login
+// (pkg/connector/login.go:122-145). Its steps are Link's, the first asking for the number.
+type PhoneLinker interface {
+	LinkByPhone(ctx context.Context) (<-chan LinkStep, error)
 }
 
 // Account is a linked account's live session.
@@ -80,15 +119,24 @@ type Outgoing struct {
 	File     []byte
 	FileName string
 	// Mentions are the members it tags, by their ids as Messages gives a sender's; Text writes @ and each one's
-	// MentionUser (issue #852). Only WhatsApp tags.
+	// MentionUser (issue #852). WhatsApp tags by them.
 	Mentions []string
+	// Tags are the members it tags in a group where Text writes @ and their names (issue #1200). Zalo tags by them.
+	Tags []Tag
 }
+
+// MaxChats is the most chats Chats lists: every chat of an account, for the list of which ones the secretary reads
+// (issue #1270). The API and the Bots' tools page at most MaxPage.
+const MaxChats = 20000
+
+// MaxPage is the most chats or messages one page of the API or of a Bot's tool gives.
+const MaxPage = 500
 
 // Chat is one chat of the account, as kept.
 type Chat struct {
 	// ID is the service's own id of the chat: for WhatsApp its JID.
 	ID string
-	// Kind is dm, group or broadcast.
+	// Kind is dm, group or broadcast, or bot for a bot's or an official account's chat (Telegram, issue #1184).
 	Kind string
 	Name string
 	// LastMessageAt is when its latest kept message was sent.
@@ -133,12 +181,17 @@ type Media struct {
 type Query struct {
 	// Chat keeps one chat's messages; empty is every chat.
 	Chat string
+	// ID keeps the message of that id, the service's own (issue #1004: the owner's message given as evidence).
+	ID string
 	// Search keeps the messages whose text, caption, file name, chat or sender has these words.
 	Search string
 	// Before keeps the messages sent before it, to page back; zero is now.
 	Before time.Time
 	// Limit is how many at most; zero is the service's default.
 	Limit int
+	// Offset skips this many of those, in the same order: pages that never skip messages sent at the same time
+	// (issue #1023: WhatsApp keeps seconds, so more than a page can share one Before).
+	Offset int
 }
 
 // Status is where a session is.
@@ -172,6 +225,33 @@ type State struct {
 	Until time.Time
 	// PhoneSync is the last sync from the owner's phone, while the session lasts; nil when none was asked.
 	PhoneSync *PhoneSync
+}
+
+// MemberLister is an account that reads who is in one of its chats now (issue #1163), so that the owner's answer
+// in a group where the person who asked is a member counts as his answer.
+type MemberLister interface {
+	// Members are the people in a chat now: a group's as the service lists them, asked of it each time; a direct
+	// chat's other party.
+	Members(ctx context.Context, chat string) (Members, error)
+}
+
+// ChatFinder is an account that tells what a chat it keeps is, listed or not (Telegram, issue #1360): a chat the
+// account left is off Chats' list but keeps its kind and name, so that the owner's choice of it still shows what it
+// was, as mautrix keeps a portal's info after the account left it.
+type ChatFinder interface {
+	// KeptChat is the chat kept by its id; false when none is.
+	KeptChat(ctx context.Context, id string) (Chat, bool, error)
+}
+
+// Members are the people in a chat, each by every id the service knows him by, as Messages gives a sender's
+// (WhatsApp: his number's JID and his LID when known); Name is the chat's, Direct says it is a direct chat.
+type Members struct {
+	Name   string
+	Direct bool
+	IDs    []string
+	// People are IDs person by person, when the service knows a person by more than one id (WhatsApp); nil when each
+	// id is a person of its own (issue #1200).
+	People [][]string
 }
 
 // PhoneSyncer is an account whose past comes from the owner's phone, as Zalo PC's "Sync messages" brings it

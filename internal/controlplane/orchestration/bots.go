@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
@@ -27,14 +29,17 @@ const DefaultBotID = "bot_mainaaaaaaaaaaaaaaaaaaaaaa"
 const maxBotName = 64
 
 // botRuntime is what every Bot runs: pi, started by the control plane.
-const botRuntime = "pi"
+const botRuntime = profilestore.BotRuntime
 
 // Limits of a Bot's texts. The memory's is an agent's, memorystore's
-// (Hermes's): the whole memory is in pi's prompt in every chat.
+// (Hermes's): the whole memory is in pi's prompt in every chat. MaxInstructions was MaxPersona until 2026-11-28.
 const (
-	MaxPersona = 16000
-	MaxMemory  = memorystore.MaxMemory
+	MaxInstructions = 16000
+	MaxMemory       = memorystore.MaxMemory
 )
+
+// AgentSpec is what a Bot and a Profile have in common (issue #1336; profilestore.AgentSpec).
+type AgentSpec = profilestore.AgentSpec
 
 // ToolDisplay is what a Bot's chats show of its tool calls (issue #441), to everyone who reads them, after
 // OpenClaw's verboseDefault per agent (src/agents/agent-scope-config.ts, resolveAgentVerboseDefault).
@@ -51,28 +56,17 @@ const (
 	ToolsFull ToolDisplay = "full"
 )
 
-// Bot is a long-lived agent of the control plane (issue #169): its model,
-// what it is (the persona, which only the owner writes) and what it keeps
-// across chats (the memory, which it writes itself). It is apart from a
-// Profile, which is a worker's recipe.
+// Bot is a long-lived agent of the control plane (issue #169): what it has in common with a Profile (AgentSpec: its
+// model, its instructions, which only the owner writes, its skills and tools), and what it keeps across chats (the
+// memory, which it writes itself). It is apart from a Profile, which is a worker's recipe.
 type Bot struct {
+	AgentSpec
+
 	// ID never changes; Name is shown and may change (issue #466).
-	ID        string
-	Name      string
-	Provider  string
-	Model     string
-	Fallbacks []string
-	Effort    string
-	Persona   string
+	ID   string
+	Name string
 	// Memory is the Bot's entries, one per line.
 	Memory string
-	// Skills are the skills the Bot gets beside those given to everyone;
-	// SkillsOff the ones given to everyone it does not get (issue #21).
-	Skills    []string
-	SkillsOff []string
-	Preset    string
-	Tools     []string
-	ToolsOff  []string
 	// Connections are the Connections the Bot may use and Workers the
 	// profiles it may give work to (issue #169, part 3; botaccess.go).
 	Connections AllowList
@@ -82,31 +76,53 @@ type Bot struct {
 	Scopes map[string]ConnectionScope
 	// ToolDisplay is what its chats show of its tool calls; empty is ToolsOn.
 	ToolDisplay ToolDisplay
+	// OwnerAccounts is what it may do with the owner's own accounts (issue #1023, the owner's choice of 2026-11-21
+	// on #1037): OwnerAccountsUse, as every Bot until then, or OwnerAccountsRead, by which every write and send
+	// through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine
+	// of the Bot, whatever his approvals say; reads stay. Only the owner changes it.
+	OwnerAccounts string
 	// GuaranteedDispatches is the Bot's guaranteed share of the room, in
 	// Dispatches across every node (issue #731; called its limit, max_dispatches,
 	// until 2026-11-17): a first claim on room as it frees, not a cap; 0 is
 	// BotGuaranteeDefault (Guarantee).
 	GuaranteedDispatches int
-	// Position is the Bot's place in the order the owner sets, 0 first, and Pinned lists it in the sidebar's
-	// Pinned section (issue #470). Neither is a setting: PutBot keeps them as they are.
-	Position int
-	Pinned   bool
+	// Position is the Bot's place in the order the owner sets, 0 first (issue #470), and Department the id of the
+	// department the sidebar lists it in, empty for none (issue #471; departments.go). Neither is a setting: PutBot
+	// keeps them as they are.
+	Position   int
+	Department string
 	// MainChat is the chat a click on the Bot opens and the web and the CLI write to (issue #471); empty until the
 	// first message from either makes it. Its other chats stay as they are.
-	MainChat  string
+	MainChat string
+	// Repos are the repositories whose work it owns (issue #1334; botrepos.go), as the owner writes them: a Run
+	// created on one goes to its chat. Filled by GetBot and ListBots; not a setting of PutBot: SetBotRepos sets them.
+	Repos     []string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
+// What a Bot may do with the owner's own accounts (Bot.OwnerAccounts).
+const (
+	OwnerAccountsUse  = "use"
+	OwnerAccountsRead = "read"
+)
+
+// ReadsOwnerAccountsOnly says the Bot only reads the owner's own accounts (Bot.OwnerAccounts).
+func (b Bot) ReadsOwnerAccountsOnly() bool { return b.OwnerAccounts == OwnerAccountsRead }
+
 func botFromRow(r store.Bot) Bot {
 	return Bot{
-		ID: r.ID, Name: r.Name, Provider: r.Provider.String, Model: r.Model.String, Effort: r.Effort.String,
-		Fallbacks: splitNames(r.Fallbacks),
-		Persona:   r.Persona, Memory: r.Memory, Skills: splitNames(r.Skills), SkillsOff: splitNames(r.SkillsOff),
-		Preset: r.Preset, Tools: splitNames(r.Tools), ToolsOff: splitNames(r.ToolsOff),
+		OwnerAccounts: r.OwnerAccounts,
+		ID:            r.ID, Name: r.Name, Memory: r.Memory,
+		AgentSpec: AgentSpec{
+			Provider: r.Provider.String, Model: r.Model.String, Effort: r.Effort.String,
+			Fallbacks: splitNames(r.Fallbacks), Instructions: r.Instructions, Skills: splitNames(r.Skills),
+			SkillsOff: splitNames(r.SkillsOff), Preset: r.Preset, Tools: splitNames(r.Tools),
+			ToolsOff: splitNames(r.ToolsOff),
+		},
 		Connections: allowListOf(r.Connections), Workers: allowListOf(r.Workers), ToolDisplay: ToolDisplay(r.ToolDisplay),
 		GuaranteedDispatches: int(r.GuaranteedDispatches.Int64),
-		Position:             int(r.Position), Pinned: r.Pinned != 0, Scopes: scopesOf(r.ConnectionScopes),
+		Position:             int(r.Position), Department: r.Department.String, Scopes: scopesOf(r.ConnectionScopes),
 		MainChat:  r.MainChat.String,
 		CreatedAt: time.UnixMilli(r.CreatedAt).UTC(), UpdatedAt: time.UnixMilli(r.UpdatedAt).UTC(),
 	}
@@ -135,10 +151,16 @@ func (s *Service) PutBot(ctx context.Context, b Bot) (Bot, error) {
 // putBot is PutBot; with a chat, the change is the main Bot's from that chat and is recorded with what undoes it
 // (setupchanges.go).
 func (s *Service) putBot(ctx context.Context, chat string, b Bot) (Bot, error) {
-	b.Persona = strings.TrimSpace(b.Persona)
+	return s.saveBot(ctx, chat, b, botSave{source: BotVersionSave})
+}
 
-	if utf8.RuneCountInString(b.Persona) > MaxPersona {
-		return Bot{}, fmt.Errorf("%w: a persona is at most %d characters", ErrInvalid, MaxPersona)
+// saveBot is putBot, keeping a version of the settings saved as save says (botversions.go, issue #1336) when they
+// changed.
+func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave) (Bot, error) {
+	b.Instructions = strings.TrimSpace(b.Instructions)
+
+	if utf8.RuneCountInString(b.Instructions) > MaxInstructions {
+		return Bot{}, fmt.Errorf("%w: a bot's instructions are at most %d characters", ErrInvalid, MaxInstructions)
 	}
 
 	if b.ToolDisplay == "" {
@@ -151,6 +173,14 @@ func (s *Service) putBot(ctx context.Context, chat string, b Bot) (Bot, error) {
 
 	if b.GuaranteedDispatches < 0 || b.GuaranteedDispatches > MaxDispatchesLimit {
 		return Bot{}, fmt.Errorf("%w: a bot is guaranteed 1 to %d workers", ErrInvalid, MaxDispatchesLimit)
+	}
+
+	if b.OwnerAccounts == "" {
+		b.OwnerAccounts = OwnerAccountsUse
+	}
+
+	if b.OwnerAccounts != OwnerAccountsUse && b.OwnerAccounts != OwnerAccountsRead {
+		return Bot{}, fmt.Errorf("%w: a bot uses or reads the owner's accounts", ErrInvalid)
 	}
 
 	if b.ID == "" {
@@ -173,7 +203,7 @@ func (s *Service) putBot(ctx context.Context, chat string, b Bot) (Bot, error) {
 		}
 
 		if !found {
-			return s.makeBot(ctx, q, now, chat, b)
+			return s.makeBot(ctx, q, now, chat, b, save)
 		}
 
 		b.Name = stored.Name
@@ -186,7 +216,28 @@ func (s *Service) putBot(ctx context.Context, chat string, b Bot) (Bot, error) {
 			return err
 		}
 
-		if chat == "" || botRevision(stored) == botRevision(b) {
+		// Only the owner changes what a Bot may do with his own accounts, like a Routine's access (routinestore).
+		if b.OwnerAccounts != stored.OwnerAccounts {
+			if chat != "" {
+				return fmt.Errorf("%w: only the owner changes what a bot may do with his own accounts", ErrForbidden)
+			}
+
+			if err := q.SetBotOwnerAccounts(ctx, store.SetBotOwnerAccountsParams{
+				OwnerAccounts: b.OwnerAccounts, Now: now, ID: b.ID,
+			}); err != nil {
+				return fmt.Errorf("setting what bot %s may do with the owner's accounts: %w", b.ID, err)
+			}
+		}
+
+		if botRevision(stored) == botRevision(b) {
+			return nil
+		}
+
+		if err := s.keepBotVersion(ctx, q, now, chat, &stored, b, save); err != nil {
+			return err
+		}
+
+		if chat == "" {
 			return nil
 		}
 
@@ -200,7 +251,7 @@ func (s *Service) putBot(ctx context.Context, chat string, b Bot) (Bot, error) {
 }
 
 // makeBot stores a new Bot; one that names an id that is not there is not made.
-func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat string, b Bot) error {
+func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat string, b Bot, save botSave) error {
 	if b.Name == "" {
 		return fmt.Errorf("%w: bot %s", ErrNotFound, b.ID)
 	}
@@ -210,6 +261,10 @@ func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat
 	}
 
 	if err := insertBot(ctx, q, now, b); err != nil {
+		return err
+	}
+
+	if err := s.keepBotVersion(ctx, q, now, chat, nil, b, save); err != nil {
 		return err
 	}
 
@@ -301,7 +356,7 @@ func renameBotRow(ctx context.Context, q *store.Queries, now int64, id, name str
 // checkBot checks a Bot's model, skills and lists before it is stored, and
 // sets the provider its model is found at.
 func checkBot(ctx context.Context, q *store.Queries, b *Bot, had *Bot) error {
-	provider, err := checkModel(ctx, q, botRuntime, b.Provider, b.Model, b.Effort)
+	provider, err := profilestore.CheckModelTx(ctx, q, botRuntime, b.Provider, b.Model, b.Effort)
 	if err != nil {
 		return err
 	}
@@ -313,26 +368,26 @@ func checkBot(ctx context.Context, q *store.Queries, b *Bot, had *Bot) error {
 		return err
 	}
 
-	if err := checkSkills(ctx, q, b.Skills, b.SkillsOff); err != nil {
+	if err := profilestore.CheckSkillsTx(ctx, q, b.Skills, b.SkillsOff); err != nil {
 		return err
 	}
 
-	if err := checkTools(b.Preset, b.Tools, b.ToolsOff); err != nil {
+	if err := profilestore.CheckTools(b.Preset, b.Tools, b.ToolsOff); err != nil {
 		return err
 	}
 
 	return checkAllowLists(ctx, q, *b, had)
 }
 
+// checkBotFallbacks checks a Bot's fallbacks as a profile's are checked (profilestore.CheckFallbacksTx, issue
+// #1336), and that each, and the Bot's own model, is a model the gateway serves: the gateway tries them (#877).
 func checkBotFallbacks(ctx context.Context, q *store.Queries, b *Bot) error {
+	if err := profilestore.CheckFallbacksTx(ctx, q, botRuntime, b.Provider, b.Model, b.Fallbacks); err != nil {
+		return fmt.Errorf("bot: %w", err)
+	}
+
 	if len(b.Fallbacks) == 0 {
 		return nil
-	}
-	if len(b.Fallbacks) > MaxFallbacks {
-		return fmt.Errorf("%w: a bot can have at most %d fallbacks", ErrInvalid, MaxFallbacks)
-	}
-	if b.Model == "" {
-		return fmt.Errorf("%w: choose a primary model before adding fallbacks", ErrInvalid)
 	}
 
 	primary, err := gatewayBotModel(ctx, q, b.Provider, b.Model)
@@ -343,12 +398,6 @@ func checkBotFallbacks(ctx context.Context, q *store.Queries, b *Bot) error {
 	seen := map[string]bool{primary: true}
 	for _, ref := range b.Fallbacks {
 		provider, model, _ := strings.Cut(ref, "/")
-		if provider == "" || model == "" || strings.ContainsAny(ref, ",\r\n") || strings.TrimSpace(ref) != ref {
-			return fmt.Errorf("%w: fallback %q must be provider/model", ErrInvalid, ref)
-		}
-		if _, err := checkModel(ctx, q, botRuntime, provider, model, ""); err != nil {
-			return err
-		}
 		name, err := gatewayBotModel(ctx, q, provider, model)
 		if err != nil {
 			return err
@@ -366,10 +415,10 @@ func gatewayBotModel(ctx context.Context, q *store.Queries, provider, model stri
 	if err != nil {
 		return "", notFound(err, "provider", provider)
 	}
-	if !throughGateway(row.Kind) {
+	if !profilestore.ThroughGateway(row.Kind) {
 		return "", fmt.Errorf("%w: bot fallbacks require gateway models; %s/%s is not one", ErrInvalid, provider, model)
 	}
-	return GatewayModelName(row.Kind, provider, model), nil
+	return profilestore.GatewayModelName(row.Kind, provider, model), nil
 }
 
 func (s *Service) ChatFallbacks(ctx context.Context, chatID, requested string) ([]string, error) {
@@ -382,7 +431,7 @@ func (s *Service) ChatFallbacks(ctx context.Context, chatID, requested string) (
 		return nil, err
 	}
 	primary, err := s.PiModel(ctx, ChatModel{Provider: bot.Provider, Model: bot.Model})
-	if err != nil || primary.Provider != PiProvider || primary.Model != requested {
+	if err != nil || primary.Provider != profilestore.PiProvider || primary.Model != requested {
 		return nil, err
 	}
 
@@ -407,12 +456,13 @@ func insertBot(ctx context.Context, q *store.Queries, now int64, b Bot) error {
 	err := q.InsertBot(ctx, store.InsertBotParams{
 		ID: b.ID, Name: b.Name, Provider: nullString(b.Provider), Model: nullString(b.Model),
 		Fallbacks: strings.Join(b.Fallbacks, ","),
-		Effort:    nullString(b.Effort), Persona: b.Persona, Skills: strings.Join(b.Skills, ","),
+		Effort:    nullString(b.Effort), Instructions: b.Instructions, Skills: strings.Join(b.Skills, ","),
 		SkillsOff: strings.Join(b.SkillsOff, ","), Tools: strings.Join(b.Tools, ","),
 		Preset: agenttool.DefaultPreset(b.Preset), ToolsOff: strings.Join(b.ToolsOff, ","),
 		Connections: b.Connections.stored(), Workers: b.Workers.stored(),
 		ToolDisplay: string(b.ToolDisplay), ConnectionScopes: storedScopes(b.Scopes),
 		GuaranteedDispatches: storedLimit(b.GuaranteedDispatches), Now: now,
+		OwnerAccounts: cmp.Or(b.OwnerAccounts, OwnerAccountsUse),
 	})
 	if err != nil {
 		return fmt.Errorf("%w: another bot is named %q: %w", ErrConflict, b.Name, err)
@@ -428,8 +478,8 @@ func updateBot(ctx context.Context, q *store.Queries, now int64, b Bot) error {
 
 	return q.UpdateBot(ctx, store.UpdateBotParams{
 		Provider: nullString(b.Provider), Model: nullString(b.Model), Effort: nullString(b.Effort),
-		Fallbacks: strings.Join(b.Fallbacks, ","),
-		Persona:   b.Persona, Skills: strings.Join(b.Skills, ","), SkillsOff: strings.Join(b.SkillsOff, ","),
+		Fallbacks:    strings.Join(b.Fallbacks, ","),
+		Instructions: b.Instructions, Skills: strings.Join(b.Skills, ","), SkillsOff: strings.Join(b.SkillsOff, ","),
 		Preset: agenttool.DefaultPreset(b.Preset), Tools: strings.Join(b.Tools, ","), ToolsOff: strings.Join(b.ToolsOff, ","),
 		Connections: b.Connections.stored(), Workers: b.Workers.stored(), ToolDisplay: string(b.ToolDisplay),
 		ConnectionScopes: storedScopes(b.Scopes), GuaranteedDispatches: storedLimit(b.GuaranteedDispatches), Now: now,
@@ -446,11 +496,26 @@ func storedLimit(n int) sql.NullInt64 {
 // settings and its name.
 func restoreBot(ctx context.Context, q *store.Queries, now int64, b Bot, removed bool) error {
 	if removed {
+		// Put back, it is no longer named as removed (issue #1139).
+		if err := q.ForgetRemovedBotName(ctx, b.ID); err != nil {
+			return err
+		}
+
 		return insertBot(ctx, q, now, b)
 	}
 
 	if err := updateBot(ctx, q, now, b); err != nil {
 		return err
+	}
+
+	// An undo puts back that a Bot read the owner's accounts only; it never makes one use them again, which only the
+	// owner does (issue #1023).
+	if b.OwnerAccounts == OwnerAccountsRead {
+		if err := q.SetBotOwnerAccounts(ctx, store.SetBotOwnerAccountsParams{
+			OwnerAccounts: OwnerAccountsRead, Now: now, ID: b.ID,
+		}); err != nil {
+			return fmt.Errorf("putting back what bot %s may do with the owner's accounts: %w", b.ID, err)
+		}
 	}
 
 	row, err := q.GetBot(ctx, b.ID)
@@ -479,26 +544,44 @@ func (s *Service) ChatToolDisplay(ctx context.Context, chatID string) (ToolDispl
 	return ToolDisplay(d), nil
 }
 
-// GetBot returns the Bot of an id.
+// GetBot returns the Bot of an id, with its repositories.
 func (s *Service) GetBot(ctx context.Context, id string) (Bot, error) {
-	row, err := s.read().GetBot(ctx, id)
+	q := s.read()
+
+	row, err := q.GetBot(ctx, id)
 	if err != nil {
 		return Bot{}, notFound(err, "bot", id)
 	}
 
-	return botFromRow(row), nil
+	repos, err := q.ListReposOfBot(ctx, id)
+	if err != nil {
+		return Bot{}, fmt.Errorf("listing the repositories of bot %s: %w", id, err)
+	}
+
+	b := botFromRow(row)
+	b.Repos = botRepoNames(repos)
+
+	return b, nil
 }
 
 // ListBots returns the Bots, the oldest first.
 func (s *Service) ListBots(ctx context.Context) ([]Bot, error) {
-	rows, err := s.read().ListBots(ctx)
+	q := s.read()
+
+	rows, err := q.ListBots(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing bots: %w", err)
+	}
+
+	repos, err := reposOfBots(ctx, q)
+	if err != nil {
+		return nil, err
 	}
 
 	out := make([]Bot, len(rows))
 	for i, r := range rows {
 		out[i] = botFromRow(r)
+		out[i].Repos = repos[r.ID]
 	}
 
 	return out, nil
@@ -520,7 +603,7 @@ func (s *Service) deleteBot(ctx context.Context, chat, id string) error {
 		return fmt.Errorf("%w: the main bot is always there", ErrConflict)
 	}
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	err := s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		if err := changeFromChat(ctx, q, chat); err != nil {
 			return err
 		}
@@ -534,7 +617,7 @@ func (s *Service) deleteBot(ctx context.Context, chat, id string) error {
 			return err
 		}
 
-		if err := removeBotRow(ctx, q, row); err != nil {
+		if err := s.removeBotRow(ctx, tx, q, row, now); err != nil {
 			return err
 		}
 
@@ -547,6 +630,8 @@ func (s *Service) deleteBot(ctx context.Context, chat, id string) error {
 	if err != nil {
 		return fmt.Errorf("removing bot %s: %w", id, err)
 	}
+
+	s.endBotTokens(func(b botToken) bool { return b.bot == id })
 
 	return nil
 }
@@ -603,23 +688,68 @@ func (s *Service) ForceDeleteBot(ctx context.Context, id string) ([]Chat, error)
 			return err
 		}
 
-		return removeBotRow(ctx, q, row)
+		return s.removeBotRow(ctx, tx, q, row, now)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("removing bot %s with its chats: %w", id, err)
 	}
 
+	s.endBotTokens(func(b botToken) bool { return b.bot == id })
+
 	return deleted, nil
 }
 
 // removeBotRow removes a Bot's row; the Bots after it move up a place, so the order stays 0 to n-1 (issue #470), as
-// OpenMausBot's fleet is one list a removed bot leaves.
-func removeBotRow(ctx context.Context, q *store.Queries, row store.Bot) error {
-	if err := q.DeleteBot(ctx, row.ID); err != nil {
+// OpenMausBot's fleet is one list a removed bot leaves. Its gateway keys end in the same transaction (issue #996);
+// its pi's tokens, kept in memory, end after the commit (endBotTokens). Its Inbox items not closed become the main
+// Bot's (issue #1124).
+func (s *Service) removeBotRow(ctx context.Context, tx *sql.Tx, q *store.Queries, row store.Bot, now int64) error {
+	if err := s.inbox.TakeOverTx(ctx, q, now, row.ID, row.Name, DefaultBotID); err != nil {
+		return err
+	}
+
+	if s.gatewayKeys != nil {
+		if err := s.gatewayKeys.RevokeBotKeysTx(ctx, tx, row.ID, now); err != nil {
+			return err
+		}
+	}
+
+	if err := deleteBotRow(ctx, q, row); err != nil {
 		return err
 	}
 
 	return q.CloseBotPosition(ctx, row.Position)
+}
+
+// deleteBotRow deletes a Bot's row and keeps its name with its id (issue #1139): its id stays in what it did, the
+// Inbox's items and the gateway's usage, which name it by that name, as Slack names a deactivated member.
+func deleteBotRow(ctx context.Context, q *store.Queries, row store.Bot) error {
+	if err := q.KeepRemovedBotName(ctx, store.KeepRemovedBotNameParams{ID: row.ID, Name: row.Name}); err != nil {
+		return fmt.Errorf("keeping the name of bot %s: %w", row.ID, err)
+	}
+
+	return q.DeleteBot(ctx, row.ID)
+}
+
+// RemovedBot is a Bot removed since, with the name it had when it was removed (issue #1139).
+type RemovedBot struct {
+	ID   string
+	Name string
+}
+
+// ListRemovedBots returns the Bots removed since, so that what they did is named by their name, never by their id.
+func (s *Service) ListRemovedBots(ctx context.Context) ([]RemovedBot, error) {
+	rows, err := s.read().ListRemovedBots(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing removed bots: %w", err)
+	}
+
+	out := make([]RemovedBot, len(rows))
+	for i, r := range rows {
+		out[i] = RemovedBot{ID: r.ID, Name: r.Name}
+	}
+
+	return out, nil
 }
 
 // ReorderBots moves Bots in the one order the sidebar lists them in (issue #470) and returns every Bot's id in the
@@ -705,37 +835,6 @@ func reorderStable(order []string, rank map[string]int) ([]string, error) {
 	}
 
 	return out, nil
-}
-
-// PinBot pins or unpins a Bot (issue #470): a pinned Bot is listed in the sidebar's Pinned section, under the main
-// Bot, as OpenMausBot's pinned flag and OpenClaw's pinned agents. The main Bot is always first and is not pinned, as
-// onyx keeps its default agent out of the pins.
-func (s *Service) PinBot(ctx context.Context, id string, pinned bool) (Bot, error) {
-	if id == DefaultBotID {
-		return Bot{}, fmt.Errorf("%w: the main bot is always first", ErrInvalid)
-	}
-
-	flag := int64(0)
-	if pinned {
-		flag = 1
-	}
-
-	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
-		n, err := q.SetBotPinned(ctx, store.SetBotPinnedParams{Pinned: flag, ID: id})
-		if err != nil {
-			return err
-		}
-
-		if n != 1 {
-			return fmt.Errorf("%w: bot %s", ErrNotFound, id)
-		}
-
-		return nil
-	}); err != nil {
-		return Bot{}, fmt.Errorf("pinning bot %s: %w", id, err)
-	}
-
-	return s.GetBot(ctx, id)
 }
 
 // ChatIDsOfBot returns the ids of a Bot's chats.

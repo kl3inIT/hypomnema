@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
@@ -26,8 +26,10 @@ import (
 // or a login.
 
 const gatewayUsage = "gateway models apply FILE | gateway models list | gateway models rm <name> | " +
-	"gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio|none] | gateway keys list | gateway keys revoke <key id> | " +
-	"gateway keys set <key id> [--name NAME] [--models a,b|*] [--endpoints search,fetch,images,audio|none|*] | " +
+	"gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio|none] [--accounts a,b] " +
+	"[--search-order codex,claude,exa] | gateway keys list | gateway keys revoke <key id> | " +
+	"gateway keys set <key id> [--name NAME] [--models a,b|*] [--endpoints search,fetch,images,audio|none|*] " +
+	"[--accounts a,b|*] [--search-order codex,claude,exa|settings] | " +
 	"gateway keys show-value <key id> | " +
 	"gateway antigravity-rewrites list | gateway antigravity-rewrites set FILE | " +
 	"gateway usage [--limit N] | gateway usage --by provider|account [--period 24h|7d|30d|90d|12m]"
@@ -56,16 +58,61 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
+var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
 ) (modelgateway.AccountToken, error) {
-	return accountToken(g.subs.Token(ctx, runtime, session, skip...))
+	return accountToken(g.subs.Token(keyAccounts(ctx), runtime, session, skip...))
+}
+
+// TokenFor is Token for a request for a model: only the accounts whose vendor lists it, when one does (issue #814).
+func (g gatewayAccounts) TokenFor(
+	ctx context.Context, runtime, model, session string, skip ...string,
+) (modelgateway.AccountToken, error) {
+	return accountToken(g.subs.TokenFor(keyAccounts(listDeadline(ctx)), runtime, model, session, skip...))
+}
+
+// keyAccounts gives the subscriptions the only accounts the gateway's request may use: its key's own (issue #1277),
+// and says when the request is for a model OpenCode Go gives free, which a key resting on its used-up allowance still
+// serves (issue #1424).
+func keyAccounts(ctx context.Context) context.Context {
+	if modelgateway.FreeModel(ctx) {
+		ctx = subscription.WithFreeModel(ctx)
+	}
+
+	if ids, ok := modelgateway.KeyAccounts(ctx); ok {
+		return subscription.WithAccounts(ctx, ids)
+	}
+
+	return ctx
+}
+
+// listDeadline gives the subscriptions the moment the gateway's request stops waiting for the accounts' lists of
+// models: one bound for the whole request (issue #814).
+func listDeadline(ctx context.Context) context.Context {
+	if t, ok := modelgateway.AccountWaitEnds(ctx); ok {
+		return subscription.WithListDeadline(ctx, t)
+	}
+
+	return ctx
 }
 
 func (g gatewayAccounts) FirstFree(
-	ctx context.Context, runtime string, modelReset func(string) time.Time,
-) (time.Time, error) {
-	return g.subs.FirstFree(ctx, runtime, modelReset)
+	ctx context.Context, runtime string, modelReset func(string) modelgateway.Rest,
+) (modelgateway.Rest, error) {
+	var perModel func(string) subscription.Rest
+	if modelReset != nil {
+		perModel = func(account string) subscription.Rest {
+			rest := modelReset(account)
+
+			return subscription.Rest{Until: rest.Until, Code: string(rest.Code), Reason: rest.Reason}
+		}
+	}
+
+	rest, err := g.subs.FirstFree(keyAccounts(ctx), runtime, perModel)
+
+	return modelgateway.Rest{Until: rest.Until, Code: modelgateway.CoolingCode(rest.Code), Reason: rest.Reason}, err
 }
 
 func (g gatewayAccounts) Quota(ctx context.Context, accountID string) (map[string]float64, error) {
@@ -85,6 +132,18 @@ func (g gatewayAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
 	g.subs.NoteAnswer(runtime, accountID, h)
 }
 
+// Serves says an account can still be sent a request for a model (issue #814).
+func (g gatewayAccounts) Serves(ctx context.Context, accountID, model string) bool {
+	return g.subs.Serves(ctx, accountID, model)
+}
+
+// TokenAfterRefusalFor is TokenAfterRefusal for a request for a model (issue #814).
+func (g gatewayAccounts) TokenAfterRefusalFor(
+	ctx context.Context, refused modelgateway.AccountToken, model string,
+) (modelgateway.AccountToken, error) {
+	return accountToken(g.subs.TokenAfterRefusalFor(ctx, subsToken(refused), model))
+}
+
 func (g gatewayAccounts) TokenAfterRefusal(
 	ctx context.Context, refused modelgateway.AccountToken,
 ) (modelgateway.AccountToken, error) {
@@ -100,9 +159,15 @@ func (g gatewayAccounts) MarkTokenRefused(ctx context.Context, refused modelgate
 }
 
 func (g gatewayAccounts) CoolDown(
-	ctx context.Context, runtime, accountID string, until time.Time, reason string,
+	ctx context.Context, runtime, accountID string, until time.Time, code modelgateway.CoolingCode, reason string,
 ) error {
-	return g.subs.CoolDown(ctx, runtime, accountID, until, reason)
+	return g.subs.CoolDown(ctx, runtime, accountID, until, string(code), reason)
+}
+
+// TakeWorkspaceOff takes an account and every account of its workspace out of use after the vendor said the workspace
+// was deactivated (issue #1414).
+func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
+	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
 }
 
 // NeedsVerification marks an account Google wants verified (issue #822).
@@ -141,9 +206,16 @@ func accountToken(t subscription.Token, err error) (modelgateway.AccountToken, e
 	case errors.As(err, &verify):
 		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrAccountResting, err)
 	case errors.As(err, &cooling):
-		return modelgateway.AccountToken{}, &modelgateway.CoolingError{Until: cooling.Until}
+		return modelgateway.AccountToken{}, &modelgateway.CoolingError{
+			Until: cooling.Until, Code: modelgateway.CoolingCode(cooling.Code), Reason: cooling.Reason,
+			ListUnknown: cooling.ListUnknown,
+		}
 	case errors.Is(err, subscription.ErrNoAccount):
 		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrNoAccount, err)
+	case errors.Is(err, subscription.ErrModelNotServed):
+		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrModelNotServed, err)
+	case errors.Is(err, subscription.ErrNoModel):
+		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrNoModel, err)
 	case err != nil:
 		return modelgateway.AccountToken{}, err
 	}
@@ -155,36 +227,71 @@ func accountToken(t subscription.Token, err error) (modelgateway.AccountToken, e
 	}, nil
 }
 
-// gatewayServedLimits gives the gateway what an Antigravity account (issue #587) or an OpenCode Go key (issue #854)
-// is served each model with.
+// servedLimits and servedWires are what the subscriptions say of the models their vendors serve
+// (subscription.Service).
+type (
+	servedLimits interface {
+		ServedLimits(ctx context.Context, runtime, model string) (window, output int64, ok bool)
+	}
+	servedWires interface {
+		ServedWire(ctx context.Context, runtime, model string) (wire string, ok bool)
+	}
+	servedFree interface {
+		ServedFree(ctx context.Context, runtime, model string) bool
+	}
+)
+
+// gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or
+// an OpenCode Zen key (issue #965) is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
+// issue #814).
 func gatewayServedLimits(
-	subs *subscription.Service,
+	subs servedLimits,
 ) func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 	return func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 		switch kind {
-		case orchestration.ProviderAntigravitySubscription, orchestration.ProviderOpenCodeGo:
-			return subs.ServedLimits(ctx, subscriptionRuntimes[kind], upstream)
+		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
+			profilestore.ProviderOpenCodeZen:
+			runtime, _ := subscription.ProviderRuntime(kind)
+
+			return subs.ServedLimits(keyAccounts(listDeadline(ctx)), runtime, upstream)
 		default:
 			return 0, 0, false
 		}
 	}
 }
 
-// gatewayServedWire gives the gateway the wire OpenCode Go serves each model on, from its model list (issue #854).
-func gatewayServedWire(subs *subscription.Service) func(ctx context.Context, kind, upstream string) (string, bool) {
+// gatewayServedWire gives the gateway the wire OpenCode Go (issue #854) or OpenCode Zen (issue #965) serves each
+// model on, from its model list, waiting as gatewayServedLimits does.
+func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstream string) (string, bool) {
 	return func(ctx context.Context, kind, upstream string) (string, bool) {
-		if kind != orchestration.ProviderOpenCodeGo {
+		if kind != profilestore.ProviderOpenCodeGo && kind != profilestore.ProviderOpenCodeZen {
 			return "", false
 		}
 
-		return subs.ServedWire(ctx, orchestration.OpenCodeGoRuntime, upstream)
+		runtime, _ := subscription.ProviderRuntime(kind)
+
+		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
+	}
+}
+
+// gatewayServedFree gives the gateway which models OpenCode Go gives free, as its model list prices them (issue
+// #1424), waiting as gatewayServedLimits does.
+func gatewayServedFree(subs servedFree) func(ctx context.Context, kind, upstream string) bool {
+	return func(ctx context.Context, kind, upstream string) bool {
+		if kind != profilestore.ProviderOpenCodeGo {
+			return false
+		}
+
+		runtime, _ := subscription.ProviderRuntime(kind)
+
+		return subs.ServedFree(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
 }
 
 // gatewayProviderList lists every provider for the gateway, which serves each subscription's models (issue #549).
 func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
 	return func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
-		ps, err := svc.ListProviders(ctx)
+		ps, err := svc.Profiles().ListProviders(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -193,6 +300,7 @@ func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) (
 		for _, p := range ps {
 			out = append(out, modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+				Hidden: p.HiddenModels,
 			})
 		}
 
@@ -203,7 +311,7 @@ func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) (
 // gatewayProviders gives the gateway the providers orchestration keeps.
 func gatewayProviders(svc *orchestration.Service) modelgateway.Providers {
 	return func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-		p, err := svc.GetProvider(ctx, name)
+		p, err := svc.Profiles().GetProvider(ctx, name)
 		if errors.Is(err, orchestration.ErrNotFound) {
 			return modelgateway.ProviderInfo{}, fmt.Errorf("%w: provider %q", modelgateway.ErrNotFound, name)
 		}
@@ -214,6 +322,7 @@ func gatewayProviders(svc *orchestration.Service) modelgateway.Providers {
 
 		return modelgateway.ProviderInfo{
 			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+			Hidden: p.HiddenModels, Admits: func(model string) bool { return !p.BelowFloor(model) },
 		}, nil
 	}
 }
@@ -410,6 +519,10 @@ func (o *owner) gatewayKeysAdd(ctx context.Context, name string, args []string) 
 	endpoints := fs.String("endpoints", "*",
 		"what the key may use besides chat: search, fetch, images, audio, separated by commas, or none (default: "+
 			"every kind)")
+	accounts := fs.String("accounts", "*", "the only accounts the key may use, separated by commas (default: every "+
+		"account)")
+	order := fs.String("search-order", "settings", "the web search providers the key asks first, in order, separated "+
+		"by commas (default: the order of Settings)")
 
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return fmt.Errorf("%w: %s", ErrUsage, gatewayUsage)
@@ -420,12 +533,17 @@ func (o *owner) gatewayKeysAdd(ctx context.Context, name string, args []string) 
 		allowed = strings.Split(*models, ",")
 	}
 
-	k, secret, err := o.gateway.AddKey(ctx, name, allowed, parseKeyEndpoints(*endpoints))
+	routing := modelgateway.KeyRouting{SearchOrder: parseSearchOrder(*order)}
+	if *accounts != modelgateway.AllAccounts {
+		routing.Accounts = splitList(*accounts)
+	}
+
+	k, secret, err := o.gateway.AddRoutedKey(ctx, name, allowed, parseKeyEndpoints(*endpoints), routing)
 	if err != nil {
 		return err
 	}
 
-	o.printf("key %s (%s) for %s; %s\n", k.Name, k.ID, keyModels(k), keyEndpoints(k))
+	o.printf("key %s (%s) for %s; %s%s\n", k.Name, k.ID, keyModels(k), keyEndpoints(k), keyRouting(k))
 	if k.MaskedValue == "" {
 		o.printf("give it to the client as its API key; the value is not stored, so copy it now:\n%s\n", secret)
 	} else {
@@ -441,6 +559,10 @@ func (o *owner) gatewayKeysSet(ctx context.Context, id string, args []string) er
 	name := fs.String("name", "", "the new name")
 	models := fs.String("models", "", "comma-separated models, or * for every model")
 	endpoints := fs.String("endpoints", "", "comma-separated endpoint kinds, none, or * for every kind")
+	accounts := fs.String("accounts", "", "comma-separated accounts, the only ones the key may use, or * for every "+
+		"account")
+	order := fs.String("search-order", "", "comma-separated web search providers asked first, or settings for the "+
+		"order of Settings")
 
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || fs.NFlag() == 0 {
 		return fmt.Errorf("%w: %s", ErrUsage, gatewayUsage)
@@ -461,6 +583,10 @@ func (o *owner) gatewayKeysSet(ctx context.Context, id string, args []string) er
 			if *endpoints == "*" {
 				change.Endpoints = []modelgateway.Endpoint{modelgateway.AllEndpoints}
 			}
+		case "accounts":
+			change.Accounts = splitList(*accounts)
+		case "search-order":
+			change.SearchOrder = parseSearchOrder(*order)
 		}
 	})
 
@@ -469,7 +595,7 @@ func (o *owner) gatewayKeysSet(ctx context.Context, id string, args []string) er
 		return err
 	}
 
-	o.printf("key %s (%s) for %s; %s\n", key.Name, key.ID, keyModels(key), keyEndpoints(key))
+	o.printf("key %s (%s) for %s; %s%s\n", key.Name, key.ID, keyModels(key), keyEndpoints(key), keyRouting(key))
 
 	return nil
 }
@@ -490,6 +616,28 @@ func parseKeyEndpoints(value string) []modelgateway.Endpoint {
 	}
 }
 
+// splitList is a list given separated by commas; empty is a list of none.
+func splitList(value string) []string {
+	out := []string{}
+
+	for item := range strings.SplitSeq(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+
+	return out
+}
+
+// parseSearchOrder is a key's own search order; "settings" (or nothing) is the global order (issue #1277).
+func parseSearchOrder(value string) []string {
+	if strings.TrimSpace(value) == "settings" {
+		return []string{}
+	}
+
+	return splitList(value)
+}
+
 func (o *owner) gatewayKeysList(ctx context.Context) error {
 	keys, err := o.gateway.ListKeys(ctx)
 	if err != nil {
@@ -502,7 +650,7 @@ func (o *owner) gatewayKeysList(ctx context.Context) error {
 			state = "revoked " + k.RevokedAt.Format(time.RFC3339)
 		}
 
-		o.printf("%s\t%s\t%s\t%s\t%s\n", k.ID, k.Name, state, keyModels(k), keyEndpoints(k))
+		o.printf("%s\t%s\t%s\t%s\t%s%s\n", k.ID, k.Name, state, keyModels(k), keyEndpoints(k), keyRouting(k))
 	}
 
 	return nil
@@ -514,6 +662,26 @@ func keyModels(k modelgateway.Key) string {
 	}
 
 	return strings.Join(k.Models, ", ")
+}
+
+// keyRouting says a key's own routing (issue #1277), after what it may use; nothing for a key routed as the others.
+func keyRouting(k modelgateway.Key) string {
+	var out string
+
+	if k.OwnAccounts() {
+		ids := make([]string, 0, len(k.Accounts))
+		for _, a := range k.Accounts {
+			ids = append(ids, a.ID)
+		}
+
+		out += "; only accounts " + orDash(strings.Join(ids, ", "))
+	}
+
+	if len(k.SearchOrder) > 0 {
+		out += "; searches " + strings.Join(k.SearchOrder, ", ") + " first"
+	}
+
+	return out
 }
 
 // keyEndpoints says what a key may use besides chat.
@@ -635,106 +803,4 @@ func millis(d *time.Duration) string {
 	}
 
 	return d.Round(time.Millisecond).String()
-}
-
-// subscriptionRuntimes is the runtime of the accounts of each kind of subscription provider.
-var subscriptionRuntimes = map[string]string{
-	orchestration.ProviderCodexSubscription:       "codex",
-	orchestration.ProviderClaudeSubscription:      "claude",
-	orchestration.ProviderAntigravitySubscription: "antigravity",
-	orchestration.ProviderOpenCodeGo:              orchestration.OpenCodeGoRuntime,
-}
-
-// vendorModelsEvery is how often the subscription providers are given the models their vendors serve, and
-// vendorModelsFirst how long after the start the first time is: the accounts' tokens are made fresh first. The
-// vendor is asked at most once an hour anyway (subscription.ServedNames).
-const (
-	vendorModelsEvery = time.Hour
-	vendorModelsFirst = 2 * time.Minute
-)
-
-// servedNames is what a runtime's accounts are served (subscription.Service.ServedNames).
-type servedNames interface {
-	ServedNames(ctx context.Context, runtime string) ([]string, bool)
-}
-
-// providerModels lists the providers and adds models to one (orchestration.Service).
-type providerModels interface {
-	ListProviders(ctx context.Context) ([]orchestration.Provider, error)
-	AddProviderModels(ctx context.Context, name string, models []string) ([]string, error)
-	SetProviderModels(ctx context.Context, name string, models []string) (added, removed []string, err error)
-}
-
-// rosterRuntimes are the runtimes whose vendor's list is the provider's list, as omp takes Antigravity's roster as
-// authoritative (packages/catalog/src/discovery/antigravity.ts; issue #639), and as OpenClaw, Hermes and pi take
-// OpenCode Go's live /v1/models (issue #854). The others only gain models: Anthropic's list does not name every model
-// it serves (OpenClaw, Hermes), and Codex's is read per account.
-var rosterRuntimes = map[string]bool{"antigravity": true, orchestration.OpenCodeGoRuntime: true}
-
-// vendorModelsLoop gives each subscription provider the models its vendor serves (issue #623), once soon after
-// the start and then every hour, until ctx ends.
-func vendorModelsLoop(ctx context.Context, subs servedNames, providers providerModels, logger *slog.Logger) {
-	timer := time.NewTimer(vendorModelsFirst)
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-
-		addVendorModels(ctx, subs, providers, logger)
-		timer.Reset(vendorModelsEvery)
-	}
-}
-
-// addVendorModels adds to each subscription provider the models its vendor serves that it does not list, as Codex,
-// OpenClaw, omp and Hermes take a subscription's models from its vendor. A vendor that does not answer, or a runtime
-// with no account logged in, leaves the provider as it is: its list is the fallback.
-func addVendorModels(ctx context.Context, subs servedNames, providers providerModels, logger *slog.Logger) {
-	list, err := providers.ListProviders(ctx)
-	if err != nil {
-		logger.WarnContext(ctx, "the providers could not be read for their vendors' models",
-			slog.String("event", "gateway.vendor_models_failed"), slog.String("error", err.Error()))
-
-		return
-	}
-
-	for _, p := range list {
-		runtime, ok := subscriptionRuntimes[p.Kind]
-		if !ok {
-			continue
-		}
-
-		names, ok := subs.ServedNames(ctx, runtime)
-		if !ok {
-			continue
-		}
-
-		var (
-			added, removed []string
-			err            error
-		)
-
-		if rosterRuntimes[runtime] {
-			added, removed, err = providers.SetProviderModels(ctx, p.Name, names)
-		} else {
-			added, err = providers.AddProviderModels(ctx, p.Name, names)
-		}
-
-		if err != nil {
-			logger.WarnContext(ctx, "a provider was not given its vendor's models",
-				slog.String("event", "gateway.vendor_models_failed"), slog.String("provider", p.Name),
-				slog.String("error", err.Error()))
-
-			continue
-		}
-
-		if len(added) > 0 || len(removed) > 0 {
-			logger.InfoContext(ctx, "a provider was given the models its vendor serves",
-				slog.String("event", "gateway.vendor_models_added"), slog.String("provider", p.Name),
-				slog.String("models", strings.Join(added, ",")), slog.String("removed", strings.Join(removed, ",")))
-		}
-	}
 }

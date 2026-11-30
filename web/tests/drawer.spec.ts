@@ -13,8 +13,7 @@ const bot = (name: string, position: number, mainChat?: string) => ({
   main: name === "coordinator",
   name,
   position,
-  pinned: false,
-  persona: "",
+  instructions: "",
   memory: "",
   memory_limit: 2200,
   skills: [],
@@ -141,20 +140,32 @@ test("≡ opens the app's sidebar from Settings", async ({ page, isMobile }) => 
   await expect(page.getByRole("heading", { name: "What should be built?" })).toBeVisible()
 })
 
-// Scenario: on a phone Settings lists its sections under the desktop sidebar's headings; the owner taps Vault, reads
-// it, and "‹ Settings" brings him back to the list. The sections are no longer a row of tabs.
+// Scenario: on a phone Settings lists its sections under the desktop sidebar's headings, General first with no heading
+// of its own (issue #1377); the owner taps Vault, reads it, and "‹ Settings" brings him back to the list. The sections
+// are no longer a row of tabs.
 test("Settings on a phone is a list of sections", async ({ page, isMobile }) => {
   test.skip(!isMobile, "a desktop opens Settings on a section")
   await fakeServer(page)
   await page.goto("/settings")
 
   const list = page.getByRole("navigation", { name: "Settings" })
-  await expect(list.getByRole("region")).toHaveCount(4)
+  await expect(list.getByRole("region")).toHaveCount(5)
+  await expect(list.getByRole("link").first()).toHaveText("General")
+  await expect(list.getByRole("region", { name: "General" }).getByRole("link")).toHaveText([
+    "General",
+  ])
   await expect(list.getByRole("heading", { level: 2 })).toHaveText([
     "Gateway",
-    "Meetings",
     "Agents",
     "Connections",
+    "Workers",
+  ])
+  await expect(list.getByRole("region", { name: "Preferences" })).toHaveCount(0)
+  await expect(list.getByRole("link", { name: "About you" })).toHaveCount(0)
+  await expect(list.getByRole("link", { name: "Notifications" })).toHaveCount(0)
+  await expect(list.getByRole("region", { name: "Workers" }).getByRole("link")).toHaveText([
+    "Agents",
+    "Machines",
   ])
   await expect(list.getByRole("region", { name: "Connections" }).getByRole("link")).toHaveText([
     "Integrations",

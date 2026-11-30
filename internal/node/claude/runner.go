@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
@@ -60,7 +61,7 @@ type ClaudeRuntime struct {
 	Home string
 	// Exe is the node binary, run as `Exe mcp --dir D`.
 	Exe string
-	// Claude is the claude binary.
+	// Claude is the claude binary; SetCLI changes it while the node runs (issue #919).
 	Claude string
 	// URL is the control plane's base URL: the model gateway a worker calls,
 	// and where its tools ask for a token.
@@ -68,16 +69,37 @@ type ClaudeRuntime struct {
 	// Env is added to each worker's environment (tests).
 	Env        []string
 	closeGrace time.Duration
+
+	mu sync.Mutex
+	// managed says Claude is a copy the node installed and keeps (issue #919).
+	managed bool
 }
 
 var _ runner.Runtime = (*ClaudeRuntime)(nil)
+
+// SetCLI sets the claude binary new Dispatches start, found again once the node installed a new copy, and whether
+// it is the node's own (issue #919). A worker that runs keeps the binary it started with.
+func (rt *ClaudeRuntime) SetCLI(path string, managed bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	rt.Claude, rt.managed = path, managed
+}
+
+func (rt *ClaudeRuntime) cli() (string, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	return rt.Claude, rt.managed
+}
 
 // Prepare checks the offer and readies the account's config dir; the worker
 // gets the initialize request and the first turn.
 func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Launch, error) {
 	o := d.Offer
 
-	if rt.Claude == "" {
+	claude, managed := rt.cli()
+	if claude == "" {
 		return runner.Launch{}, errors.New("claude is not on this node's PATH")
 	}
 
@@ -96,7 +118,7 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 		if o.RoleRouted && o.Profile == "planner" {
 			denied = "AskUserQuestion,WebSearch,WebFetch"
 		}
-		argv := []string{rt.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		argv := []string{claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "manual", "--permission-prompt-tool", "stdio",
 			"--mcp-config", filepath.Join(dir, mcpFile), "--strict-mcp-config", "--disallowedTools", denied}
 		if session := runner.Session(d); session != "" {
@@ -123,7 +145,7 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 			argv = append(argv, "--plugin-dir", plugin)
 		}
 
-		toolEnv, err := agenttool.ForDispatch(rt.Home, rt.Exe, rt.URL, o.Uses, o.AgentKey, runner.Path())
+		toolEnv, err := agenttool.ForDispatch(rt.Home, rt.Exe, rt.URL, o.Uses, o.AgentKey, runner.PathOf(hostEnv))
 		if err != nil {
 			return shim.Spec{}, err
 		}
@@ -132,7 +154,14 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 			return shim.Spec{}, err
 		}
 
-		return shim.Spec{Argv: argv, Env: append(append(rt.env(configDir, credentials), hostEnv...), toolEnv...)}, nil
+		env := rt.env(configDir, credentials)
+		// Claude Code's own updater is off for the node's own copy, which the node updates (issue #919; Orca's
+		// agent-startup-update-prompt.ts sets the same for the sessions it launches); a person's CLI keeps it.
+		if managed {
+			env = append(env, "DISABLE_AUTOUPDATER=1")
+		}
+
+		return shim.Spec{Argv: argv, Env: append(append(env, hostEnv...), toolEnv...)}, nil
 	}
 
 	first, err := json.Marshal(map[string]any{
@@ -213,6 +242,12 @@ func (rt *ClaudeRuntime) credentials(o nodeproto.Offer) ([]string, error) {
 			"ANTHROPIC_DEFAULT_HAIKU_MODEL="+o.Model)
 	}
 
+	// Claude Code cannot learn a gateway model's window: it is told the gateway's (issue #1019), as Settings →
+	// Connect a tool writes it and as t3code (ClaudeAdapterV2.ts) and OpenClaw (cli-backend.ts) set it.
+	if o.ModelContextWindow > 0 {
+		out = append(out, "CLAUDE_CODE_AUTO_COMPACT_WINDOW="+strconv.FormatInt(o.ModelContextWindow, 10))
+	}
+
 	return out, nil
 }
 
@@ -226,7 +261,10 @@ func (rt *ClaudeRuntime) credentials(o nodeproto.Offer) ([]string, error) {
 // (server/drivers/claude-own-memory.ts).
 func (rt *ClaudeRuntime) env(configDir string, credentials []string) []string {
 	out := append([]string{"CLAUDE_CONFIG_DIR=" + configDir}, credentials...)
-	out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+	// Its git instructions and status snapshot are off too: Claude Code rebuilds the snapshot when a session resumes,
+	// which rewrites the cached prefix of every follow-up after a commit; the worker reads git state with its tools
+	// (issue #1019; OpenClaw extensions/anthropic/cli-backend.ts sets it for the same reason).
+	out = append(out, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1",
 		"CLAUDE_CODE_SDK_READS_SESSION_STATE=1",
 		"LANG=C.UTF-8", "MCP_TOOL_TIMEOUT="+strconv.FormatInt(toolTimeout.Milliseconds(), 10))
 

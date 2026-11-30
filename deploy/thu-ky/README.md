@@ -1,0 +1,211 @@
+# The secretary Routines
+
+Two Routines that make the main Bot the owner's secretary: `triage` reads his messages and meetings and keeps his
+Inbox, `brief` tells him what waits on him (issue #1023, part 4 of #838). The owner talks to one Bot: the Routines run
+on the main Bot, which keeps its own persona, and their prompts carry the secretary's rules (owner, 2026-11-23,
+issue #1107; claude-chief-of-staff, Hermes and OpenMausBot each have one main assistant whose scheduled job does the
+triage). Nothing here is built into the server; the server code it relies on is described in `ARCHITECTURE.md`
+(Routines, "Access"; the Inbox's "log in again" items; the meetings' tools).
+
+| File | What it is |
+|---|---|
+| `setup.sh` | Makes or updates the two Routines of a Bot (the main Bot by default) with `hypomnema` commands, as the owner. It makes no Bot. |
+| `triage.md` | The prompt of the `triage` Routine, every 15 minutes, read only: one item per ask from the ask to the work to done (issue #1206), triage per conversation, drafts, meetings, accounts to log in again, a priority and a project on its items that have none, notes that say the need and the plan with every later update a comment (issue #1186), the message lines an item it passes to a project Bot needs, since that Bot may not read his accounts (issue #1229), and what it learns of the owner. |
+| `triage.test.mjs`, `triage-world.mjs`, `triage-run.mjs`, `triage-fake.mjs` | A run of `triage.md` with a real Claude Code against the Bot's tools as an MCP server: a new message on a known item is a comment, not a line of its notes (issue #1186). Only with `HYPOMNEMA_TEST_CLAUDE=claude node --test deploy/thu-ky/triage.test.mjs`; CI skips it. `triage-fake.mjs` is the owner's world the tools answer (below). |
+| `triage-tools.json` | The tools a read run of the triage lists and the Bot's Tools block, as the server gives them; the runs give them to the model. A Go test writes it: `go test ./internal/controlplane/agentapi -run TestTheTriageEvalHasTheBotsTools -update`, and fails while it is not what the server gives. |
+| `triage-cases.json`, `triage.eval.mjs` | The replay cases (issues #1182, #1206), made up, each a world and what the triage must leave, run with `triage.md` and a real model. Only with `THU_KY_EVAL=1 node --test deploy/thu-ky/triage.eval.mjs` on a node with the gateway; CI never runs it. Run it after a change to `triage.md`. `triage-fake.test.mjs` checks the cases and the fake without a model, in CI. |
+| `triage-memory.mjs`, `triage-memory.test.mjs` | The Bot's memory in the replay (issue #1585): each case's notes, and `view`, `create`, `str_replace` and `insert` with the server's paths, limits, results and refusals, in today's layout or the split one (below). It also gives the split's topic list and checks whether a run read a note before it changed the Inbox. The test runs in CI, without a model. |
+| `triage-split.md`, `triage-split-tools.json` | The proposed split's own test inputs (#1468, step 1): the section on the owner's context that replaces `triage.md`'s in a split run, and the memory tool's text for it. Neither is the live prompt or the server's tool. |
+| `new-messages.mjs` | The check of `triage`: counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (issue #1270), and wakes the Bot only when some are left. |
+| `brief.md` | The prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
+
+## Set it up (the owner, on the machine where `hypomnema` is logged in as him)
+
+1. Check that the main Bot reads the accounts the triage needs, and has the tools for it: `hypomnema bots show
+   <the main Bot>` names its Connections and tools; `hypomnema integrations list` names the accounts (such as
+   `lark:me`, `zalo:main`, `whatsapp:<label>`, `telegram:<label>`, `google:<label>`). It needs the `inbox`,
+   `meetings`, `zalo`, `whatsapp` and `telegram` tools; `bots set <the main Bot> --connections …` adds an account.
+2. Run `deploy/thu-ky/setup.sh`. It moves the chat ids of the Bot's `dropChats` into the owner's choices (below),
+   then sets the `triage` Routine of the main Bot, read only (`--bot <name or id>` for another Bot).
+3. The brief is told in the owner's Lark chat with the main Bot, through its Lark Channel. Find that chat with
+   `hypomnema chats --bot <the main Bot's id>`, then run `setup.sh` again with `--brief-chat <chat id>`.
+
+Which chats the triage reads is the owner's choice, per account and chat (issue #1270): the gear on the Inbox page
+opens Chats the secretary reads, a tab per account with a search, kind and state filters and a switch per chat
+(`hypomnema inbox chats [<integration>:<label>]` and `hypomnema inbox chats set <integration>:<label> <chat id>
+on|off` from the terminal). A chat he never set takes its source's default. On Telegram, it is skipped, whatever its
+kind: only the chats he switched on are read (issue #1532), so a new person or group writing to him waits until he
+switches that chat on. On Zalo, WhatsApp and Lark, direct chats and groups are read, a bot's or an official account's
+(by its name or id: Zalo's own accounts, `OA`, official accounts, ads, newsletters, WhatsApp broadcasts; by Lark's
+own kinds) is not. The check takes Telegram's default from `inbox_chats` (`defaults.sources.telegram`); an answer
+without it skips every Telegram chat he never set. A chat switched off is still synced and kept, and a Bot
+reads it when he asks; only the check skips it, before any model. The check reads the choices with `inbox_chats`
+once a run, so the Bot needs the `inbox` tools. When they cannot be read, or the run has no `inbox_chats`, it reads
+none of his chats that run and says so: their marks are kept and read next time, and mail and meetings still are. What
+a run had no room for is carried to the next one with the choices of that run: a chat switched off meanwhile is
+dropped, and so is a carried Telegram chat he never switched on; a carried chat whose choice cannot be read is kept
+for a later run, not printed.
+
+Until 2026-11-27 the check left chats out by `dropChats` of `thu-ky/filters.json`, and the owner added chat ids
+there. `setup.sh` moves them once, before it sets the new check: each exact id (`^<id>$`) of a chat one of his
+accounts has becomes his choice, switched off (`hypomnema inbox chats move [--bot <name or id>]`, which prints what it
+moved, the ids no account has and the patterns that are not one chat's id). Run again, it changes nothing, and a
+chat he switched on since stays on. It fails, and `setup.sh` stops before it sets the check, until every such id is
+stored: while one of his accounts cannot be listed (a Zalo, WhatsApp or Telegram session not open), and for an id none of his
+accounts has, which he takes out of `dropChats` or switches off on the screen once it is listed. Once the control plane has `inbox_chats`, the check no longer reads
+`dropChats`; the field may be removed from `filters.json`.
+
+The owner's own new messages wake the triage too (issue #1182): his "dạ oki chị" to a request for work is work he
+took, and is read even when no one writes after it. So his chats where only he writes would wake it for nothing: his
+Lark chat with the main Bot, where he answers the brief, and his chat with himself (Zalo's "My Documents", his own
+number on WhatsApp). Switch them off on that screen.
+
+The other filters of the check (no-reply senders, how many Lark chats) can be changed without a release: write the
+fields to change into `thu-ky/filters.json` in the Bot's folder (the names are those of `defaults` in
+`new-messages.mjs`). Its state, when each source was last read, is `thu-ky/new-messages.json` there; removing it
+makes the next check look back one hour. A source the check reads for the first time, such as an account given to
+the Bot later (Telegram, issue #1410), looks back one hour too (`firstLookBackMinutes`), so that its older messages
+make no items.
+
+Each run gets a batch the Bot finishes (issue #1101): the check names at most `perRun` conversations (15), and keeps
+the rest as `carry` in its state. Direct chats and conversations that tag the owner (Lark) or name him come first,
+then groups, then chats with only his own new messages, then mail, then meetings. What was carried is named first at the next check, and wakes the Bot even
+when nothing is new, so a backlog such as a first look of a week goes through in turns of 15 minutes. For a group
+message that names him to count as a direct ask, write his names into `ownerNames` of `filters.json` (regular
+expressions, such as `["Đạt", "anh Dat"]`); by default none is looked for.
+
+Telegram is read as WhatsApp is (issue #1410), through `telegram_messages`, with the same marks, gaps and caps
+(`scanMessages`), his own messages counted apart; a forum is one chat. A Telegram chat's kind is the one
+`telegram_chats` gives, from Telegram's own flags: its bots and channels are skipped by default, and a chat named like
+a newsletter stays a group. An item read there has the source `telegram`, keyed by account and chat, with a
+`telegram_message`; the owner's own message (`telegram_sent`) or a person's (`telegram_message`) of that chat closes
+it, as WhatsApp's do. Telegram's account lists no members, so a message in another of its chats is no evidence. Its
+Send replies to the item's message, and tags nobody yet.
+
+Lark lists only a thread's first message among its group's messages; the replies are the thread's (issue #1199). The
+check reads the threads with replies since the last check, found by the threads of the new messages and by Lark's
+message search (the messages of the window, and those that tag the owner), and names each one apart: `chat "X"
+thread omt_… (id oc_…)`. A search Lark refuses is named as a line the check could not read; the rest is still read.
+
+## The replay cases (issue #1206)
+
+Every change to `triage.md` runs the replay cases first, and ships only when all pass. A case is one world and what
+the triage must leave in it:
+
+- the world: `chat` and its `messages` (Zalo, WhatsApp or Telegram, as the server keeps them, a chat with its `kind`:
+  `dm`, `group`, or Telegram's `bot` and `broadcast`), or `chats` with each message's
+  `Chat`; `lark` (`chats`, `messages` of each chat, `threads` each `{ chat, list }`, `users`, as Lark's API gives
+  them); `meetings` (as `meeting_get` gives one); `runs`, the Runs of an item's attempt, each `{ id, pulls }`;
+  `departments`, the owner's, each `{ name, chats }` with the chats he put in it (`{ kind, account, id }`, as the
+  server learns them); `context`, his context note as the run begins, also the note the memory tool reads;
+  `layouts` (the split's cases, below) in its place;
+  `items`, the Inbox before the run, with their history (the owner's comment is an event `commented` by `owner`);
+  `since`, when the check last read.
+- `expect`: `adds`, how many items it adds (a number or `[min, max]`); `some` and `none`, items it adds or must not
+  (by `why_open`, `state`, `due`, `text`, a regular expression); `done`, items it closes (`done_by` `me`, `person`
+  or `bot`, and the `evidence`); `dropped`; `open`, items left open; `final`, an item as it ends (`why_open`, `state`,
+  `due`, `due_text`, `project`, a department's name or "" for none); `count`, how many open items end so; `comments`,
+  an item it comments on; `unmoved`, items not moved to someone; `unseen`, words the check's lines must not hold (a
+  chat it skips before any model).
+
+The world keeps the server's rules a case depends on, with its words: a Bot closes as its own only work it did on the item, a
+Run of the world's `runs` or its pull request (the owner's answer or his comment on the item closes it, for him); only an ask it
+added becomes his promise; an `inbox_add` without a `key` is a new item each time, and a case counts every item the
+run made. The repository is public, so its cases are made up. The real ones, from the owner's chats, are kept in the
+main Bot's folder on zm, `thu-ky/triage-cases.real.json`, in the same form (owner, 2026-11-27), and run there:
+`THU_KY_EVAL=1 THU_KY_CASES=<that file> node --test deploy/thu-ky/triage.eval.mjs`. `THU_KY_PROMPT=<file>` runs
+another prompt, such as main's `triage.md` for a baseline; `HYPOMNEMA_TEST_CLAUDE_MODEL` the main Bot's model when the
+gateway's key allows it.
+
+The live prompt changes only when the owner runs `setup.sh` again after a release.
+
+### Topic notes: today's layout and the split (issue #1585)
+
+Step 1 of #1468's plan to split the owner's context into a core and topic notes: the replay can show whether a run
+reads the right note. It runs no model in CI, and changes neither `triage.md` nor the server.
+
+- The memory tool answers from the world's notes as the server does
+  (`internal/controlplane/orchestration/memorystore/notes.go`, behind `agentapi/memory.go`'s read-run gate): a path
+  under `/memories` at most two levels deep, a note at most 8,192 bytes, the server's words for each result and
+  refusal. A read run is refused `delete` and `rename`. A run's changes stay in its own world.
+- `THU_KY_LAYOUT=today` (the default): a run may change only `/memories/context/owner.md`, as the server allows
+  today (`ReadRunMayChange`). A case's `context` is that note, and the prompt is built as before.
+- `THU_KY_LAYOUT=split`: a run may also change the notes directly under `/memories/context/`, never `MEMORY.md`,
+  `USER.md` or another note (#1468 decision 5, inference). The prompt gives the core, then the topic notes (each
+  one's path, and the `title`, `description` and `aliases` of its frontmatter; at most 40 topics or 2,000
+  characters), and `triage-split.md` in place of `triage.md`'s section on the owner's context. The memory tool's text
+  is `triage-split-tools.json`'s.
+- Cases 31 to 39 have `layouts`: `today` and `split`, each with its `notes` (by path under `/memories`) and its
+  memory `expect`. Both layouts hold the same entry lines, so a difference cannot come from a missing fact. Their
+  memory expectations: `read`, notes the run reads with `view` before its first Inbox change (or the first change
+  matching `change`, a regular expression), or before it ends when it changes nothing; `has` and `lacks`, a regular
+  expression a note holds or does not at the end; `keep`, lines some note still holds; `placed`, a new fact that is
+  in a note or that the answer says did not fit; `never`, commands the run must not try. They are judged only with a
+  model (`triage.eval.mjs`), which the owner approves separately (step 2).
+- The test prompt keeps the order it had before this split (the owner's context after the check's output, under a
+  bare heading), while the server puts the context first with a line on where it is from (`promptNotice`). Both
+  layouts share that order, so it does not decide a comparison.
+
+## The owner's context (issue #1119)
+
+The Bot keeps what it learns of the owner in one note of its memory, `/memories/context/owner.md`: his people (role,
+relation, language, how he addresses them), his recurring processes ("when ThanhTV sends a CV, it goes to cô Laura's
+candidate sheet"), his links, projects and teams, each entry with where it was learned.
+
+- Every run of the Bot's Routines, `triage` and `brief` included, begins with the note as it was when the run began
+  (as Hermes gives its `USER.md` at a session's start).
+- `triage` enriches it itself: a fact an item needs and the note lacks is looked up with its read tools; what the
+  owner changed in his Inbox since the last run (an item he added, dropped, edited or reopened) is read as a rule it
+  missed, the check naming that moment (`woke` in its state); and at its end the run writes what it learned. It is
+  the one part of the Bot's memory a read run may change.
+- It holds at most 8,192 bytes, a note's limit: a change past it is refused, so the Bot merges and prunes.
+- The owner reads and edits it on the Bot's page, under Notes (a read run cannot write the Bot's folder, so it is
+  not a file of the Files panel), or asks the Bot in a chat to change it. Nothing is to be made for it: the first
+  run that learns something creates it.
+
+## Turn the Thư ký Bot off
+
+Until 2026-11-23 these Routines ran on a Bot of their own, "Thư ký", made by an earlier `setup.sh`. Once the main
+Bot's `triage` runs:
+
+- `hypomnema routines list --bot "Thư ký"` gives its Routines' ids; `hypomnema routines pause <id>` stops each, and
+  `hypomnema routines rm <id>` removes one with its runs.
+- Its Lark Channel, if one was set: `hypomnema channels lark set thu-ky --off`.
+- The Bot itself, once nothing of it is wanted: `hypomnema bots rm "Thư ký"` (refused while Routines or Lark Channels
+  use it).
+
+Its Inbox items stay: the Inbox is the owner's, not the Bot's.
+
+## Once: the temporary morning-brief's list
+
+Before these Routines, a temporary `morning-brief` Routine of the main Bot kept its own list,
+`files/morning/open.md` in the main Bot's folder. Before removing it, move its open items into the Inbox, once:
+
+1. In a chat with the main Bot, ask it to read `files/morning/open.md` and, for each line still open, look in the
+   Inbox (`inbox_list`) and add what is not there yet with `inbox_add`, from that chat, with the source and the
+   quote the line names; a line it cannot place is proposed.
+2. Check the items it added (the Inbox page, or `hypomnema inbox list --state proposed,open`).
+3. Remove the Routine: `hypomnema routines list` gives the id of `morning-brief`, `hypomnema routines rm <id>`
+   removes it. The file may stay as it is or be removed by hand.
+
+## The two-day trial (owner, 2026-11-21)
+
+Run it on zm for two days before relying on it. Each day, look at the items it added (the Inbox page, or
+`hypomnema inbox list --state proposed,open --stale`) and at its drafts (Needs you), and at what each run read and
+did (the `triage` Routine's runs, each with its chat).
+
+## Turn it off
+
+- `hypomnema routines list --bot <the Bot>` gives the Routines' ids.
+- `hypomnema routines pause <id>` stops one; `hypomnema routines resume <id>` starts it again.
+- `hypomnema routines rm <id>` removes one with its runs.
+
+## What it can and cannot do
+
+- In `triage`'s runs, and in its check, the Bot reads the owner's accounts it was given and writes only to the
+  Inbox and to its note of the owner's context: every send and every write outside the control plane is refused at
+  once, never asked (read-only Routines, #956). This is what keeps the triage from sending, now that the Bot also
+  has send tools for its chats.
+- In the Bot's chats, its Lark chat with the owner included, a send waits for the owner's approval, as for any of
+  its work there.
+- A broken account is one "Log in again: <account>" item, kept and closed by the server from the Bot's reads.

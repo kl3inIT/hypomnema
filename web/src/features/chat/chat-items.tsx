@@ -25,7 +25,7 @@ import { MuseCard } from "@/features/muse/muse-card"
 import { isMuseAsk } from "@/features/muse/muse-state"
 import { SetupChangeCard } from "@/features/bots/setup-change-card"
 import { TakeCard } from "@/features/takes/take-card"
-import { takeOfCall } from "@/features/takes/take-state"
+import { startsATake, takeOfCall } from "@/features/takes/take-state"
 import { RunCard, SetUpCard } from "@/features/routines/chat-cards"
 import { cn } from "@/lib/utils"
 
@@ -222,7 +222,7 @@ function Notice({ message }: { message: ChatMessage }) {
       )}
     >
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-      <span className="flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
+      <span className="chat-plain-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
         {detail && <span className="max-w-80 truncate opacity-70">·&nbsp;{detail}</span>}
@@ -265,7 +265,8 @@ function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
   const expanded = live || open
   // A page the Bot opened shows as a card under its work, seen when the work is folded (issue #703); so does Muse's
   // answer to a question the Bot asked it (issue #782).
-  // A take the Bot started filming shows as a card that follows it to the end (issue #817).
+  // A take the Bot started filming, of the phone or of its tab, shows as a card that follows it to the end (issues
+  // #817, #1189).
   const pages = steps.flatMap((s) => {
     if (s.kind !== "tool") return []
     if (s.name === browserOpen && s.result && !s.result.error) {
@@ -275,7 +276,7 @@ function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
       return [<MuseCard key={`muse-${s.key}`} output={s.result.output} error={s.result.error} />]
     }
     const take =
-      s.name === "video_start" && s.result && !s.result.error && takeOfCall(s.args, s.result.output)
+      startsATake(s.name) && s.result && !s.result.error && takeOfCall(s.args, s.result.output)
 
     return take ? [<TakeCard key={`take-${s.key}`} take={take} />] : []
   })
@@ -405,7 +406,11 @@ function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
 
   const label = (
     <span
-      className={cn("block truncate", !r && "live-tool-shine", failedCall && "text-destructive")}
+      className={cn(
+        "block truncate",
+        !r && "live-tool-shine",
+        failedCall && "chat-plain-surface text-destructive",
+      )}
     >
       {verb && (
         <span className={cn("font-medium", !failedCall && "text-foreground/80")}>{verb}</span>
@@ -491,7 +496,7 @@ function ToolDetail({
         aria-label="Output"
         className={cn(
           "max-h-64 cursor-text overflow-auto font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap select-text",
-          error ? "text-destructive" : "text-secondary-label",
+          error ? "chat-plain-surface text-destructive" : "text-secondary-label",
         )}
       >
         {shown.text || "(no output)"}
@@ -502,7 +507,7 @@ function ToolDetail({
         <button
           type="button"
           onClick={() => setAll(true)}
-          className="self-start text-xs font-medium text-primary hover:underline"
+          className="chat-plain-surface self-start text-xs font-medium text-primary hover:underline"
         >
           Show all ({(output ?? "").length.toLocaleString("en")} characters)
         </button>

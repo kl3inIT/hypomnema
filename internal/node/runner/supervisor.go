@@ -35,6 +35,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/tempns"
@@ -131,7 +133,10 @@ type Supervisor struct {
 	// Dispatch's temp directory as /tmp and /var/tmp (issue #895); off: with
 	// TMPDIR only.
 	Isolation tempns.Isolation
-	Logger    *slog.Logger
+	// Memory runs each worker, with its shim, in a systemd scope of its own inside the node's workers' slice,
+	// under the memory ceiling the control plane sends (issue #1313); off: in the daemon's own cgroup, as before.
+	Memory memlimit.Limit
+	Logger *slog.Logger
 
 	mu   sync.Mutex
 	jobs map[string]*Worker
@@ -153,10 +158,26 @@ type Worker struct {
 	// when it is taken for one that never started.
 	shimBy time.Time
 
+	// adopted says an earlier daemon started the worker: its shim may run outside the workers' slice and is moved
+	// into its scope (issue #1313, review round 1).
+	adopted bool
+	// started says the journal reader has durably queued the start report, or an earlier reader did; startFailure
+	// is why it could not, and stoppedUnstarted that the worker was stopped for it.
+	started          bool
+	startFailure     string
+	stoppedUnstarted bool
+
 	mu       sync.Mutex
 	pid      int
-	started  bool
 	stopping bool
+	// scope is the cgroup directory of the worker's scope in the workers' slice, once found or made; scopeTried
+	// says it was tried; scopeRead is when its memory.events was read last, and oomKills the count read there.
+	scope      string
+	scopeTried bool
+	scopeRead  time.Time
+	oomKills   int64
+	// uncontained says why an adopted worker could not be put in its scope; it was stopped for it.
+	uncontained string
 }
 
 // ID is the worker's Dispatch.
@@ -170,14 +191,32 @@ func (w *Worker) Logger() *slog.Logger { return w.logger }
 
 // Started reports the worker started with the CLI's session, once.
 func (w *Worker) Started(ctx context.Context, session string) {
-	w.mu.Lock()
-	first := !w.started
-	w.started = true
-	w.mu.Unlock()
-
-	if first {
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), session))
+	if w.started {
+		return
 	}
+
+	pid := w.shimPID()
+	if pid == 0 {
+		// During adoption the shim may write its PID and the CLI's first line after our initial read.
+		var err error
+		pid, err = shim.PID(w.dir)
+		if err != nil {
+			w.startFailed(ctx, err)
+			return
+		}
+	}
+
+	if err := w.r.Started(ctx, "shim:"+strconv.Itoa(pid), session); err != nil {
+		w.startFailed(ctx, err)
+		return
+	}
+
+	w.started = true
+}
+
+func (w *Worker) startFailed(ctx context.Context, err error) {
+	w.startFailure = "the start report could not be queued: " + err.Error()
+	w.Report(ctx, err)
 }
 
 func (w *Worker) shimPID() int {
@@ -292,13 +331,27 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	var hostEnv []string
 
 	if o.Repo != "" {
-		src, err := s.repoSource(o)
+		// The node's own clone and fetch use a fresh token of the owner's GitHub App when the offer is the App's,
+		// which carries none (issue #1262).
+		src, err := s.freshSource(ctx, o)
 		if err != nil {
 			return err
 		}
 
-		// The worker's git, gh and glab act with the host's token, when the offer carried one.
-		hostEnv = src.Env
+		// The worker's git, gh and glab act with the host's token, when the offer carried one, and commit as the
+		// account it belongs to (issue #991).
+		hostEnv = src.WorkerEnv()
+
+		// With the App, no token goes into the worker's environment, nor into its spec, which keeps it: its gh and
+		// git ask for a fresh one at each call instead (issue #1262, review round 1).
+		if o.GitHubApp {
+			app, err := githubapp.Prepare(dir, s.Exe, s.URL, o.AgentKey, Path())
+			if err != nil {
+				return err
+			}
+
+			hostEnv = append(githubapp.WithoutHostToken(hostEnv), app...)
+		}
 
 		maker := s.Worktrees
 		maker.TempDir, maker.Isolation = temp, s.Isolation
@@ -317,6 +370,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	spec.Dir = o.Worktree
 	spec.Env = tempEnv(spec.Env, temp)
+	spec.MemoryScope = s.Memory.On()
 	if s.Isolation.On() {
 		spec.Argv, spec.Bwrap = s.Isolation.Wrap(spec.Argv, temp), true
 	}
@@ -340,6 +394,12 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			return err
 		}
 	}
+	// The worker asks several decisions only of a control plane that keeps them (issue #1219).
+	if o.QuestionParts {
+		if err := bridge.EnableQuestionParts(bridge.Dir(dir)); err != nil {
+			return err
+		}
+	}
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -352,7 +412,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return err
 	}
 	socketDir := s.socketDir(d.ID)
-	pid, err := shim.Start(s.Exe, socketDir)
+	pid, err := shim.Start(s.Exe, socketDir, s.Memory.Scope(d.ID, o.MemoryLimit)...)
 	if err != nil {
 		_ = shim.RevokeLaunch(dir)
 		return err
@@ -417,7 +477,9 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	_, state := readCheckpoint(dir)
 	w := &Worker{
-		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), started: true, offer: d.Offer,
+		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
+		started: d.StartQueued,
+		adopted: true,
 	}
 
 	pid, err := shim.PID(dir)
@@ -427,7 +489,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			slog.String("event", "node.adopt_without_pid"), slog.String("dispatch_id", d.ID),
 			slog.String("error", err.Error()))
 
-		w.started, w.shimBy = false, time.Now().Add(socketWait)
+		w.shimBy = time.Now().Add(socketWait)
 	}
 
 	w.pid = pid
@@ -507,11 +569,22 @@ func (s *Supervisor) Release(id string) {
 		_ = shim.RevokeLaunch(dir)
 	}
 
+	memlimit.StopHolder(dir)
 }
 
-// Asked records the control plane's id for a question the worker asked.
+// Asked records the control plane's id for a question the worker asked. The
+// daemon's session applies the control plane's acknowledgement apart from the
+// relay, so it may come before the relay has marked the question with its
+// report id (issue #1506): it is kept by report id first, and the relay reads
+// it after its mark, so the id is recorded whichever comes first.
 func (s *Supervisor) Asked(id, reportID, questionID string) {
 	dir := bridge.Dir(s.dir(id))
+
+	if err := bridge.Acknowledge(dir, reportID, questionID); err != nil {
+		s.Logger.Warn("recording a question's id",
+			slog.String("event", "node.question_ack_failed"), slog.String("dispatch_id", id),
+			slog.String("error", err.Error()))
+	}
 
 	qs, err := bridge.Questions(dir)
 	if err != nil {
@@ -522,6 +595,20 @@ func (s *Supervisor) Asked(id, reportID, questionID string) {
 		if r, _ := bridge.Marked(dir, q.Seq, "report"); r == reportID {
 			_ = bridge.Mark(dir, q.Seq, "question", questionID)
 		}
+	}
+}
+
+// Refused records that the control plane refused for good the question the
+// worker asked with reportID, and why: the worker's waiting ask ends with that
+// reason (issue #1518), as Omnara fails a waiting call whose report was
+// rejected for good (client_socket.go:1322-1366 at 2ef7f95). It is kept by
+// report id, as Asked keeps an id, so it holds whether or not the relay has
+// marked the question yet.
+func (s *Supervisor) Refused(id, reportID, reason string) {
+	if err := bridge.Reject(bridge.Dir(s.dir(id)), reportID, reason); err != nil {
+		s.Logger.Warn("recording a question's refusal",
+			slog.String("event", "node.question_refusal_failed"), slog.String("dispatch_id", id),
+			slog.String("error", err.Error()))
 	}
 }
 
@@ -560,15 +647,59 @@ func (s *Supervisor) Answer(id string, q nodeproto.Question) {
 	}
 }
 
+// answerText is the answer a waiting `ask` returns: the chosen option and
+// its text, and for a question of several decisions each one's, after its
+// header (issue #1219), as opencode tells its model each question with its
+// answer (packages/core/src/tool/plugin/question.ts:38-46).
 func answerText(q nodeproto.Question) string {
-	a := q.Answer
-	label := ""
-
-	if a.Option != nil && *a.Option >= 0 && *a.Option < len(q.Options) {
-		label = q.Options[*a.Option].Label
+	ds := decisions(q)
+	if len(ds) == 1 {
+		return ds[0].answer
 	}
 
-	return strings.TrimSpace(label + " " + a.Text)
+	out := make([]string, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, d.header+": "+d.answer)
+	}
+
+	return strings.Join(out, "\n")
+}
+
+// decision is one decision of an answered question, with its answer.
+type decision struct {
+	header, text, answer string
+}
+
+// decisions are an answered question's decisions in order: the first, then
+// the more, each with the answer at its place. A question asked before issue
+// #1219 is one.
+func decisions(q nodeproto.Question) []decision {
+	if q.Answer == nil {
+		return nil
+	}
+
+	out := []decision{{header: q.Header, text: q.Text, answer: choiceText(q.Options, q.Answer.Option, q.Answer.Text)}}
+
+	for i, p := range q.More {
+		var c nodeproto.Choice
+		if i < len(q.Answer.More) {
+			c = q.Answer.More[i]
+		}
+
+		out = append(out, decision{header: p.Header, text: p.Text, answer: choiceText(p.Options, c.Option, c.Text)})
+	}
+
+	return out
+}
+
+func choiceText(options []nodeproto.Option, option *int, text string) string {
+	label := ""
+
+	if option != nil && *option >= 0 && *option < len(options) {
+		label = options[*option].Label
+	}
+
+	return strings.TrimSpace(label + " " + text)
 }
 
 // relay submits the questions the worker asked that the daemon has not.
@@ -581,8 +712,25 @@ func relay(ctx context.Context, w *Worker) {
 	}
 
 	for _, q := range qs {
-		if _, sent := bridge.Marked(dir, q.Seq, "report"); sent {
+		if reportID, sent := bridge.Marked(dir, q.Seq, "report"); sent {
+			recordAcknowledged(dir, q.Seq, reportID)
+
 			continue
+		}
+
+		if w.adopted && !w.started {
+			// A question proves the CLI ran, even if an older daemon checkpointed its start line without reporting it.
+			w.Started(ctx, "")
+			if !w.started {
+				// No question goes ahead of its start, and the worker would wait on it for ever: it is stopped,
+				// and ends start_failed with the reason (review round 1 of PR #1467).
+				if !w.stoppedUnstarted {
+					w.stoppedUnstarted = true
+					w.Report(ctx, shim.Stop(ctx, w.socketDir, w.startFailure))
+				}
+
+				return
+			}
 		}
 
 		reportID, err := w.r.Ask(ctx, q.Ask)
@@ -593,6 +741,20 @@ func relay(ctx context.Context, w *Worker) {
 		}
 
 		_ = bridge.Mark(dir, q.Seq, "report", reportID)
+		recordAcknowledged(dir, q.Seq, reportID)
+	}
+}
+
+// recordAcknowledged marks a sent question with the control plane's id once
+// Asked has kept it, for an acknowledgement that came before the question's
+// report mark (issue #1506).
+func recordAcknowledged(dir string, seq int, reportID string) {
+	if _, known := bridge.Marked(dir, seq, "question"); known {
+		return
+	}
+
+	if questionID, ok := bridge.Acknowledged(dir, reportID); ok {
+		_ = bridge.Mark(dir, seq, "question", questionID)
 	}
 }
 
@@ -605,14 +767,13 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 	poller, polls := w.turn.(turnPoller)
 
 	for {
-		relay(ctx, w)
-
 		n, err := readFrom(ctx, w, offset, polls)
 		offset += n
 
 		if n > 0 {
 			writeCheckpoint(w.dir, offset, w.turn.State())
 		}
+		relay(ctx, w)
 		s.relayPublish(ctx, w)
 
 		if err != nil {
@@ -640,6 +801,8 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 			}
 
 		}
+		s.watchScope(ctx, w)
+
 		forceStopping := false
 		if polls && ctx.Err() == nil {
 			changed, reason := poller.Poll(ctx, w, n == 0 && err == nil)
@@ -732,9 +895,10 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	s.forget(w)
 
 	w.mu.Lock()
-	stopping, started := w.stopping, w.started
+	stopping := w.stopping
 	w.mu.Unlock()
 
+	started := w.started
 	res := w.turn.Result()
 
 	code := exit.Code
@@ -744,17 +908,32 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		ex = nodeproto.Exit{Kind: "signaled", Signal: exit.Signal}
 	}
 
-	switch {
-	case stopping:
+	// A process of the worker the kernel killed for memory makes the exit's reason oom_killed, whichever process
+	// it was, as containerd says OOMKilled for a container whose child was (internal/cri/server/events.go:197-200).
+	// The count is the shim's, read in its scope as it exited, or what the Supervisor read of the scope while the
+	// worker ran, for a shim that could not count it (one an earlier daemon started, one the kernel killed).
+	kills := max(exit.OOMKills, s.scopeKills(w))
+	if kills > 0 && !stopping {
+		ex.Reason = nodeproto.ExitOOMKilled
+		s.endedForMemory(ctx, w, started, oomSummary(kills), ex, res)
+
+		return
+	}
+
+	w.mu.Lock()
+	uncontained := w.uncontained
+	w.mu.Unlock()
+
+	if uncontained != "" && !stopping {
+		s.endedUncontained(ctx, w, started, uncontained, ex, res)
+
+		return
+	}
+
+	if stopping {
 		if !exit.Unconfirmed {
 			w.Report(ctx, w.r.Stopped(ctx))
 		}
-
-		return
-	case !started && !res.Done:
-		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
-			Class: "start_failed", Summary: FirstLine(res.Failure, exit.Error, stderr(w.dir)), Exit: ex,
-		}))
 
 		return
 	}
@@ -764,7 +943,15 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		w.Report(ctx, err)
 	}
 
+	if w.adopted && !started && (finished || res.Done) {
+		w.Started(ctx, "")
+		started = w.started
+	}
+
 	switch {
+	case !started && (!res.Done || w.adopted):
+		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
+		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{Class: "start_failed", Summary: summary, Exit: ex}))
 	case finished:
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
 			Summary: final.Summary, Evidence: final.Evidence, Gate: final.Gate, Exit: ex, Usage: res.Usage,
@@ -775,6 +962,212 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	default:
 		w.Report(ctx, w.r.Finished(ctx, w.turn.Outcome(ex)))
 	}
+}
+
+// endedForMemory ends a worker one of whose processes the kernel killed for memory the same way whenever it
+// happened (issue #1313, review round 1): it failed (worker_error), as Kubernetes takes an OOMKilled container for
+// a failure even when it exited 0 (pkg/kubelet/kuberuntime/helpers.go:170-177). The kill comes first in the summary,
+// then what the worker said, its finish report's summary and evidence included. A worker killed before its CLI said
+// it started did run: it is reported started first, so it does not end as a start that failed.
+func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool, oom string, ex nodeproto.Exit,
+	res Result,
+) {
+	// An adopted worker counts as started on the node, but the control plane may not have been told: an earlier
+	// daemon may have ended before its started report went (review round 2). It is said again; a control plane
+	// that knows already refuses it, which changes nothing.
+	switch {
+	case !started:
+		w.Started(ctx, "")
+	case w.adopted:
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), ""))
+	}
+
+	f := nodeproto.Finished{Class: "worker_error", Exit: ex, Usage: res.Usage}
+	said := res.Failure
+
+	final, finished, err := bridge.Finished(bridge.Dir(w.dir))
+	if err != nil {
+		w.Report(ctx, err)
+	}
+
+	if finished {
+		said, f.Evidence = final.Summary, final.Evidence
+		if final.Gate != nil {
+			said = strings.TrimSpace(said + "\n\nIt ended to ask: " + final.Gate.Text)
+		}
+	}
+
+	f.Summary = withOOM(oom, said)
+	w.Report(ctx, w.r.Finished(ctx, f))
+}
+
+// scopeEvery is how often a worker's scope's memory.events is read while it runs.
+const scopeEvery = time.Second
+
+// watchScope keeps a worker in its scope of the workers' slice and reads that scope's kills for memory while it runs
+// (issue #1313). A worker an earlier daemon started outside the slice, before the node limited its workers or before
+// it updated itself, is moved into its own scope there (memlimit.Limit.Adopt), so no worker runs outside the
+// ceiling; one this daemon started is already in it. A move that fails is logged and not tried again.
+func (s *Supervisor) watchScope(ctx context.Context, w *Worker) {
+	if !s.Memory.On() {
+		return
+	}
+
+	w.mu.Lock()
+	pid, tried, dir, due := w.pid, w.scopeTried, w.scope, time.Since(w.scopeRead) >= scopeEvery
+	w.mu.Unlock()
+
+	if pid <= 0 {
+		return
+	}
+
+	if !tried {
+		var err error
+		if w.adopted {
+			dir, err = s.adoptScope(ctx, w, pid)
+		} else {
+			dir, err = memlimit.ScopeOf(pid)
+		}
+
+		switch {
+		case err != nil && w.adopted:
+			// An adopted worker that could not be put under the ceiling, or was left frozen, does not run on: it is
+			// stopped and fails, saying why (review round 3).
+			s.Logger.ErrorContext(ctx, "could not put an adopted worker in its scope of the workers' slice; stopping it",
+				slog.String("event", "node.memory_scope_failed"), slog.String("dispatch_id", w.id),
+				slog.String("error", err.Error()))
+
+			w.mu.Lock()
+			w.uncontained = err.Error()
+			w.mu.Unlock()
+
+			w.Report(ctx, shim.Stop(ctx, w.socketDir, "the worker could not be moved into the workers' slice"))
+		case err != nil:
+			s.Logger.WarnContext(ctx, "could not put a worker in its scope of the workers' slice",
+				slog.String("event", "node.memory_scope_failed"), slog.String("dispatch_id", w.id),
+				slog.String("error", err.Error()))
+		case w.adopted:
+			s.Logger.InfoContext(ctx, "moved an adopted worker into its scope of the workers' slice",
+				slog.String("event", "node.memory_scope_adopted"), slog.String("dispatch_id", w.id),
+				slog.String("cgroup", dir))
+		}
+
+		w.mu.Lock()
+		w.scopeTried, w.scope = true, dir
+		w.mu.Unlock()
+	}
+
+	if dir != "" && (due || !tried) {
+		s.readScope(w, dir)
+	}
+}
+
+// adoptScope moves a worker an earlier daemon started into its scope, with a holder that keeps the scope until the
+// worker's end is read (memlimit.Holder): its shim may not count kills for memory itself. The recorded holder, if
+// still alive, is included in the move so adoption can resume after a daemon dies.
+func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string, error) {
+	holder, err := memlimit.StartHolder(w.dir)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "could not start the holder of an adopted worker's scope",
+			slog.String("event", "node.memory_scope_holder_failed"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
+	}
+
+	tree := func() []int {
+		pids := shim.Tree(pid)
+		if holder.PID > 0 && len(pids) > 0 {
+			pids = append(pids, holder.PID)
+		}
+
+		return pids
+	}
+
+	dir, err := s.Memory.Adopt(ctx, w.id, w.offer.MemoryLimit, tree)
+	if dir == "" {
+		memlimit.StopHolder(w.dir)
+	}
+
+	return dir, err
+}
+
+// readScope reads the kills for memory in a worker's scope, keeping the largest count seen.
+func (s *Supervisor) readScope(w *Worker, dir string) {
+	n, err := memlimit.ScopeOOMKills(dir)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.scopeRead = time.Now()
+	if err == nil && n > w.oomKills {
+		w.oomKills = n
+	}
+}
+
+// scopeKills is the kills for memory read in the worker's scope, read once more as it ended, then lets the scope go:
+// an adopted worker's scope is kept by its holder until this read, so a kill its shim did not count is not lost when
+// the worker's last process exits (issue #1313, review round 2).
+func (s *Supervisor) scopeKills(w *Worker) int64 {
+	w.mu.Lock()
+	dir := w.scope
+	w.mu.Unlock()
+
+	if dir == "" {
+		dir = memlimit.HeldScope(w.dir)
+	}
+
+	if dir != "" {
+		s.readScope(w, dir)
+	}
+
+	memlimit.StopHolder(w.dir)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.oomKills
+}
+
+// endedUncontained ends an adopted worker the Supervisor stopped because it could not put it in its scope of the
+// workers' slice (review round 3): it failed, and says why. As after a kill for memory, the control plane is told it
+// started first, which it refuses when it knew.
+func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bool, why string, ex nodeproto.Exit,
+	res Result,
+) {
+	switch {
+	case !started:
+		w.Started(ctx, "")
+	case w.adopted:
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), ""))
+	}
+
+	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+		Class: "worker_error", Exit: ex, Usage: res.Usage,
+		Summary: "the worker could not be moved into " + nodeproto.WorkerSlice + ": " + why,
+	}))
+}
+
+// oomSummary names a kill for memory in a Dispatch's result (issue #1313).
+func oomSummary(kills int64) string {
+	what := "a process"
+	if kills > 1 {
+		what = strconv.FormatInt(kills, 10) + " processes"
+	}
+
+	return nodeproto.ExitOOMKilled + ": the kernel killed " + what + " of this worker for memory, at the limit of " +
+		"the node's workers (" + nodeproto.WorkerSlice + ") or of its profile's limits.memory"
+}
+
+// withOOM is the summary of a worker killed for memory: the kill, then what was said besides, if anything.
+func withOOM(oom, said string) string {
+	if oom == "" {
+		return said
+	}
+
+	if said = strings.TrimSpace(said); said == "" {
+		return oom
+	}
+
+	return oom + "\n\n" + said
 }
 
 func stderr(dir string) string {
@@ -806,16 +1199,11 @@ type checkpoint struct {
 	Turn   json.RawMessage `json:"turn,omitempty"`
 }
 
-// readCheckpoint reads the offset file: a checkpoint, or the bare offset a
-// daemon before issue #403 wrote.
+// readCheckpoint reads the offset file's checkpoint.
 func readCheckpoint(dir string) (int64, []byte) {
 	raw, err := os.ReadFile(filepath.Join(dir, offsetFile)) //nolint:gosec // the runner's own directory
 	if err != nil {
 		return 0, nil
-	}
-
-	if n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); err == nil {
-		return n, nil
 	}
 
 	var c checkpoint
@@ -824,12 +1212,6 @@ func readCheckpoint(dir string) (int64, []byte) {
 	}
 
 	return c.Offset, c.Turn
-}
-
-func readOffset(dir string) int64 {
-	n, _ := readCheckpoint(dir)
-
-	return n
 }
 
 func writeCheckpoint(dir string, n int64, state []byte) {

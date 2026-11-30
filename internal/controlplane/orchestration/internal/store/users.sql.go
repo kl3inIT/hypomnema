@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
 
 const deleteExpiredWebSessions = `-- name: DeleteExpiredWebSessions :exec
@@ -18,40 +19,35 @@ func (q *Queries) DeleteExpiredWebSessions(ctx context.Context, now int64) error
 	return err
 }
 
-const deleteWebSession = `-- name: DeleteWebSession :exec
-DELETE FROM web_sessions WHERE id = ?1
-`
-
-func (q *Queries) DeleteWebSession(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteWebSession, id)
-	return err
-}
-
-const deleteWebSessionsOfUser = `-- name: DeleteWebSessionsOfUser :exec
-DELETE FROM web_sessions WHERE user_id = ?1
-`
-
-func (q *Queries) DeleteWebSessionsOfUser(ctx context.Context, userID string) error {
-	_, err := q.db.ExecContext(ctx, deleteWebSessionsOfUser, userID)
-	return err
-}
-
-const extendWebSession = `-- name: ExtendWebSession :exec
-UPDATE web_sessions SET expires_at = ?1 WHERE id = ?2
+const extendWebSession = `-- name: ExtendWebSession :execrows
+UPDATE web_sessions SET expires_at = ?1, last_used_at = ?2
+WHERE id = ?3 AND revoked_at IS NULL AND expires_at <= CAST(?4 AS INTEGER)
 `
 
 type ExtendWebSessionParams struct {
 	ExpiresAt int64
+	Now       sql.NullInt64
 	ID        string
+	Before    int64
 }
 
-func (q *Queries) ExtendWebSession(ctx context.Context, arg ExtendWebSessionParams) error {
-	_, err := q.db.ExecContext(ctx, extendWebSession, arg.ExpiresAt, arg.ID)
-	return err
+// A session in use: its end moves and its last use is written, at most once an hour, and never on a revoked one;
+// of requests that read the same end, only the first writes (issue #996).
+func (q *Queries) ExtendWebSession(ctx context.Context, arg ExtendWebSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, extendWebSession,
+		arg.ExpiresAt,
+		arg.Now,
+		arg.ID,
+		arg.Before,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getUserByName = `-- name: GetUserByName :one
-SELECT id, name, password_hash, created_at, updated_at FROM users WHERE name = ?1
+SELECT id, name, password_hash, created_at, updated_at, chat_background FROM users WHERE name = ?1
 `
 
 func (q *Queries) GetUserByName(ctx context.Context, name string) (User, error) {
@@ -63,14 +59,26 @@ func (q *Queries) GetUserByName(ctx context.Context, name string) (User, error) 
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ChatBackground,
 	)
 	return i, err
+}
+
+const getUserChatBackground = `-- name: GetUserChatBackground :one
+SELECT chat_background FROM users WHERE id = ?1
+`
+
+func (q *Queries) GetUserChatBackground(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getUserChatBackground, id)
+	var chat_background string
+	err := row.Scan(&chat_background)
+	return chat_background, err
 }
 
 const getWebSessionByHash = `-- name: GetWebSessionByHash :one
 SELECT s.id, s.user_id, s.expires_at, u.name AS user_name
 FROM web_sessions s JOIN users u ON u.id = s.user_id
-WHERE s.secret_hash = ?1
+WHERE s.secret_hash = ?1 AND s.revoked_at IS NULL
 `
 
 type GetWebSessionByHashRow struct {
@@ -138,7 +146,7 @@ func (q *Queries) InsertWebSession(ctx context.Context, arg InsertWebSessionPara
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, name, password_hash, created_at, updated_at FROM users ORDER BY name
+SELECT id, name, password_hash, created_at, updated_at, chat_background FROM users ORDER BY name
 `
 
 func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
@@ -156,6 +164,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.PasswordHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ChatBackground,
 		); err != nil {
 			return nil, err
 		}
@@ -168,6 +177,53 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const revokeWebSession = `-- name: RevokeWebSession :exec
+UPDATE web_sessions SET revoked_at = ?1, revoke_reason = ?2 WHERE id = ?3 AND revoked_at IS NULL
+`
+
+type RevokeWebSessionParams struct {
+	Now    sql.NullInt64
+	Reason sql.NullString
+	ID     string
+}
+
+// A revoked session is kept until its end passes, as an expired one is (issue #996).
+func (q *Queries) RevokeWebSession(ctx context.Context, arg RevokeWebSessionParams) error {
+	_, err := q.db.ExecContext(ctx, revokeWebSession, arg.Now, arg.Reason, arg.ID)
+	return err
+}
+
+const revokeWebSessionsOfUser = `-- name: RevokeWebSessionsOfUser :exec
+UPDATE web_sessions SET revoked_at = ?1, revoke_reason = ?2 WHERE user_id = ?3 AND revoked_at IS NULL
+`
+
+type RevokeWebSessionsOfUserParams struct {
+	Now    sql.NullInt64
+	Reason sql.NullString
+	UserID string
+}
+
+func (q *Queries) RevokeWebSessionsOfUser(ctx context.Context, arg RevokeWebSessionsOfUserParams) error {
+	_, err := q.db.ExecContext(ctx, revokeWebSessionsOfUser, arg.Now, arg.Reason, arg.UserID)
+	return err
+}
+
+const setUserChatBackground = `-- name: SetUserChatBackground :one
+UPDATE users SET chat_background = ?1 WHERE id = ?2 RETURNING chat_background
+`
+
+type SetUserChatBackgroundParams struct {
+	ChatBackground string
+	ID             string
+}
+
+func (q *Queries) SetUserChatBackground(ctx context.Context, arg SetUserChatBackgroundParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, setUserChatBackground, arg.ChatBackground, arg.ID)
+	var chat_background string
+	err := row.Scan(&chat_background)
+	return chat_background, err
 }
 
 const setUserPassword = `-- name: SetUserPassword :execrows

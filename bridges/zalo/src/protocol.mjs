@@ -134,3 +134,35 @@ export function older(ids) {
 
   return out;
 }
+
+// members is a group's name and its members' ids as zca-js's getGroupInfo gives the group (GroupInfoResponse's
+// gridInfoMap): every id of memberIds, memVerList ("<id>_<version>") and currentMems, once each, as OpenClaw's
+// zalouser lists a group's members (MIT, Copyright (c) 2026 OpenClaw Foundation, https://github.com/openclaw/openclaw;
+// extensions/zalouser/src/zalo-js.ts, listZaloGroupMembers and toNumberId).
+export function members(info) {
+  const id = (v) => {
+    if (typeof v === "number" && Number.isFinite(v)) return String(Math.trunc(v));
+    if (typeof v === "string") return v.trim().replace(/_\d+$/, "");
+
+    return "";
+  };
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const ids = [
+    ...list(info?.memberIds).map(id),
+    ...list(info?.memVerList).map(id),
+    ...list(info?.currentMems).map((m) => id(m?.id)),
+  ].filter(Boolean);
+
+  return { name: typeof info?.name === "string" ? info.name : "", ids: [...new Set(ids)] };
+}
+
+// mentions are the members a group's text tags, as zca-js's sendMessage takes them (src/apis/sendMessage.ts,
+// Mention: {pos, uid, len}, in the text's UTF-16 units, which the control plane counts; issue #1200). A mention
+// that is not whole is left out, as zca-js's handleMentions leaves it out.
+export function mentions(list) {
+  if (!Array.isArray(list)) return [];
+
+  return list
+    .map((m) => ({ pos: Number(m?.pos), uid: typeof m?.uid === "string" ? m.uid : "", len: Number(m?.len) }))
+    .filter((m) => Number.isInteger(m.pos) && m.pos >= 0 && m.uid !== "" && Number.isInteger(m.len) && m.len > 0);
+}

@@ -7,9 +7,8 @@ const ToolWhatsAppSend = "whatsapp_send"
 
 const HeaderWhatsAppMentions = "Hypomnema-WhatsApp-Mentions"
 
-// WhatsAppSendCall is the arguments of a whatsapp_send or zalo_send call as the control plane takes them: the
-// agent's own, and the file its tools server read from Path. A server of an earlier release passes the agent's
-// arguments on unchanged, without File.
+// WhatsAppSendCall is the arguments of a whatsapp_send, zalo_send or telegram_send call as the control plane takes them: the
+// agent's own, and the file its tools server read from Path.
 type WhatsAppSendCall struct {
 	Account  string `json:"account,omitempty"`
 	Chat     string `json:"chat"`
@@ -20,8 +19,12 @@ type WhatsAppSendCall struct {
 	FileName string `json:"file_name,omitempty"`
 	// Mentions are the members a whatsapp_send tags, by their ids as whatsapp_messages gives a sender (issue #852).
 	Mentions []string `json:"mentions,omitempty"`
+	// Todo is the Inbox item the send is made for (issue #1004): its Approval waits as that item's, in review.
+	Todo string `json:"todo,omitempty"`
 }
 
 // SendsAFile says a tool sends a file of the folder the agent works in, which its tools server reads into
-// WhatsAppSendCall.File: whatsapp_send and zalo_send.
-func SendsAFile(tool string) bool { return tool == ToolWhatsAppSend || tool == ToolZaloSend }
+// WhatsAppSendCall.File: whatsapp_send, zalo_send and telegram_send.
+func SendsAFile(tool string) bool {
+	return tool == ToolWhatsAppSend || tool == ToolZaloSend || tool == ToolTelegramSend
+}

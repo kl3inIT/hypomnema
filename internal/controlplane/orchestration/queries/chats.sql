@@ -15,12 +15,64 @@ WHERE id = @id;
 -- name: GetChat :one
 SELECT * FROM chats WHERE id = @id;
 
+-- name: GetChatMarks :one
+-- What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
+-- run nor a Slack channel's thread (server/main-thread.ts mainThread, server/index.ts mainThreadTasks). routine: the
+-- chat was opened for a Routine's run (routine_runs), or with a Routine's prompt, which runs pruned later leave
+-- behind (orchestration/routines.go promptNotice). channel: a Lark chat, mapped to a person or a group of a Channel
+-- (channel_chats), a group's (channel_group, which a group's later chats keep after a reset), one someone other
+-- than the owner wrote in (sender_id, migration 00087), or another person's direct chat from before 00087 whose
+-- mapping a /new moved: titled "Lark: <name>", as migration 00138 tells them, with a line of the owner's role that
+-- opens with the label the Channel put on another person's direct message then, "[Lark message from <name>, who is
+-- not the owner. ...]" (channels/channels.go before commit 49050bf6, unchanged since issue #136). The label is asked
+-- too, since the web titles a chat by its first line and the owner may begin one with "Lark: ". The label is
+-- compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. ListChats reads the same marks by the same rules.
+SELECT
+    CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
+        OR EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.chat_id = c.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+              AND m.text LIKE 'Routine %'
+        ) AS INTEGER) AS routine,
+    CAST(c.channel_group <> 0
+        OR EXISTS (SELECT 1 FROM channel_chats cc WHERE cc.chat_id = c.id)
+        OR EXISTS (
+            SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NOT NULL
+        )
+        OR (c.title LIKE 'Lark: %' AND EXISTS (
+            SELECT 1 FROM chat_messages m
+            WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NULL
+              AND substr(m.text, 1, length('[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'))
+                  = '[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'
+        )) AS INTEGER) AS channel
+FROM chats c WHERE c.id = @id;
+
 -- name: ListChats :many
 -- A page of the chats, of one Bot when @bot names one, the most recently active first, each with the start of its
 -- latest line of the owner or its Bot (issue #471): the sidebar's row of a Bot shows its main chat's. A reply of
--- thinking alone has no text and is passed over. The first page (@skip 0) also carries every Bot's main chat and
--- every chat an Approval waits in, whatever their age, so that a Bot's row is whole: a page later on does not.
+-- thinking alone has no text and is passed over. The first page (@skip 0) also carries every Bot's main chat, every
+-- chat an Approval or a Connection request (issue #471, part D) waits in and, of a Bot with no main chat, the chat
+-- it opens (issue #923: its latest that is not a Routine's run), whatever their age, so that a Bot's row is whole: a
+-- page later on does not. Each chat carries the marks GetChatMarks reads, by the same rules.
 SELECT sqlc.embed(chats),
+       CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
+           OR EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.chat_id = chats.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+                 AND m.text LIKE 'Routine %'
+           ) AS INTEGER) AS routine,
+       CAST(chats.channel_group <> 0
+           OR EXISTS (SELECT 1 FROM channel_chats cc WHERE cc.chat_id = chats.id)
+           OR EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.chat_id = chats.id AND m.role = 'owner' AND m.sender_id IS NOT NULL
+           )
+           OR (chats.title LIKE 'Lark: %' AND EXISTS (
+               SELECT 1 FROM chat_messages m
+               WHERE m.chat_id = chats.id AND m.role = 'owner' AND m.sender_id IS NULL
+                 AND substr(m.text, 1, length('[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'))
+                     = '[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'
+           )) AS INTEGER) AS channel,
        CAST(coalesce((
            SELECT substr(m.text, 1, 400) FROM chat_messages m
            WHERE m.chat_id = chats.id AND m.role IN ('owner', 'coordinator') AND trim(m.text) <> ''
@@ -37,13 +89,28 @@ WHERE (CAST(@bot AS TEXT) = '' OR chats.bot_id = CAST(@bot AS TEXT))
     OR (CAST(@skip AS INTEGER) = 0 AND (
         chats.id IN (SELECT b.main_chat FROM bots b WHERE b.main_chat IS NOT NULL)
         OR chats.id IN (SELECT a.chat_id FROM approvals a WHERE a.status = 'pending' AND a.chat_id IS NOT NULL)
+        OR chats.id IN (SELECT r.chat_id FROM connection_requests r WHERE r.state = 'pending')
+        OR chats.id IN (
+            SELECT (
+                SELECT l.id FROM chats l
+                WHERE l.bot_id = b.id
+                  AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM chat_messages m
+                      WHERE m.chat_id = l.id AND m.kind = 'wake' AND m.event_seq IS NULL AND m.to_coordinator = 1
+                        AND m.text LIKE 'Routine %'
+                  )
+                ORDER BY l.updated_at DESC, l.id LIMIT 1
+            )
+            FROM bots b WHERE b.main_chat IS NULL
+        )
     ))
   )
 ORDER BY chats.updated_at DESC, chats.id;
 
 -- name: SetBotMainChat :exec
--- The chat becomes its Bot's main chat (issue #471): the web's New chat, the CLI's --new, or the first message to a
--- Bot that has none.
+-- The chat becomes its Bot's main chat (issue #471): the web's New chat, the CLI's --new, the first message to a
+-- Bot that has none, or the owner's Set as main chat (issue #923).
 UPDATE bots SET main_chat = @chat_id WHERE id = @bot;
 
 -- name: ClearMainChat :exec
@@ -58,16 +125,29 @@ INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, created_at
 VALUES (@chat_id, 'system', 'wake', @text, 1, @now);
 
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at)
-VALUES (@chat_id, @role, @kind, @text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now)
+INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
+VALUES (@chat_id, @role, @kind, @text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via)
 RETURNING seq;
 
 -- name: LastTurnInput :one
 -- The chat's last message of those pi is given as a turn (UndeliveredChatMessages says which): a person's message,
 -- a wake-up or an answered Approval. Whether it is delivered yet does not matter: what came after the owner's
 -- message, given to pi or about to be, ends his turn (issue #468). The line that wakes pi to continue a turn a
--- restart cut is no input of its own: the continued turn is the cut one's (issue #716).
-SELECT role, sender_id FROM chat_messages
+-- restart cut is no input of its own: the continued turn is the cut one's (issue #716). wake_by and wake_todo are who
+-- an Inbox item's wake-up comes from and the item it is for (issue #1229); owner_only says no turn input ever came in
+-- the chat but the owner's own words (his message without a sender, his words typed in the Inbox), a hand-off on his
+-- line, a Run's events and his answer to an Approval: anything else (a Channel person's message, a hand-off not on
+-- his line, the owner giving the item without a word, a background command's end, any other wake-up) and a Routine's
+-- run clear a mark there for good, as OpenMausBot's handedInUnproven clears forOwner and its conversation gate
+-- refuses a conversation with anyone else's line (server/host/cloud-lending-turns.ts, server/cloud-lending.ts).
+SELECT role, sender_id, wake_by, wake_todo,
+       CAST(NOT EXISTS (SELECT 1 FROM chat_messages o WHERE o.chat_id = @chat_id
+                          AND (o.role = 'owner' OR o.event_seq IS NOT NULL OR o.to_coordinator = 1)
+                          AND o.kind NOT IN ('continued', 'approval') AND o.event_seq IS NULL
+                          AND NOT (o.role = 'owner' AND o.sender_id IS NULL)
+                          AND coalesce(o.wake_by, '') NOT IN ('owner', 'bot_for_owner'))
+            AND NOT EXISTS (SELECT 1 FROM routine_runs r WHERE r.chat_id = @chat_id) AS INTEGER) AS owner_only
+FROM chat_messages
 WHERE chat_id = @chat_id AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1) AND kind <> 'continued'
 ORDER BY seq DESC
 LIMIT 1;
@@ -136,6 +216,9 @@ WHERE chat_id = @chat_id AND delivered_at IS NULL AND (role = 'owner' OR event_s
 ORDER BY seq;
 
 -- name: ChatsWithUndelivered :many
+-- Reads the partial index chat_messages_pending, whose condition is this WHERE word for word: change both or the
+-- query reads all of chat_messages again on every wake of the coordinator (issue #1521;
+-- TestChatsWithUndeliveredReadOnlyTheWaitingMessages).
 SELECT DISTINCT chat_id FROM chat_messages
 WHERE delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1);
 
@@ -143,18 +226,17 @@ WHERE delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_co
 UPDATE chat_messages SET delivered_at = @now
 WHERE chat_id = @chat_id AND seq <= @upto AND delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1);
 
--- name: ChatWokenAfter :one
--- The last event this chat was woken for.
-SELECT CAST(coalesce(max(event_seq), 0) AS INTEGER) AS woken FROM chat_messages WHERE chat_id = @chat_id;
-
 -- name: ChatsWithRuns :many
 SELECT DISTINCT chat_id FROM runs WHERE chat_id IS NOT NULL;
 
 -- name: ChatRunEvents :many
--- Events of the chat's Runs after a cursor that need a coordinator (wakeText
--- in chats.go says the same), so events that wake nobody never fill the page.
+-- Events that need a coordinator (see wakeText), after both the Run's cutoff
+-- and the last event this chat was woken for, including delivered wake-ups.
+-- Use the later cutoff as the lower bound for the events_run index.
 SELECT e.* FROM events e JOIN runs r ON r.id = e.run_id
-WHERE r.chat_id = @chat_id AND e.seq > @after AND e.seq > r.wake_after
+WHERE r.chat_id = @chat_id
+  AND e.seq > max(r.wake_after, (SELECT CAST(coalesce(max(m.event_seq), 0) AS INTEGER)
+                                 FROM chat_messages m WHERE m.chat_id = @chat_id))
   AND (
     e.kind IN ('escalation', 'run.finished', 'run.canceled')
     OR (e.kind = 'task.status'
@@ -213,8 +295,8 @@ DELETE FROM chat_messages WHERE chat_id = @chat_id;
 DELETE FROM chats WHERE id = @id;
 
 -- name: InsertChatQueued :one
-INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at)
-VALUES (@chat_id, @text, @attachments, @sender_id, @sender_name, @now)
+INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via)
+VALUES (@chat_id, @text, @attachments, @sender_id, @sender_name, @now, @via)
 RETURNING *;
 
 -- name: ListChatQueue :many
@@ -240,28 +322,36 @@ SELECT count(*) FROM chat_queue WHERE chat_id = @chat_id;
 
 -- name: MarkChatTurn :exec
 -- A Bot's turn started in the chat (issue #716), in the pi process the token names; the attempts stay, so a
--- continued turn keeps its count.
-UPDATE chats SET turn_started_at = @now, turn_token = @token WHERE id = @id;
+-- continued turn keeps its count. A new turn is not cut yet (issue #1162).
+UPDATE chats SET turn_started_at = @now, turn_token = @token, turn_cut_at = NULL WHERE id = @id;
 
 -- name: SettleChatTurn :exec
 -- The turn of the pi process the token names ended: no mark, no attempts. A newer turn's mark, of another pi
 -- process, stays (Hermes's compare-and-swap clear).
-UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0
+UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL
 WHERE id = @id AND turn_token = @token;
 
 -- name: ClearChatTurn :exec
 -- The chat's cut turn is not continued: no mark, no attempts, whoever marked it.
-UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0 WHERE id = @id;
+UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL WHERE id = @id;
 
 -- name: CutChatTurns :many
 -- The chats whose turn was marked and never settled: at start, the turns a restart cut.
-SELECT id, CAST(turn_started_at AS INTEGER) AS turn_started_at, turn_attempts FROM chats
+SELECT id, CAST(turn_started_at AS INTEGER) AS turn_started_at, turn_cut_at, turn_attempts FROM chats
 WHERE turn_started_at IS NOT NULL
 ORDER BY id;
 
+-- name: CutMarkedTurns :exec
+-- The control plane begins to stop (issue #1162): every marked turn is cut now, written before the wait for the
+-- turns, as Hermes's gateway marks its running sessions before its drain (gateway/run_shutdown.py). A later write
+-- of the same stop moves the cut to its own time, as Hermes marks again when the drain times out.
+UPDATE chats SET turn_cut_at = @now WHERE turn_started_at IS NOT NULL;
+
 -- name: ContinueChatTurn :exec
--- The chat is woken to continue its cut turn: one attempt more, and the mark starts again now, no pi's yet.
-UPDATE chats SET turn_attempts = turn_attempts + 1, turn_started_at = @now, turn_token = NULL WHERE id = @id;
+-- The chat is woken to continue its cut turn: one attempt more, and the mark starts again now, no pi's yet and not
+-- cut.
+UPDATE chats SET turn_attempts = turn_attempts + 1, turn_started_at = @now, turn_token = NULL, turn_cut_at = NULL
+WHERE id = @id;
 
 -- name: VoidChatContinuations :exec
 -- A line that woke pi to continue a cut turn and was never given to it goes to pi no more (issue #716): a later
@@ -286,3 +376,17 @@ DELETE FROM restart_boots;
 
 -- name: InsertRestartBoot :exec
 INSERT INTO restart_boots (at) VALUES (@at);
+
+-- name: InsertChatBackground :exec
+-- A command a chat's pi started in the background (issue #1058). The same id again keeps the first row.
+INSERT INTO chat_background_commands (chat_id, id, pi, started_at) VALUES (@chat_id, @id, @pi, @now)
+ON CONFLICT (chat_id, id) DO NOTHING;
+
+-- name: DeleteChatBackground :one
+-- Takes out the row of a command that ended or was lost (issue #1084: a command is its chat's, whichever pi runs).
+DELETE FROM chat_background_commands WHERE chat_id = @chat_id AND id = @id
+RETURNING started_at;
+
+-- name: ListChatBackground :many
+-- The commands that run, which the coordinator finds again among the units of the machine (issue #1084).
+SELECT chat_id, id, started_at FROM chat_background_commands ORDER BY started_at, chat_id, id;

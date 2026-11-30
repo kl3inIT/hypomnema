@@ -2,11 +2,7 @@ package orchestration
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
@@ -33,10 +30,6 @@ const (
 	// NodeDeleted: removed by the owner; kept only for the record.
 	NodeDeleted NodeStatus = "deleted"
 )
-
-// nodeTokenTouchEvery is how often a token's last use is written (Omnara
-// touches a machine token at most hourly).
-const nodeTokenTouchEvery = time.Hour
 
 // RuntimeInfo is one CLI a node found.
 type RuntimeInfo struct {
@@ -61,12 +54,16 @@ type Hello struct {
 	// TempIsolation says whether the node's workers get their temp directory as /tmp (issue #895); nil: the node
 	// does not say.
 	TempIsolation *TempIsolation
+	// MemoryLimit says whether the node runs its workers under the memory ceiling it is sent (issue #1313); nil:
+	// the node does not say.
+	MemoryLimit *MemoryLimit
 	// Held lists every Dispatch the node holds when ListsHeld is set: the ones
 	// it claims, and the ones whose accept or final report is still queued
 	// (Omnara's daemon claims its preparing and terminal processes too,
 	// daemonprotocol/protocol.go:559-562). NodeConnect ends as lost a Dispatch
 	// of the node's that may still run and is in neither list (issue #590). A
-	// node of an earlier release does not set ListsHeld, and nothing is ended.
+	// hello that only checks an install does not set ListsHeld, and nothing is
+	// ended.
 	Held      []string
 	ListsHeld bool
 }
@@ -77,6 +74,13 @@ const DeviceAndroid = "android"
 // TempIsolation is whether a node runs its workers with their Dispatch's temp directory as /tmp and /var/tmp
 // (issue #895), and why not when it does not.
 type TempIsolation struct {
+	On     bool
+	Reason string
+}
+
+// MemoryLimit is whether a node runs its workers in its systemd slice under the memory ceiling the control plane
+// sends it, its allocatable memory (issue #1313), and why not when it does not.
+type MemoryLimit struct {
 	On     bool
 	Reason string
 }
@@ -180,6 +184,9 @@ type Node struct {
 	// TempIsolation is what the node said at its last hello of its workers' temp isolation (issue #895); nil
 	// for a node that did not say.
 	TempIsolation *TempIsolation
+	// MemoryLimit is what the node said at its last hello of its workers' memory ceiling (issue #1313); nil for a
+	// node that did not say.
+	MemoryLimit *MemoryLimit
 	// Machine is set for a node created at a provider; nil for one the owner installed.
 	Machine    *Machine
 	LastSeenAt *time.Time
@@ -192,6 +199,9 @@ type Node struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
+
+// CoolingRateLimit is the code of an account a node's Dispatch cooled after a rate limit (CoolAccount).
+const CoolingRateLimit = "rate_limit"
 
 // AccountStatus says whether placement may use an account.
 type AccountStatus string
@@ -211,7 +221,10 @@ type Account struct {
 	Position int
 	// CoolingUntil is set while a rate limit cools the account down.
 	CoolingUntil *time.Time
-	// CoolingReason says why: a rate limit, or what the gateway recorded.
+	// CoolingCode says why, in one closed set (issue #1305): usage_limit, rate_limit, billing, auth, overloaded or
+	// unknown; CoolingRateLimit for a node's Dispatch that hit a limit.
+	CoolingCode string
+	// CoolingReason is the provider's own words for it, or rate_limited for a node's Dispatch.
 	CoolingReason string
 	// The rest is set for an account the owner logged in through the control
 	// plane (account_logins.go). SecretRef names the secret holding its tokens.
@@ -224,6 +237,12 @@ type Account struct {
 	Refresh   AccountRefresh
 	// Verification is set while Google wants the account verified (issue #822).
 	Verification *AccountVerification
+	// OffCode says the control plane took the account out of use for a cause only the owner ends (issue #1414):
+	// OffWorkspaceDeactivated, while Status is disabled; empty otherwise. OffReason is the provider's code and short
+	// message, OffAt when. EnableAccount clears them.
+	OffCode   string
+	OffReason string
+	OffAt     *time.Time
 }
 
 // NodeToken is one credential of a node. It holds no secret.
@@ -234,6 +253,8 @@ type NodeToken struct {
 	CreatedAt  time.Time
 	LastUsedAt *time.Time
 	RevokedAt  *time.Time
+	// RevokeReason says why a revoked token stopped (issue #996): the owner's revoke or its node's removal.
+	RevokeReason bearertoken.RevokeReason
 }
 
 // firstNodeTokenName names the token a node is added with.
@@ -248,7 +269,7 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 			MaxDispatchesLimit)
 	}
 
-	token, err := newNodeToken()
+	token, err := bearertoken.Generate(bearertoken.Node)
 	if err != nil {
 		return Node{}, "", err
 	}
@@ -263,7 +284,7 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{
-			ID: s.newID("ntk"), NodeID: id, Name: firstNodeTokenName, TokenHash: tokenHash(token), Now: now,
+			ID: s.newID("ntk"), NodeID: id, Name: firstNodeTokenName, TokenHash: bearertoken.Hash(token), Now: now,
 		})
 	})
 	if err != nil {
@@ -282,7 +303,7 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 // is a node created at a provider, whose machine must be destroyed first
 // (BeginMachineRemoval).
 func (s *Service) RemoveNode(ctx context.Context, nodeID string) error {
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	return s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		row, err := q.GetNode(ctx, nodeID)
 		if err != nil {
 			return notFound(err, "node", nodeID)
@@ -309,12 +330,35 @@ func (s *Service) RemoveNode(ctx context.Context, nodeID string) error {
 			return err
 		}
 
-		if err := q.RevokeNodeTokens(ctx, store.RevokeNodeTokensParams{Now: validInt(now), NodeID: nodeID}); err != nil {
-			return fmt.Errorf("revoking the tokens of node %s: %w", nodeID, err)
-		}
-
-		return nil
+		return s.revokeNodeCredentials(ctx, tx, q, nodeID, now)
 	})
+}
+
+// revokeNodeCredentials ends what a node being removed holds (issue #996), each with the reason node_removed: its
+// tokens, and the agent sessions and gateway keys of the Dispatches it ran, which the keys sweep ends anyway once
+// they settle (dispatchkeys.go); Omnara revokes a machine's daemon tokens as it deletes the machine
+// (executionstore/machine_lifecycle_store.go).
+func (s *Service) revokeNodeCredentials(ctx context.Context, tx *sql.Tx, q *store.Queries, nodeID string, now int64,
+) error {
+	reason := revokeReason(bearertoken.RevokedNodeRemoved)
+
+	if err := q.RevokeNodeTokens(ctx, store.RevokeNodeTokensParams{
+		Now: validInt(now), Reason: reason, NodeID: nodeID,
+	}); err != nil {
+		return fmt.Errorf("revoking the tokens of node %s: %w", nodeID, err)
+	}
+
+	if err := q.RevokeAgentSessionsOfNode(ctx, store.RevokeAgentSessionsOfNodeParams{
+		Now: validInt(now), Reason: reason, NodeID: nodeID,
+	}); err != nil {
+		return fmt.Errorf("revoking the agent sessions of node %s: %w", nodeID, err)
+	}
+
+	if s.gatewayKeys == nil {
+		return nil
+	}
+
+	return s.gatewayKeys.RevokeNodeKeysTx(ctx, tx, nodeID, now)
 }
 
 // NodeChange is what UpdateNode changes on a node; a part left nil keeps
@@ -462,7 +506,7 @@ func (s *Service) AddNodeToken(ctx context.Context, nodeID, name string) (NodeTo
 		return NodeToken{}, "", fmt.Errorf("%w: a node token needs a name", ErrInvalid)
 	}
 
-	token, err := newNodeToken()
+	token, err := bearertoken.Generate(bearertoken.Node)
 	if err != nil {
 		return NodeToken{}, "", err
 	}
@@ -475,12 +519,12 @@ func (s *Service) AddNodeToken(ctx context.Context, nodeID, name string) (NodeTo
 			return notFound(err, "node", nodeID)
 		}
 
-		if NodeStatus(n.Status) == NodeDeleted {
-			return fmt.Errorf("%w: node %s", ErrNotFound, nodeID)
+		if nodeLeaving(n) {
+			return fmt.Errorf("%w: node %s is removed or being removed", ErrNotFound, nodeID)
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{
-			ID: id, NodeID: nodeID, Name: name, TokenHash: tokenHash(token), Now: now,
+			ID: id, NodeID: nodeID, Name: name, TokenHash: bearertoken.Hash(token), Now: now,
 		})
 	})
 	if err != nil {
@@ -514,7 +558,9 @@ func (s *Service) ListNodeTokens(ctx context.Context, nodeID string) ([]NodeToke
 // is refused at its next heartbeat.
 func (s *Service) RevokeNodeToken(ctx context.Context, tokenID string) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		n, err := q.RevokeNodeToken(ctx, store.RevokeNodeTokenParams{Now: validInt(now), ID: tokenID})
+		n, err := q.RevokeNodeToken(ctx, store.RevokeNodeTokenParams{
+			Now: validInt(now), Reason: revokeReason(bearertoken.RevokedByOwner), ID: tokenID,
+		})
 
 		return oneRow(n, err, "live node token", tokenID)
 	})
@@ -524,7 +570,13 @@ func (s *Service) RevokeNodeToken(ctx context.Context, tokenID string) error {
 // id, which CheckNodeToken takes while the node stays connected. A revoked
 // token and a removed node's token are unknown.
 func (s *Service) AuthenticateNodeToken(ctx context.Context, token string) (Node, string, error) {
-	row, err := s.read().GetLiveNodeTokenByHash(ctx, tokenHash(token))
+	found, err := s.lookupCredential(ctx, s.read(), token, bearertoken.Node)
+
+	return found.node, found.nodeTokenID, err
+}
+
+func (s *Service) authenticateNodeToken(ctx context.Context, q *store.Queries, hash string) (Node, string, error) {
+	row, err := q.GetLiveNodeTokenByHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, "", fmt.Errorf("%w: no node has this token", ErrNotFound)
 	}
@@ -533,7 +585,7 @@ func (s *Service) AuthenticateNodeToken(ctx context.Context, token string) (Node
 		return Node{}, "", fmt.Errorf("authenticating a node: %w", err)
 	}
 
-	before := s.clock.Now().Add(-nodeTokenTouchEvery).UnixMilli()
+	before := s.clock.Now().Add(-bearertoken.TouchEvery).UnixMilli()
 	if !row.LastUsedAt.Valid || row.LastUsedAt.Int64 <= before {
 		err := s.write(ctx, func(q *store.Queries, now int64) error {
 			return q.TouchNodeToken(ctx, store.TouchNodeTokenParams{Now: now, ID: row.ID, Before: before})
@@ -563,19 +615,19 @@ func (s *Service) CheckNodeToken(ctx context.Context, tokenID string) error {
 	return nil
 }
 
-func newNodeToken() (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("making a node token: %w", err)
-	}
+// nodeLeaving says whether a node is removed or being removed, a provider's machine deleting or failing to be:
+// no credential is issued for it (issue #996), as BeginMachineRemoval revoked what it had.
+func nodeLeaving(n store.Node) bool {
+	state := MachineState(n.MachineState.String)
 
-	return "hyn_" + base64.RawURLEncoding.EncodeToString(raw), nil
+	return NodeStatus(n.Status) == NodeDeleted || state == MachineDeleting || state == MachineDeleteFailed
 }
 
 func nodeTokenOut(r store.NodeToken) NodeToken {
 	return NodeToken{
 		ID: r.ID, NodeID: r.NodeID, Name: r.Name, CreatedAt: millis(r.CreatedAt),
 		LastUsedAt: optionalTime(r.LastUsedAt), RevokedAt: optionalTime(r.RevokedAt),
+		RevokeReason: bearertoken.RevokeReason(r.RevokeReason.String),
 	}
 }
 
@@ -612,8 +664,14 @@ func (s *Service) NodeHello(ctx context.Context, nodeID string, h Hello) error {
 			isolation, reason = sql.NullInt64{Int64: boolInt(h.TempIsolation.On), Valid: true}, h.TempIsolation.Reason
 		}
 
+		limit, limitReason := sql.NullInt64{}, ""
+		if h.MemoryLimit != nil {
+			limit, limitReason = sql.NullInt64{Int64: boolInt(h.MemoryLimit.On), Valid: true}, h.MemoryLimit.Reason
+		}
+
 		n, err := q.NodeHello(ctx, store.NodeHelloParams{
 			TempIsolation: isolation, TempIsolationReason: reason,
+			MemoryLimit: limit, MemoryLimitReason: limitReason,
 			DiskPolicy: boolInt(h.DiskPolicy), TaskBranches: boolInt(h.TaskBranches),
 			Now: now, WorktreeRoot: nullString(h.WorktreeRoot), Runtimes: string(runtimes),
 			DaemonVersion: nullString(h.System.DaemonVersion), Os: nullString(h.System.OS),
@@ -955,12 +1013,6 @@ func (s *Service) getAccount(ctx context.Context, id string) (Account, error) {
 	}
 
 	return Account{}, fmt.Errorf("%w: account %s", ErrNotFound, id)
-}
-
-func tokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-
-	return hex.EncodeToString(sum[:])
 }
 
 // nullPositive keeps a size a node reported; zero or less means it did not.

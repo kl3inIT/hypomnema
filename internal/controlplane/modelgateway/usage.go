@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // Outcome is how a request to the gateway ended.
@@ -27,6 +28,9 @@ const (
 	OutcomeClientGone Outcome = "client_gone"
 	OutcomeNoAccount  Outcome = "no_account"
 )
+
+// RefusalPolicy is a usage row's refusal when the provider refused the request for its safety policy (issue #1413).
+const RefusalPolicy = policyrefusal.Class
 
 // Tokens are the counts a provider reports for one request.
 type Tokens struct {
@@ -51,8 +55,8 @@ type Usage struct {
 	ID      string
 	KeyID   string
 	KeyName string
-	// Model is the public name asked for; Provider and UpstreamModel are
-	// where the last attempt went.
+	// Model is the public model name. Provider and UpstreamModel identify
+	// the target whose result was kept.
 	Model         string
 	Provider      string
 	UpstreamModel string
@@ -61,11 +65,17 @@ type Usage struct {
 	Outcome       Outcome
 	// Status is the provider's HTTP status, 0 when it gave none.
 	Status int
-	// AccountID is the subscription account of the last attempt; empty for an
-	// API provider.
+	// AccountID is the subscription account of the recorded attempt, empty
+	// for an API provider.
 	AccountID string
 	// Error is the provider's message for a request that failed.
 	Error string
+	// CoolingCode is why the request last moved on to the next target or the Bot's fallback (issue #1335, row 6);
+	// empty when it did not move on.
+	CoolingCode CoolingCode
+	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
+	// account that served it in AccountID; empty otherwise.
+	Refusal string
 	// CostMicros is what the tokens cost at the vendor's API, in
 	// micro-dollars, and PricedModel the model priced; nil and empty when the
 	// price book has none (issue #304).
@@ -139,6 +149,13 @@ func flag(b bool) int64 {
 	return 0
 }
 
+// refusedForPolicy says a provider's error body is its refusal for its safety policy (issue #1413), read from the
+// parsed body: one of its codes, else the refusal words of its message.
+func refusedForPolicy(body []byte) bool {
+	return policyrefusal.OfCodes(providerCodes(body)...) != policyrefusal.None ||
+		policyrefusal.OfWords(providerMessage(body)) != policyrefusal.None
+}
+
 // recordUsage stores one request's record.
 func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 	if u.Error == "" {
@@ -157,7 +174,8 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			CacheWriteTokens: u.Tokens.CacheWrite, CacheWrite1hTokens: u.Tokens.CacheWrite1h,
 			CostMicros: nullable(u.CostMicros), PricedModel: u.PricedModel, AudioMs: u.Audio.Milliseconds(),
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
-			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), Now: now,
+			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
+			Now: now,
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -182,6 +200,7 @@ func daily(u Usage, now int64) store.AddGatewayUsageDailyParams {
 		PromptTokens: u.Tokens.Prompt, CompletionTokens: u.Tokens.Completion, CachedTokens: u.Tokens.Cached,
 		ReasoningTokens: u.Tokens.Reasoning, CacheWriteTokens: u.Tokens.CacheWrite, WebSearches: u.WebSearches,
 		AudioMs: u.Audio.Milliseconds(), Characters: u.Characters, Images: u.Images,
+		PolicyRefusals: flag(u.Refusal == RefusalPolicy),
 	}
 
 	if u.CostMicros != nil {
@@ -260,6 +279,8 @@ func usageOf(r store.ListGatewayUsageRow) Usage {
 		Images:      r.Images,
 		Duration:    time.Duration(r.DurationMs) * time.Millisecond,
 		TTFT:        ttftOf(r.TtftMs),
+		CoolingCode: CoolingCode(r.CoolingCode),
+		Refusal:     r.Refusal,
 		CreatedAt:   time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }

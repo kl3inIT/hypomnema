@@ -25,6 +25,7 @@ import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
 import { said } from "@/lib/said"
 import { formatSize, parseSize } from "./bytes"
+import { UseInChatsField } from "./use-in-chats-field"
 import { useRefreshServices } from "./use-integrations"
 
 // A BigQuery Connection (issue #976): a Google service account's JSON key, uploaded by the owner, with the GA4
@@ -88,6 +89,7 @@ export function ConnectServiceAccountDialog({
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
   const [fileName, setFileName] = useState("")
+  const [chats, setChats] = useState<boolean>()
   const chooser = useRef<HTMLInputElement>(null)
   // Only the file chosen last is read into the form, whichever read ends first.
   const readOf = useRef(0)
@@ -105,6 +107,7 @@ export function ConnectServiceAccountDialog({
           }),
           ...(value.location.trim() !== "" && { location: value.location.trim() }),
           ...(value.maxBytes.trim() !== "" && { max_bytes_billed: parseSize(value.maxBytes) }),
+          ...(chats !== undefined && { chats }),
         },
       }),
   })
@@ -141,6 +144,7 @@ export function ConnectServiceAccountDialog({
       form.reset()
       connect.reset()
       setFileName("")
+      setChats(undefined)
     }
   }
 
@@ -285,6 +289,19 @@ export function ConnectServiceAccountDialog({
                   />
                 )}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={
+                      chats ??
+                      service.connections.find((c) => c.label === label.trim())?.chats ??
+                      false
+                    }
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>

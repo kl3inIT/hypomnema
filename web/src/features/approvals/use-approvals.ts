@@ -2,12 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import "@/api/client"
 import {
+  getInboxNeedsYouQueryKey,
+  getTodoQueryKey,
   listApprovalsOptions,
   listApprovalsQueryKey,
+  listTodosQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import { decideApproval } from "@/api/generated/sdk.gen"
 import type { Approval, ApprovalDecision } from "@/api/generated/types.gen"
-import { everyCall } from "@/lib/query-keys"
+import { callsOf } from "@/lib/query-keys"
 
 // Approvals (issue #154): requests agents made to the owner's accounts that wait for his answer. The list is
 // read again every few seconds while a screen that shows it is open, as Onyx reads a session's approvals.
@@ -29,6 +32,15 @@ export function usePending(where: { chatId?: string; taskId?: string; routineId?
   })
 }
 
+// decidedReads matches what an answer changes: every list of Approvals, and the Inbox, whose count holds them and
+// whose to-do in review moves with its Approval (issue #1093).
+const decidedReads = callsOf(
+  listApprovalsQueryKey(),
+  getInboxNeedsYouQueryKey(),
+  listTodosQueryKey(),
+  getTodoQueryKey({ path: { todo_id: "" } }),
+)
+
 // useDecide answers one Approval; every list of them is read again.
 export function useDecide(approval: Approval) {
   const queryClient = useQueryClient()
@@ -36,8 +48,9 @@ export function useDecide(approval: Approval) {
   return useMutation({
     mutationFn: async (decision: ApprovalDecision["decision"]) =>
       (await decideApproval({ path: { approval_id: approval.id }, body: { decision } })).data,
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: everyCall(listApprovalsQueryKey()) }),
+    // Not awaited: the card that answered leaves once the list is read again, and its own onSuccess (the toast) must
+    // run before that.
+    onSettled: () => void queryClient.invalidateQueries({ predicate: decidedReads }),
   })
 }
 
@@ -47,6 +60,16 @@ export function sessionOf(approval: Approval): string | null {
   if (approval.run_id) return "this Run"
 
   return null
+}
+
+// sessionScope says, on the answer itself, what approving for the session lets through (issue #1360): every later
+// request of the action from that chat with the Bot or that Run, whoever it goes to and whatever it says, as the
+// server grants it (CountSessionApprovals matches the action alone). A send as the owner on WhatsApp, Zalo or
+// Telegram may then go to any of his contacts.
+export function sessionScope(approval: Approval, session: string): string {
+  const where = session === "this chat" ? "this chat with the Bot" : session
+
+  return `Every later “${approval.action_name}” in ${where} runs without asking you, to any recipient, with any content.`
 }
 
 // readable turns a request's own field name (a JSON key such as "emailAddress" or "send_notification") into words

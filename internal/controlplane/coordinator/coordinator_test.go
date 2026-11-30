@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -35,9 +37,14 @@ func TestMain(m *testing.M) {
 // A prompt that says "crash" makes it exit mid-turn, and one that says "die
 // mid-turn" exits after its turn started; one that says "fail" ends in a
 // failed model call; one that says "hang <how>" writes a little and
-// waits for an abort, then ends the turn as <how> says (stopped), keeping a
-// message steered meanwhile for the next prompt's answer, as pi keeps it
-// queued for the next run; one that
+// waits for an abort, then ends the turn as <how> says (stopped). A message
+// steered meanwhile is answered queued and held: clear_queue takes it out
+// while the turn runs, too late after the abort (pi before 0.86 starts it as
+// the abort lands, t3code adapter.ts clearNativeQueue), and one the abort
+// left is given with the next prompt's answer, as pi keeps it queued for the
+// next run; a steer that says "finish" has pi read every steer it holds, a
+// user message each, and end the turn with them; one that says "exit now"
+// makes it exit before it read them. One that
 // asks for the "token" is answered with the line before the commands, which
 // the launcher reads; one that asks "which model" is answered with the model
 // and thinking level of its flags, or of the set_model and
@@ -52,7 +59,7 @@ func fakePi() int {
 	token := ""
 	model, level := flagOf("--provider")+"/"+flagOf("--model"), flagOf("--thinking")
 
-	hanging, steered := "", ""
+	hanging, steered := "", []string(nil)
 	measured, small, compacted, answers := false, false, false, 0
 
 	for {
@@ -87,14 +94,42 @@ func fakePi() int {
 		}
 
 		if cmd["type"] == "prompt" && cmd["streamingBehavior"] == "steer" && hanging != "" {
-			steered, _, _ = strings.Cut(fmt.Sprint(cmd["message"]), "\n")
+			text := fmt.Sprint(cmd["message"])
+			first, _, _ := strings.Cut(text, "\n")
+			steered = append(steered, first)
 			reply["data"] = map[string]any{"disposition": "queued"}
 			emit(out, reply)
+
+			if strings.Contains(text, "exit now") {
+				return 3
+			}
+
+			if strings.Contains(text, "finish") {
+				for _, m := range steered {
+					user := map[string]any{"role": "user", "content": []map[string]any{{"type": "text", "text": m}}}
+					emit(out, map[string]any{"type": "message_start", "message": user})
+					emit(out, map[string]any{"type": "message_end", "message": user})
+				}
+
+				// The turn goes on: it started once.
+				for _, rec := range turn("read: " + strings.Join(steered, " | "))[1:] {
+					emit(out, rec)
+				}
+
+				hanging, steered = "", nil
+			}
 
 			continue
 		}
 
 		switch cmd["type"] {
+		case "clear_queue":
+			cleared := []string{}
+			if hanging != "" {
+				cleared, steered = append(cleared, steered...), nil
+			}
+
+			reply["data"] = map[string]any{"steering": cleared, "followUp": []string{}}
 		case "set_model":
 			model = fmt.Sprint(cmd["provider"], "/", cmd["modelId"])
 		case "set_thinking_level":
@@ -179,9 +214,9 @@ func fakePi() int {
 		first, _, _ := strings.Cut(text, "\n")
 		answer := "echo: " + first
 
-		if steered != "" {
-			answer += " (steered: " + steered + ")"
-			steered = ""
+		if len(steered) > 0 {
+			answer += " (steered: " + strings.Join(steered, " | ") + ")"
+			steered = nil
 		}
 
 		if strings.Contains(text, "token") {
@@ -349,7 +384,7 @@ func newSupervisorConfig(t *testing.T, cfg Config) (*orchestration.Service, *Sup
 func newStore(t *testing.T) (*orchestration.Service, *testClock) {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -570,18 +605,203 @@ func TestPiIsStartedAgainAfterItExits(t *testing.T) {
 	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "echo: are you back?")
 }
 
-func TestPromptJoinsWakeUpsAndOwnerMessages(t *testing.T) {
+// A turn is of one kind (issue #1172): the owner's messages go as they were written, with no word of the control
+// plane, and the wake-ups go with the line that ends their turn.
+func TestAPromptIsTheOwnersOrTheControlPlanes(t *testing.T) {
 	t.Parallel()
 
-	got := promptText([]orchestration.ChatMessage{
-		{Role: orchestration.ChatSystem, Text: "Task t1 of run r1 is succeeded: hypomnema tasks show t1 --json"},
+	assert.Equal(t, "also add docs\n\nand tests", promptText([]orchestration.ChatMessage{
 		{Role: orchestration.ChatOwner, Text: "also add docs"},
-	})
+		{Role: orchestration.ChatOwner, Text: "and tests"},
+	}))
 	assert.Equal(t, fmt.Sprint(
 		"Message from the Hypomnema control plane: these need you.\n",
 		"- Task t1 of run r1 is succeeded: hypomnema tasks show t1 --json\n",
-		"Act on them, then end your turn; the control plane wakes you again.\n",
-		"\nThe owner also wrote:\nalso add docs"), got)
+		"Act on them, then end your turn; the control plane wakes you again.\n"),
+		promptText([]orchestration.ChatMessage{
+			{Role: orchestration.ChatSystem, Text: "Task t1 of run r1 is succeeded: hypomnema tasks show t1 --json"},
+		}))
+}
+
+// scriptedPi plays pi in the test's own goroutine: it answers each command at once, a prompt by starting a turn,
+// and keeps the prompts it was given.
+type scriptedPi struct {
+	t       *testing.T
+	p       *proc
+	prompts []string
+	// refuse is how many prompts pi refuses before it takes one.
+	refuse int
+}
+
+func (w *scriptedPi) Write(line []byte) (int, error) {
+	var cmd map[string]any
+	if err := json.Unmarshal(line, &cmd); err != nil {
+		return 0, err
+	}
+
+	data, success := json.RawMessage(`{}`), true
+	if cmd["type"] == "prompt" {
+		w.prompts = append(w.prompts, fmt.Sprint(cmd["message"]))
+		data = json.RawMessage(`{"disposition":"started"}`)
+
+		if w.refuse > 0 {
+			w.refuse--
+			success = false
+		}
+	}
+
+	reply, err := json.Marshal(map[string]any{
+		"type": "response", "id": cmd["id"], "command": cmd["type"], "success": success, "data": data,
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	w.p.handle(w.t.Context(), reply)
+
+	return len(line), nil
+}
+
+func (*scriptedPi) Close() error { return nil }
+
+// scripted is a supervisor that does not run, whose chat's pi is a scriptedPi, and a step that makes one pass of the
+// chat as pi is idle and returns the prompt pi was given, or "", its turn settled.
+func scripted(t *testing.T, svc *orchestration.Service, chatID string) func() string {
+	t.Helper()
+
+	sup, p, pi := scriptedSupervisor(t, svc, chatID)
+
+	return func() string {
+		t.Helper()
+
+		before := len(pi.prompts)
+		require.NoError(t, sup.deliver(t.Context(), chatID))
+
+		if len(pi.prompts) == before {
+			return ""
+		}
+
+		require.True(t, sup.Working(chatID))
+		p.handle(t.Context(), []byte(`{"type":"agent_settled","aborted":false}`))
+
+		return pi.prompts[len(pi.prompts)-1]
+	}
+}
+
+// scriptedSupervisor is a supervisor that does not run, whose chat's pi is a scriptedPi.
+func scriptedSupervisor(t *testing.T, svc *orchestration.Service, chatID string) (*Supervisor, *proc, *scriptedPi) {
+	t.Helper()
+
+	sup := New(svc, Config{Command: []string{"pi"}})
+	p := &proc{
+		s: sup, chatID: chatID, token: "scripted", done: make(chan struct{}), lastActive: time.Now(),
+		waiting: map[string]chan response{}, calls: map[string]json.RawMessage{},
+	}
+	pi := &scriptedPi{t: t, p: p}
+	p.stdin = pi
+	sup.procs[chatID] = p
+
+	return sup, p, pi
+}
+
+// Scenario (issue #1172): the owner writes to a busy Bot whose Runs keep waking it. Each idle pi is given one kind,
+// the one that waited longest: the wake-ups before the owner's message, then the message alone, with no word of the
+// control plane, then the wake-up after it. An owner message that waited before any wake-up goes first.
+func TestATurnHoldsOneKindInTheOrderTheyWaited(t *testing.T) {
+	t.Parallel()
+
+	start := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
+
+	for name, ownerFirst := range map[string]bool{"wake-ups first": false, "the owner first": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			svc, clock := newStore(t)
+			ctx := t.Context()
+
+			chat, err := svc.CreateChat(ctx, "", "")
+			require.NoError(t, err)
+
+			run, err := svc.CreateRun(ctx, orchestration.NewRun{Objective: "research", CreatedBy: "pi", ChatID: chat.ID})
+			require.NoError(t, err)
+
+			tasks, err := svc.CreateTasks(ctx, run.ID, []orchestration.NewTask{
+				{Ref: "a", Spec: "a"}, {Ref: "b", Spec: "b"}, {Ref: "c", Spec: "c"}, {Ref: "d", Spec: "d"},
+			})
+			require.NoError(t, err)
+
+			at := func(minute int) { clock.set(start.Add(time.Duration(minute) * time.Minute)) }
+			wake := func(minute int, task orchestration.Task) {
+				at(minute)
+				require.NoError(t, svc.CancelTask(ctx, task.ID))
+				_, err := svc.WakeChats(ctx)
+				require.NoError(t, err)
+			}
+			brief := func(minute int) {
+				at(minute)
+				_, queued, err := svc.SendOwnerMessage(ctx, chat.ID,
+					orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: "answer the research brief"}, true)
+				require.NoError(t, err)
+				require.NotNil(t, queued)
+			}
+
+			if ownerFirst {
+				brief(1)
+				wake(2, tasks[0])
+			} else {
+				wake(1, tasks[0])
+				wake(2, tasks[1])
+				brief(3)
+				wake(4, tasks[2])
+			}
+
+			at(10)
+
+			next := scripted(t, svc, chat.ID)
+
+			var got []string
+
+			for prompt := next(); prompt != ""; prompt = next() {
+				got = append(got, prompt)
+			}
+
+			for _, prompt := range got {
+				if strings.Contains(prompt, "answer the research brief") {
+					assert.Equal(t, "answer the research brief", prompt, "the owner's message is a turn of its own")
+
+					continue
+				}
+
+				assert.Contains(t, prompt, "Message from the Hypomnema control plane: these need you.")
+				assert.Contains(t, prompt, "Act on them, then end your turn")
+			}
+
+			mentions := func(prompt string, ts ...orchestration.Task) bool {
+				for _, task := range tasks {
+					if strings.Contains(prompt, "Task "+task.ID) != slices.Contains(ts, task) {
+						return false
+					}
+				}
+
+				return true
+			}
+
+			if ownerFirst {
+				require.Len(t, got, 2)
+				assert.Equal(t, "answer the research brief", got[0])
+				assert.True(t, mentions(got[1], tasks[0]), got[1])
+			} else {
+				require.Len(t, got, 3)
+				assert.True(t, mentions(got[0], tasks[0], tasks[1]), got[0])
+				assert.Equal(t, "answer the research brief", got[1])
+				assert.True(t, mentions(got[2], tasks[2]), got[2])
+			}
+
+			undelivered, err := svc.Undelivered(ctx, chat.ID)
+			require.NoError(t, err)
+			assert.Empty(t, undelivered)
+		})
+	}
 }
 
 // Scenario: the owner sends files (issue #343). pi gets the text and one line a file with its path in the Bot's
@@ -605,7 +825,8 @@ func TestPiIsGivenThePathsOfTheOwnersFiles(t *testing.T) {
 		"- attachments/cht_1/notes (file, 5 bytes)",
 		"\n\n",
 		"The owner attached these files, in your working directory:\n",
-		"- attachments/cht_1/a.png (image/png, 3 bytes)"), got)
+		"- attachments/cht_1/a.png (image/png, 3 bytes)\n",
+		"Use the read tool to view the attached images."), got)
 }
 
 func contextWithCancel(t *testing.T) (context.Context, context.CancelFunc) {
@@ -629,12 +850,18 @@ func TestPiRunsAsTheChatsBotWithItsModel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"--bot", orchestration.DefaultBotID}, args, "the starting set leaves pi's own default model")
 
-	_, err = svc.ApplyProvider(ctx, "", "name: ninerouter\nkind: openai_compatible\n"+
+	_, err = svc.Profiles().ApplyProvider(ctx, "", "name: ninerouter\nkind: openai_compatible\n"+
 		"base_url: http://172.22.0.1:20128/v1\napi_key_ref: file:ninerouter.key\nmodels: [cx/gpt-6.1-sol]\n")
 	require.NoError(t, err)
 
 	vmapBot, err := svc.PutBot(ctx, orchestration.Bot{
-		Name: "vmap", Provider: "ninerouter", Model: "cx/gpt-6.1-sol", Effort: "high", Persona: "You answer about VMAP.",
+		Name: "vmap",
+		AgentSpec: orchestration.AgentSpec{
+			Provider:     "ninerouter",
+			Model:        "cx/gpt-6.1-sol",
+			Effort:       "high",
+			Instructions: "You answer about VMAP.",
+		},
 	})
 	require.NoError(t, err)
 
@@ -834,18 +1061,33 @@ func TestStopEndsTheChatsPi(t *testing.T) {
 	t.Parallel()
 
 	keys := &fakeKeys{}
-	svc, sup := newSupervisorWith(t, keys)
+	svc, _ := newStore(t)
+	sup := New(svc, Config{Command: []string{os.Args[0], "fake-pi"}, Keys: keys})
 	ctx := t.Context()
 
 	chat, err := svc.CreateChat(ctx, "", "")
 	require.NoError(t, err)
+	t.Cleanup(func() { sup.Stop(chat.ID) })
 
 	sup.Stop(chat.ID)
 
 	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hello")
 	require.NoError(t, err)
-	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "echo: hello")
-	require.Eventually(t, func() bool { return !sup.Working(chat.ID) }, 10*time.Second, 20*time.Millisecond)
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+
+	// The test drives delivery, so it receives the wake sent after agent_settled.
+	select {
+	case <-sup.kick:
+	case <-time.After(10 * time.Second):
+		t.Fatal("pi did not signal a settled turn")
+	}
+	require.True(t, sup.Idle(chat.ID), "pi settled its turn and is still running")
+
+	msgs, err := svc.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(msgs, func(m orchestration.ChatMessage) bool {
+		return m.Role == orchestration.ChatCoordinator && m.Text == "echo: hello"
+	}), "pi replied before settling")
 
 	sup.Stop(chat.ID)
 
@@ -853,6 +1095,38 @@ func TestStopEndsTheChatsPi(t *testing.T) {
 	assert.False(t, ok, "pi exited before Stop returned")
 	require.Eventually(t, func() bool { return keys.ended("gwk_1") }, 10*time.Second, 20*time.Millisecond,
 		"the key ends with the pi")
+}
+
+// fastTurnPi lets the RPC reader finish the turn before the sender can resume.
+type fastTurnPi struct{ *scriptedPi }
+
+func (w fastTurnPi) Write(line []byte) (int, error) {
+	before := len(w.prompts)
+	n, err := w.scriptedPi.Write(line)
+	if err == nil && len(w.prompts) > before {
+		w.p.handle(w.t.Context(), []byte(`{"type":"agent_start"}`))
+		w.p.handle(w.t.Context(), []byte(`{"type":"agent_settled","aborted":false}`))
+	}
+
+	return n, err
+}
+
+func TestAFastTurnLeavesTheChatsPiIdle(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := newStore(t)
+	ctx := t.Context()
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	sup, p, pi := scriptedSupervisor(t, svc, chat.ID)
+	p.stdin = fastTurnPi{pi}
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hello")
+	require.NoError(t, err)
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+	require.Equal(t, []string{"hello"}, pi.prompts)
+	require.True(t, sup.Idle(chat.ID), "the prompt acknowledgement must not undo an already settled turn")
 }
 
 // answerAndExit plays a pi that answers each command and exits at once: its
@@ -1019,11 +1293,14 @@ func TestPiStartsWithTheChatsModel(t *testing.T) {
 	svc, sup := newSupervisor(t)
 	ctx := t.Context()
 
-	_, err := svc.ApplyProvider(ctx, "", "name: gateway\nkind: openai_compatible\n"+
+	_, err := svc.Profiles().ApplyProvider(ctx, "", "name: gateway\nkind: openai_compatible\n"+
 		"base_url: http://127.0.0.1:8080/v1\napi_key_ref: file:gateway.key\nmodels: [gpt-sol, gpt-luna]\n")
 	require.NoError(t, err)
 
-	vmapBot, err := svc.PutBot(ctx, orchestration.Bot{Name: "vmap", Model: "gpt-sol", Effort: "high"})
+	vmapBot, err := svc.PutBot(ctx, orchestration.Bot{
+		Name:      "vmap",
+		AgentSpec: orchestration.AgentSpec{Provider: "gateway", Model: "gpt-sol", Effort: "high"},
+	})
 	require.NoError(t, err)
 
 	effortOnly, err := svc.CreateChatWithID(ctx, "", vmapBot.ID, "", orchestration.ChatModel{Effort: "none"})
@@ -1035,7 +1312,8 @@ func TestPiStartsWithTheChatsModel(t *testing.T) {
 		args, "the Bot's model with the chat's effort")
 	assert.Equal(t, "gpt-sol", model.Model)
 
-	both, err := svc.CreateChatWithID(ctx, "", vmapBot.ID, "", orchestration.ChatModel{Model: "gpt-luna", Effort: "low"})
+	both, err := svc.CreateChatWithID(ctx, "", vmapBot.ID, "",
+		orchestration.ChatModel{Provider: "gateway", Model: "gpt-luna", Effort: "low"})
 	require.NoError(t, err)
 
 	args, _, model, err = sup.botArgs(ctx, both.ID)
@@ -1051,16 +1329,20 @@ func TestBotFallbacksUseChatCompletionsOnlyForTheInheritedModel(t *testing.T) {
 	svc, sup := newSupervisor(t)
 	ctx := t.Context()
 	bot, err := svc.PutBot(ctx, orchestration.Bot{
-		Name: "researcher", Provider: "codex-subscription", Model: "gpt-6.1-sol",
-		Fallbacks: []string{"claude-subscription/claude-opus-5-5"},
+		Name: "researcher",
+		AgentSpec: orchestration.AgentSpec{
+			Provider:  "codex-subscription",
+			Model:     "gpt-6.1-sol",
+			Fallbacks: []string{"claude-subscription/claude-opus-5-5"},
+		},
 	})
 	require.NoError(t, err)
 	for _, candidate := range []struct {
 		choice   orchestration.ChatModel
 		provider string
 	}{
-		{orchestration.ChatModel{Effort: "high"}, orchestration.PiFallbackProvider},
-		{orchestration.ChatModel{Provider: bot.Provider, Model: bot.Model}, orchestration.PiProvider},
+		{orchestration.ChatModel{Effort: "high"}, profilestore.PiFallbackProvider},
+		{orchestration.ChatModel{Provider: bot.Provider, Model: bot.Model}, profilestore.PiProvider},
 	} {
 		chat, err := svc.CreateChatWithID(ctx, "", bot.ID, "", candidate.choice)
 		require.NoError(t, err)
@@ -1081,11 +1363,14 @@ func TestAChangedModelReachesARunningPi(t *testing.T) {
 	svc, sup := newSupervisorWith(t, keys)
 	ctx := t.Context()
 
-	_, err := svc.ApplyProvider(ctx, "", "name: gateway\nkind: openai_compatible\n"+
+	_, err := svc.Profiles().ApplyProvider(ctx, "", "name: gateway\nkind: openai_compatible\n"+
 		"base_url: http://127.0.0.1:8080/v1\napi_key_ref: file:gateway.key\nmodels: [gpt-sol, gpt-luna]\n")
 	require.NoError(t, err)
 
-	vmapBot, err := svc.PutBot(ctx, orchestration.Bot{Name: "vmap", Model: "gpt-sol", Effort: "high"})
+	vmapBot, err := svc.PutBot(ctx, orchestration.Bot{
+		Name:      "vmap",
+		AgentSpec: orchestration.AgentSpec{Provider: "gateway", Model: "gpt-sol", Effort: "high"},
+	})
 	require.NoError(t, err)
 
 	chat, err := svc.CreateChat(ctx, vmapBot.ID, "")
@@ -1099,8 +1384,9 @@ func TestAChangedModelReachesARunningPi(t *testing.T) {
 	require.True(t, ok)
 	require.Eventually(t, func() bool { return !sup.Working(chat.ID) }, 5*time.Second, 20*time.Millisecond)
 
-	luna, xhigh := "gpt-luna", "xhigh"
-	_, err = svc.SetChatModel(ctx, chat.ID, orchestration.ChatModelChange{Model: &luna, Effort: &xhigh})
+	luna, xhigh, gateway := "gpt-luna", "xhigh", "gateway"
+	_, err = svc.SetChatModel(ctx, chat.ID,
+		orchestration.ChatModelChange{Provider: &gateway, Model: &luna, Effort: &xhigh})
 	require.NoError(t, err)
 
 	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "which model now")
@@ -1131,7 +1417,9 @@ func TestAChangedModelReachesARunningPi(t *testing.T) {
 }
 
 // A message written while pi works waits in the chat's queue, off the transcript, and goes to pi as a new prompt
-// once the turn settles (issue #497); one sent now goes at once as a steer. Wake-ups are not steered.
+// once the turn settles (issue #497); one sent now goes at once as a steer. Wake-ups are not steered. The owner's
+// stop takes the steer pi had not read out of its queue, and it goes again with the queued one, the owner's next
+// turn (issue #1172).
 func TestTheQueueWaitsForTheTurnAndSendNowSteers(t *testing.T) {
 	t.Parallel()
 
@@ -1150,20 +1438,10 @@ func TestTheQueueWaitsForTheTurnAndSendNowSteers(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, later)
 
-	_, now, err := svc.SendOwnerMessage(ctx, chat.ID,
-		orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: "look here"}, sup.Working(chat.ID))
-	require.NoError(t, err)
-	require.NotNil(t, now)
+	sendNow(t, svc, sup, chat.ID, "look here")
 
-	_, err = svc.SendQueuedNow(ctx, chat.ID, now.ID)
-	require.NoError(t, err)
-
-	// The steer is delivered while pi still works; the other stays queued.
-	require.Eventually(t, func() bool {
-		msgs, err := svc.Undelivered(ctx, chat.ID)
-
-		return err == nil && len(msgs) == 0
-	}, 10*time.Second, 10*time.Millisecond)
+	// The steer is given while pi still works; the other stays queued.
+	require.Eventually(t, func() bool { return heldSteers(sup, chat.ID) == 1 }, 10*time.Second, 10*time.Millisecond)
 
 	queue, err := svc.ChatQueue(ctx, chat.ID)
 	require.NoError(t, err)
@@ -1171,12 +1449,68 @@ func TestTheQueueWaitsForTheTurnAndSendNowSteers(t *testing.T) {
 	assert.Equal(t, "later", queue[0].Text)
 	assert.True(t, sup.Working(chat.ID))
 
-	// After the abort pi does not answer the steer on its own: it keeps it for the next run, which the queued
-	// message starts (#575).
 	require.NoError(t, sup.Abort(ctx, chat.ID))
-	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "echo: later (steered: look here)")
+	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "echo: look here")
 
-	msgs, err := svc.ListChatMessages(ctx, chat.ID, 0, 0)
+	assert.Equal(t, []string{
+		"owner: hang aborted", "owner: look here", "coordinator: half an answer", "system: Stopped",
+		"owner: later", "coordinator: echo: look here",
+	}, said(t, svc, chat.ID), "the steer goes again once, as the owner's next turn, and pi does not hold it")
+
+	queue, err = svc.ChatQueue(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.Empty(t, queue)
+}
+
+// Scenario (issue #1192): a pass read pi as working, and the owner's stop settled before it sends. The steer the stop
+// dropped is no longer given, but pi works no more: it is given nothing as a steer, and goes with the queue as the
+// owner's next turn (nextTurn), not alone ahead of it.
+func TestASettledPiIsGivenNoSteer(t *testing.T) {
+	t.Parallel()
+
+	dropped := []orchestration.ChatMessage{{Seq: 2, Role: orchestration.ChatOwner, Text: "look here"}}
+
+	p := &proc{working: true}
+	assert.Len(t, p.unsent(dropped), 1, "a pi that works is steered with a row it was not given")
+
+	p.working = false
+	assert.Empty(t, p.unsent(dropped), "a pi whose turn settled is given no steer")
+}
+
+// sendNow writes an owner message while pi works, which queues it, and sends it now, which steers pi with it.
+func sendNow(t *testing.T, svc *orchestration.Service, sup *Supervisor, chatID, text string) {
+	t.Helper()
+
+	_, queued, err := svc.SendOwnerMessage(t.Context(), chatID,
+		orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: text}, sup.Working(chatID))
+	require.NoError(t, err)
+	require.NotNil(t, queued)
+
+	_, err = svc.SendQueuedNow(t.Context(), chatID, queued.ID)
+	require.NoError(t, err)
+}
+
+// heldSteers is how many steers the chat's pi queued and has not read.
+func heldSteers(sup *Supervisor, chatID string) int {
+	sup.mu.Lock()
+	p := sup.procs[chatID]
+	sup.mu.Unlock()
+
+	if p == nil {
+		return 0
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return len(p.unread)
+}
+
+// said is the chat's messages with text, but its tool calls, as "role: text".
+func said(t *testing.T, svc *orchestration.Service, chatID string) []string {
+	t.Helper()
+
+	msgs, err := svc.ListChatMessages(t.Context(), chatID, 0, 0)
 	require.NoError(t, err)
 
 	var got []string
@@ -1188,12 +1522,119 @@ func TestTheQueueWaitsForTheTurnAndSendNowSteers(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{
-		"owner: hang aborted", "owner: look here", "coordinator: half an answer", "system: Stopped",
-		"owner: later", "coordinator: echo: later (steered: look here)",
-	}, got)
+	return got
+}
 
-	queue, err = svc.ChatQueue(ctx, chat.ID)
+// undelivered is the text of the chat's rows pi has not had.
+func undelivered(t *testing.T, svc *orchestration.Service, chatID string) []string {
+	t.Helper()
+
+	msgs, err := svc.Undelivered(t.Context(), chatID)
 	require.NoError(t, err)
-	assert.Empty(t, queue)
+
+	out := []string{}
+	for _, m := range msgs {
+		out = append(out, m.Text)
+	}
+
+	return out
+}
+
+// Scenario (issue #1172): pi queues a steer and reads it later in its turn. Its row waits until pi read it, as t3code
+// counts a steer read at pi's user message (adapter.ts), and a pass meanwhile does not give it again.
+func TestASteerIsDeliveredOncePiReadsIt(t *testing.T) {
+	t.Parallel()
+
+	svc, sup := newSupervisor(t)
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hang settled")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return sup.Working(chat.ID) }, 10*time.Second, 10*time.Millisecond)
+
+	sendNow(t, svc, sup, chat.ID, "look here")
+	require.Eventually(t, func() bool { return heldSteers(sup, chat.ID) == 1 }, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"look here"}, undelivered(t, svc, chat.ID), "pi has not read it yet")
+
+	// The pass this message makes is given only it, not the steer pi holds.
+	sendNow(t, svc, sup, chat.ID, "finish now")
+	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "read: ")
+
+	require.Eventually(t, func() bool { return len(undelivered(t, svc, chat.ID)) == 0 }, 10*time.Second,
+		10*time.Millisecond)
+	assert.Equal(t, []string{
+		"owner: hang settled", "owner: look here", "owner: finish now", "coordinator: read: look here | finish now",
+	}, said(t, svc, chat.ID), "one steer a row")
+}
+
+// Scenario (issue #1172): pi queues a steer and exits before it read it. The row stays undelivered, and the next pi
+// is given it as a prompt, as OpenClaw gives a steer the session never read again (attempt-queue-message.ts).
+func TestASteerAPiNeverReadGoesToTheNextPi(t *testing.T) {
+	t.Parallel()
+
+	svc, sup := newSupervisor(t)
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hang settled")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return sup.Working(chat.ID) }, 10*time.Second, 10*time.Millisecond)
+
+	sendNow(t, svc, sup, chat.ID, "look here and exit now")
+	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "echo: look here and exit now")
+
+	assert.Equal(t, []string{
+		"owner: hang settled", "owner: look here and exit now", "coordinator: echo: look here and exit now",
+	}, said(t, svc, chat.ID))
+}
+
+// Scenario (issue #1172): the owner stops a turn while pi holds a steer it has not read. The stop clears pi's queue
+// before the abort, so pi does not take the steer in after its next prompt, and the row goes again as a turn of its
+// own; the fake pi still holds a steer an abort came before the clear.
+func TestAStopGivesAnUnreadSteerAgainAsItsOwnTurn(t *testing.T) {
+	t.Parallel()
+
+	svc, sup := newSupervisor(t)
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hang settled")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return sup.Working(chat.ID) }, 10*time.Second, 10*time.Millisecond)
+
+	sendNow(t, svc, sup, chat.ID, "look here")
+	require.Eventually(t, func() bool { return heldSteers(sup, chat.ID) == 1 }, 10*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, sup.Abort(ctx, chat.ID))
+	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "echo: look here")
+
+	assert.Equal(t, []string{
+		"owner: hang settled", "owner: look here", "system: Stopped", "coordinator: echo: look here",
+	}, said(t, svc, chat.ID))
+}
+
+// Inbox wakes keep the control plane's instructions and the owner's input in
+// the same turn. Pi's read tool supplies the image to a vision model.
+func TestInboxWakeGivesPiTheOwnersAttachments(t *testing.T) {
+	t.Parallel()
+
+	got := promptText([]orchestration.ChatMessage{{
+		Role: orchestration.ChatSystem, Kind: orchestration.ChatWake, Text: "The owner commented on an Inbox item.",
+		Attachments: []orchestration.ChatAttachment{
+			{Name: "screen.png", Path: "attachments/cht_item/screen.png", Size: 41, Type: "image/png"},
+			{Name: "brief.pdf", Path: "attachments/cht_item/brief.pdf", Size: 23, Type: "application/pdf"},
+		},
+	}})
+	assert.Contains(t, got, "Message from the Hypomnema control plane:")
+	assert.Contains(t, got, "The owner commented on an Inbox item.")
+	assert.Contains(t, got, "Use the read tool to view the attached images.")
+	assert.Contains(t, got, "attachments/cht_item/screen.png (image/png, 41 bytes)")
+	assert.Contains(t, got, "attachments/cht_item/brief.pdf (application/pdf, 23 bytes)")
 }

@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/ownerhold"
 )
 
 // runningEngine is an Engine that takes the Chrome at cdp as running, with
@@ -33,6 +36,8 @@ func contextChrome() *fakeChrome {
 			return `{"sessionId":"S1"}`, nil
 		case "Runtime.evaluate":
 			return `{"result":{"type":"object","value":{"path":"/thread/new"}}}`, nil
+		case "Network.getResponseBody":
+			return `{"body":"eyJvayI6MX0=","base64Encoded":true}`, nil
 		case "Storage.getCookies":
 			return `{"cookies":[{"name":"hatch_sess","value":"v2","domain":".muse.ai"},` +
 				`{"name":"c_user","value":"1","domain":".facebook.com"}]}`, nil
@@ -78,7 +83,7 @@ func TestAContextIsMadeWithItsCookiesAndItsTab(t *testing.T) {
 	assert.Contains(t, sent[1], `Storage.setCookies {"browserContextId":"C1","cookies":[{"name":"hatch_sess","value":"v1"`)
 	assert.Contains(t, sent[2], `Target.createTarget {"browserContextId":"C1","url":"about:blank"}`)
 	assert.Equal(t, []string{
-		"Page.enable", "Runtime.enable", "Runtime.evaluate", "Input.insertText",
+		"Page.enable", "Runtime.enable", "Network.enable", "Runtime.evaluate", "Input.insertText",
 		"Input.dispatchMouseEvent", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.dispatchKeyEvent",
 	}, chrome.methods("S1"))
 	assert.Contains(t, strings.Join(sent, "\n"), `Storage.getCookies {"browserContextId":"C1"}`)
@@ -87,53 +92,101 @@ func TestAContextIsMadeWithItsCookiesAndItsTab(t *testing.T) {
 	assert.Contains(t, chrome.sent()[len(chrome.sent())-1], `Target.disposeBrowserContext {"browserContextId":"C1"}`)
 }
 
-// While the owner holds the browser no step runs; a step running when he
-// takes it answers ErrHeld, what it read dropped.
-func TestTheOwnersHoldStopsAContextsSteps(t *testing.T) {
+// A tab keeps the status of each request it sent since its last navigation, the page's own fetches among them, as
+// linkedin-mcp-server's listener does (core/throttle.py): not a request sent before the navigation, nor another
+// tab's (issue #1291, review round 1 of PR #1359).
+func TestATabKeepsTheStatusesOfItsOwnRequestsSinceItsNavigation(t *testing.T) {
 	t.Parallel()
 
-	var e *Engine
-
-	var taking atomic.Bool
-
 	chrome := contextChrome()
-	inner := chrome.answer
-	chrome.answer = func(method, session string) (string, []string) {
-		if method == "Runtime.evaluate" && taking.Load() {
-			// The owner takes the browser while the page answers.
-			go e.control.Take(t.Context(), time.Now())
-
-			for held, _ := e.control.State(); !held; held, _ = e.control.State() {
-				time.Sleep(time.Millisecond)
-			}
-		}
-
-		return inner(method, session)
-	}
-
-	e = runningEngine(chrome.serve(t))
+	e := runningEngine(chrome.serve(t))
 
 	p, err := e.Page(t.Context(), "acc_1", nil)
 	require.NoError(t, err)
 
-	taking.Store(true)
+	event := func(session, method, params string) {
+		p.iso.event(cdpEvent{Method: method, SessionID: session, Params: []byte(params)})
+	}
+
+	event("S1", "Network.requestWillBeSent", `{"requestId":"old"}`)
+	require.NoError(t, p.Navigate(t.Context(), "https://www.linkedin.com/search/results/content/?keywords=a"))
+
+	event("S1", "Network.responseReceived", `{"requestId":"old","response":{"url":"https://x/old","status":429}}`)
+	event("S1", "Network.requestWillBeSent", `{"requestId":"doc"}`)
+	event("S1", "Network.requestWillBeSent", `{"requestId":"xhr"}`)
+	event("S1", "Network.responseReceived",
+		`{"requestId":"doc","response":{"url":"https://www.linkedin.com/search","status":200}}`)
+	event("S1", "Network.responseReceived",
+		`{"requestId":"xhr","response":{"url":"https://www.linkedin.com/rsc","status":999,"headers":{"retry-after":"60"}}}`)
+	event("S9", "Network.requestWillBeSent", `{"requestId":"other"}`)
+	event("S9", "Network.responseReceived", `{"requestId":"other","response":{"url":"https://y","status":429}}`)
+
+	got, err := p.Responses(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []Response{
+		{URL: "https://www.linkedin.com/search", Status: 200, RequestID: "doc"},
+		{URL: "https://www.linkedin.com/rsc", Status: 999, RetryAfter: "60", RequestID: "xhr"},
+	}, got)
+
+	// A response's body is read by its request's id on the tab's session, decoded (issue #1362: the page's own
+	// search XHR).
+	body, err := p.Body(t.Context(), got[0])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":1}`, string(body))
+	assert.Contains(t, strings.Join(chrome.sent(), "\n"), `Network.getResponseBody {"requestId":"doc"}`)
+
+	_, err = p.Body(t.Context(), Response{URL: "https://a"})
+	require.Error(t, err, "a response with no request id has no body to read")
+
+	require.NoError(t, p.Navigate(t.Context(), "https://www.linkedin.com/search/results/content/?keywords=b"))
+	got, err = p.Responses(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, got, "a navigation starts the record again")
+	// Past the record's bound, ordinary answers are dropped and a refusal is still kept (review round 2 of PR #1359).
+	for i := range maxResponses + 5 {
+		id := fmt.Sprint("r", i)
+		event("S1", "Network.requestWillBeSent", `{"requestId":"`+id+`"}`)
+		event("S1", "Network.responseReceived", `{"requestId":"`+id+`","response":{"url":"https://a","status":200}}`)
+	}
+
+	event("S1", "Network.requestWillBeSent", `{"requestId":"late"}`)
+	event("S1", "Network.responseReceived",
+		`{"requestId":"late","response":{"url":"https://www.linkedin.com/r","status":999}}`)
+
+	got, err = p.Responses(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, got, maxResponses+1)
+	assert.Equal(t, 999, got[len(got)-1].Status)
+}
+
+// holdOf is a tab's hold, the one its views take.
+func holdOf(e *Engine, tab string) *ownerhold.Hold {
+	e.holds.mu.Lock()
+	defer e.holds.mu.Unlock()
+
+	return e.holds.of(tab)
+}
+
+// A context's tab is no tab the owner takes: holding his own tab, or an
+// agent's, leaves its steps running (issue #1113), as a hold is one tab's.
+func TestAContextsStepsRunWhileTheOwnerHoldsATab(t *testing.T) {
+	t.Parallel()
+
+	chrome := contextChrome()
+	e := runningEngine(chrome.serve(t))
+
+	holdOf(e, OwnerTab).Take(t.Context(), time.Now())
+	holdOf(e, "d-one").Take(t.Context(), time.Now())
+
+	p, err := e.Page(t.Context(), "acc_1", nil)
+	require.NoError(t, err)
 
 	var state map[string]any
 
-	require.ErrorIs(t, p.Evaluate(t.Context(), "1", &state), ErrHeld)
-	assert.Nil(t, state, "what the step read is dropped")
-
-	before := len(chrome.sent())
-
-	require.ErrorIs(t, p.InsertText(t.Context(), "x"), ErrHeld)
-	_, err = p.Cookies(t.Context())
-	require.ErrorIs(t, err, ErrHeld)
-	_, err = e.Page(t.Context(), "acc_2", nil)
-	require.ErrorIs(t, err, ErrHeld)
-	assert.Len(t, chrome.sent(), before, "nothing is sent while the owner holds the browser")
-
-	require.True(t, e.control.Release())
+	require.NoError(t, p.Evaluate(t.Context(), "1", &state))
 	require.NoError(t, p.InsertText(t.Context(), "x"))
+	_, err = p.Cookies(t.Context())
+	require.NoError(t, err)
 }
 
 // A tab that went away is made again in the same context; a Chrome that went
@@ -189,7 +242,7 @@ func TestTheProfilesCookiesAreReadAndClearedByDomain(t *testing.T) {
 
 	chrome := contextChrome()
 	e := runningEngine(chrome.serve(t))
-	e.control.Take(t.Context(), time.Now())
+	holdOf(e, OwnerTab).Take(t.Context(), time.Now())
 
 	cookies, err := e.ProfileCookies(t.Context(), "muse.ai")
 	require.NoError(t, err)
@@ -212,7 +265,7 @@ func TestTheProfilesCookiesAreReadAndClearedByDomain(t *testing.T) {
 }
 
 // A script runs in the owner's own tab, attached to it on a connection of its
-// own, only while the owner does not hold the browser; with no owner's tab it
+// own, only while the owner does not hold that tab; with no owner's tab it
 // answers ErrNoSuchTab.
 func TestAScriptRunsInTheOwnersTabUnlessHeld(t *testing.T) {
 	t.Parallel()
@@ -252,14 +305,17 @@ func TestAScriptRunsInTheOwnersTabUnlessHeld(t *testing.T) {
 	assert.Contains(t, sent[1], `S1 Runtime.evaluate {"awaitPromise":true,"expression":"check()","returnByValue":true}`)
 	assert.Contains(t, sent[2], `Target.detachFromTarget {"sessionId":"S1"}`)
 
-	e.control.Take(t.Context(), time.Now())
+	holdOf(e, "d-one").Take(t.Context(), time.Now())
+	require.NoError(t, e.EvaluateOwnerTab(t.Context(), "check()", &got), "an agent's tab held is not the owner's")
+
+	holdOf(e, OwnerTab).Take(t.Context(), time.Now())
 
 	got.Status = 0
 
 	require.ErrorIs(t, e.EvaluateOwnerTab(t.Context(), "check()", &got), ErrHeld)
 	assert.Zero(t, got.Status)
-	assert.Len(t, chrome.sent(), 3, "nothing is sent while the owner holds the browser")
+	assert.Len(t, chrome.sent(), 6, "nothing is sent while the owner holds his tab")
 
-	require.True(t, e.control.Release())
+	require.True(t, holdOf(e, OwnerTab).Release())
 	require.NoError(t, e.EvaluateOwnerTab(t.Context(), "check()", &got))
 }

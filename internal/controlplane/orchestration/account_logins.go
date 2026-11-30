@@ -211,7 +211,8 @@ func (s *Service) RemoveAccountLogin(ctx context.Context, id string) error {
 }
 
 // AddTokenAccount records an account whose token the owner pasted (a Claude
-// token, or an OpenCode Go key: OpenCodeGoRuntime), or a Muse account whose
+// token, an OpenCode Go key: OpenCodeGoRuntime, or an OpenCode Zen key:
+// OpenCodeZenRuntime), or a Muse account whose
 // cookie jar a sign-in captured (MuseRuntime). The
 // control plane keeps it and the model gateway serves the account; it is
 // never sent to a node (issue #381). secretRef names the vault's secret for
@@ -222,9 +223,10 @@ func (s *Service) AddTokenAccount(
 	label = strings.TrimSpace(label)
 
 	switch {
-	case runtime != TokenRuntime && runtime != MuseRuntime && runtime != OpenCodeGoRuntime:
-		return Account{}, fmt.Errorf("%w: only a %s, %s or %s account is a secret kept here", ErrInvalid, TokenRuntime,
-			OpenCodeGoRuntime, MuseRuntime)
+	case runtime != TokenRuntime && runtime != MuseRuntime && runtime != OpenCodeGoRuntime &&
+		runtime != OpenCodeZenRuntime:
+		return Account{}, fmt.Errorf("%w: only a %s, %s, %s or %s account is a secret kept here", ErrInvalid,
+			TokenRuntime, OpenCodeGoRuntime, OpenCodeZenRuntime, MuseRuntime)
 	case label == "":
 		return Account{}, fmt.Errorf("%w: an account needs a label", ErrInvalid)
 	}
@@ -264,12 +266,14 @@ func (s *Service) AccountsUsingSecretRef(ctx context.Context, ref string) ([]str
 }
 
 // CoolAccount keeps an account out of use until a usage limit ends, as a
-// rate-limited Dispatch does for the account it ran under. A cooldown already
-// set to end later stays.
-func (s *Service) CoolAccount(ctx context.Context, runtime, id string, until time.Time, reason string) error {
+// rate-limited Dispatch does for the account it ran under, with why (code, one
+// of the closed set the table checks: usage_limit, rate_limit, billing, auth,
+// overloaded, unknown; issue #1305) and the provider's own words (reason). A
+// cooldown already set to end later stays.
+func (s *Service) CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
 		if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-			Runtime: runtime, AccountRef: id, Until: until.UnixMilli(), Reason: reason,
+			Runtime: runtime, AccountRef: id, Until: until.UnixMilli(), Code: code, Reason: reason,
 		}); err != nil {
 			return fmt.Errorf("cooling account %s down: %w", id, err)
 		}

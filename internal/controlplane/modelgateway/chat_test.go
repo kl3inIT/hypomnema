@@ -66,7 +66,15 @@ func provider(t *testing.T, handle http.HandlerFunc) (*httptest.Server, *seen) {
 
 	got := &seen{}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(providerHandler(got, handle))
+	t.Cleanup(srv.Close)
+
+	return srv, got
+}
+
+// providerHandler is what provider serves: the chat endpoint, recorded in got and answered with handle.
+func providerHandler(got *seen, handle http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
 
@@ -75,10 +83,7 @@ func provider(t *testing.T, handle http.HandlerFunc) (*httptest.Server, *seen) {
 
 		got.add(r)
 		handle(w, r)
-	}))
-	t.Cleanup(srv.Close)
-
-	return srv, got
+	})
 }
 
 // stream answers with the given event stream frames, flushing each.
@@ -119,7 +124,7 @@ type chatGateway struct {
 func newChatGateway(t *testing.T, cfg modelgateway.Config, providers ...*httptest.Server) chatGateway {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -129,7 +134,7 @@ func newChatGateway(t *testing.T, cfg modelgateway.Config, providers ...*httptes
 	for i, p := range providers {
 		n := i + 1
 
-		_, err := orch.ApplyProvider(t.Context(), "", fmt.Sprintf(
+		_, err := orch.Profiles().ApplyProvider(t.Context(), "", fmt.Sprintf(
 			"name: p%d\nkind: openai_compatible\nbase_url: %s/v1\napi_key_ref: vault:p%d\nmodels: [up-%d]\n",
 			n, p.URL, n, n))
 		require.NoError(t, err)
@@ -139,7 +144,7 @@ func newChatGateway(t *testing.T, cfg modelgateway.Config, providers ...*httptes
 
 	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-			p, err := orch.GetProvider(ctx, name)
+			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {
 				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 			}
@@ -358,6 +363,7 @@ func TestBotFallbacksSkipRestingAccountsAndKeepTheirOrder(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	g.chat(t, "chat_inherited", "")
 	_, key, err := g.svc.AddChatKey(ctx, "chat_inherited", "", "primary")
 	require.NoError(t, err)
 	status, _, _ := g.call(t, key, `{"model":"backup","messages":[]}`)
@@ -373,8 +379,13 @@ func TestBotFallbacksSkipRestingAccountsAndKeepTheirOrder(t *testing.T) {
 	assert.Equal(t, "backup", usage.Model)
 	assert.Equal(t, 3, usage.Attempts)
 
-	status, _, _ = g.call(t, g.key, `{"model":"gpt","messages":[]}`)
-	assert.Equal(t, http.StatusForbidden, status, "a non-chat key cannot use the Bot's fallbacks")
+	// A refused key moves on to the model's next target (issue #1335, row 1); a key of no chat has no Bot to fall
+	// back to.
+	status, _, body = g.call(t, g.key, `{"model":"gpt","messages":[]}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "gpt", g.lastUsage(t).Model, "a non-chat key does not use the Bot's fallbacks")
+	assert.Equal(t, 2, backupCalls.calls(), "p2 is gpt's own next target")
+	assert.Zero(t, remainingCalls.calls())
 
 	_, key, err = g.svc.AddChatKey(ctx, "chat_inherited", "", "gpt")
 	require.NoError(t, err)
@@ -400,6 +411,7 @@ func TestBotFallbacksWaitForEveryRefusedAccount(t *testing.T) {
 	}, backup)
 	_, err := g.svc.ApplyModel(ctx, "name: primary\ntargets: [{provider: codex-subscription, model: gpt-6.1-sol}]\n")
 	require.NoError(t, err)
+	g.chat(t, "chat_inherited", "")
 	_, key, err := g.svc.AddChatKey(ctx, "chat_inherited", "", "primary")
 	require.NoError(t, err)
 	status, _, body := g.call(t, key, `{"model":"primary","messages":[{"role":"user","content":"Hi"}]}`)

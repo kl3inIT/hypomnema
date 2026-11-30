@@ -13,7 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { MemoryEditor } from "@/features/memory/memory-editor"
 import { MemoryNotes } from "@/features/memory/memory-notes"
-import { useAgentMemory, useSetAgentMemory } from "@/features/memory/use-memory"
+import { useProfileMemory, useSetProfileMemory } from "@/features/memory/use-memory"
 import { PageHeader } from "@/components/page-header"
 import { AgentAvatar } from "@/components/agent-avatar"
 import { StandingText } from "./agents-screen"
@@ -22,7 +22,7 @@ import { copyName, draftOf, emptyDraft, runtimeName, savedAgo, type Draft } from
 import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { everyCall } from "@/lib/query-keys"
 import {
-  useApplyProfile,
+  useRestoreProfileVersion,
   useDeleteProfile,
   useModels,
   useProfile,
@@ -36,7 +36,7 @@ type View = "configuration" | "versions" | "memory"
 function Crumbs({ here }: { here: string }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <Link to="/agents" className="text-muted-foreground hover:text-foreground">
+      <Link to="/settings/agents" className="text-muted-foreground hover:text-foreground">
         Agents
       </Link>
       <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
@@ -62,7 +62,10 @@ export function ProfileScreen({ name }: { name: string }) {
           {profile.error ? (
             <div className="flex flex-col items-center gap-3 py-10 text-sm text-muted-foreground">
               <p>This agent could not be read. It may not exist.</p>
-              <Link to="/agents" className={buttonVariants({ variant: "outline", size: "sm" })}>
+              <Link
+                to="/settings/agents"
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 Back to Agents
               </Link>
             </div>
@@ -85,7 +88,7 @@ export function ProfileScreen({ name }: { name: string }) {
                 {/* OpenMausBot's "Duplicate" in a bot's menu (Apache License 2.0,
                     https://github.com/milind-soni/OpenMausBot; src/components/SidebarBotMenu.tsx). */}
                 <Link
-                  to="/agents/new"
+                  to="/settings/agents/new"
                   search={{ from: p.name }}
                   className={buttonVariants({ variant: "outline", size: "sm" })}
                 >
@@ -138,7 +141,7 @@ export function ProfileScreen({ name }: { name: string }) {
 // removes none. A profile's version is immutable, so restoring one applies its source again.
 function Versions({ profile }: { profile: Profile }) {
   const versions = useProfileVersions(profile.name, true)
-  const apply = useApplyProfile()
+  const restore = useRestoreProfileVersion()
 
   if (versions.error) {
     return <p className="py-6 text-sm text-destructive">The versions could not be read.</p>
@@ -180,7 +183,9 @@ function Versions({ profile }: { profile: Profile }) {
                       title={`Restore version ${v.version}?`}
                       consequence={`Makes a new version of ${profile.name} with this configuration. Version ${profile.version} stays in the list.`}
                       action="Restore"
-                      run={() => apply.mutateAsync({ name: profile.name, source: v.source })}
+                      run={() =>
+                        restore.mutateAsync({ name: profile.name, versionId: v.version_id })
+                      }
                       onDone={() => versions.refetch()}
                       done={`Version ${v.version} restored`}
                     />
@@ -196,9 +201,9 @@ function Versions({ profile }: { profile: Profile }) {
 }
 
 // Removal deletes the agent after a question (issue #485), as the Bot page's Removal (features/bots/bot-screen.tsx).
-// The server refuses implementer and an agent an unfinished task, another agent's fallbacks or a Bot's workers still
-// name, and the dialog stays open with its reason. One that ran before is hidden, not gone, as Coder deletes a
-// template, and saving an agent of its name brings it back.
+// The server refuses implementer and an agent an unfinished task or a Bot's workers still name, and the dialog
+// stays open with its reason. One that ran before is hidden, not gone, as Coder deletes a template, and saving an
+// agent of its name brings it back.
 function Removal({ profile }: { profile: Profile }) {
   const remove = useDeleteProfile()
   const navigate = useNavigate()
@@ -207,7 +212,7 @@ function Removal({ profile }: { profile: Profile }) {
   const gone = async () => {
     // The list is read again before the page leaves; this agent's own queries go with its page.
     await queryClient.invalidateQueries({ queryKey: everyCall(listProfilesQueryKey()) })
-    await navigate({ to: "/agents" })
+    await navigate({ to: "/settings/agents" })
     const path = { name: profile.name }
     queryClient.removeQueries({ queryKey: getProfileQueryKey({ path }) })
     queryClient.removeQueries({ queryKey: listProfileVersionsQueryKey({ path }) })
@@ -219,8 +224,8 @@ function Removal({ profile }: { profile: Profile }) {
       className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-4"
     >
       <p className="min-w-0 flex-1 basis-64 text-xs text-muted-foreground">
-        An agent can be deleted while no unfinished task, no other agent's fallbacks and no Bot's
-        workers name it. implementer is always there.
+        An agent can be deleted while no unfinished task and no Bot's workers name it. implementer
+        is always there.
       </p>
       <ConfirmDialog
         trigger={
@@ -246,8 +251,8 @@ function Removal({ profile }: { profile: Profile }) {
 // #21). It is not part of the agent's versions, as OpenMausBot's Memory is a section of a bot's settings beside its
 // configuration, not part of it. A worker writes it with its memory tool; the owner edits it by hand here.
 function AgentMemory({ name }: { name: string }) {
-  const memory = useAgentMemory(name)
-  const save = useSetAgentMemory(name)
+  const memory = useProfileMemory(name)
+  const save = useSetProfileMemory(name)
 
   if (memory.error) {
     return <p className="py-6 text-sm text-destructive">The memory could not be read.</p>
@@ -272,7 +277,7 @@ function AgentMemory({ name }: { name: string }) {
           reset: save.reset,
         }}
       />
-      <MemoryNotes of={{ agent: name }} />
+      <MemoryNotes of={{ profile: name }} />
     </div>
   )
 }
@@ -339,7 +344,9 @@ export function NewAgentScreen({ from }: { from?: string }) {
             <NewAgentForm
               initial={start}
               models={models.data ?? []}
-              onSaved={(p) => void navigate({ to: "/agents/$name", params: { name: p.name } })}
+              onSaved={(p) =>
+                void navigate({ to: "/settings/agents/$name", params: { name: p.name } })
+              }
             />
           )}
         </div>

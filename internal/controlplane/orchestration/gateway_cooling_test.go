@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +16,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 func (w *world) gatewayCooling(route, model string, reset time.Time) {
@@ -45,7 +44,9 @@ func (a *roleGatewayAccounts) Token(
 
 func (*roleGatewayAccounts) NoteAnswer(string, string, http.Header) {}
 
-func (a *roleGatewayAccounts) CoolDown(_ context.Context, runtime, id string, until time.Time, _ string) error {
+func (a *roleGatewayAccounts) CoolDown(
+	_ context.Context, runtime, id string, until time.Time, _ modelgateway.CoolingCode, _ string,
+) error {
 	if runtime != "codex" || id != "account" {
 		return fmt.Errorf("unexpected account %s/%s", runtime, id)
 	}
@@ -54,19 +55,19 @@ func (a *roleGatewayAccounts) CoolDown(_ context.Context, runtime, id string, un
 }
 
 func (a *roleGatewayAccounts) FirstFree(
-	_ context.Context, runtime string, _ func(string) time.Time,
-) (time.Time, error) {
+	_ context.Context, runtime string, _ func(string) modelgateway.Rest,
+) (modelgateway.Rest, error) {
 	if runtime == "codex" && a.reset.After(a.clock.Now()) {
-		return a.reset, nil
+		return modelgateway.Rest{Until: a.reset, Code: modelgateway.CoolingUsageLimit}, nil
 	}
-	return time.Time{}, nil
+	return modelgateway.Rest{}, nil
 }
 
 func (w *world) roleGateway(reset time.Time, backend *httptest.Server) (*modelgateway.Service, *http.ServeMux) {
 	w.t.Helper()
 	service := modelgateway.New(w.db, w.clock, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-			provider, err := w.s.GetProvider(ctx, name)
+			provider, err := w.s.Profiles().GetProvider(ctx, name)
 			return modelgateway.ProviderInfo{Name: provider.Name, Kind: provider.Kind, Models: provider.Models,
 				BaseURL: provider.BaseURL, APIKeyRef: provider.APIKeyRef}, err
 		}, func(context.Context, string) (string, error) { return "test-api-key", nil })
@@ -103,9 +104,9 @@ func TestRoleGatewayAliasHandsOffInTheSameWorktree(t *testing.T) {
 		"  - {provider: codex-subscription, model: gpt-6.2-sol}\n"+
 		"  - {provider: claude-subscription, model: claude-opus-5-5}\n")
 	require.NoError(t, err)
-	_, err = w.s.ApplyProvider(ctx, "", "name: model-gateway\nkind: model_gateway\nmodels: [gpt-mixed]\n")
+	_, err = w.s.Profiles().ApplyProvider(ctx, "", "name: model-gateway\nkind: model_gateway\nmodels: [gpt-mixed]\n")
 	require.NoError(t, err)
-	require.NoError(t, w.s.ApplyRoleRouting(ctx, strings.ReplaceAll(defaultRoleRouting,
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, strings.ReplaceAll(profilestore.DefaultRoleRouting,
 		"provider: codex-subscription, model: gpt-6.2-sol", "provider: model-gateway, model: gpt-mixed")))
 	w.tasks(NewTask{Ref: "role", Kind: "narrow", Spec: "work"})
 	created := w.schedule().Created
@@ -173,7 +174,7 @@ func TestRoleWaitsForTheFirstResetWhenNoBackupIsUsable(t *testing.T) {
 func TestReviewerSkipsASecondCoolingEntry(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
-	author := w.tasks(NewTask{Ref: "author", Runtime: "omp", Model: "glm-5.3-flash", Spec: "work"})[0]
+	author := w.tasks(NewTask{Ref: "author", Runtime: "omp", Model: "opencode-go/glm-5.3-flash", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
@@ -224,14 +225,15 @@ func TestRoleRateLimitWithoutGatewayFactDoesNotLoop(t *testing.T) {
 	}))
 	defer backend.Close()
 	service, mux := w.roleGateway(time.Time{}, backend)
-	_, err := w.s.ApplyProvider(t.Context(), "", "name: remote\nkind: openai_compatible\nbase_url: "+
+	_, err := w.s.Profiles().ApplyProvider(t.Context(), "", "name: remote\nkind: openai_compatible\nbase_url: "+
 		backend.URL+"/v1\napi_key_ref: vault:remote\nmodels: [remote-model]\n")
 	require.NoError(t, err)
 	_, err = service.ApplyModel(t.Context(), "name: claude-remote\ntargets: [{provider: remote, model: remote-model}]\n")
 	require.NoError(t, err)
-	_, err = w.s.ApplyProvider(t.Context(), "", "name: model-gateway\nkind: model_gateway\nmodels: [claude-remote]\n")
+	_, err = w.s.Profiles().ApplyProvider(t.Context(), "",
+		"name: model-gateway\nkind: model_gateway\nmodels: [claude-remote]\n")
 	require.NoError(t, err)
-	require.NoError(t, w.s.ApplyRoleRouting(t.Context(), strings.ReplaceAll(defaultRoleRouting,
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.ReplaceAll(profilestore.DefaultRoleRouting,
 		"provider: claude-subscription, model: claude-opus-5-5", "provider: model-gateway, model: claude-remote")))
 	w.gatewayCooling("/v1/responses", "codex-subscription/gpt-6.2-sol", t0.Add(time.Hour))
 	w.tasks(NewTask{Ref: "role", Kind: "broad", Spec: "work"})
@@ -331,15 +333,9 @@ func TestCodexStreamUsageLimitDoesNotLoop(t *testing.T) {
 func TestGatewayCoolingMigrationKeepsExistingUsage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	migrations, err := provider(db)
-	require.NoError(t, err)
-	coolingVersion := migrationVersion(t, migrations, "_gateway_model_cooling.sql")
-	_, err = migrations.UpTo(ctx, coolingVersion-1)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `
+	coolingVersion := migrationVersion(t, "_gateway_model_cooling.sql")
+	db, migrations := databaseAt(t, coolingVersion-1)
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO gateway_keys (id, name, key_hash, models, created_at) VALUES ('key', 'key', 'hash', '["*"]', 1);
 		INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
 		    estimated, duration_ms, created_at, cache_write_tokens, cost_micros, cache_write_1h_tokens, ttft_ms, error)

@@ -110,7 +110,13 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 
-	model, err := s.svc.GetModel(r.Context(), call.req.Model)
+	model, err := s.modelOf(r.Context(), call.req.Model)
+	if errors.Is(err, ErrModelNotServed) {
+		writeAnthropicError(w, http.StatusNotFound, "not_found_error", "", notServedMessage(call.req.Model))
+
+		return
+	}
+
 	if errors.Is(err, ErrNotFound) || (err == nil && model.Capability != CapabilityChat) {
 		writeAnthropicError(w, http.StatusNotFound, "not_found_error", "",
 			fmt.Sprintf("the gateway does not serve a chat model named %q", call.req.Model))
@@ -126,6 +132,13 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 
+	if !s.svc.KeyServes(r.Context(), key, model) {
+		writeAnthropicError(w, http.StatusForbidden, typePermission, "model_not_allowed",
+			accountsRefuseMessage(call.req.Model))
+
+		return
+	}
+
 	call.claudeCode = isClaudeCode(r.Header, call.req.Metadata.UserID)
 
 	call.session = r.Header.Get("X-Claude-Code-Session-Id")
@@ -134,7 +147,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 	}
 
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started}
-	serving, served := withServed(r)
+	serving, served := withServed(withKey(r, key))
 	s.passMessages(w, serving, call, model, &record)
 	record.AccountID = served.id
 
@@ -178,6 +191,13 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 			return
 		}
 
+		// Every target was counted and none could be used, as the chat route counts a target it cannot use
+		// (tryChat): the row names the last, and is one the table takes (attempts > 0, issue #1147).
+		if n := len(model.Targets); n > 0 {
+			last := model.Targets[n-1]
+			record.Attempts, record.Provider, record.UpstreamModel = n, last.Provider, last.UpstreamModel
+		}
+
 		record.Outcome = OutcomeTransportError
 
 		writeAnthropicError(w, http.StatusBadGateway, typeServer, "",
@@ -205,8 +225,8 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		)
 
 		switch {
-		case a.goWire:
-			resp, err = s.goMessages(ctx, call, a.upstream.Model)
+		case a.openCode != nil:
+			resp, err = s.openCodeMessages(ctx, *a.openCode, call, a.upstream.Model)
 		case a.claude:
 			resp, err = s.claudeMessages(ctx, call, a.upstream.Model)
 		default:
@@ -238,6 +258,11 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 				return
 			}
 			if cooling.add(err) {
+				// The code of a target whose accounts all rest is kept as a move's (issue #1335, row 6).
+				if !last {
+					record.movedOn(restCode(err))
+				}
+
 				continue
 			}
 
@@ -261,7 +286,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 			continue
 		}
 
-		if retryable(resp.StatusCode) && !last {
+		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
+		if code, moves := targetMovesOn(resp); moves && !last {
+			record.movedOn(code)
 			drain(resp)
 
 			continue
@@ -333,9 +360,10 @@ type messagesAttempt struct {
 	target   Target
 	upstream upstream
 	// claude says the target answers in Messages' own format: a Claude
-	// subscription, or an OpenCode Go model served on Messages (go).
-	claude bool
-	goWire bool
+	// subscription, or an OpenCode Go or Zen model served on Messages
+	// (openCode, its provider).
+	claude   bool
+	openCode *openCodeProvider
 }
 
 // messagesAttempts are the targets of a model a call can be sent to, in order.
@@ -353,25 +381,31 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 		}
 
 		claudeTarget := u.Kind == "claude_subscription"
-		// An OpenCode Go model served on Messages is passed the request as it is (issue #854).
-		goTarget := u.Kind == openCodeGoKind && call.generates && s.accounts != nil &&
-			s.svc.goWire(ctx, u.Model) == goWireMessages
+		// An OpenCode Go (issue #854) or Zen (issue #965) model served on Messages is passed the request as it is.
+		var openCode *openCodeProvider
+		if p, ok := openCodeOf(u.Kind); ok && call.generates && s.accounts != nil &&
+			s.svc.openCodeWire(ctx, u.Kind, u.Model) == goWireMessages {
+			openCode = &p
+		}
 
 		if (claudeTarget && s.accounts == nil) || (!claudeTarget && !call.generates) {
 			continue
 		}
 
 		attempts = append(attempts, messagesAttempt{
-			target: target, upstream: u, claude: claudeTarget || goTarget, goWire: goTarget,
+			target: target, upstream: u, claude: claudeTarget || openCode != nil, openCode: openCode,
 		})
 	}
 
 	return attempts
 }
 
-// goMessages passes a request to an OpenCode Go model served on Messages
-// under the Go keys: the client's body with the model's name at Go (issue #854).
-func (s *Server) goMessages(ctx context.Context, call messagesCall, upstreamModel string) (*http.Response, error) {
+// openCodeMessages passes a request to an OpenCode Go or Zen model served on
+// Messages under the provider's keys: the client's body with the model's name
+// at OpenCode (issues #854, #965).
+func (s *Server) openCodeMessages(
+	ctx context.Context, p openCodeProvider, call messagesCall, upstreamModel string,
+) (*http.Response, error) {
 	body, err := withModel(call.raw, upstreamModel, nil)
 	if err != nil {
 		return nil, &badMessagesError{err: err}
@@ -382,7 +416,7 @@ func (s *Server) goMessages(ctx context.Context, call messagesCall, upstreamMode
 		accept = "text/event-stream"
 	}
 
-	return s.underGo(ctx, openCodeGoSession(call.session), goWireMessages, body, accept, nil)
+	return s.underOpenCode(ctx, p, upstreamModel, openCodeGoSession(call.session), goWireMessages, body, accept, nil)
 }
 
 // chatFromMessages is a Messages request as the chat route reads one.
@@ -397,7 +431,7 @@ func chatFromMessages(raw []byte) (chatRequest, error) {
 
 // claudeMessages passes a request to a Claude subscription under its accounts.
 func (s *Server) claudeMessages(ctx context.Context, call messagesCall, upstreamModel string) (*http.Response, error) {
-	return s.underModelAccounts(ctx, claudeAccountRuntime, call.session, nil, nil,
+	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
 			resp, err := s.messagesCall(ctx, &token, call, upstreamModel)
 			if err != nil {
@@ -489,6 +523,7 @@ func (s *Server) relayFromChat(
 		payload, isData := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
 		if isData {
 			noteStreamFailure(&failure, payload)
+			notePolicyRefusal(record, payload)
 
 			if !write(stream.Chunk(payload)) {
 				clientGone = true
@@ -558,7 +593,7 @@ func (s *Server) messagesCall(
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		return s.claudeDo(token, req)
+		return s.claudeDo(token, req, s.chatClient(call.req.Stream || !call.generates))
 	}
 
 	resp, err := send(*token)
@@ -566,7 +601,7 @@ func (s *Server) messagesCall(
 		return resp, err
 	}
 
-	return s.retryRefusedAccount(ctx, resp, token, false, send)
+	return s.retryRefusedAccount(ctx, resp, token, forModel{}, false, send)
 }
 
 // messagesHeaders sets what Anthropic is told of the client. Claude Code's own
@@ -685,6 +720,7 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 
 		if payload, isData := bytes.CutPrefix(line, []byte("data:")); isData {
 			noteStreamFailure(&failure, payload)
+			notePolicyRefusal(record, payload)
 
 			switch {
 			case bytes.Contains(payload, []byte(`"message_start"`)), bytes.Contains(payload, []byte(`"message_delta"`)):

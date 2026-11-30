@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // The backend always answers with a stream of Responses events. Stream turns
@@ -22,12 +24,26 @@ type Failure struct {
 	Type    string
 	Code    string
 	Message string
-	// ResetsAt is when a usage limit ends; zero when the backend did not say.
+	// ResetsAt is when the account may serve again: a usage limit's end, or
+	// the Retry-After the error carries; zero when the backend did not say.
 	ResetsAt time.Time
+	// Moderation is the prompt's moderation flags the backend sent before the
+	// error (ModerationFlags), if any.
+	Moderation string
 }
 
 func (f *Failure) UsageLimit() bool {
 	return f.Type == "usage_limit_reached" || f.Code == "usage_limit_reached"
+}
+
+// CodeDeactivatedWorkspace is ChatGPT's code for a refusal because the account's workspace was deactivated
+// (openai/codex#19756; issue #1414).
+const CodeDeactivatedWorkspace = "deactivated_workspace"
+
+// WorkspaceDeactivated says ChatGPT refused the account because its workspace was deactivated: its exact code, never
+// its words (issue #1414, row 2).
+func (f *Failure) WorkspaceDeactivated() bool {
+	return f.Code == CodeDeactivatedWorkspace
 }
 
 // Usage counts the tokens of one answer, in the chat format's names.
@@ -75,6 +91,8 @@ type Stream struct {
 	finish    string
 	usage     *Usage
 	failure   *Failure
+	// moderation is the flags of the last response.metadata event.
+	moderation string
 }
 
 // NewStream returns a translator for one answer. id, created and model are
@@ -147,10 +165,13 @@ func (s *Stream) Event(data []byte) [][]byte {
 	}
 
 	switch ev.Type {
-	case "error":
-		s.failure = failureOf(firstRaw(ev.Error, data))
-	case "response.failed":
-		s.failure = responseFailure(ev.Response, time.Now())
+	case "error", "response.failed":
+		s.failure = EventFailure(data, time.Now())
+		s.failure.Moderation = s.moderation
+	case "response.metadata":
+		if flags := ModerationFlags(data); flags != "" {
+			s.moderation = flags
+		}
 	case "response.output_text.delta", "response.text.delta":
 		s.streamed[ev.ItemID] = true
 
@@ -427,14 +448,23 @@ func (s *Stream) Completion() []byte {
 
 // ParseFailure reads the body of a refused request as the error it carries.
 // status is the HTTP status it came with.
+// A body with no error but an object under detail is read from detail, its code and message: ChatGPT answers so
+// for a deactivated workspace (402 {"detail":{"code":"deactivated_workspace"}}, openai/codex#19756), which sub2api
+// reads as detail.code (backend/internal/service/ratelimit_service.go:557-563; issue #1414).
 func ParseFailure(status int, body []byte) *Failure {
 	var envelope struct {
-		Error json.RawMessage `json:"error"`
+		Error  json.RawMessage `json:"error"`
+		Detail json.RawMessage `json:"detail"`
 	}
 
 	raw := json.RawMessage(body)
-	if json.Unmarshal(body, &envelope) == nil && len(envelope.Error) > 0 {
-		raw = envelope.Error
+	if json.Unmarshal(body, &envelope) == nil {
+		switch {
+		case len(envelope.Error) > 0:
+			raw = envelope.Error
+		case len(envelope.Detail) > 0 && envelope.Detail[0] == '{':
+			raw = envelope.Detail
+		}
 	}
 
 	f := failureOf(raw)
@@ -508,7 +538,14 @@ func failureAt(raw json.RawMessage, now time.Time) *Failure {
 		f.ResetsAt = now.Add(time.Duration(in * float64(time.Second)))
 	}
 
-	if f.Status < 400 || f.Status > 599 {
+	switch {
+	case f.Status >= 400 && f.Status <= 599:
+	case f.PolicyRefusal() != policyrefusal.None:
+		// A refusal for the provider's safety policy is the request's: Codex reads it from an HTTP 400
+		// (codex-rs/codex-api/src/api_bridge_tests.rs, (400, "cyber_policy")), never a server's failure that rests
+		// the account (issue #1413).
+		f.Status = http.StatusBadRequest
+	default:
 		f.Status = statusFor(strings.ToLower(f.Type + " " + f.Code))
 	}
 
@@ -519,6 +556,10 @@ func statusFor(kind string) int {
 	switch {
 	case strings.Contains(kind, "usage_limit") || strings.Contains(kind, "rate_limit"):
 		return http.StatusTooManyRequests
+	case strings.Contains(kind, "service_unavailable") || strings.Contains(kind, "overloaded"):
+		// CLIProxyAPI answers an overload inside a stream 503
+		// (codex_executor_terminal.go, newCodexBootstrapOverloadErr).
+		return http.StatusServiceUnavailable
 	case strings.Contains(kind, "auth") || strings.Contains(kind, "token_expired"):
 		return http.StatusUnauthorized
 	case strings.Contains(kind, "forbidden") || strings.Contains(kind, "permission"):

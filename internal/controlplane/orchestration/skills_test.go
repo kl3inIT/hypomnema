@@ -140,15 +140,15 @@ func TestAWorkerIsGivenTheSkillsOfItsProfile(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	_, _, err := w.s.ApplyProfile(ctx, "",
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "",
 		"name: implementer\ndescription: d\nruntime: claude\nskills: [nowhere]\n")
 	require.ErrorIs(t, err, ErrNotFound)
 
-	_, _, err = w.s.ApplyProfile(ctx, "",
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "",
 		"name: implementer\ndescription: d\nruntime: claude\nskills: [pdf]\nskills_off: [pdf]\n")
 	require.ErrorIs(t, err, ErrInvalid)
 
-	p, _, err := w.s.ApplyProfile(ctx, "",
+	p, _, err := w.s.Profiles().ApplyProfile(ctx, "",
 		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\nskills: [lark-docs]\n"+
 			"skills_off: [pdf]\n")
 	require.NoError(t, err)
@@ -217,10 +217,13 @@ func TestABotGetsItsSkills(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	_, err := w.s.PutBot(ctx, Bot{Name: "vmap", Skills: []string{"nowhere"}})
+	_, err := w.s.PutBot(ctx, Bot{Name: "vmap", AgentSpec: AgentSpec{Skills: []string{"nowhere"}}})
 	require.ErrorIs(t, err, ErrNotFound)
 
-	vmapBot, err := w.s.PutBot(ctx, Bot{Name: "vmap", Skills: []string{"lark-docs"}, SkillsOff: []string{"pdf"}})
+	vmapBot, err := w.s.PutBot(ctx, Bot{
+		Name:      "vmap",
+		AgentSpec: AgentSpec{Skills: []string{"lark-docs"}, SkillsOff: []string{"pdf"}},
+	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"lark-docs"}, vmapBot.Skills)
 	assert.Equal(t, []string{"pdf"}, vmapBot.SkillsOff)
@@ -393,7 +396,7 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"integration:superset"}, got.Latest.Requires)
 
-	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "superset", Label: "vmaps", Secret: "s"})
+	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "superset", Label: "vmaps", Secret: "s"}, nil)
 	require.NoError(t, err)
 
 	names := func(skills []nodeproto.Skill) []string {
@@ -450,7 +453,7 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, w.s.NodeHello(ctx, phone.ID, Hello{WorktreeRoot: "/srv/wt", Device: DeviceAndroid}))
 	assert.Equal(t, []string{"pdf", "superset"}, names(offered(w.dispatch(taskOf(withSuperset())))))
-	_, _, err = w.s.ApplyProfile(ctx, "", "name: implementer\ndescription: d\nruntime: claude\n"+
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: implementer\ndescription: d\nruntime: claude\n"+
 		"model: {provider: model-gateway}\ntools: [phone]\n")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"android-device", "pdf", "superset"}, names(offered(w.dispatch(taskOf(withSuperset())))))
@@ -472,7 +475,7 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"android-device", "pdf", "superset"}, names(given))
 
-	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: "work", Secret: "g"})
+	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: "work", Secret: "g"}, nil)
 	require.NoError(t, err)
 
 	narrow, err := w.s.PutBot(ctx, Bot{
@@ -483,6 +486,33 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	given, err = w.s.BotSkills(ctx, narrow.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"pdf"}, names(given), "superset:vmaps is not on its list and phone is off")
+}
+
+func TestSocialListeningSkillFollowsTheBotsToolAccess(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	skill := requiringSkill(t, "social-listening", "tool", "listen_search")
+	_, err := w.s.PublishBuiltinSkills(ctx, []skillpack.Skill{skill}, "builtin:v1")
+	require.NoError(t, err)
+
+	bot, err := w.s.PutBot(ctx, Bot{Name: "listening"})
+	require.NoError(t, err)
+
+	given, err := w.s.BotSkills(ctx, bot.ID)
+	require.NoError(t, err)
+	require.Len(t, given, 1)
+	assert.Equal(t, skill.Name, given[0].Name)
+
+	bot.ToolsOff = []string{"listening"}
+	bot.Skills = []string{skill.Name}
+	_, err = w.s.PutBot(ctx, bot)
+	require.NoError(t, err)
+
+	given, err = w.s.BotSkills(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Empty(t, given, "explicitly adding the skill does not give the Bot its tool")
 }
 
 // Scenario: the gitlab guide requires the kind gitlab, not a host (issue #740): a Bot gets it while it may use a
@@ -522,7 +552,7 @@ func TestTheGitLabGuideGoesToABotGivenAnyGitLabHost(t *testing.T) {
 	}
 
 	for _, host := range []string{"git.example.com", "ghe.example.com"} {
-		_, err := w.s.SetConnection(ctx, host, "default", "", "conn-"+host)
+		_, err := w.s.SetConnection(ctx, host, "default", "", "conn-"+host, nil)
 		require.NoError(t, err)
 	}
 

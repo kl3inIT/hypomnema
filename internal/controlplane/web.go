@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
@@ -15,12 +15,8 @@ import (
 )
 
 // The web's search and a page's reading for workers and Bots (issue #354):
-// one websearch.Service, which the model gateway serves on /v1/search and
-// /v1/web/fetch, the agent API as a worker's and a Bot's pi's tools and the
-// client API as commands. Each call is recorded on the gateway key of whoever
-// asked, as OmniRoute records a search on its key: the gateway records its
-// own; a worker's is its Dispatch's key, and a Bot's the key of its chat's
-// pi.
+// the keys from the vault, and the agent API's and the Web search page's
+// view of the gateway's metered web (modelgateway/metered_web.go).
 
 // searchKeys reads the web search providers' keys from the vault (issue
 // #393): every secret named as a key (websearch.KeyName), the first Exa key
@@ -61,96 +57,13 @@ func searchKeys(secrets *vault.Service, logger *slog.Logger) func(ctx context.Co
 	}
 }
 
-// meteredWeb records each web call on a gateway key.
-type meteredWeb struct {
-	web     *websearch.Service
-	gateway *modelgateway.Service
-	logger  *slog.Logger
-}
-
-// search runs a search and records it on the key keyOf names, when it names one.
-func (m meteredWeb) search(ctx context.Context, keyOf func(context.Context) (string, bool), query string,
-	limit int, provider string,
-) (websearch.Answer, error) {
-	start := time.Now()
-	a, err := m.web.Search(ctx, query, limit, provider)
-	m.record(ctx, keyOf, modelgateway.WebCall{
-		Model: modelgateway.ModelWebSearch, Provider: a.Provider, Attempts: len(a.Errors) + 1, Err: err,
-		Duration: time.Since(start),
-	})
-
-	return a, err
-}
-
-// fetch reads a page and records it on the key keyOf names, when it names one.
-func (m meteredWeb) fetch(ctx context.Context, keyOf func(context.Context) (string, bool), url string,
-) (websearch.Page, error) {
-	start := time.Now()
-	p, err := m.web.Fetch(ctx, url)
-	m.record(ctx, keyOf, modelgateway.WebCall{
-		Model: modelgateway.ModelWebFetch, Attempts: 1, Err: err, Duration: time.Since(start),
-	})
-
-	return p, err
-}
-
-func (m meteredWeb) record(ctx context.Context, keyOf func(context.Context) (string, bool), c modelgateway.WebCall) {
-	ctx = context.WithoutCancel(ctx)
-
-	keyID, ok := keyOf(ctx)
-	if !ok {
-		return
-	}
-
-	c.KeyID = keyID
-	if err := m.gateway.RecordWebCall(ctx, c); err != nil {
-		m.logger.ErrorContext(ctx, "recording a web call",
-			slog.String("event", "controlplane.web_usage_failed"), slog.String("error", err.Error()))
-	}
-}
-
-// workerWeb is the web as the agent API gives it to a Dispatch's worker:
-// recorded on the Dispatch's gateway key, when it has one (a worker whose
-// model the gateway serves).
-type workerWeb struct{ meteredWeb }
-
-func (w workerWeb) Search(ctx context.Context, dispatchID, query string, limit int, provider string,
-) (websearch.Answer, error) {
-	return w.search(ctx, w.dispatchKey(dispatchID), query, limit, provider)
-}
-
-func (w workerWeb) Fetch(ctx context.Context, dispatchID, url string) (websearch.Page, error) {
-	return w.fetch(ctx, w.dispatchKey(dispatchID), url)
-}
-
-func (w workerWeb) dispatchKey(dispatchID string) func(context.Context) (string, bool) {
-	return func(ctx context.Context) (string, bool) { return dispatchKeyID(ctx, w.gateway, w.logger, dispatchID) }
-}
-
-// dispatchKeyID is the id of a Dispatch's gateway key; false for a Dispatch
-// that has none (a worker whose model the gateway does not serve).
-func dispatchKeyID(ctx context.Context, gateway *modelgateway.Service, logger *slog.Logger, dispatchID string,
-) (string, bool) {
-	k, err := gateway.DispatchKey(ctx, dispatchID)
-	if err != nil {
-		if !errors.Is(err, modelgateway.ErrNotFound) {
-			logger.ErrorContext(ctx, "reading a dispatch's gateway key",
-				slog.String("event", "controlplane.web_key_failed"), slog.String("dispatch_id", dispatchID),
-				slog.String("error", err.Error()))
-		}
-
-		return "", false
-	}
-
-	return k.ID, true
-}
-
 // agentWeb is the web as the agent API gives it: a worker's call recorded as
-// workerWeb records it, a Bot's pi's (issue #492) as botWeb records its
-// `hypomnema web`, on the key of its chat's running pi.
+// modelgateway.WorkerWeb records it, a Bot's pi's (issue #492) as
+// modelgateway.BotWeb records its `hypomnema web`, on the key of its chat's
+// running pi.
 type agentWeb struct {
-	worker workerWeb
-	bot    botWeb
+	worker modelgateway.WorkerWeb
+	bot    modelgateway.BotWeb
 }
 
 func (a agentWeb) Search(ctx context.Context, who agentapi.Who, query string, limit int, provider string,
@@ -170,51 +83,111 @@ func (a agentWeb) Fetch(ctx context.Context, who agentapi.Who, url string) (webs
 	return a.bot.Fetch(ctx, who.ChatID, url)
 }
 
-// chatKeyHolder is what holds the gateway key of each chat's running pi:
-// the coordinator's supervisor.
-type chatKeyHolder interface {
-	Key(chatID string) (string, bool)
+// agentListening is social listening as the agent API gives it (issue #1287): the web searches and page reads a plan
+// makes go through the agent's metered web, and its semantic pass's model calls through the gateway (issue #1306),
+// each recorded on the key of who asked, as its own web_search is.
+type agentListening struct {
+	svc    *listening.Service
+	web    agentWeb
+	models agentModels
 }
 
-// botWeb is the web as the client API gives it to a token: recorded on the
-// key of the chat's running pi when a Bot's pi asks; another token's call,
-// which belongs to no chat, is not recorded.
-type botWeb struct {
-	meteredWeb
-	chats chatKeyHolder
+func (a agentListening) Search(ctx context.Context, who agentapi.Who, plan listening.Plan) (listening.Answer, error) {
+	return a.svc.Search(ctx, plan, listening.Caller{
+		Web: func(ctx context.Context, query string, limit int) (websearch.Answer, error) {
+			return a.web.Search(ctx, who, query, limit, "")
+		},
+		Fetch: func(ctx context.Context, address string) (websearch.Page, error) {
+			return a.web.Fetch(ctx, who, address)
+		},
+		Model: func(ctx context.Context, body []byte) ([]byte, error) {
+			out, err := a.models.Complete(ctx, who, body)
+			if errors.Is(err, modelgateway.ErrNotFound) {
+				return nil, fmt.Errorf("%w: %w", listening.ErrModelNotServed, err)
+			}
+
+			return out, err
+		},
+	})
 }
 
-func (b botWeb) Search(ctx context.Context, chatID, query string, limit int, provider string,
-) (websearch.Answer, error) {
-	return b.search(ctx, b.chatKey(chatID), query, limit, provider)
-}
-
-func (b botWeb) Fetch(ctx context.Context, chatID, url string) (websearch.Page, error) {
-	return b.fetch(ctx, b.chatKey(chatID), url)
-}
-
-func (b botWeb) chatKey(chatID string) func(context.Context) (string, bool) {
-	return func(ctx context.Context) (string, bool) { return chatKeyID(ctx, b.gateway, b.chats, chatID) }
-}
-
-// chatKeyID is the id of the gateway key of a chat's running pi; false for no
-// chat, or a chat whose pi runs no more.
-func chatKeyID(ctx context.Context, gateway *modelgateway.Service, chats chatKeyHolder, chatID string) (string, bool) {
-	if chatID == "" {
-		return "", false
-	}
-
-	secret, ok := chats.Key(chatID)
-	if !ok {
-		return "", false
-	}
-
-	k, err := gateway.Authenticate(ctx, secret)
+// SourceNames are the sources a plan may name: those the owner has not switched off; none when they cannot be read.
+func (a agentListening) SourceNames(ctx context.Context) []string {
+	on, err := a.svc.On(ctx)
 	if err != nil {
-		return "", false
+		return nil
 	}
 
-	return k.ID, true
+	return on
+}
+
+// listeningSettings is social listening's sources for the Social listening page (issue #1290). A test the owner asks
+// for, and the daily one, read the web through the web search chain itself, keyless, recorded on no gateway key: no
+// agent asked for them, as a token's own search that belongs to no chat is recorded on none (modelgateway.BotWeb).
+type listeningSettings struct {
+	svc *listening.Service
+	web *websearch.Service
+}
+
+func (l listeningSettings) search(ctx context.Context, query string, limit int) (websearch.Answer, error) {
+	return l.web.Search(ctx, query, limit, "")
+}
+
+func (l listeningSettings) States(ctx context.Context) ([]listening.SourceState, error) {
+	return l.svc.States(ctx)
+}
+
+func (l listeningSettings) SetSource(ctx context.Context, source string, on bool) error {
+	return l.svc.SetSource(ctx, source, on)
+}
+
+func (l listeningSettings) SetOrder(ctx context.Context, source string, backends []string) error {
+	return l.svc.SetOrder(ctx, source, backends)
+}
+
+// Test is the card's "Test again": the source's rests cleared, all but a spent daily quota's, then each of its backends
+// asked the live test's search in turn, one without its API key left out (listening.Service.Test). For YouTube that
+// is the Data API, unless it waits for its quota's reset, and then yt-dlp.
+func (l listeningSettings) Test(ctx context.Context, source string) error {
+	return l.svc.Test(ctx, source, l.search, true)
+}
+
+func (l listeningSettings) Consent(ctx context.Context, source string) error {
+	return l.svc.Consent(ctx, source)
+}
+
+func (l listeningSettings) SignInStart(ctx context.Context, source string) error {
+	return l.svc.SignInStart(ctx, source)
+}
+
+func (l listeningSettings) SignInCheck(ctx context.Context, source, label string) (listening.SignIn, error) {
+	return l.svc.SignInCheck(ctx, source, label)
+}
+
+func (l listeningSettings) PasteCookies(ctx context.Context, source, header, label string) error {
+	return l.svc.PasteCookies(ctx, source, header, label)
+}
+
+func (l listeningSettings) SignOut(ctx context.Context, source string) error {
+	return l.svc.SignOut(ctx, source)
+}
+
+func (l listeningSettings) SetKey(ctx context.Context, source, backend, key string) error {
+	return l.svc.SetKey(ctx, source, backend, key)
+}
+
+// agentModels are the gateway's chat models as a tool asks them for a worker or a Bot's pi, on its key.
+type agentModels struct {
+	worker modelgateway.WorkerModels
+	bot    modelgateway.BotModels
+}
+
+func (a agentModels) Complete(ctx context.Context, who agentapi.Who, body []byte) ([]byte, error) {
+	if who.DispatchID != "" {
+		return a.worker.Complete(ctx, who.DispatchID, body)
+	}
+
+	return a.bot.Complete(ctx, who.ChatID, body)
 }
 
 // dispatchRuntime is the runtime a Dispatch's worker runs: its

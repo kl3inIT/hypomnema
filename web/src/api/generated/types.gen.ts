@@ -9,13 +9,20 @@ export type Error = {
   message: string;
 };
 
-export type ErrorCode = 'validation_failed' | 'invalid_request' | 'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'idempotency_key_conflict' | 'unavailable' | 'request_too_large' | 'rate_limited' | 'internal_error';
+export type ErrorCode = 'validation_failed' | 'invalid_request' | 'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'idempotency_key_conflict' | 'unavailable' | 'request_too_large' | 'rate_limited' | 'timed_out' | 'insufficient_storage' | 'internal_error';
 
 export type TokenKind = 'owner' | 'coordinator' | 'bot';
 
 export type Credentials = {
   username: string;
   password: string;
+};
+
+export type ChatBackground = {
+  /**
+   * A bundled background ID or none. Clients show the plain surface for unrecognized IDs.
+   */
+  id: string;
 };
 
 export type Me = {
@@ -52,6 +59,7 @@ export type Run = {
    * The id of the Bot of the Run's chat (Chat.bot); absent for a Run without a chat.
    */
   bot?: string;
+  routed_by?: RoutedBy;
   created_at: string;
   updated_at: string;
   /**
@@ -61,6 +69,11 @@ export type Run = {
   finished_at?: string;
   review_stall?: ReviewStall;
 };
+
+/**
+ * Why the Run went to its chat (issue #1334), tried in this order: chat, the chat its creator named; own_chat, the Bot chat that created it, whose Bot owns the repository, or owns none on a repository no Bot owns (or a Run without a repository); repo_owner, the main chat of the Bot that owns the repository (Run.bot); default, the main Bot's main chat, for a repository no Bot owns. Absent for a Run made before, or without a chat.
+ */
+export type RoutedBy = 'chat' | 'own_chat' | 'repo_owner' | 'default';
 
 /**
  * A review ended with no unfinished Task in the Run. The merge state is a snapshot from the review.
@@ -139,7 +152,7 @@ export type NewRun = {
   repo?: string;
   base?: string;
   /**
-   * The chat to wake for the Run's events. An owner request without a chat uses the main Bot's main chat. A Bot request uses its own chat; a script Routine's Run has no chat.
+   * The chat to wake for the Run's events; a chat named is kept. Without one (issue #1334), a Bot request uses its own chat when its Bot owns the repository, or owns none and no Bot owns the repository; else the Run goes to the main chat of the Bot that owns the repository, or of the main Bot when none does, and the creating chat gets a line saying so; an owner request on a repository no Bot owns uses the main Bot's main chat. A script Routine's Run has no chat.
    */
   chat_id?: string;
   /**
@@ -157,7 +170,10 @@ export type RunAdoption = {
 
 export type TaskStatus = 'pending' | 'ready' | 'running' | 'blocked' | 'succeeded' | 'failed' | 'canceled';
 
-export type BlockedReason = 'dependency_failed' | 'gate' | 'dispatch_unknown' | 'needs_auth';
+/**
+ * Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
+ */
+export type BlockedReason = 'dependency_failed' | 'gate' | 'dispatch_unknown' | 'needs_auth' | 'policy_refusal';
 
 export type Task = {
   id: string;
@@ -277,6 +293,9 @@ export type NewTask = {
   review_of?: string;
   spec: string;
   runtime?: string;
+  /**
+   * The model instead of the profile's, named with its provider as <provider>/<model>, such as opencode-go/deepseek-v4-pro (issue #1002); a name without its provider is refused.
+   */
   model?: string;
   effort?: string;
   /**
@@ -322,7 +341,7 @@ export type Dispatch = {
    */
   runtime?: string;
   /**
-   * The profile the Task asked for, when this Dispatch ran under a backup of it because every account of that profile's runtime waited for a limit to reset. `profile_version_id` is then the backup's.
+   * The profile the Task asked for, when this Dispatch ran with one of its fallbacks, a later entry of its chain, because every account of the first waited for a limit to reset. Dispatches from before 2026-11-28 (issue #1336) may have run under a backup profile, whose version `profile_version_id` then names.
    */
   fallback_for?: string;
   /**
@@ -402,15 +421,40 @@ export type QuestionMode = 'wait' | 'gate';
 
 export type Option = {
   label: string;
+  /**
+   * One sentence on what choosing it changes, and the reference it is learned from (issue #1219); an option asked before has none.
+   */
+  description?: string;
   allows_text?: boolean;
 };
 
 /**
- * Pick one option by index, and add text when it allows; a question without options takes text.
+ * One decision a question asks after its first, on the same card (issue
+ */
+export type QuestionPart = {
+  /**
+   * A short title of the decision, at most 30 characters.
+   */
+  header?: string;
+  text: string;
+  options: Array<Option>;
+};
+
+/**
+ * The answer to one of a question's more decisions, as the first's.
+ */
+export type Choice = {
+  option?: number;
+  text?: string;
+};
+
+/**
+ * Pick one option by index, and add text when it allows; a question without options takes text. A question with more decisions takes one choice for each in more, in their order.
  */
 export type Answer = {
   option?: number;
   text?: string;
+  more?: Array<Choice>;
 };
 
 export type Question = {
@@ -420,8 +464,20 @@ export type Question = {
   run_id: string;
   mode: QuestionMode;
   addressed_to: Addressee;
+  /**
+   * A short title of the first decision (issue #1219); none on a question asked before.
+   */
+  header?: string;
   text: string;
   options: Array<Option>;
+  /**
+   * The decisions asked after the first on the same card, at most 2 (issue #1219), each answered in the answer's more at the same place.
+   */
+  more?: Array<QuestionPart>;
+  /**
+   * For a Gate asked with headers (issue #1219), the summary of the final report the worker stopped with, shown above the options; none for a Gate asked before, which reads as it did.
+   */
+  summary?: string;
   status: QuestionStatus;
   cancel_reason?: string;
   answer?: Answer;
@@ -510,6 +566,7 @@ export type Node = {
    */
   kvm?: boolean;
   temp_isolation?: NodeTempIsolation;
+  memory_limit?: NodeMemoryLimit;
   /**
    * Its Dispatches that have not settled.
    */
@@ -579,6 +636,11 @@ export type WebSearchLink = {
   state: 'ready' | 'resting' | 'not_set_up' | 'off';
   resting_until?: string;
   rest?: WebSearchRest;
+  cooling_code?: CoolingCode;
+  /**
+   * For a subscription that rests, the provider's own words for why its account rests.
+   */
+  cooling_reason?: string;
   /**
    * A keyed provider's keys, in the order a search asks them now.
    */
@@ -766,7 +828,7 @@ export type AudioKindLink = {
    */
   on: boolean;
   /**
-   * The one model it is asked with for this kind, as usage rows name it (audio/<model>).
+   * The model it is asked with for this kind, as usage rows name it (audio/<model>): the owner's choice, else the default.
    */
   model: string;
   usage: AudioUsage;
@@ -795,6 +857,51 @@ export type AudioTally = {
 
 export type AudioVoice = {
   voice: string;
+};
+
+export type AudioModelChoice = {
+  model: string;
+  kind?: AudioKind;
+};
+
+export type AudioModels = {
+  models: Array<AudioModelInfo>;
+  /**
+   * The lists that could not be read, and why.
+   */
+  errors?: Array<WebSearchError>;
+};
+
+export type AudioModelInfo = {
+  provider: AudioProvider;
+  kind: AudioKind;
+  id: string;
+  name: string;
+  /**
+   * The language codes it covers, as the provider lists them, such as vi.
+   */
+  languages: Array<string>;
+};
+
+export type AudioVoices = {
+  voices: Array<AudioVoiceInfo>;
+  /**
+   * The lists that could not be read, and why.
+   */
+  errors?: Array<WebSearchError>;
+};
+
+export type AudioVoiceInfo = {
+  provider: AudioProvider;
+  /**
+   * The voice's id
+   */
+  id: string;
+  name: string;
+  /**
+   * The voice's language as its provider labels it.
+   */
+  language?: string;
 };
 
 export type AudioProviderChange = {
@@ -895,11 +1002,15 @@ export type SpeakRequest = {
    */
   format?: 'mp3' | 'wav' | 'pcm' | 'opus';
   /**
-   * ElevenLabs's voice speed.
+   * The voice's speed: Soniox takes 0.7 to 1.3; ElevenLabs is sent it within 0.7 to 1.2, and none for a model that does not apply it, such as eleven_v4.
    */
   speed?: number;
   /**
-   * The text's language for Soniox; en when left out.
+   * Shorten the pauses between words; sent to Soniox only for a model that supports it.
+   */
+  reduce_silence?: boolean;
+  /**
+   * The text's language as an ISO-639-1 code, such as vi. Soniox speaks it, en when left out; ElevenLabs is sent it when its model covers it, and left to find it otherwise.
    */
   language?: string;
   provider?: AudioProvider;
@@ -944,6 +1055,11 @@ export type ImageProviderLink = {
    */
   state: 'ready' | 'resting' | 'not_set_up' | 'off';
   resting_until?: string;
+  cooling_code?: CoolingCode;
+  /**
+   * The provider's own words for why the account free first rests, while the provider rests.
+   */
+  cooling_reason?: string;
   /**
    * The one model it makes images with, as usage rows name it (image/<model>).
    */
@@ -1008,6 +1124,197 @@ export type ImageRequest = {
   image_size?: string;
 };
 
+export type Listening = {
+  counts: ListeningCounts;
+  /**
+   * The sources, in the order a plan's coverage lists them.
+   */
+  sources: Array<ListeningSource>;
+};
+
+export type ListeningCounts = {
+  working: number;
+  unverified: number;
+  broken: number;
+  could_be_on: number;
+};
+
+/**
+ * working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
+ */
+export type ListeningGroup = 'working' | 'unverified' | 'broken' | 'could_be_on';
+
+/**
+ * Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+ */
+export type ListeningCode = string;
+
+export type ListeningSource = {
+  /**
+   * The source's name, as a plan names it.
+   */
+  name: string;
+  label: string;
+  /**
+   * What the source brings when it is on.
+   */
+  adds: string;
+  /**
+   * The page of Settings where the source's accounts are, for a source that has them.
+   */
+  page?: string;
+  on: boolean;
+  group: ListeningGroup;
+  code?: ListeningCode;
+  /**
+   * It passed on an earlier day and fails today.
+   */
+  regressed: boolean;
+  /**
+   * Its last reading.
+   */
+  checked_at?: string;
+  last_success_at?: string;
+  last_error?: ListeningFailure;
+  /**
+   * Its backends, in the order a search tries them.
+   */
+  backends: Array<ListeningBackend>;
+  signed?: ListeningSigned;
+};
+
+export type ListeningBackend = {
+  name: string;
+  /**
+   * Asked only when a plan pins the source to it.
+   */
+  opt_in: boolean;
+  /**
+   * resting: it is skipped until `resting_until`, after `rest_code`.
+   */
+  state: 'ready' | 'resting';
+  resting_until?: string;
+  rest_code?: ListeningCode;
+  last_ok_at?: string;
+  last_error?: ListeningFailure;
+  key?: ListeningKey;
+};
+
+/**
+ * The API key a backend reads with (issue #1293), never its value: without it the backend is not asked.
+ */
+export type ListeningKey = {
+  /**
+   * The vault secret it is kept in.
+   */
+  secret: string;
+  /**
+   * The vault holds it and can open it.
+   */
+  present: boolean;
+  /**
+   * Where the owner gets one.
+   */
+  get_url: string;
+  /**
+   * What the backend adds with it.
+   */
+  adds: string;
+};
+
+export type ListeningNewKey = {
+  key: string;
+};
+
+export type ListeningFailure = {
+  code: ListeningCode;
+  detail: string;
+  backend?: string;
+  at: string;
+  /**
+   * The one step that fixes it
+   */
+  fix: string;
+};
+
+export type ListeningSwitch = {
+  on: boolean;
+};
+
+export type ListeningOrder = {
+  backends: Array<string>;
+};
+
+/**
+ * A source read as one of the owner's accounts (issue
+ */
+export type ListeningSigned = {
+  /**
+   * The consent card's fixed wording.
+   */
+  consent: string;
+  /**
+   * When the owner agreed to it; absent before.
+   */
+  consented_at?: string;
+  /**
+   * Where the owner signs in, in his tab; absent when the shared browser is off (paste cookies then).
+   */
+  sign_in_url?: string;
+  account?: ListeningAccount;
+  /**
+   * The site is not asked until then, after a rate-limit page (24 hours), not even to check a sign-in.
+   */
+  stopped_until?: string;
+  /**
+   * What the stop met.
+   */
+  stop_cause?: string;
+};
+
+/**
+ * The source's one account; its cookies are never shown.
+ */
+export type ListeningAccount = {
+  label: string;
+  /**
+   * signed_in; need_login, a real call asked for a sign-in again; refused, the site refused the account or asked for a security check, and it is not read until a new sign-in.
+   */
+  state: 'signed_in' | 'need_login' | 'refused';
+  /**
+   * What the last real call that failed met.
+   */
+  cause: string;
+  signed_in_at: string;
+  /**
+   * The last real call made with it.
+   */
+  checked_at?: string;
+};
+
+export type ListeningSignInCheck = {
+  /**
+   * The account's name; the site's when left out.
+   */
+  label?: string;
+};
+
+export type ListeningSignIn = {
+  done: boolean;
+  /**
+   * What is waited for.
+   */
+  waiting?: string;
+};
+
+export type ListeningCookies = {
+  /**
+   * A Cookie header copied from a browser signed in to the site, "name=value; name=value".
+   */
+  cookies: string;
+  label?: string;
+};
+
 export type Muse = {
   /**
    * Whether workers and Bots' pi get muse_ask, muse_chats and muse_messages.
@@ -1043,6 +1350,10 @@ export type MuseAccount = {
    * Settings → Usage as Muse showed it ("62% used · resets Sep 30"), or "unknown".
    */
   usage: string;
+  /**
+   * Why the latest Usage read failed.
+   */
+  usage_error?: string;
   usage_read_at?: string;
   checked_at?: string;
 };
@@ -1134,7 +1445,7 @@ export type Browser = {
    */
   chrome: string;
   /**
-   * Whether the owner holds the browser; agents' calls are refused meanwhile.
+   * Whether the owner holds any tab. Each tab says whether it is held: taking control holds only the tab taken, and only that tab's agent's calls are refused meanwhile.
    */
   held: boolean;
   tabs: Array<BrowserTab>;
@@ -1170,6 +1481,10 @@ export type BrowserTab = {
    * How many views of it are open.
    */
   views: number;
+  /**
+   * Whether the owner holds this tab; its agent's browser calls are refused meanwhile.
+   */
+  held: boolean;
 };
 
 export type BrowserViewTicket = {
@@ -1291,6 +1606,17 @@ export type MachineProviderList = {
 };
 
 /**
+ * Whether the node runs its workers in its systemd slice hypomnema-workers.slice, whose MemoryMax is the node's allocatable memory, as it said at its last connect (issue #1313). Off, the machine has no systemd or its user manager does not delegate memory, and its workers' memory is not limited. Left out for a node whose version does not say.
+ */
+export type NodeMemoryLimit = {
+  on: boolean;
+  /**
+   * Why it is off, in the node's words.
+   */
+  reason?: string;
+};
+
+/**
  * Whether the node runs its workers with their Dispatch's temp directory as /tmp and /var/tmp, in bubblewrap, as it said at its last connect (issue #895). Off, they run with TMPDIR only, and what they write to /tmp stays after their Task. Left out for a node whose version does not say.
  */
 export type NodeTempIsolation = {
@@ -1359,6 +1685,62 @@ export type NodeGpu = {
 };
 
 export type GitHostKind = 'github' | 'gitlab';
+
+/**
+ * The owner's GitHub App, without its private key or webhook secret.
+ */
+export type GitHubApp = {
+  registered: boolean;
+  app_id?: number;
+  slug?: string;
+  owner?: string;
+  html_url?: string;
+  /**
+   * GitHub's page that installs the App on repositories.
+   */
+  install_url?: string;
+  /**
+   * The control plane's page the owner registers the App from, in his signed-in browser.
+   */
+  setup_url: string;
+  installations: Array<GitHubAppInstallation>;
+  last_delivery?: GitHubDelivery;
+};
+
+export type GitHubAppInstallation = {
+  /**
+   * owner/name, in lower case
+   */
+  repository: string;
+  installation_id: number;
+  account: string;
+};
+
+export type GitHubDelivery = {
+  id: string;
+  event: string;
+  action?: string;
+  repository?: string;
+  received_at: string;
+};
+
+export type GitHubAppRedelivery = {
+  /**
+   * The id of the delivery sent again.
+   */
+  guid: string;
+  event: string;
+};
+
+export type PullRequestCi = {
+  pull_request: string;
+  head?: string;
+  state: 'pending' | 'passed' | 'failed' | 'merged' | 'closed';
+  /**
+   * The checks that failed, when the state is failed.
+   */
+  failed?: Array<string>;
+};
 
 export type GitHost = {
   host: string;
@@ -1455,6 +1837,10 @@ export type Integration = {
    * The id of the OAuth client it signs in with; absent until one is set, and for an app, whose Connections each have their own. Not secret.
    */
   client_id?: string;
+  /**
+   * For an Integration of kind device whose service needs more than the owner's phone (Telegram, issue #1184): what is missing before an account can be linked, such as the api_id and api_hash in the vault. Absent when nothing is.
+   */
+  unready?: string;
   /**
    * The services a Connection can be granted, such as gmail; none for an app, which may do what the service allows the app.
    */
@@ -1633,7 +2019,7 @@ export type IntegrationConnection = {
    */
   key?: string;
   /**
-   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
    */
   chats: boolean;
   /**
@@ -1927,6 +2313,10 @@ export type NewAccountConnection = {
    * For BigQuery, the cap on the bytes one query job may bill on demand; default 10 GiB.
    */
   max_bytes_billed?: number;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SupersetDashboardSummary = {
@@ -2162,6 +2552,50 @@ export type ApprovalDecision = {
 };
 
 /**
+ * stale is a grant whose checks failed; it granted nothing.
+ */
+export type ConnectionRequestState = 'pending' | 'granted' | 'declined' | 'stale';
+
+/**
+ * A Bot's request for a Connection it was not given (issue #471, part D). It is not an Approval.
+ */
+export type ConnectionRequest = {
+  id: string;
+  /**
+   * The id of the Bot that asked.
+   */
+  bot: string;
+  /**
+   * The Bot's main chat, where it asked.
+   */
+  chat_id: string;
+  integration: string;
+  label: string;
+  /**
+   * Why the Bot needs it, in its words.
+   */
+  reason: string;
+  state: ConnectionRequestState;
+  /**
+   * Of a grant that made the request stale just now, the check that failed.
+   */
+  why?: string;
+  created_at: string;
+  decided_at?: string;
+};
+
+export type ConnectionRequestList = {
+  data: Array<ConnectionRequest>;
+};
+
+export type ConnectionRequestDecision = {
+  /**
+   * grant adds the Connection to the Bot's list, always for this Bot; decline refuses it.
+   */
+  decision: 'grant' | 'decline';
+};
+
+/**
  * What changes; what is absent stays.
  */
 export type ConnectionUse = {
@@ -2194,6 +2628,14 @@ export type NewSignIn = {
    * For an app Integration: the label of the app Connection the owner signs in as himself through, by device code.
    */
   app?: string;
+  /**
+   * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
+   */
+  flow?: 'qr' | 'phone';
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SignIn = {
@@ -2219,6 +2661,29 @@ export type SignIn = {
    */
   qr_expires_at?: string;
   expires_in_seconds: number;
+  ask?: SignInAsk;
+};
+
+/**
+ * What a linking waits for the owner to type instead of a QR code (Telegram, issue #1184), which answering the sign-in gives. Absent when it asks nothing.
+ */
+export type SignInAsk = {
+  /**
+   * His phone number, the code sent to it, or his account's two-step password.
+   */
+  field: 'phone' | 'code' | 'password';
+  /**
+   * Where the code was sent, or the hint he set for his password.
+   */
+  hint?: string;
+  /**
+   * The last answer was refused (a wrong code or password); type it again.
+   */
+  again: boolean;
+};
+
+export type SignInAnswer = {
+  value: string;
 };
 
 export type SignInCallback = {
@@ -2241,9 +2706,9 @@ export type NewGitHost = {
 
 export type NewGitHostToken = {
   /**
-   * An access token of the host that can push branches and open pull requests.
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
    */
-  token: string;
+  chats?: boolean;
 };
 
 export type Repo = {
@@ -2266,7 +2731,49 @@ export type Repo = {
    * The SSH host's public keys the owner confirmed, one "<type> <base64>" a line; nodes trust the host under them alone.
    */
   ssh_host_key?: string;
+  /**
+   * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
+   */
+  bot?: string;
   created_at: string;
+};
+
+export type PushSubscription = {
+  id: string;
+  /**
+   * The browser's push endpoint, by which a page knows its own device in the list.
+   */
+  endpoint: string;
+  /**
+   * What the device is, as the browser named it: "iPhone · Safari".
+   */
+  label: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PushSubscriptionList = {
+  /**
+   * The VAPID public key, unpadded base64url, a browser's applicationServerKey.
+   */
+  public_key: string;
+  data: Array<PushSubscription>;
+};
+
+export type NewPushSubscription = {
+  endpoint: string;
+  /**
+   * The device's existing endpoint, supplied by the service worker when renewing.
+   */
+  previous_endpoint?: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  /**
+   * The device's label when registering.
+   */
+  label?: string;
 };
 
 export type GitSshKey = {
@@ -2315,6 +2822,10 @@ export type Take = {
   id: string;
   title: string;
   /**
+   * Where it was filmed (issue #1189): the phone a node holds, or an agent's tab of the shared browser, whose node is empty and whose frames are encoded on the control plane (`finalizing`, never `uploading`).
+   */
+  source: 'phone' | 'browser';
+  /**
    * The agent's key
    */
   agent: string;
@@ -2323,7 +2834,7 @@ export type Take = {
    */
   agent_name?: string;
   /**
-   * The node that filmed it.
+   * The node that filmed it; empty for a browser take.
    */
   node: string;
   /**
@@ -2423,8 +2934,12 @@ export type VideoRevision = {
    * The voice asked for; absent
    */
   voice?: string;
+  /**
+   * The speed its voice was asked at; absent, the provider's own.
+   */
+  speed?: number;
   captions: boolean;
-  aspect: '9:16' | '16:9';
+  aspect: VideoAspect;
   /**
    * The provider that spoke every scene.
    */
@@ -2445,6 +2960,7 @@ export type VideoRevision = {
    */
   note?: string;
   warnings: Array<string>;
+  look: VideoLook;
   progress?: VideoProgress;
   created_at: string;
   updated_at: string;
@@ -2491,6 +3007,10 @@ export type StudioItem = {
    */
   take?: string;
   /**
+   * Where a take, or a video's take, was filmed (issue #1189); absent for a video whose take is gone.
+   */
+  source?: 'phone' | 'browser';
+  /**
    * A video's latest revision.
    */
   rev?: number;
@@ -2506,18 +3026,329 @@ export type VideoMake = {
    * The video's title, on its first make; absent: the take's.
    */
   title?: string;
+  aspect?: VideoAspect;
   /**
-   * Absent: 9:16.
-   */
-  aspect?: '9:16' | '16:9';
-  /**
-   * Absent: true.
+   * Absent: the template's, else true.
    */
   captions?: boolean;
   /**
    * Absent: each provider's set on Settings → Audio.
    */
   voice?: string;
+  /**
+   * The speed every line is spoken at, Soniox's range; absent: the provider's own. ElevenLabs is sent it within its 0.7 to 1.2, and none for a model that does not apply it. A revision made from this one keeps it.
+   */
+  speed?: number;
+  look?: VideoLookInput;
+  /**
+   * A template's id of GET /videos/templates: its look's sections in place of the default's where the make sends none, {title} in its cards' words the video's title. A template's look is not saved in the default.
+   */
+  template?: string;
+};
+
+export type VideoLookChange = {
+  look?: VideoLookInput;
+};
+
+export type VideoPreview = {
+  take: string;
+  aspect?: VideoAspect;
+  /**
+   * Absent: the template's, else true.
+   */
+  captions?: boolean;
+  look?: VideoLookInput;
+  /**
+   * A template's id, the look resolved as a make with it; refused with rev.
+   */
+  template?: string;
+  /**
+   * A revision of the take's video the look starts from, as a look change does; its first line is shown.
+   */
+  rev?: number;
+  /**
+   * A card of the look to draw in place of the take's picture, as the video shows it between its fades; absent: the picture. A look without that card is refused with conflict. Send in look.cards only the card shown: the contract checks every card sent, so another card without its title yet is refused (400) before the sample is drawn, and the sample draws the card shown alone.
+   */
+  card?: 'title' | 'end';
+};
+
+/**
+ * The video's shape: 720 × 1280, 1280 × 720, or the App Store's preview at 886 × 1920.
+ */
+export type VideoAspect = '9:16' | '16:9' | '886x1920';
+
+export type VideoTemplates = {
+  templates: Array<VideoTemplate>;
+};
+
+/**
+ * A template of a video (issue
+ */
+export type VideoTemplate = {
+  id: string;
+  name: string;
+  use_case: string;
+  length: VideoTemplateLength;
+  /**
+   * The aspects it is made in, its default first.
+   */
+  aspects: Array<VideoAspect>;
+  /**
+   * Whether its videos have captions unless the make says.
+   */
+  captions: boolean;
+  sections: Array<VideoTemplateSection>;
+  /**
+   * The sections' words.
+   */
+  words: number;
+  look: VideoLook;
+  cards?: VideoTemplateCards;
+};
+
+/**
+ * How long its videos are meant to be, in seconds.
+ */
+export type VideoTemplateLength = {
+  min_s: number;
+  max_s: number;
+};
+
+export type VideoTemplateSection = {
+  name: string;
+  purpose: string;
+  words: number;
+  /**
+   * Its words at 2.5 a second.
+   */
+  seconds: number;
+};
+
+/**
+ * The cards a template's video has, their words as stored, where {title} is the video's title (an end card's call to action over it, as aidemo's outro); absent, none.
+ */
+export type VideoTemplateCards = {
+  accent: string;
+  title?: VideoTemplateCard;
+  end?: VideoTemplateCard;
+};
+
+export type VideoTemplateCard = {
+  title: string;
+  subtitle?: string;
+  duration_ms: number;
+};
+
+/**
+ * A look sent by section (issue #908): only the sections sent are chosen, the others are the default's or the revision's; each field left out of a sent section takes the reference default.
+ */
+export type VideoLookInput = {
+  captions?: VideoCaptionsInput;
+  frame?: VideoFrameInput;
+  background?: VideoBackground;
+  music?: VideoMusicInput;
+  cards?: VideoCardsInput;
+};
+
+/**
+ * The title card and the end card sent (issue #1230): each left out is none, so a section with neither takes the cards away. They stand on the look's background, the scenes start after the title card and the music plays under both. A make's cards are not saved in the default.
+ */
+export type VideoCardsInput = {
+  /**
+   * The rule over the title and the URL; absent: #6c8cff.
+   */
+  accent?: string;
+  title?: VideoCardInput;
+  end?: VideoCardInput;
+};
+
+export type VideoCardInput = {
+  title: string;
+  subtitle?: string;
+  /**
+   * Where the viewer is sent, drawn in the accent.
+   */
+  cta_url?: string;
+  /**
+   * Absent: 2600 for the title card, 3000 for the end card; each fades in and out over 350 ms.
+   */
+  duration_ms?: number;
+};
+
+/**
+ * The music sent (issue #910): its track is required, none or a track's id of GET /videos/music; a track deleted is refused with conflict.
+ */
+export type VideoMusicInput = {
+  track: string;
+  /**
+   * Moves the track from its level 3 LU under the voice; absent: 0.
+   */
+  gain_db?: number;
+};
+
+export type VideoCaptionsInput = {
+  /**
+   * A preset's id of GET /videos/looks; absent: clean.
+   */
+  preset?: string;
+  position?: VideoCaptionPosition;
+};
+
+export type VideoFrameInput = {
+  chrome?: VideoChrome;
+  /**
+   * Absent: 48.
+   */
+  padding?: number;
+  /**
+   * Absent: 40 for a device, 14 otherwise.
+   */
+  radius?: number;
+  /**
+   * Absent: true.
+   */
+  shadow?: boolean;
+  /**
+   * A status strip of bezel above the picture; absent: false.
+   */
+  safe_top?: boolean;
+};
+
+/**
+ * How a revision is drawn, whole as stored; a revision made before the looks is legacy and full.
+ */
+export type VideoLook = {
+  captions: VideoCaptions;
+  frame: VideoFrame;
+  background?: VideoBackground;
+  fell_back_from?: VideoChrome;
+  music?: VideoMusic;
+  cards?: VideoCards;
+};
+
+/**
+ * A revision's title card and end card; absent, it has none.
+ */
+export type VideoCards = {
+  accent: string;
+  title?: VideoCard;
+  end?: VideoCard;
+};
+
+export type VideoCard = {
+  title: string;
+  subtitle?: string;
+  cta_url?: string;
+  duration_ms: number;
+};
+
+/**
+ * The music a revision is made with, as a snapshot of the track when it was chosen; absent: none. A track taken from the default or another revision that was deleted is none, with fell_back_from.
+ */
+export type VideoMusic = {
+  /**
+   * A track's id, or none.
+   */
+  track: string;
+  /**
+   * The track's name when it was chosen; it stays after the track is deleted.
+   */
+  name?: string;
+  /**
+   * The track's decoded length.
+   */
+  length_ms?: number;
+  gain_db: number;
+  fell_back_from?: VideoMusicSnapshot;
+};
+
+/**
+ * A track a look named.
+ */
+export type VideoMusicSnapshot = {
+  track: string;
+  name: string;
+  length_ms: number;
+};
+
+export type VideoMusicLibrary = {
+  tracks: Array<VideoMusicTrack>;
+  /**
+   * What the library's files hold.
+   */
+  used_bytes: number;
+  quota_bytes: number;
+};
+
+/**
+ * A track of the owner's music library (issue
+ */
+export type VideoMusicTrack = {
+  id: string;
+  name: string;
+  /**
+   * audio/mpeg, audio/mp4, audio/wav, audio/flac or audio/ogg.
+   */
+  media_type: string;
+  /**
+   * Its decoded length.
+   */
+  length_ms: number;
+  bytes: number;
+  created_at: string;
+  /**
+   * Its file is not there, as after restoring an older backup.
+   */
+  missing?: boolean;
+};
+
+export type VideoCaptions = {
+  preset: string;
+  position: VideoCaptionPosition;
+};
+
+export type VideoFrame = {
+  chrome: VideoChrome;
+  padding: number;
+  radius: number;
+  shadow: boolean;
+  safe_top: boolean;
+};
+
+/**
+ * One of the backgrounds of GET /videos/looks, or two colors; neither: midnight.
+ */
+export type VideoBackground = {
+  preset?: string;
+  colors?: [
+    string,
+    string
+  ];
+};
+
+/**
+ * Where captions sit: the preset's own, or one chosen; absent: preset.
+ */
+export type VideoCaptionPosition = 'preset' | 'bottom' | 'lower_third' | 'center' | 'top';
+
+/**
+ * What is drawn around the picture: full is none, the picture filling the video; absent: none.
+ */
+export type VideoChrome = 'full' | 'none' | 'android' | 'iphone';
+
+export type VideoLooks = {
+  presets: Array<VideoPreset>;
+  backgrounds: Array<string>;
+  chromes: Array<VideoChrome>;
+  default: VideoLook;
+};
+
+export type VideoPreset = {
+  id: string;
+  /**
+   * What people call it; legacy is Classic, the captions made before the presets.
+   */
+  name: string;
 };
 
 export type VideoChanges = {
@@ -2574,10 +3405,27 @@ export type Account = {
   status: 'active' | 'disabled';
   position: number;
   cooling_until?: string;
+  cooling_code?: CoolingCode;
   /**
-   * Why it rests, a rate limit or what the gateway recorded.
+   * The provider's own words for why it rests, while it rests; rate_limited for an account a node's run cooled after a limit.
    */
   cooling_reason?: string;
+  /**
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+   */
+  off_code?: 'workspace_deactivated';
+  /**
+   * The provider's code and short message for it, without secrets, with off_code.
+   */
+  off_reason?: string;
+  /**
+   * When it was taken out of use, with off_code.
+   */
+  off_at?: string;
+  /**
+   * The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
+   */
+  workspace?: string;
   email?: string;
   plan?: string;
   /**
@@ -2590,6 +3438,11 @@ export type Account = {
   token_expires_at?: string;
   verification?: AccountVerification;
 };
+
+/**
+ * Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
+ */
+export type CoolingCode = 'usage_limit' | 'rate_limit' | 'billing' | 'auth' | 'overloaded' | 'unknown';
 
 /**
  * Google wants the account verified (issue #822): it answered a call under it with 403 VALIDATION_REQUIRED. The gateway passes the account over until next_try_at, then tries it again; a call that works, or signing in again, clears this.
@@ -2632,11 +3485,27 @@ export type GatewayKey = {
    * What it may use besides chat (issue
    */
   endpoints: Array<GatewayEndpoint>;
+  /**
+   * The only accounts it may use (issue #1277), each with its runtime; absent when it may use every account. Its requests go only to these, in their order among them; a provider none of them is of is not used.
+   */
+  accounts?: Array<GatewayKeyAccount>;
+  /**
+   * Its own web search order (issue #1277): these are asked first, the others after in the order of Settings. Empty for the order of Settings.
+   */
+  search_order: Array<WebSearchProvider>;
   created_at: string;
   /**
    * When the gateway last served a request with it; absent when never.
    */
   last_used_at?: string;
+};
+
+export type GatewayKeyAccount = {
+  id: string;
+  /**
+   * The account's runtime: claude, codex, antigravity, opencode_go…
+   */
+  runtime: string;
 };
 
 export type GatewayKeyList = {
@@ -2660,6 +3529,14 @@ export type NewGatewayKey = {
    * What it may use besides chat; every kind when left out, none when empty. A key that may use every kind should leave it out, so a kind added later is given too.
    */
   endpoints?: Array<GatewayEndpoint>;
+  /**
+   * The ids of the only accounts it may use (issue #1277); every account when left out, as an account added later is then. An account added later is not added to a key that names its accounts.
+   */
+  accounts?: Array<string>;
+  /**
+   * Its own web search order (issue #1277): these are asked first, the others after in the order of Settings; the order of Settings when left out or empty. A provider switched off stays off.
+   */
+  search_order?: Array<WebSearchProvider>;
 };
 
 export type GatewayKeyUpdate = {
@@ -2675,6 +3552,14 @@ export type GatewayKeyUpdate = {
    * The new list of kinds besides chat; empty means none, omitted means unchanged, and ["*"] means every kind, including kinds added later. The wildcard cannot be combined with named kinds.
    */
   endpoints?: Array<GatewayEndpointSelection>;
+  /**
+   * The ids of the only accounts it may use from now on (issue #1277); ["*"] means every account again, omitted means unchanged. The wildcard cannot be combined with named accounts.
+   */
+  accounts?: Array<string>;
+  /**
+   * Its own web search order (issue #1277); empty means the order of Settings again, omitted means unchanged.
+   */
+  search_order?: Array<WebSearchProvider>;
 };
 
 export type GatewayEndpointSelection = 'search' | 'fetch' | 'images' | 'audio' | '*';
@@ -2693,7 +3578,7 @@ export type CreatedGatewayKey = {
 };
 
 /**
- * A tool Settings → Connect a tool writes a file for.
+ * A tool that can be configured from the Connect a tool button on Gateway keys.
  */
 export type GatewayTool = 'claude_code' | 'codex' | 'omp' | 'opencode';
 
@@ -2843,7 +3728,7 @@ export type GatewayUsageGroup = {
    */
   name: string;
   /**
-   * An account's runtime (claude, codex, antigravity, opencode_go).
+   * An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen).
    */
   runtime?: string;
   counts: GatewayUsageCounts;
@@ -2946,6 +3831,11 @@ export type GatewayRequest = {
    * The provider's error, the reason a stream ended early, or the gateway's reason for refusing the request, when available.
    */
   error?: string;
+  cooling_code?: CoolingCode;
+  /**
+   * The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+   */
+  refusal?: 'policy_refusal';
   prompt_tokens: number;
   cached_tokens: number;
   completion_tokens: number;
@@ -3007,9 +3897,9 @@ export type GatewayRequestList = {
 
 export type NewTokenAccount = {
   /**
-   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go, whose Console API key is the account (issue #854).
+   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
    */
-  runtime: 'claude' | 'opencode_go';
+  runtime: 'claude' | 'opencode_go' | 'opencode_zen';
   /**
    * The account's name for the owner; a token names no e-mail.
    */
@@ -3139,13 +4029,17 @@ export type AccountLimits = {
    */
   read_at?: string;
   /**
-   * Why there are no windows: this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the call failed; Google wants the account verified first.
+   * Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
    */
-  unavailable?: 'not_given' | 'sign_in' | 'resting' | 'failed' | 'verification';
+  unavailable?: 'not_given' | 'sign_in' | 'resting' | 'refused' | 'failed' | 'verification' | 'workspace_deactivated';
   /**
-   * What went wrong, in the server's words, when the call failed.
+   * What went wrong, in the server's words, when the call failed or was refused.
    */
   detail?: string;
+  /**
+   * When the vendor is asked again, when unavailable is resting.
+   */
+  retry_at?: string;
   /**
    * Where the owner verifies the account, when unavailable is verification and Google gave a link.
    */
@@ -3162,6 +4056,10 @@ export type GatewayModel = {
    * What a client calls the model.
    */
   name: string;
+  /**
+   * The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+   */
+  hidden: boolean;
   /**
    * Where it is served from, tried in order.
    */
@@ -3183,9 +4081,9 @@ export type GatewayModelAttributes = {
 };
 
 /**
- * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model.
+ * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, opencode_zen the one OpenCode's Console list gives a Zen model.
  */
-export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'opencode_go' | 'unknown';
+export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'opencode_go' | 'opencode_zen' | 'unknown';
 
 export type GatewayModelInputKind = 'text' | 'image';
 
@@ -3389,7 +4287,47 @@ export type ToolNames = {
   data: Array<string>;
 };
 
-export type Bot = {
+/**
+ * What a Bot and a Profile have in common (issue #1336): what the agent is told, the model it runs, the models it falls back to, its skills and its tool switches. Each embeds it, as OpenClaw has one agent entry for the main agent and its sub-agents (src/config/zod-schema.agent-entry-base.ts) and Paperclip one agents table.
+ */
+export type AgentSpec = {
+  /**
+   * What the agent is and how it works, written by the owner; it follows the runtime's built-in instructions. A Bot's was its persona and a Profile's its instruction until 2026-11-28.
+   */
+  instructions: string;
+  provider?: string;
+  model?: string;
+  effort?: string;
+  /**
+   * Ordered models, each provider/model, tried in turn when the agent's own model cannot be served now, as OpenClaw's model fallbacks (src/config/zod-schema.agent-model.ts). A Bot's are served by the gateway, tried when the inherited model's last target refuses with a cooling code that moves on (usage_limit, rate_limit, billing, auth, overloaded) or its accounts all rest; a Profile's run on its own runtime.
+   */
+  fallbacks: Array<string>;
+  /**
+   * The skills the agent gets beside those given to everyone.
+   */
+  skills: Array<string>;
+  /**
+   * The skills given to everyone that the agent does not get.
+   */
+  skills_off: Array<string>;
+  preset: ToolPreset;
+  tool_access?: ToolAccess;
+  /**
+   * Additional Hypomnema tools or families on top of the preset. The CLI's own tools are not switched here.
+   */
+  tools: Array<string>;
+  /**
+   * The Hypomnema tools the agent never gets, each a name or a family; it wins over tools.
+   */
+  tools_off: Array<string>;
+};
+
+export type Bot = AgentSpec & BotOwn;
+
+/**
+ * What a Bot has that a Profile does not.
+ */
+export type BotOwn = {
   /**
    * The Bot's id, which never changes; every record that names the Bot names this.
    */
@@ -3407,24 +4345,19 @@ export type Bot = {
    */
   position: number;
   /**
-   * Listed in the sidebar's Pinned section, under the main Bot.
+   * The id of the department the sidebar lists the Bot in (issue #471); absent when it is in none. The main Bot is in none.
    */
-  pinned: boolean;
+  department?: string;
   /**
    * The id of the Bot's main chat, the one a click on the Bot opens and the web and the CLI write to (issue #471); absent until the first message from either makes it. Its other chats stay and open by their ids.
    */
   main_chat?: string;
-  provider?: string;
-  model?: string;
   /**
-   * Ordered gateway models (provider/model), tried when accounts cannot serve the inherited model.
+   * The Bot's instructions under their name until 2026-11-28 (issue
+   *
+   * @deprecated
    */
-  fallbacks: Array<string>;
-  effort?: string;
-  /**
-   * What the Bot is and how it behaves, written by the owner; pi gets it after its built-in instructions.
-   */
-  persona: string;
+  persona?: string;
   /**
    * What the Bot keeps across chats, one entry per line.
    */
@@ -3433,24 +4366,6 @@ export type Bot = {
    * The most characters the memory holds.
    */
   memory_limit: number;
-  /**
-   * The skills the Bot gets beside those given to everyone.
-   */
-  skills: Array<string>;
-  /**
-   * The skills given to everyone that the Bot does not get.
-   */
-  skills_off: Array<string>;
-  preset: ToolPreset;
-  tool_access?: ToolAccess;
-  /**
-   * Additional Hypomnema tools or families on top of the preset. The CLI's own tools are not switched here.
-   */
-  tools: Array<string>;
-  /**
-   * The Hypomnema tools the Bot's pi never gets, each a name or a family; it wins over tools.
-   */
-  tools_off: Array<string>;
   connections: AllowList;
   workers: AllowList;
   /**
@@ -3464,9 +4379,53 @@ export type Bot = {
    * The Bot's guaranteed share of the room, in unsettled Dispatches of the Runs it made, across every node (issue #731; its limit, max_dispatches, until 2026-11-17). 4 unless the Bot sets its own. It is a first claim on room as room frees, not a cap: the Bot may use any free room the others do not need, and nothing running is stopped for it.
    */
   guaranteed_dispatches: number;
+  owner_accounts?: OwnerAccounts;
+  /**
+   * The repositories whose work the Bot owns (issue #1334), owner/name on github.com and an https URL on another host: a Run created on one goes to the Bot's chat. A repository has at most one owning Bot; the main Bot owns none. Set with PUT /bots/{bot_id}/repos.
+   */
+  repos?: Array<string>;
   created_at: string;
   updated_at: string;
 };
+
+export type BotRepos = {
+  /**
+   * The repositories, each as NewRun.repo takes it; empty for none.
+   */
+  repos: Array<string>;
+};
+
+export type BotVersion = {
+  id: string;
+  version: number;
+  settings: BotSettings;
+  /**
+   * How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
+   */
+  source: 'save' | 'restore' | 'undo' | 'before_versions';
+  /**
+   * Who saved it; absent for before_versions.
+   */
+  saved_by?: 'owner' | 'main_bot';
+  /**
+   * With main_bot, the chat it was saved from.
+   */
+  chat_id?: string;
+  /**
+   * With restore, the id of the version it brought back.
+   */
+  restored_from?: string;
+  created_at: string;
+};
+
+export type BotVersionList = {
+  data: Array<BotVersion>;
+};
+
+/**
+ * What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
+ */
+export type OwnerAccounts = 'use' | 'read';
 
 /**
  * What the Bot's chats show of its tool calls, to everyone who reads them, on the web and at Lark: off, none, only its answers; on, a row per call with its tool's name; full, each call's arguments, output, error and time as well. The chat messages and the stream leave out what the level hides.
@@ -3672,6 +4631,10 @@ export type RoutineScriptLaunch = {
    * The run's key, given once.
    */
   key: string;
+  /**
+   * The run catches up a run of the Routine that a restart of the control plane cut; the script is told with HYPOMNEMA_ROUTINE_RESUMED=1, to check what was done already before it does it again.
+   */
+  resumed?: boolean;
 };
 
 export type RoutineRun = {
@@ -3741,6 +4704,15 @@ export type RoutineGrant = {
 
 export type BotList = {
   data: Array<Bot>;
+  /**
+   * The Bots removed since, by the name each had (issue #1139): their ids stay in what they did, the Inbox's items and the gateway's usage, which a client names "<name> (removed)", never by the id.
+   */
+  removed: Array<RemovedBot>;
+};
+
+export type RemovedBot = {
+  id: string;
+  name: string;
 };
 
 export type NewBot = {
@@ -3751,13 +4723,49 @@ export type NewBot = {
 export type BotChange = {
   name?: string;
   /**
-   * Listed in the sidebar's Pinned section, under the main Bot; only the owner.
+   * The id of the department to list the Bot in, or empty for none (issue #471); only the owner. The main Bot is in none.
    */
-  pinned?: boolean;
+  department?: string;
+  /**
+   * The id of one of the Bot's chats, which becomes its main chat (issue #923): the web's Set as main chat and `hypomnema chats main`; only the owner. A chat of another Bot, a Routine's chat and a Lark chat are refused (400). The former main chat stays as it was.
+   */
+  main_chat?: string;
 };
 
 export type BotOrder = {
   bot_ids: Array<string>;
+};
+
+export type Department = {
+  id: string;
+  /**
+   * What the department is called; one department's.
+   */
+  name: string;
+  /**
+   * Its place among the departments, 0 first.
+   */
+  position: number;
+};
+
+export type DepartmentList = {
+  data: Array<Department>;
+};
+
+export type NewDepartment = {
+  name: string;
+  /**
+   * The Bots to move into it.
+   */
+  bot_ids?: Array<string>;
+};
+
+export type DepartmentChange = {
+  name: string;
+};
+
+export type DepartmentOrder = {
+  department_ids: Array<string>;
 };
 
 export type BotSettings = {
@@ -3768,6 +4776,15 @@ export type BotSettings = {
    */
   fallbacks?: Array<string>;
   effort?: string;
+  /**
+   * What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
+   */
+  instructions?: string;
+  /**
+   * The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions is left out.
+   *
+   * @deprecated
+   */
   persona?: string;
   /**
    * The skills the Bot adds; left out, the Bot keeps those it has.
@@ -3799,11 +4816,25 @@ export type BotSettings = {
    * The Bot's guaranteed share in Dispatches; left out, the Bot keeps it, 4 for a new one.
    */
   guaranteed_dispatches?: number;
+  owner_accounts?: OwnerAccounts;
 };
 
+/**
+ * A memory, one shape for a Bot's, a profile's and the one about the owner (issue #1336): a Bot's is kept on the Bot, a profile's in the notes store, beside the notes each has.
+ */
 export type Memory = {
   /**
-   * The agent whose memory it is; left out for the memory about the owner.
+   * The id of the Bot whose memory it is.
+   */
+  bot?: string;
+  /**
+   * The profile whose memory it is.
+   */
+  profile?: string;
+  /**
+   * The profile under its name until 2026-11-28 (issue
+   *
+   * @deprecated
    */
   agent?: string;
   /**
@@ -3871,7 +4902,12 @@ export type MemoryChange = {
   match?: string;
 };
 
-export type Profile = {
+export type Profile = AgentSpec & ProfileOwn;
+
+/**
+ * What a Profile has that a Bot does not.
+ */
+export type ProfileOwn = {
   name: string;
   /**
    * What the profile is for; empty for versions applied before descriptions.
@@ -3880,9 +4916,11 @@ export type Profile = {
   version_id: string;
   version: number;
   runtime: string;
-  provider?: string;
-  model?: string;
-  effort?: string;
+  /**
+   * The profile's instructions under their name until 2026-11-28 (issue
+   *
+   * @deprecated
+   */
   instruction?: string;
   /**
    * What a worker of the profile asks of a node's CPU, in thousandths of a core, from its YAML's requests.cpu (issue #731); left out, the default for building work, 1000.
@@ -3893,27 +4931,9 @@ export type Profile = {
    */
   memory_request_bytes?: number;
   /**
-   * The skills its workers get beside those given to everyone.
+   * The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, none of its own: only its node's limit for all its workers.
    */
-  skills: Array<string>;
-  /**
-   * The skills given to everyone that its workers do not get.
-   */
-  skills_off: Array<string>;
-  preset: ToolPreset;
-  tool_access?: ToolAccess;
-  /**
-   * Additional Hypomnema tools or families on top of the preset. The CLI's own tools are not switched here.
-   */
-  tools: Array<string>;
-  /**
-   * The Hypomnema tools its workers never get, each a name or a family; it wins over tools.
-   */
-  tools_off: Array<string>;
-  /**
-   * The profiles, in the owner's order, a Task of this one runs under while every account of its runtime waits for a limit to reset: the first a worker can start under now. Only a Task that has not started and names no runtime or model of its own moves; a backup's own list is not followed. Empty: the Task waits for the reset.
-   */
-  fallbacks: Array<string>;
+  memory_limit_bytes?: number;
   source: string;
   created_at: string;
   /**
@@ -3936,13 +4956,17 @@ export type ProfileList = {
 
 export type Provider = {
   name: string;
-  kind: 'anthropic' | 'openai_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'model_gateway';
+  kind: 'anthropic' | 'openai_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_zen' | 'model_gateway';
   base_url?: string;
   /**
    * Where the API key is kept, by name; never the key.
    */
   api_key_ref?: string;
   models: Array<string>;
+  /**
+   * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+   */
+  hidden_models: Array<string>;
   source: string;
   updated_at: string;
 };
@@ -3955,6 +4979,10 @@ export type Model = {
   provider: string;
   name: string;
   kind: string;
+  /**
+   * The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+   */
+  hidden: boolean;
 };
 
 /**
@@ -4028,7 +5056,7 @@ export type NewChat = {
    */
   bot?: string;
   /**
-   * Where the model is found; the provider that offers it when left out.
+   * Where the model is found; required with a model (issue
    */
   provider?: string;
   /**
@@ -4083,7 +5111,7 @@ export type ChatDeleted = {
  */
 export type ChatChange = {
   /**
-   * Where the model is found, given with the model; the provider that offers it when empty.
+   * Where the model is found, given with the model, which needs it (issue
    */
   provider?: string;
   /**
@@ -4282,6 +5310,14 @@ export type Chat = {
    * The first line of its latest message of the owner or its Bot, at most 120 characters (issue #471); in a list only, absent before either wrote.
    */
   last_line?: string;
+  /**
+   * The chat was opened for a Routine's run (issue #923); it is never its Bot's main chat.
+   */
+  routine: boolean;
+  /**
+   * A Lark chat (issue #923): a person's or a group's at a Channel, one someone other than the owner wrote in, or another person's from before sender ids (titled "Lark: <name>", with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines); it is never its Bot's main chat.
+   */
+  channel: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -4291,9 +5327,13 @@ export type Chat = {
  */
 export type ChatContextUsage = {
   /**
-   * The model's context window in tokens; pi compacts on its own at this less 16384.
+   * The model's context window in tokens; pi compacts on its own at this less reserve_tokens.
    */
   context_window: number;
+  /**
+   * The tokens pi keeps free, the reserve the chat's pi is given for this window: max(15% of the window, 16384) (issues #395, #1009). pi compacts on its own once fewer are free.
+   */
+  reserve_tokens: number;
   /**
    * The tokens in pi's context; absent right after a compaction, until pi's next answer.
    */
@@ -5014,6 +6054,588 @@ export type MeetingSettingsUpdate = {
   notes_model: string;
 };
 
+/**
+ * proposed waits for the owner; open is to be done; doing, a Bot is on it; review, the Bot's action waits for an Approval; done, dropped and duplicate are closed.
+ */
+export type TodoState = 'proposed' | 'open' | 'doing' | 'review' | 'done' | 'dropped' | 'duplicate';
+
+export type TodoAssigneeKind = 'me' | 'person' | 'bot' | 'unknown';
+
+export type TodoAssignee = {
+  kind: TodoAssigneeKind;
+  /**
+   * The person's name or the Bot's id.
+   */
+  name?: string;
+};
+
+export type TodoDueKind = 'none' | 'unknown' | 'date' | 'instant';
+
+/**
+ * none; unknown (due, when is not known); a calendar date in zone, with no time made up for it; or a moment with its zone.
+ */
+export type TodoDue = {
+  kind: TodoDueKind;
+  /**
+   * For a date.
+   */
+  date?: string;
+  /**
+   * For an instant.
+   */
+  at?: string;
+  /**
+   * The IANA time zone of a date or an instant.
+   */
+  zone?: string;
+};
+
+/**
+ * zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+ */
+export type TodoLinkKind = 'url' | 'chat_message' | 'mail' | 'run' | 'pull_request' | 'meeting_line' | 'lark_message' | 'zalo_message' | 'whatsapp_message' | 'telegram_message' | 'zalo_sent' | 'whatsapp_sent' | 'telegram_sent' | 'lark_sent' | 'comment';
+
+/**
+ * A typed reference, to where an item came from or to what shows it is done.
+ */
+export type TodoLink = {
+  kind: TodoLinkKind;
+  /**
+   * The URL, or the id of the message, mail, Run, pull request or meeting line; a chat message's seq; a comment's revision.
+   */
+  ref: string;
+  label?: string;
+  /**
+   * The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message, lark_message).
+   */
+  account?: string;
+  /**
+   * The chat the message is in, its id at the service; with account only.
+   */
+  chat?: string;
+};
+
+/**
+ * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
+ */
+export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github' | 'account';
+
+export type TodoSource = {
+  kind: TodoSourceKind;
+  /**
+   * The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
+   */
+  id?: string;
+  /**
+   * The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
+   */
+  account?: string;
+  /**
+   * The words it came from.
+   */
+  quote?: string;
+  ref?: TodoLink;
+};
+
+/**
+ * Why an item a Bot found starts open: asked_directly, someone tagged or messaged the owner and he has not answered; promised, the owner promised it himself; waiting, he waits on a person, given the item: he gave it to them, it was promised to him, or someone took it in his place. The message that shows it is in the item's history (the event's after.waiting_on); giving the item to anyone else clears it.
+ */
+export type TodoWhyOpen = 'asked_directly' | 'promised' | 'waiting';
+
+export type TodoActorKind = 'owner' | 'bot' | 'system';
+
+export type TodoActor = {
+  kind: TodoActorKind;
+  /**
+   * The Bot's id, or what of the system.
+   */
+  id?: string;
+};
+
+/**
+ * The Bot's current attempt, while doing or review.
+ */
+export type TodoWork = {
+  /**
+   * The attempt's own id, which the Bot's writes carry.
+   */
+  attempt: string;
+  kind: 'chat' | 'run';
+  /**
+   * The chat or the Routine's run the attempt works in.
+   */
+  id: string;
+  bot: string;
+  started_at: string;
+};
+
+export type TodoEvent = {
+  id: number;
+  at: string;
+  /**
+   * The revision the change made.
+   */
+  revision: number;
+  actor: TodoActor;
+  /**
+   * created, edited, state, snoozed, linked_approval or commented: after.text is the comment, and a Bot's comment may carry after.files, paths in the Bot's folder read through the chat after.chat, and after.artifacts, the ids of Artifacts it showed (issue #1207). An owner comment may carry after.attachments (ChatAttachment objects) and after.chat, the chat they were sent to (issue #1245).
+   */
+  kind: string;
+  /**
+   * The fields that changed, before.
+   */
+  before: {
+    [key: string]: unknown;
+  };
+  /**
+   * The fields that changed, after. A Bot's created or edited event that put the item in Waiting on others holds waiting_on too: {by, quote, ref}, the person, their words and the message of the item's own source that shows it (a TodoLink).
+   */
+  after: {
+    [key: string]: unknown;
+  };
+};
+
+export type Todo = {
+  id: string;
+  /**
+   * Starts at 1 and grows with every change; a change carries it.
+   */
+  revision: number;
+  title: string;
+  notes: string;
+  done_when: string;
+  /**
+   * The reply a Bot drafted for the owner to send himself.
+   */
+  draft: string;
+  due: TodoDue;
+  assignee: TodoAssignee;
+  state: TodoState;
+  snoozed_until?: string;
+  source: TodoSource;
+  created_by: TodoActor;
+  why_open?: TodoWhyOpen;
+  work?: TodoWork;
+  /**
+   * The pending Approval it waits for, in review.
+   */
+  approval_id?: string;
+  done_by?: TodoAssignee;
+  recorded_by?: TodoActor;
+  closed_how?: 'hand' | 'bot' | 'ai' | 'time';
+  close_reason: string;
+  evidence: Array<TodoLink>;
+  closed_at?: string;
+  duplicate_of?: string;
+  /**
+   * The item's own chat with the Bot it was given to, where the owner's comments reach it.
+   */
+  chat_id?: string;
+  /**
+   * An owner comment on this review report goes to the Run's coordinator chat.
+   */
+  reply_to_coordinator?: boolean;
+  /**
+   * The Bot the item reached its Bot through: the main Bot that passed it to a project Bot, or the project Bot that gave it back to the main Bot. Left out when the owner or the system gave it.
+   */
+  passed_by?: string;
+  /**
+   * The main Bot's reason it passed the item, which it has, to no project Bot (issue #1334): the Inbox shows it as "Not passed". Left out when it gave none; cleared when the item is given to someone else.
+   */
+  not_passed?: string;
+  /**
+   * A proposal nobody touched for three days, left out of the list unless asked for.
+   */
+  stale: boolean;
+  priority: TodoPriority;
+  /**
+   * Why it has its priority, in a line, as who set it said it.
+   */
+  priority_reason: string;
+  /**
+   * The project it is in, a department of the sidebar by its id (issue #1188); left out when none. An item given to a Bot in a department, without a project, takes that department.
+   */
+  project_id?: string;
+  created_at: string;
+  updated_at: string;
+  /**
+   * Its history, the oldest first; GET /inbox/{todo_id} only.
+   */
+  events?: Array<TodoEvent>;
+};
+
+/**
+ * 0 no priority, 1 urgent, 2 high, 3 medium, 4 low (Linear's scale).
+ */
+export type TodoPriority = number;
+
+export type TodoList = {
+  data: Array<Todo>;
+  /**
+   * How many items the filter matches, every page together.
+   */
+  total: number;
+  /**
+   * Present when more items follow.
+   */
+  next_cursor?: string;
+};
+
+/**
+ * A direct chat, a group, or a bot's or an official account's chat.
+ */
+export type InboxChatKind = 'direct' | 'group' | 'bot';
+
+/**
+ * Whether the secretary reads the chat or skips it.
+ */
+export type InboxChatState = 'read' | 'skipped';
+
+/**
+ * Why the chat is in its state, its kind's default or the owner's choice.
+ */
+export type InboxChatSetBy = 'default' | 'owner';
+
+export type InboxChatCounts = {
+  all: number;
+  read: number;
+  skipped: number;
+  direct: number;
+  group: number;
+  bot: number;
+};
+
+/**
+ * Whether a chat the owner never set is read: by its source and kind in sources (issue #1532), and by its kind alone on Zalo, WhatsApp and Lark in direct, group and bot, which clients released before sources read; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
+ */
+export type InboxChatDefaults = {
+  /**
+   * Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+   */
+  direct: boolean;
+  /**
+   * Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+   */
+  group: boolean;
+  /**
+   * Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+   */
+  bot: boolean;
+  bot_patterns: Array<string>;
+  /**
+   * Each source's defaults, by its integration (zalo, whatsapp, telegram, lark).
+   */
+  sources: {
+    [key: string]: InboxChatSourceDefaults;
+  };
+};
+
+/**
+ * Whether a chat of one source the owner never set is read, by its kind.
+ */
+export type InboxChatSourceDefaults = {
+  direct: boolean;
+  group: boolean;
+  bot: boolean;
+};
+
+export type InboxChatSource = {
+  /**
+   * zalo, whatsapp, telegram or lark.
+   */
+  integration: string;
+  label: string;
+  /**
+   * The account as the owner knows it: a number, a name.
+   */
+  account: string;
+  counts?: InboxChatCounts;
+  /**
+   * Why its chats cannot be listed now.
+   */
+  problem?: string;
+};
+
+export type InboxChatSourceList = {
+  data: Array<InboxChatSource>;
+  defaults: InboxChatDefaults;
+};
+
+export type InboxChat = {
+  /**
+   * The service's id of the chat.
+   */
+  id: string;
+  name: string;
+  kind: InboxChatKind;
+  /**
+   * When its latest kept message was sent; Lark gives none.
+   */
+  last_message_at?: string;
+  /**
+   * Whether the triage's check reads it.
+   */
+  reads: boolean;
+  set_by: InboxChatSetBy;
+  /**
+   * When the owner set it.
+   */
+  set_at?: string;
+};
+
+export type InboxChatList = {
+  data: Array<InboxChat>;
+  counts: InboxChatCounts;
+  search_counts?: InboxChatCounts;
+  /**
+   * How many chats the filters keep.
+   */
+  matched: number;
+};
+
+export type InboxChatChoice = {
+  reads: boolean;
+};
+
+export type InboxChatSet = {
+  integration: string;
+  label: string;
+  chat: string;
+  reads: boolean;
+  set_at: string;
+};
+
+/**
+ * Supply exactly one of chat_ids or filter. Only chats whose reads value changes get an owner choice.
+ */
+export type InboxChatBulkChoice = {
+  reads: boolean;
+  chat_ids?: Array<string>;
+  filter?: InboxChatBulkFilter;
+};
+
+/**
+ * The same filters and ordering as the chat list. Applies to its first 500 matching chats.
+ */
+export type InboxChatBulkFilter = {
+  q?: string;
+  kind?: InboxChatKind;
+  state?: InboxChatState;
+};
+
+export type InboxChatBulkReceipt = {
+  changes: Array<InboxChatBulkChange>;
+};
+
+export type InboxChatBulkChange = {
+  chat: string;
+  reads: boolean;
+  set_at: string;
+  previous?: InboxChatPreviousChoice;
+};
+
+/**
+ * The previous owner choice. Its absence means the chat previously used its default.
+ */
+export type InboxChatPreviousChoice = {
+  reads: boolean;
+  set_at: string;
+};
+
+export type InboxChatMove = {
+  /**
+   * The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out.
+   */
+  bot?: string;
+};
+
+export type InboxChatRef = {
+  integration: string;
+  label: string;
+  chat: string;
+};
+
+export type InboxChatMoved = {
+  /**
+   * The chats switched off as the owner's choice now.
+   */
+  moved: Array<InboxChatRef>;
+  /**
+   * The chats the owner had set already, left as they are.
+   */
+  kept: Array<InboxChatRef>;
+  /**
+   * The chat ids none of his accounts has.
+   */
+  unknown: Array<string>;
+  /**
+   * The patterns that are not one chat's id, not moved.
+   */
+  left: Array<string>;
+  /**
+   * The default patterns, which the bot default holds.
+   */
+  defaults: Array<string>;
+  /**
+   * The accounts whose chats could not be listed, with why.
+   */
+  not_read: Array<string>;
+};
+
+export type InboxNeedsYou = {
+  count: number;
+};
+
+/**
+ * Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+ */
+export type NewTodoSource = {
+  kind?: TodoSourceKind;
+  /**
+   * The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
+   */
+  id?: string;
+  /**
+   * The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
+   */
+  account?: string;
+  quote?: string;
+  ref?: TodoLink;
+};
+
+export type NewTodo = {
+  title: string;
+  notes?: string;
+  done_when?: string;
+  draft?: string;
+  due?: TodoDue;
+  assignee?: TodoAssignee;
+  state?: 'open' | 'proposed';
+  why_open?: TodoWhyOpen;
+  source?: NewTodoSource;
+  priority?: TodoPriority;
+  priority_reason?: string;
+  /**
+   * The project it is in, a department by its id; left out for none.
+   */
+  project_id?: string;
+};
+
+export type TodoChange = {
+  /**
+   * The revision read; another is a conflict.
+   */
+  revision: number;
+  /**
+   * A Bot's attempt (work.attempt), on an item in doing or review.
+   */
+  attempt?: string;
+};
+
+export type TodoEdit = {
+  revision: number;
+  attempt?: string;
+  title?: string;
+  notes?: string;
+  done_when?: string;
+  draft?: string;
+  due?: TodoDue;
+  assignee?: TodoAssignee;
+  priority?: TodoPriority;
+  /**
+   * Given with priority only; a priority set without one has no reason.
+   */
+  priority_reason?: string;
+  /**
+   * The project to put it in, a department by its id; empty takes it out of its project.
+   */
+  project_id?: string;
+};
+
+export type TodoDone = {
+  revision: number;
+  attempt?: string;
+  done_by?: TodoAssignee;
+  reason?: string;
+  evidence?: Array<TodoLink>;
+};
+
+export type TodoDrop = {
+  revision: number;
+  attempt?: string;
+  reason: string;
+  evidence?: Array<TodoLink>;
+};
+
+export type TodoDuplicate = {
+  revision: number;
+  /**
+   * The to-do it duplicates.
+   */
+  of: string;
+};
+
+export type TodoSnooze = {
+  revision: number;
+  /**
+   * Hidden until then; absent, shown again.
+   */
+  until?: string;
+};
+
+export type TodoRelease = {
+  revision: number;
+  attempt?: string;
+  reason: string;
+};
+
+export type TodoHand = {
+  revision: number;
+  /**
+   * The Bot's id; absent, the main Bot.
+   */
+  bot?: string;
+  /**
+   * What the owner asks of the Bot, its first comment; may be empty when it carries files.
+   */
+  prompt?: string;
+  /**
+   * The chat id reserved before uploading files when the item has no chat with this Bot.
+   */
+  chat_id?: string;
+  /**
+   * Files uploaded into the item's chat folder in the Bot's folder.
+   */
+  attachments?: Array<ChatAttachment>;
+};
+
+/**
+ * The text may be empty when the owner sends files.
+ */
+export type TodoComment = {
+  text: string;
+  /**
+   * The owner's files uploaded into the item's chat folder in the Bot's folder.
+   */
+  attachments?: Array<ChatAttachment>;
+};
+
+export type TodoSend = {
+  /**
+   * The revision read; another is a conflict and sends nothing.
+   */
+  revision: number;
+  /**
+   * What is sent: the draft as shown, edits included.
+   */
+  text: string;
+};
+
+export type TodoSent = {
+  sent: TodoLink;
+  todo: Todo;
+};
+
 export type LarkChannelSettingsWritable = {
   /**
    * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none. A chat that is open keeps its Bot; the next one is with the new Bot.
@@ -5086,6 +6708,10 @@ export type NewAccountConnectionWritable = {
    * For BigQuery, the cap on the bytes one query job may bill on demand; default 10 GiB.
    */
   max_bytes_billed?: number;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewIntegrationClientWritable = {
@@ -5093,17 +6719,28 @@ export type NewIntegrationClientWritable = {
   client_secret: string;
 };
 
+export type NewGitHostTokenWritable = {
+  /**
+   * An access token of the host that can push branches and open pull requests.
+   */
+  token: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+   */
+  chats?: boolean;
+};
+
 export type NewTokenAccountWritable = {
   /**
-   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go, whose Console API key is the account (issue #854).
+   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
    */
-  runtime: 'claude' | 'opencode_go';
+  runtime: 'claude' | 'opencode_go' | 'opencode_zen';
   /**
    * The account's name for the owner; a token names no e-mail.
    */
   label: string;
   /**
-   * The token `claude setup-token` prints, or the OpenCode Go key, one line.
+   * The token `claude setup-token` prints, or the OpenCode Console key, one line.
    */
   token: string;
 };
@@ -5122,6 +6759,8 @@ export type NewAccountImportWritable = {
    */
   label?: string;
 };
+
+export type TodoId = string;
 
 export type MeetingId = string;
 
@@ -5161,12 +6800,24 @@ export type Name = string;
 export type BotId = string;
 
 /**
- * A Bot's memory, by its id; give this or agent.
+ * The department's id (issue
+ */
+export type DepartmentId = string;
+
+/**
+ * A Bot's memory, by its id; give this or profile.
  */
 export type MemoryOfBot = string;
 
 /**
- * An agent's memory, by its Profile's name; give this or bot.
+ * A profile's memory, by its name; give this or bot.
+ */
+export type MemoryOfProfile = string;
+
+/**
+ * The profile under its name until 2026-11-28 (issue
+ *
+ * @deprecated
  */
 export type MemoryOfAgent = string;
 
@@ -5175,6 +6826,8 @@ export type SkillName = string;
 export type TakeId = string;
 
 export type VideoId = string;
+
+export type MusicId = string;
 
 export type VideoRev = number;
 
@@ -5215,6 +6868,11 @@ export type QuestionId = string;
 export type After = number;
 
 /**
+ * Makes the request safe to repeat, and is required where a repeat would add another revision: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
+ */
+export type RequiredIdempotencyKey = string;
+
+/**
  * Makes the request safe to repeat: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
  */
 export type IdempotencyKey = string;
@@ -5243,6 +6901,58 @@ export type GetMeResponses = {
 };
 
 export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
+
+export type GetChatBackgroundData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/me/chat-background';
+};
+
+export type GetChatBackgroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetChatBackgroundError = GetChatBackgroundErrors[keyof GetChatBackgroundErrors];
+
+export type GetChatBackgroundResponses = {
+  /**
+   * The saved choice.
+   */
+  200: ChatBackground;
+};
+
+export type GetChatBackgroundResponse = GetChatBackgroundResponses[keyof GetChatBackgroundResponses];
+
+export type PutChatBackgroundData = {
+  body: {
+    id: 'none' | 'misty-lake' | 'pine-forest' | 'sand-dunes' | 'quiet-coast' | 'moonlit-hills';
+  };
+  path?: never;
+  query?: never;
+  url: '/me/chat-background';
+};
+
+export type PutChatBackgroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutChatBackgroundError = PutChatBackgroundErrors[keyof PutChatBackgroundErrors];
+
+export type PutChatBackgroundResponses = {
+  /**
+   * The saved choice.
+   */
+  200: ChatBackground;
+};
+
+export type PutChatBackgroundResponse = PutChatBackgroundResponses[keyof PutChatBackgroundResponses];
 
 export type DeleteSessionData = {
   body?: never;
@@ -6480,6 +8190,167 @@ export type MakeVideoResponses = {
 
 export type MakeVideoResponse = MakeVideoResponses[keyof MakeVideoResponses];
 
+export type ListVideoLooksData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/videos/looks';
+};
+
+export type ListVideoLooksErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListVideoLooksError = ListVideoLooksErrors[keyof ListVideoLooksErrors];
+
+export type ListVideoLooksResponses = {
+  /**
+   * The catalog.
+   */
+  200: VideoLooks;
+};
+
+export type ListVideoLooksResponse = ListVideoLooksResponses[keyof ListVideoLooksResponses];
+
+export type ListVideoTemplatesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/videos/templates';
+};
+
+export type ListVideoTemplatesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListVideoTemplatesError = ListVideoTemplatesErrors[keyof ListVideoTemplatesErrors];
+
+export type ListVideoTemplatesResponses = {
+  /**
+   * The templates.
+   */
+  200: VideoTemplates;
+};
+
+export type ListVideoTemplatesResponse = ListVideoTemplatesResponses[keyof ListVideoTemplatesResponses];
+
+export type PreviewVideoLookData = {
+  body: VideoPreview;
+  path?: never;
+  query?: never;
+  url: '/videos/preview';
+};
+
+export type PreviewVideoLookErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PreviewVideoLookError = PreviewVideoLookErrors[keyof PreviewVideoLookErrors];
+
+export type PreviewVideoLookResponses = {
+  /**
+   * The sample.
+   */
+  200: Blob | File;
+};
+
+export type PreviewVideoLookResponse = PreviewVideoLookResponses[keyof PreviewVideoLookResponses];
+
+export type ListVideoMusicData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/videos/music';
+};
+
+export type ListVideoMusicErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListVideoMusicError = ListVideoMusicErrors[keyof ListVideoMusicErrors];
+
+export type ListVideoMusicResponses = {
+  /**
+   * The library.
+   */
+  200: VideoMusicLibrary;
+};
+
+export type ListVideoMusicResponse = ListVideoMusicResponses[keyof ListVideoMusicResponses];
+
+export type DeleteVideoMusicData = {
+  body?: never;
+  path: {
+    music_id: string;
+  };
+  query?: never;
+  url: '/videos/music/{music_id}';
+};
+
+export type DeleteVideoMusicErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteVideoMusicError = DeleteVideoMusicErrors[keyof DeleteVideoMusicErrors];
+
+export type DeleteVideoMusicResponses = {
+  /**
+   * Deleted.
+   */
+  204: void;
+};
+
+export type DeleteVideoMusicResponse = DeleteVideoMusicResponses[keyof DeleteVideoMusicResponses];
+
+export type ReadVideoMusicAudioData = {
+  body?: never;
+  headers?: {
+    Range?: string;
+  };
+  path: {
+    music_id: string;
+  };
+  query?: never;
+  url: '/videos/music/{music_id}/audio';
+};
+
+export type ReadVideoMusicAudioErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReadVideoMusicAudioError = ReadVideoMusicAudioErrors[keyof ReadVideoMusicAudioErrors];
+
+export type ReadVideoMusicAudioResponses = {
+  /**
+   * The track.
+   */
+  200: Blob | File;
+  /**
+   * The part of the track asked for.
+   */
+  206: Blob | File;
+};
+
+export type ReadVideoMusicAudioResponse = ReadVideoMusicAudioResponses[keyof ReadVideoMusicAudioResponses];
+
 export type DeleteVideoData = {
   body?: never;
   path: {
@@ -6595,6 +8466,74 @@ export type RequestVideoChangesResponses = {
 };
 
 export type RequestVideoChangesResponse = RequestVideoChangesResponses[keyof RequestVideoChangesResponses];
+
+export type ChangeVideoLookData = {
+  body: VideoLookChange;
+  headers: {
+    /**
+     * Makes the request safe to repeat, and is required where a repeat would add another revision: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
+     */
+    'Idempotency-Key': string;
+  };
+  path: {
+    video_id: string;
+    rev: number;
+  };
+  query?: never;
+  url: '/videos/{video_id}/revisions/{rev}/look';
+};
+
+export type ChangeVideoLookErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ChangeVideoLookError = ChangeVideoLookErrors[keyof ChangeVideoLookErrors];
+
+export type ChangeVideoLookResponses = {
+  /**
+   * The video, with the revision queued.
+   */
+  201: Video;
+};
+
+export type ChangeVideoLookResponse = ChangeVideoLookResponses[keyof ChangeVideoLookResponses];
+
+export type RetryVideoRevisionData = {
+  body?: never;
+  headers: {
+    /**
+     * Makes the request safe to repeat, and is required where a repeat would add another revision: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
+     */
+    'Idempotency-Key': string;
+  };
+  path: {
+    video_id: string;
+    rev: number;
+  };
+  query?: never;
+  url: '/videos/{video_id}/revisions/{rev}/retry';
+};
+
+export type RetryVideoRevisionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RetryVideoRevisionError = RetryVideoRevisionErrors[keyof RetryVideoRevisionErrors];
+
+export type RetryVideoRevisionResponses = {
+  /**
+   * The video, with the revision queued.
+   */
+  201: Video;
+};
+
+export type RetryVideoRevisionResponse = RetryVideoRevisionResponses[keyof RetryVideoRevisionResponses];
 
 export type ReadVideoFileData = {
   body?: never;
@@ -6771,60 +8710,6 @@ export type PutGitHostResponses = {
 
 export type PutGitHostResponse = PutGitHostResponses[keyof PutGitHostResponses];
 
-export type DeleteGitHostTokenData = {
-  body?: never;
-  path: {
-    host: string;
-  };
-  query?: never;
-  url: '/hosts/{host}/token';
-};
-
-export type DeleteGitHostTokenErrors = {
-  /**
-   * An error.
-   */
-  default: Error;
-};
-
-export type DeleteGitHostTokenError = DeleteGitHostTokenErrors[keyof DeleteGitHostTokenErrors];
-
-export type DeleteGitHostTokenResponses = {
-  /**
-   * The host, now without a token.
-   */
-  200: GitHost;
-};
-
-export type DeleteGitHostTokenResponse = DeleteGitHostTokenResponses[keyof DeleteGitHostTokenResponses];
-
-export type PutGitHostTokenData = {
-  body: NewGitHostToken;
-  path: {
-    host: string;
-  };
-  query?: never;
-  url: '/hosts/{host}/token';
-};
-
-export type PutGitHostTokenErrors = {
-  /**
-   * An error.
-   */
-  default: Error;
-};
-
-export type PutGitHostTokenError = PutGitHostTokenErrors[keyof PutGitHostTokenErrors];
-
-export type PutGitHostTokenResponses = {
-  /**
-   * The host, now with a token.
-   */
-  200: GitHost;
-};
-
-export type PutGitHostTokenResponse = PutGitHostTokenResponses[keyof PutGitHostTokenResponses];
-
 export type DeleteGitHostConnectionData = {
   body?: never;
   path: {
@@ -6854,7 +8739,7 @@ export type DeleteGitHostConnectionResponses = {
 export type DeleteGitHostConnectionResponse = DeleteGitHostConnectionResponses[keyof DeleteGitHostConnectionResponses];
 
 export type PutGitHostConnectionData = {
-  body: NewGitHostToken;
+  body: NewGitHostTokenWritable;
   path: {
     host: string;
     label: string;
@@ -6906,6 +8791,115 @@ export type ListIntegrationsResponses = {
 
 export type ListIntegrationsResponse = ListIntegrationsResponses[keyof ListIntegrationsResponses];
 
+export type GetGitHubAppData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/integrations/github/app';
+};
+
+export type GetGitHubAppErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetGitHubAppError = GetGitHubAppErrors[keyof GetGitHubAppErrors];
+
+export type GetGitHubAppResponses = {
+  /**
+   * The App.
+   */
+  200: GitHubApp;
+};
+
+export type GetGitHubAppResponse = GetGitHubAppResponses[keyof GetGitHubAppResponses];
+
+export type SyncGitHubAppInstallationsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/integrations/github/app/installations';
+};
+
+export type SyncGitHubAppInstallationsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SyncGitHubAppInstallationsError = SyncGitHubAppInstallationsErrors[keyof SyncGitHubAppInstallationsErrors];
+
+export type SyncGitHubAppInstallationsResponses = {
+  /**
+   * The App, with its installations as GitHub says them now.
+   */
+  200: GitHubApp;
+};
+
+export type SyncGitHubAppInstallationsResponse = SyncGitHubAppInstallationsResponses[keyof SyncGitHubAppInstallationsResponses];
+
+export type TestGitHubAppDeliveryData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/integrations/github/app/test-delivery';
+};
+
+export type TestGitHubAppDeliveryErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type TestGitHubAppDeliveryError = TestGitHubAppDeliveryErrors[keyof TestGitHubAppDeliveryErrors];
+
+export type TestGitHubAppDeliveryResponses = {
+  /**
+   * The delivery GitHub was asked to send again.
+   */
+  200: GitHubAppRedelivery;
+};
+
+export type TestGitHubAppDeliveryResponse = TestGitHubAppDeliveryResponses[keyof TestGitHubAppDeliveryResponses];
+
+export type WaitPullRequestCiData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * The pull request's URL, or owner/name#number.
+     */
+    pull_request: string;
+    /**
+     * How many seconds the answer may wait for a change, at most 50.
+     */
+    wait?: number;
+  };
+  url: '/pull-requests/ci';
+};
+
+export type WaitPullRequestCiErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type WaitPullRequestCiError = WaitPullRequestCiErrors[keyof WaitPullRequestCiErrors];
+
+export type WaitPullRequestCiResponses = {
+  /**
+   * The pull request's CI.
+   */
+  200: PullRequestCi;
+};
+
+export type WaitPullRequestCiResponse = WaitPullRequestCiResponses[keyof WaitPullRequestCiResponses];
+
 export type PutIntegrationClientData = {
   body: NewIntegrationClientWritable;
   path: {
@@ -6926,7 +8920,7 @@ export type PutIntegrationClientError = PutIntegrationClientErrors[keyof PutInte
 
 export type PutIntegrationClientResponses = {
   /**
-   * The Integration, with its client's id.
+   * The Integration, with its client id for OAuth.
    */
   200: Integration;
 };
@@ -7015,6 +9009,34 @@ export type CompleteIntegrationSignInResponses = {
 };
 
 export type CompleteIntegrationSignInResponse = CompleteIntegrationSignInResponses[keyof CompleteIntegrationSignInResponses];
+
+export type AnswerIntegrationSignInData = {
+  body: SignInAnswer;
+  path: {
+    integration: string;
+    sign_in_id: string;
+  };
+  query?: never;
+  url: '/integrations/{integration}/sign-ins/{sign_in_id}/answer';
+};
+
+export type AnswerIntegrationSignInErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AnswerIntegrationSignInError = AnswerIntegrationSignInErrors[keyof AnswerIntegrationSignInErrors];
+
+export type AnswerIntegrationSignInResponses = {
+  /**
+   * The linking at its next step.
+   */
+  200: SignIn;
+};
+
+export type AnswerIntegrationSignInResponse = AnswerIntegrationSignInResponses[keyof AnswerIntegrationSignInResponses];
 
 export type DeleteIntegrationConnectionData = {
   body?: never;
@@ -7351,6 +9373,10 @@ export type ListMessagingMessagesData = {
   };
   query?: {
     chat?: string;
+    /**
+     * The service's id of one message.
+     */
+    id?: string;
     q?: string;
     before?: string;
     limit?: number;
@@ -7987,6 +10013,61 @@ export type DecideApprovalResponses = {
 
 export type DecideApprovalResponse = DecideApprovalResponses[keyof DecideApprovalResponses];
 
+export type ListConnectionRequestsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    state?: ConnectionRequestState;
+    chat_id?: string;
+  };
+  url: '/connection-requests';
+};
+
+export type ListConnectionRequestsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListConnectionRequestsError = ListConnectionRequestsErrors[keyof ListConnectionRequestsErrors];
+
+export type ListConnectionRequestsResponses = {
+  /**
+   * The requests, the newest first.
+   */
+  200: ConnectionRequestList;
+};
+
+export type ListConnectionRequestsResponse = ListConnectionRequestsResponses[keyof ListConnectionRequestsResponses];
+
+export type DecideConnectionRequestData = {
+  body: ConnectionRequestDecision;
+  path: {
+    request_id: string;
+  };
+  query?: never;
+  url: '/connection-requests/{request_id}/decision';
+};
+
+export type DecideConnectionRequestErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DecideConnectionRequestError = DecideConnectionRequestErrors[keyof DecideConnectionRequestErrors];
+
+export type DecideConnectionRequestResponses = {
+  /**
+   * The request as answered.
+   */
+  200: ConnectionRequest;
+};
+
+export type DecideConnectionRequestResponse = DecideConnectionRequestResponses[keyof DecideConnectionRequestResponses];
+
 export type ListSecretsData = {
   body?: never;
   path?: never;
@@ -8196,6 +10277,110 @@ export type GetGitSshKeyResponses = {
 };
 
 export type GetGitSshKeyResponse = GetGitSshKeyResponses[keyof GetGitSshKeyResponses];
+
+export type ListPushSubscriptionsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/push/subscriptions';
+};
+
+export type ListPushSubscriptionsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListPushSubscriptionsError = ListPushSubscriptionsErrors[keyof ListPushSubscriptionsErrors];
+
+export type ListPushSubscriptionsResponses = {
+  /**
+   * The devices, the oldest first.
+   */
+  200: PushSubscriptionList;
+};
+
+export type ListPushSubscriptionsResponse = ListPushSubscriptionsResponses[keyof ListPushSubscriptionsResponses];
+
+export type PutPushSubscriptionData = {
+  body: NewPushSubscription;
+  path?: never;
+  query?: never;
+  url: '/push/subscriptions';
+};
+
+export type PutPushSubscriptionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutPushSubscriptionError = PutPushSubscriptionErrors[keyof PutPushSubscriptionErrors];
+
+export type PutPushSubscriptionResponses = {
+  /**
+   * The device.
+   */
+  200: PushSubscription;
+};
+
+export type PutPushSubscriptionResponse = PutPushSubscriptionResponses[keyof PutPushSubscriptionResponses];
+
+export type DeletePushSubscriptionData = {
+  body?: never;
+  path: {
+    subscription_id: string;
+  };
+  query?: never;
+  url: '/push/subscriptions/{subscription_id}';
+};
+
+export type DeletePushSubscriptionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeletePushSubscriptionError = DeletePushSubscriptionErrors[keyof DeletePushSubscriptionErrors];
+
+export type DeletePushSubscriptionResponses = {
+  /**
+   * Deleted.
+   */
+  204: void;
+};
+
+export type DeletePushSubscriptionResponse = DeletePushSubscriptionResponses[keyof DeletePushSubscriptionResponses];
+
+export type TestPushSubscriptionData = {
+  body?: never;
+  path: {
+    subscription_id: string;
+  };
+  query?: never;
+  url: '/push/subscriptions/{subscription_id}/test';
+};
+
+export type TestPushSubscriptionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type TestPushSubscriptionError = TestPushSubscriptionErrors[keyof TestPushSubscriptionErrors];
+
+export type TestPushSubscriptionResponses = {
+  /**
+   * The push service took it.
+   */
+  204: void;
+};
+
+export type TestPushSubscriptionResponse = TestPushSubscriptionResponses[keyof TestPushSubscriptionResponses];
 
 export type ListAccountsData = {
   body?: never;
@@ -8464,6 +10649,33 @@ export type GetAccountLimitsResponses = {
 
 export type GetAccountLimitsResponse = GetAccountLimitsResponses[keyof GetAccountLimitsResponses];
 
+export type CheckAccountWorkspaceData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/workspace-check';
+};
+
+export type CheckAccountWorkspaceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CheckAccountWorkspaceError = CheckAccountWorkspaceErrors[keyof CheckAccountWorkspaceErrors];
+
+export type CheckAccountWorkspaceResponses = {
+  /**
+   * What the call said, or the last reading with why it is old.
+   */
+  200: AccountLimits;
+};
+
+export type CheckAccountWorkspaceResponse = CheckAccountWorkspaceResponses[keyof CheckAccountWorkspaceResponses];
+
 export type RedeemAccountLimitResetData = {
   body: AccountLimitReset;
   path: {
@@ -8490,6 +10702,33 @@ export type RedeemAccountLimitResetResponses = {
 };
 
 export type RedeemAccountLimitResetResponse = RedeemAccountLimitResetResponses[keyof RedeemAccountLimitResetResponses];
+
+export type EndAccountUsageLimitData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/limits/back';
+};
+
+export type EndAccountUsageLimitErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EndAccountUsageLimitError = EndAccountUsageLimitErrors[keyof EndAccountUsageLimitErrors];
+
+export type EndAccountUsageLimitResponses = {
+  /**
+   * The account, in use again.
+   */
+  200: Account;
+};
+
+export type EndAccountUsageLimitResponse = EndAccountUsageLimitResponses[keyof EndAccountUsageLimitResponses];
 
 export type ListGatewayModelsData = {
   body?: never;
@@ -8994,6 +11233,275 @@ export type SetImageOrderResponses = {
 
 export type SetImageOrderResponse = SetImageOrderResponses[keyof SetImageOrderResponses];
 
+export type GetListeningData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/listening';
+};
+
+export type GetListeningErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetListeningError = GetListeningErrors[keyof GetListeningErrors];
+
+export type GetListeningResponses = {
+  /**
+   * The sources.
+   */
+  200: Listening;
+};
+
+export type GetListeningResponse = GetListeningResponses[keyof GetListeningResponses];
+
+export type SetListeningSourceData = {
+  body: ListeningSwitch;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}';
+};
+
+export type SetListeningSourceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetListeningSourceError = SetListeningSourceErrors[keyof SetListeningSourceErrors];
+
+export type SetListeningSourceResponses = {
+  /**
+   * The sources after the switch.
+   */
+  200: Listening;
+};
+
+export type SetListeningSourceResponse = SetListeningSourceResponses[keyof SetListeningSourceResponses];
+
+export type SetListeningOrderData = {
+  body: ListeningOrder;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/order';
+};
+
+export type SetListeningOrderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetListeningOrderError = SetListeningOrderErrors[keyof SetListeningOrderErrors];
+
+export type SetListeningOrderResponses = {
+  /**
+   * The sources in their new order.
+   */
+  200: Listening;
+};
+
+export type SetListeningOrderResponse = SetListeningOrderResponses[keyof SetListeningOrderResponses];
+
+export type TestListeningSourceData = {
+  body?: never;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/test';
+};
+
+export type TestListeningSourceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type TestListeningSourceError = TestListeningSourceErrors[keyof TestListeningSourceErrors];
+
+export type TestListeningSourceResponses = {
+  /**
+   * The sources after the test.
+   */
+  200: Listening;
+};
+
+export type TestListeningSourceResponse = TestListeningSourceResponses[keyof TestListeningSourceResponses];
+
+export type ConsentListeningSourceData = {
+  body?: never;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/consent';
+};
+
+export type ConsentListeningSourceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ConsentListeningSourceError = ConsentListeningSourceErrors[keyof ConsentListeningSourceErrors];
+
+export type ConsentListeningSourceResponses = {
+  /**
+   * The sources, this one on.
+   */
+  200: Listening;
+};
+
+export type ConsentListeningSourceResponse = ConsentListeningSourceResponses[keyof ConsentListeningSourceResponses];
+
+export type StartListeningSignInData = {
+  body?: never;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/sign-in';
+};
+
+export type StartListeningSignInErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type StartListeningSignInError = StartListeningSignInErrors[keyof StartListeningSignInErrors];
+
+export type StartListeningSignInResponses = {
+  /**
+   * The sign-in page is open in the owner's tab.
+   */
+  204: void;
+};
+
+export type StartListeningSignInResponse = StartListeningSignInResponses[keyof StartListeningSignInResponses];
+
+export type CheckListeningSignInData = {
+  body: ListeningSignInCheck;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/sign-in/check';
+};
+
+export type CheckListeningSignInErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CheckListeningSignInError = CheckListeningSignInErrors[keyof CheckListeningSignInErrors];
+
+export type CheckListeningSignInResponses = {
+  /**
+   * How the sign-in stands.
+   */
+  200: ListeningSignIn;
+};
+
+export type CheckListeningSignInResponse = CheckListeningSignInResponses[keyof CheckListeningSignInResponses];
+
+export type SignOutListeningAccountData = {
+  body?: never;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/account';
+};
+
+export type SignOutListeningAccountErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SignOutListeningAccountError = SignOutListeningAccountErrors[keyof SignOutListeningAccountErrors];
+
+export type SignOutListeningAccountResponses = {
+  /**
+   * The sources, without the account.
+   */
+  200: Listening;
+};
+
+export type SignOutListeningAccountResponse = SignOutListeningAccountResponses[keyof SignOutListeningAccountResponses];
+
+export type PasteListeningCookiesData = {
+  body: ListeningCookies;
+  path: {
+    source: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/account';
+};
+
+export type PasteListeningCookiesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PasteListeningCookiesError = PasteListeningCookiesErrors[keyof PasteListeningCookiesErrors];
+
+export type PasteListeningCookiesResponses = {
+  /**
+   * The sources, with the account signed in.
+   */
+  200: Listening;
+};
+
+export type PasteListeningCookiesResponse = PasteListeningCookiesResponses[keyof PasteListeningCookiesResponses];
+
+export type SetListeningKeyData = {
+  body: ListeningNewKey;
+  path: {
+    source: string;
+    backend: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/backends/{backend}/key';
+};
+
+export type SetListeningKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetListeningKeyError = SetListeningKeyErrors[keyof SetListeningKeyErrors];
+
+export type SetListeningKeyResponses = {
+  /**
+   * The sources, the key kept.
+   */
+  200: Listening;
+};
+
+export type SetListeningKeyResponse = SetListeningKeyResponses[keyof SetListeningKeyResponses];
+
 export type GetMuseData = {
   body?: never;
   path?: never;
@@ -9312,6 +11820,83 @@ export type SetAudioVoiceResponses = {
 
 export type SetAudioVoiceResponse = SetAudioVoiceResponses[keyof SetAudioVoiceResponses];
 
+export type SetAudioModelData = {
+  body: AudioModelChoice;
+  path: {
+    provider: AudioProvider;
+  };
+  query?: never;
+  url: '/gateway/audio/providers/{provider}/model';
+};
+
+export type SetAudioModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetAudioModelError = SetAudioModelErrors[keyof SetAudioModelErrors];
+
+export type SetAudioModelResponses = {
+  /**
+   * The providers after the change.
+   */
+  200: Audio;
+};
+
+export type SetAudioModelResponse = SetAudioModelResponses[keyof SetAudioModelResponses];
+
+export type ListAudioModelsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/audio/models';
+};
+
+export type ListAudioModelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListAudioModelsError = ListAudioModelsErrors[keyof ListAudioModelsErrors];
+
+export type ListAudioModelsResponses = {
+  /**
+   * The models.
+   */
+  200: AudioModels;
+};
+
+export type ListAudioModelsResponse = ListAudioModelsResponses[keyof ListAudioModelsResponses];
+
+export type ListAudioVoicesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/audio/voices';
+};
+
+export type ListAudioVoicesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListAudioVoicesError = ListAudioVoicesErrors[keyof ListAudioVoicesErrors];
+
+export type ListAudioVoicesResponses = {
+  /**
+   * The voices.
+   */
+  200: AudioVoices;
+};
+
+export type ListAudioVoicesResponse = ListAudioVoicesResponses[keyof ListAudioVoicesResponses];
+
 export type SetAudioOrderData = {
   body: AudioOrder;
   path: {
@@ -9413,6 +11998,141 @@ export type ReorderBotsResponses = {
 };
 
 export type ReorderBotsResponse = ReorderBotsResponses[keyof ReorderBotsResponses];
+
+export type ListDepartmentsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/departments';
+};
+
+export type ListDepartmentsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListDepartmentsError = ListDepartmentsErrors[keyof ListDepartmentsErrors];
+
+export type ListDepartmentsResponses = {
+  /**
+   * The departments, first first.
+   */
+  200: DepartmentList;
+};
+
+export type ListDepartmentsResponse = ListDepartmentsResponses[keyof ListDepartmentsResponses];
+
+export type CreateDepartmentData = {
+  body: NewDepartment;
+  path?: never;
+  query?: never;
+  url: '/departments';
+};
+
+export type CreateDepartmentErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateDepartmentError = CreateDepartmentErrors[keyof CreateDepartmentErrors];
+
+export type CreateDepartmentResponses = {
+  /**
+   * The department.
+   */
+  201: Department;
+};
+
+export type CreateDepartmentResponse = CreateDepartmentResponses[keyof CreateDepartmentResponses];
+
+export type ReorderDepartmentsData = {
+  body: DepartmentOrder;
+  path?: never;
+  query?: never;
+  url: '/departments/order';
+};
+
+export type ReorderDepartmentsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReorderDepartmentsError = ReorderDepartmentsErrors[keyof ReorderDepartmentsErrors];
+
+export type ReorderDepartmentsResponses = {
+  /**
+   * Every department's id, in the new order.
+   */
+  200: DepartmentOrder;
+};
+
+export type ReorderDepartmentsResponse = ReorderDepartmentsResponses[keyof ReorderDepartmentsResponses];
+
+export type DeleteDepartmentData = {
+  body?: never;
+  path: {
+    /**
+     * The department's id (issue
+     */
+    department_id: string;
+  };
+  query?: never;
+  url: '/departments/{department_id}';
+};
+
+export type DeleteDepartmentErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteDepartmentError = DeleteDepartmentErrors[keyof DeleteDepartmentErrors];
+
+export type DeleteDepartmentResponses = {
+  /**
+   * The department is removed.
+   */
+  204: void;
+};
+
+export type DeleteDepartmentResponse = DeleteDepartmentResponses[keyof DeleteDepartmentResponses];
+
+export type RenameDepartmentData = {
+  body: DepartmentChange;
+  path: {
+    /**
+     * The department's id (issue
+     */
+    department_id: string;
+  };
+  query?: never;
+  url: '/departments/{department_id}';
+};
+
+export type RenameDepartmentErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RenameDepartmentError = RenameDepartmentErrors[keyof RenameDepartmentErrors];
+
+export type RenameDepartmentResponses = {
+  /**
+   * The department.
+   */
+  200: Department;
+};
+
+export type RenameDepartmentResponse = RenameDepartmentResponses[keyof RenameDepartmentResponses];
 
 export type DeleteBotData = {
   body?: never;
@@ -9599,6 +12319,66 @@ export type ListBotToolsResponses = {
 
 export type ListBotToolsResponse = ListBotToolsResponses[keyof ListBotToolsResponses];
 
+export type SetBotReposData = {
+  body: BotRepos;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/repos';
+};
+
+export type SetBotReposErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetBotReposError = SetBotReposErrors[keyof SetBotReposErrors];
+
+export type SetBotReposResponses = {
+  /**
+   * The Bot, with its repositories as kept.
+   */
+  200: Bot;
+};
+
+export type SetBotReposResponse = SetBotReposResponses[keyof SetBotReposResponses];
+
+export type GetBotMemoryData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/memory';
+};
+
+export type GetBotMemoryErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetBotMemoryError = GetBotMemoryErrors[keyof GetBotMemoryErrors];
+
+export type GetBotMemoryResponses = {
+  /**
+   * The memory.
+   */
+  200: Memory;
+};
+
+export type GetBotMemoryResponse = GetBotMemoryResponses[keyof GetBotMemoryResponses];
+
 export type ChangeBotMemoryData = {
   body: MemoryChange;
   path: {
@@ -9622,9 +12402,9 @@ export type ChangeBotMemoryError = ChangeBotMemoryErrors[keyof ChangeBotMemoryEr
 
 export type ChangeBotMemoryResponses = {
   /**
-   * The Bot, with its memory after the change.
+   * The memory after the change; it was the whole Bot until 2026-11-28 (issue
    */
-  200: Bot;
+  200: Memory;
 };
 
 export type ChangeBotMemoryResponse = ChangeBotMemoryResponses[keyof ChangeBotMemoryResponses];
@@ -9652,12 +12432,73 @@ export type SetBotMemoryError = SetBotMemoryErrors[keyof SetBotMemoryErrors];
 
 export type SetBotMemoryResponses = {
   /**
-   * The Bot, with its memory as kept.
+   * The memory as kept; it was the whole Bot until 2026-11-28 (issue
+   */
+  200: Memory;
+};
+
+export type SetBotMemoryResponse = SetBotMemoryResponses[keyof SetBotMemoryResponses];
+
+export type ListBotVersionsData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/versions';
+};
+
+export type ListBotVersionsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListBotVersionsError = ListBotVersionsErrors[keyof ListBotVersionsErrors];
+
+export type ListBotVersionsResponses = {
+  /**
+   * The versions.
+   */
+  200: BotVersionList;
+};
+
+export type ListBotVersionsResponse = ListBotVersionsResponses[keyof ListBotVersionsResponses];
+
+export type RestoreBotVersionData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+    version_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/versions/{version_id}/restore';
+};
+
+export type RestoreBotVersionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RestoreBotVersionError = RestoreBotVersionErrors[keyof RestoreBotVersionErrors];
+
+export type RestoreBotVersionResponses = {
+  /**
+   * The Bot as restored.
    */
   200: Bot;
 };
 
-export type SetBotMemoryResponse = SetBotMemoryResponses[keyof SetBotMemoryResponses];
+export type RestoreBotVersionResponse = RestoreBotVersionResponses[keyof RestoreBotVersionResponses];
 
 export type ListArtifactsData = {
   body?: never;
@@ -10968,7 +13809,39 @@ export type ListProfileVersionsResponses = {
 
 export type ListProfileVersionsResponse = ListProfileVersionsResponses[keyof ListProfileVersionsResponses];
 
-export type GetAgentMemoryData = {
+export type RestoreProfileVersionData = {
+  body?: never;
+  path: {
+    name: string;
+    version_id: string;
+  };
+  query?: never;
+  url: '/profiles/{name}/versions/{version_id}/restore';
+};
+
+export type RestoreProfileVersionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RestoreProfileVersionError = RestoreProfileVersionErrors[keyof RestoreProfileVersionErrors];
+
+export type RestoreProfileVersionResponses = {
+  /**
+   * The version equals the current one, which is returned.
+   */
+  200: Profile;
+  /**
+   * A new version.
+   */
+  201: Profile;
+};
+
+export type RestoreProfileVersionResponse = RestoreProfileVersionResponses[keyof RestoreProfileVersionResponses];
+
+export type GetProfileMemoryData = {
   body?: never;
   path: {
     name: string;
@@ -10977,25 +13850,25 @@ export type GetAgentMemoryData = {
   url: '/profiles/{name}/memory';
 };
 
-export type GetAgentMemoryErrors = {
+export type GetProfileMemoryErrors = {
   /**
    * An error.
    */
   default: Error;
 };
 
-export type GetAgentMemoryError = GetAgentMemoryErrors[keyof GetAgentMemoryErrors];
+export type GetProfileMemoryError = GetProfileMemoryErrors[keyof GetProfileMemoryErrors];
 
-export type GetAgentMemoryResponses = {
+export type GetProfileMemoryResponses = {
   /**
    * The memory.
    */
   200: Memory;
 };
 
-export type GetAgentMemoryResponse = GetAgentMemoryResponses[keyof GetAgentMemoryResponses];
+export type GetProfileMemoryResponse = GetProfileMemoryResponses[keyof GetProfileMemoryResponses];
 
-export type ChangeAgentMemoryData = {
+export type ChangeProfileMemoryData = {
   body: MemoryChange;
   path: {
     name: string;
@@ -11004,25 +13877,25 @@ export type ChangeAgentMemoryData = {
   url: '/profiles/{name}/memory';
 };
 
-export type ChangeAgentMemoryErrors = {
+export type ChangeProfileMemoryErrors = {
   /**
    * An error.
    */
   default: Error;
 };
 
-export type ChangeAgentMemoryError = ChangeAgentMemoryErrors[keyof ChangeAgentMemoryErrors];
+export type ChangeProfileMemoryError = ChangeProfileMemoryErrors[keyof ChangeProfileMemoryErrors];
 
-export type ChangeAgentMemoryResponses = {
+export type ChangeProfileMemoryResponses = {
   /**
    * The memory after the change.
    */
   200: Memory;
 };
 
-export type ChangeAgentMemoryResponse = ChangeAgentMemoryResponses[keyof ChangeAgentMemoryResponses];
+export type ChangeProfileMemoryResponse = ChangeProfileMemoryResponses[keyof ChangeProfileMemoryResponses];
 
-export type SetAgentMemoryData = {
+export type SetProfileMemoryData = {
   body: MemoryText;
   path: {
     name: string;
@@ -11031,34 +13904,40 @@ export type SetAgentMemoryData = {
   url: '/profiles/{name}/memory';
 };
 
-export type SetAgentMemoryErrors = {
+export type SetProfileMemoryErrors = {
   /**
    * An error.
    */
   default: Error;
 };
 
-export type SetAgentMemoryError = SetAgentMemoryErrors[keyof SetAgentMemoryErrors];
+export type SetProfileMemoryError = SetProfileMemoryErrors[keyof SetProfileMemoryErrors];
 
-export type SetAgentMemoryResponses = {
+export type SetProfileMemoryResponses = {
   /**
    * The memory as kept.
    */
   200: Memory;
 };
 
-export type SetAgentMemoryResponse = SetAgentMemoryResponses[keyof SetAgentMemoryResponses];
+export type SetProfileMemoryResponse = SetProfileMemoryResponses[keyof SetProfileMemoryResponses];
 
 export type ListMemoryNotesData = {
   body?: never;
   path?: never;
   query?: {
     /**
-     * A Bot's memory, by its id; give this or agent.
+     * A Bot's memory, by its id; give this or profile.
      */
     bot?: string;
     /**
-     * An agent's memory, by its Profile's name; give this or bot.
+     * A profile's memory, by its name; give this or bot.
+     */
+    profile?: string;
+    /**
+     * The profile under its name until 2026-11-28 (issue
+     *
+     * @deprecated
      */
     agent?: string;
   };
@@ -11088,11 +13967,17 @@ export type DeleteMemoryNoteData = {
   path?: never;
   query: {
     /**
-     * A Bot's memory, by its id; give this or agent.
+     * A Bot's memory, by its id; give this or profile.
      */
     bot?: string;
     /**
-     * An agent's memory, by its Profile's name; give this or bot.
+     * A profile's memory, by its name; give this or bot.
+     */
+    profile?: string;
+    /**
+     * The profile under its name until 2026-11-28 (issue
+     *
+     * @deprecated
      */
     agent?: string;
     /**
@@ -11126,11 +14011,17 @@ export type GetMemoryNoteData = {
   path?: never;
   query: {
     /**
-     * A Bot's memory, by its id; give this or agent.
+     * A Bot's memory, by its id; give this or profile.
      */
     bot?: string;
     /**
-     * An agent's memory, by its Profile's name; give this or bot.
+     * A profile's memory, by its name; give this or bot.
+     */
+    profile?: string;
+    /**
+     * The profile under its name until 2026-11-28 (issue
+     *
+     * @deprecated
      */
     agent?: string;
     /**
@@ -11164,11 +14055,17 @@ export type PutMemoryNoteData = {
   path?: never;
   query: {
     /**
-     * A Bot's memory, by its id; give this or agent.
+     * A Bot's memory, by its id; give this or profile.
      */
     bot?: string;
     /**
-     * An agent's memory, by its Profile's name; give this or bot.
+     * A profile's memory, by its name; give this or bot.
+     */
+    profile?: string;
+    /**
+     * The profile under its name until 2026-11-28 (issue
+     *
+     * @deprecated
      */
     agent?: string;
     /**
@@ -11350,6 +14247,68 @@ export type ApplyProviderResponses = {
 };
 
 export type ApplyProviderResponse = ApplyProviderResponses[keyof ApplyProviderResponses];
+
+export type ShowProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type ShowProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ShowProviderModelError = ShowProviderModelErrors[keyof ShowProviderModelErrors];
+
+export type ShowProviderModelResponses = {
+  /**
+   * The provider, the model no longer among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type ShowProviderModelResponse = ShowProviderModelResponses[keyof ShowProviderModelResponses];
+
+export type HideProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type HideProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type HideProviderModelError = HideProviderModelErrors[keyof HideProviderModelErrors];
+
+export type HideProviderModelResponses = {
+  /**
+   * The provider, the model among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type HideProviderModelResponse = HideProviderModelResponses[keyof HideProviderModelResponses];
 
 export type ListModelsData = {
   body?: never;
@@ -12105,7 +15064,7 @@ export type ListChatsData = {
      */
     bot?: string;
     /**
-     * How many chats to skip, for the next page. The first page (no offset) also carries every Bot's main chat and every chat an Approval waits in, whatever their age, so that a client showing Bots has them all.
+     * How many chats to skip, for the next page. The first page (no offset) also carries every Bot's main chat, every chat an Approval waits in and, of a Bot with no main chat, its latest chat that is not a Routine's run (issue #923), whatever their age, so that a client showing Bots has them all.
      */
     offset?: number;
   };
@@ -13064,3 +16023,641 @@ export type SendQueuedChatMessageResponses = {
 };
 
 export type SendQueuedChatMessageResponse = SendQueuedChatMessageResponses[keyof SendQueuedChatMessageResponses];
+
+export type ListTodosData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Only these states.
+     */
+    state?: Array<TodoState>;
+    /**
+     * Only the items of this kind of assignee; a person's or a Bot's names it with assignee.
+     */
+    assignee_kind?: TodoAssigneeKind;
+    /**
+     * The person's name or the Bot's id, with assignee_kind person or bot.
+     */
+    assignee?: string;
+    /**
+     * Only the items from this kind of source.
+     */
+    source_kind?: TodoSourceKind;
+    /**
+     * Only the items of this project, a department by its id (issue
+     */
+    project?: string;
+    /**
+     * Only the items due at or after this moment; a date is due from its first moment.
+     */
+    due_from?: string;
+    /**
+     * Only the items due before this moment.
+     */
+    due_to?: string;
+    needs_you?: boolean;
+    include_snoozed?: boolean;
+    include_closed?: boolean;
+    include_stale?: boolean;
+    /**
+     * The next_cursor of the previous page.
+     */
+    cursor?: string;
+    limit?: number;
+  };
+  url: '/inbox';
+};
+
+export type ListTodosErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListTodosError = ListTodosErrors[keyof ListTodosErrors];
+
+export type ListTodosResponses = {
+  /**
+   * One page of to-dos.
+   */
+  200: TodoList;
+};
+
+export type ListTodosResponse = ListTodosResponses[keyof ListTodosResponses];
+
+export type CreateTodoData = {
+  body: NewTodo;
+  headers?: {
+    /**
+     * Makes the request safe to repeat: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
+     */
+    'Idempotency-Key'?: string;
+  };
+  path?: never;
+  query?: never;
+  url: '/inbox';
+};
+
+export type CreateTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateTodoError = CreateTodoErrors[keyof CreateTodoErrors];
+
+export type CreateTodoResponses = {
+  /**
+   * The to-do; a retry with the same key answers the first one.
+   */
+  201: Todo;
+};
+
+export type CreateTodoResponse = CreateTodoResponses[keyof CreateTodoResponses];
+
+export type GetInboxNeedsYouData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/inbox/needs-you';
+};
+
+export type GetInboxNeedsYouErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetInboxNeedsYouError = GetInboxNeedsYouErrors[keyof GetInboxNeedsYouErrors];
+
+export type GetInboxNeedsYouResponses = {
+  /**
+   * The count.
+   */
+  200: InboxNeedsYou;
+};
+
+export type GetInboxNeedsYouResponse = GetInboxNeedsYouResponses[keyof GetInboxNeedsYouResponses];
+
+export type ListInboxChatSourcesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/inbox/chat-sources';
+};
+
+export type ListInboxChatSourcesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListInboxChatSourcesError = ListInboxChatSourcesErrors[keyof ListInboxChatSourcesErrors];
+
+export type ListInboxChatSourcesResponses = {
+  /**
+   * The sources.
+   */
+  200: InboxChatSourceList;
+};
+
+export type ListInboxChatSourcesResponse = ListInboxChatSourcesResponses[keyof ListInboxChatSourcesResponses];
+
+export type MoveInboxDropChatsData = {
+  body: InboxChatMove;
+  path?: never;
+  query?: never;
+  url: '/inbox/chat-sources/moves';
+};
+
+export type MoveInboxDropChatsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type MoveInboxDropChatsError = MoveInboxDropChatsErrors[keyof MoveInboxDropChatsErrors];
+
+export type MoveInboxDropChatsResponses = {
+  /**
+   * What was moved.
+   */
+  200: InboxChatMoved;
+};
+
+export type MoveInboxDropChatsResponse = MoveInboxDropChatsResponses[keyof MoveInboxDropChatsResponses];
+
+export type ListInboxChatsData = {
+  body?: never;
+  path: {
+    integration: string;
+    label: string;
+  };
+  query?: {
+    q?: string;
+    kind?: InboxChatKind;
+    state?: InboxChatState;
+    limit?: number;
+  };
+  url: '/inbox/chat-sources/{integration}/{label}';
+};
+
+export type ListInboxChatsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListInboxChatsError = ListInboxChatsErrors[keyof ListInboxChatsErrors];
+
+export type ListInboxChatsResponses = {
+  /**
+   * The chats.
+   */
+  200: InboxChatList;
+};
+
+export type ListInboxChatsResponse = ListInboxChatsResponses[keyof ListInboxChatsResponses];
+
+export type SetInboxChatsBulkData = {
+  body: InboxChatBulkChoice;
+  path: {
+    integration: string;
+    label: string;
+  };
+  query?: never;
+  url: '/inbox/chat-sources/{integration}/{label}/bulk';
+};
+
+export type SetInboxChatsBulkErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetInboxChatsBulkError = SetInboxChatsBulkErrors[keyof SetInboxChatsBulkErrors];
+
+export type SetInboxChatsBulkResponses = {
+  /**
+   * The changes. Send this receipt to the undo endpoint for the same account.
+   */
+  200: InboxChatBulkReceipt;
+};
+
+export type SetInboxChatsBulkResponse = SetInboxChatsBulkResponses[keyof SetInboxChatsBulkResponses];
+
+export type UndoInboxChatsBulkData = {
+  body: InboxChatBulkReceipt;
+  path: {
+    integration: string;
+    label: string;
+  };
+  query?: never;
+  url: '/inbox/chat-sources/{integration}/{label}/bulk/undo';
+};
+
+export type UndoInboxChatsBulkErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type UndoInboxChatsBulkError = UndoInboxChatsBulkErrors[keyof UndoInboxChatsBulkErrors];
+
+export type UndoInboxChatsBulkResponses = {
+  /**
+   * The previous choices were restored.
+   */
+  204: void;
+};
+
+export type UndoInboxChatsBulkResponse = UndoInboxChatsBulkResponses[keyof UndoInboxChatsBulkResponses];
+
+export type SetInboxChatData = {
+  body: InboxChatChoice;
+  path: {
+    integration: string;
+    label: string;
+    chat: string;
+  };
+  query?: never;
+  url: '/inbox/chat-sources/{integration}/{label}/{chat}';
+};
+
+export type SetInboxChatErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetInboxChatError = SetInboxChatErrors[keyof SetInboxChatErrors];
+
+export type SetInboxChatResponses = {
+  /**
+   * The choice.
+   */
+  200: InboxChatSet;
+};
+
+export type SetInboxChatResponse = SetInboxChatResponses[keyof SetInboxChatResponses];
+
+export type GetTodoData = {
+  body?: never;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}';
+};
+
+export type GetTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetTodoError = GetTodoErrors[keyof GetTodoErrors];
+
+export type GetTodoResponses = {
+  /**
+   * The to-do, with its latest 500 events, the oldest first.
+   */
+  200: Todo;
+};
+
+export type GetTodoResponse = GetTodoResponses[keyof GetTodoResponses];
+
+export type EditTodoData = {
+  body: TodoEdit;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}';
+};
+
+export type EditTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EditTodoError = EditTodoErrors[keyof EditTodoErrors];
+
+export type EditTodoResponses = {
+  /**
+   * The to-do.
+   */
+  200: Todo;
+};
+
+export type EditTodoResponse = EditTodoResponses[keyof EditTodoResponses];
+
+export type AcceptTodoData = {
+  body: TodoChange;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/accept';
+};
+
+export type AcceptTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AcceptTodoError = AcceptTodoErrors[keyof AcceptTodoErrors];
+
+export type AcceptTodoResponses = {
+  /**
+   * The to-do, open.
+   */
+  200: Todo;
+};
+
+export type AcceptTodoResponse = AcceptTodoResponses[keyof AcceptTodoResponses];
+
+export type DoneTodoData = {
+  body: TodoDone;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/done';
+};
+
+export type DoneTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DoneTodoError = DoneTodoErrors[keyof DoneTodoErrors];
+
+export type DoneTodoResponses = {
+  /**
+   * The to-do, done.
+   */
+  200: Todo;
+};
+
+export type DoneTodoResponse = DoneTodoResponses[keyof DoneTodoResponses];
+
+export type DropTodoData = {
+  body: TodoDrop;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/drop';
+};
+
+export type DropTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DropTodoError = DropTodoErrors[keyof DropTodoErrors];
+
+export type DropTodoResponses = {
+  /**
+   * The to-do, dropped.
+   */
+  200: Todo;
+};
+
+export type DropTodoResponse = DropTodoResponses[keyof DropTodoResponses];
+
+export type DuplicateTodoData = {
+  body: TodoDuplicate;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/duplicate';
+};
+
+export type DuplicateTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DuplicateTodoError = DuplicateTodoErrors[keyof DuplicateTodoErrors];
+
+export type DuplicateTodoResponses = {
+  /**
+   * The to-do, a duplicate.
+   */
+  200: Todo;
+};
+
+export type DuplicateTodoResponse = DuplicateTodoResponses[keyof DuplicateTodoResponses];
+
+export type ReopenTodoData = {
+  body: TodoChange;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/reopen';
+};
+
+export type ReopenTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReopenTodoError = ReopenTodoErrors[keyof ReopenTodoErrors];
+
+export type ReopenTodoResponses = {
+  /**
+   * The to-do, open.
+   */
+  200: Todo;
+};
+
+export type ReopenTodoResponse = ReopenTodoResponses[keyof ReopenTodoResponses];
+
+export type SnoozeTodoData = {
+  body: TodoSnooze;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/snooze';
+};
+
+export type SnoozeTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SnoozeTodoError = SnoozeTodoErrors[keyof SnoozeTodoErrors];
+
+export type SnoozeTodoResponses = {
+  /**
+   * The to-do.
+   */
+  200: Todo;
+};
+
+export type SnoozeTodoResponse = SnoozeTodoResponses[keyof SnoozeTodoResponses];
+
+export type StartTodoData = {
+  body: TodoChange;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/start';
+};
+
+export type StartTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type StartTodoError = StartTodoErrors[keyof StartTodoErrors];
+
+export type StartTodoResponses = {
+  /**
+   * The to-do, doing.
+   */
+  200: Todo;
+};
+
+export type StartTodoResponse = StartTodoResponses[keyof StartTodoResponses];
+
+export type ReleaseTodoData = {
+  body: TodoRelease;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/release';
+};
+
+export type ReleaseTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReleaseTodoError = ReleaseTodoErrors[keyof ReleaseTodoErrors];
+
+export type ReleaseTodoResponses = {
+  /**
+   * The to-do, open again.
+   */
+  200: Todo;
+};
+
+export type ReleaseTodoResponse = ReleaseTodoResponses[keyof ReleaseTodoResponses];
+
+export type HandTodoData = {
+  body: TodoHand;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/hand';
+};
+
+export type HandTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type HandTodoError = HandTodoErrors[keyof HandTodoErrors];
+
+export type HandTodoResponses = {
+  /**
+   * The to-do, given to the Bot, with chat_id its chat.
+   */
+  200: Todo;
+};
+
+export type HandTodoResponse = HandTodoResponses[keyof HandTodoResponses];
+
+export type CommentTodoData = {
+  body: TodoComment;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/comments';
+};
+
+export type CommentTodoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CommentTodoError = CommentTodoErrors[keyof CommentTodoErrors];
+
+export type CommentTodoResponses = {
+  /**
+   * The to-do, with its history.
+   */
+  200: Todo;
+};
+
+export type CommentTodoResponse = CommentTodoResponses[keyof CommentTodoResponses];
+
+export type SendTodoDraftData = {
+  body: TodoSend;
+  path: {
+    todo_id: string;
+  };
+  query?: never;
+  url: '/inbox/{todo_id}/send';
+};
+
+export type SendTodoDraftErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SendTodoDraftError = SendTodoDraftErrors[keyof SendTodoDraftErrors];
+
+export type SendTodoDraftResponses = {
+  /**
+   * The message sent and the to-do.
+   */
+  200: TodoSent;
+};
+
+export type SendTodoDraftResponse = SendTodoDraftResponses[keyof SendTodoDraftResponses];

@@ -24,10 +24,9 @@
 package routinestore
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +56,9 @@ const (
 	RoutineScript RoutineKind = "script"
 )
 
+// The access of a Routine's runs (issue #956): full, or read, which only the owner grants. A read Routine runs a
+// prompt; its check script, when it has one, reads with the same rights as its runs (owner, 2026-11-21 on #1023,
+// after Hermes's pre-run script, cron/scheduler.py:2232-2250).
 const (
 	AccessFull = "full"
 	AccessRead = "read"
@@ -187,9 +189,12 @@ type Routine struct {
 	LastSkippedAt *time.Time
 	CreatedBy     string
 	// CanUndo says the last change was a Bot's and can be undone.
-	CanUndo   bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	CanUndo bool
+	// ResumeRunID is the run a restart of the control plane cut while the Routine waits for that run's catch-up,
+	// which its next run is (issue #1170); empty otherwise.
+	ResumeRunID string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // RoutineRun is one run of a Routine.
@@ -208,6 +213,17 @@ type RoutineRun struct {
 	Error  string
 	// ChatID is a prompt run's chat.
 	ChatID string
+	// Access, Prompt, Script, ScriptText and Timeout are the Routine's when the run started, its snapshot: the
+	// launch, the wake and every check of the run's token read them, so a change of the Routine meanwhile, the
+	// owner's or a Bot's, changes nothing of the run that goes on (issue #1023, reviews of #1037).
+	Access     string
+	Prompt     string
+	Script     string
+	ScriptText string
+	Timeout    time.Duration
+	// ResumesRunID is the run a restart of the control plane cut that this run catches up, and is told of (issue
+	// #1170); empty for any other run.
+	ResumesRunID string
 }
 
 // RoutineSpec is what a Routine is made or changed with.
@@ -294,6 +310,9 @@ type ScriptLaunch struct {
 	Timeout time.Duration
 	// Key is the run's own: a request that presents it is this run's.
 	Key string
+	// Resumed says the run catches up a run a restart of the control plane cut (issue #1170): the script is told,
+	// to check what was done already before it does it again.
+	Resumed bool
 }
 
 // routineUndo is what undoes a Bot's last change of a Routine.
@@ -349,8 +368,8 @@ func routineFromRow(r store.Routine) Routine {
 		Revision: int(r.Revision), State: RoutineState(r.State), PausedReason: r.PausedReason, Summary: r.Summary,
 		ChatID: r.ChatID.String, Announce: r.Announce == 1, NextRunAt: storeutil.OptionalMillis(r.NextRunAt),
 		Failures: int(r.Failures), Skipped: int(r.Skipped), LastSkippedAt: storeutil.OptionalMillis(r.LastSkippedAt),
-		CreatedBy: r.CreatedBy, CanUndo: undoOf(r) != nil, CreatedAt: storeutil.Millis(r.CreatedAt),
-		UpdatedAt: storeutil.Millis(r.UpdatedAt),
+		CreatedBy: r.CreatedBy, CanUndo: undoOf(r) != nil, ResumeRunID: r.ResumeRunID.String,
+		CreatedAt: storeutil.Millis(r.CreatedAt), UpdatedAt: storeutil.Millis(r.UpdatedAt),
 	}
 }
 
@@ -382,7 +401,9 @@ func routineRunFromRow(r store.RoutineRun) RoutineRun {
 	out := RoutineRun{
 		ID: r.ID, RoutineID: r.RoutineID, StartedBy: r.StartedBy, State: RunState(r.State),
 		StartedAt: storeutil.Millis(r.StartedAt), EndedAt: storeutil.OptionalMillis(r.EndedAt),
-		Output: r.Output, Error: r.Error, ChatID: r.ChatID.String,
+		Output: r.Output, Error: r.Error, ChatID: r.ChatID.String, Access: r.Access,
+		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText,
+		Timeout: time.Duration(r.TimeoutSeconds) * time.Second, ResumesRunID: r.ResumesRunID.String,
 	}
 
 	if r.ExitCode.Valid {
@@ -528,8 +549,8 @@ func checkRoutine(n RoutineSpec) (RoutineSpec, schedule, error) {
 	switch {
 	case n.Access != "" && n.Access != AccessFull && n.Access != AccessRead:
 		return n, sched, fmt.Errorf("%w: routine access is full or read", storeerr.ErrInvalid)
-	case n.Access == AccessRead && (n.Kind != RoutinePrompt || n.Script != "" || n.ScriptText != ""):
-		return n, sched, fmt.Errorf("%w: a read-only routine runs a prompt without a script", storeerr.ErrInvalid)
+	case n.Access == AccessRead && n.Kind != RoutinePrompt:
+		return n, sched, fmt.Errorf("%w: a read-only routine runs a prompt, with or without a check", storeerr.ErrInvalid)
 	case !storeutil.NamePattern.MatchString(n.Name):
 		return n, sched, fmt.Errorf("%w: a routine's name is lowercase letters, digits and dashes, starting with a "+
 			"letter", storeerr.ErrInvalid)
@@ -664,8 +685,8 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 			if by.Bot && !sameWork(specOfRow(row), n) {
 				n.Access = AccessFull
 			}
-			if n.Access == AccessRead && (n.Kind != RoutinePrompt || n.Script != "" || n.ScriptText != "") {
-				return fmt.Errorf("%w: set access to full before adding a script", storeerr.ErrInvalid)
+			if n.Access == AccessRead && n.Kind != RoutinePrompt {
+				return fmt.Errorf("%w: set access to full before making it a script alone", storeerr.ErrInvalid)
 			}
 		}
 
@@ -688,8 +709,8 @@ func (s *Store) SetRoutineAccess(ctx context.Context, id, access string) (Routin
 		switch {
 		case access != AccessRead && access != AccessFull:
 			return fmt.Errorf("%w: routine access is full or read", storeerr.ErrInvalid)
-		case access == AccessRead && (row.Kind != string(RoutinePrompt) || row.Script != "" || row.ScriptText != ""):
-			return fmt.Errorf("%w: a read-only routine runs a prompt without a script", storeerr.ErrInvalid)
+		case access == AccessRead && row.Kind != string(RoutinePrompt):
+			return fmt.Errorf("%w: a read-only routine runs a prompt, with or without a check", storeerr.ErrInvalid)
 		case access == row.Access:
 			return nil
 		}
@@ -1008,13 +1029,25 @@ func LiveRunTx(ctx context.Context, q *store.Queries, routineID string) (*Routin
 // StartRunTx records a run of a Routine that has none live, with the
 // caller's queries. A prompt run's chat, which chatID names, was opened by
 // the caller in the same transaction; chatID is empty for a script's run
-// and for a prompt run whose script checks first (OpenRunChatTx).
+// and for a prompt run whose script checks first (OpenRunChatTx). The run
+// that starts while the Routine waits for a catch-up, by the schedule or by
+// hand, is that catch-up, and the only one (issue #1170).
 func StartRunTx(ctx context.Context, q *store.Queries, now int64, r Routine, id, by, chatID string,
 ) (StartedRun, error) {
 	if err := q.InsertRoutineRun(ctx, store.InsertRoutineRunParams{
-		ID: id, RoutineID: r.ID, StartedBy: by, Now: now, ChatID: nullString(chatID),
+		ID: id, RoutineID: r.ID, StartedBy: by, Now: now, ChatID: nullString(chatID), Access: cmp.Or(r.Access, AccessFull),
+		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, TimeoutSeconds: int64(r.Timeout / time.Second),
+		ResumesRunID: nullString(r.ResumeRunID),
 	}); err != nil {
 		return StartedRun{}, fmt.Errorf("recording a run of routine %s: %w", r.ID, err)
+	}
+
+	if r.ResumeRunID != "" {
+		if err := q.TakeRoutineResume(ctx, r.ID); err != nil {
+			return StartedRun{}, fmt.Errorf("starting the catch-up of routine %s: %w", r.ID, err)
+		}
+
+		r.ResumeRunID = ""
 	}
 
 	run, err := q.GetRoutineRun(ctx, id)
@@ -1113,24 +1146,21 @@ func ClaimDueTx(ctx context.Context, q *store.Queries, now int64, limit int) (du
 // again is refused, so a request can present the key only from inside the
 // run the launcher started.
 func (s *Store) ClaimRoutineScript(ctx context.Context, routineID, bot string) (ScriptLaunch, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	key, err := bearertoken.Generate(bearertoken.Run)
+	if err != nil {
 		return ScriptLaunch{}, fmt.Errorf("making a run's key: %w", err)
 	}
 
-	out := ScriptLaunch{Key: "hrk_" + hex.EncodeToString(raw)}
+	out := ScriptLaunch{Key: key}
 
-	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+	err = s.write(ctx, func(q *store.Queries, _ int64) error {
 		row, err := q.GetRoutine(ctx, routineID)
 		if err != nil {
 			return storeutil.NotFound(err, "routine", routineID)
 		}
 
-		switch {
-		case row.BotID != bot:
+		if row.BotID != bot {
 			return fmt.Errorf("%w: routine %s is not bot %s's", storeerr.ErrInvalid, routineID, bot)
-		case row.Script == "":
-			return fmt.Errorf("%w: routine %s runs a prompt, not a script", storeerr.ErrInvalid, routineID)
 		}
 
 		live, err := liveRun(ctx, q, routineID)
@@ -1138,8 +1168,13 @@ func (s *Store) ClaimRoutineScript(ctx context.Context, routineID, bot string) (
 			return err
 		}
 
-		if live == nil {
+		switch {
+		case live == nil:
 			return fmt.Errorf("%w: no run of routine %s is starting", storeerr.ErrConflict, routineID)
+		case live.Script == "":
+			// The run's own copy says what runs: the Routine as it was when the run started (#1023).
+			return fmt.Errorf("%w: run %s of routine %s runs a prompt, not a script", storeerr.ErrInvalid, live.ID,
+				routineID)
 		}
 
 		n, err := q.ClaimRoutineRunKey(ctx, store.ClaimRoutineRunKeyParams{
@@ -1153,8 +1188,8 @@ func (s *Store) ClaimRoutineScript(ctx context.Context, routineID, bot string) (
 			return fmt.Errorf("%w: run %s of routine %s was started already", storeerr.ErrConflict, live.ID, routineID)
 		}
 
-		out.Script, out.Text = row.Script, row.ScriptText
-		out.Timeout = time.Duration(row.TimeoutSeconds) * time.Second
+		out.Script, out.Text, out.Timeout = live.Script, live.ScriptText, live.Timeout
+		out.Resumed = live.ResumesRunID != ""
 
 		return nil
 	})
@@ -1334,9 +1369,12 @@ func EndRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r 
 // the schedule or by hand, adds to the failures in a row and moves the next
 // run (afterFailure); a success resets the count. A run ended by a restart
 // of the control plane is recorded as failed and is no failure of the
-// Routine (L179-182); a prompt Routine is then run again after the backoff,
-// a script is not (service/jobs-scheduling.ts L31-49). A canceled run
-// changes nothing. After RoutineAlertAfter failures in a row the owner is to
+// Routine (L179-182); its time counts as missed, and a Routine that is on
+// is due at once for one catch-up run (issue #1170; Hermes,
+// cron/missed_runs.py: the missed slots collapse into one run), which the
+// start-up's spread begins. A catch-up a restart cut gets none: a restart
+// loop does not repeat it, and the Routine waits for its schedule. A
+// canceled run changes nothing. After RoutineAlertAfter failures in a row the owner is to
 // be told, at most once every RoutineAlertEvery; after RoutinePauseAfter the
 // Routine is paused with the reason.
 func SettleRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r RunResult) (Settled, error) {
@@ -1354,7 +1392,7 @@ func SettleRunTx(ctx context.Context, q *store.Queries, now int64, runID string,
 
 	out.Run = routineRunFromRow(run)
 
-	if err := settleRoutine(ctx, q, now, row, r, &out); err != nil {
+	if err := settleRoutine(ctx, q, now, row, r, run.ResumesRunID.Valid, &out); err != nil {
 		return Settled{}, err
 	}
 
@@ -1369,11 +1407,13 @@ func SettleRunTx(ctx context.Context, q *store.Queries, now int64, runID string,
 }
 
 // settleRoutine applies a run's end to its Routine.
-func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.Routine, r RunResult, out *Settled,
+// A catch-up run, one that resumes a cut run, is not caught up again.
+func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.Routine, r RunResult, catchUp bool,
+	out *Settled,
 ) error {
 	p := store.SettleRoutineParams{
 		ID: row.ID, State: row.State, PausedReason: row.PausedReason, NextRunAt: row.NextRunAt,
-		Failures: row.Failures, AlertedAt: row.AlertedAt,
+		Failures: row.Failures, AlertedAt: row.AlertedAt, ResumeRunID: row.ResumeRunID,
 	}
 	on := row.State == string(RoutineOn)
 
@@ -1388,11 +1428,11 @@ func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 	case r.State == RunSucceeded:
 		p.Failures, p.AlertedAt = 0, sql.NullInt64{}
 	case r.Interrupted:
-		// The run is no failure. A prompt is run again after the wait the streak asks for; a script that was cut
-		// off may have done part of its work and waits for its schedule.
-		if retry := now + routineWait(row.Failures, len(routineBackoff)).Milliseconds(); on &&
-			row.Kind == string(RoutinePrompt) && (!row.NextRunAt.Valid || retry < row.NextRunAt.Int64) {
-			p.NextRunAt = sql.NullInt64{Int64: retry, Valid: true}
+		// The run is no failure. Its time was missed: the Routine is due now, and its next run is told what was cut
+		// (OpenClaw, src/cron/run-prompt.ts L84-87) and checks what was done before it does it again.
+		if on && !catchUp {
+			p.NextRunAt = sql.NullInt64{Int64: now, Valid: true}
+			p.ResumeRunID = sql.NullString{String: out.Run.ID, Valid: true}
 		}
 	default:
 		p.Failures++
@@ -1510,23 +1550,17 @@ func (s *Store) RevokeRoutineGrant(ctx context.Context, routineID, integration, 
 	return nil
 }
 
-// RunOfAskerTx finds, with the caller's queries, the live run of a Routine a
-// request belongs to: the run whose chat asks, or the run whose key the
-// script presents. A key is given once, to the launcher that starts the
-// run's script, so naming a Routine is not enough to be its run. Both are
-// empty for a request no live run made.
-func RunOfAskerTx(ctx context.Context, q *store.Queries, runKey, chatID string) (routineID, runID string, err error) {
-	var run store.RoutineRun
+// RunOfKeyHashTx identifies the live Routine run whose launcher claimed the key.
+func RunOfKeyHashTx(ctx context.Context, q *store.Queries, hash string) (routineID, runID string, err error) {
+	return askerRun(q.LiveRoutineRunOfKey(ctx, nullString(hash)))
+}
 
-	switch {
-	case runKey != "":
-		run, err = q.LiveRoutineRunOfKey(ctx, nullString(bearertoken.Hash(runKey)))
-	case chatID != "":
-		run, err = q.LiveRoutineRunOfChat(ctx, nullString(chatID))
-	default:
-		return "", "", nil
-	}
+// RunOfChatTx identifies the live Routine run whose chat made a request.
+func RunOfChatTx(ctx context.Context, q *store.Queries, chatID string) (routineID, runID string, err error) {
+	return askerRun(q.LiveRoutineRunOfChat(ctx, nullString(chatID)))
+}
 
+func askerRun(run store.RoutineRun, err error) (string, string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}

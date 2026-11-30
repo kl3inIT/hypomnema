@@ -3,14 +3,13 @@ import type { MouseEvent } from "react"
 import {
   BotMessageSquare,
   Clapperboard,
+  Inbox,
   LayoutGrid,
   LogOut,
   Mic,
   Repeat2,
-  Server,
   Settings,
   SquarePen,
-  SquareTerminal,
   UsersRound,
 } from "lucide-react"
 
@@ -18,12 +17,14 @@ import "@/api/client"
 import { HypomnemaIcon, HypomnemaWordmark } from "@/components/icons/brand-icons"
 import { Sidebar, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { signOut } from "@/features/auth/session"
+import { useInboxCount } from "@/features/inbox/use-inbox"
 import { useLiveUpdates, useWork } from "@/features/work/use-work"
 import { needsYou } from "@/features/work/work-state"
-import { useBrowser } from "@/features/browser/browser-state"
+import { heldLine, useBrowser } from "@/features/browser/browser-state"
 import { useDevice } from "@/features/device/device-state"
 import { gridPanes } from "@/features/workbench/grid-layout"
 import { paneChats } from "@/features/workbench/pane"
+import { useSoloChat } from "@/features/workbench/solo-chat"
 import { useBench, useGridOffered } from "@/features/workbench/use-grid"
 import { cn } from "@/lib/utils"
 
@@ -31,9 +32,10 @@ import { BotList } from "./bot-list"
 
 // The app's frame, as t3code's (MIT, Copyright (c) 2026 T3 Tools Inc., https://github.com/pingdotgg/t3code;
 // components/ui/sidebar.tsx, sidebar/SidebarThreadRow.tsx): a full-height sidebar with the places (a new chat, the
-// Team with what waits for the owner, the Routines, the Meetings (issue #721), the Studio of takes and videos (issue
-// #818, after Cap's My Caps in its navbar, Navbar/Items.tsx; layout only), then what is set up: the Bots, the agents, the machines; in the
-// order they are used, as OpenClaw's navigation, issue #371) and the Bots with
+// Inbox with what waits for the owner (issue #1093), the Team with what waits for him there, the Routines, the Meetings (issue #721), the Studio of takes and videos (issue
+// #818, after Cap's My Caps in its navbar, Navbar/Items.tsx; layout only), then the Bots; in the order they are used,
+// as OpenClaw's navigation, issue #371; the agents and the machines are in Settings since issue #857, as OpenClaw's
+// agents and devices, ui/src/app-navigation.ts) and the Bots with
 // their chats (bot-list.tsx), and a quiet 52px header over each page. On a phone the sidebar hides and the header's
 // ≡ opens the same content as a drawer from the left (AppDrawer, issue #604).
 
@@ -48,9 +50,25 @@ export function LiveUpdates() {
 const placeClass =
   "flex h-8 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-foreground"
 
+// NeedsYouCount is a place's count of what waits on the owner.
+function NeedsYouCount({ count }: { count: number | undefined }) {
+  if (!count) return null
+
+  return (
+    <span
+      className="ms-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-needs-you/18 px-1.5 text-2xs font-semibold text-needs-you"
+      aria-label={`${count} need you`}
+    >
+      {count}
+    </span>
+  )
+}
+
 function Places() {
   const { cards } = useWork()
   const waiting = needsYou(cards)
+  // The Inbox's count is the server's (GET /inbox/needs-you, issue #1093): its to-dos, Approvals and questions.
+  const inbox = useInboxCount()
 
   return (
     <nav aria-label="Places" className="flex flex-col gap-px">
@@ -59,19 +77,20 @@ function Places() {
         New chat
       </Link>
       <Link
+        to="/inbox"
+        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
+      >
+        <Inbox className="size-4" />
+        Inbox
+        <NeedsYouCount count={inbox.data} />
+      </Link>
+      <Link
         to="/team"
         className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
       >
         <UsersRound className="size-4" />
         Team
-        {waiting > 0 && (
-          <span
-            className="ms-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-needs-you/18 px-1.5 text-2xs font-semibold text-needs-you"
-            aria-label={`${waiting} need you`}
-          >
-            {waiting}
-          </span>
-        )}
+        <NeedsYouCount count={waiting} />
       </Link>
       <Link
         to="/routines"
@@ -100,20 +119,6 @@ function Places() {
       >
         <BotMessageSquare className="size-4" />
         Bots
-      </Link>
-      <Link
-        to="/agents"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <SquareTerminal className="size-4" />
-        Agents
-      </Link>
-      <Link
-        to="/machines"
-        className={cn(placeClass, "[&.active]:bg-sidebar-row-active [&.active]:text-foreground")}
-      >
-        <Server className="size-4" />
-        Machines
       </Link>
     </nav>
   )
@@ -154,6 +159,8 @@ export function AppSidebar({ currentChat }: { currentChat?: string }) {
 export function AppDrawer() {
   const { isMobile, setOpenMobile } = useSidebar()
   const { chatId } = useParams({ strict: false })
+  // The chat in front of the chat page's pane is the one being viewed (issue #923), as beside the page on a desktop.
+  const viewed = useSoloChat(chatId)
   if (!isMobile) return null
 
   // Every place and chat in the sidebar is a link; a button in it (a Bot's toggle, a menu) leaves the drawer open.
@@ -165,7 +172,7 @@ export function AppDrawer() {
     <Sidebar>
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the links inside take the keyboard; Enter on one is a click that bubbles here */}
       <div className="flex min-h-0 flex-1 flex-col" onClick={closeOnLink}>
-        <SidebarContents currentChat={chatId} />
+        <SidebarContents currentChat={viewed} />
       </div>
     </Sidebar>
   )
@@ -220,16 +227,17 @@ function SignOut() {
   )
 }
 
-// BrowserHeld says that the owner holds the shared browser, wherever the owner is: every agent's browser tools
-// are paused meanwhile, and the tab where control was taken may not be on screen (issue #235; the owner saw it in
-// the prototype, 2026-11-12).
+// BrowserHeld says which tabs of the shared browser the owner holds, wherever the owner is: only their agents'
+// browser tools are paused meanwhile, and a tab where control was taken may not be on screen (issue #235; the owner
+// saw it in the prototype, 2026-11-12; one tab a hold since issue #1113).
 function BrowserHeld() {
   const browser = useBrowser()
-  if (!browser.data?.held) return null
+  const line = heldLine(browser.data?.tabs, browser.data?.held ?? false)
+  if (line === null) return null
 
   return (
     <output className="mx-0.5 rounded-md border border-primary/50 bg-primary/10 px-2.5 py-2 text-xs text-foreground">
-      You hold the browser. Every agent's browser tools are paused until you hand it back.
+      {line}
     </output>
   )
 }

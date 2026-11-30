@@ -28,9 +28,9 @@ func TestTheOwnerMakesASecondBot(t *testing.T) {
 	assert.Equal(t, DefaultBotID, bots[0].ID)
 	assert.Equal(t, "coordinator", bots[0].Name, "the main Bot keeps the name it had")
 	assert.True(t, bots[0].Main())
-	assert.Contains(t, bots[0].Persona, "coordinator", "the main Bot says it gives work to workers")
+	assert.Contains(t, bots[0].Instructions, "coordinator", "the main Bot says it gives work to workers")
 
-	_, err = w.s.ApplyProvider(ctx, "", "name: router\nkind: openai_compatible\n"+
+	_, err = w.s.Profiles().ApplyProvider(ctx, "", "name: router\nkind: openai_compatible\n"+
 		"base_url: https://router.example/v1\napi_key_ref: ROUTER_KEY\nmodels: [sonnet]\n")
 	require.NoError(t, err)
 
@@ -41,18 +41,24 @@ func TestTheOwnerMakesASecondBot(t *testing.T) {
 		{Bot{Name: "  "}, "1 to 64 characters"},
 		{Bot{Name: strings.Repeat("b", 65)}, "1 to 64 characters"},
 		{Bot{Name: "coordinator"}, "another bot is named"},
-		{Bot{Name: "x", Model: "opus"}, "no provider"},
-		{Bot{Name: "x", Model: "sonnet", Effort: "huge"}, "unknown effort"},
-		{Bot{Name: "x", Persona: strings.Repeat("a", 2e4)}, "at most"},
+		{Bot{Name: "x", AgentSpec: AgentSpec{Model: "opus"}}, "no provider"},
+		{Bot{Name: "x", AgentSpec: AgentSpec{Model: "sonnet", Effort: "huge"}}, "unknown effort"},
+		{Bot{Name: "x", AgentSpec: AgentSpec{Instructions: strings.Repeat("a", 2e4)}}, "at most"},
 	} {
 		_, err := w.s.PutBot(ctx, c.bot)
 		require.ErrorContains(t, err, c.want, c.bot.Name)
 	}
 
-	vmap, err := w.s.PutBot(ctx, Bot{Name: "vmap", Model: "sonnet", Persona: "  You answer about VMAP.\n"})
+	_, err = w.s.PutBot(ctx, Bot{Name: "vmap", AgentSpec: AgentSpec{Model: "sonnet"}})
+	require.ErrorContains(t, err, "named without its provider", "a Bot's model names its provider (issue #1002)")
+
+	vmap, err := w.s.PutBot(ctx, Bot{
+		Name:      "vmap",
+		AgentSpec: AgentSpec{Provider: "router", Model: "sonnet", Instructions: "  You answer about VMAP.\n"},
+	})
 	require.NoError(t, err)
-	assert.Equal(t, "router", vmap.Provider, "only router offers sonnet to pi")
-	assert.Equal(t, "You answer about VMAP.", vmap.Persona)
+	assert.Equal(t, "router", vmap.Provider)
+	assert.Equal(t, "You answer about VMAP.", vmap.Instructions)
 
 	_, err = w.s.CreateChat(ctx, "nobody", "")
 	require.ErrorIs(t, err, ErrNotFound)
@@ -64,7 +70,11 @@ func TestTheOwnerMakesASecondBot(t *testing.T) {
 	_, err = w.s.ChangeBotMemory(ctx, vmap.ID, MemoryOp{Kind: MemoryAdd, Text: "Linh leads the maps team."})
 	require.NoError(t, err)
 
-	vmap, err = w.s.PutBot(ctx, Bot{ID: vmap.ID, Name: "vmap", Persona: "You answer about VMAP and Tasco."})
+	vmap, err = w.s.PutBot(ctx, Bot{
+		ID:        vmap.ID,
+		Name:      "vmap",
+		AgentSpec: AgentSpec{Instructions: "You answer about VMAP and Tasco."},
+	})
 	require.NoError(t, err)
 	assert.Empty(t, vmap.Model, "the model is what was put")
 	assert.Equal(t, "Linh leads the maps team.", vmap.Memory, "a change of the Bot keeps its memory")
@@ -85,7 +95,7 @@ func TestTheOwnerMakesASecondBot(t *testing.T) {
 	require.ErrorIs(t, w.s.DeleteBot(ctx, spareBot.ID), ErrNotFound)
 	require.ErrorIs(t, w.s.DeleteBot(ctx, DefaultBotID), ErrConflict, "the main Bot is always there")
 
-	_, err = w.s.PutBot(ctx, Bot{ID: "bot_nobodyaaaaaaaaaaaaaaaaaaaa", Persona: "x"})
+	_, err = w.s.PutBot(ctx, Bot{ID: "bot_nobodyaaaaaaaaaaaaaaaaaaaa", AgentSpec: AgentSpec{Instructions: "x"}})
 	require.ErrorIs(t, err, ErrNotFound, "a change names a Bot that is there")
 }
 
@@ -94,11 +104,18 @@ func TestBotFallbacksBelongOnlyToChatsInheritingTheModel(t *testing.T) {
 
 	w := newWorld(t)
 	ctx := t.Context()
-	_, err := w.s.ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [primary, second, nested/third]\n")
+	_, err := w.s.Profiles().ApplyProvider(ctx, "",
+		"name: gateway\nkind: model_gateway\nmodels: [primary, second, nested/third]\n")
 	require.NoError(t, err)
 
-	bot, err := w.s.PutBot(ctx, Bot{Name: "researcher", Provider: "gateway", Model: "primary",
-		Fallbacks: []string{"gateway/second", "gateway/nested/third"}})
+	bot, err := w.s.PutBot(ctx, Bot{
+		Name: "researcher",
+		AgentSpec: AgentSpec{
+			Provider:  "gateway",
+			Model:     "primary",
+			Fallbacks: []string{"gateway/second", "gateway/nested/third"},
+		},
+	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"gateway/second", "gateway/nested/third"}, bot.Fallbacks)
 
@@ -280,8 +297,8 @@ func TestTheOwnerRemovesABotWithItsChats(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
-	// The gateway's own revocation, as the control plane wires it (issue #405).
-	w.s.chatKeys = modelgateway.RevokeDeletedChatKeysTx
+	// The gateway's own revocations, as the control plane wires them (issues #405, #996).
+	w.s.gatewayKeys = modelgateway.Revocations{}
 	ctx := t.Context()
 
 	trialBot, err := w.s.PutBot(ctx, Bot{Name: "trial"})
@@ -368,7 +385,7 @@ func TestABotKeepsWhatItsChatsShowOfItsTools(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	reporter, err := w.s.PutBot(ctx, Bot{Name: "reporter", Persona: "You send the report."})
+	reporter, err := w.s.PutBot(ctx, Bot{Name: "reporter", AgentSpec: AgentSpec{Instructions: "You send the report."}})
 	require.NoError(t, err)
 	assert.Equal(t, ToolsOn, reporter.ToolDisplay)
 
@@ -382,7 +399,12 @@ func TestABotKeepsWhatItsChatsShowOfItsTools(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = w.s.PutBotFromChat(ctx, coordinatorChat.ID,
-		Bot{ID: reporter.ID, Name: "reporter", Persona: "You send the report.", ToolDisplay: ToolsOff})
+		Bot{
+			ID:          reporter.ID,
+			Name:        "reporter",
+			ToolDisplay: ToolsOff,
+			AgentSpec:   AgentSpec{Instructions: "You send the report."},
+		})
 	require.NoError(t, err)
 
 	shown, err := w.s.ChatToolDisplay(ctx, chat.ID)
@@ -402,4 +424,78 @@ func TestABotKeepsWhatItsChatsShowOfItsTools(t *testing.T) {
 
 	_, err = w.s.ChatToolDisplay(ctx, "cht_nobody")
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// Scenario: issue #1023 with the owner's choice of 2026-11-21 (review of #1037, round 2): the owner makes the Thư
+// ký Bot read his accounts only. The main Bot, from its chat, cannot make it use them again; its other changes and
+// their undo leave the setting as the owner set it.
+func TestOnlyTheOwnerChangesWhatABotDoesWithHisAccounts(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	secretary, err := w.s.PutBot(ctx, Bot{Name: "Thư ký", OwnerAccounts: OwnerAccountsRead})
+	require.NoError(t, err)
+	assert.True(t, secretary.ReadsOwnerAccountsOnly())
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	use := secretary
+	use.OwnerAccounts = OwnerAccountsUse
+	_, err = w.s.PutBotFromChat(ctx, chat.ID, use)
+	require.ErrorIs(t, err, ErrForbidden, "the main Bot never lets a Bot act as the owner")
+
+	persona := secretary
+	persona.Instructions = "You keep the owner's Inbox."
+	_, err = w.s.PutBotFromChat(ctx, chat.ID, persona)
+	require.NoError(t, err)
+
+	changes, err := w.s.ListSetupChanges(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	_, err = w.s.UndoSetupChange(ctx, changes[0].ID)
+	require.NoError(t, err)
+
+	after, err := w.s.GetBot(ctx, secretary.ID)
+	require.NoError(t, err)
+	assert.True(t, after.ReadsOwnerAccountsOnly(), "a change and its undo keep the owner's setting")
+
+	use = after
+	use.OwnerAccounts = OwnerAccountsUse
+	owner, err := w.s.PutBot(ctx, use)
+	require.NoError(t, err)
+	assert.False(t, owner.ReadsOwnerAccountsOnly(), "the owner changes it")
+}
+
+// Scenario: review of #1037, round 3: the main Bot removes the Thư ký Bot, which only reads the owner's accounts,
+// from its chat, and the owner undoes it: the Bot comes back reading only, as it was. A Bot the main Bot makes
+// reading only stays so.
+func TestAnUndoneRemovalKeepsWhatABotDoesWithTheOwnersAccounts(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	secretary, err := w.s.PutBot(ctx, Bot{Name: "Thư ký", OwnerAccounts: OwnerAccountsRead})
+	require.NoError(t, err)
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	require.NoError(t, w.s.DeleteBotFromChat(ctx, chat.ID, secretary.ID))
+
+	changes, err := w.s.ListSetupChanges(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	_, err = w.s.UndoSetupChange(ctx, changes[0].ID)
+	require.NoError(t, err)
+
+	back, err := w.s.GetBot(ctx, secretary.ID)
+	require.NoError(t, err)
+	assert.True(t, back.ReadsOwnerAccountsOnly(), "it comes back reading only")
+
+	made, err := w.s.PutBotFromChat(ctx, chat.ID, Bot{Name: "Thư ký 2", OwnerAccounts: OwnerAccountsRead})
+	require.NoError(t, err)
+	assert.True(t, made.ReadsOwnerAccountsOnly())
 }

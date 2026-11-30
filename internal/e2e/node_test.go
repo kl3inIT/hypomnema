@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
@@ -171,7 +172,15 @@ func (c *shiftClock) advance(d time.Duration) {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	return newWorldWithGateway(t, "")
+}
+
+const workerModel = "claude-opus-5-5"
+
+func newWorldWithGateway(t *testing.T, upstreamURL string) *world {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -179,7 +188,25 @@ func newWorld(t *testing.T) *world {
 	svc := orchestration.New(db, clock, platform.NewID)
 
 	mux := http.NewServeMux()
-	nodeapi.New(svc, slog.New(slog.DiscardHandler)).Register(mux)
+	api := nodeapi.New(svc, slog.New(slog.DiscardHandler))
+	if upstreamURL != "" {
+		const providerSource = "name: fake\nkind: openai_compatible\nmodels: [fake-upstream]\napi_key_ref: vault:fake\n"
+		_, err := svc.Profiles().ApplyProvider(t.Context(), "", providerSource+"base_url: "+upstreamURL+"/v1\n")
+		require.NoError(t, err)
+
+		gateway := modelgateway.New(db, clock, platform.NewID, fakeGatewayProvider(upstreamURL),
+			func(context.Context, string) (string, error) { return "fake-provider-key", nil })
+		_, err = gateway.ApplyModel(t.Context(), "name: "+workerModel+
+			"\ntargets: [{provider: fake, model: fake-upstream}]\n")
+		require.NoError(t, err)
+		api.WithModelKeys(func(ctx context.Context, id, model string) (string, bool) {
+			key, err := gateway.AddDispatchKey(ctx, id, model)
+
+			return key, err == nil
+		})
+		modelgateway.NewServer(gateway, slog.New(slog.DiscardHandler), modelgateway.Config{}).Register(mux)
+	}
+	api.Register(mux)
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -188,10 +215,15 @@ func newWorld(t *testing.T) *world {
 	require.NoError(t, err)
 
 	// A Claude Code worker runs through the model gateway (issue #381).
-	_, err = svc.ApplyProvider(t.Context(), "", "name: gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
+	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
+		"name: gateway\nkind: model_gateway\nmodels: ["+workerModel+"]\n")
 	require.NoError(t, err)
-	_, _, err = svc.ApplyProfile(t.Context(), "",
-		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: gateway}\n")
+	profileModel := "{provider: gateway}"
+	if upstreamURL != "" {
+		profileModel = "{provider: gateway, name: " + workerModel + "}"
+	}
+	_, _, err = svc.Profiles().ApplyProfile(t.Context(), "",
+		"name: implementer\ndescription: d\nruntime: claude\nmodel: "+profileModel+"\n")
 	require.NoError(t, err)
 
 	return &world{
@@ -464,9 +496,10 @@ func TestRestartDeliversAFinalReportQueuedWhileAway(t *testing.T) {
 	finished := success()
 	payload, err := json.Marshal(finished)
 	require.NoError(t, err)
-	require.NoError(t, db.End(t.Context(), h.ID, nodeproto.Report{
+	_, err = db.End(t.Context(), h.ID, nodeproto.Report{
 		ReportID: "rep_while_away", Kind: nodeproto.ReportFinished, DispatchID: h.ID, Epoch: h.Epoch, Payload: payload,
-	}))
+	})
+	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
 	w.startNode(newFakeRunner(), w.token)
@@ -680,7 +713,7 @@ func TestDaemonStopsOnARefusedToken(t *testing.T) {
 func TestHelloTellsTheNodeWhereItsReleasesAre(t *testing.T) {
 	t.Parallel()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

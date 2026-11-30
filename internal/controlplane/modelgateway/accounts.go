@@ -3,6 +3,7 @@ package modelgateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -43,6 +44,13 @@ const (
 	// transientCooldown is for a 5xx that is no overload (9router-go:
 	// TransientCooldownMs).
 	transientCooldown = 30 * time.Second
+	// maxModelRest bounds the rest of one model of an account after a lack
+	// of capacity, whatever delay the backend names (issue #1159): OmniRoute
+	// clamps a Codex capacity refusal to 5-60 s (src/sse/services/auth.ts:3592
+	// at ae94881f), CLIProxyAPI's transient cooldown is 60 s
+	// (internal/config/config.go:125-129). A few seconds of overload thus
+	// take a model off the fleet for a minute, not the six the backend names.
+	maxModelRest = time.Minute
 	// maxProviderReset bounds a reset time the provider names (9router-go:
 	// maxResetCooldown).
 	maxProviderReset = 2 * time.Hour
@@ -70,11 +78,12 @@ func movesOn(status int) bool {
 }
 
 func (s *Server) retryRefusedAccount(
-	ctx context.Context, resp *http.Response, token *AccountToken, keepRefusalOnRefreshError bool,
+	ctx context.Context, resp *http.Response, token *AccountToken, model forModel, keepRefusalOnRefreshError bool,
 	attempt func(AccountToken) (*http.Response, error),
 ) (*http.Response, error) {
-	fresh, err := s.accounts.TokenAfterRefusal(ctx, *token)
-	if err != nil && ctx.Err() == nil && (errors.Is(err, ErrTokenUnavailable) ||
+	fresh, err := s.tokenAfterRefusal(ctx, *token, model)
+	// An account whose list no longer has the model keeps its refusal, so the next account is tried (issue #814).
+	if err != nil && ctx.Err() == nil && (errors.Is(err, ErrTokenUnavailable) || errors.Is(err, ErrModelNotServed) ||
 		keepRefusalOnRefreshError && !errors.Is(err, ErrAccountResting)) {
 		return resp, nil
 	}
@@ -102,12 +111,15 @@ func (s *Server) markTokenRefused(ctx context.Context, token AccountToken) {
 }
 
 // accountState is what the gateway remembers of accounts while it runs: how
-// many times in a row each was limited, and the last reading of its quota.
-// It is in memory, as the references keep theirs.
+// many times in a row each was limited, the last reading of its quota, and
+// the models each rests for. It is in memory, as the references keep theirs.
 type accountState struct {
 	mu     sync.Mutex
 	levels map[string]int
 	quotas map[string]quotaReading
+	// rests are the models an account rests for while it serves its others
+	// (issue #1147), by account and model, to when and why.
+	rests map[string]Rest
 }
 
 type quotaReading struct {
@@ -119,47 +131,99 @@ type quotaReading struct {
 }
 
 func newAccountState() *accountState {
-	return &accountState{levels: map[string]int{}, quotas: map[string]quotaReading{}}
+	return &accountState{levels: map[string]int{}, quotas: map[string]quotaReading{}, rests: map[string]Rest{}}
+}
+
+// rest keeps one model of an account out of use until a time, the account
+// serving its other models meanwhile (issue #1147): CLIProxyAPI's state of a
+// model on a credential (sdk/cliproxy/auth/types.go:396 ModelState, skipped by
+// the selector for that model only, selector.go:727) and OmniRoute's lock of
+// the exact model on a connection (open-sse/services/accountFallback/
+// exactModelLock.ts lockExactModel). A later rest only lengthens it; it
+// keeps why (code, issue #1305).
+func (a *accountState) rest(account, model string, until time.Time, code CoolingCode) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if key := account + "\x00" + model; until.After(a.rests[key].Until) {
+		a.rests[key] = Rest{Until: until, Code: code}
+	}
+}
+
+// restsUntil is until when a model of an account rests; zero or past when it does not.
+func (a *accountState) restsUntil(account, model string, now time.Time) time.Time {
+	return a.modelRest(account, model, now).Until
+}
+
+// modelRest is until when a model of an account rests, and why; zero when it does not.
+func (a *accountState) modelRest(account, model string, now time.Time) Rest {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	key := account + "\x00" + model
+
+	rest := a.rests[key]
+	if !rest.Until.After(now) {
+		delete(a.rests, key)
+
+		return Rest{}
+	}
+
+	return rest
 }
 
 // underAccounts serves a request under the accounts of a runtime in their
-// order. attempt runs it under one account and answers in OpenAI's shape; an
+// order, those that serve model when it is given (Subscriptions.Token).
+// attempt runs it under one account and answers in OpenAI's shape; an
 // answer that moves on is kept while the next account is tried, and is what
 // the client gets when none serves. usedLast, when given, says an account is
 // to be tried only after the others.
 func (s *Server) underAccounts(
-	ctx context.Context, runtime, session string, usedLast func(AccountToken) bool,
+	ctx context.Context, runtime string, model forModel, session string, usedLast func(AccountToken) bool,
 	attempt func(AccountToken) (*http.Response, error),
 ) (*http.Response, error) {
-	resp, err := s.tryAccounts(ctx, runtime, session, usedLast, attempt, nil)
+	resp, err := s.tryAccounts(ctx, runtime, model, session, usedLast, attempt, nil)
+	if errors.Is(err, ErrModelNotServed) {
+		return modelNotServed(model.name, runtime), nil
+	}
 	var cooling *CoolingError
 	if errors.As(err, &cooling) {
 		if now := s.svc.clock.Now(); runtime == codexRuntime && cooling.Until.Sub(now) > codexWaitsUpTo {
-			return accountCoolingResponse("/v1/responses", cooling.Until, now), nil
+			return accountCoolingResponse("/v1/responses", cooling.Until, cooling.Code, now), nil
 		}
-		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "account_unavailable",
-			accountsCoolingMessage, cooling.Until.Sub(s.svc.clock.Now())), nil
+		// 429 with the time the first account is free again, as CLIProxyAPI
+		// answers when every credential cools (9router answers 503), and why
+		// it rests (issue #1305).
+		return accountsCooling(cooling.Until.Sub(s.svc.clock.Now()), cooling.Code), nil
 	}
 	return resp, err
 }
 
+// underModelAccounts is underAccounts for a request that may move on to the
+// model's next target: a CoolingError, or ErrModelNotServed when no account's
+// list has the model, is returned as it is, for the caller to try the next
+// target or answer for them all (tryChat).
 func (s *Server) underModelAccounts(
-	ctx context.Context, runtime, session string, usedLast func(AccountToken) bool, modelReset func(string) time.Time,
-	attempt func(AccountToken) (*http.Response, error),
+	ctx context.Context, runtime string, model forModel, session string, usedLast func(AccountToken) bool,
+	modelReset func(string) Rest, attempt func(AccountToken) (*http.Response, error),
 ) (*http.Response, error) {
-	return s.tryAccounts(ctx, runtime, session, usedLast, attempt, func() time.Time {
-		until, err := s.accounts.FirstFree(ctx, runtime, modelReset)
+	return s.tryAccounts(ctx, runtime, model, session, usedLast, attempt, func() Rest {
+		rest, err := s.accounts.FirstFree(ctx, runtime, modelReset)
 		if err != nil {
-			return time.Time{}
+			return Rest{}
 		}
-		return until
+		return rest
 	})
 }
 
 func (s *Server) tryAccounts(
-	ctx context.Context, runtime, session string, usedLast func(AccountToken) bool,
-	attempt func(AccountToken) (*http.Response, error), firstFree func() time.Time,
+	ctx context.Context, runtime string, model forModel, session string, usedLast func(AccountToken) bool,
+	attempt func(AccountToken) (*http.Response, error), firstFree func() Rest,
 ) (*http.Response, error) {
+	if namesModels[runtime] && model.name == "" {
+		return nil, fmt.Errorf("%w: %s", ErrNoModel, runtime)
+	}
+
 	var (
 		tried    []string
 		spared   []AccountToken
@@ -175,6 +239,13 @@ func (s *Server) tryAccounts(
 			return resp, true, err
 		}
 
+		// A refusal of the request's content (it reads unknown on these statuses) is the request's, not the
+		// account's: another account would refuse it the same (review round 2 of PR #1342; Bifrost rotates no key
+		// on a caller_fault, docs/features/retries-and-fallbacks.mdx).
+		if code, _ := targetMovesOn(resp); code == CoolingUnknown {
+			return resp, true, nil
+		}
+
 		if refusal != nil {
 			_ = refusal.Body.Close()
 		}
@@ -185,7 +256,7 @@ func (s *Server) tryAccounts(
 	}
 
 	for {
-		token, err := s.accounts.Token(ctx, runtime, session, tried...)
+		token, err := s.token(ctx, runtime, model, session, tried...)
 		if err != nil {
 			stopping = err
 
@@ -205,20 +276,36 @@ func (s *Server) tryAccounts(
 		}
 	}
 
-	for _, token := range spared {
-		if resp, done, err := try(token); done {
+	for _, held := range spared {
+		if !s.stillServes(ctx, model, held) {
+			continue
+		}
+
+		if resp, done, err := try(held); done {
 			return resp, err
 		}
 	}
 
+	// The last pick found that no account's list has the model now, the accounts already tried included: an answer
+	// one of them gave before it lost the model (a 401 whose refresh found it gone) says nothing more. The request is
+	// answered as at the start: the model is not served when every list is known, and to be tried again while one is
+	// not (issue #814).
 	var cooling *CoolingError
+	if errors.Is(stopping, ErrModelNotServed) || errors.As(stopping, &cooling) && cooling.ListUnknown {
+		if refusal != nil {
+			drain(refusal)
+		}
+
+		return nil, stopping
+	}
+
 	if firstFree != nil && (refusal != nil && refusal.StatusCode == http.StatusTooManyRequests ||
 		refusal == nil && errors.As(stopping, &cooling)) {
-		if until := firstFree(); !until.IsZero() {
+		if rest := firstFree(); !rest.Until.IsZero() {
 			if refusal != nil {
 				drain(refusal)
 			}
-			return nil, &CoolingError{Until: until}
+			return nil, &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
 		}
 	}
 	if refusal != nil {
@@ -228,23 +315,132 @@ func (s *Server) tryAccounts(
 	return nil, stopping
 }
 
+// modelOf is the model a request names: the gateway's own (Service.GetModel), or, when the accounts' lists route
+// their models (ModelTokens), a Codex or Antigravity model the provider no longer publishes, for those lists to
+// decide (Service.unlistedModel, issue #814). Such a model below the provider's version floor is ErrModelNotServed.
+func (s *Server) modelOf(ctx context.Context, name string) (Model, error) {
+	model, err := s.svc.GetModel(ctx, name)
+	if !errors.Is(err, ErrNotFound) {
+		return model, err
+	}
+
+	if _, ok := s.accounts.(ModelTokens); ok {
+		unlisted, ok, err := s.svc.unlistedModel(ctx, name)
+		if err != nil {
+			return Model{}, err
+		}
+
+		if ok {
+			return unlisted, nil
+		}
+	}
+
+	return model, err
+}
+
+// modelNotServed is the answer when every account's list is known and none
+// has the model (issue #814).
+func modelNotServed(model, runtime string) *http.Response {
+	return openAIError(http.StatusNotFound, typeInvalidRequest, codeModelNotServed,
+		fmt.Sprintf("model %q is not served by any %s account", model, runtime), 0)
+}
+
+// token is a token of an account of a runtime, of one whose vendor lists
+// model when the accounts can say (ModelTokens) and a model is given.
+func (s *Server) token(
+	ctx context.Context, runtime string, model forModel, session string, skip ...string,
+) (AccountToken, error) {
+	if byModel, ok := s.accounts.(ModelTokens); ok && model.listed {
+		return byModel.TokenFor(ctx, runtime, model.name, session, skip...)
+	}
+
+	return s.accounts.Token(ctx, runtime, session, skip...)
+}
+
+// stillServes says a held account may still be sent to, right before it is,
+// for a model the accounts' lists name: it may have stopped serving the
+// model, or being usable, while others were tried (issue #814). The held token
+// is sent as it is, so anything given with it (a retry it claimed) stays.
+func (s *Server) stillServes(ctx context.Context, model forModel, held AccountToken) bool {
+	byModel, ok := s.accounts.(ModelTokens)
+	if !ok || !model.listed {
+		return true
+	}
+
+	return byModel.Serves(ctx, held.AccountID, model.name)
+}
+
+// tokenAfterRefusal refreshes an account whose token the vendor refused. For a
+// model the accounts' lists name, it is refreshed only while it is still
+// usable and its list still has the model (ModelTokens; issue #814): otherwise
+// the error is ErrModelNotServed, and the request goes on to another account.
+func (s *Server) tokenAfterRefusal(ctx context.Context, refused AccountToken, model forModel) (AccountToken, error) {
+	if byModel, ok := s.accounts.(ModelTokens); ok && model.listed {
+		return byModel.TokenAfterRefusalFor(ctx, refused, model.name)
+	}
+
+	return s.accounts.TokenAfterRefusal(ctx, refused)
+}
+
 // cool keeps an account out of use after a failure, for as long as 9router-go
 // does: until the reset the provider names (at most two hours); an hour for
 // a quota that is used up; a growing wait after a rate limit or an overload;
-// two minutes after a refusal; thirty seconds after another server error.
+// two minutes after a refusal; thirty seconds after another server error. The
+// account keeps why (code, classifyFailure) beside the provider's words
+// (reason; issue #1305). A refused key or sign-in (auth) and spent credits
+// (billing) rest for the usage wait, an hour, not two minutes: nothing changes
+// until the owner signs in again or pays (issue #1335, row 4; OpenClaw's
+// billing off-time, docs/research/2026-11-13-gateway-features.md:70-72; Bifrost
+// does not retry a credential failure on the same key).
 func (s *Server) cool(
-	ctx context.Context, runtime string, token AccountToken, status int, quotaUsedUp bool, reset time.Time, reason string,
+	ctx context.Context, runtime string, token AccountToken, status int, quotaUsedUp bool, reset time.Time,
+	code CoolingCode, reason string,
 ) {
+	if code == CoolingWorkspaceDeactivated {
+		// A provider other than ChatGPT has no workspace the gateway takes off (codexCool): its refusal is the 402 it
+		// came with, a cooldown keeps no other code (issue #1414).
+		code = CoolingBilling
+	}
+
+	if until, ok := s.coolingUntil(token, status, quotaUsedUp, reset, code); ok {
+		s.park(ctx, runtime, token, until, code, reason)
+	}
+}
+
+// ownersToFix reports whether a rest ends only when the owner acts: a key or sign-in refused, or credits spent
+// (issue #1335, row 4).
+func ownersToFix(code CoolingCode) bool {
+	return code == CoolingAuth || code == CoolingBilling
+}
+
+// ownersWait is how long a rest the owner ends (ownersToFix) lasts: the usage wait, or the reset the provider names
+// when that is later, at most maxProviderReset. A shorter Retry-After is not trusted: a used-up balance comes back
+// only when the owner adds credit (opencode_adapter.go's Zen rest, "an hour whatever Retry-After says"; review of
+// PR #1342).
+func ownersWait(now, reset time.Time) time.Duration {
+	return max(quotaCooldown, min(reset.Sub(now), maxProviderReset))
+}
+
+// coolingUntil is until when a failure keeps an account, or one model of it, out of use (cool); false when the
+// failure costs it nothing.
+func (s *Server) coolingUntil(
+	token AccountToken, status int, quotaUsedUp bool, reset time.Time, code CoolingCode,
+) (time.Time, bool) {
 	now := s.svc.clock.Now()
 
 	var wait time.Duration
 
 	switch {
+	case code == CoolingUnknown && status >= http.StatusBadRequest && status < http.StatusInternalServerError:
+		// A refusal no code names, such as one of the request's content, says nothing of the account: it rests
+		// nothing (OpenRouter: a policy block "does not count against the provider's health",
+		// openrouter.ai/docs/cookbook/evaluate-and-optimize/model-migrations/gpt-6; review round 2 of PR #1342).
+		return time.Time{}, false
+	case ownersToFix(code):
+		wait = ownersWait(now, reset)
 	case reset.After(now) && reset.Sub(now) <= maxProviderReset:
 		// The provider's own moment, kept as it was given.
-		s.park(ctx, runtime, token, reset, reason)
-
-		return
+		return reset, true
 	case reset.After(now):
 		wait = maxProviderReset
 	case quotaUsedUp:
@@ -257,14 +453,16 @@ func (s *Server) cool(
 	case status >= http.StatusInternalServerError:
 		wait = transientCooldown
 	default:
-		return
+		return time.Time{}, false
 	}
 
-	s.park(ctx, runtime, token, now.Add(wait), reason)
+	return now.Add(wait), true
 }
 
-func (s *Server) park(ctx context.Context, runtime string, token AccountToken, until time.Time, reason string) {
-	err := s.accounts.CoolDown(context.WithoutCancel(ctx), runtime, token.AccountID, until, reason)
+func (s *Server) park(
+	ctx context.Context, runtime string, token AccountToken, until time.Time, code CoolingCode, reason string,
+) {
+	err := s.accounts.CoolDown(context.WithoutCancel(ctx), runtime, token.AccountID, until, code, reason)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "cooling an account down",
 			slog.String("event", "modelgateway.cooldown_failed"), slog.String("account_id", token.AccountID),

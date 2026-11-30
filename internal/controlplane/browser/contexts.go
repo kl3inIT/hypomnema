@@ -10,23 +10,25 @@ package browser
 // with disposeOnDetach false, a tab made in it with Target.createTarget) and
 // czg86389-hub/muse2api drives Chrome over raw DevTools (engine.py:499-525).
 //
-// Every step of such a tab enters and leaves the owner's hold as an agent's
-// call does (Engine.Call): while the owner holds the browser no step runs,
-// and one that was running when the owner took it answers ErrHeld, its
-// result dropped. What the owner does in his own tab (OpenOwnerTab,
-// ProfileCookies, ClearProfileCookies) is the owner's own path, as his input
-// in a view is (human, view.go), and does not wait for the hold; a script the
-// control plane runs in that tab (EvaluateOwnerTab) is its own step, refused
-// under the hold as a context's are.
+// Such a tab is no tab the owner watches or takes, and none of the owner's
+// holds pauses it: a hold is one tab's (control.go, issue #1113), and what
+// the owner types in a tab he holds never reaches another context. What the
+// owner does in his own tab (OpenOwnerTab, ProfileCookies,
+// ClearProfileCookies) is the owner's own path, as his input in a view is
+// (human, view.go), and does not wait for the hold; a script the control
+// plane runs in that tab (EvaluateOwnerTab) is its own step, refused while
+// the owner holds his tab, as an agent's call in its own tab is (Engine.Call).
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,8 +37,8 @@ import (
 // Errors of a context's tab.
 var (
 	// ErrHeld reports a step that did not run, or whose result was dropped,
-	// because the owner holds the browser.
-	ErrHeld = errors.New("interrupted by the owner, who took the browser")
+	// because the owner holds its tab.
+	ErrHeld = errors.New("interrupted by the owner, who took the tab")
 	// ErrPageGone reports a tab or a Chrome that went away under a step: the
 	// next Page makes a new context and tab.
 	ErrPageGone = errors.New("the browser's tab went away")
@@ -58,6 +60,25 @@ type Cookie struct {
 	SameSite string  `json:"sameSite,omitempty"`
 }
 
+// Response is the answer to one request a context's tab sent since its last navigation: its address, status and
+// numeric Retry-After (linkedin-mcp-server core/throttle.py:46-53, ThrottleHit), and the request's id, by which its body
+// is read once it has loaded (Page.Body).
+type Response struct {
+	URL        string
+	Status     int
+	RetryAfter string
+	RequestID  string
+}
+
+// maxBodyBytes bounds a response body read from a tab: a search's JSON is far less. Inferred, no reference bounds it:
+// xiaohongshu-mcp reads the whole body (xiaohongshu/search_ready.go:71-83).
+const maxBodyBytes = 8 << 20
+
+// maxResponses bounds the ordinary responses a tab keeps between two navigations; a refusal (a status of 400 or more)
+// is kept past it, so a throttle is never dropped. Inferred, no reference bounds its record: linkedin-mcp-server keeps
+// only a count and the latest refusal (core/throttle.py:55-57), and this record is kept for one page's read.
+const maxResponses = 1000
+
 // isolated is one browser context of the engine's own, with its connection
 // and its one tab.
 type isolated struct {
@@ -68,6 +89,61 @@ type isolated struct {
 	// target and session are its tab and the DevTools session attached to it, empty while it has none.
 	target  string
 	session string
+
+	// The statuses of the requests the tab sent since its last navigation, as linkedin-mcp-server records every
+	// response's status on its page (core/throttle.py:67-78 and 190-210) and counts only the requests sent during
+	// the call that runs (:60-64, 171-187): sent are the requests' ids since the navigation, responses their answers.
+	mu        sync.Mutex
+	sent      map[string]bool
+	responses []Response
+}
+
+// event keeps the status of a response to a request the tab sent since its last navigation.
+func (iso *isolated) event(ev cdpEvent) {
+	if ev.Method != "Network.requestWillBeSent" && ev.Method != "Network.responseReceived" {
+		return
+	}
+
+	var got struct {
+		RequestID string `json:"requestId"`
+		Response  struct {
+			URL     string            `json:"url"`
+			Status  int               `json:"status"`
+			Headers map[string]string `json:"headers"`
+		} `json:"response"`
+	}
+
+	if json.Unmarshal(ev.Params, &got) != nil || got.RequestID == "" {
+		return
+	}
+
+	iso.mu.Lock()
+	defer iso.mu.Unlock()
+
+	if ev.SessionID != iso.session || iso.sent == nil {
+		return
+	}
+
+	if ev.Method == "Network.requestWillBeSent" {
+		iso.sent[got.RequestID] = true
+
+		return
+	}
+
+	if !iso.sent[got.RequestID] || len(iso.responses) >= maxResponses && got.Response.Status < 400 {
+		return
+	}
+
+	retry := ""
+
+	for k, v := range got.Response.Headers {
+		if strings.EqualFold(k, "Retry-After") {
+			retry = v
+		}
+	}
+
+	iso.responses = append(iso.responses, Response{URL: got.Response.URL, Status: got.Response.Status,
+		RetryAfter: retry, RequestID: got.RequestID})
 }
 
 // contexts are the engine's own browser contexts by key, with a lock of
@@ -89,20 +165,6 @@ type Page struct {
 // when it has none. The cookies of a context that is already there are left
 // as the context has them.
 func (e *Engine) Page(ctx context.Context, key string, cookies []Cookie) (*Page, error) {
-	if !e.control.Enter() {
-		return nil, ErrHeld
-	}
-
-	p, err := e.page(ctx, key, cookies)
-
-	if e.control.Leave() {
-		return nil, ErrHeld
-	}
-
-	return p, err
-}
-
-func (e *Engine) page(ctx context.Context, key string, cookies []Cookie) (*Page, error) {
 	cdp, err := e.ensure(ctx)
 	if err != nil {
 		return nil, err
@@ -138,7 +200,9 @@ func (e *Engine) page(ctx context.Context, key string, cookies []Cookie) (*Page,
 		// A tab closed by itself, or by Chrome, is made again.
 		err := iso.conn.send(ctx, "Target.getTargetInfo", map[string]any{"targetId": iso.target}, "", nil)
 		if err != nil {
+			iso.mu.Lock()
 			iso.target, iso.session = "", ""
+			iso.mu.Unlock()
 		}
 	}
 
@@ -171,10 +235,14 @@ func (e *Engine) ensure(ctx context.Context) (string, error) {
 
 // newIsolated makes a browser context in the Chrome at cdp, with cookies.
 func newIsolated(ctx context.Context, cdp string, cookies []Cookie) (*isolated, error) {
-	conn, err := dialCDP(ctx, cdp, nil)
+	iso := &isolated{cdp: cdp}
+
+	conn, err := dialCDP(ctx, cdp, iso.event)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
+
+	iso.conn = conn
 
 	var made struct {
 		BrowserContextID string `json:"browserContextId"`
@@ -189,7 +257,7 @@ func newIsolated(ctx context.Context, cdp string, cookies []Cookie) (*isolated, 
 		return nil, fmt.Errorf("%w: making a browser context: %w", ErrUnavailable, err)
 	}
 
-	iso := &isolated{cdp: cdp, conn: conn, contextID: made.BrowserContextID}
+	iso.contextID = made.BrowserContextID
 
 	if len(cookies) > 0 {
 		if err := iso.setCookies(ctx, cookies); err != nil {
@@ -225,13 +293,15 @@ func (iso *isolated) newTab(ctx context.Context) error {
 		return fmt.Errorf("%w: attaching to a tab: %w", ErrUnavailable, err)
 	}
 
-	for _, domain := range []string{"Page.enable", "Runtime.enable"} {
+	for _, domain := range []string{"Page.enable", "Runtime.enable", "Network.enable"} {
 		if err := iso.conn.send(ctx, domain, map[string]any{}, attached.SessionID, nil); err != nil {
 			return fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 	}
 
+	iso.mu.Lock()
 	iso.target, iso.session = created.TargetID, attached.SessionID
+	iso.mu.Unlock()
 
 	return nil
 }
@@ -275,20 +345,12 @@ func (e *Engine) DisposeContext(ctx context.Context, key string) {
 	iso.conn.close()
 }
 
-// step runs one DevTools command of the tab under the owner's hold.
+// step runs one DevTools command of the tab.
 func (p *Page) step(ctx context.Context, method string, params any, result any) error {
-	if !p.e.control.Enter() {
-		return ErrHeld
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	err := p.iso.conn.send(ctx, method, params, p.iso.session, result)
 
 	cancel()
-
-	if p.e.control.Leave() {
-		return ErrHeld
-	}
 
 	if err != nil {
 		if errors.Is(err, errCDPClosed) || strings.Contains(err.Error(), "No session with given id") ||
@@ -306,9 +368,51 @@ func (p *Page) step(ctx context.Context, method string, params any, result any) 
 	return nil
 }
 
-// Navigate loads an address in the tab.
+// Navigate loads an address in the tab. The responses the tab keeps start again from it (Responses).
 func (p *Page) Navigate(ctx context.Context, address string) error {
+	p.iso.mu.Lock()
+	p.iso.sent, p.iso.responses = map[string]bool{}, nil
+	p.iso.mu.Unlock()
+
 	return p.step(ctx, "Page.navigate", map[string]any{"url": address}, nil)
+}
+
+// Responses are the status of each request the tab sent since its last navigation, the page's own fetches among
+// them, and when it was answered; none of their bodies.
+func (p *Page) Responses(context.Context) ([]Response, error) {
+	p.iso.mu.Lock()
+	defer p.iso.mu.Unlock()
+
+	return slices.Clone(p.iso.responses), nil
+}
+
+// Body is the body of a response the tab received, once it has loaded, as xiaohongshu-mcp reads its search's answer
+// (xiaohongshu/search_ready.go:61-83, Network.getResponseBody after loadingFinished) and last30days-skill-cn the page's
+// own search XHR (crawler_bridge.py:961-962 and 1093-1095, a response's json()): one not loaded yet, or gone from
+// Chrome's buffer, is an error.
+func (p *Page) Body(ctx context.Context, r Response) ([]byte, error) {
+	var got struct {
+		Body          string `json:"body"`
+		Base64Encoded bool   `json:"base64Encoded"`
+	}
+
+	if r.RequestID == "" {
+		return nil, errors.New("the response has no request id")
+	}
+
+	if err := p.step(ctx, "Network.getResponseBody", map[string]any{"requestId": r.RequestID}, &got); err != nil {
+		return nil, err
+	}
+
+	if len(got.Body) > maxBodyBytes {
+		return nil, fmt.Errorf("the response's body is over %d bytes", maxBodyBytes)
+	}
+
+	if !got.Base64Encoded {
+		return []byte(got.Body), nil
+	}
+
+	return base64.StdEncoding.DecodeString(got.Body)
 }
 
 // Evaluate runs a script in the page, awaiting a promise it returns, and
@@ -379,6 +483,12 @@ func (p *Page) Click(ctx context.Context, x, y float64) error {
 	return nil
 }
 
+// Hover moves the mouse to a point of the page, as a pointer resting there, so that an element shown on hover opens
+// (xiaohongshu-mcp hovers its search's filter button, xiaohongshu/search.go:136-144).
+func (p *Page) Hover(ctx context.Context, x, y float64) error {
+	return p.step(ctx, "Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": y}, nil)
+}
+
 // KeyEnter presses Enter in the focused element.
 func (p *Page) KeyEnter(ctx context.Context) error {
 	for _, kind := range []string{"keyDown", "keyUp"} {
@@ -403,18 +513,10 @@ func (p *Page) Cookies(ctx context.Context) ([]Cookie, error) {
 		Cookies []Cookie `json:"cookies"`
 	}
 
-	if !p.e.control.Enter() {
-		return nil, ErrHeld
-	}
-
 	ctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	err := p.iso.conn.send(ctx, "Storage.getCookies", map[string]any{"browserContextId": p.iso.contextID}, "", &got)
 
 	cancel()
-
-	if p.e.control.Leave() {
-		return nil, ErrHeld
-	}
 
 	if err != nil {
 		return nil, fmt.Errorf("%w: reading cookies: %w", ErrPageGone, err)
@@ -425,7 +527,7 @@ func (p *Page) Cookies(ctx context.Context) ([]Cookie, error) {
 
 // OpenOwnerTab loads an http or https address in the owner's own tab, made
 // when it is not there, for a sign-in the owner makes in his view of it. It
-// is the owner's path: it runs while he holds the browser.
+// is the owner's path: it runs while he holds his tab.
 func (e *Engine) OpenOwnerTab(ctx context.Context, address string) error {
 	if u, err := url.Parse(address); err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return fmt.Errorf("%w: not a web address", ErrBadArguments)
@@ -471,17 +573,18 @@ func (e *Engine) OpenOwnerTab(ctx context.Context, address string) error {
 // muse.ai refuses from any other client (issue #798; Muse-Chat-MCP's
 // checkAuth, muse-driver.mjs:162-185, evaluates it in its page too). It is
 // the control plane's step in the owner's tab, not the owner's: while the
-// owner holds the browser it is refused with ErrHeld, and one that was
+// owner holds his tab it is refused with ErrHeld, and one that was
 // running when he took it answers ErrHeld, its result dropped. With no
 // owner's tab open it answers ErrNoSuchTab.
 func (e *Engine) EvaluateOwnerTab(ctx context.Context, expression string, result any) error {
-	if !e.control.Enter() {
+	hold, ok := e.holds.enter(OwnerTab)
+	if !ok {
 		return ErrHeld
 	}
 
 	got, err := e.evaluateOwnerTab(ctx, expression)
 
-	if e.control.Leave() {
+	if hold.Leave() {
 		return ErrHeld
 	}
 

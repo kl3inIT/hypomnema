@@ -55,6 +55,14 @@ SELECT * FROM dispatches WHERE id = @id;
 -- name: LastDispatchOfTask :one
 SELECT * FROM dispatches WHERE task_id = @task_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
+-- name: ListLastDispatchesOfTasks :many
+SELECT d.* FROM tasks t
+JOIN dispatches d ON d.id = (
+    SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+    ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
+)
+WHERE t.id IN (sqlc.slice('task_ids'));
+
 -- name: StartWaiting :exec
 UPDATE dispatches SET updated_at = @now, waiting_since = coalesce(waiting_since, @now) WHERE id = @id;
 
@@ -68,9 +76,6 @@ WHERE id = @id AND waiting_since IS NOT NULL;
 -- name: ActiveDispatchOfTask :one
 SELECT * FROM dispatches
 WHERE task_id = @task_id AND status IN ('queued', 'starting', 'running', 'stopping', 'unknown', 'stop_unknown');
-
--- name: LastDispatchOfConversation :one
-SELECT * FROM dispatches WHERE conversation_id = @conversation_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
 -- name: WorktreeDispatches :many
 SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, r.id AS run_id, r.status AS run_status, r.repo
@@ -235,26 +240,39 @@ FROM tasks t JOIN dispatches d ON d.task_id = t.id JOIN dispatch_effects e ON e.
 WHERE t.run_id = @run_id AND e.kind = 'git_push' AND e.phase = 'done' AND e.payload IS NOT NULL
 ORDER BY branch, sha;
 
--- name: RecordResource :exec
-INSERT INTO dispatch_resources (dispatch_id, kind, ref, custody, created_at)
-VALUES (@dispatch_id, @kind, @ref, @custody, @now)
-ON CONFLICT (dispatch_id, kind, ref) DO NOTHING;
-
--- name: ReleaseResource :execrows
-UPDATE dispatch_resources SET released_at = CAST(@now AS INTEGER)
-WHERE dispatch_id = @dispatch_id AND kind = @kind AND ref = @ref AND released_at IS NULL;
-
--- name: ListResources :many
-SELECT * FROM dispatch_resources WHERE dispatch_id = @dispatch_id ORDER BY created_at, kind, ref;
-
 -- name: UpsertCooldown :exec
-INSERT INTO account_cooldowns (runtime, account_ref, until, reason)
-VALUES (@runtime, @account_ref, @until, @reason)
+INSERT INTO account_cooldowns (runtime, account_ref, until, code, reason)
+VALUES (@runtime, @account_ref, @until, @code, @reason)
 ON CONFLICT (runtime, account_ref) DO UPDATE
-SET until = max(account_cooldowns.until, excluded.until), reason = excluded.reason;
+SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
+    revision = account_cooldowns.revision + 1;
 
 -- name: GetCooldown :one
 SELECT * FROM account_cooldowns WHERE runtime = @runtime AND account_ref = @account_ref AND until > @now;
+
+-- name: DeleteCooldownIfUnchanged :execrows
+-- An account's cooldown ends only when it is still the one read (issue #1438).
+DELETE FROM account_cooldowns
+WHERE runtime = @runtime AND account_ref = @account_ref AND until = @until AND code = @code AND reason = @reason
+  AND revision = @revision;
+
+-- name: ListGatewayTasksWaitingUntil :many
+-- Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
+-- wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).
+SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
+FROM tasks t
+JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+                             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
+JOIN conversations c ON c.id = d.conversation_id
+WHERE t.status = 'ready' AND c.account_ref = @account_ref AND d.failure_class = 'rate_limited'
+  AND d.resets_at = @resets_at
+ORDER BY t.id;
+
+-- name: ClearDispatchReset :exec
+UPDATE dispatches SET resets_at = NULL WHERE id = @id AND resets_at = @resets_at;
+
+-- name: ClearTaskNotBefore :exec
+UPDATE tasks SET not_before = NULL, updated_at = @now WHERE id = @id AND not_before = @not_before;
 
 -- name: DeleteExpiredCooldowns :execrows
 DELETE FROM account_cooldowns WHERE until <= @now;

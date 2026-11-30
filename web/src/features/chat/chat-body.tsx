@@ -7,6 +7,7 @@ import { getChatQueryKey, listChatsQueryKey } from "@/api/generated/@tanstack/re
 import {
   abortChat,
   createChat,
+  getChat,
   removeQueuedChatMessage,
   sendChatMessage,
   sendQueuedChatMessage,
@@ -21,8 +22,11 @@ import type {
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { PendingApprovals } from "@/features/approvals/approval-card"
+import { PendingConnectionRequests } from "@/features/approvals/connection-request-card"
 import { usePending } from "@/features/approvals/use-approvals"
+import { usePendingConnectionRequests } from "@/features/approvals/use-connection-requests"
 import { useBotName, useMainBot, useRefreshBots } from "@/features/bots/use-bots"
+import { NotificationsPrompt } from "@/features/notifications/notifications-prompt"
 import { useSetupChanges } from "@/features/bots/setup-changes"
 import { useRoutines } from "@/features/routines/use-routines"
 import { OpenArtifactContext, type OpenArtifact } from "@/features/artifacts/open-artifact-context"
@@ -33,6 +37,7 @@ import { everyCall } from "@/lib/query-keys"
 
 import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
+import { ChatBackground } from "./chat-background"
 import { ChatModelControls } from "./chat-model-picker"
 import { choiceOf, type ChatChoice } from "./chat-model-state"
 import { Composer } from "./composer"
@@ -89,6 +94,12 @@ export function ChatBody({
   // What waits above the composer: the Approvals, the questions of this chat's Runs and the Runs themselves.
   const approvals = usePending({ chatId })
   const work = useDockedWork(chatId, wakeCount(view.messages), approvals.data?.length ?? 0)
+  const requests = usePendingConnectionRequests(chatId)
+  // Something here waits on the owner: where notifications are offered once (issue #1047).
+  const waiting =
+    (approvals.data?.length ?? 0) > 0 ||
+    (requests.data?.length ?? 0) > 0 ||
+    work.questions.length > 0
   const main = useMainBot()
   const bot = chat.data?.bot ?? main
   // What the chat's Bot is called, for its replies and the message box; a chat keeps its Bot's id (issue #466).
@@ -122,7 +133,10 @@ export function ChatBody({
   // /new starts a new chat with the chat's Bot, which becomes its main chat, and opens it (issue #471), as Lark's
   // /new and `hypomnema chat /new`: the message is not sent, and this chat stays as it is.
   async function startNew() {
-    const { data } = await createChat({ body: { bot } })
+    // The composer can submit before the chat has loaded (issue #1208).
+    const source = chat.data ?? (await getChat({ path: { chat_id: chatId } })).data
+    if (!source.bot) throw new Error("Could not determine this chat's Bot.")
+    const { data } = await createChat({ body: { bot: source.bot } })
     void refreshBots()
     void queryClient.invalidateQueries({ queryKey: everyCall(listChatsQueryKey()) })
     await navigate({ to: "/chats/$chatId", params: { chatId: data.id } })
@@ -182,10 +196,11 @@ export function ChatBody({
             <DockContext value={work.dock}>
               <AttachDrop
                 attachments={attachments}
-                className="flex min-h-0 min-w-0 flex-1 flex-col"
+                className="chat-background-surface isolate flex min-h-0 min-w-0 flex-1 flex-col bg-background"
               >
+                <ChatBackground />
                 {chat.data && !chat.data.coordinator && (
-                  <output className="block px-5 pb-2 text-sm text-muted-foreground">
+                  <output className="chat-content-lane block px-5 pb-2 text-sm text-muted-foreground">
                     No coordinator runs on the server: messages are kept and nothing answers.
                   </output>
                 )}
@@ -220,11 +235,14 @@ export function ChatBody({
                       Reconnecting…
                     </output>
                   )}
-                  {/* What pi asked to do with an account and what this chat's workers ask the owner, both answered here,
-            then this chat's Runs as strips right above the composer, as Orca docks its task list (issue #314). The
-            cards scroll in their own box, so that the message box stays on the screen under them. */}
+                  {/* What pi asked to do with an account, the accounts its Bot asked for (issue #471, part D) and
+            what this chat's workers ask the owner, all answered here, then this chat's Runs as strips right above the
+            composer, as Orca docks its task list (issue #314). The cards scroll in their own box, so that the
+            message box stays on the screen under them. */}
                   <div className="mx-auto mb-3 flex max-h-[50dvh] w-full max-w-(--chat-content-max-width) flex-col gap-3 overflow-y-auto empty:hidden">
+                    <NotificationsPrompt waiting={waiting} />
                     <PendingApprovals chatId={chatId} />
+                    <PendingConnectionRequests chatId={chatId} />
                     <DockedQuestions work={work} />
                     <DockedRuns chatId={chatId} work={work} />
                   </div>

@@ -53,9 +53,11 @@ const (
 	maxStreamMessage = 64 << 20
 	// streamFile ends the name of the file in which a session's daemon writes its stream's port.
 	streamFile = ".stream"
+	// frontTimeout bounds bringing a tab to the front, as Chrome's list of its tabs is bounded (chromeTabs).
+	frontTimeout = 5 * time.Second
 )
 
-// The controller a view is told.
+// The controller a view is told: who drives its tab.
 const (
 	ControllerAgent = "agent"
 	ControllerYou   = "you"
@@ -82,8 +84,11 @@ type Update struct {
 	Viewport *Size
 	// URL is the tab's address.
 	URL string
-	// Controller is who drives the browser, ControllerAgent or ControllerYou.
+	// Controller is who drives the tab, ControllerAgent or ControllerYou.
 	Controller string
+	// Clipboard is what the owner's own copy or cut key in the tab copied, for this view only (copy.go). It may be
+	// a secret: it is never logged or kept.
+	Clipboard string
 }
 
 // Action is one message of the page, in T3 Code's names: `ack`,
@@ -111,6 +116,9 @@ type Action struct {
 	// Width and Height are the pane's size in CSS pixels, for `resize`.
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`
+	// Own asks, for `resize`, that the owner's own tab take the pane's own size, not its fill (fill.go): a sign-in
+	// dialog's view sets it (issue #1536). An agent's tab ignores it.
+	Own bool `json:"own"`
 }
 
 // streamMessage is what a session's stream sends that a view uses.
@@ -133,15 +141,25 @@ type streamMessage struct {
 
 // View is the owner's view of one tab.
 type View struct {
-	e    *Engine
-	s    *session
-	tab  string
+	e     *Engine
+	s     *session
+	tab   string
+	order uint64
+	// hold is who drives the tab (control.go).
+	hold *ownerhold.Hold
 	conn *websocket.Conn
+	// life is the view's own context, which Close ends: a move of its tab to the front waits on it (front.go).
+	life context.Context //nolint:containedctx // The view's own lifetime, which Close ends.
 	stop context.CancelFunc
 
 	messages chan streamMessage
 	// again asks Next to say who controls once more: an input was dropped.
 	again chan struct{}
+	// copied is what the owner last copied, until Next gives it to the page; giving holds give.
+	copied chan string
+	give   sync.Mutex
+	// click is the owner's left press, until it is let go: Do's own (clipboard.go).
+	click *click
 
 	// What follows is Next's own, and the frames also Do's.
 	mu sync.Mutex
@@ -161,13 +179,15 @@ type View struct {
 // Watch opens the owner's view of a tab: an agent's, by the name the agent
 // has in the browser, or OwnerTab.
 func (e *Engine) Watch(ctx context.Context, tab string) (*View, error) {
-	if !e.control.Opened(maxViews) {
+	hold, ok := e.holds.open(tab)
+	if !ok {
 		return nil, ErrTooManyViews
 	}
+	order, deadline := e.focus.request(tab == OwnerTab)
 
-	v, err := e.watch(ctx, tab)
+	v, err := e.watch(ctx, tab, hold, order, deadline)
 	if err != nil {
-		e.control.Unopened()
+		e.holds.unopened(hold)
 
 		return nil, err
 	}
@@ -175,8 +195,13 @@ func (e *Engine) Watch(ctx context.Context, tab string) (*View, error) {
 	return v, nil
 }
 
-func (e *Engine) watch(ctx context.Context, tab string) (*View, error) {
-	s, err := e.viewed(ctx, tab)
+func (e *Engine) watch(
+	ctx context.Context, tab string, hold *ownerhold.Hold, order uint64, deadline time.Time,
+) (*View, error) {
+	s, err := e.viewed(ctx, tab, deadline)
+	if tab == OwnerTab {
+		e.focus.prepared()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -206,18 +231,21 @@ func (e *Engine) watch(ctx context.Context, tab string) (*View, error) {
 	conn.SetReadLimit(maxStreamMessage)
 
 	v := &View{
-		e: e, s: s, tab: tab, conn: conn, stop: stop,
-		messages: make(chan streamMessage, 8), again: make(chan struct{}, 1),
+		e: e, s: s, tab: tab, order: order, hold: hold, conn: conn, life: streaming, stop: stop,
+		messages: make(chan streamMessage, 8), again: make(chan struct{}, 1), copied: make(chan string, 1),
 	}
 
 	go v.pump(streaming)
+
+	// Chrome paints only the tab in front (front.go).
+	e.front(v, deadline, true)
 
 	return v, nil
 }
 
 // viewed returns the tab's session with a view counted on it, so that it is
 // not closed as idle. The owner's own tab is made when it is not there.
-func (e *Engine) viewed(ctx context.Context, tab string) (*session, error) {
+func (e *Engine) viewed(ctx context.Context, tab string, deadline time.Time) (*session, error) {
 	if tab == OwnerTab {
 		s, cdp, _, err := e.attach(ctx, OwnerTab)
 		if err != nil {
@@ -225,15 +253,35 @@ func (e *Engine) viewed(ctx context.Context, tab string) (*session, error) {
 		}
 
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		opened := s.opened
+		s.mu.Unlock()
 
-		if !s.opened {
-			if _, err := e.tool(ctx, s, cdp, toolOpen, json.RawMessage(`{"url":"`+blankPage+`"}`)); err != nil {
+		// A tab that is made comes in front of the others: making it is queued behind the agents' calls running,
+		// as bringing a tab to the front is (front.go; review of PR #1233).
+		if !opened {
+			err := e.focus.alone(ctx, deadline, func() error {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+
+				if s.opened {
+					return nil
+				}
+
+				if _, err := e.tool(ctx, s, cdp, toolOpen, json.RawMessage(`{"url":"`+blankPage+`"}`)); err != nil {
+					return err
+				}
+
+				s.opened = true
+
+				return nil
+			})
+			if err != nil {
 				return nil, err
 			}
-
-			s.opened = true
 		}
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
 
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -294,7 +342,7 @@ func (v *View) pump(ctx context.Context) {
 // stream ended.
 func (v *View) Next(ctx context.Context) (Update, error) {
 	for {
-		held, changed := v.e.control.State()
+		held, changed := v.hold.State()
 
 		v.mu.Lock()
 		say := !v.told || held != v.held
@@ -323,6 +371,8 @@ func (v *View) Next(ctx context.Context) (Update, error) {
 			if ok {
 				return up, nil
 			}
+		case text := <-v.copied:
+			return Update{Clipboard: text}, nil
 		case <-changed:
 		case <-v.again:
 			v.mu.Lock()
@@ -414,24 +464,33 @@ func (v *View) Do(ctx context.Context, a Action) error {
 
 		return v.release(ctx)
 	case "takeControl":
-		v.e.control.Take(ctx, now)
-		v.e.cfg.Logger.InfoContext(ctx, "the owner took the browser",
+		v.hold.Take(ctx, now)
+		v.e.cfg.Logger.InfoContext(ctx, "the owner took a tab",
 			slog.String("event", "browser.taken"), slog.String("tab", v.tab))
 
 		return nil
 	case "releaseControl":
-		if v.e.control.Release() {
-			v.e.released(ctx, ownerhold.ReleasedAsked)
+		if v.hold.Release() {
+			v.e.released(ctx, v.tab, ownerhold.ReleasedAsked)
 		}
 
 		return nil
 	case "resize":
 		// The tab fills the pane whoever drives (fill.go): its size is the page's
 		// shape, at least a desktop wide, which an agent's work does not depend on.
+		// A sign-in's view of the owner's own tab gives it the pane's own size.
+		own := a.Own && v.tab == OwnerTab
+
 		size, ok := fillPage(a.Width, a.Height)
+		if own {
+			size, ok = ownPage(a.Width, a.Height)
+		}
+
 		if !ok {
 			return nil
 		}
+
+		v.e.ask(v, size, own)
 
 		// A size not set leaves the tab scaled into the pane, as before: the view goes on.
 		if err := v.e.resize(ctx, v.s, size); err != nil {
@@ -447,7 +506,7 @@ func (v *View) Do(ctx context.Context, a Action) error {
 		return nil
 	}
 
-	if !v.e.control.Input(now) {
+	if !v.hold.Input(now) {
 		select {
 		case v.again <- struct{}{}:
 		default:
@@ -456,11 +515,164 @@ func (v *View) Do(ctx context.Context, a Action) error {
 		return nil
 	}
 
+	if command := editingCommand(a.Key, a.Modifiers); a.Type == "key" && a.Action == "down" && command != "" {
+		v.e.focus.keyed()
+
+		if v.copyKey(ctx, a, command) {
+			return nil
+		}
+	}
+
+	if a.Type == "mouse" && a.Button == "left" && a.Action == "down" {
+		v.click = v.pressed(ctx)
+	}
+
 	if message != nil {
-		return v.send(ctx, message)
+		err := v.send(ctx, message)
+
+		if c := v.click; a.Type == "mouse" && a.Button == "left" && a.Action == "up" && c != nil {
+			v.click = nil
+
+			// It outlives the message that let the press go, as long as the view.
+			go v.released(v.life, *c) //nolint:contextcheck // The view's own lifetime, which Close ends.
+		}
+
+		return err
 	}
 
 	return v.e.human(ctx, v.s, tool, arguments)
+}
+
+// click is the owner's left press in his tab: the clipboard as it was, a
+// mark of the agents' calls and the owner's copy keys then, and the end of
+// its second, which runs from the press.
+type click struct {
+	car      *sidecar
+	before   string
+	mark     uint64
+	deadline time.Time
+}
+
+// pressed reads the clipboard as the owner presses, nil when no change could
+// be told his: an agent's call runs, or the clipboard cannot be read.
+func (v *View) pressed(ctx context.Context) *click {
+	v.e.mu.Lock()
+	car := v.e.sidecar
+	v.e.mu.Unlock()
+
+	if car == nil {
+		return nil
+	}
+
+	// The second runs from before the read, so that no change after it is the click's (review of PR #1387).
+	deadline := time.Now().Add(copyClickWait)
+
+	mark, quiet := v.e.focus.quiet()
+	if !quiet {
+		return nil
+	}
+
+	before, err := car.clipboard(ctx)
+	if err != nil {
+		v.e.cfg.Logger.WarnContext(ctx, "the clipboard could not be read for the owner's click",
+			slog.String("event", "browser.clipboard_unread"), slog.String("tab", v.tab), slog.Any("err", err))
+
+		return nil
+	}
+
+	return &click{car: car, before: before, mark: mark, deadline: deadline}
+}
+
+// released watches the clipboard from the owner's release until a second
+// after his press, and gives this view what a page's Copy button put there:
+// only while he still holds the tab, and only when no agent's call ran and he
+// pressed no copy key since the press, so that an agent's copy is never his
+// and a key's copy goes only to the view whose key it was. A page of another tab that writes to
+// the clipboard by itself in that second is not told apart (ARCHITECTURE.md).
+func (v *View) released(life context.Context, c click) {
+	ctx, cancel := context.WithDeadline(life, c.deadline)
+	defer cancel()
+
+	tick := time.NewTicker(copyClickPoll)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+
+		text, err := c.car.clipboard(ctx)
+		if time.Now().After(c.deadline) {
+			return
+		}
+
+		if err != nil || text == c.before {
+			if err != nil {
+				return
+			}
+
+			continue
+		}
+
+		if held, _ := v.hold.State(); held && text != "" && v.e.focus.quietSince(c.mark) {
+			v.deliver(text)
+		}
+
+		return
+	}
+}
+
+// deliver has Next give the page what the owner copied. Only the newest copy waits.
+func (v *View) deliver(text string) {
+	v.give.Lock()
+	defer v.give.Unlock()
+
+	select {
+	case <-v.copied:
+	default:
+	}
+
+	v.copied <- text
+}
+
+// copyKey dispatches the owner's copy or cut key on his tab through the
+// sidecar, and has Next give this view what it copied (copy.go). False when
+// the key did not reach the tab that way: it then goes as any other key, and
+// the page copies with nothing given.
+func (v *View) copyKey(ctx context.Context, a Action, command string) bool {
+	v.e.mu.Lock()
+	car := v.e.sidecar
+	v.e.mu.Unlock()
+
+	if car == nil {
+		return false
+	}
+
+	target, err := v.e.boundTarget(v.s)
+	if err != nil {
+		return false
+	}
+
+	key := map[string]any{
+		"type": "rawKeyDown", "key": a.Key, "code": a.Code, "windowsVirtualKeyCode": a.KeyCode,
+		"modifiers": a.Modifiers, "commands": []string{command},
+	}
+
+	text, dispatched, err := car.copyKey(ctx, target, key)
+	if !dispatched {
+		v.e.cfg.Logger.WarnContext(ctx, "a copy key went through the tab's stream",
+			slog.String("event", "browser.copy_unread"), slog.String("tab", v.tab), slog.Any("err", err))
+
+		return false
+	}
+
+	if text != "" {
+		v.deliver(text)
+	}
+
+	return true
 }
 
 func (v *View) send(ctx context.Context, message map[string]any) error {
@@ -542,7 +754,7 @@ func input(a Action) (message map[string]any, tool string, arguments json.RawMes
 	return nil, "", nil
 }
 
-// human runs a tool in a tab for the owner, who holds the browser.
+// human runs a tool in a tab for the owner, who holds it.
 func (e *Engine) human(ctx context.Context, s *session, tool string, arguments json.RawMessage) error {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
@@ -573,19 +785,25 @@ func (e *Engine) human(ctx context.Context, s *session, tool string, arguments j
 // however it went (ownerhold.Closed); only releaseControl ends it at once.
 func (v *View) Close(ctx context.Context) {
 	v.closing.Do(func() {
+		// The view opened before this one brings its tab back to the front (front.go).
+		if before := v.e.focus.closed(v); before != nil {
+			v.e.front(before, time.Now().Add(v.e.focus.waitFor()), false)
+		}
+
 		v.stop()
 		_ = v.conn.Close(websocket.StatusNormalClosure, "")
 
 		v.e.unviewed(v.s)
+		v.e.refill(ctx, v)
 		v.e.unwatched(ctx, v.s)
 
-		v.e.control.Closed(v.e.cfg.Clock.Now())
+		v.e.holds.closed(v.hold, v.e.cfg.Clock.Now())
 	})
 }
 
-func (e *Engine) released(ctx context.Context, reason string) {
-	e.cfg.Logger.InfoContext(ctx, "the browser went back to the agents",
-		slog.String("event", "browser.released"), slog.String("reason", reason))
+func (e *Engine) released(ctx context.Context, tab, reason string) {
+	e.cfg.Logger.InfoContext(ctx, "a tab went back to its agent",
+		slog.String("event", "browser.released"), slog.String("tab", tab), slog.String("reason", reason))
 }
 
 // Tab is one tab of the shared browser.
@@ -598,19 +816,21 @@ type Tab struct {
 	Favicon string
 	// Views is how many views of it are open.
 	Views int
+	// Held says that the owner holds it: its agent's calls are refused.
+	Held bool
 }
 
-// Tabs lists the open tabs, and says whether the owner holds the browser.
+// Tabs lists the open tabs, and says whether the owner holds any of them.
 // It starts nothing.
 func (e *Engine) Tabs(ctx context.Context) ([]Tab, bool) {
-	held, _ := e.control.State()
+	held := e.holds.held()
 
 	e.mu.Lock()
 
 	if e.cdp == "" {
 		e.mu.Unlock()
 
-		return nil, held
+		return nil, len(held) > 0
 	}
 
 	cdp := e.cdp
@@ -618,7 +838,7 @@ func (e *Engine) Tabs(ctx context.Context) ([]Tab, bool) {
 	targets := map[string]int{}
 
 	for agent, s := range e.sessions {
-		tab := Tab{ID: agent, Views: s.views}
+		tab := Tab{ID: agent, Views: s.views, Held: held[agent]}
 
 		// agent-browser keeps the tab a session is pinned to, and its last address, in a file.
 		var bound struct {
@@ -646,7 +866,7 @@ func (e *Engine) Tabs(ctx context.Context) ([]Tab, bool) {
 		}
 	}
 
-	return tabs, held
+	return tabs, len(held) > 0
 }
 
 // chromeTab is one of Chrome's targets as its DevTools port lists them.

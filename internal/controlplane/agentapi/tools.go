@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
-	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
 )
 
 // The control plane's tools for an agent (issue #536, the decision
@@ -35,20 +34,25 @@ import (
 //     his turn only; a worker never;
 //   - routines (routines.go): a Bot's pi only, its own Bot's; a worker never,
 //     as Hermes keeps cronjob_manage from its sub-agents;
+//   - request_connection (connectionrequests.go, issue #471, part D): a Bot's
+//     pi in its Bot's main chat only, while there is a Connection to ask for;
+//   - inbox_* (inbox.go, issue #1004): a Bot's pi only, as routines;
+//   - chat_search (chats.go, issue #805): a Bot's pi only, outside a Routine's read run;
+//   - meeting_list, meeting_get (meetings.go, issue #1023): a Bot's pi, and the check script of its read Routine;
 //   - the browser's: a worker and a Bot's pi (issue #536, step 4), each in its
 //     own tab (agent.key: a worker's its Dispatch's, a pi's its chat's);
 //   - node_exec, node_process, node_process_kill (nodes.go, issue #543): a
 //     worker and a Bot's pi;
 //   - video_make, video_get (videos.go, issue #818): a worker and a Bot's pi,
-//     for the takes each filmed.
+//     for the takes each filmed; video_templates (issue #1230), the templates
+//     video_make takes;
+//   - browser_video_start, browser_video_say, browser_video_stop
+//     (browsertakes.go, issue #1189): an agent with its own tab, beside the
+//     browser's tools.
 //
 // The owner gets the installed tools and all Connections without switches.
 // Tools that require a Run or chat (artifacts and Routines) still require one.
-// The phone's tools are listed on their own route
-// (device.go): a node of the release before step 4 lists that route beside
-// this one, and would list them twice were they here. The browser's,
-// gateway's and memory's older routes stay for tools servers of an earlier
-// release.
+// The phone's tools are listed on their own route (device.go).
 
 // toolList is the definitions of the tools an agent gets, in the shape of
 // tools/list: the memory's, show_artifact, routines, the gateway's,
@@ -61,6 +65,9 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 		out = append(out, t)
 	}
 	if a.readRun {
+		out = append(out, inboxTools(a)...)
+		out = append(out, inboxChatsTool(a)...)
+		out = append(out, s.meetingTools(a)...)
 		out = append(out, s.supersetToolList(ctx, a)...)
 		out = append(out, s.bigqueryToolList(ctx, a)...)
 		out = append(out, s.messagingToolList(ctx, a, relayMentions)...)
@@ -74,6 +81,18 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	if t, ok := routineTool(a); ok {
 		out = append(out, t)
 	}
+
+	if t, ok := chatSearchTool(a); ok {
+		out = append(out, t)
+	}
+
+	if t, ok := s.requestConnectionTool(ctx, a); ok {
+		out = append(out, t)
+	}
+
+	out = append(out, inboxTools(a)...)
+	out = append(out, inboxChatsTool(a)...)
+	out = append(out, s.meetingTools(a)...)
 
 	out = append(out, s.gatewayToolList(ctx, a)...)
 	out = append(out, s.supersetToolList(ctx, a)...)
@@ -92,6 +111,10 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 		return out
 	}
 
+	if s.hasBrowserTakes(a) {
+		out = append(out, browserTakeToolList()...)
+	}
+
 	tools, err := s.browser.Tools(ctx)
 	if err != nil {
 		s.logger.WarnContext(ctx, "the browser's tools could not be listed",
@@ -105,9 +128,11 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	return out
 }
 
-// hasBrowser says whether the caller gets its own tab when the control plane has a browser.
+// hasBrowser says whether the caller gets its own tab when the control plane has a browser: every agent with tools,
+// and the coordinator token and a Routine's script, each in a tab of its own (c-, r-), as the browser's own routes
+// gave every agent but a read run before issue #1220 moved them here.
 func (s *Server) hasBrowser(a agent) bool {
-	return s.browser != nil && a.hasAgentTools()
+	return s.browser != nil && (a.hasAgentTools() || (a.coordinator && !a.readRun))
 }
 
 // listTools lists the agent's tools (PathTools).
@@ -214,7 +239,7 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
-	case asked.Tool == agenttool.ToolAccountRead && a.readRun && s.relay != nil:
+	case asked.Tool == agenttool.ToolAccountRead && a.readLive && s.relay != nil:
 		s.readAccount(w, r, a, asked)
 	case asked.Tool == agenttool.ToolMemory && s.memoryOfferedNow(r.Context(), a):
 		s.memoryCall(w, r, a, asked)
@@ -223,12 +248,30 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
 	case slices.Contains(nodeTools, asked.Tool) && s.hasNodeTools(a):
 		s.nodeCall(w, r, a, asked)
-	case (asked.Tool == devicetool.VideoMake || asked.Tool == devicetool.VideoGet) && s.hasVideoTools(a):
+	case slices.Contains(videoToolNames, asked.Tool) && s.hasVideoTools(a):
 		s.videoCall(w, r, a, asked)
+	case slices.Contains(browserTakeTools, asked.Tool) && s.hasBrowserTakes(a):
+		s.browserTakeCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolShowArtifact && showsArtifacts(a):
 		s.artifactCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolRoutines && makesRoutines(a):
 		s.routineCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolChatSearch && searchesChats(a):
+		s.chatSearchCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolChatSearch:
+		// Not the browser's: an agent that is no Bot's pi has none.
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+	case asked.Tool == agenttool.ToolRequestConnection && asksConnections(a):
+		s.requestConnectionCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolRequestConnection:
+		// Not the browser's: an agent that is no Bot's pi has none.
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+	case asked.Tool == agenttool.ToolInboxChats && readsChatChoices(a):
+		s.inboxChatsCall(w, r, a)
+	case isInboxTool(asked.Tool) && keepsInbox(a):
+		s.inboxCall(w, r, a, asked)
+	case slices.Contains(agenttool.MeetingTools, asked.Tool) && s.readsMeetings(a):
+		s.meetingCall(w, r, asked)
 	case slices.Contains(s.gatewayTools(r.Context(), a), asked.Tool):
 		s.gatewayCall(w, r, a, asked)
 	case s.hasBrowser(a):
@@ -241,8 +284,7 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 
 // The switches of a profile or a Bot (issue #536, step 7; #492, row 10):
 // what an agent kind gets, narrowed by the agent's `tools` and `tools_off`,
-// on every route that lists or calls a tool, the older per-family ones too,
-// as OpenMausBot filters both an MCP server's discovery and its calls, with
+// on every route that lists or calls a tool, as OpenMausBot filters both an MCP server's discovery and its calls, with
 // server-side checks behind them (docs/tool-selection.md), and OpenClaw
 // applies its allow and deny lists to what a run may call
 // (docs/gateway/config-tools/tool-policy.md). They are read at each request:
@@ -255,7 +297,8 @@ func (s *Server) switchesOf(ctx context.Context, a agent) (agenttool.ToolSwitche
 	switch {
 	case a.dispatchID != "":
 		return s.store.ToolSwitchesOfDispatch(ctx, a.dispatchID)
-	case a.chatID != "" && a.bot != "":
+	case a.bot != "":
+		// A Bot's pi in its chat, or the check of its read Routine (#1023).
 		return a.botSwitches, nil
 	default:
 		return agenttool.ToolSwitches{On: []string{"*"}}, nil
@@ -278,7 +321,11 @@ func (a agent) allowsTool(switches agenttool.ToolSwitches, tool string) bool {
 		return false
 	}
 
-	return (tool == agenttool.ToolAccountRead && a.readRun) || switches.Allows(tool)
+	if a.ownerReadOnly && slices.Contains(agenttool.OwnerSendTools, tool) {
+		return false
+	}
+
+	return (tool == agenttool.ToolAccountRead && a.readLive) || switches.Allows(tool)
 }
 
 // switchedOff refuses a call of a tool the agent's switches take away, with
@@ -286,6 +333,12 @@ func (a agent) allowsTool(switches agenttool.ToolSwitches, tool string) bool {
 func (s *Server) switchedOff(w http.ResponseWriter, r *http.Request, a agent, tool string) bool {
 	if a.readRun && !agenttool.ReadRunAllows(tool) {
 		answerTool(w, agenttool.ReadRunRefusal, true)
+
+		return true
+	}
+
+	if a.ownerReadOnly && slices.Contains(agenttool.OwnerSendTools, tool) {
+		answerTool(w, agenttool.OwnerReadOnlyRefusal, true)
 
 		return true
 	}

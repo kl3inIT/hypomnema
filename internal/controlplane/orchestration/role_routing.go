@@ -2,111 +2,18 @@ package orchestration
 
 import (
 	"context"
-	"database/sql"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
-//go:embed role_routing.yaml
-var defaultRoleRouting string
-
-var roles = []string{"implementer", "planner", "explorer", "reviewer"}
-var taskKinds = []string{"broad", "narrow", "quick"}
-var errRoleEntry = errors.New("role entry unavailable")
-
-const roleRuntime = "@role"
-
-type roleEntry struct {
-	Runtime  string `json:"runtime" yaml:"runtime"`
-	Provider string `json:"provider" yaml:"provider"`
-	Model    string `json:"model" yaml:"model"`
-}
-
-type roleRouting map[string]map[string][]roleEntry
-
-func validTaskKind(kind string) bool { return slices.Contains(taskKinds, kind) }
-
-func routingSource(ctx context.Context, q *store.Queries) (string, error) {
-	source, err := q.GetRoleRouting(ctx)
-	if errors.Is(err, sql.ErrNoRows) {
-		return defaultRoleRouting, nil
-	}
-	return source, err
-}
-
-func (s *Service) RoleRouting(ctx context.Context) (string, error) {
-	return routingSource(ctx, s.read())
-}
-
-func (s *Service) ApplyRoleRouting(ctx context.Context, source string) error {
-	var routing roleRouting
-	if err := decodeStrict(source, &routing); err != nil {
-		return err
-	}
-	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		if err := validateRouting(ctx, q, routing); err != nil {
-			return err
-		}
-		return q.SetRoleRouting(ctx, source)
-	})
-}
-
-func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting) error {
-	if len(routing) != len(roles) {
-		return fmt.Errorf("%w: routing must contain %s", ErrInvalid, strings.Join(roles, ", "))
-	}
-	for _, role := range roles {
-		if len(routing[role]) != len(taskKinds) {
-			return fmt.Errorf("%w: %s must have broad, narrow and quick chains", ErrInvalid, role)
-		}
-		for _, kind := range taskKinds {
-			chain := routing[role][kind]
-			if len(chain) == 0 || len(chain) > MaxFallbacks+1 {
-				return fmt.Errorf("%w: %s/%s must have 1 to %d entries", ErrInvalid, role, kind, MaxFallbacks+1)
-			}
-			vendors := map[string]bool{}
-			for index, entry := range chain {
-				if entry.Provider == "" || entry.Model == "" || entry.Runtime == botRuntime ||
-					slices.Contains(chain[:index], entry) {
-					return fmt.Errorf("%w: %s/%s entry %d needs a unique worker runtime, provider and model",
-						ErrInvalid, role, kind, index+1)
-				}
-				task := store.Task{Kind: kind, Profile: role}
-				if _, err := resolveRoleEntry(ctx, q, store.ProfileVersion{}, task, chain, index); err != nil {
-					return fmt.Errorf("%s/%s entry %d: %w", role, kind, index+1, err)
-				}
-				vendors[modelVendor(entry.Runtime, entry.Model)] = true
-			}
-			if role == "reviewer" && (vendors[""] || len(vendors) < 2) {
-				return fmt.Errorf("%w: reviewer/%s needs at least two identified vendors", ErrInvalid, kind)
-			}
-		}
-	}
-	return nil
-}
-
-func modelVendor(runtime, model string) string {
-	model = model[strings.LastIndex(model, "/")+1:]
-	switch {
-	case strings.HasPrefix(model, "gpt-"), model == "" && runtime == "codex":
-		return "openai"
-	case strings.HasPrefix(model, "claude-"), slices.Contains([]string{"opus", "sonnet", "haiku"}, model),
-		model == "" && runtime == "claude":
-		return "anthropic"
-	case strings.HasPrefix(model, "deepseek-"):
-		return "deepseek"
-	case strings.HasPrefix(model, "glm-"):
-		return "zai"
-	default:
-		return ""
-	}
-}
+// The role routing is profilestore's (issue #1241); what stays here is how a
+// Task takes it: the vendor a review must differ from, the chain a Task runs
+// down and the entry a Dispatch runs.
 
 func taskAuthor(ctx context.Context, q *store.Queries, run store.Run, nt NewTask) (string, error) {
 	if nt.Profile != "reviewer" || nt.ReviewOf == "" {
@@ -130,42 +37,29 @@ func taskAuthor(ctx context.Context, q *store.Queries, run store.Run, nt NewTask
 	if err != nil {
 		return "", notFound(err, "conversation", last.ConversationID)
 	}
-	vendor := modelVendor(conv.Runtime, last.Model.String)
+	vendor := profilestore.ModelVendor(conv.Runtime, last.Model.String)
 	if vendor == "" {
 		return "", fmt.Errorf("%w: cannot identify the vendor of author Task %s", ErrInvalid, author.ID)
 	}
 	return vendor, nil
 }
 
-func roleChain(ctx context.Context, q *store.Queries, role, kind string) ([]roleEntry, error) {
-	source, err := routingSource(ctx, q)
+// roleRouted says whether a Task of the profile version runs down its role's chain, the role routing's (issue
+// #1241), rather than its profile's own model and fallbacks (issue #1336): a role profile's Task, and a review_of,
+// whose reviewer must differ from its author's vendor. It is where the chain came from, kept apart from where in it
+// the Task is, so a profile with fallbacks stays a writer on every model of its chain. The version and the Task's
+// author vendor never change, so a later Dispatch of the Task finds the same answer.
+func roleRouted(version store.ProfileVersion, task store.Task) bool {
+	return version.Runtime == profilestore.RoleRuntime || task.AuthorVendor != ""
+}
+
+func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]profilestore.RoleEntry, error) {
+	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
 	if err != nil {
 		return nil, err
 	}
-	var routing roleRouting
-	if err := decodeStrict(source, &routing); err != nil {
-		return nil, err
-	}
-	return routing[role][kind], nil
-}
-
-func roleEffort(role, kind string) string {
-	if role == "planner" || role == "reviewer" || kind == "broad" {
-		return "high"
-	}
-	if kind == "quick" {
-		return "low"
-	}
-	return "medium"
-}
-
-func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]roleEntry, error) {
-	chain, err := roleChain(ctx, q, task.Profile, task.Kind)
-	if err != nil {
-		return nil, err
-	}
-	chain = slices.DeleteFunc(chain, func(entry roleEntry) bool {
-		return task.Profile == "reviewer" && modelVendor(entry.Runtime, entry.Model) == task.AuthorVendor ||
+	chain = slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
+		return task.Profile == "reviewer" && profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor ||
 			task.Runtime.Valid && entry.Runtime != task.Runtime.String
 	})
 	if !task.Model.Valid {
@@ -176,38 +70,194 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 		runtime = chain[0].Runtime
 	}
 	if task.Profile == "reviewer" {
-		vendor := modelVendor(runtime, task.Model.String)
+		vendor := profilestore.ModelVendor(runtime, task.Model.String)
 		if vendor == "" || vendor == task.AuthorVendor {
 			return nil, fmt.Errorf("%w: the reviewer needs a model from another vendor", ErrInvalid)
 		}
 	}
-	provider, err := checkModel(ctx, q, runtime, "", task.Model.String, task.Effort.String)
+	provider, model, err := profilestore.ModelRef(task.Model.String)
 	if err != nil {
 		return nil, err
 	}
-	return []roleEntry{{Runtime: runtime, Provider: provider, Model: task.Model.String}}, nil
+	if _, err := profilestore.CheckModelTx(ctx, q, runtime, provider, model, task.Effort.String); err != nil {
+		return nil, err
+	}
+	return []profilestore.RoleEntry{{Runtime: runtime, Provider: provider, Model: model}}, nil
 }
 
 func resolveRoleEntry(ctx context.Context, q *store.Queries, version store.ProfileVersion, task store.Task,
-	chain []roleEntry, index int,
+	chain []profilestore.RoleEntry, index int,
 ) (resolved, error) {
 	entry := chain[index]
-	effort := or(task.Effort.String, roleEffort(task.Profile, task.Kind))
-	if _, err := checkModel(ctx, q, entry.Runtime, entry.Provider, entry.Model, effort); err != nil {
-		if errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) {
-			return resolved{}, fmt.Errorf("%w: %s/%s: %w", errRoleEntry, entry.Provider, entry.Model, err)
-		}
+	// The effort comes from where the chain came from: a role's routing, or a profile's own (issue #1336).
+	effort := or(task.Effort.String, version.Effort.String)
+	if roleRouted(version, task) {
+		effort = or(task.Effort.String, profilestore.RoleEffort(task.Profile, task.Kind))
+	}
+	if err := profilestore.CheckRoleEntryTx(ctx, q, entry, effort); err != nil {
 		return resolved{}, err
 	}
 	version.Runtime, version.Provider, version.Model, version.Effort = entry.Runtime,
 		nullString(entry.Provider), nullString(entry.Model), nullString(effort)
 	r, err := resolveVersion(ctx, q, store.Task{}, version)
 	r.chain, r.chainIndex = chain, index
+	r.routing, r.routingAt = chain, index
 	return r, err
 }
 
-func dispatchRoleChain(last store.Dispatch) ([]roleEntry, error) {
-	var chain []roleEntry
+// currentChain is the chain a Task that ran down one takes now (issue #1446): its role's routing as it is now, without
+// its author's vendor and within what the owner pinned (chosenRoleChain), or its profile's current fallbacks. version
+// is the profile version its last Dispatch ran; the one returned is what the chain's entries run with: that version
+// for a role, whose routing is apart from its versions, and the profile's current one for a profile's chain, which
+// is part of the version. 9router reads the combo for each request (src/sse/handlers/chat.js:110, 5ae63d2); OpenClaw
+// builds a run's candidates from the config it is given (src/agents/model-fallback-runner.ts, e0cdb71ce).
+func currentChain(ctx context.Context, q *store.Queries, task store.Task, version store.ProfileVersion,
+) ([]profilestore.RoleEntry, store.ProfileVersion, error) {
+	if roleRouted(version, task) {
+		chain, err := chosenRoleChain(ctx, q, task)
+		return chain, version, err
+	}
+	v, err := q.CurrentProfileVersion(ctx, task.Profile)
+	if err != nil {
+		return nil, version, notFound(err, "profile", task.Profile)
+	}
+	return profileChain(v, task), v, nil
+}
+
+// entryIndex is where an entry is in a chain, found by what it is, not by a stored place, as omp finds the current
+// model by its name in the chain it builds now (retry-fallback-chains.ts findRetryFallbackCandidates, c1d4e56d48);
+// -1 when the chain has it no more.
+func entryIndex(chain []profilestore.RoleEntry, entry profilestore.RoleEntry) int {
+	return slices.Index(chain, entry)
+}
+
+// keepsItsModel reports whether a Task stays on the model of its last Dispatch whatever the routing says now (issue
+// #1446): its open Conversation was worked on by a model, the test going back up a chain uses (ConversationAnswered,
+// #1424), or is under an account on a node, which the gateway does not see. open says whether it has one.
+func keepsItsModel(ctx context.Context, q *store.Queries, taskID string) (keep, open bool, err error) {
+	conv, open, err := openConversation(ctx, q, taskID)
+	if err != nil || !open {
+		return false, open, err
+	}
+	if conv.AccountRef != profilestore.GatewayAccountRef {
+		return true, true, nil
+	}
+	answered, err := q.ConversationAnswered(ctx, conv.ID)
+	if err != nil {
+		return false, true, fmt.Errorf("reading whether conversation %s was answered: %w", conv.ID, err)
+	}
+	return answered, true, nil
+}
+
+// answeredModels is the runtime and model of each Dispatch of the Task a model answered: a hand-off gives the Task to
+// none of them again, as omp moves to each fallback model once.
+func answeredModels(ctx context.Context, q *store.Queries, taskID string) (map[[2]string]bool, error) {
+	rows, err := q.ListAnsweredModelsOfTask(ctx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the models that answered task %s: %w", taskID, err)
+	}
+	out := make(map[[2]string]bool, len(rows))
+	for _, row := range rows {
+		out[[2]string{row.Runtime, row.Model}] = true
+	}
+	return out, nil
+}
+
+// resolveChained is what a Task whose last Dispatch ran down a chain runs with next (issue #1446). One that keeps its
+// model (keepsItsModel) runs its last entry again, and records the chain it is in now, or its stored chain when the
+// routing has its model no more; its hand-off takes the routing as it is now. One that waits with no answer is placed
+// as the routing is now, from its entry found by what it is; from the chain's first entry when it is not there or its
+// model is no longer offered, as omp's findRetryFallbackCandidates returns the whole chain when the model is not in
+// it. A Task with no entry left waits with the reason, as a new Task does; a profile with no fallbacks now runs its
+// model, as a new Task of it does.
+func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last store.Dispatch) (resolved, error) {
+	stored, err := dispatchRoleChain(last)
+	if err != nil {
+		return resolved{}, err
+	}
+	version, err := q.GetProfileVersion(ctx, last.ProfileVersionID.String)
+	if err != nil {
+		return resolved{}, notFound(err, "profile version", last.ProfileVersionID.String)
+	}
+	index := int(last.ChainEntry.Int64) - 1
+	keep, open, err := keepsItsModel(ctx, q, task.ID)
+	if err != nil {
+		return resolved{}, err
+	}
+	if !keep {
+		// A Task for which a request to a service was approved is not moved by the routing either: what its worker
+		// did outside the worktree could be done twice, the rule a hand-off keeps (mayHandOff, issue #187). It keeps
+		// its entry, as before the routing changed, on every path: removed, moved, no longer offered, none left.
+		may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
+		if err != nil {
+			return resolved{}, err
+		}
+		keep = !may
+	}
+	current, currentVersion, err := currentChain(ctx, q, task, version)
+	switch {
+	case err != nil && !keep:
+		return resolved{}, err
+	case err != nil:
+		// A Task that keeps its model keeps the chain it had when the routing cannot be read, as Hermes keeps its last
+		// good fallback chain when reading its config fails (gateway/run_config_loaders.py _refresh_fallback_model,
+		// e93b3da9a8).
+		current = stored
+	}
+	at := entryIndex(current, stored[index])
+	rateLimited := FailureClass(last.FailureClass.String) == FailureRateLimited
+
+	if keep {
+		r, err := resolveRoleEntry(ctx, q, version, task, stored, index)
+		if err != nil {
+			return r, err
+		}
+		if at >= 0 {
+			r.chain, r.chainIndex = current, at
+		}
+		r.routing, r.routingAt, r.stored = current, at, stored
+		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
+		if rateLimited {
+			r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
+		}
+		return r, nil
+	}
+
+	var r resolved
+	switch {
+	case len(current) == 0 && roleRouted(version, task):
+		return resolved{}, fmt.Errorf("%w: no entry for %s/%s matches the Task", profilestore.ErrRoleEntry,
+			task.Profile, task.Kind)
+	case len(current) == 0:
+		r, err = resolveNew(ctx, q, task, currentVersion)
+	default:
+		r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, max(at, 0))
+		if errors.Is(err, profilestore.ErrRoleEntry) && at > 0 {
+			at = -1
+			r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, 0)
+		}
+	}
+	if err != nil {
+		return r, err
+	}
+	r.stored = stored
+	r.fresh = len(r.chain) > 0 && entryIndex(stored, r.chain[r.chainIndex]) < 0
+	r.moved = at < 0 || r.runtime != stored[index].Runtime || r.model != last.Model.String
+	if r.moved {
+		r.handoff = open && last.Handoff == 1
+		return r, nil
+	}
+	if r.chainIndex > 0 {
+		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
+	}
+	if rateLimited {
+		r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
+	}
+	return r, nil
+}
+
+func dispatchRoleChain(last store.Dispatch) ([]profilestore.RoleEntry, error) {
+	var chain []profilestore.RoleEntry
 	if err := json.Unmarshal([]byte(last.RoleChain), &chain); err != nil {
 		return nil, fmt.Errorf("decoding dispatch %s chain: %w", last.ID, err)
 	}

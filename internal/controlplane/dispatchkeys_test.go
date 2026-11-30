@@ -19,6 +19,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
@@ -34,7 +35,7 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -45,17 +46,22 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	keys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	mux := http.NewServeMux()
-	nodeapi.New(svc, logger).WithModelKeys(keys.Key).Register(mux)
+	nodeapi.New(svc, logger).WithModelKeys(keys.Key).WithModelSizes(keys.Sizes).Register(mux)
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	_, err = svc.ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [gpt-sol]\n")
+	_, err = svc.Profiles().ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [gpt-sol]\n")
 	require.NoError(t, err)
-	_, _, err = svc.ApplyProfile(ctx, "",
+	_, err = gateway.ApplyModel(ctx, "name: gpt-sol\ntargets: [{provider: codex-subscription, model: gpt-6.1-sol}]\n")
+	require.NoError(t, err)
+	window, output := int64(400_000), int64(64_000)
+	_, err = gateway.SetAttributes(ctx, "gpt-sol", modelgateway.Attributes{ContextWindow: &window, MaxOutput: &output})
+	require.NoError(t, err)
+	_, _, err = svc.Profiles().ApplyProfile(ctx, "",
 		"name: codex-worker\ndescription: d\nruntime: codex\nmodel: {provider: gateway, name: gpt-sol}\n")
 	require.NoError(t, err)
-	_, _, err = svc.ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
+	_, _, err = svc.Profiles().ApplyProfile(ctx, "", "name: codex-own\ndescription: d\nruntime: codex\n")
 	require.NoError(t, err)
 	_, err = svc.AddAccount(ctx, "codex", "acct_1")
 	require.NoError(t, err)
@@ -122,25 +128,77 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 
 	own := offers["under its own account"]
 	assert.Empty(t, own.ModelKey)
+	assert.Zero(t, own.ModelContextWindow, "sizes go with the gateway's models only")
 
 	through := offers["through the gateway"]
-	assert.Equal(t, orchestration.GatewayAccountRef, through.AccountRef)
+	assert.Equal(t, profilestore.GatewayAccountRef, through.AccountRef)
 	assert.Equal(t, "codex", through.Runtime)
 	require.NotEmpty(t, through.ModelKey)
+	assert.Equal(t, window, through.ModelContextWindow, "the gateway's window goes with the offer (issue #1019)")
+	assert.Equal(t, output, through.ModelMaxOutput)
 
 	key, err := gateway.Authenticate(ctx, through.ModelKey)
 	require.NoError(t, err)
 	assert.Equal(t, through.DispatchID, key.DispatchID)
 	assert.Equal(t, []string{"gpt-sol"}, key.Models)
 
+	resentKey, ok := keys.Key(ctx, through.DispatchID, through.Model)
+	require.True(t, ok)
+	require.NotEqual(t, resentKey, through.ModelKey, "a resend gets a fresh key")
+
+	accept, err := nodeproto.Encode(nodeproto.TypeReport, nodeproto.Report{
+		ReportID: "rep_accept", Kind: nodeproto.ReportAccept, DispatchID: through.DispatchID,
+	})
+	require.NoError(t, err)
+	require.NoError(t, wsjson.Write(ctx, conn, accept))
+
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	for {
+		var msg nodeproto.Message
+		require.NoError(t, wsjson.Read(readCtx, conn, &msg))
+		if msg.Type == nodeproto.TypeReportAck {
+			var ack nodeproto.ReportAck
+			require.NoError(t, json.Unmarshal(msg.Payload, &ack))
+			require.Equal(t, "rep_accept", ack.ReportID)
+			require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+			break
+		}
+	}
+
+	var accepts, leaked int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM receipts WHERE method = 'accept'").Scan(&accepts))
+	require.Equal(t, 1, accepts, "the acknowledgement has a persisted receipt")
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM receipts
+		WHERE instr(response, ?) > 0 OR instr(response, ?) > 0`, through.ModelKey, resentKey).Scan(&leaked))
+	require.Zero(t, leaked, "neither offer key is stored in a receipt")
+
 	keys.sweep(ctx)
 
-	_, err = gateway.Authenticate(ctx, through.ModelKey)
-	require.NoError(t, err, "the key works while the Dispatch is not settled")
+	for _, secret := range []string{through.ModelKey, resentKey} {
+		_, err = gateway.Authenticate(ctx, secret)
+		require.NoError(t, err, "both keys work while the Dispatch is unsettled")
+	}
 
 	require.NoError(t, svc.CancelRun(ctx, run.ID))
+
+	stopped, err := nodeproto.Encode(nodeproto.TypeReport, nodeproto.Report{
+		ReportID: "rep_stopped", Kind: nodeproto.ReportStopped, DispatchID: through.DispatchID, Epoch: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, wsjson.Write(ctx, conn, stopped))
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		dispatch, err := svc.GetDispatch(ctx, through.DispatchID)
+		if assert.NoError(collect, err) {
+			assert.True(collect, dispatch.Settled())
+		}
+	}, 5*time.Second, 10*time.Millisecond)
+
 	keys.sweep(ctx)
 
-	_, err = gateway.Authenticate(ctx, through.ModelKey)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	for _, secret := range []string{through.ModelKey, resentKey} {
+		_, err = gateway.Authenticate(ctx, secret)
+		require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	}
 }

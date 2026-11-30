@@ -70,7 +70,7 @@ func newAntigravityGateway(
 ) chatGateway {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -78,7 +78,7 @@ func newAntigravityGateway(
 	flash := "name: flash\ntargets:\n  - {provider: antigravity-subscription, model: gemini-3.8-flash-high}\n"
 
 	for i, p := range fallbacks {
-		_, err := orch.ApplyProvider(t.Context(), "", fmt.Sprintf(
+		_, err := orch.Profiles().ApplyProvider(t.Context(), "", fmt.Sprintf(
 			"name: p%d\nkind: openai_compatible\nbase_url: %s/v1\napi_key_ref: vault:p%d\nmodels: [up]\n", i, p.URL, i))
 		require.NoError(t, err)
 
@@ -87,13 +87,14 @@ func newAntigravityGateway(
 
 	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-			p, err := orch.GetProvider(ctx, name)
+			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {
 				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 			}
 
 			return modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+				Admits: func(model string) bool { return !p.BelowFloor(model) },
 			}, nil
 		},
 		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).WithKeyVault(testKeyVault(t, db))
@@ -113,7 +114,7 @@ func newAntigravityGateway(
 		Subscriptions: subs, AntigravityBaseURL: backend.URL, AntigravityManifestURL: backend.URL + "/manifest",
 	}).Register(mux)
 
-	return chatGateway{svc: svc, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, mux: mux, key: key}
 }
 
 var geminiEvents = []string{
@@ -306,6 +307,7 @@ func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 
 	until, reason := account.parked()
 	assert.WithinDuration(t, time.Now().Add(24*time.Hour), until, time.Minute)
+	assert.Equal(t, modelgateway.CoolingAuth, account.lastCode(), "Google refuses the account itself")
 	assert.Contains(t, reason, "suspended by Google")
 	assert.Contains(t, reason, "https://support.google.com/appeal")
 

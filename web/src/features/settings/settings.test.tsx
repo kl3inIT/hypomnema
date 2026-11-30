@@ -59,6 +59,12 @@ const known = (host: string, kind: GitHost["kind"], has_token = false): GitHost 
   connections: has_token ? ["default"] : [],
 })
 
+// The Bots: the main one, with no limit on its Connections, and one limited to its list (issue #1412).
+const bots = [
+  { id: "bot_main", name: "Hypo", main: true, connections: { limited: false, names: [] } },
+  { id: "bot_report", name: "Report", main: false, connections: { limited: true, names: [] } },
+]
+
 // The server: the hosts and repositories it has now. A changing request is kept and applied, so that what the
 // page shows next is what the server says, not what the page assumed. refuse names requests it turns down.
 function server(
@@ -68,8 +74,9 @@ function server(
   let hosts = start.hosts ?? [known("github.com", "github"), known("gitlab.com", "gitlab")]
   let repos = start.repos ?? []
   let services = start.services ?? []
-  // The sign-in the owner started and has not completed: its label and what it asked for.
-  let signIn: { label: string; services: string[] } | undefined
+  // The sign-in the owner started and has not completed: its label, what it asked for and his choice of "Use in
+  // chats".
+  let signIn: { label: string; services: string[]; chats?: boolean } | undefined
   // What agents may do with a Google account, action by action; a service that does not go through the service
   // proxy has no actions.
   let actions: ConnectionAction[] = [
@@ -95,6 +102,9 @@ function server(
     },
   ]
   const requests: { call: string; body: unknown }[] = []
+  // The switch a label already has, which connecting it again keeps.
+  const kept = (label: string) =>
+    services.flatMap((i) => i.connections).find((c) => c.label === label)?.chats
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const request = input as Request
@@ -103,6 +113,7 @@ function server(
     if (call === "GET /hosts") return json({ data: hosts })
     if (call === "GET /repos") return json({ data: repos })
     if (call === "GET /integrations") return json({ data: services })
+    if (call === "GET /bots") return json({ data: bots })
     if (call === "GET /git/ssh-key") return json({ public_key: sshPublicKey })
     if (request.method === "GET" && path.endsWith("/actions")) {
       return json({ data: path.startsWith("/integrations/google/") ? actions : [] })
@@ -151,9 +162,14 @@ function server(
     }
 
     if (kind === "integrations" && sub === "sign-ins") {
-      const asked = body as unknown as { label: string; services: string[]; callback: string }
+      const asked = body as unknown as {
+        label: string
+        services: string[]
+        callback: string
+        chats?: boolean
+      }
       if (path.endsWith("/sign-ins")) {
-        signIn = { label: asked.label, services: asked.services }
+        signIn = { label: asked.label, services: asked.services, chats: asked.chats }
 
         return json({
           id: "signin-1",
@@ -169,7 +185,8 @@ function server(
         account: "owner@example.com",
         services: signIn?.services ?? [],
         sign_in_required: false,
-        chats: false,
+        // As the control plane decides it (issue #1412): the choice, else what the label had, else off.
+        chats: signIn?.chats ?? kept(signIn?.label ?? "") ?? false,
         cannot: [],
         created_at: now,
         updated_at: now,
@@ -190,7 +207,10 @@ function server(
         account: "Hypomnema",
         services: [],
         sign_in_required: false,
-        chats: false,
+        chats:
+          (body as { chats?: boolean } | undefined)?.chats ??
+          kept(path.split("/")[4] ?? "") ??
+          false,
         cannot: [],
         created_at: now,
         updated_at: now,
@@ -241,7 +261,7 @@ function server(
 
     if (kind === "hosts" && name) {
       const found = hosts.find((h) => h.host === name)
-      if (sub === "token") {
+      if (sub === "connections") {
         hosts = hosts.map((h) =>
           h.host === name ? { ...h, has_token: request.method === "PUT" } : h,
         )
@@ -260,7 +280,7 @@ function server(
         ]
       }
 
-      return request.method === "DELETE"
+      return request.method === "DELETE" && sub !== "connections"
         ? new Response(null, { status: 204 })
         : json(hosts.find((h) => h.host === name))
     }
@@ -505,7 +525,7 @@ test("the owner gives a host its token", async () => {
     await within(await row("GitLab", "gitlab.com")).findByText("Connected"),
   ).toBeInTheDocument()
   expect(requests).toEqual([
-    { call: "PUT /hosts/gitlab.com/token", body: { token: "glpat-typed" } },
+    { call: "PUT /hosts/gitlab.com/connections/default", body: { token: "glpat-typed" } },
   ])
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
   expect(document.body).not.toHaveTextContent("glpat-typed")
@@ -514,7 +534,7 @@ test("the owner gives a host its token", async () => {
 // Scenario: the server refuses a token. The dialog stays open and says why.
 test("a refused token is explained in the dialog", async () => {
   const user = userEvent.setup()
-  server({}, { "PUT /hosts/github.com/token": "the vault has no key" })
+  server({}, { "PUT /hosts/github.com/connections/default": "the vault has no key" })
   await open(IntegrationsScreen, "Integrations")
 
   await user.click(
@@ -570,8 +590,8 @@ test("the owner adds a company's server to its product, removes its token and re
 
   expect(requests).toEqual([
     { call: "PUT /hosts/git.company.example", body: { kind: "github" } },
-    { call: "PUT /hosts/git.company.example/token", body: { token: "ghp_company" } },
-    { call: "DELETE /hosts/git.company.example/token", body: undefined },
+    { call: "PUT /hosts/git.company.example/connections/default", body: { token: "ghp_company" } },
+    { call: "DELETE /hosts/git.company.example/connections/default", body: undefined },
     { call: "DELETE /hosts/git.company.example", body: undefined },
   ])
 })
@@ -697,6 +717,10 @@ test("the owner signs a Google account in and disconnects it", async () => {
   )
   expect(requests).toEqual([])
 
+  // A new Google account starts off for chats, and the dialog says so before it is connected (issue #1412).
+  expect(dialog.getByRole("switch", { name: "Use in chats" })).not.toBeChecked()
+  expect(dialog.getByText("No Bot may use it until you switch it on.")).toBeInTheDocument()
+
   await user.clear(dialog.getByLabelText("Name"))
   await user.type(dialog.getByLabelText("Name"), "work")
   await choose(user, dialog.getByLabelText("Gmail"), "Read only")
@@ -721,7 +745,7 @@ test("the owner signs a Google account in and disconnects it", async () => {
   expect(account.queryByText("Drive")).not.toBeInTheDocument()
   expect((await card()).getByText("Connected")).toBeInTheDocument()
 
-  // No agent uses the account until the owner says so.
+  // Left off while connecting, no agent uses the account until the owner says so.
   const chats = account.getByRole("switch", { name: "Use in chats" })
   expect(chats).not.toBeChecked()
   await user.click(chats)
@@ -1121,6 +1145,10 @@ test("the owner connects BigQuery with a key file that is never shown back", asy
   expect(await dialog.findByText("my-app-key.json chosen")).toBeInTheDocument()
   expect(document.body).not.toHaveTextContent("not-a-real-key-of-the-test")
   await user.type(dialog.getByLabelText("GA4 datasets"), "my-app.analytics_123")
+  // A new account starts off for chats, as every account not the owner's own (issue #1412).
+  const chats = dialog.getByRole("switch", { name: "Use in chats" })
+  expect(chats).not.toBeChecked()
+  await user.click(chats)
   await user.click(dialog.getByRole("button", { name: "Connect" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
 
@@ -1136,6 +1164,7 @@ test("the owner connects BigQuery with a key file that is never shown back", asy
   const again = within(await screen.findByRole("dialog"))
   expect(again.getByLabelText("GA4 datasets")).toHaveValue("my-app.analytics_123")
   expect(again.getByText("The key kept is used")).toBeInTheDocument()
+  expect(again.getByRole("switch", { name: "Use in chats" })).toBeChecked()
   await user.click(again.getByRole("button", { name: "Cancel" }))
 
   await user.click(account.getByRole("button", { name: "Disconnect ga4" }))
@@ -1145,7 +1174,7 @@ test("the owner connects BigQuery with a key file that is never shown back", asy
 
   expect(requests[0]).toEqual({
     call: "PUT /integrations/bigquery/connections/ga4",
-    body: { datasets: ["my-app.analytics_123"], service_account_key: key },
+    body: { datasets: ["my-app.analytics_123"], service_account_key: key, chats: true },
   })
 })
 
@@ -1248,4 +1277,61 @@ test("the bytes cap is typed anew and sent exactly", async () => {
     call: "PATCH /integrations/bigquery/connections/ga4",
     body: { max_bytes_billed: 2 * 2 ** 30 },
   })
+})
+
+// Scenario (issue #1412): the owner switches "Use in chats" on while adding a Google account, and the dialog names the
+// Bot that may then use it, the one with no limit on its Connections. The choice goes with the sign-in's start. He
+// signs the account in again: the dialog shows the switch it kept, and sends nothing of it when he leaves it.
+test("the owner chooses Use in chats while signing a Google account in", async () => {
+  const user = userEvent.setup()
+  const requests = server({ services: [google()] })
+  await open(IntegrationsScreen, "Integrations")
+
+  const card = within(await screen.findByText("Google").then(cardOf))
+  await user.click(card.getByRole("button", { name: "Add account" }))
+  let dialog = within(await screen.findByRole("dialog"))
+  await user.type(dialog.getByLabelText("Name"), "work")
+  await user.click(dialog.getByRole("switch", { name: "Use in chats" }))
+  expect(
+    await dialog.findByText(
+      "Hypo may use it. A Bot with a limited list also needs it on that list.",
+    ),
+  ).toBeInTheDocument()
+  await user.click(dialog.getByRole("button", { name: "Continue" }))
+  await user.type(
+    await dialog.findByLabelText("Address the browser ended on"),
+    "http://localhost:1/?state=s&code=c",
+  )
+  await user.click(dialog.getByRole("button", { name: "Connect" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+
+  const account = within(await screen.findByLabelText("Google account work"))
+  expect(account.getByRole("switch", { name: "Use in chats" })).toBeChecked()
+
+  await user.click(account.getByRole("button", { name: "Sign in again" }))
+  dialog = within(await screen.findByRole("dialog"))
+  expect(dialog.getByRole("switch", { name: "Use in chats" })).toBeChecked()
+  await user.click(dialog.getByRole("button", { name: "Continue" }))
+  await user.type(
+    await dialog.findByLabelText("Address the browser ended on"),
+    "http://localhost:1/?state=s&code=c",
+  )
+  await user.click(dialog.getByRole("button", { name: "Connect" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  expect(
+    within(await screen.findByLabelText("Google account work")).getByRole("switch", {
+      name: "Use in chats",
+    }),
+  ).toBeChecked()
+
+  expect(requests.filter((r) => r.call === "POST /integrations/google/sign-ins")).toEqual([
+    {
+      call: "POST /integrations/google/sign-ins",
+      body: { label: "work", services: ["gmail", "calendar", "drive"], chats: true },
+    },
+    {
+      call: "POST /integrations/google/sign-ins",
+      body: { label: "work", services: ["gmail", "calendar", "drive"] },
+    },
+  ])
 })

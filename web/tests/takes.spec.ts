@@ -48,6 +48,7 @@ function takeOf(state: string) {
     title: "Sign in to the shop",
     agent: "b-cht_1",
     agent_name: "bot coordinator in chat cht_1",
+    source: "phone",
     node: "nod_phone",
     app_package: "vn.shop.app",
     app_version: "3.1.0",
@@ -236,6 +237,21 @@ async function fakeServer(page: Page): Promise<Server> {
         return json(failedTake)
       case "GET /videos":
         return json({ data: server.made ? [madeVideo] : [] })
+      // No template (#1230): the dialog makes the video in the saved default.
+      case "GET /videos/templates":
+        return json({ templates: [] })
+      // The Look's catalogue, as the server starts it (#938); its sample is answered by the default below.
+      case "GET /videos/looks":
+        return json({
+          presets: [{ id: "clean", name: "Clean" }],
+          backgrounds: ["midnight"],
+          chromes: ["full", "none", "android", "iphone"],
+          default: {
+            captions: { preset: "clean", position: "preset" },
+            frame: { chrome: "android", padding: 48, radius: 40, shadow: true, safe_top: false },
+            background: { preset: "midnight" },
+          },
+        })
       case "POST /videos":
         server.made = true
 

@@ -34,6 +34,21 @@ type signedIn struct {
 	fresh   map[string]bool
 	// usedResets are the requests that used a reset.
 	usedResets map[string]bool
+	// checks counts the "Check again" calls, by account.
+	checks map[string]int
+	// ended are the accounts put back in use before their usage limit's time.
+	ended map[string]bool
+}
+
+// CheckWorkspace reads an account's limits once, as the vendor answers them now (issue #1414).
+func (s *signedIn) CheckWorkspace(ctx context.Context, id string) (subscription.Limits, error) {
+	if s.checks == nil {
+		s.checks = map[string]int{}
+	}
+
+	s.checks[id]++
+
+	return s.Limits(ctx, id, true)
 }
 
 func (s *signedIn) Limits(ctx context.Context, id string, fresh bool) (subscription.Limits, error) {
@@ -158,6 +173,29 @@ func (s *signedIn) Import(ctx context.Context, runtime string, raw []byte, label
 // UseReset uses one of the account's resets as a vendor does: the same
 // request sent again uses no second one, an account with none is refused,
 // and the windows start again.
+// EndUsageLimit puts an account back in use when its reading has no window used up, as the service does after
+// reading the limits again.
+func (s *signedIn) EndUsageLimit(_ context.Context, id string) (subscription.Account, error) {
+	limits, ok := s.limits[id]
+	if !ok {
+		return subscription.Account{}, fmt.Errorf("%w: account %s", orchestration.ErrNotFound, id)
+	}
+
+	for _, w := range limits.Windows {
+		if w.UsedPercent >= 100 {
+			return subscription.Account{}, fmt.Errorf("%w: its %s window is used up", subscription.ErrQuotaNotBack, w.Name)
+		}
+	}
+
+	if s.ended == nil {
+		s.ended = map[string]bool{}
+	}
+
+	s.ended[id] = true
+
+	return subscription.Account{}, nil
+}
+
 func (s *signedIn) UseReset(_ context.Context, id, requestID, _ string) (subscription.Limits, error) {
 	if strings.ContainsAny(requestID, " !") {
 		return subscription.Limits{}, subscription.ErrBadResetRequest
@@ -196,6 +234,10 @@ func (m servedModels) ListModels(context.Context) ([]modelgateway.Model, error) 
 
 func (servedModels) Resolve(context.Context, modelgateway.Model) (modelgateway.Resolved, error) {
 	return modelgateway.Resolved{}, nil
+}
+
+func (m servedModels) ResolveAll(context.Context, []modelgateway.Model) ([]modelgateway.Resolved, error) {
+	return make([]modelgateway.Resolved, len(m)), nil
 }
 
 func (servedModels) SetAttributes(context.Context, string, modelgateway.Attributes) (modelgateway.Model, error) {
@@ -294,6 +336,47 @@ func TestTheOwnerManagesAccountsFromTheModelsPage(t *testing.T) {
 	}, models.JSON200.Data[0].Targets, "the targets come in the order they are tried")
 }
 
+// Scenario (issue #1305, row 5): an account rests. The list says why in the closed set (cooling_code) and keeps the
+// provider's own words (cooling_reason); a node's Dispatch that hit a limit rests its account as a rate limit.
+func TestAnAccountThatRestsSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	goKey, err := w.svc.AddAccount(ctx, orchestration.OpenCodeGoRuntime, "go")
+	require.NoError(t, err)
+	laptop, err := w.svc.AddAccount(ctx, "claude", "laptop")
+	require.NoError(t, err)
+	idle, err := w.svc.AddAccount(ctx, "codex", "idle")
+	require.NoError(t, err)
+
+	until := time.Date(2099, 1, 1, 0, 42, 0, 0, time.UTC)
+	require.NoError(t, w.svc.CoolAccount(ctx, orchestration.OpenCodeGoRuntime, goKey.ID, until, "usage_limit",
+		"5-hour usage limit reached. Resets in 2hr 15min."))
+	require.NoError(t, w.svc.CoolAccount(ctx, "claude", laptop.ID, until, orchestration.CoolingRateLimit,
+		"rate_limited"))
+
+	w.srv.WithAccounts(&signedIn{svc: w.svc, states: map[string]subscription.State{}, removed: map[string]bool{}})
+
+	pi, _ := w.token("pi", bearertoken.Coordinator)
+
+	listed, err := pi.ListAccountsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
+
+	byID := map[string]openapi.Account{}
+	for _, a := range listed.JSON200.Data {
+		byID[a.Id] = a
+	}
+
+	assert.Equal(t, openapi.CoolingUsageLimit, val(byID[goKey.ID].CoolingCode))
+	assert.Equal(t, "5-hour usage limit reached. Resets in 2hr 15min.", val(byID[goKey.ID].CoolingReason))
+	assert.Equal(t, openapi.CoolingRateLimit, val(byID[laptop.ID].CoolingCode))
+	assert.Nil(t, byID[idle.ID].CoolingCode, "an account that does not rest has no code")
+	assert.Contains(t, string(listed.Body), `"cooling_code":"usage_limit"`)
+}
+
 // Scenario: the Models page asks for an account's limits (issue #199). The
 // owner gets each window with the part used and when it starts again; an
 // account with nothing to show is answered without windows and with the
@@ -368,6 +451,67 @@ func TestTheOwnerReadsAnAccountsLimits(t *testing.T) {
 	refused, err := pi.GetAccountLimitsWithResponse(ctx, codex.ID, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+}
+
+// Scenario (issue #1198): an account read once is not read again: the vendor
+// asked to wait, refused its token, or the call failed. Its last windows are
+// answered with why they are not fresh, beside them: the kind, the server's
+// words and, for a rest, when the vendor is asked again.
+func TestAnEarlierReadingOfLimitsSaysWhy(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	read := time.Date(2026, 11, 26, 11, 0, 0, 0, time.UTC)
+	retry := time.Date(2026, 11, 27, 2, 30, 0, 0, time.UTC)
+	refusal := fmt.Errorf("%w (401): OAuth token has been revoked", subscription.ErrLimitsRefused)
+	failure := errors.New("the vendor answered 500 to the limits call")
+
+	fake := &signedIn{svc: w.svc, states: map[string]subscription.State{}, removed: map[string]bool{},
+		limits: map[string]subscription.Limits{}}
+
+	ids := map[string]string{}
+	for label, why := range map[string]error{
+		"resting": &subscription.LimitsRestingError{Until: retry}, "refused": refusal, "failed": failure,
+	} {
+		a, err := w.svc.AddAccount(ctx, "claude", label)
+		require.NoError(t, err)
+
+		ids[label] = a.ID
+		fake.limits[a.ID] = subscription.Limits{
+			ReadAt: read, Windows: []subscription.Window{{Name: "5 hours", UsedPercent: 40}}, Stale: why,
+		}
+	}
+
+	w.srv.WithAccounts(fake)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	limitsOf := func(label string) openapi.AccountLimits {
+		t.Helper()
+
+		got, err := owner.GetAccountLimitsWithResponse(ctx, ids[label], nil)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, got.StatusCode(), string(got.Body))
+		require.Len(t, got.JSON200.Windows, 1, "the last windows are kept")
+		assert.Equal(t, read, val(got.JSON200.ReadAt))
+
+		return *got.JSON200
+	}
+
+	resting := limitsOf("resting")
+	assert.Equal(t, openapi.AccountLimitsUnavailableResting, val(resting.Unavailable))
+	assert.Equal(t, retry, val(resting.RetryAt))
+
+	refused := limitsOf("refused")
+	assert.Equal(t, openapi.AccountLimitsUnavailableRefused, val(refused.Unavailable))
+	assert.Contains(t, val(refused.Detail), "revoked")
+	assert.Nil(t, refused.RetryAt)
+
+	failed := limitsOf("failed")
+	assert.Equal(t, openapi.AccountLimitsUnavailableFailed, val(failed.Unavailable))
+	assert.Equal(t, failure.Error(), val(failed.Detail))
 }
 
 // Scenario (issue #822): Google wants an Antigravity account verified. The account's limits answer says so, with
@@ -668,6 +812,51 @@ func TestTheOwnerUsesAnAccountsLimitReset(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
 }
 
+// Scenario: an account's quota came back at its vendor before its usage limit's time (issue #1438). Only the owner
+// may put it back in use; one whose limits still show a window used up stays out of use and the answer says why.
+func TestTheOwnerPutsAnAccountBackInUseWhenItsQuotaCameBack(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	codex, err := w.svc.AddAccount(ctx, "codex", "main")
+	require.NoError(t, err)
+
+	fake := &signedIn{
+		svc: w.svc, states: map[string]subscription.State{}, removed: map[string]bool{},
+		limits: map[string]subscription.Limits{
+			codex.ID: {Windows: []subscription.Window{{Name: "5 hours", UsedPercent: 100}}},
+		},
+	}
+	w.srv.WithAccounts(fake)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	pi, _ := w.token("pi", bearertoken.Coordinator)
+
+	refused, err := pi.EndAccountUsageLimitWithResponse(ctx, codex.ID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	usedUp, err := owner.EndAccountUsageLimitWithResponse(ctx, codex.ID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusConflict, usedUp.StatusCode())
+	assert.Contains(t, string(usedUp.Body), "5 hours window is used up")
+	assert.Empty(t, fake.ended)
+
+	fake.limits[codex.ID] = subscription.Limits{Windows: []subscription.Window{{Name: "5 hours", UsedPercent: 3}}}
+
+	back, err := owner.EndAccountUsageLimitWithResponse(ctx, codex.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, back.StatusCode(), string(back.Body))
+	assert.Equal(t, codex.ID, back.JSON200.Id)
+	assert.True(t, fake.ended[codex.ID])
+
+	missing, err := owner.EndAccountUsageLimitWithResponse(ctx, "acc_none")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
+}
+
 // Scenario: the owner imports a Claude Code session from its credentials file
 // (issue #828). A coordinator may not; a file that is not Claude Code's is
 // refused; the account is answered without the credentials.
@@ -711,4 +900,90 @@ func TestTheOwnerImportsAClaudeSessionFromItsCredentialsFile(t *testing.T) {
 	assert.Equal(t, "laptop", done.JSON201.Label)
 	assert.Equal(t, "claude", done.JSON201.Runtime)
 	assert.NotContains(t, string(done.Body), "sk-ant-", "the credentials are never answered")
+}
+
+// Scenario (issue #1414): ChatGPT deactivated a workspace and its two accounts are off. The list says why, with when,
+// the provider's short words and the workspace they share; their limits say the workspace is deactivated. "Check
+// again" makes one call and shows what it read, turning nothing on; only the owner's enable turns one on, which ends
+// why. A coordinator may not check.
+func TestADeactivatedWorkspaceIsShownAndCheckedAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	login := func(email string) orchestration.Account {
+		t.Helper()
+
+		a, err := w.svc.SaveAccountLogin(ctx, orchestration.AccountLogin{
+			Runtime: "codex", ExternalID: "ws-1", Email: email,
+		}, func(id string) string { return "vault:" + id })
+		require.NoError(t, err)
+
+		return a
+	}
+
+	first, second := login("a@example.com"), login("b@example.com")
+
+	_, err := w.svc.TakeWorkspaceOff(ctx, "codex", first.ID, "deactivated_workspace: Workspace deactivated.")
+	require.NoError(t, err)
+
+	read := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	accounts := &signedIn{
+		svc: w.svc, removed: map[string]bool{},
+		states: map[string]subscription.State{first.ID: subscription.StateActive, second.ID: subscription.StateActive},
+		limits: map[string]subscription.Limits{first.ID: {
+			Windows: []subscription.Window{{Name: "5 hours", UsedPercent: 4}}, ReadAt: read,
+		}},
+		refused: map[string]error{second.ID: subscription.ErrWorkspaceDeactivated},
+	}
+	w.srv.WithAccounts(accounts)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	pi, _ := w.token("pi", bearertoken.Coordinator)
+
+	listed, err := owner.ListAccountsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
+
+	for _, a := range listed.JSON200.Data {
+		assert.Equal(t, openapi.AccountStatusDisabled, a.Status)
+		assert.Equal(t, openapi.AccountOffCodeWorkspaceDeactivated, val(a.OffCode))
+		assert.Equal(t, "deactivated_workspace: Workspace deactivated.", val(a.OffReason))
+		assert.NotNil(t, a.OffAt)
+		assert.Equal(t, "ws-1", val(a.Workspace), "the workspace they share")
+	}
+
+	limits, err := owner.GetAccountLimitsWithResponse(ctx, second.ID, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, limits.StatusCode(), string(limits.Body))
+	assert.Equal(t, openapi.AccountLimitsUnavailableWorkspaceDeactivated, val(limits.JSON200.Unavailable))
+
+	refused, err := pi.CheckAccountWorkspaceWithResponse(ctx, first.ID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode(), "only the owner checks")
+
+	checked, err := owner.CheckAccountWorkspaceWithResponse(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, checked.StatusCode(), string(checked.Body))
+	require.Len(t, checked.JSON200.Windows, 1, "what the call read")
+	assert.Equal(t, 1, accounts.checks[first.ID], "one call")
+
+	still, err := owner.CheckAccountWorkspaceWithResponse(ctx, second.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, still.StatusCode(), string(still.Body))
+	assert.Equal(t, openapi.AccountLimitsUnavailableWorkspaceDeactivated, val(still.JSON200.Unavailable))
+
+	after, err := owner.ListAccountsWithResponse(ctx)
+	require.NoError(t, err)
+
+	for _, a := range after.JSON200.Data {
+		assert.Equal(t, openapi.AccountStatusDisabled, a.Status, "checking turns nothing on")
+	}
+
+	on, err := owner.EnableAccountWithResponse(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, on.StatusCode(), string(on.Body))
+	assert.Equal(t, openapi.AccountStatusActive, on.JSON200.Status)
+	assert.Nil(t, on.JSON200.OffCode, "the owner's enable ends why")
 }

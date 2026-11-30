@@ -1,36 +1,12 @@
 package orchestration
 
 import (
-	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func deployProfile(t *testing.T, name string) string {
-	t.Helper()
-
-	raw, err := os.ReadFile("../../../deploy/profiles/" + name) //nolint:gosec // a file of the repository's samples
-	require.NoError(t, err)
-
-	return string(raw)
-}
-
-func TestDeploymentProfilesDoNotPinModels(t *testing.T) {
-	t.Parallel()
-
-	for _, role := range roles {
-		var sample profileSource
-		require.NoError(t, decodeStrict(deployProfile(t, role+".yaml"), &sample))
-		assert.Equal(t, role, sample.Name)
-		assert.Empty(t, sample.Runtime)
-		assert.Nil(t, sample.Model)
-		assert.Empty(t, sample.Fallbacks)
-		assert.NotEmpty(t, sample.Instruction)
-	}
-}
 
 // Scenario (issue #756, split of PR #786): the gateway now ends a Codex worker's turn with a usage limit when every
 // Codex account cools, and the node reports it as rate_limited with no reset. A legacy reviewer profile is not
@@ -47,13 +23,14 @@ func TestACodexReviewTheGatewayRefusesWaitsAndDoesNotLoop(t *testing.T) {
 	both := w.addNode("node_both", 4, "claude", "codex")
 	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
 
-	_, _, err := w.s.ApplyProfile(ctx, "", "name: reviewer-claude\ndescription: legacy reviewer\nruntime: claude\n"+
-		"model: {provider: claude-subscription, name: claude-opus-5-5}\n")
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "",
+		"name: reviewer-claude\ndescription: legacy reviewer\nruntime: claude\n"+
+			"model: {provider: claude-subscription, name: claude-opus-5-5}\n")
 	require.NoError(t, err)
 
 	codex := "name: reviewer\ndescription: legacy reviewer\nruntime: codex\n" +
 		"model: {provider: codex-subscription, name: gpt-6.1-sol}\n"
-	_, _, err = w.s.ApplyProfile(ctx, "", codex)
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", codex)
 	require.NoError(t, err)
 
 	review := w.tasks(NewTask{Ref: "r", Profile: "reviewer", Spec: "review PR #786"})[0]

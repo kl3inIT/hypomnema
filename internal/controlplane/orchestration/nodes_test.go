@@ -1,13 +1,13 @@
 package orchestration
 
 import (
-	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 )
 
 // Scenario: the owner gives a node a second token and revokes the first. Each
@@ -23,6 +23,11 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 	added, second, err := w.s.AddNodeToken(t.Context(), n.ID, "rotation")
 	require.NoError(t, err)
 	assert.NotEqual(t, first, second)
+	for _, secret := range []string{first, second} {
+		kind, parseErr := bearertoken.Parse(secret)
+		require.NoError(t, parseErr)
+		assert.Equal(t, bearertoken.Kind("node"), kind)
+	}
 
 	_, firstID, err := w.s.AuthenticateNodeToken(t.Context(), first)
 	require.NoError(t, err)
@@ -48,6 +53,39 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 	assert.Nil(t, tokens[1].RevokedAt)
 
 	_, _, err = w.s.AddNodeToken(t.Context(), "nod_missing", "x")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// With the database unavailable, the only successful rejection is one that
+// happens before a lookup. The positive control shows that a real node token
+// reaches the database.
+func TestNodeAuthenticationRejectsBadChecksumAndWrongKindBeforeRead(t *testing.T) {
+	t.Parallel()
+
+	s, db, _ := newTestService(t)
+	ctx := t.Context()
+	_, nodeToken, err := s.AddNode(ctx, "node", 0)
+	require.NoError(t, err)
+	_, ownerToken, err := s.AddToken(ctx, "owner", bearertoken.Owner)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	badChecksum := nodeToken[:len(nodeToken)-1] + "0"
+	if strings.HasSuffix(nodeToken, "0") {
+		badChecksum = nodeToken[:len(nodeToken)-1] + "1"
+	}
+
+	_, _, err = s.AuthenticateNodeToken(ctx, nodeToken)
+	require.ErrorContains(t, err, "database is closed")
+
+	_, _, err = s.AuthenticateNodeToken(ctx, badChecksum)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorContains(t, err, "checksum mismatch")
+
+	_, _, err = s.AuthenticateNodeToken(ctx, ownerToken)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	_, err = s.AuthenticateToken(ctx, nodeToken)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -108,19 +146,12 @@ func TestMigrationKeepsNodeTokens(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-
-	p, err := provider(db)
-	require.NoError(t, err)
-	_, err = p.UpTo(ctx, 15)
-	require.NoError(t, err)
+	db, _ := databaseAt(t, 15)
 
 	const token = "hyn_from_before"
 
-	_, err = db.ExecContext(ctx, `INSERT INTO nodes (id, name, token_hash, status, max_dispatches, runtimes,
-		created_at, updated_at) VALUES ('nod_old', 'zm', ?, 'drained', 3, '[]', 100, 100)`, tokenHash(token))
+	_, err := db.ExecContext(ctx, `INSERT INTO nodes (id, name, token_hash, status, max_dispatches, runtimes,
+		created_at, updated_at) VALUES ('nod_old', 'zm', ?, 'drained', 3, '[]', 100, 100)`, bearertoken.Hash(token))
 	require.NoError(t, err)
 
 	require.NoError(t, Migrate(ctx, db))
@@ -253,16 +284,9 @@ func TestMigrationClearsCapsAndKeepsBotsNumbers(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
+	db, _ := databaseAt(t, 113)
 
-	p, err := provider(db)
-	require.NoError(t, err)
-	_, err = p.UpTo(ctx, 113)
-	require.NoError(t, err)
-
-	_, err = db.ExecContext(ctx, `INSERT INTO nodes (id, name, status, max_dispatches, runtimes, created_at, updated_at)
+	_, err := db.ExecContext(ctx, `INSERT INTO nodes (id, name, status, max_dispatches, runtimes, created_at, updated_at)
 		VALUES ('nod_elitex', 'elitex', 'active', 1, '[]', 100, 100)`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `UPDATE bots SET max_dispatches = 8 WHERE id = ?`, DefaultBotID)
@@ -285,7 +309,7 @@ func TestMigrationClearsCapsAndKeepsBotsNumbers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 8, bot.Guarantee())
 
-	explorer, err := s.GetProfile(ctx, "explorer")
+	explorer, err := s.Profiles().GetProfile(ctx, "explorer")
 	require.NoError(t, err)
 	assert.Equal(t, [2]int64{500, 512 << 20}, [2]int64{explorer.CPURequestMillis, explorer.MemoryRequestBytes})
 }

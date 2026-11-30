@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // The limits of a subscription (issue #199, decisions 7 and 8): how much of
@@ -62,6 +64,11 @@ type Limits struct {
 	// Resets are the limit resets the account can use (resets.go); none for a
 	// vendor that gives none, or when they could not be read.
 	Resets Resets
+	// Stale is why this is an earlier reading and not one made now (issue
+	// #1198): a *LimitsRestingError, an error that is ErrLimitsRefused, or
+	// another failure of the call. Nil for a reading just made or under a
+	// minute old. CLIProxyAPI shows an account's status_message the same way.
+	Stale error
 }
 
 // LimitReader is a Vendor that can say how much of an account's limits is used.
@@ -76,13 +83,31 @@ var ErrNoLimits = errors.New("this kind of account does not say its limits")
 // has no earlier reading to give.
 var ErrLimitsResting = errors.New("the vendor asked to wait before its limits are read again")
 
+// LimitsRestingError is ErrLimitsResting with when the vendor is asked again,
+// as CLIProxyAPI gives an account's next_retry.
+type LimitsRestingError struct {
+	Until time.Time
+}
+
+func (e *LimitsRestingError) Error() string {
+	return ErrLimitsResting.Error() + ", at " + e.Until.UTC().Format(time.RFC3339)
+}
+
+func (e *LimitsRestingError) Unwrap() error { return ErrLimitsResting }
+
+// ErrLimitsRefused is what a vendor's 401 or 403 to the limits call is: it
+// refused the account's token, which was signed out or whose account was
+// disabled (9router-go errclass: authentication_error and permission_error).
+var ErrLimitsRefused = errors.New("the vendor refused the account's token for its limits")
+
 // limitsRefusedError is a vendor's answer other than 200 to the limits call.
 type limitsRefusedError struct {
 	status int
 	// wait is the Retry-After of a 429, zero when it named none.
 	wait time.Duration
-	// said is the vendor's own message, when its answer had one.
+	// said is the vendor's own message, when its answer had one, and code its code (ChatGPT's detail.code).
 	said string
+	code string
 }
 
 func (e *limitsRefusedError) Error() string {
@@ -99,8 +124,36 @@ func (e *limitsRefusedError) Error() string {
 		return fmt.Sprintf("the vendor refused the account's token for its limits (%d)%s; a token added by hand may "+
 			"lack what this call needs: log the account in with `accounts login` to see its limits", e.status, said)
 	default:
+		if e.code != "" {
+			return fmt.Sprintf("the vendor answered %d (%s) to the limits call", e.status, e.code)
+		}
+
 		return fmt.Sprintf("the vendor answered %d to the limits call", e.status)
 	}
+}
+
+func (e *limitsRefusedError) Is(target error) bool {
+	switch target {
+	case ErrLimitsRefused:
+		return e.status == http.StatusUnauthorized || e.status == http.StatusForbidden
+	case ErrWorkspaceDeactivated:
+		return e.code == codeDeactivatedWorkspace
+	default:
+		return false
+	}
+}
+
+// codeDeactivatedWorkspace is ChatGPT's code for a deactivated workspace, in detail.code (openai/codex#19756, read
+// by sub2api, backend/internal/service/ratelimit_service.go:557-563; issue #1414).
+const codeDeactivatedWorkspace = "deactivated_workspace"
+
+// reason is the vendor's code and message, as an account taken off keeps them.
+func (e *limitsRefusedError) reason() string {
+	if e.said == "" {
+		return e.code
+	}
+
+	return e.code + ": " + e.said
 }
 
 // limitsEntry is what the service keeps of an account's limits, in memory as
@@ -119,6 +172,9 @@ type limitsEntry struct {
 	// heard is what the vendor said of the windows on an answer served
 	// under the account (NoteAnswer).
 	heard Limits
+	// failedAs is the reason of the last failed call, logged when it changed;
+	// empty after a call that succeeded.
+	failedAs string
 }
 
 // Limits says how much of an account's windows is used. A reading younger
@@ -149,12 +205,18 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 	entry := s.limits[id]
 	s.limitsMu.Unlock()
 
+	// An account of a deactivated workspace is not asked: its last reading is given with why it is old (issue
+	// #1414). Only CheckWorkspace asks, when the owner presses "Check again".
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return entry.orElse(ErrWorkspaceDeactivated, now)
+	}
+
 	if entry.read && !fresh && now.Sub(entry.limits.ReadAt) < limitsKept {
 		return entry.limits, nil
 	}
 
 	if now.Before(entry.restUntil) {
-		return entry.orElse(ErrLimitsResting, now)
+		return entry.orElse(&LimitsRestingError{Until: entry.restUntil}, now)
 	}
 
 	token, err := s.usableToken(ctx, a)
@@ -177,6 +239,8 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 		windows, err = reader.Limits(ctx, token)
 	}
 
+	readAt := s.clock.Now()
+
 	if err = s.noteVerification(ctx, token, err); err != nil {
 		if errors.Is(err, errVerificationSuperseded) {
 			return Limits{}, ErrNoLimits
@@ -187,6 +251,8 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 
 		var refused *limitsRefusedError
 
+		reason := err
+
 		switch {
 		case !errors.As(err, &refused):
 		case refused.status == http.StatusTooManyRequests:
@@ -195,13 +261,23 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 				wait = refused.wait
 			}
 
+			reason = &LimitsRestingError{Until: now.Add(wait)}
 			s.changeLimits(id, func(e *limitsEntry) { e.restUntil = now.Add(wait) })
 		case refused.status == http.StatusUnauthorized || refused.status == http.StatusForbidden:
 			s.changeLimits(id, func(e *limitsEntry) { e.refused, e.refusedVersion = err, token.Version })
 			s.markPlan(ctx, a, refused.status)
+		case errors.Is(refused, ErrWorkspaceDeactivated):
+			// ChatGPT deactivated the account's workspace: its accounts are taken out of use together (issue #1414).
+			if off := s.TakeWorkspaceOff(ctx, a.Runtime, a.ID, refused.reason()); off != nil {
+				err = errors.Join(err, off)
+			}
+
+			reason = err
 		}
 
-		return entry.orElse(err, now)
+		s.logLimitsFailed(ctx, id, err, reason)
+
+		return entry.orElse(reason, now)
 	}
 
 	if _, ok := reader.(limitsWithResets); !ok {
@@ -212,18 +288,67 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 
 	limits := Limits{Windows: windows, ReadAt: now, Resets: resets}
 	s.changeLimits(id, func(e *limitsEntry) {
-		e.limits, e.read, e.restUntil, e.refused = limits, true, time.Time{}, nil
+		e.limits, e.read, e.restUntil, e.refused, e.failedAs = limits, true, time.Time{}, nil, ""
 	})
+	s.noteLimitReading(id, windows, readAt)
 
 	return limits, nil
 }
 
+// logLimitsFailed logs a failed limits call, once each time its reason
+// changes, so that an account asked again and again with the same failure
+// does not fill the log (omp logs "Claude usage fetch error" as a warning;
+// issue #1198). A cached reason, given without a call, is not logged.
+func (s *Service) logLimitsFailed(ctx context.Context, id string, err, reason error) {
+	status := 0
+	if refused := (*limitsRefusedError)(nil); errors.As(err, &refused) {
+		status = refused.status
+	}
+
+	kind := limitsReason(reason)
+	key := kind + " " + strconv.Itoa(status)
+
+	changed := false
+	s.changeLimits(id, func(e *limitsEntry) { changed, e.failedAs = e.failedAs != key, key })
+
+	if !changed {
+		return
+	}
+
+	attrs := []any{
+		slog.String("event", "subscription.limits_failed"), slog.String("account_id", id),
+		slog.Int("status", status), slog.String("reason", kind), slog.String("error", err.Error()),
+	}
+	if resting := (*LimitsRestingError)(nil); errors.As(reason, &resting) {
+		attrs = append(attrs, slog.Time("retry_at", resting.Until))
+	}
+
+	s.logger.WarnContext(ctx, "an account's limits were not read", attrs...)
+}
+
+// limitsReason is the kind of a failed limits call: resting after a 429,
+// refused on a 401 or 403, or failed.
+func limitsReason(err error) string {
+	switch {
+	case errors.Is(err, ErrLimitsResting):
+		return "resting"
+	case errors.Is(err, ErrLimitsRefused):
+		return "refused"
+	default:
+		return "failed"
+	}
+}
+
 // orElse is the last reading of the call, or what was heard on an answer, or
-// the error. A window heard whose reset has passed has started again and is
-// left out: what it holds now is not known (inferred).
+// the error; a reading given in its place says the error as why it is not
+// fresh. A window heard whose reset has passed has started again and is left
+// out: what it holds now is not known (inferred).
 func (e limitsEntry) orElse(err error, now time.Time) (Limits, error) {
 	if e.read {
-		return e.limits, nil
+		earlier := e.limits
+		earlier.Stale = err
+
+		return earlier, nil
 	}
 
 	var still []Window
@@ -235,7 +360,7 @@ func (e limitsEntry) orElse(err error, now time.Time) (Limits, error) {
 	}
 
 	if len(still) > 0 {
-		return Limits{Windows: still, ReadAt: e.heard.ReadAt}, nil
+		return Limits{Windows: still, ReadAt: e.heard.ReadAt, Stale: err}, nil
 	}
 
 	return Limits{}, err
@@ -298,6 +423,7 @@ func (s *Service) NoteAnswer(runtime, accountID string, h http.Header) {
 
 	heard := Limits{Windows: windows, ReadAt: s.clock.Now()}
 	s.changeLimits(accountID, func(e *limitsEntry) { e.heard = heard })
+	s.noteLimitReading(accountID, windows, heard.ReadAt)
 }
 
 // LimitsInHeaders implements LimitHeaders: Anthropic names each unified
@@ -377,16 +503,30 @@ func getLimits(ctx context.Context, client *http.Client, endpoint string, header
 		}
 
 		// The vendor's message, as Orca reads it (claude-oauth-usage-error.ts,
-		// describeOAuthUsageError); cut short, since it is shown.
+		// describeOAuthUsageError); cut short, since it is shown. ChatGPT gives its code and message under detail,
+		// as for a deactivated workspace (openai/codex#19756; issue #1414): only those are kept, never the body.
 		var answer struct {
 			Error struct {
 				Message string `json:"message"`
 			} `json:"error"`
+			Detail json.RawMessage `json:"detail"`
 		}
 
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if json.Unmarshal(raw, &answer) == nil {
 			refused.said = clip(strings.TrimSpace(answer.Error.Message))
+
+			var detail struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+
+			if json.Unmarshal(answer.Detail, &detail) == nil {
+				refused.code = clip(strings.TrimSpace(detail.Code))
+				if refused.said == "" {
+					refused.said = clip(strings.TrimSpace(detail.Message))
+				}
+			}
 		}
 
 		return nil, refused
@@ -638,4 +778,50 @@ func resetTime(raw json.RawMessage) time.Time {
 	}
 
 	return at.UTC()
+}
+
+// CheckWorkspace reads an account's limits once, now, when the owner presses "Check again" on an account of a
+// deactivated workspace (issue #1414), and shows him the answer: a reading means ChatGPT answers for the workspace
+// again, ErrWorkspaceDeactivated that it still refuses it. It turns nothing on and takes nothing off: whether the
+// accounts serve again is the owner's choice (EnableAccount), since the workspace may come back on terms that rule
+// out its earlier use (inferred, the issue's row 4). A reading is kept as any other.
+func (s *Service) CheckWorkspace(ctx context.Context, id string) (Limits, error) {
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return Limits{}, err
+	}
+
+	reader, ok := s.vendors[a.Runtime].(LimitReader)
+	if !ok {
+		return Limits{}, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
+	}
+
+	token, err := s.usableToken(ctx, a)
+	if err != nil {
+		return Limits{}, err
+	}
+
+	now := s.clock.Now()
+
+	windows, err := reader.Limits(ctx, token)
+	if err != nil {
+		s.limitsMu.Lock()
+		entry := s.limits[id]
+		s.limitsMu.Unlock()
+
+		if errors.Is(err, ErrWorkspaceDeactivated) {
+			err = ErrWorkspaceDeactivated
+		}
+
+		return entry.orElse(err, now)
+	}
+
+	s.noteLimitReading(id, windows, s.clock.Now())
+
+	limits := Limits{Windows: windows, ReadAt: now}
+	s.changeLimits(id, func(e *limitsEntry) {
+		e.limits, e.read, e.restUntil, e.refused, e.failedAs = limits, true, time.Time{}, nil, ""
+	})
+
+	return limits, nil
 }

@@ -121,7 +121,8 @@ func (s *Server) RemoveAccount(ctx context.Context, req openapi.RemoveAccountReq
 // GetAccountLimits returns how much of an account's limits is used (issue
 // #199, decisions 7 and 8). The reading and its cache are the subscription
 // service's. An account with nothing to show is no error: the page shows the
-// account without its bars, as 9router's and Orca's do, and says why.
+// account without its bars, as 9router's and Orca's do, and says why. An
+// earlier reading given for a failed call says why too (issue #1198).
 func (s *Server) GetAccountLimits(ctx context.Context, req openapi.GetAccountLimitsRequestObject,
 ) (openapi.GetAccountLimitsResponseObject, error) {
 	out := openapi.AccountLimits{Windows: []openapi.AccountLimitWindow{}}
@@ -139,16 +140,7 @@ func (s *Server) GetAccountLimits(ctx context.Context, req openapi.GetAccountLim
 			return nil, err
 		}
 
-		why, detail := limitsUnavailable(err)
-		out.Unavailable = &why
-
-		if detail != "" {
-			out.Detail = &detail
-		}
-
-		if verify := (*subscription.VerificationError)(nil); errors.As(err, &verify) && verify.URL != "" {
-			out.VerificationUrl = &verify.URL
-		}
+		explainLimits(&out, err)
 
 		return openapi.GetAccountLimits200JSONResponse(out), nil
 	}
@@ -177,11 +169,66 @@ func (s *Server) RedeemAccountLimitReset(ctx context.Context, req openapi.Redeem
 	case errors.Is(err, subscription.ErrNoResets), errors.Is(err, subscription.ErrNothingToReset),
 		errors.Is(err, subscription.ErrUnknownReset), errors.Is(err, subscription.ErrNoResetClears),
 		errors.Is(err, subscription.ErrResetWait), errors.Is(err, subscription.ErrNoTokens),
-		errors.Is(err, subscription.ErrNoLimits):
+		errors.Is(err, subscription.ErrNoLimits), errors.Is(err, subscription.ErrWorkspaceDeactivated):
 		return nil, fmt.Errorf("%w: %w", orchestration.ErrConflict, err)
 	default:
 		return nil, fmt.Errorf("%w: %w", orchestration.ErrUnavailable, err)
 	}
+}
+
+// CheckAccountWorkspace is "Check again" on an account of a deactivated workspace (issue #1414): one limits call,
+// its answer shown, no account turned on. The owner turns the accounts on himself (EnableAccount), as the workspace
+// may come back on terms that rule out its earlier use (inferred, the issue's row 4).
+func (s *Server) CheckAccountWorkspace(ctx context.Context, req openapi.CheckAccountWorkspaceRequestObject,
+) (openapi.CheckAccountWorkspaceResponseObject, error) {
+	if s.accounts == nil {
+		return nil, fmt.Errorf("%w: accounts are not signed in on this control plane", orchestration.ErrUnavailable)
+	}
+
+	limits, err := s.accounts.CheckWorkspace(ctx, req.AccountId)
+	if err != nil {
+		if errors.Is(err, orchestration.ErrNotFound) {
+			return nil, err
+		}
+
+		out := openapi.AccountLimits{Windows: []openapi.AccountLimitWindow{}}
+		explainLimits(&out, err)
+
+		return openapi.CheckAccountWorkspace200JSONResponse(out), nil
+	}
+
+	return openapi.CheckAccountWorkspace200JSONResponse(toLimits(limits)), nil
+}
+
+// EndAccountUsageLimit puts an account that rests on a used-up limit back in use now, when its quota came back
+// another way than a reset used here (issue #1438). The subscription service reads its limits again first; a
+// reading that does not show the quota back, or a limit met meanwhile, changes nothing and is 409 with why.
+func (s *Server) EndAccountUsageLimit(ctx context.Context, req openapi.EndAccountUsageLimitRequestObject,
+) (openapi.EndAccountUsageLimitResponseObject, error) {
+	if s.accounts == nil {
+		return nil, fmt.Errorf("%w: accounts are not signed in on this control plane", orchestration.ErrUnavailable)
+	}
+
+	_, err := s.accounts.EndUsageLimit(ctx, req.AccountId)
+
+	switch {
+	case err == nil:
+	case errors.Is(err, orchestration.ErrNotFound), errors.Is(err, orchestration.ErrConflict):
+		return nil, err
+	case errors.Is(err, subscription.ErrNotResting), errors.Is(err, subscription.ErrQuotaNotBack),
+		errors.Is(err, subscription.ErrNoLimits), errors.Is(err, subscription.ErrNoTokens),
+		errors.Is(err, subscription.ErrWorkspaceDeactivated):
+		return nil, fmt.Errorf("%w: %w", orchestration.ErrConflict, err)
+	default:
+		return nil, fmt.Errorf("%w: %w", orchestration.ErrUnavailable, err)
+	}
+
+	a, err := s.account(ctx, req.AccountId)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.EndAccountUsageLimit200JSONResponse(a), nil
 }
 
 // toLimits is a reading as the API shows it.
@@ -211,18 +258,46 @@ func toLimits(limits subscription.Limits) openapi.AccountLimits {
 		out.Resets = &resets
 	}
 
+	if limits.Stale != nil {
+		explainLimits(&out, limits.Stale)
+	}
+
 	return out
 }
 
-// limitsUnavailable says why an account has no limits to show.
+// explainLimits says why a reading has no windows, or why its windows are an
+// earlier reading: the kind, the server's words and, for a rest, when the
+// vendor is asked again (CLIProxyAPI's status_message and next_retry).
+func explainLimits(out *openapi.AccountLimits, err error) {
+	why, detail := limitsUnavailable(err)
+	out.Unavailable = &why
+
+	if detail != "" {
+		out.Detail = &detail
+	}
+
+	if resting := (*subscription.LimitsRestingError)(nil); errors.As(err, &resting) {
+		out.RetryAt = &resting.Until
+	}
+
+	if verify := (*subscription.VerificationError)(nil); errors.As(err, &verify) && verify.URL != "" {
+		out.VerificationUrl = &verify.URL
+	}
+}
+
+// limitsUnavailable says why an account has no limits to show, or no fresh ones.
 func limitsUnavailable(err error) (openapi.AccountLimitsUnavailable, string) {
 	switch {
 	case errors.Is(err, subscription.ErrNoLimits):
 		return openapi.AccountLimitsUnavailableNotGiven, ""
+	case errors.Is(err, subscription.ErrWorkspaceDeactivated):
+		return openapi.AccountLimitsUnavailableWorkspaceDeactivated, ""
 	case errors.Is(err, subscription.ErrNoTokens):
 		return openapi.AccountLimitsUnavailableSignIn, ""
 	case errors.Is(err, subscription.ErrLimitsResting):
 		return openapi.AccountLimitsUnavailableResting, ""
+	case errors.Is(err, subscription.ErrLimitsRefused):
+		return openapi.AccountLimitsUnavailableRefused, err.Error()
 	case errors.As(err, new(*subscription.VerificationError)):
 		return openapi.AccountLimitsUnavailableVerification, err.Error()
 	default:
@@ -244,13 +319,17 @@ func (s *Server) ListGatewayModels(ctx context.Context, _ openapi.ListGatewayMod
 		return nil, err
 	}
 
-	for _, m := range models {
-		resolved, err := s.gatewayModels.Resolve(ctx, m)
-		if err != nil {
-			return nil, err
-		}
+	// Each model's attributes may read what its accounts are served: they read the accounts once for the whole list
+	// (issue #1582).
+	ctx = subscription.WithAccountsRead(ctx)
 
-		out.Data = append(out.Data, toGatewayModel(m, resolved))
+	resolved, err := s.gatewayModels.ResolveAll(ctx, models)
+	if err != nil {
+		return nil, err
+	}
+
+	for i, m := range models {
+		out.Data = append(out.Data, toGatewayModel(m, resolved[i]))
 	}
 
 	return out, nil
@@ -283,7 +362,7 @@ func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetG
 
 func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.GatewayModel {
 	out := openapi.GatewayModel{
-		Name: m.Name, UpdatedAt: m.UpdatedAt, Targets: []openapi.GatewayModelTarget{},
+		Name: m.Name, UpdatedAt: m.UpdatedAt, Targets: []openapi.GatewayModelTarget{}, Hidden: m.Hidden,
 		Attributes: openapi.GatewayModelAttributes{
 			ContextWindow: openapi.GatewayModelTokens{
 				Value: r.ContextWindow.Value, Source: openapi.GatewayModelSource(r.ContextWindow.Source),
@@ -367,8 +446,31 @@ func toAccount(a subscription.Account) openapi.Account {
 		Position: a.Position, CoolingUntil: a.CoolingUntil, TokenExpiresAt: a.AccessTokenExpiresAt,
 	}
 
+	if a.CoolingUntil != nil {
+		// Why it rests, in one closed set (issue #1305); unknown for a cooldown that names none.
+		code := openapi.CoolingCode(a.CoolingCode)
+		if !code.Valid() {
+			code = openapi.CoolingUnknown
+		}
+
+		out.CoolingCode = &code
+	}
+
 	if a.CoolingUntil != nil && a.CoolingReason != "" {
 		out.CoolingReason = &a.CoolingReason
+	}
+
+	// Taken out of use for a cause only the owner ends (issue #1414).
+	if code := openapi.AccountOffCode(a.OffCode); code.Valid() {
+		out.OffCode, out.OffAt = &code, a.OffAt
+		if a.OffReason != "" {
+			out.OffReason = &a.OffReason
+		}
+	}
+
+	// A Codex account's ChatGPT workspace, which its accounts share (issue #1414).
+	if a.Runtime == "codex" && a.ExternalID != "" {
+		out.Workspace = &a.ExternalID
 	}
 
 	if a.Email != "" {

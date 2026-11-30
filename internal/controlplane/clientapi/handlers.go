@@ -59,7 +59,7 @@ func (s *Server) CreateRun(ctx context.Context, req openapi.CreateRunRequestObje
 
 	nr := orchestration.NewRun{
 		Objective: req.Body.Objective, CreatedBy: tok.Name, Repo: val(req.Body.Repo), Base: val(req.Body.Base),
-		ChatID: chat, Uses: val(req.Body.Uses),
+		ChatID: chat, ChatNamed: val(req.Body.ChatId) != "", Uses: val(req.Body.Uses),
 	}
 	if tok.Kind == bearertoken.Coordinator || tok.Kind == bearertoken.Bot {
 		nr.CoordinatorTokenID = tok.ID
@@ -134,7 +134,7 @@ func (s *Server) GetRun(ctx context.Context, req openapi.GetRunRequestObject) (o
 	out := openapi.GetRun200JSONResponse{
 		Id: r.Id, Objective: r.Objective, Status: r.Status, CreatedBy: r.CreatedBy,
 		Repo: r.Repo, RepoHost: r.RepoHost, Base: r.Base,
-		CoordinatorTokenId: r.CoordinatorTokenId, ChatId: r.ChatId, Bot: r.Bot, CreatedAt: r.CreatedAt,
+		CoordinatorTokenId: r.CoordinatorTokenId, ChatId: r.ChatId, Bot: r.Bot, RoutedBy: r.RoutedBy, CreatedAt: r.CreatedAt,
 		UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt, ReviewStall: r.ReviewStall,
 		Tasks: make([]openapi.TaskDetail, 0, len(tasks)),
 	}
@@ -297,35 +297,19 @@ func (s *Server) ListTasks(ctx context.Context, req openapi.ListTasksRequestObje
 		return nil, err
 	}
 
-	tasks, err := s.svc.ListBoardTasks(ctx, since, val(req.Params.Limit))
+	tasks, runs, err := s.svc.ListBoardTasks(ctx, since, val(req.Params.Limit))
 	if err != nil {
 		return nil, err
 	}
 
 	out := openapi.ListTasks200JSONResponse{
-		Data: make([]openapi.TaskDetail, 0, len(tasks)), Runs: []openapi.Run{}, After: after,
+		Data: make([]openapi.TaskDetail, 0, len(tasks)), Runs: make([]openapi.Run, 0, len(runs)), After: after,
 	}
-	seen := map[string]bool{}
 
 	for _, t := range tasks {
-		detail, err := s.taskDetail(ctx, t)
-		if err != nil {
-			return nil, err
-		}
-
-		out.Data = append(out.Data, detail)
-
-		if seen[t.RunID] {
-			continue
-		}
-
-		seen[t.RunID] = true
-
-		run, err := s.svc.GetRun(ctx, t.RunID)
-		if err != nil {
-			return nil, err
-		}
-
+		out.Data = append(out.Data, toTaskDetail(t.Task, t.LatestDispatch, t.FollowUps))
+	}
+	for _, run := range runs {
 		out.Runs = append(out.Runs, toRun(run))
 	}
 
@@ -347,10 +331,11 @@ func (s *Server) CancelTask(ctx context.Context, req openapi.CancelTaskRequestOb
 	return openapi.CancelTask200JSONResponse(toTask(t)), nil
 }
 
-// ReopenTask gives a failed Task a new start.
+// ReopenTask gives a failed Task a new start. A Task its provider refused for its safety policy reopens only for the
+// owner (issue #1413).
 func (s *Server) ReopenTask(ctx context.Context, req openapi.ReopenTaskRequestObject,
 ) (openapi.ReopenTaskResponseObject, error) {
-	if err := s.svc.ReopenTask(ctx, req.TaskId); err != nil {
+	if err := s.svc.ReopenTask(ctx, req.TaskId, principal(ctx).Kind == bearertoken.Owner); err != nil {
 		return nil, err
 	}
 
@@ -425,8 +410,7 @@ func (s *Server) AnswerQuestion(ctx context.Context, req openapi.AnswerQuestionR
 		by = orchestration.AddressCoordinator
 	}
 
-	q, err := s.svc.AnswerQuestion(ctx, req.QuestionId, by,
-		orchestration.Answer{Option: req.Body.Option, Text: val(req.Body.Text)})
+	q, err := s.svc.AnswerQuestion(ctx, req.QuestionId, by, answerOf(*req.Body))
 	if err != nil {
 		return nil, err
 	}

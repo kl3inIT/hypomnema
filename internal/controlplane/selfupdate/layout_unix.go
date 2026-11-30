@@ -67,8 +67,11 @@ func (o Options) waitReady(ctx context.Context) error {
 	}
 }
 
-// waitTurns waits until no Bot's turn runs in the control plane, asking its control socket every TurnsEvery, for at
-// most TurnsWithin; then the update goes on. A control plane that does not answer, one from before the socket or one
+// waitTurns waits for Bots' turns, tool calls and renders to end, asking the control socket every TurnsEvery for
+// at most TurnsWithin. Then the update goes on, as OpenClaw's
+// update drains a Gateway's requests in flight before it restarts, for at most 5 minutes, then restarts anyway
+// (src/infra/restart-budget.ts:8 DEFAULT_RESTART_DEFERRAL_TIMEOUT_MS, src/gateway/server-reload-active-work.ts:38
+// "gateway request(s)", src/gateway/server-methods/update.ts:520; issue #1060). A control plane that does not answer, one from before the socket or one
 // that is down, is not waited for, as Hermes's updater takes a gateway whose control socket does not answer as one
 // it cannot drain (gateway/control_socket.py, query_gateway_control).
 func (o Options) waitTurns(ctx context.Context) {
@@ -84,30 +87,50 @@ func (o Options) waitTurns(ctx context.Context) {
 	deadline := time.Now().Add(within)
 	said := false
 
+	var last Turns
+
 	for {
-		chats, err := o.turns(ctx)
+		// Each question gets what is left of the wait at most: the last one does not run past the bound. None is
+		// asked once the bound has passed (a client's timeout of zero is none).
+		left := min(turnsAskWithin, time.Until(deadline))
+
+		var (
+			running Turns
+			err     error
+		)
+
+		if left > 0 {
+			running, err = o.turns(ctx, left)
+		} else {
+			running, err = last, context.DeadlineExceeded
+		}
 
 		switch {
-		case err != nil:
-			o.printf("not waiting for Bots' turns: the control plane did not say which run: %v\n", err)
+		case err != nil && said && !time.Now().Before(deadline):
+			o.printf("work still runs after %s, %s. Stopping the control plane\n", within, last)
 
 			return
-		case len(chats) == 0:
+		case err != nil:
+			o.printf("not waiting for work to end: the control plane did not say what runs: %v\n", err)
+
+			return
+		case !running.busy():
 			if said {
-				o.printf("no Bot's turn runs now\n")
+				o.printf("no Bot's turn, tool call or video render runs now\n")
 			}
 
 			return
 		case !time.Now().Before(deadline):
-			o.printf("Bots' turns still run after %s, in chats %s; they are cut, and continue after the update\n",
-				within, strings.Join(chats, ", "))
+			o.printf("work still runs after %s, %s. Stopping the control plane\n", within, running)
 
 			return
 		case !said:
-			o.printf("waiting up to %s for Bots' turns to end, in chats %s\n", within, strings.Join(chats, ", "))
+			o.printf("waiting up to %s for work to end, %s\n", within, running)
 
 			said = true
 		}
+
+		last = running
 
 		select {
 		case <-ctx.Done():
@@ -117,24 +140,28 @@ func (o Options) waitTurns(ctx context.Context) {
 	}
 }
 
-// turns asks the control socket which chats' turns run.
-func (o Options) turns(ctx context.Context) ([]string, error) {
-	resp, err := o.ask(ctx, http.MethodGet, PathTurns, nil, 5*time.Second)
+// turnsAskWithin bounds one question on the control socket.
+const turnsAskWithin = 5 * time.Second
+
+// turns asks the control socket what work is running, within the time given.
+func (o Options) turns(ctx context.Context, within time.Duration) (Turns, error) {
+	resp, err := o.ask(ctx, http.MethodGet, PathTurns, nil, within)
 	if err != nil {
-		return nil, err
+		return Turns{}, err
 	}
 	defer resp.Body.Close() //nolint:errcheck // read only
 
 	var t Turns
 	if err := json.NewDecoder(resp.Body).Decode(&t); err != nil {
-		return nil, fmt.Errorf("reading the answer of %s: %w", o.control(), err)
+		return Turns{}, fmt.Errorf("reading the answer of %s: %w", o.control(), err)
 	}
 
-	return t.Chats, nil
+	return t, nil
 }
 
-// begin has the control plane mark the update (PathUpdate). It answers once no pi start is under way, which takes
-// at most as long as pi takes to start.
+// begin has the control plane mark the update (PathUpdate). It answers once no pi is being installed, a moment: a pi
+// start under way no longer holds it up, and one that the update overlaps is stopped before it is given anything
+// (issue #1520, coordinator.BeginUpdate).
 func (o Options) begin(ctx context.Context, b Begin) error {
 	body, err := json.Marshal(b)
 	if err != nil {

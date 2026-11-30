@@ -1,6 +1,7 @@
 package inboxstore_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -41,7 +42,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -59,6 +60,20 @@ func newWorld(t *testing.T) *world {
 	require.NoError(t, err)
 	lan, err := s.PutBot(t.Context(), orchestration.Bot{Name: "lan"})
 	require.NoError(t, err)
+
+	// The Inbox's sources and evidence use these Connections in the scenarios below.
+	for _, c := range []orchestration.Connection{
+		{Integration: "zalo", Label: "main"},
+		{Integration: "whatsapp", Label: "main"},
+		{Integration: "telegram", Label: "main"},
+		{Integration: "lark", Label: "me"},
+		{Integration: "lark", Label: "work"},
+		{Integration: "google", Label: "work"},
+	} {
+		c.Secret = "conn-" + c.Integration + "-" + c.Label
+		_, err := s.SaveServiceConnection(t.Context(), c, nil)
+		require.NoError(t, err)
+	}
 
 	chat, err := s.CreateChat(t.Context(), kai.ID, "Kai")
 	require.NoError(t, err)
@@ -332,9 +347,11 @@ func TestTransitions(t *testing.T) {
 		}, storeerr.ErrForbidden, ""},
 		// doing → done: the Bot of the attempt, with evidence.
 		{"bot completes with evidence", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			return w.inbox.Done(t.Context(), inAttempt(bot(w.kai), w.doing(t)), inboxstore.Closing{
+			d := w.doing(t)
+
+			return w.inbox.Done(t.Context(), inAttempt(bot(w.kai), d), inboxstore.Closing{
 				DoneBy: inboxstore.Assignee{Kind: inboxstore.ABot, Name: w.kai}, How: inboxstore.ClosedByBot,
-				Evidence: prLink,
+				Evidence: w.ranFor(t, d, "run_done", "https://github.com/o/r/pull/1"),
 			})
 		}, nil, inboxstore.Done},
 		{"bot completes without evidence", func(t *testing.T, w *world) (inboxstore.Todo, error) {
@@ -364,16 +381,21 @@ func TestTransitions(t *testing.T) {
 				DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByHand})
 		}, nil, inboxstore.Done},
 		{"bot records for the owner", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			return w.inbox.Done(t.Context(), by(bot(w.lan), w.fromChat(t)), inboxstore.Closing{
+			return w.inbox.Done(t.Context(), by(bot(w.kai), w.fromChat(t)), inboxstore.Closing{
 				DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByHand,
 				Evidence: w.said,
 			})
 		}, nil, inboxstore.Done},
 		{"bot records for the owner without his message", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			return w.inbox.Done(t.Context(), by(bot(w.lan), w.fromChat(t)), inboxstore.Closing{
+			return w.inbox.Done(t.Context(), by(bot(w.kai), w.fromChat(t)), inboxstore.Closing{
 				DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByHand, Evidence: prLink,
 			})
 		}, storeerr.ErrInvalid, ""},
+		{"another bot records for the owner an item the first added", func(t *testing.T, w *world) (inboxstore.Todo, error) {
+			return w.inbox.Done(t.Context(), by(bot(w.lan), w.fromChat(t)), inboxstore.Closing{
+				DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByHand, Evidence: w.said,
+			})
+		}, storeerr.ErrForbidden, ""},
 		{"closed by AI is refused for now", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			return w.inbox.Done(t.Context(), by(owner, w.open(t)), inboxstore.Closing{
 				DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByAI})
@@ -383,13 +405,16 @@ func TestTransitions(t *testing.T) {
 			return w.inbox.Drop(t.Context(), by(owner, w.doing(t)), "No longer needed.", nil)
 		}, nil, inboxstore.Dropped},
 		{"bot drops for the owner", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			return w.inbox.Drop(t.Context(), by(bot(w.lan), w.fromChat(t)), "He said drop it.", w.said)
+			return w.inbox.Drop(t.Context(), by(bot(w.kai), w.fromChat(t)), "He said drop it.", w.said)
 		}, nil, inboxstore.Dropped},
+		{"another bot drops an item the first added", func(t *testing.T, w *world) (inboxstore.Todo, error) {
+			return w.inbox.Drop(t.Context(), by(bot(w.lan), w.fromChat(t)), "He said drop it.", w.said)
+		}, storeerr.ErrForbidden, ""},
 		{"drop without a reason", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			return w.inbox.Drop(t.Context(), by(owner, w.open(t)), " ", nil)
 		}, storeerr.ErrInvalid, ""},
 		{"bot drops without the owner's message", func(t *testing.T, w *world) (inboxstore.Todo, error) {
-			return w.inbox.Drop(t.Context(), by(bot(w.lan), w.fromChat(t)), "Not needed.", nil)
+			return w.inbox.Drop(t.Context(), by(bot(w.kai), w.fromChat(t)), "Not needed.", nil)
 		}, storeerr.ErrInvalid, ""},
 		// proposed/open → duplicate: the owner.
 		{"owner marks open duplicate", func(t *testing.T, w *world) (inboxstore.Todo, error) {
@@ -462,8 +487,13 @@ func TestTransitions(t *testing.T) {
 		}, storeerr.ErrForbidden, ""},
 		{"bot reassigns its item", func(t *testing.T, w *world) (inboxstore.Todo, error) {
 			return w.inbox.Edit(t.Context(), by(bot(w.kai), w.open(t)), inboxstore.Edit{
-				Assignee: &inboxstore.Assignee{Kind: inboxstore.Me}})
+				Assignee: &inboxstore.Assignee{Kind: inboxstore.Person, Name: "Lan"}})
 		}, storeerr.ErrForbidden, ""},
+		// A Bot hands its item back to the owner with the reply it drafted (issue #1004).
+		{"bot hands its item back to the owner", func(t *testing.T, w *world) (inboxstore.Todo, error) {
+			return w.inbox.Edit(t.Context(), by(bot(w.kai), w.open(t)), inboxstore.Edit{
+				Assignee: &inboxstore.Assignee{Kind: inboxstore.Me}})
+		}, nil, inboxstore.Open},
 	}
 
 	for _, tc := range cases {
@@ -999,11 +1029,11 @@ func TestABotRecordsForTheOwnerOnlyWithHisMessage(t *testing.T) {
 	require.NoError(t, err)
 
 	for name, evidence := range cases {
-		_, err := w.inbox.Done(ctx, by(bot(w.lan), item), inboxstore.Closing{
+		_, err := w.inbox.Done(ctx, by(bot(w.kai), item), inboxstore.Closing{
 			DoneBy: inboxstore.Assignee{Kind: inboxstore.Me}, How: inboxstore.ClosedByHand, Evidence: evidence})
 		require.ErrorIs(t, err, storeerr.ErrInvalid, "done with %s", name)
 
-		_, err = w.inbox.Drop(ctx, by(bot(w.lan), item), "He said drop it.", evidence)
+		_, err = w.inbox.Drop(ctx, by(bot(w.kai), item), "He said drop it.", evidence)
 		require.ErrorIs(t, err, storeerr.ErrInvalid, "dropped with %s", name)
 	}
 
@@ -1055,7 +1085,7 @@ func TestABotProposesFromLarkAndZalo(t *testing.T) {
 	for _, src := range []inboxstore.Source{
 		{Kind: inboxstore.FromLark, ID: "oc_123", Quote: "Gửi anh hợp đồng nhé",
 			Ref: &inboxstore.Link{Kind: inboxstore.LinkLarkMessage, Ref: "om_456"}},
-		{Kind: inboxstore.FromZalo, ID: "g_789", Account: "84901234567", Quote: "Mai họp lúc 9h",
+		{Kind: inboxstore.FromZalo, ID: "g_789", Account: "main", Quote: "Mai họp lúc 9h",
 			Ref: &inboxstore.Link{Kind: inboxstore.LinkZaloMessage, Ref: "1700000000000"}},
 	} {
 		td, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "Answer " + src.Kind,
@@ -1259,6 +1289,41 @@ func TestABotRecordsWhatTheOwnerToldItInItsChat(t *testing.T) {
 	assert.Equal(t, &me, closed.DoneBy)
 }
 
+// The store accepts Connection labels even when the input bypasses the Bot tool's ID mapping.
+func TestWhatsAppSourceRequiresAConnectionLabel(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "whatsapp", Label: "main", Account: "+84369230426", Secret: "conn-whatsapp-main",
+	}, nil)
+	require.NoError(t, err)
+
+	n := inboxstore.NewTodo{
+		Title: "Reply to Kai", State: inboxstore.Proposed, Assignee: me,
+		Source: inboxstore.Source{Kind: inboxstore.FromWhatsApp, ID: "8491@s.whatsapp.net", Account: "84369230426",
+			Ref: &inboxstore.Link{Kind: inboxstore.LinkWhatsAppMessage, Ref: "m1"}},
+	}
+	_, err = w.inbox.Create(ctx, bot(w.kai), n)
+	require.ErrorIs(t, err, storeerr.ErrInvalid)
+	require.ErrorContains(t, err, "main")
+
+	invalid := n.Source
+	n.Source.Account = "main"
+	item, err := w.inbox.Create(ctx, bot(w.kai), n)
+	require.NoError(t, err)
+	assert.Equal(t, "main", item.Source.Account)
+
+	for _, actor := range []inboxstore.Actor{owner, bot(w.kai)} {
+		latest, err := w.inbox.Get(ctx, item.ID)
+		require.NoError(t, err)
+		_, err = w.inbox.Edit(ctx, by(actor, latest), inboxstore.Edit{Source: &invalid})
+		require.ErrorIs(t, err, storeerr.ErrInvalid)
+		require.ErrorContains(t, err, "main")
+	}
+}
+
 // Scenario: a Zalo source names the owner's account, as the Zalo store keys a message by account, chat and id
 // (Codex review of #848, 2026-11-19): the same chat and message id in two accounts are two sources; a Zalo source
 // without its account, or another source with one, is refused.
@@ -1269,7 +1334,12 @@ func TestAZaloSourceNamesItsAccount(t *testing.T) {
 	w := newWorld(t)
 	ref := &inboxstore.Link{Kind: inboxstore.LinkZaloMessage, Ref: "1700000000000"}
 
-	for _, account := range []string{"84901234567", "84907654321"} {
+	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "zalo", Label: "other", Secret: "fixture",
+	}, nil)
+	require.NoError(t, err)
+
+	for _, account := range []string{"main", "other"} {
 		td, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "Answer Linh", State: inboxstore.Proposed,
 			Source:   inboxstore.Source{Kind: inboxstore.FromZalo, ID: "g_789", Account: account, Ref: ref},
 			Assignee: me})
@@ -1279,12 +1349,589 @@ func TestAZaloSourceNamesItsAccount(t *testing.T) {
 
 	for name, src := range map[string]inboxstore.Source{
 		"zalo without its account": {Kind: inboxstore.FromZalo, ID: "g_789", Ref: ref},
-		"lark with an account": {Kind: inboxstore.FromLark, ID: "oc_1", Account: "84901234567",
-			Ref: &inboxstore.Link{Kind: inboxstore.LinkLarkMessage, Ref: "om_1"}},
+		"whatsapp without its account": {Kind: inboxstore.FromWhatsApp, ID: "84901@s.whatsapp.net",
+			Ref: &inboxstore.Link{Kind: inboxstore.LinkWhatsAppMessage, Ref: "3EB0"}},
+		"telegram without its account": {Kind: inboxstore.FromTelegram, ID: "user:5550001",
+			Ref: &inboxstore.Link{Kind: inboxstore.LinkTelegramMessage, Ref: "42"}},
+		"telegram with a whatsapp message": {Kind: inboxstore.FromTelegram, ID: "user:5550001", Account: "main",
+			Ref: &inboxstore.Link{Kind: inboxstore.LinkWhatsAppMessage, Ref: "42"}},
 		"a routine with an account": {Kind: inboxstore.FromRoutine, ID: "rrn_1", Account: "84901234567"},
 	} {
 		_, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "Answer Linh", State: inboxstore.Proposed,
 			Source: src, Assignee: me})
 		require.ErrorIs(t, err, storeerr.ErrInvalid, name)
 	}
+}
+
+// Scenario: the owner's triage of 2026-11-20 (issue #966): a Bot in a Routine's run, or reading his Lark or Zalo
+// chats, opens an item only when it was asked directly or promised, with the quote and the reference to the
+// message; without one of them it may only propose. why_open is kept in the item and its created event, and is
+// refused where it means nothing.
+func TestARoutineOpensOnlyWhatIsClear(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+	ref := &inboxstore.Link{Kind: inboxstore.LinkLarkMessage, Ref: "om_456"}
+	lark := inboxstore.Source{Kind: inboxstore.FromLark, ID: "oc_123", Quote: "Anh check giúp em nhé", Ref: ref}
+	routine := inboxstore.Source{Kind: inboxstore.FromRoutine, ID: "rrn_1", Quote: "để em check",
+		Ref: &inboxstore.Link{Kind: inboxstore.LinkURL, Ref: "https://example.com/m/1"}}
+
+	create := func(actor inboxstore.Actor, state, why string, src inboxstore.Source) (inboxstore.Todo, error) {
+		return w.inbox.Create(ctx, actor, inboxstore.NewTodo{Title: "Check the invoice", State: state, WhyOpen: why,
+			Source: src, Assignee: me})
+	}
+
+	noQuote := routine
+	noQuote.Quote = "  "
+	noRef := routine
+	noRef.Ref = nil
+
+	for _, c := range []struct {
+		name  string
+		why   string
+		src   inboxstore.Source
+		state string
+		want  error
+	}{
+		{"open without why_open", "", routine, inboxstore.Open, storeerr.ErrForbidden},
+		{"open without a quote", inboxstore.AskedDirectly, noQuote, inboxstore.Open, storeerr.ErrForbidden},
+		{"open without a reference", inboxstore.Promised, noRef, inboxstore.Open, storeerr.ErrForbidden},
+		{"an unknown reason", "urgent", routine, inboxstore.Open, storeerr.ErrInvalid},
+		{"why_open on a proposal", inboxstore.Promised, routine, inboxstore.Proposed, storeerr.ErrInvalid},
+		{"why_open from a chat", inboxstore.Promised, inboxstore.Source{Kind: inboxstore.FromChat, ID: w.chat},
+			inboxstore.Open, storeerr.ErrInvalid},
+		{"proposed without why_open", "", noRef, inboxstore.Proposed, nil},
+		{"asked directly at Lark", inboxstore.AskedDirectly, lark, inboxstore.Open, nil},
+		{"promised in a run", inboxstore.Promised, routine, inboxstore.Open, nil},
+	} {
+		td, err := create(bot(w.kai), c.state, c.why, c.src)
+		if c.want != nil {
+			require.ErrorIs(t, err, c.want, c.name)
+
+			continue
+		}
+
+		require.NoError(t, err, c.name)
+		assert.Equal(t, c.state, td.State, c.name)
+		assert.Equal(t, c.why, td.WhyOpen, c.name)
+
+		var after map[string]any
+		require.NoError(t, json.Unmarshal(td.Events[0].After, &after))
+
+		if c.why == "" {
+			assert.Nil(t, after["why_open"], c.name)
+		} else {
+			assert.Equal(t, c.why, after["why_open"], "%s: the created event records why", c.name)
+		}
+	}
+
+	_, err := w.inbox.Create(ctx, owner, inboxstore.NewTodo{Title: "Pay", State: inboxstore.Open,
+		WhyOpen: inboxstore.Promised, Source: inboxstore.Source{Kind: inboxstore.ByHand}, Assignee: me})
+	require.ErrorIs(t, err, storeerr.ErrInvalid, "the owner's own item says no why")
+}
+
+// Scenario: a proposal nobody touched for StaleAfter is stale (issue #966): it leaves List unless asked for and is
+// not counted by NeedsYou, nor listed by its filter; it stays proposed with its history. One touched since it was
+// made, one younger than StaleAfter, and an open item as old are not stale.
+func TestAnUntouchedProposalGoesStale(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	untouched := w.proposed(t)
+	touched := w.proposed(t)
+	open := w.fromChat(t)
+
+	w.clock.now = t0.Add(time.Hour)
+	note := "Linh asked again."
+	touched, err := w.inbox.Edit(ctx, by(owner, touched), inboxstore.Edit{Notes: &note})
+	require.NoError(t, err)
+
+	listed := func(f inboxstore.Filter) []string {
+		t.Helper()
+
+		page, err := w.inbox.List(ctx, f, "", 0)
+		require.NoError(t, err)
+		assert.Equal(t, len(page.Items), page.Total, "the total counts what the filter lists")
+
+		return idsOf(page.Items)
+	}
+
+	w.clock.now = t0.Add(inboxstore.StaleAfter - time.Millisecond)
+	assert.ElementsMatch(t, []string{untouched.ID, touched.ID, open.ID}, listed(inboxstore.Filter{}),
+		"just younger than StaleAfter")
+	n, err := w.inbox.NeedsYou(ctx, w.clock.now)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+
+	w.clock.now = t0.Add(inboxstore.StaleAfter)
+	assert.ElementsMatch(t, []string{touched.ID, open.ID}, listed(inboxstore.Filter{}))
+	assert.ElementsMatch(t, []string{untouched.ID, touched.ID, open.ID}, listed(inboxstore.Filter{WithStale: true}))
+	assert.Equal(t, []string{touched.ID}, listed(inboxstore.Filter{NeedsYou: true}))
+	assert.Equal(t, []string{touched.ID}, listed(inboxstore.Filter{NeedsYou: true, WithStale: true}),
+		"a stale proposal never needs the owner")
+
+	n, err = w.inbox.NeedsYou(ctx, w.clock.now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	got, err := w.inbox.Get(ctx, untouched.ID)
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Proposed, got.State, "neither accepted nor dropped")
+	assert.Len(t, got.Events, 1)
+	assert.True(t, got.Stale)
+
+	page, err := w.inbox.List(ctx, inboxstore.Filter{WithStale: true}, "", 0)
+	require.NoError(t, err)
+
+	for _, td := range page.Items {
+		assert.Equal(t, td.ID == untouched.ID, td.Stale, "only the untouched proposal is stale")
+	}
+
+	// Accepted, it is open and in sight again.
+	_, err = w.inbox.Accept(ctx, by(owner, got))
+	require.NoError(t, err)
+	assert.Contains(t, listed(inboxstore.Filter{}), untouched.ID)
+}
+
+// sentMessages is what the server keeps of the owner's own accounts: messages by service, account, chat and id.
+type sentMessages map[string]inboxstore.SentMessage
+
+func (m sentMessages) SentMessage(_ context.Context, service, account, chat, id string,
+) (inboxstore.SentMessage, error) {
+	got, ok := m[service+"/"+account+"/"+chat+"/"+id]
+	if !ok {
+		return inboxstore.SentMessage{}, storeerr.ErrNotFound
+	}
+
+	return got, nil
+}
+
+// Asker and Members of the server that keeps only messages: who asked and who is in a chat cannot be read.
+func (sentMessages) Asker(context.Context, string, string, string, string) ([]string, error) {
+	return nil, storeerr.ErrNotFound
+}
+
+func (sentMessages) Members(context.Context, string, string, string) (inboxstore.ChatMembers, error) {
+	return inboxstore.ChatMembers{}, storeerr.ErrUnavailable
+}
+
+// withMembers is that server where who asked, by service, account, chat and message, and who is in each chat, by
+// service, account and chat, can be read too.
+type withMembers struct {
+	sentMessages
+
+	askers  map[string][]string
+	members map[string]inboxstore.ChatMembers
+}
+
+func (w withMembers) Asker(_ context.Context, service, account, chat, id string) ([]string, error) {
+	got, ok := w.askers[service+"/"+account+"/"+chat+"/"+id]
+	if !ok {
+		return nil, storeerr.ErrNotFound
+	}
+
+	return got, nil
+}
+
+func (w withMembers) Members(_ context.Context, service, account, chat string) (inboxstore.ChatMembers, error) {
+	got, ok := w.members[service+"/"+account+"/"+chat]
+	if !ok {
+		return inboxstore.ChatMembers{}, storeerr.ErrUnavailable
+	}
+
+	return got, nil
+}
+
+// replyTo is "Reply to Lan", a reply owed in Lan's chat at a messaging service, found by kai in a Routine's run.
+func (w *world) replyTo(t *testing.T, service string) inboxstore.Todo {
+	t.Helper()
+
+	kind := map[string]string{inboxstore.FromZalo: inboxstore.LinkZaloMessage,
+		inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppMessage,
+		inboxstore.FromTelegram: inboxstore.LinkTelegramMessage}[service]
+
+	td, err := w.inbox.Create(t.Context(), bot(w.kai), inboxstore.NewTodo{
+		Title: "Reply to Lan", State: inboxstore.Open, WhyOpen: inboxstore.AskedDirectly, Assignee: me,
+		Source: inboxstore.Source{Kind: service, ID: "lan", Account: "main", Quote: "Anh xem giúp em?",
+			Ref: &inboxstore.Link{Kind: kind, Ref: "asked"}},
+	})
+	require.NoError(t, err)
+
+	return td
+}
+
+// Scenario: issue #1004, section 4, and Telegram's (issue #1410). A reply owed in a Zalo, WhatsApp or Telegram chat closes when kai records for the owner
+// the message he sent in that chat after the item was made, with that message as its evidence; the message of
+// someone else, one in another chat or of another account, one older than the item, or one the server does not
+// keep is refused and writes nothing. Without a way to read what he sent, nothing is closed so.
+func TestTheOwnersSentMessageClosesTheReply(t *testing.T) {
+	t.Parallel()
+
+	for _, service := range []string{inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromTelegram} {
+		t.Run(service, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			w := newWorld(t)
+			sentKind := map[string]string{inboxstore.FromZalo: inboxstore.LinkZaloSent,
+				inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppSent, inboxstore.FromTelegram: inboxstore.LinkTelegramSent}[service]
+			sent := func(account, chat, id string) []inboxstore.Link {
+				return []inboxstore.Link{{Kind: sentKind, Ref: id, Account: account, Chat: chat}}
+			}
+			closing := func(evidence []inboxstore.Link) inboxstore.Closing {
+				return inboxstore.Closing{DoneBy: me, How: inboxstore.ClosedByBot, Evidence: evidence}
+			}
+
+			item := w.replyTo(t, service)
+
+			_, err := w.inbox.Done(ctx, by(bot(w.kai), item), closing(sent("main", "lan", "mine")))
+			require.ErrorIs(t, err, storeerr.ErrUnavailable, "no store of what he sent")
+
+			later, earlier := t0.Add(time.Minute), t0.Add(-time.Minute)
+			w.inbox.WithSent(sentMessages{
+				service + "/main/lan/mine":   {Chat: "lan", At: later, FromMe: true},
+				service + "/main/lan/hers":   {Chat: "lan", At: later},
+				service + "/main/lan/before": {Chat: "lan", At: earlier, FromMe: true},
+				service + "/main/hoa/mine":   {Chat: "hoa", At: later, FromMe: true},
+				service + "/work/lan/mine":   {Chat: "lan", At: later, FromMe: true},
+			})
+
+			for name, evidence := range map[string][]inboxstore.Link{
+				"Lan's own message":              sent("main", "lan", "hers"),
+				"his message from before":        sent("main", "lan", "before"),
+				"his message in another chat":    sent("main", "hoa", "mine"),
+				"his message of another account": sent("work", "lan", "mine"),
+				"a message the server lacks":     sent("main", "lan", "gone"),
+			} {
+				_, err := w.inbox.Done(ctx, by(bot(w.kai), item), closing(evidence))
+				require.ErrorIs(t, err, storeerr.ErrInvalid, name)
+			}
+
+			w.unchanged(t, item)
+
+			done, err := w.inbox.Done(ctx, by(bot(w.kai), item), closing(sent("main", "lan", "mine")))
+			require.NoError(t, err)
+			assert.Equal(t, inboxstore.Done, done.State)
+			assert.Equal(t, &me, done.DoneBy, "the owner answered; kai recorded it")
+			assert.Equal(t, sent("main", "lan", "mine"), done.Evidence)
+
+			other := w.replyTo(t, service)
+			_, err = w.inbox.Done(ctx, by(bot(w.lan), other), closing(sent("main", "lan", "mine")))
+			require.ErrorIs(t, err, storeerr.ErrForbidden, "another Bot does not close kai's item")
+		})
+	}
+}
+
+// Scenario: issue #1163. Lan asks the owner in her direct chat and he answers her in a group of the same account
+// where she is a member: kai records it with his message there, and the item closes, its closing saying the group.
+// His message in a group without her, in a group whose members cannot be read, of another account or service, or
+// older than the item, is refused and writes nothing.
+func TestTheOwnersAnswerInAGroupWhereTheAskerIsClosesTheReply(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+	service := inboxstore.FromWhatsApp
+	item := w.replyTo(t, service)
+
+	later, earlier := t0.Add(time.Minute), t0.Add(-time.Minute)
+	mine := inboxstore.SentMessage{At: later, FromMe: true}
+	in := func(chat string, m inboxstore.SentMessage) inboxstore.SentMessage { m.Chat = chat; return m }
+	w.inbox.WithSent(withMembers{
+		sentMessages: sentMessages{
+			service + "/main/team/mine":             in("team", mine),
+			service + "/main/team/before":           {Chat: "team", At: earlier, FromMe: true},
+			service + "/main/others/mine":           in("others", mine),
+			service + "/main/unreadable/mine":       in("unreadable", mine),
+			service + "/work/team/mine":             in("team", mine),
+			inboxstore.FromZalo + "/main/team/mine": in("team", mine),
+		},
+		askers: map[string][]string{service + "/main/lan/asked": {"84911111111@s.whatsapp.net", "1684@lid"}},
+		members: map[string]inboxstore.ChatMembers{
+			service + "/main/team":   {Name: "Nhóm dự án", IDs: []string{"84922222222@s.whatsapp.net", "1684@lid"}},
+			service + "/main/others": {Name: "Khác", IDs: []string{"84922222222@s.whatsapp.net"}},
+			service + "/work/team":   {Name: "Nhóm dự án", IDs: []string{"1684@lid"}},
+		},
+	})
+
+	closing := func(kind, account, chat, id string) inboxstore.Closing {
+		return inboxstore.Closing{DoneBy: me, How: inboxstore.ClosedByBot,
+			Evidence: []inboxstore.Link{{Kind: kind, Ref: id, Account: account, Chat: chat}}}
+	}
+	sent := inboxstore.LinkWhatsAppSent
+
+	for name, cl := range map[string]inboxstore.Closing{
+		"a group without Lan":              closing(sent, "main", "others", "mine"),
+		"a group whose members are unread": closing(sent, "main", "unreadable", "mine"),
+		"his message from before":          closing(sent, "main", "team", "before"),
+		"another account's group":          closing(sent, "work", "team", "mine"),
+		"another service's group":          closing(inboxstore.LinkZaloSent, "main", "team", "mine"),
+	} {
+		_, err := w.inbox.Done(ctx, by(bot(w.kai), item), cl)
+		require.ErrorIs(t, err, storeerr.ErrInvalid, name)
+	}
+
+	w.unchanged(t, item)
+
+	done, err := w.inbox.Done(ctx, by(bot(w.kai), item), closing(sent, "main", "team", "mine"))
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Done, done.State)
+	assert.Equal(t, closing(sent, "main", "team", "mine").Evidence, done.Evidence)
+
+	got, err := w.inbox.Get(ctx, done.ID)
+	require.NoError(t, err)
+
+	closed := got.Events[len(got.Events)-1]
+	assert.Equal(t, inboxstore.EventState, closed.Kind)
+	var after map[string]any
+	require.NoError(t, json.Unmarshal(closed.After, &after))
+	assert.Equal(t, "Nhóm dự án", after["answered_in"], "the closing says the group he answered in")
+}
+
+// Scenario: issue #1004, section 3. kai drafts the reply on its item and hands it back to the owner: the item, his
+// own, needs him with its draft even before it is due; a Bot gives an item to no one else.
+func TestADraftHandedBackNeedsTheOwner(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+	item := w.open(t)
+
+	n, err := w.inbox.NeedsYou(ctx, t0)
+	require.NoError(t, err)
+	require.Zero(t, n)
+
+	draft := "Dạ em gửi anh hợp đồng ạ."
+	got, err := w.inbox.Edit(ctx, by(bot(w.kai), item), inboxstore.Edit{Draft: &draft, Assignee: &me})
+	require.NoError(t, err)
+	assert.Equal(t, draft, got.Draft)
+	assert.Equal(t, me, got.Assignee)
+
+	n, err = w.inbox.NeedsYou(ctx, t0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	page, err := w.inbox.List(ctx, inboxstore.Filter{NeedsYou: true}, "", 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, draft, page.Items[0].Draft)
+
+	_, err = w.inbox.Edit(ctx, by(bot(w.kai), got), inboxstore.Edit{Draft: &draft,
+		Assignee: &inboxstore.Assignee{Kind: inboxstore.ABot, Name: w.lan}})
+	require.ErrorIs(t, err, storeerr.ErrForbidden)
+}
+
+// Scenario: issue #1004, section 4, for Lark, whose source names its account only optionally. The owner's sent
+// message is evidence only in the item's own account: a Lark item without one is never closed by a lark_sent,
+// whatever account it names, since another Connection in the same group could show it; an item with its account
+// closes only with that account's message.
+func TestALarkReplyClosesOnlyWithItsOwnAccountsMessage(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+	later := t0.Add(time.Minute)
+	w.inbox.WithSent(sentMessages{
+		inboxstore.FromLark + "/me/oc_pmo/mine":   {Chat: "oc_pmo", At: later, FromMe: true},
+		inboxstore.FromLark + "/work/oc_pmo/mine": {Chat: "oc_pmo", At: later, FromMe: true},
+	})
+
+	reply := func(account string) inboxstore.Todo {
+		td, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{
+			Title: "Reply to the PMO group", State: inboxstore.Open, WhyOpen: inboxstore.AskedDirectly, Assignee: me,
+			Source: inboxstore.Source{Kind: inboxstore.FromLark, ID: "oc_pmo", Account: account,
+				Quote: "@Đạt check giúp?", Ref: &inboxstore.Link{Kind: inboxstore.LinkLarkMessage, Ref: "om_asked"}},
+		})
+		require.NoError(t, err)
+
+		return td
+	}
+	closing := func(account string) inboxstore.Closing {
+		return inboxstore.Closing{DoneBy: me, How: inboxstore.ClosedByBot, Evidence: []inboxstore.Link{
+			{Kind: inboxstore.LinkLarkSent, Ref: "mine", Account: account, Chat: "oc_pmo"},
+		}}
+	}
+
+	unbound := reply("")
+	for _, account := range []string{"me", "work"} {
+		_, err := w.inbox.Done(ctx, by(bot(w.kai), unbound), closing(account))
+		require.ErrorIs(t, err, storeerr.ErrInvalid, "an item without its account is not closed by %s's message",
+			account)
+	}
+
+	w.unchanged(t, unbound)
+
+	bound := reply("me")
+	_, err := w.inbox.Done(ctx, by(bot(w.kai), bound), closing("work"))
+	require.ErrorIs(t, err, storeerr.ErrInvalid, "another Connection's message")
+
+	done, err := w.inbox.Done(ctx, by(bot(w.kai), bound), closing("me"))
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Done, done.State)
+}
+
+// Scenario: issue #1105, section 2. A Bot that read the owner's Gmail adds an item that names his Google account,
+// the thread and the mail it came from; one that read a meeting names the meeting and, when the action has one, its
+// line. Both are kept as given and listed by their source, and open only when the Bot says why, as every source it
+// reads. A Gmail item without its account or its mail, or a meeting item with another kind of reference or an
+// account, is refused.
+func TestAMailAndAMeetingAreSources(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	mail := inboxstore.Source{Kind: inboxstore.FromGmail, ID: "18c2f0a9b1d2e3f4", Account: "work",
+		Quote: "Could you confirm the PoC scope by Friday?", Ref: &inboxstore.Link{Kind: inboxstore.LinkMail,
+			Ref: "18c2f0a9b1d2e3f5", Label: "Alibaba Cloud"}}
+	meeting := inboxstore.Source{Kind: inboxstore.FromMeeting, ID: "mtg_1", Quote: "Để em check tiles.",
+		Ref: &inboxstore.Link{Kind: inboxstore.LinkMeetingLine, Ref: "mtg_1/12"}}
+	noLine := inboxstore.Source{Kind: inboxstore.FromMeeting, ID: "mtg_1", Quote: "Lan sends the deck."}
+
+	for _, src := range []inboxstore.Source{mail, meeting, noLine} {
+		td, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "From " + src.Kind,
+			State: inboxstore.Proposed, Source: src, Assignee: me})
+		require.NoError(t, err, src.Kind)
+		assert.Equal(t, src, td.Source)
+	}
+
+	for _, src := range []inboxstore.Source{mail, meeting} {
+		_, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "Open from " + src.Kind,
+			State: inboxstore.Open, Source: src, Assignee: me})
+		require.ErrorIs(t, err, storeerr.ErrForbidden, "open from %s without why", src.Kind)
+
+		td, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "Open from " + src.Kind,
+			State: inboxstore.Open, Source: src, Assignee: me, WhyOpen: inboxstore.Promised})
+		require.NoError(t, err, src.Kind)
+		assert.Equal(t, inboxstore.Promised, td.WhyOpen)
+	}
+
+	for kind, want := range map[string]int{inboxstore.FromGmail: 2, inboxstore.FromMeeting: 3} {
+		page, err := w.inbox.List(ctx, inboxstore.Filter{SourceKind: kind}, "", 0)
+		require.NoError(t, err)
+		assert.Equal(t, want, page.Total, kind)
+	}
+
+	noAccount := mail
+	noAccount.Account = ""
+	noMail := mail
+	noMail.Ref = nil
+	lineAsURL := meeting
+	lineAsURL.Ref = &inboxstore.Link{Kind: inboxstore.LinkURL, Ref: "https://example.com"}
+	meetingAccount := meeting
+	meetingAccount.Account = "work"
+
+	for name, src := range map[string]inboxstore.Source{
+		"gmail without its account": noAccount, "gmail without its mail": noMail,
+		"a meeting with another reference": lineAsURL, "a meeting with an account": meetingAccount,
+	} {
+		_, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: name, State: inboxstore.Proposed,
+			Source: src, Assignee: me})
+		require.ErrorIs(t, err, storeerr.ErrInvalid, name)
+	}
+}
+
+// Scenario: issue #1105, section 1. A Bot points an item it added in its chat at the Zalo message it came from: the
+// item keeps its state, and the change is an event with the source before and after. A source only the token gives
+// (a chat, a Routine's run, the owner's hand) is never set by an edit, and a Bot does not repoint another Bot's item.
+func TestABotPointsItsItemAtWhereItCameFrom(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+	td := w.fromChat(t)
+
+	zalo := inboxstore.Source{Kind: inboxstore.FromZalo, ID: "g_laura", Account: "main",
+		Quote: "tầm chiều tối em gửi cô cái báo cáo", Ref: &inboxstore.Link{Kind: inboxstore.LinkZaloMessage, Ref: "z_20"}}
+
+	moved, err := w.inbox.Edit(ctx, by(bot(w.kai), td), inboxstore.Edit{Source: &zalo})
+	require.NoError(t, err)
+	assert.Equal(t, zalo, moved.Source)
+	assert.Equal(t, inboxstore.Open, moved.State)
+
+	last := moved.Events[len(moved.Events)-1]
+	assert.Equal(t, inboxstore.EventEdited, last.Kind)
+	assert.JSONEq(t, `{"source_kind":"zalo","source_id":"g_laura","source_account":"main",`+
+		`"source_quote":"tầm chiều tối em gửi cô cái báo cáo","source_ref":{"kind":"zalo_message","ref":"z_20"}}`,
+		string(last.After))
+
+	for _, kind := range []string{inboxstore.FromChat, inboxstore.FromRoutine, inboxstore.ByHand} {
+		_, err := w.inbox.Edit(ctx, by(bot(w.kai), moved), inboxstore.Edit{Source: &inboxstore.Source{Kind: kind,
+			ID: "chat_x"}})
+		require.ErrorIs(t, err, storeerr.ErrInvalid, kind)
+	}
+
+	_, err = w.inbox.Edit(ctx, by(bot(w.lan), moved), inboxstore.Edit{Source: &zalo})
+	require.ErrorIs(t, err, storeerr.ErrForbidden, "another Bot's item")
+}
+
+// Scenario: issue #1119, item 4: the owner corrects what a Bot did. Before the last triage run he added an item; since
+// then he added another by hand, dropped one the Bot proposed and edited a third, and the Bot changed a fourth itself.
+// Listed by what the owner changed since that run: the three he touched since, whatever their state, each with only
+// his own changes since, oldest first, so the next run learns the rule it missed; not the one he touched before, nor
+// the one only the Bot changed.
+func TestTheOwnersChangesSinceAMoment(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	before := w.open(t)
+	w.clock.now = w.clock.now.Add(time.Minute)
+	since := w.clock.now
+
+	dropped := w.proposed(t)
+	edited := w.fromChat(t)
+	botOnly := w.fromChat(t)
+	byHand := w.open(t)
+
+	w.clock.now = w.clock.now.Add(time.Minute)
+	_, err := w.inbox.Drop(ctx, by(owner, dropped), "Not mine: Linh's mail goes to Lan.", nil)
+	require.NoError(t, err)
+
+	title := "Renew the passport before the Singapore trip"
+	_, err = w.inbox.Edit(ctx, by(owner, edited), inboxstore.Edit{Title: &title})
+	require.NoError(t, err)
+
+	notes := "Office hours are 8 to 5."
+	_, err = w.inbox.Edit(ctx, by(bot(w.kai), botOnly), inboxstore.Edit{Notes: &notes})
+	require.NoError(t, err)
+
+	page, err := w.inbox.List(ctx, inboxstore.Filter{OwnerChangedSince: since}, "", 0)
+	require.NoError(t, err)
+
+	got := map[string]inboxstore.Todo{}
+	for _, td := range page.Items {
+		got[td.ID] = td
+	}
+
+	assert.Equal(t, 3, page.Total)
+	assert.ElementsMatch(t, []string{dropped.ID, edited.ID, byHand.ID}, keysOf(got))
+	assert.NotContains(t, got, before.ID, "changed before the moment")
+	assert.NotContains(t, got, botOnly.ID, "only the Bot changed it")
+
+	assert.Equal(t, inboxstore.Dropped, got[dropped.ID].State, "a closed item is listed too")
+	require.Len(t, got[dropped.ID].Events, 1)
+	assert.Equal(t, inboxstore.EventState, got[dropped.ID].Events[0].Kind)
+	assert.Equal(t, owner, got[dropped.ID].Events[0].Actor)
+	assert.Contains(t, string(got[dropped.ID].Events[0].After), "Linh's mail goes to Lan")
+
+	require.Len(t, got[edited.ID].Events, 1, "the Bot's create is not his change")
+	assert.Equal(t, inboxstore.EventEdited, got[edited.ID].Events[0].Kind)
+	assert.Contains(t, string(got[edited.ID].Events[0].After), "Singapore trip")
+
+	require.Len(t, got[byHand.ID].Events, 1)
+	assert.Equal(t, inboxstore.EventCreated, got[byHand.ID].Events[0].Kind)
+}
+
+func keysOf(m map[string]inboxstore.Todo) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+
+	return out
 }

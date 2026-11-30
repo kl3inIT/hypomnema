@@ -39,7 +39,7 @@ func routineFlags(fs *flag.FlagSet) {
 		"approval counts, up to 1800 a request: a script running `hypomnema bigquery query --timeout 10m` "+
 		"needs 2520")
 	fs.String("summary", "", "what the work is, in one line")
-	fs.String("access", "", "full or read (owner only; read is for prompts without a script)")
+	fs.String("access", "", "full or read (owner only; read is for a prompt, and its check reads as its runs do)")
 	fs.String("chat", "", "the chat the routine is made in: where its results and a failure are told")
 	fs.Bool("quiet", false, "a run's result is not told in that chat")
 	jsonFlag(fs)
@@ -507,7 +507,8 @@ func routinesRevoke(ctx context.Context, e *env, fs *flag.FlagSet) error {
 // (deploy/coordinator/hypomnema-routine). It asks the control plane for what
 // the Routine's starting run runs, which is given once a run, writes the
 // script into the Bot's routines directory and the run's key beside it, and
-// prints the file's name and the seconds it may run, one a line. The control
+// prints the file's name, the seconds it may run, and 1 when the run catches
+// up a run a restart cut (issue #1170) or 0, one a line. The control
 // plane's text is what runs, so the file is what the owner read. The key is
 // never printed: the tools a script calls read it from its file.
 func routinesScript(ctx context.Context, e *env, fs *flag.FlagSet) error {
@@ -545,7 +546,12 @@ func routinesScript(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
-	e.printf("%s\n%d\n", name, launch.TimeoutSeconds)
+	resumed := 0
+	if launch.Resumed != nil && *launch.Resumed {
+		resumed = 1
+	}
+
+	e.printf("%s\n%d\n%d\n", name, launch.TimeoutSeconds, resumed)
 
 	return nil
 }

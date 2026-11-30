@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, RotateCw } from "lucide-react"
+import { ArrowLeft, ArrowRight, RotateCw, X } from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -32,6 +32,9 @@ import {
   type ViewInput,
   type Viewport,
 } from "./stream"
+import { elsewhereLine, ownerTab, useBrowser } from "./browser-state"
+import { copyText } from "./copy-text"
+import { nextControl, type ControlEvent, type OwnerControl } from "./sign-in-state"
 import { createFramePainter, createViewClient, type ViewClient } from "./stream-client"
 
 // A zero-width space kept in the hidden input, so that a phone's Backspace has something to delete.
@@ -62,11 +65,27 @@ function usePageVisible() {
 // License 2.0): a canvas fitted with `object-contain`, pointer events mapped through the letterbox, one merged
 // move and one merged wheel a frame, a hidden text area that holds the keys' focus, Shift+Escape to leave the
 // page. The address row is T3 Code's PreviewChromeRow. The control button and what it says are OpenMausBot's
-// (ChromeRow.tsx); control is taken only by that button, as in T3 Code. Left out, since the control plane sends
-// none of it: the agent's pointer, dialogs, file choosers, downloads and the clipboard. The tab fills the pane as
-// T3 Code's does: the pane's size goes to the control plane as it settles, which gives the tab its shape at least
-// a desktop wide (OpenMausBot's fill), and the picture is scaled into the pane.
-export function BrowserView({ tab, label }: { tab: string; label: string }) {
+// (ChromeRow.tsx); control is taken only by that button, as in T3 Code, but for a sign-in (below). What the page
+// copied after the owner's copy key is written to the device's clipboard, and shown in a notice with a Copy button
+// when the device refuses it, as OpenMausBot's onClipboard and its notice do (StreamSurface.tsx), with the text
+// shown to select as its setup command is (issue #1375). Left out, since the control plane sends none of it: the
+// agent's pointer, dialogs, file choosers and downloads. The tab fills the pane as T3 Code's does: the pane's size
+// goes to the control plane as it settles, which gives the tab its shape at least a desktop wide (OpenMausBot's
+// fill), and the picture is scaled into the pane.
+//
+// A sign-in dialog shows the owner's tab with `signIn` (issue #1536): the tab takes the pane's own size, as T3 Code's
+// does, so the site shows at its real size; each new `take` asks for control once the view is connected, as
+// OpenMausBot's BrowserPanel takes the browser for a sign-in (its signIn nonce); onControl hears how control stands;
+// and the view gives control back as it closes. An agent's tab is never taken this way.
+export function BrowserView({
+  tab,
+  label,
+  signIn,
+}: {
+  tab: string
+  label: string
+  signIn?: { take: number; onControl: (control: OwnerControl["state"]) => void }
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const client = useRef<ViewClient | null>(null)
@@ -80,6 +99,8 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
   const [url, setUrl] = useState("")
   const [ended, setEnded] = useState<Ended | null>(null)
   const [attempt, setAttempt] = useState(0)
+  // What the page copied that this device refused to take: shown until it is copied or closed, never kept.
+  const [refused, setRefused] = useState<string | null>(null)
 
   const pendingMove = useRef<ViewInput | null>(null)
   const pendingWheel = useRef<Extract<ViewInput, { type: "wheel" }> | null>(null)
@@ -89,9 +110,28 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
   const clicks = useRef<Record<MouseButton, number>>({ left: 0, middle: 0, right: 0, none: 0 })
   const touch = useRef<{ id: number; x: number; y: number; panning: boolean } | null>(null)
   const keySent = useRef(false)
+  // How control stands for a sign-in, who hears it, and the take last asked for.
+  const owner = useRef<OwnerControl>({ state: "connecting", had: false })
+  const heard = useRef(signIn?.onControl)
+  const taken = useRef(0)
+  const own = signIn !== undefined && tab === ownerTab
+  const signingIn = useRef(own)
+  const take = own ? signIn.take : 0
+  useEffect(() => {
+    heard.current = signIn?.onControl
+    signingIn.current = own
+  })
+  const tell = useCallback((event: ControlEvent) => {
+    const next = nextControl(owner.current, event)
+    if (next.state !== owner.current.state) heard.current?.(next.state)
+    owner.current = next
+  }, [])
 
   const hint = useId()
   const you = controller === "you"
+  // Control is one tab's (issue #1113): the view of a tab the owner does not hold says which others he does.
+  const elsewhere = useBrowser().data?.tabs
+  const heldElsewhere = you ? null : elsewhereLine(elsewhere, tab)
   const pageVisible = usePageVisible()
   // A page nobody looks at takes no frames, unless its owner holds the browser (OpenMausBot's BrowserPanel).
   const watching = pageVisible || you
@@ -122,6 +162,16 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
     input.current?.blur()
   }, [])
 
+  // A sign-in's view gives control back as it closes (issue #1536). Declared before the effect that opens the view:
+  // React runs a component's cleanups in order, so this one runs while the view's WebSocket is still open.
+  useEffect(
+    () => () => {
+      if (signingIn.current && control.current === "you")
+        client.current?.send({ type: "releaseControl" })
+    },
+    [],
+  )
+
   useEffect(() => {
     if (!watching || !canvas.current) return
 
@@ -139,6 +189,7 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
             control.current = null
             setController(null)
             clearInput()
+            tell("disconnected")
           }
         },
         onFrame: (jpeg) => painter.paint(jpeg),
@@ -147,8 +198,15 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
           control.current = who
           setController(who)
           if (who !== "you") clearInput()
+          tell(who)
         },
         onUrl: setUrl,
+        // A device may refuse a write that comes after the key press; the notice's Copy button is a fresh press.
+        onClipboard: (text) => {
+          void copyText(text).then((result) => {
+            if (result === "failed") setRefused(text)
+          })
+        },
         onGone: () => setEnded({ kind: "gone" }),
         onRefused: (message) => setEnded({ kind: "refused", message }),
       },
@@ -165,9 +223,20 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
       setConnected(false)
       setHasFrame(false)
       setController(null)
+      setRefused(null)
       clearInput()
+      tell("disconnected")
     }
-  }, [tab, attempt, watching, clearInput])
+  }, [tab, attempt, watching, clearInput, tell])
+
+  // A sign-in's take, once the view knows who controls: sent once for each take asked for, never again on a
+  // reconnect, which finds the owner's hold as it was.
+  useEffect(() => {
+    if (!take || controller === null || taken.current === take) return
+    taken.current = take
+    if (controller === "you") return
+    tell(send({ type: "takeControl" }) ? "take" : "unsent")
+  }, [take, controller, send, tell])
 
   // Observes the pane's size and sends it as it settles, at most every 150 ms (T3 Code's RESIZE_THROTTLE_MS).
   useEffect(() => {
@@ -183,7 +252,12 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
       const height = Math.round(rect.height)
       if (width < 1 || height < 1 || sent === `${width}x${height}`) return
       sent = `${width}x${height}`
-      client.current?.send({ type: "resize", width, height })
+      client.current?.send({
+        type: "resize",
+        width,
+        height,
+        ...(signingIn.current && { own: true }),
+      })
     }
     const observer = new ResizeObserver(() => {
       if (timer === null) timer = setTimeout(measure, sent === "" ? 0 : 150)
@@ -418,12 +492,21 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
       <AddressRow
         url={url}
         you={you}
+        own={tab === ownerTab}
         controller={controller}
         onNavigate={(to) => send({ type: "navigate", url: to })}
         onHistory={(delta) => send({ type: "history", delta })}
         onReload={() => send({ type: "reload" })}
-        onControl={() => send({ type: you ? "releaseControl" : "takeControl" })}
+        onControl={() => {
+          if (you) tell("handBack")
+          send({ type: you ? "releaseControl" : "takeControl" })
+        }}
       />
+      {heldElsewhere && (
+        <output className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
+          {heldElsewhere}
+        </output>
+      )}
       <div className="relative min-h-0 flex-1 bg-black">
         <canvas
           ref={canvas}
@@ -476,6 +559,17 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
             Connecting…
           </output>
         )}
+        {refused !== null && (
+          <CopyNotice
+            text={refused}
+            onCopy={() => {
+              void copyText(refused).then((result) => {
+                if (result === "copied") setRefused(null)
+              })
+            }}
+            onClose={() => setRefused(null)}
+          />
+        )}
         {ended && (
           <div
             role="alert"
@@ -501,11 +595,55 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
   )
 }
 
+// CopyNotice holds what the page copied when this device refused to take it: the text, to select, and a Copy
+// button (OpenMausBot's clipboard notice, src/components/browser/StreamSurface.tsx).
+function CopyNotice({
+  text,
+  onCopy,
+  onClose,
+}: {
+  text: string
+  onCopy: () => void
+  onClose: () => void
+}) {
+  const title = useId()
+
+  return (
+    <output
+      aria-labelledby={title}
+      className="absolute inset-x-3 bottom-3 z-10 mx-auto flex max-w-lg flex-col gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-lg"
+    >
+      <div className="flex items-start gap-2">
+        <p className="min-w-0 flex-1">
+          <span id={title} className="font-medium">
+            Copied from the page
+          </span>
+          <span className="block text-muted-foreground">
+            This device did not let the page's text onto its clipboard. Copy it here.
+          </span>
+        </p>
+        <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+      <code className="max-h-24 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all select-all">
+        {text}
+      </code>
+      <div className="flex justify-end">
+        <Button size="sm" onClick={onCopy}>
+          Copy
+        </Button>
+      </div>
+    </output>
+  )
+}
+
 // AddressRow is the row above the picture: back, forward, reload, the address, and who controls. Everything but
 // the control button needs control.
 function AddressRow({
   url,
   you,
+  own,
   controller,
   onNavigate,
   onHistory,
@@ -514,6 +652,8 @@ function AddressRow({
 }: {
   url: string
   you: boolean
+  // own says the tab is the owner's own, which no agent drives: only watched, as OpenMausBot's "Watching".
+  own: boolean
   controller: Controller | null
   onNavigate: (url: string) => void
   onHistory: (delta: number) => void
@@ -583,14 +723,16 @@ function AddressRow({
               ? "Connecting…"
               : you
                 ? "You have control ·"
-                : "Agents have control ·"}
+                : own
+                  ? "Watching ·"
+                  : "Its agent has control ·"}
           </span>
           {you ? "Hand back" : "Take control"}
         </TooltipTrigger>
         <TooltipContent>
           {you
-            ? "Every agent's browser tools are paused while you have control. Control goes back after five minutes without input."
-            : "Take control to click and type. Every agent's browser tools pause meanwhile."}
+            ? "This tab's agent is paused while you have control; the other tabs go on. Control goes back after five minutes without input."
+            : "Take control to click and type in this tab. Only its agent's browser tools pause meanwhile."}
         </TooltipContent>
       </Tooltip>
     </div>

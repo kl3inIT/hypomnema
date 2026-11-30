@@ -15,6 +15,8 @@ type GatewayAudioProvider struct {
 	TtsPosition sql.NullInt64
 	UpdatedAt   int64
 	Voice       string
+	TtsModel    string
+	SttModel    string
 }
 
 type GatewayImageProvider struct {
@@ -25,19 +27,23 @@ type GatewayImageProvider struct {
 }
 
 type GatewayKey struct {
-	ID              string
-	Name            string
-	KeyHash         string
-	Models          string
-	CreatedAt       int64
-	RevokedAt       sql.NullInt64
-	DispatchID      sql.NullString
-	ChatID          sql.NullString
-	KeyPrefix       string
-	BotID           sql.NullString
-	Endpoints       sql.NullString
-	SecretVersionID sql.NullString
-	MaskedValue     string
+	ID                 string
+	Name               string
+	KeyHash            string
+	Models             string
+	CreatedAt          int64
+	RevokedAt          sql.NullInt64
+	DispatchID         sql.NullString
+	ChatID             sql.NullString
+	KeyPrefix          string
+	BotID              sql.NullString
+	Endpoints          sql.NullString
+	SecretVersionID    sql.NullString
+	MaskedValue        string
+	RevokeReason       sql.NullString
+	LastUsedAt         sql.NullInt64
+	CoordinatorTokenID sql.NullString
+	OwnAccounts        int64
 }
 
 type GatewayModel struct {
@@ -103,4 +109,5 @@ type GatewayUsageDaily struct {
 	MeasuredPromptTokens  int64
 	MeasuredCachedTokens  int64
 	NoAccount             int64
+	PolicyRefusals        int64
 }

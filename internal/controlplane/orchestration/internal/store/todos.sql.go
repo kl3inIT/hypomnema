@@ -10,6 +10,80 @@ import (
 	"database/sql"
 )
 
+const clearTodoChats = `-- name: ClearTodoChats :exec
+UPDATE todos SET chat_id = NULL WHERE chat_id = ?1
+`
+
+// A chat deleted is no item's own chat any more.
+func (q *Queries) ClearTodoChats(ctx context.Context, chatID sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, clearTodoChats, chatID)
+	return err
+}
+
+const countAttemptPullRequest = `-- name: CountAttemptPullRequest :one
+SELECT count(*) FROM runs r JOIN tasks t ON t.run_id = r.id JOIN dispatches d ON d.task_id = t.id
+WHERE r.bot_id = CAST(?1 AS TEXT)
+  AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
+  AND (r.id = CAST(?2 AS TEXT) OR (r.chat_id = CAST(?3 AS TEXT) AND r.created_at >= ?4))
+  AND (EXISTS (SELECT 1 FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url = CAST(?5 AS TEXT))
+    OR (json_valid(d.result) AND EXISTS (SELECT 1 FROM json_each(d.result, '$.evidence') e
+        WHERE json_extract(e.value, '$.kind') = 'pull_request' AND json_extract(e.value, '$.ref') = CAST(?5 AS TEXT))))
+`
+
+type CountAttemptPullRequestParams struct {
+	Bot      string
+	WorkRun  string
+	WorkChat string
+	Since    int64
+	Url      string
+}
+
+// Whether a pull request is the work of a Bot's attempt at an Inbox item (issue #1206): one that a task of a Run of
+// the attempt (as CountAttemptRun) gave as evidence when it finished, or that was looked up for one of its dispatches.
+// A review task's report names the pull request it reviewed, not one it opened: it is left out, as the pull requests
+// the control plane follows leave it out (pullrequests.go, reviewerProfile).
+func (q *Queries) CountAttemptPullRequest(ctx context.Context, arg CountAttemptPullRequestParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAttemptPullRequest,
+		arg.Bot,
+		arg.WorkRun,
+		arg.WorkChat,
+		arg.Since,
+		arg.Url,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countAttemptRun = `-- name: CountAttemptRun :one
+SELECT count(*) FROM runs
+WHERE id = ?1 AND bot_id = CAST(?2 AS TEXT)
+  AND (id = CAST(?3 AS TEXT) OR (chat_id = CAST(?4 AS TEXT) AND created_at >= ?5))
+`
+
+type CountAttemptRunParams struct {
+	ID       string
+	Bot      string
+	WorkRun  string
+	WorkChat string
+	Since    int64
+}
+
+// Whether a Run is the work of a Bot's attempt at an Inbox item (issue #1206): the attempt's own Run, or a Run of that
+// Bot reporting to the attempt's chat that was made since the attempt started.
+func (q *Queries) CountAttemptRun(ctx context.Context, arg CountAttemptRunParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAttemptRun,
+		arg.ID,
+		arg.Bot,
+		arg.WorkRun,
+		arg.WorkChat,
+		arg.Since,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countDuplicatesOf = `-- name: CountDuplicatesOf :one
 SELECT count(*) FROM todos WHERE duplicate_of = ?1 AND state = 'duplicate'
 `
@@ -22,20 +96,51 @@ func (q *Queries) CountDuplicatesOf(ctx context.Context, id sql.NullString) (int
 	return count, err
 }
 
+const countOwnerAsks = `-- name: CountOwnerAsks :one
+SELECT CAST(
+  (SELECT count(*) FROM approvals a
+    WHERE a.status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.approval_id = a.id AND t.state = 'review'
+        AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?1 AS INTEGER))))
+  + (SELECT count(*) FROM questions q WHERE q.status = 'open' AND q.addressed_to = 'owner')
+AS INTEGER) AS asks
+`
+
+// What else waits on the owner in the Inbox's Needs you (issue #1093): the pending Approvals and the open questions
+// workers asked him. An Approval that a to-do in review waits for is counted once, as that to-do, unless the to-do
+// is snoozed.
+func (q *Queries) CountOwnerAsks(ctx context.Context, now int64) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOwnerAsks, now)
+	var asks int64
+	err := row.Scan(&asks)
+	return asks, err
+}
+
 const countTodos = `-- name: CountTodos :one
 SELECT count(*) FROM todos t
 WHERE (CAST(?1 AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(?2 AS TEXT))))
   AND (CAST(?3 AS TEXT) = '' OR (t.assignee_kind = ?3 AND t.assignee = ?4))
   AND (CAST(?5 AS TEXT) = '' OR t.source_kind = ?5)
-  AND (CAST(?6 AS INTEGER) = 0 OR t.due_at >= CAST(?7 AS INTEGER))
-  AND (CAST(?8 AS INTEGER) = 0 OR t.due_at < CAST(?9 AS INTEGER))
-  AND (CAST(?10 AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?11 AS INTEGER))
-  AND (CAST(?12 AS INTEGER) = 0 OR (
+  AND (CAST(?6 AS TEXT) = ''
+    OR (CAST(?6 AS TEXT) = 'none' AND t.project_id IS NULL)
+    OR (CAST(?6 AS TEXT) = 'one' AND t.project_id = CAST(?7 AS TEXT)))
+  AND (CAST(?8 AS INTEGER) = 0 OR t.due_at >= CAST(?9 AS INTEGER))
+  AND (CAST(?10 AS INTEGER) = 0 OR t.due_at < CAST(?11 AS INTEGER))
+  AND (CAST(?12 AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
+  AND (CAST(?14 AS INTEGER) = 1
+    OR NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER)))
+  AND (CAST(?16 AS INTEGER) = 0 OR (
         t.state NOT IN ('done', 'dropped', 'duplicate')
-    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?11 AS INTEGER))
+    AND NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER))
+    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
     AND (t.state = 'proposed'
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
-      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?11 AS INTEGER)))))
+      OR (t.assignee_kind = 'me' AND t.draft <> '')
+      OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
+  AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
+        WHERE e.todo_id = t.id AND e.actor_kind = CAST(?17 AS TEXT) AND e.at >= CAST(?18 AS INTEGER)))
 `
 
 type CountTodosParams struct {
@@ -44,13 +149,19 @@ type CountTodosParams struct {
 	AssigneeKind string
 	Assignee     string
 	SourceKind   string
+	ProjectKind  string
+	Project      string
 	HasDueFrom   int64
 	DueFrom      int64
 	HasDueTo     int64
 	DueTo        int64
 	WithSnoozed  int64
 	Now          int64
+	WithStale    int64
+	StaleBefore  int64
 	NeedsYou     int64
+	ChangedBy    string
+	ChangedSince int64
 }
 
 // How many items match the filter of ListTodos, every page together.
@@ -61,21 +172,80 @@ func (q *Queries) CountTodos(ctx context.Context, arg CountTodosParams) (int64, 
 		arg.AssigneeKind,
 		arg.Assignee,
 		arg.SourceKind,
+		arg.ProjectKind,
+		arg.Project,
 		arg.HasDueFrom,
 		arg.DueFrom,
 		arg.HasDueTo,
 		arg.DueTo,
 		arg.WithSnoozed,
 		arg.Now,
+		arg.WithStale,
+		arg.StaleBefore,
 		arg.NeedsYou,
+		arg.ChangedBy,
+		arg.ChangedSince,
 	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
+const deleteChatDepartment = `-- name: DeleteChatDepartment :exec
+DELETE FROM todo_chat_departments
+WHERE source_kind = ?1 AND source_account = ?2 AND source_id = ?3
+`
+
+type DeleteChatDepartmentParams struct {
+	SourceKind    string
+	SourceAccount string
+	SourceID      string
+}
+
+// The owner took an item read in a chat out of any department: the chat is in none.
+func (q *Queries) DeleteChatDepartment(ctx context.Context, arg DeleteChatDepartmentParams) error {
+	_, err := q.db.ExecContext(ctx, deleteChatDepartment, arg.SourceKind, arg.SourceAccount, arg.SourceID)
+	return err
+}
+
+const getBotLiveChat = `-- name: GetBotLiveChat :one
+SELECT c.id FROM chats c
+JOIN bots b ON b.id = c.bot_id
+WHERE c.bot_id = ?1
+ORDER BY c.id = b.main_chat DESC, c.updated_at DESC, c.id
+LIMIT 1
+`
+
+// A chat of a Bot that is still there, its main chat first, else the one updated last (issue #1207): every chat of
+// a Bot reads its one folder, so a comment's files are read through it once the chat the comment named is deleted.
+func (q *Queries) GetBotLiveChat(ctx context.Context, botID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getBotLiveChat, botID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getChatDepartment = `-- name: GetChatDepartment :one
+SELECT department_id FROM todo_chat_departments
+WHERE source_kind = ?1 AND source_account = ?2 AND source_id = ?3
+`
+
+type GetChatDepartmentParams struct {
+	SourceKind    string
+	SourceAccount string
+	SourceID      string
+}
+
+// The department the owner put a chat of his accounts in (issue #1206), by the source of an item read there.
+func (q *Queries) GetChatDepartment(ctx context.Context, arg GetChatDepartmentParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getChatDepartment, arg.SourceKind, arg.SourceAccount, arg.SourceID)
+	var department_id string
+	err := row.Scan(&department_id)
+	return department_id, err
+}
+
 const getTodo = `-- name: GetTodo :one
-SELECT id, revision, title, notes, done_when, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at FROM todos WHERE id = ?1
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE id = ?1
 `
 
 func (q *Queries) GetTodo(ctx context.Context, id string) (Todo, error) {
@@ -87,6 +257,7 @@ func (q *Queries) GetTodo(ctx context.Context, id string) (Todo, error) {
 		&i.Title,
 		&i.Notes,
 		&i.DoneWhen,
+		&i.Draft,
 		&i.DueKind,
 		&i.DueDate,
 		&i.DueZone,
@@ -122,12 +293,19 @@ func (q *Queries) GetTodo(ctx context.Context, id string) (Todo, error) {
 		&i.IdempotencyHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WhyOpen,
+		&i.ChatID,
+		&i.PassedBy,
+		&i.Priority,
+		&i.PriorityReason,
+		&i.ProjectID,
+		&i.NotPassed,
 	)
 	return i, err
 }
 
 const getTodoByIdempotencyKey = `-- name: GetTodoByIdempotencyKey :one
-SELECT id, revision, title, notes, done_when, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at FROM todos WHERE idempotency_key = ?1
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE idempotency_key = ?1
 `
 
 func (q *Queries) GetTodoByIdempotencyKey(ctx context.Context, idempotencyKey sql.NullString) (Todo, error) {
@@ -139,6 +317,7 @@ func (q *Queries) GetTodoByIdempotencyKey(ctx context.Context, idempotencyKey sq
 		&i.Title,
 		&i.Notes,
 		&i.DoneWhen,
+		&i.Draft,
 		&i.DueKind,
 		&i.DueDate,
 		&i.DueZone,
@@ -174,8 +353,27 @@ func (q *Queries) GetTodoByIdempotencyKey(ctx context.Context, idempotencyKey sq
 		&i.IdempotencyHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.WhyOpen,
+		&i.ChatID,
+		&i.PassedBy,
+		&i.Priority,
+		&i.PriorityReason,
+		&i.ProjectID,
+		&i.NotPassed,
 	)
 	return i, err
+}
+
+const getTodoChatBot = `-- name: GetTodoChatBot :one
+SELECT bot_id FROM chats WHERE id = ?1
+`
+
+// The Bot of a chat, read for an item's own chat: none when the chat was deleted.
+func (q *Queries) GetTodoChatBot(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getTodoChatBot, id)
+	var bot_id string
+	err := row.Scan(&bot_id)
+	return bot_id, err
 }
 
 const getTodoChatMessage = `-- name: GetTodoChatMessage :one
@@ -196,13 +394,165 @@ func (q *Queries) GetTodoChatMessage(ctx context.Context, seq int64) (GetTodoCha
 	return i, err
 }
 
+const getTodoGitHubCall = `-- name: GetTodoGitHubCall :one
+SELECT delivery, todo_id, repository, number, kind, comment_id, reply_to, login, url, replied_at, reply_url, created_at, closed_revision, closed_state, closed_reason, closed_evidence FROM todo_github_calls WHERE delivery = ?1
+`
+
+// A call of the GitHub App by its delivery (issue #1232): one delivered again is handled once.
+func (q *Queries) GetTodoGitHubCall(ctx context.Context, delivery string) (TodoGithubCall, error) {
+	row := q.db.QueryRowContext(ctx, getTodoGitHubCall, delivery)
+	var i TodoGithubCall
+	err := row.Scan(
+		&i.Delivery,
+		&i.TodoID,
+		&i.Repository,
+		&i.Number,
+		&i.Kind,
+		&i.CommentID,
+		&i.ReplyTo,
+		&i.Login,
+		&i.Url,
+		&i.RepliedAt,
+		&i.ReplyUrl,
+		&i.CreatedAt,
+		&i.ClosedRevision,
+		&i.ClosedState,
+		&i.ClosedReason,
+		&i.ClosedEvidence,
+	)
+	return i, err
+}
+
+const getTodoOfApproval = `-- name: GetTodoOfApproval :one
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE approval_id = ?1 AND state = 'review'
+`
+
+// The item that waits for an Approval.
+func (q *Queries) GetTodoOfApproval(ctx context.Context, approvalID sql.NullString) (Todo, error) {
+	row := q.db.QueryRowContext(ctx, getTodoOfApproval, approvalID)
+	var i Todo
+	err := row.Scan(
+		&i.ID,
+		&i.Revision,
+		&i.Title,
+		&i.Notes,
+		&i.DoneWhen,
+		&i.Draft,
+		&i.DueKind,
+		&i.DueDate,
+		&i.DueZone,
+		&i.DueAt,
+		&i.OverdueAt,
+		&i.AssigneeKind,
+		&i.Assignee,
+		&i.State,
+		&i.SnoozedUntil,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.SourceAccount,
+		&i.SourceQuote,
+		&i.SourceRef,
+		&i.CreatedByKind,
+		&i.CreatedBy,
+		&i.WorkAttempt,
+		&i.WorkKind,
+		&i.WorkID,
+		&i.WorkBot,
+		&i.WorkStartedAt,
+		&i.ApprovalID,
+		&i.DoneByKind,
+		&i.DoneBy,
+		&i.RecordedByKind,
+		&i.RecordedBy,
+		&i.ClosedHow,
+		&i.CloseReason,
+		&i.Evidence,
+		&i.ClosedAt,
+		&i.DuplicateOf,
+		&i.IdempotencyKey,
+		&i.IdempotencyHash,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WhyOpen,
+		&i.ChatID,
+		&i.PassedBy,
+		&i.Priority,
+		&i.PriorityReason,
+		&i.ProjectID,
+		&i.NotPassed,
+	)
+	return i, err
+}
+
+const getTodoOfAttempt = `-- name: GetTodoOfAttempt :one
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE work_attempt = ?1 AND state IN ('doing', 'review')
+`
+
+// The item a Bot's attempt is on.
+func (q *Queries) GetTodoOfAttempt(ctx context.Context, workAttempt sql.NullString) (Todo, error) {
+	row := q.db.QueryRowContext(ctx, getTodoOfAttempt, workAttempt)
+	var i Todo
+	err := row.Scan(
+		&i.ID,
+		&i.Revision,
+		&i.Title,
+		&i.Notes,
+		&i.DoneWhen,
+		&i.Draft,
+		&i.DueKind,
+		&i.DueDate,
+		&i.DueZone,
+		&i.DueAt,
+		&i.OverdueAt,
+		&i.AssigneeKind,
+		&i.Assignee,
+		&i.State,
+		&i.SnoozedUntil,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.SourceAccount,
+		&i.SourceQuote,
+		&i.SourceRef,
+		&i.CreatedByKind,
+		&i.CreatedBy,
+		&i.WorkAttempt,
+		&i.WorkKind,
+		&i.WorkID,
+		&i.WorkBot,
+		&i.WorkStartedAt,
+		&i.ApprovalID,
+		&i.DoneByKind,
+		&i.DoneBy,
+		&i.RecordedByKind,
+		&i.RecordedBy,
+		&i.ClosedHow,
+		&i.CloseReason,
+		&i.Evidence,
+		&i.ClosedAt,
+		&i.DuplicateOf,
+		&i.IdempotencyKey,
+		&i.IdempotencyHash,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WhyOpen,
+		&i.ChatID,
+		&i.PassedBy,
+		&i.Priority,
+		&i.PriorityReason,
+		&i.ProjectID,
+		&i.NotPassed,
+	)
+	return i, err
+}
+
 const insertTodo = `-- name: InsertTodo :exec
-INSERT INTO todos (id, title, notes, done_when, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind,
-                   assignee, state, source_kind, source_id, source_account, source_quote, source_ref,
-                   created_by_kind, created_by, idempotency_key, idempotency_hash, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-        ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-        ?19, ?20, ?21, ?22, ?22)
+INSERT INTO todos (id, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind,
+                   assignee, passed_by, state, source_kind, source_id, source_account, source_quote, source_ref,
+                   created_by_kind, created_by, why_open, priority, priority_reason, project_id, idempotency_key,
+                   idempotency_hash, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+        ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
+        ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?28)
 `
 
 type InsertTodoParams struct {
@@ -210,6 +560,7 @@ type InsertTodoParams struct {
 	Title           string
 	Notes           string
 	DoneWhen        string
+	Draft           string
 	DueKind         string
 	DueDate         sql.NullString
 	DueZone         sql.NullString
@@ -217,6 +568,7 @@ type InsertTodoParams struct {
 	OverdueAt       sql.NullInt64
 	AssigneeKind    string
 	Assignee        string
+	PassedBy        sql.NullString
 	State           string
 	SourceKind      string
 	SourceID        string
@@ -225,6 +577,10 @@ type InsertTodoParams struct {
 	SourceRef       sql.NullString
 	CreatedByKind   string
 	CreatedBy       string
+	WhyOpen         sql.NullString
+	Priority        int64
+	PriorityReason  string
+	ProjectID       sql.NullString
 	IdempotencyKey  sql.NullString
 	IdempotencyHash sql.NullString
 	Now             int64
@@ -236,6 +592,7 @@ func (q *Queries) InsertTodo(ctx context.Context, arg InsertTodoParams) error {
 		arg.Title,
 		arg.Notes,
 		arg.DoneWhen,
+		arg.Draft,
 		arg.DueKind,
 		arg.DueDate,
 		arg.DueZone,
@@ -243,6 +600,7 @@ func (q *Queries) InsertTodo(ctx context.Context, arg InsertTodoParams) error {
 		arg.OverdueAt,
 		arg.AssigneeKind,
 		arg.Assignee,
+		arg.PassedBy,
 		arg.State,
 		arg.SourceKind,
 		arg.SourceID,
@@ -251,6 +609,10 @@ func (q *Queries) InsertTodo(ctx context.Context, arg InsertTodoParams) error {
 		arg.SourceRef,
 		arg.CreatedByKind,
 		arg.CreatedBy,
+		arg.WhyOpen,
+		arg.Priority,
+		arg.PriorityReason,
+		arg.ProjectID,
 		arg.IdempotencyKey,
 		arg.IdempotencyHash,
 		arg.Now,
@@ -286,6 +648,300 @@ func (q *Queries) InsertTodoEvent(ctx context.Context, arg InsertTodoEventParams
 		arg.After,
 	)
 	return err
+}
+
+const insertTodoGitHubCall = `-- name: InsertTodoGitHubCall :exec
+INSERT INTO todo_github_calls (delivery, todo_id, repository, number, kind, comment_id, reply_to, login, url,
+                               created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+`
+
+type InsertTodoGitHubCallParams struct {
+	Delivery   string
+	TodoID     string
+	Repository string
+	Number     int64
+	Kind       string
+	CommentID  int64
+	ReplyTo    int64
+	Login      string
+	Url        string
+	Now        int64
+}
+
+func (q *Queries) InsertTodoGitHubCall(ctx context.Context, arg InsertTodoGitHubCallParams) error {
+	_, err := q.db.ExecContext(ctx, insertTodoGitHubCall,
+		arg.Delivery,
+		arg.TodoID,
+		arg.Repository,
+		arg.Number,
+		arg.Kind,
+		arg.CommentID,
+		arg.ReplyTo,
+		arg.Login,
+		arg.Url,
+		arg.Now,
+	)
+	return err
+}
+
+const insertTodoWake = `-- name: InsertTodoWake :exec
+INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, created_at, recall, wake_by, wake_todo, attachments)
+VALUES (?1, 'system', 'wake', ?2, 1, ?3, ?4, ?5, ?6, ?7)
+`
+
+type InsertTodoWakeParams struct {
+	ChatID      string
+	Text        string
+	Now         int64
+	Recall      sql.NullString
+	WakeBy      sql.NullString
+	WakeTodo    sql.NullString
+	Attachments sql.NullString
+}
+
+// A wake-up of the control plane in an item's own chat (issue #1111): the item handed to the Bot, or the owner's
+// comment on it, given to the Bot as a Routine's prompt is (InsertRoutinePrompt), since nobody wrote it there. recall
+// is the owner's words it carries, which the turn is recalled by and the row is found by (issue #805); NULL when it
+// carries none. wake_by is who it comes from and wake_todo the item (issue #1229): the owner's words, the owner without
+// a word, a Bot on his line, or a Bot otherwise.
+func (q *Queries) InsertTodoWake(ctx context.Context, arg InsertTodoWakeParams) error {
+	_, err := q.db.ExecContext(ctx, insertTodoWake,
+		arg.ChatID,
+		arg.Text,
+		arg.Now,
+		arg.Recall,
+		arg.WakeBy,
+		arg.WakeTodo,
+		arg.Attachments,
+	)
+	return err
+}
+
+const keepGitHubReplyClose = `-- name: KeepGitHubReplyClose :exec
+UPDATE todo_github_calls
+SET closed_revision = ?1, closed_state = ?2, closed_reason = ?3,
+    closed_evidence = ?4
+WHERE todo_id = ?5 AND replied_at IS NULL AND closed_state IS NULL
+`
+
+type KeepGitHubReplyCloseParams struct {
+	ClosedRevision sql.NullInt64
+	ClosedState    sql.NullString
+	ClosedReason   sql.NullString
+	ClosedEvidence sql.NullString
+	TodoID         string
+}
+
+// A call reopens an item whose earlier close is still to be answered on GitHub: the calls waiting keep that close,
+// so the reopen drops no reply (review of PR #1323).
+func (q *Queries) KeepGitHubReplyClose(ctx context.Context, arg KeepGitHubReplyCloseParams) error {
+	_, err := q.db.ExecContext(ctx, keepGitHubReplyClose,
+		arg.ClosedRevision,
+		arg.ClosedState,
+		arg.ClosedReason,
+		arg.ClosedEvidence,
+		arg.TodoID,
+	)
+	return err
+}
+
+const latestTodoOfSource = `-- name: LatestTodoOfSource :one
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE source_kind = ?1 AND source_id = ?2
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+`
+
+type LatestTodoOfSourceParams struct {
+	SourceKind string
+	SourceID   string
+}
+
+// The newest item of a source, closed or not (issue #1232): the item of an issue's or pull request's calls.
+func (q *Queries) LatestTodoOfSource(ctx context.Context, arg LatestTodoOfSourceParams) (Todo, error) {
+	row := q.db.QueryRowContext(ctx, latestTodoOfSource, arg.SourceKind, arg.SourceID)
+	var i Todo
+	err := row.Scan(
+		&i.ID,
+		&i.Revision,
+		&i.Title,
+		&i.Notes,
+		&i.DoneWhen,
+		&i.Draft,
+		&i.DueKind,
+		&i.DueDate,
+		&i.DueZone,
+		&i.DueAt,
+		&i.OverdueAt,
+		&i.AssigneeKind,
+		&i.Assignee,
+		&i.State,
+		&i.SnoozedUntil,
+		&i.SourceKind,
+		&i.SourceID,
+		&i.SourceAccount,
+		&i.SourceQuote,
+		&i.SourceRef,
+		&i.CreatedByKind,
+		&i.CreatedBy,
+		&i.WorkAttempt,
+		&i.WorkKind,
+		&i.WorkID,
+		&i.WorkBot,
+		&i.WorkStartedAt,
+		&i.ApprovalID,
+		&i.DoneByKind,
+		&i.DoneBy,
+		&i.RecordedByKind,
+		&i.RecordedBy,
+		&i.ClosedHow,
+		&i.CloseReason,
+		&i.Evidence,
+		&i.ClosedAt,
+		&i.DuplicateOf,
+		&i.IdempotencyKey,
+		&i.IdempotencyHash,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WhyOpen,
+		&i.ChatID,
+		&i.PassedBy,
+		&i.Priority,
+		&i.PriorityReason,
+		&i.ProjectID,
+		&i.NotPassed,
+	)
+	return i, err
+}
+
+const listGitHubCallsToReply = `-- name: ListGitHubCallsToReply :many
+SELECT c.delivery, c.todo_id, c.repository, c.number, c.kind, c.comment_id, c.reply_to, c.login, c.url, c.replied_at, c.reply_url, c.created_at, c.closed_revision, c.closed_state, c.closed_reason, c.closed_evidence FROM todo_github_calls c
+JOIN todos t ON t.id = c.todo_id
+WHERE c.replied_at IS NULL AND (c.closed_state IS NOT NULL OR t.state IN ('done', 'dropped', 'duplicate'))
+ORDER BY c.created_at, c.delivery
+LIMIT ?1
+`
+
+// The calls not answered yet whose item closed, or whose close a reopen kept (closed_state), oldest first (issue
+// #1232): the control plane answers each close of an item's on GitHub with its outcome.
+func (q *Queries) ListGitHubCallsToReply(ctx context.Context, lim int64) ([]TodoGithubCall, error) {
+	rows, err := q.db.QueryContext(ctx, listGitHubCallsToReply, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TodoGithubCall{}
+	for rows.Next() {
+		var i TodoGithubCall
+		if err := rows.Scan(
+			&i.Delivery,
+			&i.TodoID,
+			&i.Repository,
+			&i.Number,
+			&i.Kind,
+			&i.CommentID,
+			&i.ReplyTo,
+			&i.Login,
+			&i.Url,
+			&i.RepliedAt,
+			&i.ReplyUrl,
+			&i.CreatedAt,
+			&i.ClosedRevision,
+			&i.ClosedState,
+			&i.ClosedReason,
+			&i.ClosedEvidence,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenTodosOfBot = `-- name: ListOpenTodosOfBot :many
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos
+WHERE state NOT IN ('done', 'dropped', 'duplicate')
+  AND ((created_by_kind = 'bot' AND created_by = ?1) OR (assignee_kind = 'bot' AND assignee = ?1))
+ORDER BY id
+`
+
+// The items not closed a Bot added or was given (issue #1124): those the main Bot takes over when it is removed.
+func (q *Queries) ListOpenTodosOfBot(ctx context.Context, bot string) ([]Todo, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenTodosOfBot, bot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Todo{}
+	for rows.Next() {
+		var i Todo
+		if err := rows.Scan(
+			&i.ID,
+			&i.Revision,
+			&i.Title,
+			&i.Notes,
+			&i.DoneWhen,
+			&i.Draft,
+			&i.DueKind,
+			&i.DueDate,
+			&i.DueZone,
+			&i.DueAt,
+			&i.OverdueAt,
+			&i.AssigneeKind,
+			&i.Assignee,
+			&i.State,
+			&i.SnoozedUntil,
+			&i.SourceKind,
+			&i.SourceID,
+			&i.SourceAccount,
+			&i.SourceQuote,
+			&i.SourceRef,
+			&i.CreatedByKind,
+			&i.CreatedBy,
+			&i.WorkAttempt,
+			&i.WorkKind,
+			&i.WorkID,
+			&i.WorkBot,
+			&i.WorkStartedAt,
+			&i.ApprovalID,
+			&i.DoneByKind,
+			&i.DoneBy,
+			&i.RecordedByKind,
+			&i.RecordedBy,
+			&i.ClosedHow,
+			&i.CloseReason,
+			&i.Evidence,
+			&i.ClosedAt,
+			&i.DuplicateOf,
+			&i.IdempotencyKey,
+			&i.IdempotencyHash,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.WhyOpen,
+			&i.ChatID,
+			&i.PassedBy,
+			&i.Priority,
+			&i.PriorityReason,
+			&i.ProjectID,
+			&i.NotPassed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTodoEvents = `-- name: ListTodoEvents :many
@@ -331,26 +987,93 @@ func (q *Queries) ListTodoEvents(ctx context.Context, arg ListTodoEventsParams) 
 	return items, nil
 }
 
+const listTodoEventsBy = `-- name: ListTodoEventsBy :many
+SELECT id, todo_id, at, revision, actor_kind, actor, kind, "before", "after" FROM todo_events WHERE todo_id = ?1 AND actor_kind = ?2 AND at >= ?3
+ORDER BY id DESC LIMIT ?4
+`
+
+type ListTodoEventsByParams struct {
+	TodoID    string
+	ActorKind string
+	Since     int64
+	Lim       int64
+}
+
+// The latest changes an actor of a kind (the owner, issue #1119; a Bot, issue #1204) made to an item at or after
+// since, newest first, at most lim.
+func (q *Queries) ListTodoEventsBy(ctx context.Context, arg ListTodoEventsByParams) ([]TodoEvent, error) {
+	rows, err := q.db.QueryContext(ctx, listTodoEventsBy,
+		arg.TodoID,
+		arg.ActorKind,
+		arg.Since,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TodoEvent{}
+	for rows.Next() {
+		var i TodoEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.TodoID,
+			&i.At,
+			&i.Revision,
+			&i.ActorKind,
+			&i.Actor,
+			&i.Kind,
+			&i.Before,
+			&i.After,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTodos = `-- name: ListTodos :many
-SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at FROM todos t
+SELECT t.id, t.revision, t.title, t.notes, t.done_when, t.draft, t.due_kind, t.due_date, t.due_zone, t.due_at, t.overdue_at, t.assignee_kind, t.assignee, t.state, t.snoozed_until, t.source_kind, t.source_id, t.source_account, t.source_quote, t.source_ref, t.created_by_kind, t.created_by, t.work_attempt, t.work_kind, t.work_id, t.work_bot, t.work_started_at, t.approval_id, t.done_by_kind, t.done_by, t.recorded_by_kind, t.recorded_by, t.closed_how, t.close_reason, t.evidence, t.closed_at, t.duplicate_of, t.idempotency_key, t.idempotency_hash, t.created_at, t.updated_at, t.why_open, t.chat_id, t.passed_by, t.priority, t.priority_reason, t.project_id, t.not_passed, CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
+       CAST((t.state = 'open' AND t.assignee_kind = 'me' AND c.id IS NOT NULL) AS INTEGER) AS reply_to_coordinator
+FROM todos t LEFT JOIN review_stall_todos s ON s.todo_id = t.id
+LEFT JOIN runs r ON r.id = s.run_id AND r.status = 'open'
+LEFT JOIN chats c ON c.id = r.chat_id
 WHERE (CAST(?1 AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(?2 AS TEXT))))
   AND (CAST(?3 AS TEXT) = '' OR (t.assignee_kind = ?3 AND t.assignee = ?4))
   AND (CAST(?5 AS TEXT) = '' OR t.source_kind = ?5)
-  AND (CAST(?6 AS INTEGER) = 0 OR t.due_at >= CAST(?7 AS INTEGER))
-  AND (CAST(?8 AS INTEGER) = 0 OR t.due_at < CAST(?9 AS INTEGER))
-  AND (CAST(?10 AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?11 AS INTEGER))
-  AND (CAST(?12 AS INTEGER) = 0 OR (
+  AND (CAST(?6 AS TEXT) = ''
+    OR (CAST(?6 AS TEXT) = 'none' AND t.project_id IS NULL)
+    OR (CAST(?6 AS TEXT) = 'one' AND t.project_id = CAST(?7 AS TEXT)))
+  AND (CAST(?8 AS INTEGER) = 0 OR t.due_at >= CAST(?9 AS INTEGER))
+  AND (CAST(?10 AS INTEGER) = 0 OR t.due_at < CAST(?11 AS INTEGER))
+  AND (CAST(?12 AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
+  AND (CAST(?14 AS INTEGER) = 1
+    OR NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER)))
+  AND (CAST(?16 AS INTEGER) = 0 OR (
         t.state NOT IN ('done', 'dropped', 'duplicate')
-    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?11 AS INTEGER))
+    AND NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?15 AS INTEGER))
+    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?13 AS INTEGER))
     AND (t.state = 'proposed'
       OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
-      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?11 AS INTEGER)))))
-  AND (CAST(?13 AS INTEGER) = 0
-    OR coalesce(t.due_at, 9223372036854775807) > CAST(?14 AS INTEGER)
-    OR (coalesce(t.due_at, 9223372036854775807) = CAST(?14 AS INTEGER) AND t.created_at > ?15)
-    OR (coalesce(t.due_at, 9223372036854775807) = CAST(?14 AS INTEGER) AND t.created_at = ?15 AND t.id > ?16))
+      OR (t.assignee_kind = 'me' AND t.draft <> '')
+      OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?13 AS INTEGER)))))
+  AND (CAST(?17 AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
+        WHERE e.todo_id = t.id AND e.actor_kind = CAST(?17 AS TEXT) AND e.at >= CAST(?18 AS INTEGER)))
+  AND (CAST(?19 AS INTEGER) = 0
+    OR coalesce(t.due_at, 9223372036854775807) > CAST(?20 AS INTEGER)
+    OR (coalesce(t.due_at, 9223372036854775807) = CAST(?20 AS INTEGER) AND t.created_at > ?21)
+    OR (coalesce(t.due_at, 9223372036854775807) = CAST(?20 AS INTEGER) AND t.created_at = ?21 AND t.id > ?22))
 ORDER BY coalesce(t.due_at, 9223372036854775807), t.created_at, t.id
-LIMIT ?17
+LIMIT ?23
 `
 
 type ListTodosParams struct {
@@ -359,13 +1082,19 @@ type ListTodosParams struct {
 	AssigneeKind string
 	Assignee     string
 	SourceKind   string
+	ProjectKind  string
+	Project      string
 	HasDueFrom   int64
 	DueFrom      int64
 	HasDueTo     int64
 	DueTo        int64
 	WithSnoozed  int64
 	Now          int64
+	WithStale    int64
+	StaleBefore  int64
 	NeedsYou     int64
+	ChangedBy    string
+	ChangedSince int64
 	HasCursor    int64
 	CursorDue    int64
 	CursorAt     int64
@@ -373,28 +1102,129 @@ type ListTodosParams struct {
 	Lim          int64
 }
 
+type ListTodosRow struct {
+	Todo               Todo
+	LongReport         string
+	ReplyToCoordinator int64
+}
+
 // One page of the items that match, by due (those without one last), then created, then id, after the cursor of
-// the previous page when one is given. The filter is the same as CountTodos's.
-func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]Todo, error) {
+// the previous page when one is given. The filter is the same as CountTodos's. With project_kind none, only the items
+// without a project; one, only those of project (issue #1157). A proposal nobody touched since
+// stale_before is stale (issue #966): left out unless with_stale, and never one that needs the owner. Touched is
+// any event after created, and every event moves the revision on, so an untouched item is at revision 1. With
+// changed_by, only the items an actor of that kind changed at or after changed_since: the owner (issue #1119) or a
+// Bot (issue #1204).
+func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]ListTodosRow, error) {
 	rows, err := q.db.QueryContext(ctx, listTodos,
 		arg.AnyState,
 		arg.States,
 		arg.AssigneeKind,
 		arg.Assignee,
 		arg.SourceKind,
+		arg.ProjectKind,
+		arg.Project,
 		arg.HasDueFrom,
 		arg.DueFrom,
 		arg.HasDueTo,
 		arg.DueTo,
 		arg.WithSnoozed,
 		arg.Now,
+		arg.WithStale,
+		arg.StaleBefore,
 		arg.NeedsYou,
+		arg.ChangedBy,
+		arg.ChangedSince,
 		arg.HasCursor,
 		arg.CursorDue,
 		arg.CursorAt,
 		arg.CursorID,
 		arg.Lim,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTodosRow{}
+	for rows.Next() {
+		var i ListTodosRow
+		if err := rows.Scan(
+			&i.Todo.ID,
+			&i.Todo.Revision,
+			&i.Todo.Title,
+			&i.Todo.Notes,
+			&i.Todo.DoneWhen,
+			&i.Todo.Draft,
+			&i.Todo.DueKind,
+			&i.Todo.DueDate,
+			&i.Todo.DueZone,
+			&i.Todo.DueAt,
+			&i.Todo.OverdueAt,
+			&i.Todo.AssigneeKind,
+			&i.Todo.Assignee,
+			&i.Todo.State,
+			&i.Todo.SnoozedUntil,
+			&i.Todo.SourceKind,
+			&i.Todo.SourceID,
+			&i.Todo.SourceAccount,
+			&i.Todo.SourceQuote,
+			&i.Todo.SourceRef,
+			&i.Todo.CreatedByKind,
+			&i.Todo.CreatedBy,
+			&i.Todo.WorkAttempt,
+			&i.Todo.WorkKind,
+			&i.Todo.WorkID,
+			&i.Todo.WorkBot,
+			&i.Todo.WorkStartedAt,
+			&i.Todo.ApprovalID,
+			&i.Todo.DoneByKind,
+			&i.Todo.DoneBy,
+			&i.Todo.RecordedByKind,
+			&i.Todo.RecordedBy,
+			&i.Todo.ClosedHow,
+			&i.Todo.CloseReason,
+			&i.Todo.Evidence,
+			&i.Todo.ClosedAt,
+			&i.Todo.DuplicateOf,
+			&i.Todo.IdempotencyKey,
+			&i.Todo.IdempotencyHash,
+			&i.Todo.CreatedAt,
+			&i.Todo.UpdatedAt,
+			&i.Todo.WhyOpen,
+			&i.Todo.ChatID,
+			&i.Todo.PassedBy,
+			&i.Todo.Priority,
+			&i.Todo.PriorityReason,
+			&i.Todo.ProjectID,
+			&i.Todo.NotPassed,
+			&i.LongReport,
+			&i.ReplyToCoordinator,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTodosOfWork = `-- name: ListTodosOfWork :many
+SELECT id, revision, title, notes, done_when, draft, due_kind, due_date, due_zone, due_at, overdue_at, assignee_kind, assignee, state, snoozed_until, source_kind, source_id, source_account, source_quote, source_ref, created_by_kind, created_by, work_attempt, work_kind, work_id, work_bot, work_started_at, approval_id, done_by_kind, done_by, recorded_by_kind, recorded_by, closed_how, close_reason, evidence, closed_at, duplicate_of, idempotency_key, idempotency_hash, created_at, updated_at, why_open, chat_id, passed_by, priority, priority_reason, project_id, not_passed FROM todos WHERE work_kind = ?1 AND work_id = ?2 AND state IN ('doing', 'review') ORDER BY id
+`
+
+type ListTodosOfWorkParams struct {
+	WorkKind sql.NullString
+	WorkID   sql.NullString
+}
+
+// The items a Bot's attempt is on in a chat or a Routine's run, doing or waiting for an Approval.
+func (q *Queries) ListTodosOfWork(ctx context.Context, arg ListTodosOfWorkParams) ([]Todo, error) {
+	rows, err := q.db.QueryContext(ctx, listTodosOfWork, arg.WorkKind, arg.WorkID)
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +1238,7 @@ func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]Todo, e
 			&i.Title,
 			&i.Notes,
 			&i.DoneWhen,
+			&i.Draft,
 			&i.DueKind,
 			&i.DueDate,
 			&i.DueZone,
@@ -443,6 +1274,13 @@ func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]Todo, e
 			&i.IdempotencyHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.WhyOpen,
+			&i.ChatID,
+			&i.PassedBy,
+			&i.Priority,
+			&i.PriorityReason,
+			&i.ProjectID,
+			&i.NotPassed,
 		); err != nil {
 			return nil, err
 		}
@@ -457,24 +1295,162 @@ func (q *Queries) ListTodos(ctx context.Context, arg ListTodosParams) ([]Todo, e
 	return items, nil
 }
 
+const putChatDepartment = `-- name: PutChatDepartment :exec
+INSERT INTO todo_chat_departments (source_kind, source_account, source_id, department_id, todo_id, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT (source_kind, source_account, source_id) DO UPDATE
+SET department_id = excluded.department_id, todo_id = excluded.todo_id, updated_at = excluded.updated_at
+`
+
+type PutChatDepartmentParams struct {
+	SourceKind    string
+	SourceAccount string
+	SourceID      string
+	DepartmentID  string
+	TodoID        string
+	Now           int64
+}
+
+// The owner put an item read in a chat into a department: the chat is in it from now on.
+func (q *Queries) PutChatDepartment(ctx context.Context, arg PutChatDepartmentParams) error {
+	_, err := q.db.ExecContext(ctx, putChatDepartment,
+		arg.SourceKind,
+		arg.SourceAccount,
+		arg.SourceID,
+		arg.DepartmentID,
+		arg.TodoID,
+		arg.Now,
+	)
+	return err
+}
+
+const setGitHubCallsReplied = `-- name: SetGitHubCallsReplied :execrows
+UPDATE todo_github_calls SET replied_at = CAST(?1 AS INTEGER), reply_url = ?2
+WHERE replied_at IS NULL AND delivery IN (SELECT value FROM json_each(CAST(?3 AS TEXT)))
+`
+
+type SetGitHubCallsRepliedParams struct {
+	Now        int64
+	ReplyUrl   string
+	Deliveries string
+}
+
+// The calls a reply on GitHub answered, by their deliveries (a JSON array), with the reply's address.
+func (q *Queries) SetGitHubCallsReplied(ctx context.Context, arg SetGitHubCallsRepliedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setGitHubCallsReplied, arg.Now, arg.ReplyUrl, arg.Deliveries)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setTodoChat = `-- name: SetTodoChat :exec
+UPDATE todos SET chat_id = ?1 WHERE id = ?2
+`
+
+type SetTodoChatParams struct {
+	ChatID sql.NullString
+	ID     string
+}
+
+// The item's own chat with the Bot it is given to (issue #1111).
+func (q *Queries) SetTodoChat(ctx context.Context, arg SetTodoChatParams) error {
+	_, err := q.db.ExecContext(ctx, setTodoChat, arg.ChatID, arg.ID)
+	return err
+}
+
+const setTodoIdempotencyKey = `-- name: SetTodoIdempotencyKey :exec
+UPDATE todos SET idempotency_key = ?1 WHERE id = ?2
+`
+
+type SetTodoIdempotencyKeyParams struct {
+	IdempotencyKey sql.NullString
+	ID             string
+}
+
+// An account's "log in again" item lets the account's key go when it closes, for one of its own, and takes it again
+// when it is reopened (issue #1023), so that the account has one open item.
+func (q *Queries) SetTodoIdempotencyKey(ctx context.Context, arg SetTodoIdempotencyKeyParams) error {
+	_, err := q.db.ExecContext(ctx, setTodoIdempotencyKey, arg.IdempotencyKey, arg.ID)
+	return err
+}
+
+const takeOverTodo = `-- name: TakeOverTodo :execrows
+UPDATE todos
+SET revision = revision + 1, created_by = ?1, assignee = ?2, passed_by = ?3, updated_at = ?4
+WHERE id = ?5 AND revision = ?6
+`
+
+type TakeOverTodoParams struct {
+	CreatedBy string
+	Assignee  string
+	PassedBy  sql.NullString
+	Now       int64
+	ID        string
+	Revision  int64
+}
+
+// A removed Bot's item becomes the main Bot's (issue #1124): who it counts as added by, who it is given to and
+// through whom, at the revision read, which it moves on.
+func (q *Queries) TakeOverTodo(ctx context.Context, arg TakeOverTodoParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeOverTodo,
+		arg.CreatedBy,
+		arg.Assignee,
+		arg.PassedBy,
+		arg.Now,
+		arg.ID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const touchTodo = `-- name: TouchTodo :execrows
+UPDATE todos SET revision = revision + 1, updated_at = ?1 WHERE id = ?2 AND revision = ?3
+`
+
+type TouchTodoParams struct {
+	Now      int64
+	ID       string
+	Revision int64
+}
+
+// A comment on an item (issue #1111) moves its revision on, as every change does, without changing a field: the
+// item read before it is stale, and a proposal commented on is touched.
+func (q *Queries) TouchTodo(ctx context.Context, arg TouchTodoParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, touchTodo, arg.Now, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateTodo = `-- name: UpdateTodo :execrows
 UPDATE todos
-SET revision = revision + 1, title = ?1, notes = ?2, done_when = ?3, due_kind = ?4,
-    due_date = ?5, due_zone = ?6, due_at = ?7, overdue_at = ?8,
-    assignee_kind = ?9, assignee = ?10, state = ?11, snoozed_until = ?12,
-    work_attempt = ?13, work_kind = ?14, work_id = ?15, work_bot = ?16,
-    work_started_at = ?17,
-    approval_id = ?18, done_by_kind = ?19,
-    done_by = ?20, recorded_by_kind = ?21, recorded_by = ?22, closed_how = ?23,
-    close_reason = ?24, evidence = ?25, closed_at = ?26, duplicate_of = ?27,
-    updated_at = ?28
-WHERE id = ?29 AND revision = ?30 AND state = ?31
+SET revision = revision + 1, title = ?1, notes = ?2, done_when = ?3, draft = ?4,
+    due_kind = ?5,
+    due_date = ?6, due_zone = ?7, due_at = ?8, overdue_at = ?9,
+    assignee_kind = ?10, assignee = ?11, passed_by = ?12, state = ?13,
+    snoozed_until = ?14,
+    source_kind = ?15, source_id = ?16, source_account = ?17,
+    source_quote = ?18, source_ref = ?19,
+    work_attempt = ?20, work_kind = ?21, work_id = ?22, work_bot = ?23,
+    work_started_at = ?24,
+    approval_id = ?25, done_by_kind = ?26,
+    done_by = ?27, recorded_by_kind = ?28, recorded_by = ?29, closed_how = ?30,
+    close_reason = ?31, evidence = ?32, closed_at = ?33, duplicate_of = ?34,
+    priority = ?35, priority_reason = ?36, project_id = ?37, why_open = ?38,
+    not_passed = ?39, updated_at = ?40
+WHERE id = ?41 AND revision = ?42 AND state = ?43
 `
 
 type UpdateTodoParams struct {
 	Title          string
 	Notes          string
 	DoneWhen       string
+	Draft          string
 	DueKind        string
 	DueDate        sql.NullString
 	DueZone        sql.NullString
@@ -482,8 +1458,14 @@ type UpdateTodoParams struct {
 	OverdueAt      sql.NullInt64
 	AssigneeKind   string
 	Assignee       string
+	PassedBy       sql.NullString
 	State          string
 	SnoozedUntil   sql.NullInt64
+	SourceKind     string
+	SourceID       string
+	SourceAccount  string
+	SourceQuote    string
+	SourceRef      sql.NullString
 	WorkAttempt    sql.NullString
 	WorkKind       sql.NullString
 	WorkID         sql.NullString
@@ -499,6 +1481,11 @@ type UpdateTodoParams struct {
 	Evidence       string
 	ClosedAt       sql.NullInt64
 	DuplicateOf    sql.NullString
+	Priority       int64
+	PriorityReason string
+	ProjectID      sql.NullString
+	WhyOpen        sql.NullString
+	NotPassed      sql.NullString
 	Now            int64
 	ID             string
 	Revision       int64
@@ -512,6 +1499,7 @@ func (q *Queries) UpdateTodo(ctx context.Context, arg UpdateTodoParams) (int64, 
 		arg.Title,
 		arg.Notes,
 		arg.DoneWhen,
+		arg.Draft,
 		arg.DueKind,
 		arg.DueDate,
 		arg.DueZone,
@@ -519,8 +1507,14 @@ func (q *Queries) UpdateTodo(ctx context.Context, arg UpdateTodoParams) (int64, 
 		arg.OverdueAt,
 		arg.AssigneeKind,
 		arg.Assignee,
+		arg.PassedBy,
 		arg.State,
 		arg.SnoozedUntil,
+		arg.SourceKind,
+		arg.SourceID,
+		arg.SourceAccount,
+		arg.SourceQuote,
+		arg.SourceRef,
 		arg.WorkAttempt,
 		arg.WorkKind,
 		arg.WorkID,
@@ -536,6 +1530,11 @@ func (q *Queries) UpdateTodo(ctx context.Context, arg UpdateTodoParams) (int64, 
 		arg.Evidence,
 		arg.ClosedAt,
 		arg.DuplicateOf,
+		arg.Priority,
+		arg.PriorityReason,
+		arg.ProjectID,
+		arg.WhyOpen,
+		arg.NotPassed,
 		arg.Now,
 		arg.ID,
 		arg.Revision,

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -206,6 +207,14 @@ type Offer struct {
 	// RepoToken is the host's token for this Dispatch. Orchestration never
 	// fills it: the node API does, from the vault, as it sends the offer.
 	RepoToken string `json:"repo_token,omitempty"`
+	// GitName and GitEmail name the commit author. With a personal token they also name the committer.
+	GitName  string `json:"git_name,omitempty"`
+	GitEmail string `json:"git_email,omitempty"`
+	// GitCommitterName and GitCommitterEmail name the App's bot for an App-backed offer (issue #1312).
+	GitCommitterName  string `json:"git_committer_name,omitempty"`
+	GitCommitterEmail string `json:"git_committer_email,omitempty"`
+	// GitCoAuthor is the fallback Co-authored-by trailer when the App's bot authors a commit.
+	GitCoAuthor string `json:"git_co_author,omitempty"`
 	// RepoSSHURL is where the node clones Repo from over SSH, when the owner
 	// registered it with one (issue #625).
 	RepoSSHURL string `json:"repo_ssh_url,omitempty"`
@@ -216,6 +225,10 @@ type Offer struct {
 	// ModelAPI is the wire a worker that can choose one speaks to the gateway for the model: "anthropic-messages"
 	// for a Claude subscription's, "openai-responses" for a Codex subscription's, empty for chat (issue #549).
 	ModelAPI string `json:"model_api,omitempty"`
+	// ModelContextWindow and ModelMaxOutput are the gateway's sizes of the model, in tokens, when it knows them
+	// (issue #1019). Orchestration never fills them: the node API does, as it sends the offer.
+	ModelContextWindow int64 `json:"model_context_window,omitempty"`
+	ModelMaxOutput     int64 `json:"model_max_output,omitempty"`
 	// Uses are the Connections the Run's workers may use; AgentKey is this
 	// Dispatch's own key to ask for their tokens. Orchestration never fills
 	// the key: the node API does, as it sends the offer.
@@ -246,6 +259,15 @@ type Offer struct {
 	// tools the worker gets, from which its node writes the "Tools" block
 	// (issue #723).
 	Tools []string `json:"tools,omitempty"`
+	// QuestionParts is set by the node API as the offer is sent: this control
+	// plane keeps a question's several decisions (issue #1219).
+	QuestionParts bool `json:"question_parts,omitempty"`
+	// GitHubApp is set by the node API as the offer is sent: the owner's GitHub App covers the repository, the
+	// offer carries no token, and the node asks for one at each use (issue #1262).
+	GitHubApp bool `json:"github_app,omitempty"`
+	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile version's limits.memory (issue
+	// #1313); 0 for none.
+	MemoryLimit int64 `json:"memory_limit,omitempty"`
 }
 
 // StopRequest is a stop asked of a Dispatch on the node.
@@ -325,9 +347,15 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		return Offer{}, notFound(err, "conversation", d.ConversationID)
 	}
 
-	var instruction string
+	var (
+		instruction string
+		limit       int64
+	)
 
 	agent := task.Profile
+	// A Dispatch is the role's when it runs down the role's chain; one down its profile's fallbacks is the profile's,
+	// a writer on every model of it (issue #1336).
+	role := false
 
 	if d.ProfileVersionID.Valid {
 		v, err := q.GetProfileVersion(ctx, d.ProfileVersionID.String)
@@ -335,7 +363,8 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 			return Offer{}, notFound(err, "profile version", d.ProfileVersionID.String)
 		}
 
-		instruction, agent = v.Instruction.String, v.Profile
+		instruction, agent, limit = v.Instructions.String, v.Profile, v.MemoryLimitBytes.Int64
+		role = d.ChainEntry.Valid && roleRouted(v, task)
 	}
 
 	memory, err := memorystore.AgentMemoryTx(ctx, q, agent)
@@ -382,7 +411,7 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		}
 	}
 
-	api, err := modelAPI(ctx, q, conv.AccountRef, d.Model.String)
+	api, err := profilestore.ModelAPITx(ctx, q, conv.AccountRef, d.Model.String)
 	if err != nil {
 		return Offer{}, err
 	}
@@ -390,13 +419,13 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 	return Offer{
 		ModelAPI:   api,
 		DispatchID: d.ID, TaskID: task.ID, RunID: run.ID, Profile: task.Profile, Instruction: instruction,
-		RoleRouted: d.ChainEntry.Valid,
+		RoleRouted: role,
 		Spec:       spec,
 		Repo:       run.Repo.String, RepoHost: host, RepoKind: kind, RepoSSHURL: sshURL,
 		Base: run.Base.String, ConversationID: conv.ID, Worktree: conv.Worktree,
 		PushBranch: task.PushBranch.String, StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
 		Model: d.Model.String, Effort: d.Effort.String, Uses: splitUses(run.Uses), Skills: skills,
-		Memory: memory.Text, OwnerMemory: owner.Text, MemoryNotes: notes,
+		Memory: memory.Text, OwnerMemory: owner.Text, MemoryNotes: notes, MemoryLimit: limit,
 	}, nil
 }

@@ -45,9 +45,9 @@ func (w *world) workerOnRepo(node, repo string) (string, string) {
 
 	ctx := w.t.Context()
 
-	_, err := w.svc.ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
+	_, err := w.svc.Profiles().ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
 	require.NoError(w.t, err)
-	_, _, err = w.svc.ApplyProfile(ctx, "",
+	_, _, err = w.svc.Profiles().ApplyProfile(ctx, "",
 		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: gateway, name: claude-opus-5-5}\n")
 	require.NoError(w.t, err)
 
@@ -137,6 +137,8 @@ func TestOnlyAWorkerWhoseRepositoryIsClonedOverSSHGetsTheSSHKey(t *testing.T) {
 		Bot: bot.ID, Name: "sync", Kind: routinestore.RoutineScript, Script: "sync.sh", ScriptText: "#!/bin/sh\n",
 		EveryMinutes: 60,
 	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+	_, err = w.svc.RunRoutineNow(ctx, routine.ID) // a script's token is its live run's (#1023)
 	require.NoError(t, err)
 	script, err := w.svc.AddRoutineToken(ctx, "pi", routine.ID)
 	require.NoError(t, err)

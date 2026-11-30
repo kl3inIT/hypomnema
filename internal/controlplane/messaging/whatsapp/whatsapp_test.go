@@ -19,6 +19,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // A device whatsmeow no longer keeps, because WhatsApp logged it out while the control plane was stopped, opens
@@ -272,7 +273,7 @@ func TestAMirrorOfTheFirstVersionIsUpgraded(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "whatsapp.db")
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), schema)
 	require.NoError(t, err)
@@ -425,7 +426,7 @@ func TestAFileGivenUpBeforeIsAskedOfThePhone(t *testing.T) {
 
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "whatsapp.db")
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, schema+upgrades[0]+`
 		CREATE TABLE wa_version (version INTEGER NOT NULL); INSERT INTO wa_version VALUES (1);
@@ -442,4 +443,40 @@ func TestAFileGivenUpBeforeIsAskedOfThePhone(t *testing.T) {
 	pending, err := svc.mirror.pendingMedia(ctx, "84900000001", 10)
 	require.NoError(t, err)
 	assert.Equal(t, []mediaJob{{account: "84900000001", chat: "120363@g.us", id: "gone"}}, pending)
+}
+
+// Scenario: issue #1163. Who is in a chat is read to tell whether the owner answered someone in another chat: a
+// group's participants as WhatsApp lists them, each by his JID, his number and his LID, once each and person by
+// person, with the group's name; a direct chat's other party by its JID and the LID whatsmeow learned for it, with the name kept. A chat that
+// is neither, such as the status broadcast, has no members to read.
+func TestAChatsMembersAreReadByEveryIDTheyHave(t *testing.T) {
+	t.Parallel()
+
+	lan := types.NewJID("84911111111", types.DefaultUserServer)
+	lanLID := types.NewJID("168453096898812", types.HiddenUserServer)
+	hoa := types.NewJID("84922222222", types.DefaultUserServer)
+
+	got := groupMembers(&types.GroupInfo{
+		GroupName: types.GroupName{Name: "Nhóm dự án"},
+		Participants: []types.GroupParticipant{
+			{JID: lanLID, PhoneNumber: lan, LID: lanLID},
+			{JID: hoa, PhoneNumber: hoa},
+		},
+	})
+	assert.Equal(t, messaging.Members{Name: "Nhóm dự án", IDs: []string{lanLID.String(), lan.String(), hoa.String()},
+		People: [][]string{{lanLID.String(), lan.String()}, {hoa.String()}}}, got,
+		"a person known by his number and his LID is one person (issue #1200)")
+
+	acc := linkedAccount(t)
+	ctx := t.Context()
+	acc.handle(incoming(lan, lan, "d1", "Lan", time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC),
+		&waE2E.Message{Conversation: proto.String("Anh xem giúp em?")}))
+	require.NoError(t, acc.client.Store.LIDs.PutLIDMapping(ctx, lanLID, lan))
+
+	direct, err := acc.Members(ctx, lan.String())
+	require.NoError(t, err)
+	assert.Equal(t, messaging.Members{Name: "Lan", Direct: true, IDs: []string{lan.String(), lanLID.String()}}, direct)
+
+	_, err = acc.Members(ctx, types.StatusBroadcastJID.String())
+	require.ErrorContains(t, err, "neither a group nor a person")
 }

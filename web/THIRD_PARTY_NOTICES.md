@@ -2,6 +2,11 @@
 
 Each adapted file names its source.
 
+- The chat background's opacity limit, CSS palette reading and secondary text colour rule are adapted from OpenClaw's
+  `ui/src/components/session-background-opacity.ts`, `ui/src/components/session-background-contrast.ts` and
+  `ui/src/styles/session-background.css` at `e0cdb71ce`
+  (MIT, Copyright (c) 2026 OpenClaw Foundation). See [OpenClaw](#openclaw).
+
 - The web client's look, parts of its chat components and the dialog's scrolling panel
   (`src/components/ui/dialog.tsx`, `DialogPanel`) are adapted from t3code (https://github.com/pingdotgg/t3code,
   apps/web), MIT, Copyright (c) 2026 T3 Tools Inc.
@@ -28,6 +33,9 @@ Each adapted file names its source.
   (https://github.com/vercel/ai-elements, Apache License 2.0), OpenMausBot's src/components/AttachmentGallery.tsx
   (Apache License 2.0) and assistant-ui's packages/ui/src/components/react/assistant-ui/elements/message-attachment.tsx
   (MIT, Copyright (c) 2026 AgentbaseAI Inc.).
+- File icons and extension associations are copied from Material Icon Theme 5.40.0
+  (https://github.com/material-extensions/vscode-material-icon-theme), MIT, Copyright (c) 2025 Material Extensions.
+  The [license](public/material-file-icons/LICENSE.txt) is shipped with the selected SVGs.
 - A chat's draft kept in the browser (`src/features/chat/drafts.ts`, issue #433) follows t3code's
   apps/web/src/composerDraftStore.ts (MIT, Copyright (c) 2026 T3 Tools Inc.) and OpenMausBot's src/lib/drafts.ts
   (Apache License 2.0): a draft a chat with its uploaded files, saved a moment after a write and when the page hides.
@@ -71,6 +79,14 @@ Each adapted file names its source.
   Foundation.
 - Zalo's mark there is the path of Simple Icons (https://github.com/simple-icons/simple-icons, icons/zalo.svg,
   13.21.0), CC0 1.0. Zalo and its logo belong to VNG Corporation.
+- The marks of social listening's sources there (Reddit, YouTube, Google Play, App Store, Y Combinator for Hacker
+  News, arXiv, DEV, Bluesky, Bilibili, X, TikTok, Instagram, Threads, Zhihu, Weibo and Xiaohongshu) are the paths of
+  Simple Icons (https://github.com/simple-icons/simple-icons, icons/reddit.svg, youtube.svg, googleplay.svg,
+  appstore.svg, ycombinator.svg, arxiv.svg, devdotto.svg, bluesky.svg, bilibili.svg, x.svg, tiktok.svg,
+  instagram.svg, threads.svg, zhihu.svg, sinaweibo.svg and xiaohongshu.svg of
+  simple-icons 16.39.0), CC0 1.0; none has a licence of its own in Simple Icons' data. Each mark belongs to its
+  brand, and is used as its brand guidelines, where Simple Icons links them, allow: an unaltered mark beside the
+  brand's name.
 - The grid of chats (`src/features/workbench`) is adapted from Omnigent's grid of sessions
   (https://github.com/omnigent-ai/omnigent, web/src/grid/gridLayout.ts, GridDropTargets.tsx, GridSessionPane.tsx,
   GridSessionsContext.tsx), Apache License 2.0. Where a dropped tab lands in a pane (`dropZone` in
@@ -90,8 +106,9 @@ Each adapted file names its source.
   (apps/web/src/browser/ServerBrowserSurface.tsx) and its address row
   (apps/web/src/components/preview/PreviewChromeRow.tsx), MIT, Copyright (c) 2026 T3 Tools Inc.; and from
   OpenMausBot's copy of them, for the letterbox and the pointer's mapping as two functions, the control button
-  and its hint, and the strip of tabs (src/components/browser/StreamSurface.tsx, ChromeRow.tsx, Apache License
-  2.0, Copyright 2026 Milind Soni and OpenMausBot contributors). A tab is named as Orca's is
+  and its hint, the strip of tabs, and the copy of what the page copied to the device with its notice
+  (src/components/browser/StreamSurface.tsx, ChromeRow.tsx, src/lib/copy-text.ts, Apache License 2.0, Copyright
+  2026 Milind Soni and OpenMausBot contributors; issue #1375). A tab is named as Orca's is
   (src/renderer/src/components/tab-bar/BrowserTab.tsx, MIT).
 - The phone's view (`src/features/device`, issue #417) is adapted from t3code's Device panel: its view, controls
   rail and loading card (apps/web/src/components/device/DeviceStreamView.tsx, DeviceControlsRail.tsx,
@@ -151,9 +168,41 @@ Each adapted file names its source.
   Baydalka), its output sanitized by DOMPurify (Apache License 2.0 or MPL 2.0, Copyright Cure53 and other
   contributors). The control plane reads a workbook with excelize (github.com/xuri/excelize, BSD 3-Clause,
   Copyright (c) 2016-2026 The excelize Authors, Copyright (c) 2011-2017 Geoffrey J. Teale).
+- An Inbox item's comments (`src/features/inbox/inbox-comments.tsx`, issue #1143) are on ReUI's timeline
+  (`src/components/reui/timeline.tsx`, installed whole with `shadcn add @reui/timeline`;
+  https://github.com/keenthemes/reui, MIT, Copyright (c) 2025 Keenthemes Inc, its license below), and their grouped
+  steps (`src/components/chain-of-thought.tsx`) are adapted from AI Elements' packages/elements/src/
+  chain-of-thought.tsx (https://github.com/vercel/ai-elements, Apache License 2.0, Copyright 2023 Vercel, Inc.);
+  the file says what was changed.
 - The YAML editor of an agent (`src/features/agents/yaml-editor.tsx`, `monaco-environment.ts`, `yaml.worker.js`)
   is adapted from Omnara (frontend/apps/web/src/components/agents/AgentConfigYamlEditor.tsx,
   monacoEnvironment.ts, yaml.worker.js, and src/styles/editor.ts), Apache License 2.0.
+
+## ReUI
+
+```text
+MIT License
+
+Copyright (c) 2025 Keenthemes Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## LobeHub
 
@@ -665,3 +714,37 @@ OpenMausBot's license:
   outlines of Fredoka Bold (https://github.com/google/fonts/tree/main/ofl/fredoka), Copyright 2016 The Fredoka
   Project Authors (https://github.com/hafontia/Fredoka-One), SIL Open Font License 1.1
   (https://openfontlicense.org). The font itself is not shipped.
+- The Inbox's priority icons and picker (`src/components/ui/priority.tsx`), its status icons and picker
+  (`src/components/ui/status.tsx`), its project picker (`src/components/ui/project-selector.tsx`), the project
+  filter (`src/features/inbox/project-filter.tsx`) and the command menu (`src/features/inbox/command-menu.tsx`) are
+  copied and adapted from circle (https://github.com/ln-dev7/circle, commit b0ba7dd; mock-data/priorities.tsx,
+  mock-data/status.tsx, components/common/issues/status-selector.tsx,
+  components/common/projects/priority-selector.tsx, components/layout/sidebar/create-new-issue/priority-selector.tsx
+  and project-selector.tsx, components/layout/headers/projects/filter.tsx, components/layout/command-palette.tsx),
+  MIT, Copyright (c) 2025 lndev-ui | Circle Template; each file keeps the notice.
+
+## OpenClaw
+
+```text
+MIT License
+
+Copyright (c) 2026 OpenClaw Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

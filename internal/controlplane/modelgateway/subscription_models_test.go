@@ -11,6 +11,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -21,7 +22,7 @@ import (
 func newSubscriptionGateway(t *testing.T) *modelgateway.Service {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -32,13 +33,13 @@ func newSubscriptionGateway(t *testing.T) *modelgateway.Service {
 func subscriptionGatewayOn(db *sql.DB) *modelgateway.Service {
 	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 
-	info := func(p orchestration.Provider) modelgateway.ProviderInfo {
+	info := func(p profilestore.Provider) modelgateway.ProviderInfo {
 		return modelgateway.ProviderInfo{Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, Models: p.Models}
 	}
 
 	return modelgateway.New(db, fixedClock{}, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-			p, err := orch.GetProvider(ctx, name)
+			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {
 				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 			}
@@ -46,7 +47,7 @@ func subscriptionGatewayOn(db *sql.DB) *modelgateway.Service {
 			return info(p), nil
 		}, func(context.Context, string) (string, error) { return "", nil }).
 		WithProviderList(func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
-			providers, err := orch.ListProviders(ctx)
+			providers, err := orch.Profiles().ListProviders(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -134,7 +135,7 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 
 		switch upstream {
 		case "gemini-3.8-flash-low":
-			return 1048576, 65536, true
+			return 512000, 32768, true
 		case "claude-sonnet-4-6":
 			return 250000, 64000, true
 		}
@@ -158,9 +159,9 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 	}
 
 	low := resolve(target("antigravity-subscription", "gemini-3.8-flash-low"))
-	require.NotNil(t, low.ContextWindow.Value, "known now, where the table has only -high")
-	assert.Equal(t, int64(1048576), *low.ContextWindow.Value)
-	assert.Equal(t, int64(65536), *low.MaxOutput.Value)
+	require.NotNil(t, low.ContextWindow.Value)
+	assert.Equal(t, int64(512000), *low.ContextWindow.Value, "live window wins over the family fallback")
+	assert.Equal(t, int64(32768), *low.MaxOutput.Value, "live output wins over the family fallback")
 	assert.Equal(t, modelgateway.SourceAntigravity, low.ContextWindow.Source)
 
 	sonnet := resolve(target("antigravity-subscription", "claude-sonnet-4-6"))
@@ -171,8 +172,10 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 
 	window := int64(500000)
 	set := target("antigravity-subscription", "claude-sonnet-4-6")
-	set.Attributes.ContextWindow = &window
-	assert.Equal(t, window, *resolve(set).ContextWindow.Value, "a value the model sets wins")
+	set.Attributes = modelgateway.Attributes{ContextWindow: &window, MaxOutput: ptr[int64](8192)}
+	got := resolve(set)
+	assert.Equal(t, window, *got.ContextWindow.Value, "a window the model sets wins")
+	assert.Equal(t, ptr[int64](8192), got.MaxOutput.Value, "an output limit the model sets wins")
 
 	asked = nil
 	resolve(target("claude-subscription", "claude-opus-5-5"))

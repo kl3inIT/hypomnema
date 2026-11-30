@@ -10,7 +10,7 @@ import {
   listProfileVersionsOptions,
   listProfileVersionsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
-import { applyProfile, deleteProfile } from "@/api/generated/sdk.gen"
+import { applyProfile, deleteProfile, restoreProfileVersion } from "@/api/generated/sdk.gen"
 import { callsOf } from "@/lib/query-keys"
 
 // whileOpen is how often the profiles are read again while a page shows them: whether a worker can start changes
@@ -80,9 +80,21 @@ export function useApplyProfile() {
   })
 }
 
+// useRestoreProfileVersion applies one of a profile's versions again by its id, so the server uses that version's own
+// source and the provider it recorded for a model its YAML names without one (issue #1002).
+export function useRestoreProfileVersion() {
+  const refresh = useRefreshProfiles()
+
+  return useMutation({
+    mutationFn: async ({ name, versionId }: { name: string; versionId: string }) =>
+      (await restoreProfileVersion({ path: { name, version_id: versionId } })).data,
+    onSuccess: refresh,
+  })
+}
+
 // useDeleteProfile deletes a profile (issue #485): one never used goes, one used before is hidden and comes back when
-// a profile of its name is saved. The server refuses implementer and one still named by an unfinished Task, another
-// profile's fallbacks or a Bot's workers.
+// a profile of its name is saved. The server refuses implementer and one still named by an unfinished Task or a
+// Bot's workers.
 export function useDeleteProfile() {
   return useMutation({
     mutationFn: async (name: string) => {

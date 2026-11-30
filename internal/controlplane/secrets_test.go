@@ -13,7 +13,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
@@ -108,7 +107,7 @@ func TestOwnerKeepsAProviderKeyInTheVault(t *testing.T) {
 
 	// What the control plane would send to the provider is the rotated value,
 	// without the line break the file ended with.
-	db, err := sqlite.Open(t.Context(), both.Database)
+	db, err := sqlitetest.Open(t.Context(), both.Database)
 	require.NoError(t, err)
 
 	defer db.Close() //nolint:errcheck // a test's second handle
@@ -119,7 +118,7 @@ func TestOwnerKeepsAProviderKeyInTheVault(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sk-live-second-value", p.Payload[vault.KeyValue])
 
-	_, err = svc.ApplyProvider(t.Context(), "",
+	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
 		"name: router\nkind: openai_compatible\nbase_url: https://router.example/v1\n"+
 			"api_key_ref: vault:router\nmodels: [m1]\n")
 	require.NoError(t, err)
@@ -128,7 +127,7 @@ func TestOwnerKeepsAProviderKeyInTheVault(t *testing.T) {
 	require.ErrorIs(t, err, vault.ErrInUse)
 	require.ErrorContains(t, err, "provider router")
 
-	_, err = svc.ApplyProvider(t.Context(), "",
+	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
 		"name: router\nkind: openai_compatible\nbase_url: https://router.example/v1\n"+
 			"api_key_ref: ROUTER_KEY\nmodels: [m1]\n")
 	require.NoError(t, err)

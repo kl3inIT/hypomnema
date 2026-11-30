@@ -288,9 +288,19 @@ func clampLimit(n int) int {
 	return n
 }
 
+// clampChats is how many chats a list gives: up to messaging.MaxChats, every chat for the secretary's list (issue
+// #1270); the API and the tools ask for at most maxLimit.
+func clampChats(n int) int {
+	if n <= 0 {
+		return defaultLimit
+	}
+
+	return min(n, messaging.MaxChats)
+}
+
 func (m *mirror) chats(ctx context.Context, account string, limit int) ([]messaging.Chat, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT id, kind, name, last_message_ts FROM zl_chats
-		WHERE account = ? ORDER BY last_message_ts DESC, id LIMIT ?`, account, clampLimit(limit))
+		WHERE account = ? ORDER BY last_message_ts DESC, id LIMIT ?`, account, clampChats(limit))
 	if err != nil {
 		return nil, fmt.Errorf("zalo: listing chats: %w", err)
 	}
@@ -333,6 +343,11 @@ func (m *mirror) messages(ctx context.Context, account string, q messaging.Query
 		args = append(args, q.Chat)
 	}
 
+	if q.ID != "" {
+		where = append(where, "m.msg_id = ?")
+		args = append(args, q.ID)
+	}
+
 	if !q.Before.IsZero() {
 		where = append(where, "m.ts < ?")
 		args = append(args, q.Before.UnixMilli())
@@ -343,7 +358,7 @@ func (m *mirror) messages(ctx context.Context, account string, q messaging.Query
 		args = append(args, phrase)
 	}
 
-	args = append(args, clampLimit(q.Limit))
+	args = append(args, clampLimit(q.Limit), max(q.Offset, 0))
 
 	//nolint:gosec // The conditions are this function's own; every value is a parameter.
 	rows, err := m.db.QueryContext(ctx, `SELECT m.msg_id, m.chat_id,
@@ -351,7 +366,7 @@ func (m *mirror) messages(ctx context.Context, account string, q messaging.Query
 			m.sender_id, m.sender_name, m.ts, m.from_me, m.text, m.quoted_msg_id, m.media_type, m.attachment_title,
 			m.mime_type, m.local_path <> ''
 		FROM zl_messages m LEFT JOIN zl_chats c ON c.account = m.account AND c.id = m.chat_id
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY m.ts DESC, m.rowid DESC LIMIT ?`, args...)
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY m.ts DESC, m.rowid DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("zalo: listing messages: %w", err)
 	}

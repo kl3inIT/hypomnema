@@ -32,7 +32,7 @@ func toGitHost(h orchestration.GitHost) openapi.GitHost {
 func toRepo(r orchestration.Repo) openapi.Repo {
 	return openapi.Repo{
 		Name: r.Name, Host: r.Host, Path: r.Path, Base: ptr(r.Base), Connection: ptr(r.Connection),
-		SshUrl: ptr(r.SSHURL), SshHostKey: ptr(r.SSHHostKey), CreatedAt: r.CreatedAt,
+		SshUrl: ptr(r.SSHURL), SshHostKey: ptr(r.SSHHostKey), Bot: ptr(r.Bot), CreatedAt: r.CreatedAt,
 	}
 }
 
@@ -84,12 +84,12 @@ var errNoHostTokens = fmt.Errorf("%w: this control plane keeps no git host token
 
 // connect keeps a token as a Connection of a host and returns the host. The
 // token is not logged and is not in the answer.
-func (s *Server) connect(ctx context.Context, host, label, token string) (openapi.GitHost, error) {
+func (s *Server) connect(ctx context.Context, host, label, token string, chats *bool) (openapi.GitHost, error) {
 	if s.hostTokens == nil {
 		return openapi.GitHost{}, errNoHostTokens
 	}
 
-	if err := s.hostTokens.Connect(ctx, host, label, token); err != nil {
+	if err := s.hostTokens.Connect(ctx, host, label, token, chats); err != nil {
 		return openapi.GitHost{}, err
 	}
 
@@ -121,7 +121,7 @@ func (s *Server) disconnect(ctx context.Context, host, label string) (openapi.Gi
 // PutGitHostConnection keeps a token as a Connection of a host, under a label.
 func (s *Server) PutGitHostConnection(ctx context.Context, req openapi.PutGitHostConnectionRequestObject,
 ) (openapi.PutGitHostConnectionResponseObject, error) {
-	h, err := s.connect(ctx, req.Host, req.Label, val(req.Body.Token))
+	h, err := s.connect(ctx, req.Host, req.Label, val(req.Body.Token), req.Body.Chats)
 	if err != nil {
 		return nil, err
 	}
@@ -138,29 +138,6 @@ func (s *Server) DeleteGitHostConnection(ctx context.Context, req openapi.Delete
 	}
 
 	return openapi.DeleteGitHostConnection200JSONResponse(h), nil
-}
-
-// PutGitHostToken keeps a token as the host's Connection "default": the
-// form of before a host could have several.
-func (s *Server) PutGitHostToken(ctx context.Context, req openapi.PutGitHostTokenRequestObject,
-) (openapi.PutGitHostTokenResponseObject, error) {
-	h, err := s.connect(ctx, req.Host, orchestration.DefaultConnection, val(req.Body.Token))
-	if err != nil {
-		return nil, err
-	}
-
-	return openapi.PutGitHostToken200JSONResponse(h), nil
-}
-
-// DeleteGitHostToken forgets the host's Connection "default".
-func (s *Server) DeleteGitHostToken(ctx context.Context, req openapi.DeleteGitHostTokenRequestObject,
-) (openapi.DeleteGitHostTokenResponseObject, error) {
-	h, err := s.disconnect(ctx, req.Host, orchestration.DefaultConnection)
-	if err != nil {
-		return nil, err
-	}
-
-	return openapi.DeleteGitHostToken200JSONResponse(h), nil
 }
 
 // ListRepos returns the registered repositories.

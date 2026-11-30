@@ -11,39 +11,41 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as GridRouteImport } from './routes/grid'
-import { Route as MachinesRouteImport } from './routes/machines'
+import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as MeetingsRouteImport } from './routes/meetings'
 import { Route as RoutinesRouteImport } from './routes/routines'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as TeamRouteImport } from './routes/team'
-import { Route as AgentsIndexRouteImport } from './routes/agents.index'
-import { Route as AgentsNameRouteImport } from './routes/agents.$name'
-import { Route as AgentsNewRouteImport } from './routes/agents.new'
 import { Route as ArtifactsArtifactIdRouteImport } from './routes/artifacts.$artifactId'
 import { Route as BotsIndexRouteImport } from './routes/bots.index'
 import { Route as BotsIdRouteImport } from './routes/bots.$id'
 import { Route as BotsNewRouteImport } from './routes/bots.new'
 import { Route as ChatsChatIdRouteImport } from './routes/chats.$chatId'
+import { Route as InboxChatsRouteImport } from './routes/inbox_.chats'
 import { Route as MeetingsMeetingIdRouteImport } from './routes/meetings_.$meetingId'
+import { Route as MeetingsSettingsRouteImport } from './routes/meetings_.settings'
 import { Route as STokenRouteImport } from './routes/s.$token'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
-import { Route as SettingsAboutYouRouteImport } from './routes/settings.about-you'
 import { Route as SettingsAudioRouteImport } from './routes/settings.audio'
 import { Route as SettingsChannelsRouteImport } from './routes/settings.channels'
 import { Route as SettingsConnectRouteImport } from './routes/settings.connect'
-import { Route as SettingsDictionaryRouteImport } from './routes/settings.dictionary'
 import { Route as SettingsGatewayKeysRouteImport } from './routes/settings.gateway-keys'
+import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
 import { Route as SettingsImagesRouteImport } from './routes/settings.images'
 import { Route as SettingsIntegrationsRouteImport } from './routes/settings.integrations'
+import { Route as SettingsMachinesRouteImport } from './routes/settings.machines'
 import { Route as SettingsModelsRouteImport } from './routes/settings.models'
 import { Route as SettingsMuseRouteImport } from './routes/settings.muse'
-import { Route as SettingsNotesModelRouteImport } from './routes/settings.notes-model'
 import { Route as SettingsRepositoriesRouteImport } from './routes/settings.repositories'
 import { Route as SettingsSharedLinksRouteImport } from './routes/settings.shared-links'
+import { Route as SettingsSocialListeningRouteImport } from './routes/settings.social-listening'
 import { Route as SettingsUsageRouteImport } from './routes/settings.usage'
 import { Route as SettingsVaultRouteImport } from './routes/settings.vault'
 import { Route as SettingsWebSearchRouteImport } from './routes/settings.web-search'
 import { Route as MachinesNodeIdTerminalRouteImport } from './routes/machines_.$nodeId.terminal'
+import { Route as SettingsAgentsIndexRouteImport } from './routes/settings.agents.index'
+import { Route as SettingsAgentsNameRouteImport } from './routes/settings.agents.$name'
+import { Route as SettingsAgentsNewRouteImport } from './routes/settings.agents.new'
 import { Route as SettingsSkillsIndexRouteImport } from './routes/settings.skills.index'
 import { Route as SettingsSkillsNameRouteImport } from './routes/settings.skills.$name'
 import { Route as StudioTakesTakeIdRouteImport } from './routes/studio_.takes.$takeId'
@@ -59,9 +61,9 @@ const GridRoute = GridRouteImport.update({
   path: '/grid',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MachinesRoute = MachinesRouteImport.update({
-  id: '/machines',
-  path: '/machines',
+const InboxRoute = InboxRouteImport.update({
+  id: '/inbox',
+  path: '/inbox',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeetingsRoute = MeetingsRouteImport.update({
@@ -82,21 +84,6 @@ const StudioRoute = StudioRouteImport.update({
 const TeamRoute = TeamRouteImport.update({
   id: '/team',
   path: '/team',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AgentsIndexRoute = AgentsIndexRouteImport.update({
-  id: '/agents/',
-  path: '/agents/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AgentsNameRoute = AgentsNameRouteImport.update({
-  id: '/agents/$name',
-  path: '/agents/$name',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AgentsNewRoute = AgentsNewRouteImport.update({
-  id: '/agents/new',
-  path: '/agents/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ArtifactsArtifactIdRoute = ArtifactsArtifactIdRouteImport.update({
@@ -124,9 +111,19 @@ const ChatsChatIdRoute = ChatsChatIdRouteImport.update({
   path: '/chats/$chatId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InboxChatsRoute = InboxChatsRouteImport.update({
+  id: '/inbox_/chats',
+  path: '/inbox/chats',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MeetingsMeetingIdRoute = MeetingsMeetingIdRouteImport.update({
   id: '/meetings_/$meetingId',
   path: '/meetings/$meetingId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MeetingsSettingsRoute = MeetingsSettingsRouteImport.update({
+  id: '/meetings_/settings',
+  path: '/meetings/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const STokenRoute = STokenRouteImport.update({
@@ -137,11 +134,6 @@ const STokenRoute = STokenRouteImport.update({
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAboutYouRoute = SettingsAboutYouRouteImport.update({
-  id: '/settings/about-you',
-  path: '/settings/about-you',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsAudioRoute = SettingsAudioRouteImport.update({
@@ -159,14 +151,14 @@ const SettingsConnectRoute = SettingsConnectRouteImport.update({
   path: '/settings/connect',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsDictionaryRoute = SettingsDictionaryRouteImport.update({
-  id: '/settings/dictionary',
-  path: '/settings/dictionary',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SettingsGatewayKeysRoute = SettingsGatewayKeysRouteImport.update({
   id: '/settings/gateway-keys',
   path: '/settings/gateway-keys',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
+  id: '/settings/general',
+  path: '/settings/general',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsImagesRoute = SettingsImagesRouteImport.update({
@@ -179,6 +171,11 @@ const SettingsIntegrationsRoute = SettingsIntegrationsRouteImport.update({
   path: '/settings/integrations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
+  id: '/settings/machines',
+  path: '/settings/machines',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsModelsRoute = SettingsModelsRouteImport.update({
   id: '/settings/models',
   path: '/settings/models',
@@ -189,11 +186,6 @@ const SettingsMuseRoute = SettingsMuseRouteImport.update({
   path: '/settings/muse',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsNotesModelRoute = SettingsNotesModelRouteImport.update({
-  id: '/settings/notes-model',
-  path: '/settings/notes-model',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SettingsRepositoriesRoute = SettingsRepositoriesRouteImport.update({
   id: '/settings/repositories',
   path: '/settings/repositories',
@@ -202,6 +194,11 @@ const SettingsRepositoriesRoute = SettingsRepositoriesRouteImport.update({
 const SettingsSharedLinksRoute = SettingsSharedLinksRouteImport.update({
   id: '/settings/shared-links',
   path: '/settings/shared-links',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsSocialListeningRoute = SettingsSocialListeningRouteImport.update({
+  id: '/settings/social-listening',
+  path: '/settings/social-listening',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsUsageRoute = SettingsUsageRouteImport.update({
@@ -222,6 +219,21 @@ const SettingsWebSearchRoute = SettingsWebSearchRouteImport.update({
 const MachinesNodeIdTerminalRoute = MachinesNodeIdTerminalRouteImport.update({
   id: '/machines_/$nodeId/terminal',
   path: '/machines/$nodeId/terminal',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsAgentsIndexRoute = SettingsAgentsIndexRouteImport.update({
+  id: '/settings/agents/',
+  path: '/settings/agents/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsAgentsNameRoute = SettingsAgentsNameRouteImport.update({
+  id: '/settings/agents/$name',
+  path: '/settings/agents/$name',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsAgentsNewRoute = SettingsAgentsNewRouteImport.update({
+  id: '/settings/agents/new',
+  path: '/settings/agents/new',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsSkillsIndexRoute = SettingsSkillsIndexRouteImport.update({
@@ -248,125 +260,131 @@ const StudioVideosVideoIdRoute = StudioVideosVideoIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/grid': typeof GridRoute
-  '/machines': typeof MachinesRoute
+  '/inbox': typeof InboxRoute
   '/meetings': typeof MeetingsRoute
   '/routines': typeof RoutinesRoute
   '/studio': typeof StudioRoute
   '/team': typeof TeamRoute
-  '/agents/$name': typeof AgentsNameRoute
-  '/agents/new': typeof AgentsNewRoute
   '/artifacts/$artifactId': typeof ArtifactsArtifactIdRoute
   '/bots/$id': typeof BotsIdRoute
   '/bots/new': typeof BotsNewRoute
   '/chats/$chatId': typeof ChatsChatIdRoute
+  '/inbox/chats': typeof InboxChatsRoute
   '/meetings/$meetingId': typeof MeetingsMeetingIdRoute
+  '/meetings/settings': typeof MeetingsSettingsRoute
   '/s/$token': typeof STokenRoute
-  '/settings/about-you': typeof SettingsAboutYouRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
-  '/settings/dictionary': typeof SettingsDictionaryRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
+  '/settings/machines': typeof SettingsMachinesRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
-  '/settings/notes-model': typeof SettingsNotesModelRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
+  '/settings/social-listening': typeof SettingsSocialListeningRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/vault': typeof SettingsVaultRoute
   '/settings/web-search': typeof SettingsWebSearchRoute
-  '/agents/': typeof AgentsIndexRoute
   '/bots/': typeof BotsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/machines/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
+  '/settings/agents/$name': typeof SettingsAgentsNameRoute
+  '/settings/agents/new': typeof SettingsAgentsNewRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
   '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
+  '/settings/agents/': typeof SettingsAgentsIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/grid': typeof GridRoute
-  '/machines': typeof MachinesRoute
+  '/inbox': typeof InboxRoute
   '/meetings': typeof MeetingsRoute
   '/routines': typeof RoutinesRoute
   '/studio': typeof StudioRoute
   '/team': typeof TeamRoute
-  '/agents/$name': typeof AgentsNameRoute
-  '/agents/new': typeof AgentsNewRoute
   '/artifacts/$artifactId': typeof ArtifactsArtifactIdRoute
   '/bots/$id': typeof BotsIdRoute
   '/bots/new': typeof BotsNewRoute
   '/chats/$chatId': typeof ChatsChatIdRoute
+  '/inbox/chats': typeof InboxChatsRoute
   '/meetings/$meetingId': typeof MeetingsMeetingIdRoute
+  '/meetings/settings': typeof MeetingsSettingsRoute
   '/s/$token': typeof STokenRoute
-  '/settings/about-you': typeof SettingsAboutYouRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
-  '/settings/dictionary': typeof SettingsDictionaryRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
+  '/settings/machines': typeof SettingsMachinesRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
-  '/settings/notes-model': typeof SettingsNotesModelRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
+  '/settings/social-listening': typeof SettingsSocialListeningRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/vault': typeof SettingsVaultRoute
   '/settings/web-search': typeof SettingsWebSearchRoute
-  '/agents': typeof AgentsIndexRoute
   '/bots': typeof BotsIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/machines/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
+  '/settings/agents/$name': typeof SettingsAgentsNameRoute
+  '/settings/agents/new': typeof SettingsAgentsNewRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
   '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
+  '/settings/agents': typeof SettingsAgentsIndexRoute
   '/settings/skills': typeof SettingsSkillsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/grid': typeof GridRoute
-  '/machines': typeof MachinesRoute
+  '/inbox': typeof InboxRoute
   '/meetings': typeof MeetingsRoute
   '/routines': typeof RoutinesRoute
   '/studio': typeof StudioRoute
   '/team': typeof TeamRoute
-  '/agents/$name': typeof AgentsNameRoute
-  '/agents/new': typeof AgentsNewRoute
   '/artifacts/$artifactId': typeof ArtifactsArtifactIdRoute
   '/bots/$id': typeof BotsIdRoute
   '/bots/new': typeof BotsNewRoute
   '/chats/$chatId': typeof ChatsChatIdRoute
+  '/inbox_/chats': typeof InboxChatsRoute
   '/meetings_/$meetingId': typeof MeetingsMeetingIdRoute
+  '/meetings_/settings': typeof MeetingsSettingsRoute
   '/s/$token': typeof STokenRoute
-  '/settings/about-you': typeof SettingsAboutYouRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
-  '/settings/dictionary': typeof SettingsDictionaryRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
+  '/settings/machines': typeof SettingsMachinesRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
-  '/settings/notes-model': typeof SettingsNotesModelRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
+  '/settings/social-listening': typeof SettingsSocialListeningRoute
   '/settings/usage': typeof SettingsUsageRoute
   '/settings/vault': typeof SettingsVaultRoute
   '/settings/web-search': typeof SettingsWebSearchRoute
-  '/agents/': typeof AgentsIndexRoute
   '/bots/': typeof BotsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/machines_/$nodeId/terminal': typeof MachinesNodeIdTerminalRoute
+  '/settings/agents/$name': typeof SettingsAgentsNameRoute
+  '/settings/agents/new': typeof SettingsAgentsNewRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
   '/studio_/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio_/videos/$videoId': typeof StudioVideosVideoIdRoute
+  '/settings/agents/': typeof SettingsAgentsIndexRoute
   '/settings/skills/': typeof SettingsSkillsIndexRoute
 }
 export interface FileRouteTypes {
@@ -374,166 +392,174 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/grid'
-    | '/machines'
+    | '/inbox'
     | '/meetings'
     | '/routines'
     | '/studio'
     | '/team'
-    | '/agents/$name'
-    | '/agents/new'
     | '/artifacts/$artifactId'
     | '/bots/$id'
     | '/bots/new'
     | '/chats/$chatId'
+    | '/inbox/chats'
     | '/meetings/$meetingId'
+    | '/meetings/settings'
     | '/s/$token'
-    | '/settings/about-you'
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
-    | '/settings/dictionary'
     | '/settings/gateway-keys'
+    | '/settings/general'
     | '/settings/images'
     | '/settings/integrations'
+    | '/settings/machines'
     | '/settings/models'
     | '/settings/muse'
-    | '/settings/notes-model'
     | '/settings/repositories'
     | '/settings/shared-links'
+    | '/settings/social-listening'
     | '/settings/usage'
     | '/settings/vault'
     | '/settings/web-search'
-    | '/agents/'
     | '/bots/'
     | '/settings/'
     | '/machines/$nodeId/terminal'
+    | '/settings/agents/$name'
+    | '/settings/agents/new'
     | '/settings/skills/$name'
     | '/studio/takes/$takeId'
     | '/studio/videos/$videoId'
+    | '/settings/agents/'
     | '/settings/skills/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/grid'
-    | '/machines'
+    | '/inbox'
     | '/meetings'
     | '/routines'
     | '/studio'
     | '/team'
-    | '/agents/$name'
-    | '/agents/new'
     | '/artifacts/$artifactId'
     | '/bots/$id'
     | '/bots/new'
     | '/chats/$chatId'
+    | '/inbox/chats'
     | '/meetings/$meetingId'
+    | '/meetings/settings'
     | '/s/$token'
-    | '/settings/about-you'
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
-    | '/settings/dictionary'
     | '/settings/gateway-keys'
+    | '/settings/general'
     | '/settings/images'
     | '/settings/integrations'
+    | '/settings/machines'
     | '/settings/models'
     | '/settings/muse'
-    | '/settings/notes-model'
     | '/settings/repositories'
     | '/settings/shared-links'
+    | '/settings/social-listening'
     | '/settings/usage'
     | '/settings/vault'
     | '/settings/web-search'
-    | '/agents'
     | '/bots'
     | '/settings'
     | '/machines/$nodeId/terminal'
+    | '/settings/agents/$name'
+    | '/settings/agents/new'
     | '/settings/skills/$name'
     | '/studio/takes/$takeId'
     | '/studio/videos/$videoId'
+    | '/settings/agents'
     | '/settings/skills'
   id:
     | '__root__'
     | '/'
     | '/grid'
-    | '/machines'
+    | '/inbox'
     | '/meetings'
     | '/routines'
     | '/studio'
     | '/team'
-    | '/agents/$name'
-    | '/agents/new'
     | '/artifacts/$artifactId'
     | '/bots/$id'
     | '/bots/new'
     | '/chats/$chatId'
+    | '/inbox_/chats'
     | '/meetings_/$meetingId'
+    | '/meetings_/settings'
     | '/s/$token'
-    | '/settings/about-you'
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
-    | '/settings/dictionary'
     | '/settings/gateway-keys'
+    | '/settings/general'
     | '/settings/images'
     | '/settings/integrations'
+    | '/settings/machines'
     | '/settings/models'
     | '/settings/muse'
-    | '/settings/notes-model'
     | '/settings/repositories'
     | '/settings/shared-links'
+    | '/settings/social-listening'
     | '/settings/usage'
     | '/settings/vault'
     | '/settings/web-search'
-    | '/agents/'
     | '/bots/'
     | '/settings/'
     | '/machines_/$nodeId/terminal'
+    | '/settings/agents/$name'
+    | '/settings/agents/new'
     | '/settings/skills/$name'
     | '/studio_/takes/$takeId'
     | '/studio_/videos/$videoId'
+    | '/settings/agents/'
     | '/settings/skills/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   GridRoute: typeof GridRoute
-  MachinesRoute: typeof MachinesRoute
+  InboxRoute: typeof InboxRoute
   MeetingsRoute: typeof MeetingsRoute
   RoutinesRoute: typeof RoutinesRoute
   StudioRoute: typeof StudioRoute
   TeamRoute: typeof TeamRoute
-  AgentsNameRoute: typeof AgentsNameRoute
-  AgentsNewRoute: typeof AgentsNewRoute
   ArtifactsArtifactIdRoute: typeof ArtifactsArtifactIdRoute
   BotsIdRoute: typeof BotsIdRoute
   BotsNewRoute: typeof BotsNewRoute
   ChatsChatIdRoute: typeof ChatsChatIdRoute
+  InboxChatsRoute: typeof InboxChatsRoute
   MeetingsMeetingIdRoute: typeof MeetingsMeetingIdRoute
+  MeetingsSettingsRoute: typeof MeetingsSettingsRoute
   STokenRoute: typeof STokenRoute
-  SettingsAboutYouRoute: typeof SettingsAboutYouRoute
   SettingsAudioRoute: typeof SettingsAudioRoute
   SettingsChannelsRoute: typeof SettingsChannelsRoute
   SettingsConnectRoute: typeof SettingsConnectRoute
-  SettingsDictionaryRoute: typeof SettingsDictionaryRoute
   SettingsGatewayKeysRoute: typeof SettingsGatewayKeysRoute
+  SettingsGeneralRoute: typeof SettingsGeneralRoute
   SettingsImagesRoute: typeof SettingsImagesRoute
   SettingsIntegrationsRoute: typeof SettingsIntegrationsRoute
+  SettingsMachinesRoute: typeof SettingsMachinesRoute
   SettingsModelsRoute: typeof SettingsModelsRoute
   SettingsMuseRoute: typeof SettingsMuseRoute
-  SettingsNotesModelRoute: typeof SettingsNotesModelRoute
   SettingsRepositoriesRoute: typeof SettingsRepositoriesRoute
   SettingsSharedLinksRoute: typeof SettingsSharedLinksRoute
+  SettingsSocialListeningRoute: typeof SettingsSocialListeningRoute
   SettingsUsageRoute: typeof SettingsUsageRoute
   SettingsVaultRoute: typeof SettingsVaultRoute
   SettingsWebSearchRoute: typeof SettingsWebSearchRoute
-  AgentsIndexRoute: typeof AgentsIndexRoute
   BotsIndexRoute: typeof BotsIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
   MachinesNodeIdTerminalRoute: typeof MachinesNodeIdTerminalRoute
+  SettingsAgentsNameRoute: typeof SettingsAgentsNameRoute
+  SettingsAgentsNewRoute: typeof SettingsAgentsNewRoute
   SettingsSkillsNameRoute: typeof SettingsSkillsNameRoute
   StudioTakesTakeIdRoute: typeof StudioTakesTakeIdRoute
   StudioVideosVideoIdRoute: typeof StudioVideosVideoIdRoute
+  SettingsAgentsIndexRoute: typeof SettingsAgentsIndexRoute
   SettingsSkillsIndexRoute: typeof SettingsSkillsIndexRoute
 }
 
@@ -553,11 +579,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GridRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/machines': {
-      id: '/machines'
-      path: '/machines'
-      fullPath: '/machines'
-      preLoaderRoute: typeof MachinesRouteImport
+    '/inbox': {
+      id: '/inbox'
+      path: '/inbox'
+      fullPath: '/inbox'
+      preLoaderRoute: typeof InboxRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/meetings': {
@@ -586,27 +612,6 @@ declare module '@tanstack/react-router' {
       path: '/team'
       fullPath: '/team'
       preLoaderRoute: typeof TeamRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/agents/': {
-      id: '/agents/'
-      path: '/agents'
-      fullPath: '/agents/'
-      preLoaderRoute: typeof AgentsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/agents/$name': {
-      id: '/agents/$name'
-      path: '/agents/$name'
-      fullPath: '/agents/$name'
-      preLoaderRoute: typeof AgentsNameRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/agents/new': {
-      id: '/agents/new'
-      path: '/agents/new'
-      fullPath: '/agents/new'
-      preLoaderRoute: typeof AgentsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/artifacts/$artifactId': {
@@ -644,11 +649,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatsChatIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/inbox_/chats': {
+      id: '/inbox_/chats'
+      path: '/inbox/chats'
+      fullPath: '/inbox/chats'
+      preLoaderRoute: typeof InboxChatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/meetings_/$meetingId': {
       id: '/meetings_/$meetingId'
       path: '/meetings/$meetingId'
       fullPath: '/meetings/$meetingId'
       preLoaderRoute: typeof MeetingsMeetingIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/meetings_/settings': {
+      id: '/meetings_/settings'
+      path: '/meetings/settings'
+      fullPath: '/meetings/settings'
+      preLoaderRoute: typeof MeetingsSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/s/$token': {
@@ -663,13 +682,6 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings/'
       preLoaderRoute: typeof SettingsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/about-you': {
-      id: '/settings/about-you'
-      path: '/settings/about-you'
-      fullPath: '/settings/about-you'
-      preLoaderRoute: typeof SettingsAboutYouRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/audio': {
@@ -693,18 +705,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsConnectRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/dictionary': {
-      id: '/settings/dictionary'
-      path: '/settings/dictionary'
-      fullPath: '/settings/dictionary'
-      preLoaderRoute: typeof SettingsDictionaryRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings/gateway-keys': {
       id: '/settings/gateway-keys'
       path: '/settings/gateway-keys'
       fullPath: '/settings/gateway-keys'
       preLoaderRoute: typeof SettingsGatewayKeysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/general': {
+      id: '/settings/general'
+      path: '/settings/general'
+      fullPath: '/settings/general'
+      preLoaderRoute: typeof SettingsGeneralRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/images': {
@@ -721,6 +733,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsIntegrationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/machines': {
+      id: '/settings/machines'
+      path: '/settings/machines'
+      fullPath: '/settings/machines'
+      preLoaderRoute: typeof SettingsMachinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/models': {
       id: '/settings/models'
       path: '/settings/models'
@@ -735,13 +754,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMuseRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/notes-model': {
-      id: '/settings/notes-model'
-      path: '/settings/notes-model'
-      fullPath: '/settings/notes-model'
-      preLoaderRoute: typeof SettingsNotesModelRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings/repositories': {
       id: '/settings/repositories'
       path: '/settings/repositories'
@@ -754,6 +766,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/shared-links'
       fullPath: '/settings/shared-links'
       preLoaderRoute: typeof SettingsSharedLinksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/social-listening': {
+      id: '/settings/social-listening'
+      path: '/settings/social-listening'
+      fullPath: '/settings/social-listening'
+      preLoaderRoute: typeof SettingsSocialListeningRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/usage': {
@@ -782,6 +801,27 @@ declare module '@tanstack/react-router' {
       path: '/machines/$nodeId/terminal'
       fullPath: '/machines/$nodeId/terminal'
       preLoaderRoute: typeof MachinesNodeIdTerminalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/agents/': {
+      id: '/settings/agents/'
+      path: '/settings/agents'
+      fullPath: '/settings/agents/'
+      preLoaderRoute: typeof SettingsAgentsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/agents/$name': {
+      id: '/settings/agents/$name'
+      path: '/settings/agents/$name'
+      fullPath: '/settings/agents/$name'
+      preLoaderRoute: typeof SettingsAgentsNameRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/agents/new': {
+      id: '/settings/agents/new'
+      path: '/settings/agents/new'
+      fullPath: '/settings/agents/new'
+      preLoaderRoute: typeof SettingsAgentsNewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/skills/': {
@@ -818,42 +858,44 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   GridRoute: GridRoute,
-  MachinesRoute: MachinesRoute,
+  InboxRoute: InboxRoute,
   MeetingsRoute: MeetingsRoute,
   RoutinesRoute: RoutinesRoute,
   StudioRoute: StudioRoute,
   TeamRoute: TeamRoute,
-  AgentsNameRoute: AgentsNameRoute,
-  AgentsNewRoute: AgentsNewRoute,
   ArtifactsArtifactIdRoute: ArtifactsArtifactIdRoute,
   BotsIdRoute: BotsIdRoute,
   BotsNewRoute: BotsNewRoute,
   ChatsChatIdRoute: ChatsChatIdRoute,
+  InboxChatsRoute: InboxChatsRoute,
   MeetingsMeetingIdRoute: MeetingsMeetingIdRoute,
+  MeetingsSettingsRoute: MeetingsSettingsRoute,
   STokenRoute: STokenRoute,
-  SettingsAboutYouRoute: SettingsAboutYouRoute,
   SettingsAudioRoute: SettingsAudioRoute,
   SettingsChannelsRoute: SettingsChannelsRoute,
   SettingsConnectRoute: SettingsConnectRoute,
-  SettingsDictionaryRoute: SettingsDictionaryRoute,
   SettingsGatewayKeysRoute: SettingsGatewayKeysRoute,
+  SettingsGeneralRoute: SettingsGeneralRoute,
   SettingsImagesRoute: SettingsImagesRoute,
   SettingsIntegrationsRoute: SettingsIntegrationsRoute,
+  SettingsMachinesRoute: SettingsMachinesRoute,
   SettingsModelsRoute: SettingsModelsRoute,
   SettingsMuseRoute: SettingsMuseRoute,
-  SettingsNotesModelRoute: SettingsNotesModelRoute,
   SettingsRepositoriesRoute: SettingsRepositoriesRoute,
   SettingsSharedLinksRoute: SettingsSharedLinksRoute,
+  SettingsSocialListeningRoute: SettingsSocialListeningRoute,
   SettingsUsageRoute: SettingsUsageRoute,
   SettingsVaultRoute: SettingsVaultRoute,
   SettingsWebSearchRoute: SettingsWebSearchRoute,
-  AgentsIndexRoute: AgentsIndexRoute,
   BotsIndexRoute: BotsIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
   MachinesNodeIdTerminalRoute: MachinesNodeIdTerminalRoute,
+  SettingsAgentsNameRoute: SettingsAgentsNameRoute,
+  SettingsAgentsNewRoute: SettingsAgentsNewRoute,
   SettingsSkillsNameRoute: SettingsSkillsNameRoute,
   StudioTakesTakeIdRoute: StudioTakesTakeIdRoute,
   StudioVideosVideoIdRoute: StudioVideosVideoIdRoute,
+  SettingsAgentsIndexRoute: SettingsAgentsIndexRoute,
   SettingsSkillsIndexRoute: SettingsSkillsIndexRoute,
 }
 export const routeTree = rootRouteImport

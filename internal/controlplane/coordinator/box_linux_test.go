@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -98,9 +99,10 @@ func newBoxWorld(t *testing.T, bwrap string) *boxWorld {
 	// pi's image extension, which the launcher gives pi (issue #675).
 	write(t, filepath.Join(root, "lib", "pi-image-eviction.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-read-run.mts"), "export default function () {}\n", 0o600)
+	write(t, filepath.Join(root, "lib", "pi-background.mts"), "export default function () {}\n", 0o600)
 
 	// The control plane's CLI, as the launcher calls it before pi starts. `bots show` names the main Bot as
-	// coordinator and the Bot of the id `+otherBot+` as other, the names their directories had before ids.
+	// coordinator and the Bot of the id `+otherBot+` as other, whose directory had that name before ids.
 	write(t, filepath.Join(root, "bin", "hypomnema"), `#!/bin/sh
 case "$1 $2 $3" in
   "bots show `+orchestration.DefaultBotID+`") printf '%s\tcoordinator (main)\tpi\n' "$3"; exit 0 ;;
@@ -166,6 +168,8 @@ if touch "$H/tools/envs/documents/x" 2> /dev/null; then echo documents=writable;
 		"images=/usr/local/lib/hypomnema/pi-image-eviction.mts": "images=" + filepath.Join(root, "lib",
 			"pi-image-eviction.mts"),
 		"read_files=/usr/local/lib/hypomnema/pi-read-run.mts": "read_files=" + filepath.Join(root, "lib", "pi-read-run.mts"),
+		"background=/usr/local/lib/hypomnema/pi-background.mts": "background=" + filepath.Join(root, "lib",
+			"pi-background.mts"),
 	} {
 		require.Equal(t, 1, strings.Count(text, "\n"+from+"\n"), "the launcher says %s once", from)
 		text = strings.Replace(text, "\n"+from+"\n", "\n"+to+"\n", 1)
@@ -196,11 +200,20 @@ func (w *boxWorld) documents(t *testing.T) string {
 	return filepath.Join(docs, selected, "venv", "bin")
 }
 
+// write writes a file of the test's own, an executable as often as not. A parallel test that forks while the file is
+// open for writing hands its child that descriptor until the child execs, and running the file meanwhile fails
+// with "text file busy" (golang/go#22315). The file is written holding syscall.ForkLock for reading, which a fork
+// takes for writing (syscall/exec_unix.go), so no child of this process ever holds it.
 func write(t *testing.T, path, content string, mode os.FileMode) {
 	t.Helper()
 
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(content), mode)) //nolint:gosec // A path of the test's own.
+
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(content), mode) //nolint:gosec // A path of the test's own.
+	syscall.ForkLock.RUnlock()
+
+	require.NoError(t, err)
 }
 
 // start runs the launcher for chat cht_mine with stdin and flags after the
@@ -249,6 +262,7 @@ func TestPiRunsInItsBoxWithItsOwnToken(t *testing.T) {
 	assert.Equal(t, "--mode rpc --session-dir "+sessions+" --session-id cht_mine --model gpt-sol "+
 		"--append-system-prompt "+filepath.Join(w.home, "run", "cht_mine", "prompt.md")+
 		" --skill "+filepath.Join(w.home, "run", "cht_mine", "skills")+
+		" --extension "+filepath.Join(w.root, "lib", "pi-background.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-image-eviction.mts"), seen["args"])
 	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"])
 	assert.Equal(t, work, seen["cwd"], "the main Bot works where pi always worked, the path its sessions record")
@@ -299,9 +313,11 @@ func TestReadRunLauncherMountsPrivateNotesAndNoShell(t *testing.T) {
 	w := newBoxWorld(t, bwrapPath)
 	seen, stderr, err := w.start(t, "hyp_bot_v1_mine\n{}\n", "--read-run")
 	require.NoError(t, err, stderr)
+	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"],
+		"a read-only Run gets the same Bot prompt as a direct chat")
 	assert.Contains(t, seen["args"], "--no-approve --no-extensions")
-	assert.Contains(t, seen["args"], "--extension builtin:mcp ")
-	assert.Contains(t, seen["args"], "--tools routine_read,routine_write,routine_edit,mcp__hypomnema__*")
+	assert.Contains(t, seen["args"], "--extension builtin:mcp --extension builtin:codemode ")
+	assert.Contains(t, seen["args"], "--tools routine_read,routine_write,routine_edit,codemode,mcp__hypomnema__*")
 	assert.NotContains(t, seen["args"], " --skill ")
 	assert.NoFileExists(t, filepath.Join(w.home, "work", "written"))
 	assert.FileExists(t, filepath.Join(w.home, "run", "cht_mine", "notes", "written"))
@@ -326,12 +342,12 @@ func TestALarkGroupsPiRunsInItsBoxToo(t *testing.T) {
 	assert.NotContains(t, seen["python"], "/tools/", "without a documents environment pi starts all the same")
 }
 
-// otherBot is the id of a Bot from before ids (issue #466), whose directory is named by its name, other.
+// otherBot is the id of a Bot whose name, other, names a directory from before ids (issue #466).
 const otherBot = "bot_otheraaaaaaaaaaaaaaaaaaaaa"
 
-// Scenario: a Bot from before ids starts in the directory named by its old name, the path its sessions record,
-// through a link of its id, made once; a rename later moves nothing.
-func TestABotFromBeforeIDsKeepsItsDirectory(t *testing.T) {
+// Scenario (issue #1220): a Bot starts in the directory of its id. A directory of its name from before ids is no
+// longer linked to: the links of such Bots were made once, and a new one is never made.
+func TestABotStartsInTheDirectoryOfItsID(t *testing.T) {
 	t.Parallel()
 	needBox(t)
 
@@ -340,11 +356,11 @@ func TestABotFromBeforeIDsKeepsItsDirectory(t *testing.T) {
 	seen, stderr, err := w.start(t, "hyp_bot_v1_other\n")
 	require.NoError(t, err, stderr)
 
-	assert.Equal(t, filepath.Join(w.home, "bots", "other"), seen["cwd"])
+	assert.Equal(t, filepath.Join(w.home, "bots", otherBot), seen["cwd"])
 
-	link, err := os.Readlink(filepath.Join(w.home, "bots", otherBot))
+	info, err := os.Lstat(filepath.Join(w.home, "bots", otherBot))
 	require.NoError(t, err)
-	assert.Equal(t, "other", link)
+	assert.True(t, info.IsDir(), "a directory of its own, not a link to the old name's")
 }
 
 // Scenario: pi does not start without its token, nor without a box.

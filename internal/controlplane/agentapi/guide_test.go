@@ -34,7 +34,7 @@ func guideWorld(t *testing.T) (*world, *agentapi.Server) {
 func (w *world) connect(c orchestration.Connection) {
 	w.t.Helper()
 
-	_, err := w.svc.SaveServiceConnection(w.t.Context(), c)
+	_, err := w.svc.SaveServiceConnection(w.t.Context(), c, nil)
 	require.NoError(w.t, err)
 	_, err = w.svc.SetConnectionChats(w.t.Context(), c.Integration, c.Label, true)
 	require.NoError(w.t, err)
@@ -43,7 +43,7 @@ func (w *world) connect(c orchestration.Connection) {
 // Scenario (issue #723, decisions 2.2 and 2.3; issue #789, decision 8): the "Tools" block is built from the tools
 // each agent gets. A Claude Code worker and a Bot's pi with the same families get the same block, a line for
 // each: the memory, the artifacts, the web, images, audio, the browser and the phone. A Bot's own Routines add
-// their line, and a Bot that switches the speech off gets a block without it.
+// their line, and its own chats theirs (issue #805), and a Bot that switches the speech off gets a block without it.
 func TestAWorkerAndABotWithTheSameToolsGetTheSameBlock(t *testing.T) {
 	t.Parallel()
 
@@ -61,8 +61,13 @@ func TestAWorkerAndABotWithTheSameToolsGetTheSameBlock(t *testing.T) {
 	assert.Equal(t, toolNames(w.tools(key)), workerTools[:len(toolNames(w.tools(key)))],
 		"what the block is built from starts with what the worker's tools server lists")
 
-	same, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "same", Tools: []string{"phone"},
-		ToolsOff: []string{agenttool.ToolRoutines}})
+	same, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name: "same",
+		AgentSpec: orchestration.AgentSpec{
+			Tools:    []string{"phone"},
+			ToolsOff: []string{agenttool.ToolRoutines, agenttool.ToolChatSearch, "inbox_*", "meeting_*"},
+		},
+	})
 	require.NoError(t, err)
 
 	block := agenttool.ToolGuide(workerTools)
@@ -74,13 +79,20 @@ func TestAWorkerAndABotWithTheSameToolsGetTheSameBlock(t *testing.T) {
 
 	assert.NotContains(t, block, "- Routines: ", "a worker has no Routines")
 	assert.Contains(t, block, "never in the owner's tab \"My browser\"", "the browser's rules reach a worker")
-	assert.Contains(t, block, "Never ask for, accept, use or type a password")
+	assert.Contains(t, block, "Never repeat a password or code in a reply")
 
 	bot, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "own"})
 	require.NoError(t, err)
 	assert.Contains(t, agenttool.ToolGuide(api.BotTools(ctx, bot)), "\n- Routines: ")
+	assert.Contains(t, agenttool.ToolGuide(api.BotTools(ctx, bot)), "\n- Chats: Search your own earlier chats with "+
+		"chat_search before asking the owner to repeat something", "a Bot is told to search its chats (issue #805)")
+	assert.Contains(t, agenttool.ToolGuide(api.BotTools(ctx, bot)), "\n- Inbox: Keep the owner's to-dos",
+		"a Bot is told how to keep his Inbox (issue #1206)")
 
-	quiet, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "quiet", ToolsOff: []string{"audio_*"}})
+	quiet, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name:      "quiet",
+		AgentSpec: orchestration.AgentSpec{ToolsOff: []string{"audio_*"}},
+	})
 	require.NoError(t, err)
 
 	botTools := api.BotTools(ctx, quiet)

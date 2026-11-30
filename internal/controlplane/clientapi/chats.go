@@ -194,15 +194,17 @@ func (s *Server) GetChat(ctx context.Context, req openapi.GetChatRequestObject,
 // the Bot's folder first; the supervisor gives it to pi.
 func (s *Server) SendChatMessage(ctx context.Context, req openapi.SendChatMessageRequestObject,
 ) (openapi.SendChatMessageResponseObject, error) {
-	msg := orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: req.Body.Text}
-
-	for _, a := range val(req.Body.Attachments) {
-		msg.Attachments = append(msg.Attachments, orchestration.ChatAttachment{
-			Name: a.Name, Path: a.Path, Size: a.Size, Type: val(a.Type),
-		})
+	// The authenticated caller has a session ID when a web cookie won over a bearer token.
+	via := orchestration.ChatViaAPI
+	if callerOf(ctx).sessionID != "" {
+		via = orchestration.ChatViaWeb
 	}
 
-	// Written while pi works, it waits in the chat's queue until the turn settles (issue #497).
+	msg := orchestration.NewChatMessage{
+		Role: orchestration.ChatOwner, Text: req.Body.Text, Attachments: fromAttachments(val(req.Body.Attachments)),
+		Via: via,
+	}
+
 	busy := s.coordinator != nil && s.coordinator.Working(req.ChatId)
 
 	m, queued, err := s.svc.SendOwnerMessage(ctx, req.ChatId, msg, busy)
@@ -316,7 +318,8 @@ func chatMessageList(msgs []orchestration.ChatMessage, after int64, display orch
 func (s *Server) toChat(c orchestration.Chat) openapi.Chat {
 	out := openapi.Chat{
 		Id: c.ID, Title: c.Title, Bot: c.Bot, Provider: opt(c.Choice.Provider), Model: opt(c.Choice.Model),
-		Effort: opt(c.Choice.Effort), LastLine: opt(c.LastLine), CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+		Effort: opt(c.Choice.Effort), LastLine: opt(c.LastLine), Routine: c.Routine, Channel: c.Channel,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
 
 	if s.coordinator != nil {
@@ -325,7 +328,10 @@ func (s *Server) toChat(c orchestration.Chat) openapi.Chat {
 	}
 
 	if u := c.Usage; u != nil {
-		out.ContextUsage = &openapi.ChatContextUsage{ContextWindow: u.Window, Tokens: u.Tokens, Percent: u.Percent}
+		out.ContextUsage = &openapi.ChatContextUsage{
+			ContextWindow: u.Window, ReserveTokens: orchestration.CompactReserve(u.Window), Tokens: u.Tokens,
+			Percent: u.Percent,
+		}
 	}
 
 	return out

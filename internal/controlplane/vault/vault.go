@@ -108,8 +108,8 @@ type Secret struct {
 	Kind Kind
 	// Metadata is not secret: what the owner needs to recognize the secret.
 	Metadata map[string]string
-	// Version counts from 1 and grows with each rotation; VersionID names the current version and is never
-	// reused, not even by a secret made again under the same name.
+	// Version counts from 1 and grows with each rotation; VersionID names the current version and, unlike its
+	// number, is never given to another version, even of a secret deleted and made again (issue #976).
 	Version   int
 	VersionID string
 	// KeyID names the root key the current version is sealed under;
@@ -131,6 +131,9 @@ type Opened struct {
 	// Version is the version the payload is; a caller that finds it stale
 	// names it to Refresh.
 	Version int
+	// VersionID is the id of that version: unlike its number, it is never
+	// given to another version, even of a secret deleted and made again.
+	VersionID string
 	// AccessTokenExpiresAt is when a token set's access token ends, if known.
 	AccessTokenExpiresAt *time.Time
 	// LoginRequired says the saved credential cannot be used.
@@ -291,16 +294,6 @@ func (s *Service) RotateAt(ctx context.Context, name string, p Payload, version 
 	return s.rotateAt(ctx, name, p, nil, version)
 }
 
-// RotateTx stores a new value as the secret's next version in the referring record's transaction, and returns the
-// new version's id: the value and the record that names it are kept together or not at all.
-func (s *Service) RotateTx(ctx context.Context, tx *sql.Tx, name string, p Payload, now int64) (string, error) {
-	if s.keyring == nil {
-		return "", ErrNotConfigured
-	}
-
-	return s.rotateIn(ctx, store.New(tx), name, p, nil, 0, now)
-}
-
 func (s *Service) rotate(ctx context.Context, name string, p Payload, expires *time.Time) (Secret, error) {
 	return s.rotateAt(ctx, name, p, expires, 0)
 }
@@ -312,9 +305,7 @@ func (s *Service) rotateAt(ctx context.Context, name string, p Payload, expires 
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		_, err := s.rotateIn(ctx, q, name, p, expires, at, now)
-
-		return err
+		return s.rotateQ(ctx, q, name, p, expires, at, now)
 	})
 	if err != nil {
 		return Secret{}, fmt.Errorf("rotating a secret: %w", err)
@@ -323,22 +314,20 @@ func (s *Service) rotateAt(ctx context.Context, name string, p Payload, expires 
 	return s.Get(ctx, name)
 }
 
-// rotateIn writes a secret's next version with q and returns its id; at, when not 0, is the version it must still
-// be at.
-func (s *Service) rotateIn(ctx context.Context, q *store.Queries, name string, p Payload, expires *time.Time, at int,
+func (s *Service) rotateQ(ctx context.Context, q *store.Queries, name string, p Payload, expires *time.Time, at int,
 	now int64,
-) (string, error) {
+) error {
 	row, current, err := currentVersion(ctx, q, name)
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	if at != 0 && int(current.VersionNumber) != at {
-		return "", fmt.Errorf("%w: secret %q is at version %d, not %d", ErrConflict, name, current.VersionNumber, at)
+		return fmt.Errorf("%w: secret %q is at version %d, not %d", ErrConflict, name, current.VersionNumber, at)
 	}
 
 	if err := validPayload(Kind(row.Kind), p); err != nil {
-		return "", err
+		return err
 	}
 
 	id := identity{
@@ -347,20 +336,69 @@ func (s *Service) rotateIn(ctx context.Context, q *store.Queries, name string, p
 
 	sealedVersion, err := seal(s.keyring, id, p)
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	if err := insertVersion(ctx, q, id, sealedVersion, expires, now); err != nil {
-		return "", err
+		return err
 	}
 
 	if err := q.SetCurrentSecretVersion(ctx, store.SetCurrentSecretVersionParams{
 		CurrentVersionID: id.VersionID, Now: now, ID: row.ID,
 	}); err != nil {
-		return "", fmt.Errorf("pointing secret %q at its new version: %w", name, err)
+		return fmt.Errorf("pointing secret %q at its new version: %w", name, err)
 	}
 
-	return id.VersionID, nil
+	return nil
+}
+
+// TxStep is a write of the vault's tables in another package's transaction, so that it and that package's own
+// writes commit or fail together (as CreateTx; Coder regenerates its VAPID keys and deletes the subscriptions in one
+// transaction, coderd/webpush/webpush.go:534).
+type TxStep func(ctx context.Context, tx *sql.Tx, now int64) error
+
+// PutStep keeps a secret in the caller's transaction: a new one, or the next version of the one of that name, whose
+// kind must be the same.
+func (s *Service) PutStep(n NewSecret) TxStep {
+	return func(ctx context.Context, tx *sql.Tx, now int64) error {
+		return s.put(ctx, store.New(tx), n, now)
+	}
+}
+
+// PutAll creates or rotates a group of secrets in one transaction.
+func (s *Service) PutAll(ctx context.Context, secrets ...NewSecret) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		for _, n := range secrets {
+			if err := s.put(ctx, q, n, now); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+func (s *Service) put(ctx context.Context, q *store.Queries, n NewSecret, now int64) error {
+	if s.keyring == nil {
+		return ErrNotConfigured
+	}
+
+	_, err := q.GetSecretByName(ctx, n.Name)
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = s.create(ctx, q, n, now)
+	case err != nil:
+		err = fmt.Errorf("reading secret %q: %w", n.Name, err)
+	default:
+		err = s.rotateQ(ctx, q, n.Name, n.Payload, nil, 0, now)
+	}
+
+	if err != nil {
+		return fmt.Errorf("keeping secret %q: %w", n.Name, err)
+	}
+
+	return nil
 }
 
 // Delete removes a secret and every version of it. It is refused while
@@ -419,6 +457,54 @@ func (s *Service) Get(ctx context.Context, name string) (Secret, error) {
 	return s.describe(row, current)
 }
 
+// GetAll describes the secrets of names, by name, as Get describes each, read in two queries whatever their number
+// (issue #1582): a list of accounts reads its tokens' secrets this way, not two queries each. A name with no secret
+// is left out of the map; a secret whose current version cannot be read fails the whole read, as Get fails.
+func (s *Service) GetAll(ctx context.Context, names []string) (map[string]Secret, error) {
+	out := make(map[string]Secret, len(names))
+	if len(names) == 0 {
+		return out, nil
+	}
+
+	q := store.New(s.db)
+
+	rows, err := q.GetSecretsByName(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("reading the requested secrets: %w", err)
+	}
+
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.CurrentVersionID)
+	}
+
+	versions, err := q.GetSecretVersionsByID(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading the versions of the requested secrets: %w", err)
+	}
+
+	byID := make(map[string]store.SecretVersion, len(versions))
+	for _, v := range versions {
+		byID[v.ID] = v
+	}
+
+	for _, row := range rows {
+		current, ok := byID[row.CurrentVersionID]
+		if !ok {
+			return nil, fmt.Errorf("reading the version of secret %q: %w", row.Name, sql.ErrNoRows)
+		}
+
+		sec, err := s.describe(row, current)
+		if err != nil {
+			return nil, err
+		}
+
+		out[row.Name] = sec
+	}
+
+	return out, nil
+}
+
 // List describes every secret, by name.
 func (s *Service) List(ctx context.Context) ([]Secret, error) {
 	q := store.New(s.db)
@@ -462,6 +548,44 @@ func (s *Service) Open(ctx context.Context, name string) (Opened, error) {
 	return s.openVersion(row, current)
 }
 
+// OpenAll opens a group of secrets at versions read in one snapshot.
+func (s *Service) OpenAll(ctx context.Context, names ...string) (map[string]Opened, error) {
+	if s.keyring == nil {
+		return nil, ErrNotConfigured
+	}
+
+	q := store.New(s.db)
+
+	rows, err := q.GetSecretsByName(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("reading the requested secrets: %w", err)
+	}
+
+	out := make(map[string]Opened, len(rows))
+	for _, row := range rows {
+		// Versions are immutable, so a rotation after the snapshot cannot mix old and new values.
+		version, err := secretVersion(ctx, q, row)
+		if err != nil {
+			return nil, err
+		}
+
+		value, err := s.openVersion(row, version)
+		if err != nil {
+			return nil, err
+		}
+
+		out[row.Name] = value
+	}
+
+	for _, name := range names {
+		if _, ok := out[name]; !ok {
+			return nil, notFound(sql.ErrNoRows, name)
+		}
+	}
+
+	return out, nil
+}
+
 // OpenVersion opens the specific immutable secret version a record refers to.
 func (s *Service) OpenVersion(ctx context.Context, versionID string) (Opened, error) {
 	if s.keyring == nil {
@@ -493,7 +617,7 @@ func (s *Service) openVersion(row store.Secret, current store.SecretVersion) (Op
 	}
 
 	return Opened{
-		Payload: p, Version: int(current.VersionNumber),
+		Payload: p, Version: int(current.VersionNumber), VersionID: current.ID,
 		AccessTokenExpiresAt: optionalTime(current.AccessTokenExpiresAt), LoginRequired: row.LoginRequiredAt.Valid,
 	}, nil
 }
@@ -571,12 +695,18 @@ func currentVersion(ctx context.Context, q *store.Queries, name string) (store.S
 		return store.Secret{}, store.SecretVersion{}, notFound(err, name)
 	}
 
+	current, err := secretVersion(ctx, q, row)
+
+	return row, current, err
+}
+
+func secretVersion(ctx context.Context, q *store.Queries, row store.Secret) (store.SecretVersion, error) {
 	current, err := q.GetSecretVersion(ctx, row.CurrentVersionID)
 	if err != nil {
-		return store.Secret{}, store.SecretVersion{}, fmt.Errorf("reading the version of secret %q: %w", name, err)
+		return store.SecretVersion{}, fmt.Errorf("reading the version of secret %q: %w", row.Name, err)
 	}
 
-	return row, current, nil
+	return current, nil
 }
 
 // knownTime is nil for the zero time: a moment that is not known.

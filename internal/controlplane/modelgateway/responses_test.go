@@ -200,7 +200,8 @@ func TestAPassedThroughRequestMovesToTheNextAccount(t *testing.T) {
 	status, headers, body := alone.respond(t, alone.key, codexAsks)
 	assert.Equal(t, http.StatusTooManyRequests, status)
 	assert.JSONEq(t, `{"error":{"type":"usage_limit_reached","code":"account_unavailable",`+
-		`"message":"no account of this provider can be used for now","resets_at":`+jsonInt(resets)+`}}`, body)
+		`"message":"no account of this provider can be used for now (usage limit)","resets_at":`+jsonInt(resets)+
+		`,"cooling_code":"usage_limit"}}`, body)
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 	assert.Equal(t, modelgateway.OutcomeNoAccount, alone.lastUsage(t).Outcome)
 }
@@ -226,7 +227,8 @@ func TestAWorkerWhoseAccountsAllCoolGetsAUsageLimit(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, status)
 	assert.Equal(t, 1, got.calls(), "a cooling account is not sent to the backend")
 	assert.JSONEq(t, `{"error":{"type":"usage_limit_reached","code":"account_unavailable",`+
-		`"message":"no account of this provider can be used for now","resets_at":`+jsonInt(resets.Unix())+`}}`, body)
+		`"message":"no account of this provider can be used for now (usage limit)","resets_at":`+jsonInt(resets.Unix())+
+		`,"cooling_code":"usage_limit"}}`, body)
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 
 	// A wait of a minute or less is the client's to sit out: a plain 429 the CLI retries after Retry-After.
@@ -243,9 +245,9 @@ func TestAWorkerWhoseAccountsAllCoolGetsAUsageLimit(t *testing.T) {
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 }
 
-// Scenario: what the route refuses itself. It answers as a stream only; a
-// model served by another kind of provider is not passed on here; a key that
-// may not use the model, and no key, are refused as on the chat route.
+// Scenario: what the route refuses itself. It answers as a stream only; a key
+// that may not use the model, and no key, are refused as on the chat route. A
+// model it does not reach is refused in TestGoPassesARouteItsOwnWire.
 func TestWhatTheResponsesRouteRefuses(t *testing.T) {
 	t.Parallel()
 
@@ -266,14 +268,6 @@ func TestWhatTheResponsesRouteRefuses(t *testing.T) {
 	status, _, body = g.respond(t, g.key, `not json`)
 	assert.Equal(t, http.StatusBadRequest, status, body)
 	assert.Zero(t, got.calls())
-
-	router, reached := provider(t, plain(http.StatusOK, answer))
-	chat := newChatGateway(t, modelgateway.Config{}, router)
-
-	status, _, body = chat.respond(t, chat.key, `{"model":"gpt","input":"hi"}`)
-	assert.Equal(t, http.StatusBadRequest, status)
-	assert.Contains(t, body, "model_not_served_here")
-	assert.Zero(t, reached.calls())
 }
 
 func jsonInt(n int64) string {

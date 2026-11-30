@@ -48,6 +48,9 @@ type Dispatch struct {
 	Offer      nodeproto.Offer
 	Accepted   *nodeproto.Accepted
 	ProcessRef string
+	// StartQueued says the start report was queued with ProcessRef, in one transaction; an older node wrote the
+	// reference alone first (issue #1444).
+	StartQueued bool
 }
 
 // DB is the node's state.
@@ -112,37 +115,143 @@ func (s *DB) AddOffer(ctx context.Context, o nodeproto.Offer, accept nodeproto.R
 	return added, err
 }
 
-// Accept records the control plane's accept response.
-func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) error {
+// Accept records the control plane's accept or reattach response. A Dispatch whose worker ended meanwhile stays
+// ended, and its final report, queued at the epoch held before, is queued again at the new epoch, in the same
+// transaction: the reattach proved the same process, and a report at the old epoch would be refused as stale (issue
+// #1497). It returns the reports queued again, for the caller to send.
+func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) ([]nodeproto.Report, error) {
 	raw, err := json.Marshal(a)
 	if err != nil {
-		return fmt.Errorf("encoding accepted: %w", err)
+		return nil, fmt.Errorf("encoding accepted: %w", err)
 	}
 
-	return s.update(ctx, `UPDATE dispatches SET state = 'accepted', epoch = ?, accepted = ?, updated_at = ?
-		WHERE id = ?`, a.Epoch, string(raw), s.now().UnixMilli(), id)
+	var again []nodeproto.Report
+
+	err = s.tx(ctx, func(tx *sql.Tx, now int64) error {
+		var state string
+
+		err := tx.QueryRowContext(ctx, `UPDATE dispatches
+			SET state = CASE WHEN state = 'ended' THEN 'ended' ELSE 'accepted' END, epoch = ?, accepted = ?,
+			    updated_at = ?
+			WHERE id = ? RETURNING state`, a.Epoch, string(raw), now, id).Scan(&state)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: dispatch %s", ErrNotFound, id)
+		}
+
+		if err != nil {
+			return fmt.Errorf("recording the accept of %s: %w", id, err)
+		}
+
+		if State(state) != StateEnded {
+			return nil
+		}
+
+		again, err = requeueFinal(ctx, tx, now, id, a.Epoch)
+
+		return err
+	})
+
+	return again, err
 }
 
-// SetProcess records the worker's process reference.
-func (s *DB) SetProcess(ctx context.Context, id, ref string) error {
-	return s.update(ctx, `UPDATE dispatches SET process_ref = ?, updated_at = ? WHERE id = ?`,
-		ref, s.now().UnixMilli(), id)
+// finalKinds are the reports that end a Dispatch (End).
+var finalKinds = []string{
+	nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped, nodeproto.ReportLowDisk,
 }
 
-// End marks a Dispatch ended and queues its final report, in one transaction.
-func (s *DB) End(ctx context.Context, id string, final nodeproto.Report) error {
+// requeueFinal moves the queued final report of an ended Dispatch to epoch, under an id derived from its own (a
+// repeat gives the same one, as Orca derives the ids of reports that may repeat): a copy already sent at the old
+// epoch is refused as stale, and its answer then finds no report to act on.
+func requeueFinal(ctx context.Context, tx *sql.Tx, now int64, id string, epoch int) ([]nodeproto.Report, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT report FROM outbox
+		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') IN (?, ?, ?, ?)
+		  AND json_extract(report, '$.epoch') < ?
+		ORDER BY seq`, id, finalKinds[0], finalKinds[1], finalKinds[2], finalKinds[3], epoch)
+	if err != nil {
+		return nil, fmt.Errorf("reading the final report of %s: %w", id, err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	var old []nodeproto.Report
+
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+
+		var r nodeproto.Report
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			return nil, fmt.Errorf("decoding a queued report: %w", err)
+		}
+
+		old = append(old, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the final report of %s: %w", id, err)
+	}
+
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("reading the final report of %s: %w", id, err)
+	}
+
+	again := make([]nodeproto.Report, 0, len(old))
+
+	for _, r := range old {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM outbox WHERE report_id = ?`, r.ReportID); err != nil {
+			return nil, fmt.Errorf("removing report %s: %w", r.ReportID, err)
+		}
+
+		r.ReportID, r.Epoch = fmt.Sprintf("%s.e%d", r.ReportID, epoch), epoch
+		if err := enqueue(ctx, tx, now, r); err != nil {
+			return nil, err
+		}
+
+		again = append(again, r)
+	}
+
+	return again, nil
+}
+
+// Start records the process reference and queues its start report in the same transaction.
+func (s *DB) Start(ctx context.Context, ref string, report nodeproto.Report) error {
 	return s.tx(ctx, func(tx *sql.Tx, now int64) error {
-		res, err := tx.ExecContext(ctx, `UPDATE dispatches SET state = 'ended', updated_at = ? WHERE id = ?`, now, id)
+		res, err := tx.ExecContext(ctx, `UPDATE dispatches SET process_ref = ?, start_queued = 1, updated_at = ?
+			WHERE id = ?`,
+			ref, now, report.DispatchID)
+		if err != nil {
+			return fmt.Errorf("recording the start of %s: %w", report.DispatchID, err)
+		}
+
+		if n, _ := res.RowsAffected(); n != 1 {
+			return fmt.Errorf("%w: dispatch %s", ErrNotFound, report.DispatchID)
+		}
+
+		return enqueue(ctx, tx, now, report)
+	})
+}
+
+// End marks a Dispatch ended and queues its final report, in one transaction. The report carries the epoch the
+// node holds as it ends, read in that transaction, so an accept or a reattach answered meanwhile is never missed
+// (issue #1497). It returns the report as queued.
+func (s *DB) End(ctx context.Context, id string, final nodeproto.Report) (nodeproto.Report, error) {
+	err := s.tx(ctx, func(tx *sql.Tx, now int64) error {
+		err := tx.QueryRowContext(ctx, `UPDATE dispatches SET state = 'ended', updated_at = ? WHERE id = ?
+			RETURNING epoch`, now, id).Scan(&final.Epoch)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: dispatch %s", ErrNotFound, id)
+		}
+
 		if err != nil {
 			return fmt.Errorf("ending %s: %w", id, err)
 		}
 
-		if n, _ := res.RowsAffected(); n != 1 {
-			return fmt.Errorf("%w: dispatch %s", ErrNotFound, id)
-		}
-
 		return enqueue(ctx, tx, now, final)
 	})
+
+	return final, err
 }
 
 // Remove forgets a Dispatch.
@@ -156,7 +265,7 @@ func (s *DB) Remove(ctx context.Context, id string) error {
 
 // Get returns one Dispatch.
 func (s *DB) Get(ctx context.Context, id string) (Dispatch, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref FROM dispatches
+	row := s.db.QueryRowContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref, start_queued FROM dispatches
 		WHERE id = ?`, id)
 
 	d, err := scanDispatch(row.Scan)
@@ -169,8 +278,8 @@ func (s *DB) Get(ctx context.Context, id string) (Dispatch, error) {
 
 // List returns every Dispatch the node holds, oldest first.
 func (s *DB) List(ctx context.Context) ([]Dispatch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref FROM dispatches
-		ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref, start_queued
+		FROM dispatches ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("listing dispatches: %w", err)
 	}
@@ -198,7 +307,7 @@ func scanDispatch(scan func(...any) error) (Dispatch, error) {
 		accepted, process sql.NullString
 	)
 
-	if err := scan(&d.ID, &state, &d.Epoch, &offer, &accepted, &process); err != nil {
+	if err := scan(&d.ID, &state, &d.Epoch, &offer, &accepted, &process, &d.StartQueued); err != nil {
 		return Dispatch{}, err
 	}
 
@@ -265,6 +374,20 @@ func (s *DB) Pending(ctx context.Context) ([]nodeproto.Report, error) {
 	}
 
 	return out, rows.Err()
+}
+
+// StartPending says the start report of a Dispatch waits in the outbox, unacknowledged.
+func (s *DB) StartPending(ctx context.Context, dispatchID string) (bool, error) {
+	var pending bool
+
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
+		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') = ?)`,
+		dispatchID, nodeproto.ReportStarted).Scan(&pending)
+	if err != nil {
+		return false, fmt.Errorf("reading the start of %s: %w", dispatchID, err)
+	}
+
+	return pending, nil
 }
 
 // Report returns one queued report.

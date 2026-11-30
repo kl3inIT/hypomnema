@@ -1,8 +1,9 @@
 import { useForm } from "@tanstack/react-form"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   Copy,
   ExternalLink,
+  KeyRound,
   Plug,
   Plus,
   RefreshCw,
@@ -20,18 +21,22 @@ import {
   type ReactElement,
   type SVGProps,
 } from "react"
+import { Link } from "@tanstack/react-router"
 import { z } from "zod"
 
 import "@/api/client"
 import {
+  answerIntegrationSignIn,
   beginIntegrationSignIn,
   completeIntegrationSignIn,
   deleteIntegrationConnection,
   patchIntegrationConnection,
+  putIntegrationClient,
   putIntegrationConnection,
 } from "@/api/generated/sdk.gen"
 import {
   getIntegrationSignInOptions,
+  getIntegrationSignInQueryKey,
   patchIntegrationConnectionMutation,
   syncMessagingFromPhoneMutation,
 } from "@/api/generated/@tanstack/react-query.gen"
@@ -42,6 +47,7 @@ import type {
   IntegrationConnection,
   PhoneSync,
   SignIn,
+  SignInAsk,
 } from "@/api/generated/types.gen"
 import {
   GitHubIcon,
@@ -56,6 +62,7 @@ import {
   LarkIcon,
   AwsIcon,
   SupersetIcon,
+  TelegramIcon,
   WhatsAppIcon,
   ZaloIcon,
 } from "@/components/icons/brand-icons"
@@ -104,12 +111,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 
 import { AgentActions } from "./agent-actions"
 import { BytesCapDialog, ConnectServiceAccountDialog } from "./bigquery-dialogs"
 import { formatSize } from "./bytes"
+import { UseInChatsField } from "./use-in-chats-field"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
@@ -129,6 +138,7 @@ const marks: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
   aws: AwsIcon,
   whatsapp: WhatsAppIcon,
   zalo: ZaloIcon,
+  telegram: TelegramIcon,
 }
 
 // A git host's mark by its kind, as the Integrations page's host card picks it (integrations-screen.tsx).
@@ -211,7 +221,10 @@ export function ServiceCard({ service }: { service: Integration }) {
   const device = service.kind === "device"
   // A Google service account's key, uploaded once (BigQuery, issue #976).
   const keyed = service.kind === "serviceaccount"
-  const ready = account || app || role || device || keyed || Boolean(service.client_id)
+  // A device whose service needs more than the owner's phone (Telegram's api_id and api_hash in the vault, issue
+  // #1184) is not set up until the server says nothing is missing.
+  const telegram = device && service.id === "telegram"
+  const ready = device ? !service.unready : account || app || role || keyed || Boolean(service.client_id)
   // The owner may sign in to an app service as himself through one of its apps (issue #468): a user Connection.
   const apps = service.connections.filter((c) => !c.app)
   const add = (
@@ -270,7 +283,18 @@ export function ServiceCard({ service }: { service: Integration }) {
             )}
             {role && <ConnectRoleDialog service={service} trigger={add} />}
             {keyed && <ConnectServiceAccountDialog service={service} trigger={add} />}
-            {device && <LinkDeviceDialog service={service} trigger={add} />}
+            {device && ready && <LinkDeviceDialog service={service} trigger={add} />}
+            {telegram && (
+              <LinkDeviceDialog
+                service={service}
+                setup={ready ? "replace" : "setup"}
+                trigger={
+                  <Button variant={ready ? "ghost" : "outline"} size="sm">
+                    {ready ? "Replace credentials" : "Set up"}
+                  </Button>
+                }
+              />
+            )}
             {!app && !account && !role && !device && !keyed && service.client_id && (
               <SignInDialog service={service} trigger={add} />
             )}
@@ -297,12 +321,25 @@ export function ServiceCard({ service }: { service: Integration }) {
       {!ready && (
         <CardContent>
           <div className="flex flex-col gap-2 border-t pt-3 text-xs text-muted-foreground">
-            <p>
-              {`${service.name} signs in with an OAuth client you create once. Give its file to Hypomnema from a terminal:`}
-            </p>
-            <code className="font-mono text-foreground">
-              hypomnema integrations client set {service.id} --client-file &lt;file&gt;
-            </code>
+            {telegram ? (
+              <p>Set up your Telegram API credentials to link your account.</p>
+            ) : service.unready ? (
+              <p>
+                {`${service.name}: ${service.unready}. `}
+                <Link to="/settings/vault" className="text-foreground underline underline-offset-4">
+                  Open the Vault
+                </Link>
+              </p>
+            ) : (
+              <>
+                <p>
+                  {`${service.name} signs in with an OAuth client you create once. Give its file to Hypomnema from a terminal:`}
+                </p>
+                <code className="font-mono text-foreground">
+                  hypomnema integrations client set {service.id} --client-file &lt;file&gt;
+                </code>
+              </>
+            )}
           </div>
         </CardContent>
       )}
@@ -408,7 +445,9 @@ function AccountItem({
             {connection.dial_address && (
               <span className="break-all">{`Dialed at ${connection.dial_address} (temporary)`}</span>
             )}
-            {device && connection.session && <span>{sessionSays(connection.session)}</span>}
+            {device && connection.session && (
+              <span>{sessionSays(connection.session, service.name)}</span>
+            )}
             {device && connection.session?.phone_sync && (
               <span>{phoneSyncSays(connection.session.phone_sync)}</span>
             )}
@@ -484,7 +523,8 @@ function AccountItem({
               }
             />
           )}
-          {device && (
+          {/* A device whose service lacks what a link needs (Telegram's api_id) is not linked again until it has it. */}
+          {device && !service.unready && (
             <LinkDeviceDialog
               service={service}
               connection={connection}
@@ -560,7 +600,7 @@ function AccountItem({
 
 // sessionSays is a linked account's session in a few words, as MemoryOS's runbook explains each state
 // (docs/runbooks/whatsapp-bot.md, "When it stops").
-function sessionSays(session: DeviceSession): string {
+function sessionSays(session: DeviceSession, name: string): string {
   switch (session.state) {
     case "connected":
       return "Connected"
@@ -572,12 +612,12 @@ function sessionSays(session: DeviceSession): string {
       return "Logged out on the phone; link it again"
     case "banned":
       return session.until
-        ? `Banned by WhatsApp until ${new Date(session.until).toLocaleString()}`
-        : "Banned by WhatsApp for a while"
+        ? `Banned by ${name} until ${new Date(session.until).toLocaleString()}`
+        : `Banned by ${name} for a while`
     case "replaced":
       return "Another client opened this session"
     case "outdated":
-      return "WhatsApp refuses this version; update Hypomnema"
+      return `${name} refuses this version; update Hypomnema`
   }
 }
 
@@ -666,6 +706,12 @@ const appSchema = z.object({
   appSecret: z.string().trim().min(1, "The app's App Secret."),
 })
 
+// keptChats is the "Use in chats" a label already has, which connecting it again keeps unless the owner moves the
+// switch (issue #1412); undefined for a new label, which starts as its kind does.
+function keptChats(service: Integration, label: string): boolean | undefined {
+  return service.connections.find((c) => c.label === label.trim())?.chats
+}
+
 // ConnectAppDialog adds an app of a service that is one (Lark): each account is an app of its own (issue #311,
 // as each of OpenClaw's Feishu accounts has its own appId and appSecret). There is nothing to sign in to: the owner
 // names the account and gives the app's App ID and App Secret, with the fields the Channels page's setup dialog
@@ -684,12 +730,18 @@ function ConnectAppDialog({
   const formId = useId()
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
+  // The owner's choice of "Use in chats"; undefined until he moves the switch, and then nothing is sent.
+  const [chats, setChats] = useState<boolean>()
 
   const connect = useMutation({
     mutationFn: (value: z.infer<typeof appSchema>) =>
       putIntegrationConnection({
         path: { integration: service.id, label: value.label },
-        body: { app_id: value.appId.trim(), app_secret: value.appSecret.trim() },
+        body: {
+          app_id: value.appId.trim(),
+          app_secret: value.appSecret.trim(),
+          ...(chats !== undefined && { chats }),
+        },
       }),
   })
 
@@ -716,6 +768,7 @@ function ConnectAppDialog({
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      setChats(undefined)
       form.reset()
       connect.reset()
     }
@@ -763,6 +816,15 @@ function ConnectAppDialog({
               <form.Field name="appSecret">
                 {(field) => <TextField field={field} label="App Secret" secret />}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={chats ?? keptChats(service, label) ?? false}
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>
@@ -811,6 +873,7 @@ function ConnectAccountDialog({
   const formId = useId()
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
+  const [chats, setChats] = useState<boolean>()
 
   const connect = useMutation({
     mutationFn: (value: z.infer<typeof accountSchema>) =>
@@ -820,6 +883,7 @@ function ConnectAccountDialog({
           address: value.address.trim(),
           username: value.username.trim(),
           password: value.password,
+          ...(chats !== undefined && { chats }),
         },
       }),
   })
@@ -848,6 +912,7 @@ function ConnectAccountDialog({
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      setChats(undefined)
       form.reset()
       connect.reset()
     }
@@ -911,6 +976,15 @@ function ConnectAccountDialog({
               <form.Field name="password">
                 {(field) => <TextField field={field} label="Password" secret />}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={chats ?? keptChats(service, label) ?? false}
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>
@@ -991,6 +1065,7 @@ function ConnectRoleDialog({
   const formId = useId()
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
+  const [chats, setChats] = useState<boolean>()
   const keys = [...new Set(service.connections.map((c) => c.key).filter(Boolean))]
 
   const connect = useMutation({
@@ -1004,6 +1079,7 @@ function ConnectRoleDialog({
             access_key_id: value.accessKeyId.trim(),
             secret_access_key: value.secretAccessKey.trim(),
           }),
+          ...(chats !== undefined && { chats }),
         },
       }),
   })
@@ -1033,6 +1109,7 @@ function ConnectRoleDialog({
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      setChats(undefined)
       form.reset()
       connect.reset()
     }
@@ -1110,6 +1187,15 @@ function ConnectRoleDialog({
               <form.Field name="secretAccessKey">
                 {(field) => <TextField field={field} label="Secret access key" secret />}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={chats ?? keptChats(service, label) ?? false}
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>
@@ -1133,33 +1219,58 @@ function ConnectRoleDialog({
 
 const linkSchema = z.object({ label: labelSchema })
 
+// How a linking starts: by a QR code the phone scans, or by the account's phone number and the code sent to it,
+// for a service that also links so (Telegram, issue #1184), as mautrix-telegram offers both logins.
+type LinkFlow = "qr" | "phone"
+
 // LinkDeviceDialog links the owner's own messaging account (WhatsApp) as a device of his phone (issue #615): he
 // names it, then scans the QR code in WhatsApp › Linked devices › Link a device, as MemoryOS's runbook has it
 // (docs/runbooks/whatsapp-bot.md, "Linking"). The code changes about every 20 seconds, so the dialog reads the
 // current one meanwhile, as MemoryOS's bot page refreshes its code, and waits for the scan as UserSignInDialog
-// waits for its code. Linking an account again replaces its device.
+// waits for its code. Linking an account again replaces its device. A linking may ask the owner to type something
+// instead (Telegram, issue #1184): his account's two-step password after the scan, or, when he links by phone
+// number, the number and the code Telegram sent; each is answered in the dialog, as mautrix-telegram's login asks
+// one field a step (pkg/connector/loginphone.go).
 function LinkDeviceDialog({
   service,
   connection,
   trigger,
+  setup,
 }: {
   service: Integration
   connection?: IntegrationConnection
   trigger: ReactElement
+  setup?: "setup" | "replace"
 }) {
   const formId = useId()
+  const answerId = useId()
   const refresh = useRefreshServices()
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [setupMode, setSetupMode] = useState<typeof setup>()
   const [started, setStarted] = useState<SignIn | null>(null)
+  // How the owner chose to link, set by the button he pressed before the form is sent.
+  const flow = useRef<LinkFlow>("qr")
+  const [typed, setTyped] = useState("")
+  // The answer being sent: read once by the answer's request and cleared, so that what the owner typed (his code, his
+  // password) is never a mutation's variables, which TanStack Query keeps in its cache (review of #1333).
+  const sending = useRef("")
   // Each linking the owner starts; closing the dialog moves it on, so a late answer of a closed one is dropped.
   const attempt = useRef(0)
+  // The owner's choice of "Use in chats" (issue #1412), sent with the linking's start and kept with it until the
+  // phone scanned the code; undefined until he moves the switch, and then nothing is sent.
+  const [chats, setChats] = useState<boolean>()
 
   const begin = useMutation({
-    mutationFn: async (value: z.infer<typeof linkSchema>) =>
+    mutationFn: async (value: z.infer<typeof linkSchema> & { flow: LinkFlow }) =>
       (
         await beginIntegrationSignIn({
           path: { integration: service.id },
-          body: { label: value.label },
+          body: {
+            label: value.label,
+            ...(value.flow === "phone" && { flow: "phone" as const }),
+            ...(chats !== undefined && { chats }),
+          },
         })
       ).data,
   })
@@ -1169,79 +1280,167 @@ function LinkDeviceDialog({
       completeIntegrationSignIn({ path: { integration: service.id, sign_in_id: id }, body: {} }),
   })
 
+  const currentPath = { integration: service.id, sign_in_id: started?.id ?? "" }
   const current = useQuery({
-    ...getIntegrationSignInOptions({
-      path: { integration: service.id, sign_in_id: started?.id ?? "" },
-    }),
+    ...getIntegrationSignInOptions({ path: currentPath }),
     enabled: started !== null && complete.isPending,
-    refetchInterval: 5000,
+    refetchInterval: 2000,
+  })
+
+  const answer = useMutation({
+    mutationFn: async () => {
+      const value = sending.current
+      sending.current = ""
+
+      return (
+        await answerIntegrationSignIn({
+          path: { integration: service.id, sign_in_id: started?.id ?? "" },
+          body: { value },
+        })
+      ).data
+    },
+    // Nothing of an answer outlives the dialog.
+    gcTime: 0,
+    onSuccess: (next) => {
+      // The step after the answer is the current one until the next read.
+      queryClient.setQueryData(getIntegrationSignInQueryKey({ path: currentPath }), next)
+      setTyped("")
+    },
   })
 
   const form = useForm({
     defaultValues: { label: connection?.label ?? "main" },
     validators: { onSubmit: linkSchema },
-    onSubmit: async ({ value }) => {
-      const mine = ++attempt.current
-      let signIn: SignIn
-      try {
-        signIn = await begin.mutateAsync(value)
-      } catch {
-        return // The dialog stays open and shows what the server refused.
-      }
-      if (attempt.current !== mine) return
-
-      setStarted(signIn)
-
-      try {
-        await complete.mutateAsync(signIn.id)
-      } catch {
-        return // The dialog shows why, and the owner starts again.
-      }
-
-      await refresh()
-      if (attempt.current !== mine) return
-      change(false)
-      said(`${service.name} ${value.label} is linked`)
-    },
+    onSubmit: ({ value }) => link(value.label, flow.current),
   })
+
+  // link starts a linking of the label the chosen way and waits for its end; a linking started after it (the owner
+  // switched from the QR code to his phone number) drops its end.
+  async function link(label: string, how: LinkFlow) {
+    const mine = ++attempt.current
+    let signIn: SignIn
+    try {
+      signIn = await begin.mutateAsync({ label, flow: how })
+    } catch {
+      return // The dialog stays open and shows what the server refused.
+    }
+    if (attempt.current !== mine) return
+
+    setStarted(signIn)
+
+    try {
+      await complete.mutateAsync(signIn.id)
+    } catch {
+      return // The dialog shows why, and the owner starts again.
+    }
+
+    await refresh()
+    if (attempt.current !== mine) return
+    change(false)
+    said(`${service.name} ${label} is linked`)
+  }
+
+  // byPhoneInstead leaves the QR code shown for a linking by phone number, in the same dialog.
+  function byPhoneInstead() {
+    setStarted(null)
+    setTyped("")
+    complete.reset()
+    answer.reset()
+    flow.current = "phone"
+    void link(form.state.values.label, "phone")
+  }
+
+  async function saveCredentials(id: string, hash: string) {
+    const mine = attempt.current
+    await putIntegrationClient({
+      path: { integration: service.id },
+      body: { client_id: id.trim(), client_secret: hash.trim() },
+    })
+
+    void refresh()
+    if (attempt.current !== mine) return
+
+    setSetupMode(undefined)
+    // If more than one account is kept, use the link form to let the owner pick the label.
+    if (service.connections.length <= 1) {
+      const label = service.connections[0]?.label ?? "main"
+      form.setFieldValue("label", label)
+      void link(label, "qr")
+    }
+  }
 
   function change(next: boolean) {
     setOpen(next)
+    setSetupMode(next ? setup : undefined)
     if (!next) {
       attempt.current++
+      setChats(undefined)
       setStarted(null)
+      flow.current = "qr"
+      setTyped("")
       form.reset()
       begin.reset()
       complete.reset()
+      answer.reset()
     }
   }
 
   function again() {
     attempt.current++
     setStarted(null)
+    setTyped("")
     begin.reset()
     complete.reset()
+    answer.reset()
   }
 
-  const code = current.data?.qr_code ?? started?.qr_code
+  const step = current.data ?? started
+  const code = step?.qr_code
   // Zalo gives its QR code as a picture, with nothing to draw it from (issue #657).
-  const image = current.data?.qr_image ?? started?.qr_image
+  const image = step?.qr_image
+  const ask = step?.ask
   const waiting = started !== null && complete.isPending
+  const byPhone = phoneLinks.has(service.id)
 
-  return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogTrigger render={trigger} />
-      <DialogContent>
+  // A label it already has keeps its own; a new one starts on, as the owner's own account (issue #1412).
+  const chatsField = (label: string) => (
+    <UseInChatsField
+      id={`${formId}-chats`}
+      own
+      on={chats ?? keptChats(service, label) ?? true}
+      onChange={setChats}
+    />
+  )
+
+  let content: ReactElement
+  if (setupMode) {
+    // Saving the credentials links the only label at once, so its switch is asked here.
+    content = (
+      <TelegramSetup
+        replacing={setupMode === "replace"}
+        save={saveCredentials}
+        chats={
+          service.connections.length <= 1
+            ? chatsField(service.connections[0]?.label ?? "main")
+            : undefined
+        }
+      />
+    )
+  } else {
+    content = (
+      <>
         <DialogHeader>
           <DialogTitle>
             {connection ? `Link ${connection.label} again` : `Link your ${service.name}`}
           </DialogTitle>
           <DialogDescription>
-            {started
-              ? (scanHow[service.id] ??
-                `On your phone, open ${service.name} › Linked devices › Link a device, and scan this code.`)
-              : (introHow[service.id] ??
-                `Your phone links Hypomnema as one of its devices, as ${service.name} Web is. The main Bot can then read and write in your chats as you. ${service.name} forbids clients it did not make, so a number can be banned; Hypomnema never sends in bulk.`)}
+            {started && waiting && ask
+              ? askHow(ask, service.name)
+              : started
+                ? (scanHow[service.id] ??
+                  `On your phone, open ${service.name} › Linked devices › Link a device, and scan this code.`)
+                : (introHow[service.id] ??
+                  `Your phone links Hypomnema as one of its devices, as ${service.name} Web is. The main Bot can then read and write in your chats as you. ${service.name} forbids clients it did not make, so a number can be banned; Hypomnema never sends in bulk.`)}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -1255,21 +1454,26 @@ function LinkDeviceDialog({
               void form.handleSubmit()
             }}
           >
-            {!started && !connection && (
+            {!started && (
               <FieldGroup>
-                <form.Field name="label">
-                  {(field) => (
-                    <TextField
-                      field={field}
-                      label="Name"
-                      placeholder="main"
-                      description="What you call this account here, such as main."
-                    />
-                  )}
-                </form.Field>
+                {!connection && (
+                  <form.Field name="label">
+                    {(field) => (
+                      <TextField
+                        field={field}
+                        label="Name"
+                        placeholder="main"
+                        description="What you call this account here, such as main."
+                      />
+                    )}
+                  </form.Field>
+                )}
+                <form.Subscribe selector={(state) => state.values.label}>
+                  {(label) => chatsField(label)}
+                </form.Subscribe>
               </FieldGroup>
             )}
-            {started && waiting && (code || image) && (
+            {started && waiting && !ask && (code || image) && (
               <div className="flex flex-col items-center gap-3">
                 {code ? (
                   <QrCode text={code} label={`QR code to link ${service.name}`} />
@@ -1288,37 +1492,245 @@ function LinkDeviceDialog({
             )}
             <ErrorAlert error={begin.error ?? complete.error} />
           </form>
+          {started && waiting && ask && (
+            <form
+              id={answerId}
+              autoComplete="off"
+              noValidate
+              className="flex flex-col gap-4"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (typed.trim() === "") return
+                sending.current = typed
+                setTyped("")
+                answer.mutate()
+              }}
+            >
+              <Field data-invalid={ask.again || undefined}>
+                <FieldLabel htmlFor={`${answerId}-value`}>{askLabels[ask.field]}</FieldLabel>
+                <Input
+                  id={`${answerId}-value`}
+                  type={
+                    ask.field === "password" ? "password" : ask.field === "phone" ? "tel" : "text"
+                  }
+                  inputMode={ask.field === "code" ? "numeric" : undefined}
+                  autoComplete={ask.field === "code" ? "one-time-code" : "off"}
+                  placeholder={ask.field === "phone" ? "+999 66 1 2345" : undefined}
+                  value={typed}
+                  aria-invalid={ask.again || undefined}
+                  onChange={(event) => setTyped(event.target.value)}
+                />
+                {askSays(ask) && <FieldDescription>{askSays(ask)}</FieldDescription>}
+              </Field>
+              <ErrorAlert error={answer.error} />
+            </form>
+          )}
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
           {started && complete.isError ? (
             <Button onClick={again}>Start again</Button>
+          ) : started && waiting && !ask && byPhone ? (
+            <Button variant="outline" onClick={byPhoneInstead}>
+              Use phone number
+            </Button>
+          ) : started && waiting && ask ? (
+            <Button
+              type="submit"
+              form={answerId}
+              focusableWhenDisabled={answer.isPending}
+              disabled={answer.isPending || typed.trim() === ""}
+            >
+              {answer.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <KeyRound data-icon="inline-start" />
+              )}
+              Continue
+            </Button>
           ) : (
             !started && (
-              <Button
-                type="submit"
-                form={formId}
-                focusableWhenDisabled={begin.isPending}
-                disabled={begin.isPending}
-              >
-                {begin.isPending ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <Smartphone data-icon="inline-start" />
+              <>
+                {byPhone && (
+                  <Button
+                    type="submit"
+                    form={formId}
+                    variant="outline"
+                    focusableWhenDisabled={begin.isPending}
+                    disabled={begin.isPending}
+                    onClick={() => (flow.current = "phone")}
+                  >
+                    Use phone number
+                  </Button>
                 )}
-                Show the code
-              </Button>
+                <Button
+                  type="submit"
+                  form={formId}
+                  focusableWhenDisabled={begin.isPending}
+                  disabled={begin.isPending}
+                  onClick={() => (flow.current = "qr")}
+                >
+                  {begin.isPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <Smartphone data-icon="inline-start" />
+                  )}
+                  Show the code
+                </Button>
+              </>
             )
           )}
         </DialogFooter>
-      </DialogContent>
+      </>
+    )
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={change}>
+      <DialogTrigger render={trigger} />
+      <DialogContent>{content}</DialogContent>
     </Dialog>
   )
 }
 
+const telegramClientSchema = z.object({
+  api_id: z
+    .string()
+    .trim()
+    .regex(/^[0-9]+$/, "Enter the numeric api_id.")
+    .refine(
+      (id) => Number(id) > 0 && Number(id) <= 2147483647,
+      "Enter a positive Telegram api_id.",
+    ),
+  api_hash: z
+    .string()
+    .trim()
+    .regex(/^[a-f0-9]{32}$/i, "Enter the 32-character hexadecimal api_hash."),
+})
+
+function TelegramSetup({
+  replacing,
+  save,
+  chats,
+}: {
+  replacing: boolean
+  save: (id: string, hash: string) => Promise<void>
+  // chats is the "Use in chats" switch of the account the save links at once; none when it links nothing.
+  chats?: ReactElement
+}) {
+  const formId = useId()
+  const [error, setError] = useState<unknown>(null)
+  const form = useForm({
+    defaultValues: { api_id: "", api_hash: "" },
+    validators: { onSubmit: telegramClientSchema },
+    onSubmit: async ({ value }) => {
+      setError(null)
+      try {
+        await save(value.api_id, value.api_hash)
+      } catch (error) {
+        setError(error)
+      }
+    },
+  })
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{replacing ? "Replace Telegram credentials" : "Set up Telegram"}</DialogTitle>
+        <DialogDescription>
+          Sign in at{" "}
+          <a
+            href="https://my.telegram.org/apps"
+            target="_blank"
+            rel="noreferrer"
+            className="text-foreground underline underline-offset-4"
+          >
+            my.telegram.org
+          </a>
+          , open API development tools, then create an application or open the one you already have.
+          Copy both values below. {replacing && "Link your account again after saving."}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <form
+          id={formId}
+          autoComplete="off"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void form.handleSubmit()
+          }}
+        >
+          <FieldGroup>
+            <form.Field name="api_id">
+              {(field) => <TextField field={field} label="api_id" />}
+            </form.Field>
+            <form.Field name="api_hash">
+              {(field) => <TextField field={field} label="api_hash" secret />}
+            </form.Field>
+            {chats}
+          </FieldGroup>
+          <ErrorAlert error={error} />
+        </form>
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+        <form.Subscribe selector={(state) => state.isSubmitting}>
+          {(saving) => (
+            <Button type="submit" form={formId} disabled={saving} focusableWhenDisabled={saving}>
+              {saving && <Spinner data-icon="inline-start" />}
+              Save
+            </Button>
+          )}
+        </form.Subscribe>
+      </DialogFooter>
+    </>
+  )
+}
+
+// askLabels name the field a linking asks for.
+const askLabels: Record<SignInAsk["field"], string> = {
+  phone: "Phone number",
+  code: "Code",
+  password: "Two-step password",
+}
+
+// askHow says what a linking asks for and why, above its field.
+function askHow(ask: SignInAsk, name: string): string {
+  switch (ask.field) {
+    case "phone":
+      return `Type the phone number of your ${name} account, with its country code. ${name} sends a code to your app.`
+    case "code":
+      return `Type the code ${name} sent you.`
+    case "password":
+      return `Your ${name} account has a two-step password. Type it to finish linking; Hypomnema does not keep it.`
+  }
+}
+
+// askSays is the line under the field: that the last answer was refused, and the service's hint.
+function askSays(ask: SignInAsk): string {
+  const refused =
+    ask.field === "code"
+      ? "That code was wrong; type it again."
+      : ask.field === "password"
+        ? "That password was wrong; type it again."
+        : "That number was refused; check it and type it again."
+  const hint =
+    ask.hint && (ask.field === "password" ? `Your hint: ${ask.hint}` : `Sent to ${ask.hint}.`)
+
+  return [ask.again && refused, hint].filter(Boolean).join(" ")
+}
+
+// phoneLinks are the services that also link by phone number and code, when the QR code cannot be scanned:
+// Telegram's (issue #1184), as mautrix-telegram offers its phone login beside its QR login.
+const phoneLinks = new Set(["telegram"])
+
 // introHow says what linking gives, for a service whose words differ from WhatsApp's: Zalo keeps only the chats from
 // the link on, as its servers give no past (issues #669, #680).
 const introHow: Record<string, string> = {
+  telegram:
+    "Hypomnema logs in to your Telegram as one more device, as Telegram Desktop does, and keeps every chat from then on; it never marks your chats as read. The main Bot can then read and write in them as you, each message it sends after your approval. Telegram watches clients it did not make, so an account can be limited; Hypomnema never sends in bulk.",
   zalo: "Your phone logs Hypomnema in, as Zalo Web is, and every chat is kept from then on. The main Bot can then read and write in them as you, each message it sends after your approval. Zalo forbids clients it did not make, so an account can be locked; Hypomnema never sends in bulk.",
 }
 
@@ -1330,6 +1742,8 @@ const forgetHow: Record<string, string> = {
 
 // scanHow says where each service's app scans a link code, when it is not WhatsApp's Linked devices.
 const scanHow: Record<string, string> = {
+  telegram:
+    "On your phone, open Telegram › Settings › Devices › Link Desktop Device, and scan this code.",
   zalo: "On your phone, open Zalo, tap the QR scanner at the top, scan this code, then confirm the login.",
 }
 
@@ -1381,6 +1795,7 @@ function UserSignInDialog({
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
   const [started, setStarted] = useState<SignIn | null>(null)
+  const [chats, setChats] = useState<boolean>()
   const apps = service.connections.filter((c) => !c.app)
 
   const begin = useMutation({
@@ -1388,7 +1803,7 @@ function UserSignInDialog({
       (
         await beginIntegrationSignIn({
           path: { integration: service.id },
-          body: { label: value.label, app: value.app },
+          body: { label: value.label, app: value.app, ...(chats !== undefined && { chats }) },
         })
       ).data,
   })
@@ -1430,6 +1845,7 @@ function UserSignInDialog({
     setOpen(next)
     if (!next) {
       setStarted(null)
+      setChats(undefined)
       form.reset()
       begin.reset()
       complete.reset()
@@ -1521,6 +1937,16 @@ function UserSignInDialog({
                     </Field>
                   )}
                 </form.Field>
+                <form.Subscribe selector={(state) => state.values.label}>
+                  {(label) => (
+                    <UseInChatsField
+                      id={`${formId}-chats`}
+                      own
+                      on={chats ?? keptChats(service, label) ?? true}
+                      onChange={setChats}
+                    />
+                  )}
+                </form.Subscribe>
               </FieldGroup>
             )}
             {started && (
@@ -1586,8 +2012,8 @@ function UserSignInDialog({
   )
 }
 
-// ChatsSwitch is the owner's say on whether the coordinator may use an account: off until he turns it on. On, pi
-// may use it in any chat and give it to the Runs it creates (issue #103). No agent uses an account by default.
+// ChatsSwitch is the owner's say on whether the coordinator may use an account, first chosen while connecting it
+// (UseInChatsField, issue #1412). On, pi may use it in any chat and give it to the Runs it creates (issue #103).
 // proxySchema is a proxy as the control plane takes it (connproxy.Parse): SOCKS5 or HTTP, a host and a port, no
 // user or path; empty sends the requests direct.
 const proxySchema = z.object({
@@ -1815,6 +2241,7 @@ function SignInDialog({
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
   const [started, setStarted] = useState<SignIn | null>(null)
+  const [chats, setChats] = useState<boolean>()
 
   const granted = (id: string): Mode => {
     if (!connection) return "write"
@@ -1833,6 +2260,7 @@ function SignInDialog({
             services: service.services
               .filter((id) => value.access[id] !== "none")
               .map((id) => (value.access[id] === "read" ? `${id}:read` : id)),
+            ...(chats !== undefined && { chats }),
           },
         })
       ).data,
@@ -1884,6 +2312,7 @@ function SignInDialog({
     setOpen(next)
     if (!next) {
       setStarted(null)
+      setChats(undefined)
       start.reset()
       finish.reset()
       begin.reset()
@@ -1975,6 +2404,15 @@ function SignInDialog({
                     )}
                   </start.Field>
                 </FieldSet>
+                <start.Subscribe selector={(state) => state.values.label}>
+                  {(label) => (
+                    <UseInChatsField
+                      id={`${formId}-chats`}
+                      on={chats ?? keptChats(service, label) ?? false}
+                      onChange={setChats}
+                    />
+                  )}
+                </start.Subscribe>
               </FieldGroup>
             )}
             {started && (

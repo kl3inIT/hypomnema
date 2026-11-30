@@ -7,7 +7,8 @@ const key = "hypomnema.app-page"
 let kept = ""
 
 function inSettings(href: string) {
-  return href === "/settings" || href.startsWith("/settings/") || href.startsWith("/settings?")
+  const [path = ""] = href.split(/[?#]/, 1)
+  return path === "/settings" || path.startsWith("/settings/")
 }
 
 // rememberAppPage keeps where the owner is, unless it is a page of Settings.

@@ -239,6 +239,19 @@ func (m *mirror) groupName(ctx context.Context, account, jid string) string {
 	return name
 }
 
+// chatName is a chat's kept name, a group's or a person's.
+func (m *mirror) chatName(ctx context.Context, account, jid string) string {
+	var name string
+
+	err := m.db.QueryRowContext(ctx, `SELECT name FROM wa_chats WHERE account = ? AND jid = ?`, account, jid).
+		Scan(&name)
+	if err != nil {
+		return ""
+	}
+
+	return name
+}
+
 func clampLimit(n int) int {
 	switch {
 	case n <= 0:
@@ -250,9 +263,19 @@ func clampLimit(n int) int {
 	return n
 }
 
+// clampChats is how many chats a list gives: up to messaging.MaxChats, every chat for the secretary's list (issue
+// #1270); the API and the tools ask for at most maxLimit.
+func clampChats(n int) int {
+	if n <= 0 {
+		return defaultLimit
+	}
+
+	return min(n, messaging.MaxChats)
+}
+
 func (m *mirror) chats(ctx context.Context, account string, limit int) ([]messaging.Chat, error) {
 	rows, err := m.db.QueryContext(ctx, `SELECT jid, kind, name, last_message_ts FROM wa_chats
-		WHERE account = ? ORDER BY last_message_ts DESC, jid LIMIT ?`, account, clampLimit(limit))
+		WHERE account = ? ORDER BY last_message_ts DESC, jid LIMIT ?`, account, clampChats(limit))
 	if err != nil {
 		return nil, fmt.Errorf("whatsapp: listing chats: %w", err)
 	}
@@ -295,6 +318,11 @@ func (m *mirror) messages(ctx context.Context, account string, q messaging.Query
 		args = append(args, q.Chat)
 	}
 
+	if q.ID != "" {
+		where = append(where, "m.msg_id = ?")
+		args = append(args, q.ID)
+	}
+
 	if !q.Before.IsZero() {
 		where = append(where, "m.ts < ?")
 		args = append(args, q.Before.Unix())
@@ -305,7 +333,7 @@ func (m *mirror) messages(ctx context.Context, account string, q messaging.Query
 		args = append(args, phrase)
 	}
 
-	args = append(args, clampLimit(q.Limit))
+	args = append(args, clampLimit(q.Limit), max(q.Offset, 0))
 
 	//nolint:gosec // The conditions are this function's own; every value is a parameter.
 	rows, err := m.db.QueryContext(ctx, `SELECT m.msg_id, m.chat_jid,
@@ -313,7 +341,7 @@ func (m *mirror) messages(ctx context.Context, account string, q messaging.Query
 			m.sender_jid, m.sender_name, m.ts, m.from_me, m.text, m.quoted_msg_id, m.media_type, m.media_caption,
 			m.filename, m.mime_type, m.edited, m.revoked, m.local_path <> ''
 		FROM wa_messages m LEFT JOIN wa_chats c ON c.account = m.account AND c.jid = m.chat_jid
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY m.ts DESC, m.rowid DESC LIMIT ?`, args...)
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY m.ts DESC, m.rowid DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("whatsapp: listing messages: %w", err)
 	}

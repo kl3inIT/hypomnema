@@ -55,7 +55,7 @@ func TestEveryFamilySaysWhenToUseIt(t *testing.T) {
 	assert.Contains(t, browser, "your own tab")
 	assert.Contains(t, browser, "\"My browser\"")
 	assert.Contains(t, browser, "\"Hand back\"")
-	assert.Contains(t, browser, "Never ask for, accept, use or type a password")
+	assert.Contains(t, browser, "Never repeat a password or code in a reply")
 
 	assert.Contains(t, ToolGuide([]string{ToolWhatsAppChats}), "\n- WhatsApp: ", "a family's own title")
 }
@@ -76,4 +76,21 @@ func TestTheServiceProxysCommandsPointToTheirSkills(t *testing.T) {
 		assert.Contains(t, def.WhenToUse, skill, name)
 		assert.Contains(t, def.WhenToUse, "already signed in", name)
 	}
+}
+
+// The Inbox's line keeps one item for each ask, from the ask to the work to done (issue #1206), and the meetings'
+// line adds only what involves the owner (issue #1142): never two items for one ask, nor another person's action.
+func TestTheInboxLineKeepsOneItemForEachAsk(t *testing.T) {
+	t.Parallel()
+
+	inbox := ToolGuide([]string{ToolInboxAdd})
+	assert.NotContains(t, inbox, "two items")
+	assert.Contains(t, inbox, "One ask is one item")
+	assert.Contains(t, inbox, "why_open promised")
+	assert.Contains(t, inbox, "the due he gave, else the asker's, else due_date none",
+		"the order of the due is the triage's (review of PR #1243)")
+
+	meetings := ToolGuide([]string{ToolMeetingGet})
+	assert.NotContains(t, meetings, "any other as proposed")
+	assert.Contains(t, meetings, "another person's own action adds nothing")
 }

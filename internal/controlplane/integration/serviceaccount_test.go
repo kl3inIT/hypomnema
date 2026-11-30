@@ -533,16 +533,26 @@ type failingStore struct {
 }
 
 // SaveServiceConnectionTx writes the key in the Connection's transaction, then fails the save itself.
-func (f failingStore) SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection,
-	with func(tx *orchestration.Tx, now int64) error,
+func (f failingStore) SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection, chats *bool,
+	with orchestration.TxStep,
 ) (orchestration.Connection, error) {
-	return f.Service.SaveServiceConnectionTx(ctx, c, func(tx *orchestration.Tx, now int64) error {
-		if err := with(tx, now); err != nil {
-			return err
+	return f.Service.SaveServiceConnectionTx(ctx, c, chats, after(with, func(context.Context) error {
+		return errors.New("the database is gone")
+	}))
+}
+
+// after is a write step that runs with, when there is one, then then, in the same transaction. Its types are
+// inferred, so that the test names no database type.
+func after[S ~func(context.Context, T, int64) error, T any](with S, then func(ctx context.Context) error) S {
+	return func(ctx context.Context, tx T, now int64) error {
+		if with != nil {
+			if err := with(ctx, tx, now); err != nil {
+				return err
+			}
 		}
 
-		return errors.New("the database is gone")
-	})
+		return then(ctx)
+	}
 }
 
 // Scenario (review round 1): the Connection cannot be saved after its key was written. A new label leaves no
@@ -744,14 +754,10 @@ type cancelingStore struct {
 	fail   bool
 }
 
-func (c cancelingStore) SaveServiceConnectionTx(ctx context.Context, conn orchestration.Connection,
-	with func(tx *orchestration.Tx, now int64) error,
+func (c cancelingStore) SaveServiceConnectionTx(ctx context.Context, conn orchestration.Connection, chats *bool,
+	with orchestration.TxStep,
 ) (orchestration.Connection, error) {
-	return c.Service.SaveServiceConnectionTx(ctx, conn, func(tx *orchestration.Tx, now int64) error {
-		if err := with(tx, now); err != nil {
-			return err
-		}
-
+	return c.Service.SaveServiceConnectionTx(ctx, conn, chats, after(with, func(context.Context) error {
 		c.cancel() // the request ends once the key is written
 
 		if c.fail {
@@ -759,7 +765,7 @@ func (c cancelingStore) SaveServiceConnectionTx(ctx context.Context, conn orches
 		}
 
 		return nil
-	})
+	}))
 }
 
 // Scenario (review round 2, CodeRabbit #4641253084): the request is canceled right after the key was written.
@@ -896,18 +902,14 @@ type expiringStore struct {
 	*orchestration.Service
 }
 
-func (e expiringStore) SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection,
-	with func(tx *orchestration.Tx, now int64) error,
+func (e expiringStore) SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection, chats *bool,
+	with orchestration.TxStep,
 ) (orchestration.Connection, error) {
-	return e.Service.SaveServiceConnectionTx(ctx, c, func(tx *orchestration.Tx, now int64) error {
-		if err := with(tx, now); err != nil {
-			return err
-		}
-
+	return e.Service.SaveServiceConnectionTx(ctx, c, chats, after(with, func(ctx context.Context) error {
 		<-ctx.Done()
 
 		return ctx.Err()
-	})
+	}))
 }
 
 // unreadableStore saves the Connection, then fails as if reading it back failed (review round 3, the reviewer's
@@ -916,10 +918,10 @@ type unreadableStore struct {
 	*orchestration.Service
 }
 
-func (u unreadableStore) SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection,
-	with func(tx *orchestration.Tx, now int64) error,
+func (u unreadableStore) SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection, chats *bool,
+	with orchestration.TxStep,
 ) (orchestration.Connection, error) {
-	if _, err := u.Service.SaveServiceConnectionTx(ctx, c, with); err != nil {
+	if _, err := u.Service.SaveServiceConnectionTx(ctx, c, chats, with); err != nil {
 		return orchestration.Connection{}, err
 	}
 

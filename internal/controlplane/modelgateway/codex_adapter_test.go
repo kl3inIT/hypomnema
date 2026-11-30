@@ -41,20 +41,45 @@ type accounts struct {
 
 	refreshes  int
 	refreshErr error
-	// cooling and reason are the last cooldown; cooled holds each account's,
-	// and waits how long each one was, in order.
+	// cooling, code and reason are the last cooldown; cooled holds each
+	// account's, codes why each rests, and waits how long each one was, in
+	// order.
 	cooling   time.Time
+	code      modelgateway.CoolingCode
 	reason    string
 	cooled    map[string]time.Time
+	codes     map[string]modelgateway.CoolingCode
+	reasons   map[string]string
 	waits     map[string][]time.Duration
 	quotaAsks map[string]int
 	// noted is what the gateway said is left of each account's whole quota.
 	noted map[string]float64
 	// answers is what NoteAnswer was given last, by account.
 	answers map[string]string
+	// off are the accounts whose workspace was taken out of use (issue #1414), and offReasons why, in order.
+	off        []string
+	offReasons []string
 }
 
-func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
+// TakeWorkspaceOff records an account whose workspace the vendor deactivated (issue #1414).
+func (a *accounts) TakeWorkspaceOff(_ context.Context, _, id, reason string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.off, a.offReasons = append(a.off, id), append(a.offReasons, reason)
+
+	return nil
+}
+
+// workspacesOff are the accounts whose workspace was taken out of use, and why, in order.
+func (a *accounts) workspacesOff() ([]string, []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return slices.Clone(a.off), slices.Clone(a.offReasons)
+}
+
+func (a *accounts) Token(ctx context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -67,16 +92,16 @@ func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelg
 		ids = []string{"acc_1"}
 	}
 
-	var free time.Time
+	var free modelgateway.Rest
 
 	for _, id := range ids {
 		if slices.Contains(skip, id) {
 			continue
 		}
 
-		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling {
-			if free.IsZero() || until.Before(free) {
-				free = until
+		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling && !a.paidOnly(ctx, id) {
+			if free.Until.IsZero() || until.Before(free.Until) {
+				free = modelgateway.Rest{Until: until, Code: a.codes[id], Reason: a.reasons[id]}
 			}
 
 			continue
@@ -92,8 +117,10 @@ func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelg
 		}, nil
 	}
 
-	if !free.IsZero() {
-		return modelgateway.AccountToken{}, &modelgateway.CoolingError{Until: free}
+	if !free.Until.IsZero() {
+		return modelgateway.AccountToken{}, &modelgateway.CoolingError{
+			Until: free.Until, Code: free.Code, Reason: free.Reason,
+		}
 	}
 
 	return modelgateway.AccountToken{}, modelgateway.ErrNoAccount
@@ -120,41 +147,55 @@ func (a *accounts) TokenAfterRefusal(
 	return a.Token(ctx, "", "", others...)
 }
 
-func (a *accounts) FirstFree(_ context.Context, _ string, modelReset func(string) time.Time) (time.Time, error) {
+func (a *accounts) FirstFree(
+	ctx context.Context, _ string, modelReset func(string) modelgateway.Rest,
+) (modelgateway.Rest, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ids := a.ids
 	if len(ids) == 0 {
 		ids = []string{"acc_1"}
 	}
-	var first time.Time
+	var first modelgateway.Rest
 	for _, id := range ids {
-		until := a.cooled[id]
-		if modelReset != nil && modelReset(id).After(until) {
-			until = modelReset(id)
+		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id], Reason: a.reasons[id]}
+		if a.paidOnly(ctx, id) {
+			rest = modelgateway.Rest{}
 		}
-		if !until.After(time.Now()) || a.keepCooling || a.none {
-			return time.Time{}, nil
+		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
+			rest = modelReset(id)
 		}
-		if first.IsZero() || until.Before(first) {
-			first = until
+		if !rest.Until.After(time.Now()) || a.keepCooling || a.none {
+			return modelgateway.Rest{}, nil
+		}
+		if first.Until.IsZero() || rest.Until.Before(first.Until) {
+			first = rest
 		}
 	}
 	return first, nil
 }
 
+// paidOnly says an account's rest does not hold the request of ctx: one for a model Go gives free, while the
+// account rests on a used-up Go allowance, as subscription.Service reads it (issue #1424). The caller holds a.mu.
+func (a *accounts) paidOnly(ctx context.Context, id string) bool {
+	return modelgateway.FreeModel(ctx) && a.codes[id] == modelgateway.CoolingUsageLimit
+}
+
 func (a *accounts) MarkTokenRefused(context.Context, modelgateway.AccountToken) error { return nil }
 
-func (a *accounts) CoolDown(_ context.Context, _, id string, until time.Time, reason string) error {
+func (a *accounts) CoolDown(
+	_ context.Context, _, id string, until time.Time, code modelgateway.CoolingCode, reason string,
+) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if a.cooled == nil {
 		a.cooled, a.waits = map[string]time.Time{}, map[string][]time.Duration{}
+		a.codes, a.reasons = map[string]modelgateway.CoolingCode{}, map[string]string{}
 	}
 
-	a.cooling, a.reason = until, reason
-	a.cooled[id] = until
+	a.cooling, a.code, a.reason = until, code, reason
+	a.cooled[id], a.codes[id], a.reasons[id] = until, code, reason
 	a.waits[id] = append(a.waits[id], time.Until(until).Round(time.Second))
 
 	return nil
@@ -220,6 +261,30 @@ func (a *accounts) cooledUntil() time.Time {
 	return a.cooling
 }
 
+// lastReason is what the last cooldown said, in the provider's words.
+func (a *accounts) lastReason() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.reason
+}
+
+// lastCode is why the last cooldown rests its account (issue #1305).
+func (a *accounts) lastCode() modelgateway.CoolingCode {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.code
+}
+
+// codeOf is why an account rests.
+func (a *accounts) codeOf(id string) modelgateway.CoolingCode {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.codes[id]
+}
+
 // waited returns how long each cooldown of an account was, in order.
 func (a *accounts) waited(id string) []time.Duration {
 	a.mu.Lock()
@@ -272,7 +337,7 @@ func newCodexGatewayWithConfig(
 ) chatGateway {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -280,7 +345,7 @@ func newCodexGatewayWithConfig(
 	model := "name: sol\ntargets:\n  - {provider: codex-subscription, model: gpt-6.1-sol}\n"
 
 	for i, p := range fallbacks {
-		_, err := orch.ApplyProvider(t.Context(), "", fmt.Sprintf(
+		_, err := orch.Profiles().ApplyProvider(t.Context(), "", fmt.Sprintf(
 			"name: p%d\nkind: openai_compatible\nbase_url: %s/v1\napi_key_ref: vault:p%d\nmodels: [up]\n", i, p.URL, i))
 		require.NoError(t, err)
 
@@ -289,7 +354,7 @@ func newCodexGatewayWithConfig(
 
 	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
-			p, err := orch.GetProvider(ctx, name)
+			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {
 				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 			}
@@ -308,9 +373,10 @@ func newCodexGatewayWithConfig(
 
 	mux := http.NewServeMux()
 	cfg.CodexBaseURL = backend.URL
-	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"), cfg).Register(mux)
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"), cfg)
+	server.Register(mux)
 
-	return chatGateway{svc: svc, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
 }
 
 func event(payload string) string { return "event: x\ndata: " + payload + "\n\n" }
@@ -493,6 +559,8 @@ func TestAUsageLimitCoolsTheAccountDownAndTheNextTargetServes(t *testing.T) {
 	assert.Contains(t, body, "account_unavailable")
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 	assert.Equal(t, resets, subs.cooledUntil())
+	assert.Equal(t, modelgateway.CoolingUsageLimit, subs.lastCode())
+	assert.Equal(t, "The usage limit has been reached", subs.lastReason(), "the backend's own words (issue #1305)")
 
 	status, headers, body = g.call(t, g.key, askSol+`}`)
 	assert.Equal(t, http.StatusTooManyRequests, status)
@@ -620,6 +688,8 @@ func TestTheNextAccountServesWhenOneIsLimited(t *testing.T) {
 	assert.Equal(t, "Bearer acc_2-access-0", sentHeaders.Get("Authorization"))
 	assert.Equal(t, []time.Duration{2 * time.Second}, subs.waited("acc_1"))
 	assert.Empty(t, subs.waited("acc_2"))
+	assert.Equal(t, modelgateway.CoolingRateLimit, subs.lastCode(), "the cooldown names the refusal (issue #1305)")
+	assert.Equal(t, "slow down", subs.lastReason())
 
 	status, _, _ = g.call(t, g.key, askSol+`}`)
 	require.Equal(t, http.StatusOK, status)
@@ -645,10 +715,12 @@ func TestTheNextAccountServesWhenOneIsLimited(t *testing.T) {
 }
 
 // Scenario: what each kind of refusal costs an account. A payment or
-// permission refusal cools it two minutes and the next account is tried; a
+// permission refusal cools it for the usage wait, an hour, since only the
+// owner can end it (issue #1335, row 4), and the next account is tried; a
 // server error that is no overload cools it thirty seconds and reaches the
 // client, since another account would not help; a request the backend finds
-// wrong costs nothing.
+// wrong costs nothing. A cooldown says why by its status when the backend
+// gave no code, beside the backend's words (issue #1305).
 func TestARefusalCoolsTheAccountByItsKind(t *testing.T) {
 	t.Parallel()
 
@@ -656,11 +728,12 @@ func TestARefusalCoolsTheAccountByItsKind(t *testing.T) {
 		status int
 		wait   []time.Duration
 		calls  int
+		code   modelgateway.CoolingCode
 	}{
-		"forbidden":      {http.StatusForbidden, []time.Duration{2 * time.Minute}, 2},
-		"server error":   {http.StatusInternalServerError, []time.Duration{30 * time.Second}, 1},
-		"bad request":    {http.StatusBadRequest, nil, 1},
-		"overloaded 503": {http.StatusServiceUnavailable, []time.Duration{2 * time.Second}, 2},
+		"forbidden":      {http.StatusForbidden, []time.Duration{time.Hour}, 2, modelgateway.CoolingAuth},
+		"server error":   {http.StatusInternalServerError, []time.Duration{30 * time.Second}, 1, "overloaded"},
+		"bad request":    {http.StatusBadRequest, nil, 1, ""},
+		"overloaded 503": {http.StatusServiceUnavailable, []time.Duration{2 * time.Second}, 2, "overloaded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -673,6 +746,12 @@ func TestARefusalCoolsTheAccountByItsKind(t *testing.T) {
 			assert.Equal(t, c.status, status)
 			assert.Equal(t, c.wait, subs.waited("acc_1"))
 			assert.Equal(t, c.calls, got.calls())
+
+			assert.Equal(t, c.code, subs.lastCode())
+
+			if c.wait != nil {
+				assert.Equal(t, "no", subs.lastReason())
+			}
 		})
 	}
 }

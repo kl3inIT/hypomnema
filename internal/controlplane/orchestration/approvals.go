@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
@@ -150,7 +152,7 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 			return err
 		}
 
-		routineID, routineRunID, err := routinestore.RunOfAskerTx(ctx, q, n.RunKey, n.ChatID)
+		routineID, routineRunID, err := s.routineRunOfAsker(ctx, q, n.RunKey, n.ChatID)
 		if err != nil {
 			return err
 		}
@@ -203,6 +205,18 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 			AttemptID: nullString(n.AttemptID), Now: now,
 		}); err != nil {
 			return fmt.Errorf("recording the approval: %w", err)
+		}
+
+		// The owner's browsers are told once it is committed (issue #1047).
+		if err := queuePush(ctx, q, now, PushApproval, id); err != nil {
+			return err
+		}
+
+		// The item whose attempt asked waits for the owner too, in review (issue #1004).
+		if n.AttemptID != "" {
+			if err := s.inbox.LinkApprovalTx(ctx, q, now, id, n.AttemptID); err != nil {
+				return err
+			}
 		}
 
 		// The run waits for the owner while its call does.
@@ -264,6 +278,14 @@ func (s *Service) ExpireApproval(ctx context.Context, id string) (Approval, erro
 			return notFound(err, "approval", id)
 		}
 
+		// The item that waited for it is open again (issue #1004).
+		if row.Expired == 1 {
+			if err := s.inbox.ApprovalAnsweredTx(ctx, q, now, id, false,
+				"nobody answered the approval of "+strconv.Quote(row.Title)+" in time"); err != nil {
+				return err
+			}
+		}
+
 		if err := resumeRunOf(ctx, q, now, row.RoutineRunID); err != nil {
 			return err
 		}
@@ -290,12 +312,33 @@ func (s *Service) StandingGrant(ctx context.Context, n NewApproval) (bool, error
 		return false, err
 	}
 
-	routineID, _, err := routinestore.RunOfAskerTx(ctx, q, n.RunKey, n.ChatID)
+	routineID, _, err := s.routineRunOfAsker(ctx, q, n.RunKey, n.ChatID)
 	if err != nil {
 		return false, err
 	}
 
 	return standingGrant(ctx, q, n, runID, routineID)
+}
+
+// routineRunOfAsker attributes a request to a live Routine run. A supplied
+// key takes precedence over chat attribution, even if the key is unknown.
+func (s *Service) routineRunOfAsker(
+	ctx context.Context, q *store.Queries, runKey, chatID string,
+) (string, string, error) {
+	if runKey != "" {
+		found, err := s.lookupCredential(ctx, q, runKey, bearertoken.Run)
+		if errors.Is(err, ErrNotFound) {
+			return "", "", nil
+		}
+
+		return found.routineID, found.routineRunID, err
+	}
+
+	if chatID != "" {
+		return routinestore.RunOfChatTx(ctx, q, chatID)
+	}
+
+	return "", "", nil
 }
 
 // standingGrant is whether an action is allowed for the asker's Routine, or for the rest of its Run or chat.
@@ -451,6 +494,12 @@ func (s *Service) DecideApproval(ctx context.Context, id string, approve bool, s
 		}
 
 		if err := resumeRunOf(ctx, q, now, row.RoutineRunID); err != nil {
+			return err
+		}
+
+		// The item waiting for it goes on, or is open again with the owner's no (issue #1004).
+		if err := s.inbox.ApprovalAnsweredTx(ctx, q, now, id, approve,
+			"the owner rejected "+strconv.Quote(row.Title)); err != nil {
 			return err
 		}
 

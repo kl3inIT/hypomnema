@@ -45,6 +45,9 @@ type Config struct {
 	// OpenCodeGoBaseURL is OpenCode Go's inference root; empty: opencode.ai's.
 	// Tests name their own.
 	OpenCodeGoBaseURL string
+	// OpenCodeZenBaseURL is OpenCode's inference root, where Zen's models are
+	// served; empty: opencode.ai's. Tests name their own.
+	OpenCodeZenBaseURL string
 	// Web searches the web and reads pages for /v1/search and /v1/web/fetch
 	// (issue #354); nil: those routes answer that there is none.
 	Web *websearch.Service
@@ -69,10 +72,14 @@ type Server struct {
 	antigravity    *antigravityState
 	// goURL is OpenCode Go's inference root (issue #854).
 	goURL string
+	// zenURL is OpenCode's inference root, for OpenCode Zen (issue #965).
+	zenURL string
 	// accountState is what is remembered of every built-in provider's accounts.
 	accountState *accountState
 	// web serves the web's search and pages; nil when the control plane gave none.
 	web *websearch.Service
+	// wholeChatClient gives a non-streaming generation longer to send response headers.
+	wholeChatClient *http.Client
 	// imageClient waits longer for an answer than chat's client: an image
 	// answers once it is made (images.go); imageRests are the image models
 	// of accounts that rest.
@@ -80,6 +87,8 @@ type Server struct {
 	imageRests  *imageRests
 	// speech serves /v1/audio/*; nil when the control plane gave none.
 	speech *speech.Service
+	// overflows are the keys' runs of prompts that did not fit their model (issue #1052).
+	overflows *overflows
 }
 
 // NewServer returns the gateway's HTTP API over a Service.
@@ -93,6 +102,9 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	//nolint:forcetypeassert // the standard library's own type
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
+
+	wholeChatTransport := transport.Clone()
+	wholeChatTransport.ResponseHeaderTimeout = wholeChatHeaderTimeout
 
 	imageTransport := transport.Clone()
 	imageTransport.ResponseHeaderTimeout = imageHeaderTimeout
@@ -109,6 +121,10 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenCodeGoBaseURL = openCodeGoBaseURL
 	}
 
+	if cfg.OpenCodeZenBaseURL == "" {
+		cfg.OpenCodeZenBaseURL = openCodeZenBaseURL
+	}
+
 	if cfg.AntigravityBaseURL == "" {
 		cfg.AntigravityBaseURL = cloudcode.DailyHost
 	}
@@ -117,15 +133,18 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		chatFallbacks: cfg.ChatFallbacks,
 		svc:           svc, logger: logger, client: &http.Client{Transport: transport}, idleTimeout: cfg.StreamIdleTimeout,
 		accounts: cfg.Subscriptions, codexURL: strings.TrimRight(cfg.CodexBaseURL, "/"),
-		claudeURL:      strings.TrimRight(cfg.ClaudeBaseURL, "/"),
-		antigravityURL: strings.TrimRight(cfg.AntigravityBaseURL, "/"),
-		antigravity:    newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
-		goURL:          strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		accountState:   newAccountState(),
-		web:            cfg.Web,
-		imageClient:    &http.Client{Transport: imageTransport},
-		imageRests:     newImageRests(),
-		speech:         cfg.Speech,
+		claudeURL:       strings.TrimRight(cfg.ClaudeBaseURL, "/"),
+		antigravityURL:  strings.TrimRight(cfg.AntigravityBaseURL, "/"),
+		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
+		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
+		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
+		accountState:    newAccountState(),
+		web:             cfg.Web,
+		wholeChatClient: &http.Client{Transport: wholeChatTransport},
+		imageClient:     &http.Client{Transport: imageTransport},
+		imageRests:      newImageRests(),
+		overflows:       newOverflows(),
+		speech:          cfg.Speech,
 	}
 }
 
@@ -161,8 +180,32 @@ func (s *Server) Register(mux *http.ServeMux) {
 func longAnswer(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-		h(w, r)
+		h(w, withAccountWait(r))
 	}
+}
+
+// accountWait is how long a request may wait, in all, for the accounts' lists of models being read before it is told
+// to try again (issue #814): one bound for the whole request, through every pick and fallback.
+const accountWait = 30 * time.Second
+
+type accountWaitKey struct{}
+
+// withAccountWait gives a request the moment its wait for the accounts' lists ends.
+func withAccountWait(r *http.Request) *http.Request {
+	return r.WithContext(WithAccountWait(r.Context(), time.Now().Add(accountWait)))
+}
+
+// WithAccountWait gives ctx the moment its request stops waiting for the accounts' lists of models (AccountWaitEnds).
+func WithAccountWait(ctx context.Context, ends time.Time) context.Context {
+	return context.WithValue(ctx, accountWaitKey{}, ends)
+}
+
+// AccountWaitEnds is when the request of ctx stops waiting for the accounts' lists of models; ok is false outside
+// one.
+func AccountWaitEnds(ctx context.Context) (time.Time, bool) {
+	t, ok := ctx.Value(accountWaitKey{}).(time.Time)
+
+	return t, ok
 }
 
 // longBody is longAnswer for a request whose body may take longer to arrive than the server's read timeout (15 s,
@@ -177,7 +220,7 @@ func longBody(h http.HandlerFunc) http.HandlerFunc {
 		rc := http.NewResponseController(w)
 		_ = rc.SetReadDeadline(time.Now().Add(time.Hour))
 		_ = rc.SetWriteDeadline(time.Time{})
-		h(w, r)
+		h(w, withAccountWait(r))
 	}
 }
 
@@ -186,6 +229,9 @@ type errorBody struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 		Code    string `json:"code"`
+		// CoolingCode is why the first account free again rests, on the gateway's own 429 when none can serve
+		// (issue #1305).
+		CoolingCode CoolingCode `json:"cooling_code,omitempty"`
 	} `json:"error"`
 }
 

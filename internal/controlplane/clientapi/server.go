@@ -18,10 +18,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/go-chi/chi/v5/middleware"
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 
 	"github.com/kl3inIT/hypomnema/api"
@@ -47,6 +49,9 @@ const (
 	// heartbeatEvery is the SSE comment interval; Omnara's SDK treats 35 s of
 	// silence as a stall.
 	heartbeatEvery = 10 * time.Second
+	// compressionLevel is gzip's for the contract's JSON answers, Coder's for its site (coderd/coderd.go
+	// compressHandler), as webui's.
+	compressionLevel = 5
 )
 
 // Server serves the client API over the orchestration service.
@@ -64,6 +69,9 @@ type Server struct {
 	videos Videos
 	// machines creates and removes provider machines; nil when the control plane wired none.
 	machines Machines
+	// githubApp is the owner's GitHub App (issue #1262, githubapp.go); nil when the control plane wired none.
+	githubApp           GitHubApp
+	githubAppPublicHost string
 	// terminals reaches a node for a terminal; nil when the control plane wired none.
 	terminals Terminals
 	nodeFiles NodeFiles
@@ -90,6 +98,8 @@ type Server struct {
 	web Web
 	// webSearch is the web search chain and its switches (issue #354); nil when the control plane wired none.
 	webSearch WebSearchSettings
+	// listening is social listening's sources and their switches (issue #1290); nil when none is wired.
+	listening ListeningSettings
 	// images makes images and imageSettings are the Images page's (issue #431); nil when the control plane wired none.
 	images        Images
 	imageSettings ImageSettings
@@ -110,13 +120,21 @@ type Server struct {
 	hostTokens HostTokens
 	// gitSSHKey is the control plane's SSH key for git (issue #625); nil when the control plane wired none.
 	gitSSHKey GitSSHKey
+	// pusher sends Web Push notifications (issue #1047); nil when the control plane wired none.
+	pusher Pusher
 	// secrets is how the owner reaches the vault; nil when the control plane wired none.
 	secrets Secrets
 	// integrations signs accounts in; nil when the control plane wired none.
 	integrations Integrations
 	// messaging reads the kept chats of the messaging accounts linked as devices (issue #631).
 	messaging Messaging
-	approvals Approvals
+	// inboxSender sends the owner's replies from the Inbox (issue #1111); nil when the control plane wired none.
+	inboxSender InboxSender
+	// inboxChats lists the owner's chats with whether the secretary reads each (issue #1270).
+	inboxChats InboxChats
+	// inboxSends holds one Send at a time for each Inbox item, by its id.
+	inboxSends sync.Map
+	approvals  Approvals
 	// relay sends requests to a Connection that has its own address; nil when the control plane wired none.
 	relay Relay
 	// bigquery runs a BigQuery Connection's calls and judge decides them (issue #976); nil when none was wired.
@@ -160,6 +178,12 @@ type Accounts interface {
 	// UseReset uses one of an account's limit resets and returns its limits
 	// after it; requestID makes a repeated call the same use.
 	UseReset(ctx context.Context, id, requestID, grantID string) (subscription.Limits, error)
+	// CheckWorkspace reads the limits of an account of a deactivated workspace once, now, turning nothing on
+	// (issue #1414).
+	CheckWorkspace(ctx context.Context, id string) (subscription.Limits, error)
+	// EndUsageLimit puts an account that rests on a used-up limit back in use when its limits, read again now,
+	// show its quota back (issue #1438).
+	EndUsageLimit(ctx context.Context, id string) (subscription.Account, error)
 	// BeginInBrowser starts a sign-in at the vendor of a runtime whose last
 	// address the owner pastes back.
 	BeginInBrowser(ctx context.Context, runtime string) (*subscription.Attempt, error)
@@ -176,6 +200,8 @@ type Accounts interface {
 type GatewayModels interface {
 	ListModels(ctx context.Context) ([]modelgateway.Model, error)
 	Resolve(ctx context.Context, m modelgateway.Model) (modelgateway.Resolved, error)
+	// ResolveAll is Resolve of each model, in their order.
+	ResolveAll(ctx context.Context, models []modelgateway.Model) ([]modelgateway.Resolved, error)
 	SetAttributes(ctx context.Context, name string, a modelgateway.Attributes) (modelgateway.Model, error)
 }
 
@@ -183,8 +209,8 @@ type GatewayModels interface {
 // (modelgateway.Service).
 type GatewayKeys interface {
 	ListKeys(ctx context.Context) ([]modelgateway.Key, error)
-	AddKey(ctx context.Context, name string, models []string, endpoints []modelgateway.Endpoint,
-	) (modelgateway.Key, string, error)
+	AddRoutedKey(ctx context.Context, name string, models []string, endpoints []modelgateway.Endpoint,
+		routing modelgateway.KeyRouting) (modelgateway.Key, string, error)
 	UpdateKey(ctx context.Context, id string, change modelgateway.KeyUpdate) (modelgateway.Key, error)
 	KeyValue(ctx context.Context, id string) (string, error)
 	RevokeKey(ctx context.Context, id string) error
@@ -233,8 +259,9 @@ func (s *Server) WithGatewayModels(m GatewayModels) *Server {
 // API hands a token over and never gets one back: a secret's value is opened
 // only by the control plane's own wiring (issue #66).
 type HostTokens interface {
-	// Connect keeps a token as a Connection of a git host, replacing the one it had.
-	Connect(ctx context.Context, integration, label, token string) error
+	// Connect keeps a token as a Connection of a git host, replacing the one it had; chats is the owner's choice of
+	// "Use in chats" (issue #1412), nil when he made none.
+	Connect(ctx context.Context, integration, label, token string, chats *bool) error
 	Disconnect(ctx context.Context, integration, label string) error
 	// RemoveHost forgets a declared host and its Connections.
 	RemoveHost(ctx context.Context, host string) error
@@ -350,7 +377,21 @@ func (s *Server) Register(mux *http.ServeMux) error {
 	// A view-only link's files (issue #745), checked against the link on every request, as a frame's are.
 	mux.HandleFunc(sharesPath+"{token}/files/{rev}/{path...}", s.shareFiles)
 
-	contract := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// A track of the videos' music library (issue #910, row 6a): checked before its body is read, which the
+	// contract's validator would read whole first.
+	mux.HandleFunc("POST "+musicUploadPath, s.uploadMusic)
+
+	// The GitHub App's pages, in the owner's browser (issue #1262).
+	s.registerGitHubAppPages(mux)
+
+	// The contract's JSON answers go gzipped to a client that accepts it (issue #1129): a long chat's newest page of
+	// history, mostly tool results, is five times smaller on the wire (218 KB to 41 KB), which a slow link takes
+	// seconds to bring. Kubernetes' API server gzips its JSON answers by default (APIResponseCompression), through the
+	// compressor the site uses here (webui, Coder's level). Only JSON: a stream (text/event-stream) and a file keep
+	// their bytes as written.
+	compress := middleware.NewCompressor(compressionLevel, "application/json")
+
+	contract := compress.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := bodyLimit(r)
 		if limit > maxBodyBytes {
 			// A file (a recording, a skill's archive, an artifact's files) takes longer to arrive than the server's
@@ -361,7 +402,7 @@ func (s *Server) Register(mux *http.ServeMux) error {
 
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		validate(api).ServeHTTP(w, r)
-	})
+	}))
 
 	mux.Handle(BasePath+"/", contract)
 	// What a link shows is read without sign-in, never indexed, cached or framed (shareHeaders).
@@ -538,6 +579,17 @@ func (s *Server) authorize(next openapi.StrictHandlerFunc, operationID string) o
 				return nil, err
 			}
 			if read {
+				return nil, fmt.Errorf("%w: %s", errForbidden, agenttool.ReadRunRefusal)
+			}
+		}
+		// A read Routine's check script has the rights of its runs, which have none here: it reads through the
+		// agent API's tools (owner, 2026-11-21 on #1023). Its run's access decides, as the run started.
+		if tok.Kind == bearertoken.Bot && tok.Routine != "" {
+			reads, err := s.svc.RoutineScriptReads(ctx, tok.RoutineRun)
+			if err != nil {
+				return nil, err
+			}
+			if reads {
 				return nil, fmt.Errorf("%w: %s", errForbidden, agenttool.ReadRunRefusal)
 			}
 		}

@@ -63,7 +63,8 @@ const (
 // Store is what the service needs of the store of Connections
 // (orchestration.Service).
 type Store interface {
-	SaveServiceConnection(ctx context.Context, c orchestration.Connection) (orchestration.Connection, error)
+	SaveServiceConnection(ctx context.Context, c orchestration.Connection, chats *bool) (orchestration.Connection,
+		error)
 	ConnectionOf(ctx context.Context, integration, label string) (orchestration.Connection, error)
 	ConnectionsOf(ctx context.Context, integration string) ([]orchestration.Connection, error)
 	RemoveConnection(ctx context.Context, integration, label string) (orchestration.Connection, error)
@@ -74,8 +75,8 @@ type Store interface {
 	IntegrationClientOf(ctx context.Context, integration string) (orchestration.IntegrationClient, error)
 	SetConnectionSignInFailed(ctx context.Context, integration, label string, failed bool) error
 	SetConnectionSettings(ctx context.Context, integration, label, settings string) (orchestration.Connection, error)
-	SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection,
-		with func(tx *orchestration.Tx, now int64) error) (orchestration.Connection, error)
+	SaveServiceConnectionTx(ctx context.Context, c orchestration.Connection, chats *bool,
+		with orchestration.TxStep) (orchestration.Connection, error)
 }
 
 // Service signs in and refreshes the Connections of the Integrations it was
@@ -135,6 +136,9 @@ type signIn struct {
 	state    string
 	verifier string
 	started  time.Time
+	// chats is the owner's choice of "Use in chats" made as he started it (issue #1412), kept with the sign-in
+	// until it ends, so that two sign-ins of one label each keep their own; nil when he made none.
+	chats *bool
 	// device is set for a person's sign-in through an app, by device code (larkuser.go); the fields above
 	// that are not the definition, the label and the start are then unused.
 	device *deviceSignIn
@@ -210,6 +214,9 @@ type Integration struct {
 	// of its Connections is an app of its own.
 	ClientID    string
 	Connections []Connection
+	// Unready says what the owner must set up before an account is linked, for a device whose service needs more
+	// than his phone (Telegram's api_id, issue #1184); empty when nothing is missing.
+	Unready string
 }
 
 // SignIn is a sign-in in progress. The owner opens URL in a browser on any
@@ -228,6 +235,18 @@ type SignIn struct {
 	// CodeImage is the QR code as a picture, a data URL, for a service that gives no code to draw (Zalo).
 	CodeImage   string
 	CodeExpires time.Time
+	// Ask is what the linking waits for the owner to type instead of a code (Telegram, issue #1184), which Answer
+	// gives; nil when it asks nothing.
+	Ask *Asked
+}
+
+// Asked is a question a linking waits on: messaging.Ask without its answer.
+type Asked struct {
+	// Field is messaging.AskPhone, AskCode or AskPassword.
+	Field string
+	Hint  string
+	// Again says the last answer was refused.
+	Again bool
 }
 
 func (s *Service) definition(id string) (Definition, error) {
@@ -260,7 +279,7 @@ func (s *Service) List(ctx context.Context) ([]Integration, error) {
 	for _, d := range s.defs {
 		in := Integration{Definition: d}
 
-		if !d.IsApp() {
+		if !d.IsApp() && d.ID != TelegramID {
 			client, err := s.store.IntegrationClientOf(ctx, d.ID)
 			if err != nil && !errors.Is(err, orchestration.ErrNotFound) {
 				return nil, err
@@ -275,6 +294,7 @@ func (s *Service) List(ctx context.Context) ([]Integration, error) {
 		}
 
 		in.Connections = make([]Connection, 0, len(conns))
+		in.Unready = s.unready(ctx, d)
 
 		for _, c := range conns {
 			in.Connections = append(in.Connections, s.view(ctx, d, c))
@@ -323,7 +343,7 @@ func (s *Service) view(ctx context.Context, d Definition, c orchestration.Connec
 	return out
 }
 
-// SetClient keeps the OAuth client an Integration signs in with, replacing
+// SetClient keeps the client an Integration signs in with, replacing
 // the one it had. Connections made with the old client stop refreshing when
 // it is another client: they are signed in again. An app has no client: each
 // of its Connections is given its own app (issue #311).
@@ -331,6 +351,10 @@ func (s *Service) SetClient(ctx context.Context, integration, clientID, clientSe
 	d, err := s.definition(integration)
 	if err != nil {
 		return err
+	}
+
+	if d.ID == TelegramID {
+		return s.setDeviceClient(ctx, d, clientID, clientSecret)
 	}
 
 	if d.IsApp() {
@@ -384,8 +408,11 @@ func (s *Service) oauthClient(ctx context.Context, d Definition) (oauthClient, e
 }
 
 // Begin starts a sign-in for a Connection under a label, asking for the given
-// services. A label that exists is signed in again and takes the new grants.
-func (s *Service) Begin(ctx context.Context, integration, label string, services []string) (SignIn, error) {
+// services. A label that exists is signed in again and takes the new grants. chats is the owner's choice of "Use in
+// chats" (issue #1412), saved with the Connection once the sign-in completes; nil keeps a label's own, and a new
+// label starts as its kind does.
+func (s *Service) Begin(ctx context.Context, integration, label string, services []string, chats *bool,
+) (SignIn, error) {
 	d, err := s.definition(integration)
 	if err != nil {
 		return SignIn{}, err
@@ -401,7 +428,7 @@ func (s *Service) Begin(ctx context.Context, integration, label string, services
 	}
 
 	if d.IsDevice() {
-		return s.beginLink(ctx, d, label)
+		return s.beginLink(ctx, d, label, chats)
 	}
 
 	if !orchestration.ValidConnectionLabel(label) {
@@ -424,7 +451,7 @@ func (s *Service) Begin(ctx context.Context, integration, label string, services
 	challenge := sha256.Sum256([]byte(verifier))
 	pending := &signIn{
 		def: d, label: label, asked: asked, state: hex.EncodeToString(randomBytes(16)), verifier: verifier,
-		started: s.clock.Now(),
+		started: s.clock.Now(), chats: chats,
 	}
 
 	query := url.Values{
@@ -526,11 +553,11 @@ func (s *Service) Complete(ctx context.Context, integration, id, pasted string) 
 		AccessTokenExpiresAt: s.expiry(tokens),
 	}
 
-	return s.save(ctx, d, pending.label, account, grants, login)
+	return s.save(ctx, d, pending.label, account, grants, login, pending.chats)
 }
 
 func (s *Service) save(
-	ctx context.Context, d Definition, label, account string, grants []Grant, login vault.Refreshed,
+	ctx context.Context, d Definition, label, account string, grants []Grant, login vault.Refreshed, chats *bool,
 ) (Connection, error) {
 	name := connectionSecretName(d.ID, label)
 
@@ -558,7 +585,7 @@ func (s *Service) save(
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: account, Secret: name, Services: services,
-	})
+	}, chats)
 	if err != nil {
 		return Connection{}, err
 	}

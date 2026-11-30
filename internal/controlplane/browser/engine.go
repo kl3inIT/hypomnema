@@ -71,6 +71,8 @@ type command struct {
 	Args  []string
 	Env   []string
 	Stdin string
+	// Limit bounds what is kept of its output; maxResultBytes when it is 0.
+	Limit int
 }
 
 // output is what a run wrote and how it ended.
@@ -128,8 +130,10 @@ type Engine struct {
 	cleared  bool
 	lastUsed time.Time
 	sessions map[string]*session
-	// control says who drives the browser: the agents, or the owner.
-	control *ownerhold.Hold
+	// holds say who drives each tab: its agent, or the owner (control.go).
+	holds holds
+	// focus says which tab is in front, and when it may move (front.go).
+	focus focus
 	// icons are the icons of the sites the tabs show (favicon.go), with a lock of their own.
 	icons favicons
 	// isolated are the browser contexts of the control plane's own (contexts.go), with a lock of their own.
@@ -155,6 +159,10 @@ type session struct {
 	views int
 	// size is the size the owner's view last gave the tab, zero while it has agent-browser's own (fill.go).
 	size Size
+	// asked are the sizes the owner's open views give the tab, the newest last (fill.go). Guarded by the engine's mu.
+	asked []asked
+	// filming is set while the tab is filmed for a take (film.go): it keeps the take's size.
+	filming bool
 }
 
 // New returns an Engine. Nothing is installed or started until it is used.
@@ -167,7 +175,7 @@ func New(cfg Config) *Engine {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
 
-	return &Engine{cfg: cfg, sessions: map[string]*session{}, control: ownerhold.New()}
+	return &Engine{cfg: cfg, sessions: map[string]*session{}}
 }
 
 func (e *Engine) download(ctx context.Context) (string, string, error) {
@@ -201,22 +209,37 @@ func (e *Engine) Tools(ctx context.Context) ([]Tool, error) {
 // Call runs one tool for an agent, in the agent's own tab, and returns
 // agent-browser's answer: an MCP tool result.
 func (e *Engine) Call(ctx context.Context, agent, tool string, arguments json.RawMessage) (json.RawMessage, error) {
-	// While the owner holds the browser no agent's call runs, and one that was running when the owner took it
-	// is answered as if it had not: what it read may be what the owner typed.
-	if !e.control.Enter() {
+	// While the owner holds the agent's tab none of its calls runs, and one that was running when the owner took
+	// it is answered as if it had not: what it read may be what the owner typed.
+	if e.holds.holding(agent) {
 		return refusal(), nil
 	}
 
-	result, err := e.call(ctx, agent, tool, arguments)
+	// A tab is not brought to the front while the call runs: it takes the focus from the agent's page. The call
+	// waits for a move queued before it (front.go), and the hold is entered after that wait.
+	if err := e.focus.enter(ctx); err != nil {
+		return nil, err
+	}
 
-	if e.control.Leave() {
+	hold, ok := e.holds.enter(agent)
+	if !ok {
+		e.focus.leave()
+
+		return refusal(), nil
+	}
+
+	result, err := e.call(ctx, agent, tool, arguments, hold)
+
+	e.focus.leave()
+
+	if hold.Leave() {
 		return refusal(), nil
 	}
 
 	return result, err
 }
 
-// refusal is the answer to an agent's call while the owner holds the browser.
+// refusal is the answer to an agent's call while the owner holds its tab.
 func refusal() json.RawMessage {
 	//nolint:errchkjson // Strings and a boolean.
 	raw, _ := json.Marshal(map[string]any{
@@ -226,7 +249,14 @@ func refusal() json.RawMessage {
 	return raw
 }
 
-func (e *Engine) call(ctx context.Context, agent, tool string, arguments json.RawMessage) (json.RawMessage, error) {
+// call runs the tool once the agent's tab is its own; it runs nothing when the
+// owner took the tab (hold) while the call waited for it: the hold is checked
+// as the call is about to run, as T3 Code's SessionControl checks its owner
+// again when a queued action runs (apps/server/src/preview/SessionControl.ts,
+// action; review of PR #1233), and Call answers the refusal.
+func (e *Engine) call(
+	ctx context.Context, agent, tool string, arguments json.RawMessage, hold *ownerhold.Hold,
+) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 
@@ -234,6 +264,10 @@ func (e *Engine) call(ctx context.Context, agent, tool string, arguments json.Ra
 	if err != nil {
 		return nil, err
 	}
+
+	// A screenshot to be saved on the agent's machine is sent whole (issue #1059); save_to itself is the agent's
+	// side's, and cat.arguments drops it.
+	whole := SendsWhole(tool, arguments)
 
 	arguments, err = cat.arguments(tool, arguments)
 	if err != nil {
@@ -255,6 +289,10 @@ func (e *Engine) call(ctx context.Context, agent, tool string, arguments json.Ra
 
 	defer s.mu.Unlock()
 
+	if held, _ := hold.State(); held {
+		return nil, nil
+	}
+
 	// A session's first command makes its tab. `open` does; anything else is given a blank tab first, so that it
 	// never lands in another session's.
 	if !s.opened && tool != toolOpen {
@@ -263,7 +301,13 @@ func (e *Engine) call(ctx context.Context, agent, tool string, arguments json.Ra
 		}
 	}
 
-	result, err := e.tool(ctx, s, cdp, tool, arguments)
+	var result json.RawMessage
+	if whole {
+		result, err = e.savedShot(ctx, s, cdp, arguments)
+	} else {
+		result, err = e.tool(ctx, s, cdp, tool, arguments)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -551,39 +595,66 @@ func (e *Engine) end(ctx context.Context, name, cdp string) {
 func (e *Engine) tool(
 	ctx context.Context, s *session, cdp, tool string, arguments json.RawMessage,
 ) (json.RawMessage, error) {
+	answer, err := e.answer(ctx, s, cdp, tool, arguments, maxResultBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return answer.result()
+}
+
+// toolAnswer is what an agent is given of agent-browser's answer to a tool, and where a screenshot was saved.
+type toolAnswer struct {
+	Content json.RawMessage `json:"content"`
+	IsError bool            `json:"isError"`
+	// Structured is agent-browser's structuredContent: its command's response, whose data names the file a
+	// screenshot was saved in (cli/src/mcp.rs, tool_result_from_run).
+	Structured struct {
+		Response struct {
+			Data struct {
+				Path string `json:"path"`
+			} `json:"data"`
+		} `json:"response"`
+	} `json:"structuredContent"`
+}
+
+// result is the answer an agent is given: what the tool says and whether it failed. The rest of agent-browser's
+// answer describes the engine itself: how Chrome was launched, and where.
+func (a toolAnswer) result() (json.RawMessage, error) {
+	result, err := json.Marshal(map[string]any{"content": a.Content, "isError": a.IsError})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+
+	return result, nil
+}
+
+// answer runs one MCP tool of agent-browser in a session and reads its answer, of at most limit bytes.
+func (e *Engine) answer(
+	ctx context.Context, s *session, cdp, tool string, arguments json.RawMessage, limit int,
+) (toolAnswer, error) {
 	out, err := run(ctx, command{
 		Path: e.binary, Args: []string{"mcp", "call", tool, "-", "--tools", "core"},
-		Env: e.env(s.name, cdp), Stdin: string(arguments),
+		Env: e.env(s.name, cdp), Stdin: string(arguments), Limit: limit,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: running %s: %w", ErrUnavailable, tool, err)
+		return toolAnswer{}, fmt.Errorf("%w: running %s: %w", ErrUnavailable, tool, err)
 	}
 
 	line := bytes.TrimSpace(out.Stdout)
-	if len(line) > maxResultBytes {
-		return nil, fmt.Errorf("%s answered more than %d MB", tool, maxResultBytes>>20)
+	if len(line) > limit {
+		return toolAnswer{}, fmt.Errorf("%s answered more than %d MB", tool, limit>>20)
 	}
 
 	// 0 is an answer and 1 an answer that reports a failure to the agent; both are the tool's result. 2 is a
 	// call agent-browser did not take (cli/src/mcp.rs, run_mcp_call).
 	if out.Code == 0 || out.Code == 1 {
-		// An agent is given what the tool says and whether it failed. The rest of agent-browser's answer
-		// describes the engine itself: how Chrome was launched, and where.
-		var answer struct {
-			Content json.RawMessage `json:"content"`
-			IsError bool            `json:"isError"`
-		}
-
+		var answer toolAnswer
 		if err := json.Unmarshal(line, &answer); err != nil || len(answer.Content) == 0 {
-			return nil, fmt.Errorf("%w: %s answered what is not a tool's result", ErrUnavailable, tool)
+			return toolAnswer{}, fmt.Errorf("%w: %s answered what is not a tool's result", ErrUnavailable, tool)
 		}
 
-		result, err := json.Marshal(map[string]any{"content": answer.Content, "isError": answer.IsError})
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
-		}
-
-		return result, nil
+		return answer, nil
 	}
 
 	var refused struct {
@@ -593,10 +664,10 @@ func (e *Engine) tool(
 	}
 
 	if json.Unmarshal(line, &refused) == nil && refused.Error.Message != "" {
-		return nil, fmt.Errorf("%w: %s", ErrBadArguments, refused.Error.Message)
+		return toolAnswer{}, fmt.Errorf("%w: %s", ErrBadArguments, refused.Error.Message)
 	}
 
-	return nil, fmt.Errorf("%w: %s ended with code %d: %s", ErrUnavailable, tool, out.Code,
+	return toolAnswer{}, fmt.Errorf("%w: %s ended with code %d: %s", ErrUnavailable, tool, out.Code,
 		lastLine(string(out.Stderr)))
 }
 
@@ -736,11 +807,19 @@ func (e *Engine) Sweep(ctx context.Context) {
 	e.cfg.Logger.InfoContext(ctx, "the idle browser was closed", slog.String("event", "browser.stopped"))
 }
 
-// expire gives the browser back to the agents when the owner's hold outlived
-// its view or the owner's last input.
+// expire gives each tab back to its agent when the owner's hold outlived its
+// views or the owner's last input.
 func (e *Engine) expire(ctx context.Context) {
-	if reason := e.control.Expire(e.cfg.Clock.Now()); reason != "" {
-		e.released(ctx, reason)
+	e.mu.Lock()
+	ended := e.holds.expire(e.cfg.Clock.Now(), func(tab string) bool {
+		_, open := e.sessions[tab]
+
+		return open
+	})
+	e.mu.Unlock()
+
+	for tab, reason := range ended {
+		e.released(ctx, tab, reason)
 	}
 }
 

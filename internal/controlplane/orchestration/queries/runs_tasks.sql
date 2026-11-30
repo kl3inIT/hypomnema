@@ -1,8 +1,8 @@
 -- name: InsertRun :exec
 INSERT INTO runs (id, objective, status, created_by, repo, repo_host, base, coordinator_token_id, chat_id, uses,
-                  bot_id, created_at, updated_at)
+                  bot_id, routed_by, created_at, updated_at)
 VALUES (@id, @objective, 'open', @created_by, @repo, @repo_host, @base, @coordinator_token_id, @chat_id, @uses,
-        @bot, @now, @now);
+        @bot, @routed_by, @now, @now);
 
 -- name: GetRun :one
 SELECT * FROM runs WHERE id = @id;
@@ -12,6 +12,22 @@ UPDATE runs SET chat_id = @chat_id, coordinator_token_id = @coordinator_token_id
     wake_after = coalesce((SELECT max(seq) FROM events WHERE run_id = runs.id), 0)
 WHERE id = @id;
 
+-- name: VoidOpenRunWakes :exec
+-- The wake-ups of the chat's open Runs that its pi was not given yet go to it no more (issue #1169): the Runs move
+-- to the Bot's new main chat (MoveOpenRuns), whose pi reads them, and the former chat's pi may no longer change them.
+UPDATE chat_messages SET delivered_at = @now
+WHERE chat_messages.chat_id = @chat_id AND chat_messages.delivered_at IS NULL
+  AND chat_messages.event_seq IN (SELECT e.seq FROM events e JOIN runs r ON r.id = e.run_id
+                                  WHERE r.chat_id = @chat_id AND r.status = 'open');
+
+-- name: MoveOpenRuns :many
+-- The open Runs of a Bot's former main chat move to its new main chat (issue #1169), as BindRunToChat binds one:
+-- the new chat is woken by their events from now on, and their coordinator token stays.
+UPDATE runs SET chat_id = @to_chat, updated_at = @now,
+    wake_after = coalesce((SELECT max(seq) FROM events WHERE run_id = runs.id), 0)
+WHERE chat_id = @from_chat AND status = 'open'
+RETURNING id;
+
 -- name: ChatHasOpenRuns :one
 SELECT EXISTS (SELECT 1 FROM runs WHERE chat_id = @chat_id AND status = 'open');
 
@@ -20,6 +36,11 @@ SELECT EXISTS (SELECT 1 FROM runs WHERE chat_id = @chat_id AND status = 'open');
 SELECT sqlc.embed(runs), CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
 FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
 WHERE runs.id = @id;
+
+-- name: ListRunsWithBotByID :many
+SELECT sqlc.embed(runs), CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
+FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
+WHERE runs.id IN (sqlc.slice('run_ids'));
 
 -- name: ListRuns :many
 -- Newest first, after the cursor (created_at, id) of the previous page when one is given; each with the Bot of its
@@ -139,6 +160,11 @@ VALUES (@id, @task_id, @note, @asked_by, @now);
 -- Oldest first.
 SELECT * FROM task_follow_ups WHERE task_id = @task_id ORDER BY created_at, rowid;
 
+-- name: ListFollowUpsOfTasks :many
+SELECT * FROM task_follow_ups
+WHERE task_id IN (sqlc.slice('task_ids'))
+ORDER BY task_id, created_at, rowid;
+
 -- name: PendingFollowUpOfTask :one
 -- The newest note that no Dispatch which gave it to the worker has yet ended succeeded.
 SELECT f.* FROM task_follow_ups f
@@ -149,3 +175,9 @@ LIMIT 1;
 
 -- name: GetFollowUp :one
 SELECT * FROM task_follow_ups WHERE id = @id;
+
+-- name: SucceededTasksOfOpenRuns :many
+-- The Tasks whose pull request the control plane may follow after they succeeded (issue #1053).
+SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND t.status = 'succeeded'
+ORDER BY t.run_id, t.position;

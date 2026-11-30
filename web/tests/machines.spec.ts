@@ -40,7 +40,7 @@ const node = (id: string, name: string, m: object = {}) => ({
   ...m,
 })
 
-async function fakeServer(page: Page, diskPressure = false) {
+async function fakeServer(page: Page, diskPressure = false, memoryLimits = false) {
   let nodes = [
     node("nod_1", "aioffice-app"),
     node("nod_2", "gpu-box", {
@@ -70,6 +70,19 @@ async function fakeServer(page: Page, diskPressure = false) {
       node("nod_1", "build-node", { ...storage(100), disk: { ...disk, free_bytes: 0 } }),
       node("nod_2", "worker-node", { ...storage(92), disk: { ...disk, free_bytes: 8 * GiB } }),
       node("nod_3", "new-node", { ...storage(65), disk: { ...disk, age_ms: 31000 } }),
+    ]
+  }
+  if (memoryLimits) {
+    nodes = [
+      node("nod_1", "aioffice-app", { memory_limit: { on: true } }),
+      node("nod_2", "gpu-box", {
+        memory_limit: {
+          on: false,
+          reason:
+            "the systemd user manager does not delegate the memory controller (user@1003.service has: cpu pids)",
+        },
+      }),
+      nodes[2],
     ]
   }
   const calls: string[] = []
@@ -128,7 +141,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`disk pressure stays separate from connectivity in ${theme} mode`, async ({ page }) => {
     await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
     await fakeServer(page, true)
-    await page.goto("/machines")
+    await page.goto("/settings/machines")
     await expect(page.locator("html")).toHaveClass(new RegExp(theme))
     const blocked = page.getByRole("article", { name: "build-node" })
     await expect(blocked).toContainText("Online")
@@ -145,11 +158,34 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario: one machine runs its workers under a memory ceiling, one cannot and says why, and one of an earlier
+// release says nothing (issue #1313). Only the second says its memory is not limited, on a phone and a desktop.
+for (const theme of ["light", "dark"] as const) {
+  test(`a machine whose workers' memory is not limited says why in ${theme} mode`, async ({
+    page,
+  }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    await fakeServer(page, false, true)
+    await page.goto("/settings/machines")
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    await expect(page.getByRole("article", { name: "gpu-box" })).toContainText(
+      "Memory not limited: the systemd user manager does not delegate the memory controller",
+    )
+    await expect(page.getByRole("article", { name: "aioffice-app" })).not.toContainText(
+      "Memory not limited",
+    )
+    await expect(page.getByRole("article", { name: "old-laptop" })).not.toContainText(
+      "Memory not limited",
+    )
+    await shot(page, `machines-memory-${theme}`)
+  })
+}
+
 // Scenario: the owner looks at the machines as cards, shows only the offline ones from the View menu's Status
 // group, then looks at them as a table that scrolls inside its box, and the choice survives a reload.
 test("the machines show as cards and as a table", async ({ page }) => {
   await fakeServer(page)
-  await page.goto("/machines")
+  await page.goto("/settings/machines")
 
   await expect(page.getByRole("heading", { name: "Machines", level: 1 })).toBeVisible()
   await expect(page.getByText("The machines your workers run on.")).toBeVisible()
@@ -212,7 +248,7 @@ test("the machines show as cards and as a table", async ({ page }) => {
 // and is refused when removing one that still works.
 test("the owner adds, resumes and fails to remove a machine", async ({ page, baseURL }) => {
   const calls = await fakeServer(page)
-  await page.goto("/machines")
+  await page.goto("/settings/machines")
 
   await page.getByRole("button", { name: "Add machine" }).click()
   const dialog = page.getByRole("dialog")
@@ -238,4 +274,36 @@ test("the owner adds, resumes and fails to remove a machine", async ({ page, bas
   await expect(confirm.getByRole("alert")).toHaveText("the node still runs 3 Dispatches")
 
   expect(calls).toEqual(["POST /nodes", "POST /nodes/nod_2/resume", "DELETE /nodes/nod_1"])
+})
+
+// Scenario: the Machines are in Settings, under Workers beside the Agents (issue #857): a computer shows Settings'
+// sidebar with Machines picked, a phone a way back to the list of Settings' sections.
+test("the Machines open in Settings under Workers", async ({ page, isMobile }) => {
+  await fakeServer(page)
+  await page.goto("/settings/machines")
+
+  await expect(page.getByRole("heading", { name: "Machines", level: 1 })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Places" })).toHaveCount(0)
+  if (isMobile) {
+    await shot(page, "settings-machines")
+    await page.getByRole("link", { name: "Settings" }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    const workers = page.getByRole("region", { name: "Workers" })
+    await expect(workers.getByRole("link")).toHaveText(["Agents", "Machines"])
+    await workers.scrollIntoViewIfNeeded()
+    await shot(page, "settings-workers")
+    await workers.getByRole("link", { name: "Agents" }).click()
+    await expect(page).toHaveURL(/\/settings\/agents$/)
+
+    return
+  }
+
+  const workers = page
+    .getByRole("navigation", { name: "Settings" })
+    .locator("div")
+    .filter({ has: page.getByText("Workers", { exact: true }) })
+  await expect(workers.getByRole("link")).toHaveText(["Agents", "Machines"])
+  await expect(workers.getByRole("link", { name: "Machines" })).toHaveClass(/active/)
+  await workers.scrollIntoViewIfNeeded()
+  await shot(page, "settings-machines")
 })

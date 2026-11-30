@@ -70,6 +70,12 @@ type Caller struct {
 	// Approvals are shown there, whatever chat the request names.
 	ChatID  string
 	ReadRun bool
+	// Bot is the Bot of a pi's own token, by whose attempt at an Inbox item a request may be made (issue #1004).
+	Bot string
+	// OwnerReadOnly says the caller's Bot only reads the owner's own accounts (orchestration.Bot.OwnerAccounts,
+	// issue #1023): through his Lark sign-in, his Google, his Zalo and his WhatsApp, only reads run, whatever the
+	// owner's answers or grants say.
+	OwnerReadOnly bool
 }
 
 // Agents says who a request's credential belongs to and what it may use: the
@@ -94,6 +100,8 @@ type Store interface {
 	ConnectionOf(ctx context.Context, integration, label string) (orchestration.Connection, error)
 	// HostKinds says the kind of a git host, whose catalog is its kind's (GitLab's, issue #740).
 	HostKinds
+	// InboxAttempt is a Bot's attempt at the Inbox item it names, which the Approvals it asks record (issue #1004).
+	InboxAttempt(ctx context.Context, todoID, bot, chatID string) (string, error)
 }
 
 // Recheck reads again what a Connection's account can do and keeps it (issue #567): the control plane's own
@@ -109,7 +117,13 @@ type Config struct {
 	Agents Agents
 	Store  Store
 	Token  Token
-	Logger *slog.Logger
+	// RepoToken gives the owner's GitHub App's token for a request to GitHub that names a repository the App is
+	// installed on, in place of the Connection's (issue #1262); nil: never.
+	RepoToken RepoToken
+	// AppReviews ties each review the App's token makes on a pull request to its Inbox attempt (issue #1232); nil:
+	// nobody.
+	AppReviews AppReviews
+	Logger     *slog.Logger
 	// Upstream sends a request on to the service; nil is a plain transport.
 	Upstream http.RoundTripper
 	// Hold is how long a request waits for the owner; zero is DefaultHold.
@@ -197,12 +211,78 @@ type session struct {
 	label       string
 	chatID      string
 	// runKey is the key of the Routine's run whose script asks (issue #211); a prompt run is known by its chat.
-	runKey  string
+	runKey string
+	// attempt is the attempt at an Inbox item the requests are made in, from the item a Bot's pi named (issue
+	// #1004).
+	attempt string
 	host    string
 	catalog Catalog
+	// ownerReadOnly says the session is of a Bot that only reads the owner's accounts, on one of them (readsOnly).
+	ownerReadOnly bool
 }
 
 func (s session) connection() string { return orchestration.Use(s.integration, s.label) }
+
+// again reads who the agent is and what its Bot may do with the owner's accounts again, from the request that opened
+// the session (review of #1037): at each request on an open connection, and when an Approval a request waited for is
+// answered (issue #1071). A refusal is what the agent is told when its credential no longer works. A session that
+// no request opened keeps what it was made with.
+func (p *Proxy) again(ctx context.Context, s *session) (refusal string, err error) {
+	if s.opened == nil {
+		return "", nil
+	}
+
+	caller, err := p.cfg.Agents.Caller(s.opened)
+	if err != nil {
+		//nolint:nilerr // A credential that no longer works refuses the request; it is no failure of the proxy.
+		return "Refused: this agent's credential no longer works. The request was not run", nil
+	}
+
+	s.caller.ReadRun, s.caller.OwnerReadOnly = caller.ReadRun, caller.OwnerReadOnly
+	s.ownerReadOnly = false
+
+	return "", p.readsOnly(ctx, s)
+}
+
+// writesOwners is the first of a request's actions that is not a read, when the session is of a Bot that only reads
+// the owner's accounts, on one of them (readsOnly): it refuses the request whatever the owner answered.
+func writesOwners(s session, all []Action) (Action, bool) {
+	if !s.ownerReadOnly {
+		return Action{}, false
+	}
+
+	for _, named := range all {
+		if named.Kind != Reads && !named.Plumbing {
+			return named, true
+		}
+	}
+
+	return Action{}, false
+}
+
+// readsOnly marks a session whose caller's Bot only reads the owner's own accounts when its Connection is one of
+// them: a user Connection (his Lark sign-in, his Zalo, his WhatsApp) or his Google (issue #1023, the owner's choice
+// of 2026-11-21 on #1037). decide then refuses every action that is not a read, at once, never asking.
+func (p *Proxy) readsOnly(ctx context.Context, s *session) error {
+	if !s.caller.OwnerReadOnly {
+		return nil
+	}
+
+	if s.integration == "google" {
+		s.ownerReadOnly = true
+
+		return nil
+	}
+
+	conn, err := p.cfg.Store.ConnectionOf(ctx, s.integration, s.label)
+	if err != nil {
+		return err
+	}
+
+	s.ownerReadOnly = conn.User()
+
+	return nil
+}
 
 // tunnel carries one connection of a tool to one host of an Integration, for an agent or the owner.
 func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +317,14 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 
 	s.catalog = catalog
 
+	if err := p.readsOnly(r.Context(), &s); err != nil && !errors.Is(err, orchestration.ErrNotFound) {
+		p.cfg.Logger.ErrorContext(r.Context(), "the proxy could not read a connection",
+			slog.String("event", "serviceproxy.failed"), slog.String("error", err.Error()))
+		refuse(w, http.StatusInternalServerError, "the control plane could not answer; try again")
+
+		return
+	}
+
 	may, err := p.cfg.Agents.May(r.Context(), r, s.integration, s.label)
 	if err != nil {
 		p.cfg.Logger.ErrorContext(r.Context(), "the proxy could not read what an agent may use",
@@ -266,6 +354,26 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 		}
 
 		s.chatID = caller.ChatID
+
+		// The Inbox item a Bot works on, named by its tool (agenttool.HeaderTodo): what it asks waits as the item's.
+		if todo := r.Header.Get(agenttool.HeaderTodo); todo != "" {
+			attempt, err := p.cfg.Store.InboxAttempt(r.Context(), todo, caller.Bot, s.chatID)
+
+			switch {
+			case errors.Is(err, orchestration.ErrConflict) || errors.Is(err, orchestration.ErrNotFound):
+				refuse(w, http.StatusConflict, err.Error())
+
+				return
+			case err != nil:
+				p.cfg.Logger.ErrorContext(r.Context(), "the proxy could not read the Inbox item an agent named",
+					slog.String("event", "serviceproxy.failed"), slog.String("error", err.Error()))
+				refuse(w, http.StatusInternalServerError, "the control plane could not answer; try again")
+
+				return
+			}
+
+			s.attempt = attempt
+		}
 	}
 
 	conn, err := websocket.Accept(w, r, nil)
@@ -366,6 +474,15 @@ func (p *Proxy) judge(ctx context.Context, req *http.Request, body []byte, s ses
 		return Action{}, "Refused: " + reason + ". The request was not run"
 	}
 
+	// On an open connection, who the agent is and what its Bot may do with the owner's accounts are read again at
+	// each request, never kept from when the connection opened (review of #1037): a token that ended refuses, and
+	// a Bot the owner made read his accounts only reads them from the next request on.
+	if refusal, err := p.again(ctx, &s); err != nil {
+		return Action{}, "the control plane could not decide this request; it was not run. Try again"
+	} else if refusal != "" {
+		return Action{}, refusal
+	}
+
 	action, verdict, message, err := p.decideRequest(ctx, req, body, s)
 	if err != nil {
 		// Every error refuses.
@@ -383,15 +500,19 @@ func (p *Proxy) judge(ctx context.Context, req *http.Request, body []byte, s ses
 }
 
 // decide applies the action's Policy. An empty message means the request
-// runs; otherwise it is what the tool is told. describe says what the owner is
+// runs; otherwise it is what the tool is told. A preapproved request skips asking but still respects refusals.
+// describe says what the owner is
 // asked, when he is. Of an action and those the request names beside it
 // (With), the strictest answer governs (Onyx's AllMatchedActions): one refused
 // or set to never refuses the request, and when the strictest is ask, each
 // action that asks needs its own answer, so that a grant of one never lets
 // another run (review of #746). The action returned is the one that decided.
-func (p *Proxy) decide(ctx context.Context, action Action, s session, describe func(Action) asking,
+func (p *Proxy) decide(ctx context.Context, action Action, s session, preapproved bool, describe func(Action) asking,
 ) (governing Action, verdict, message string, err error) {
 	all := append([]Action{action}, action.With...)
+	if named, ok := writesOwners(s, all); ok {
+		return named, "owner-read-only", agenttool.OwnerReadOnlyRefusal, nil
+	}
 	if s.caller.ReadRun {
 		if !readRunIntegration(s.integration) && s.integration != SupersetID && s.integration != BigQueryID {
 			return action, "read-only", agenttool.ReadRunRefusal, nil
@@ -416,6 +537,10 @@ func (p *Proxy) decide(ctx context.Context, action Action, s session, describe f
 	for i, a := range all {
 		if answers[i], err = p.answerOf(ctx, a, s); err != nil {
 			return action, "", "", err
+		}
+
+		if preapproved && answers[i].policy == orchestration.PolicyAsk {
+			answers[i].policy = orchestration.PolicyAllow
 		}
 
 		if answers[i].severity() > answers[strictest].severity() {
@@ -449,7 +574,7 @@ func (p *Proxy) decide(ctx context.Context, action Action, s session, describe f
 	}
 
 	if len(asks) == 1 {
-		verdict, message, _, err = p.ask(ctx, action, s, describe(action))
+		verdict, message, _, err = p.ask(ctx, action, all, s, describe(action))
 
 		return action, verdict, message, err
 	}
@@ -493,7 +618,7 @@ func (p *Proxy) decide(ctx context.Context, action Action, s session, describe f
 			q.fields = append([]orchestration.Field{{Label: "Also", Value: strings.Join(names, "; ")}}, q.fields...)
 		}
 
-		verdict, message, standing, err := p.ask(ctx, action, s, q)
+		verdict, message, standing, err := p.ask(ctx, action, all, s, q)
 		if err != nil || message != "" || !standing {
 			return action, verdict, message, err
 		}
@@ -594,8 +719,8 @@ func httpAsking(req *http.Request, body []byte, action Action, s session) asking
 // ask holds a request for the owner's Approval.
 //
 // standing is true when the action was allowed by a grant for the session or the Routine, not by an answer to this
-// request.
-func (p *Proxy) ask(ctx context.Context, action Action, s session, q asking,
+// request. all are the actions the request names, which the agent's Bot is asked about again once the owner answers.
+func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s session, q asking,
 ) (verdict, message string, standing bool, err error) {
 
 	askedBy := "worker"
@@ -607,10 +732,16 @@ func (p *Proxy) ask(ctx context.Context, action Action, s session, q asking,
 
 	approval, granted, err := p.cfg.Store.AskApproval(ctx, orchestration.NewApproval{
 		Integration: s.integration, Label: s.label, Action: action.ID, ActionName: action.Name,
-		DispatchID: s.caller.DispatchID, ChatID: s.chatID, RunKey: s.runKey, AskedBy: askedBy, Title: q.title,
+		DispatchID: s.caller.DispatchID, ChatID: s.chatID, RunKey: s.runKey, AttemptID: s.attempt, AskedBy: askedBy,
+		Title:     q.title,
 		Payload:   q.fields,
 		MatchHash: q.hash,
 	})
+	if errors.Is(err, orchestration.ErrConflict) {
+		// The Inbox item the request is for already waits for the owner's answer to another (issue #1004).
+		return "conflict", "Refused: " + err.Error() + ". It was not run", false, nil
+	}
+
 	if err != nil {
 		return "", "", false, err
 	}
@@ -644,6 +775,24 @@ func (p *Proxy) ask(ctx context.Context, action Action, s session, q asking,
 
 		// He answered as the wait ran out.
 		answered = true
+	}
+
+	if answered && decided.Status != orchestration.ApprovalRejected {
+		// The wait may have been long: what the agent's Bot may do is read again, as at each request, and not kept
+		// from before it (issue #1071). A Bot the owner made read his accounts meanwhile does not write with them,
+		// whatever he approved.
+		refusal, err := p.again(ctx, &s)
+		if err != nil {
+			return "", "", false, err
+		}
+
+		if refusal != "" {
+			return "no longer given", refusal, false, nil
+		}
+
+		if _, ok := writesOwners(s, all); ok {
+			return "owner-read-only", agenttool.OwnerReadOnlyRefusal, false, nil
+		}
 	}
 
 	switch {
@@ -843,10 +992,16 @@ func (p *Proxy) upstream(ctx context.Context, req *http.Request, body []byte, ac
 	upstream.Header.Del("Connection")
 	upstream.ContentLength = int64(len(body))
 
+	asApp := false
+
 	if s.catalog.Signed {
 		if refused := p.signAgain(ctx, req, upstream, body, s); refused != "" {
 			return nil, http.StatusForbidden, refused
 		}
+	} else if token, ok := p.appToken(ctx, req, body, s); !action.Plumbing && ok {
+		upstream.Header.Set("Authorization", "Bearer "+token)
+
+		asApp = true
 	} else if !action.Plumbing {
 		token, err := p.cfg.Token(ctx, s.integration, s.label)
 		if err != nil {
@@ -870,6 +1025,12 @@ func (p *Proxy) upstream(ctx context.Context, req *http.Request, body []byte, ac
 		return nil, http.StatusBadGateway, "the request could not be sent on: " + err.Error()
 	}
 
+	// A review the App makes is its attempt's work: the attempt is read before the review is made.
+	review, reviews := AppReview{}, false
+	if asApp {
+		review, reviews = p.reviewAttempt(ctx, req, s)
+	}
+
 	resp, err := way.RoundTrip(upstream)
 	if err != nil {
 		if proxy != "" {
@@ -890,6 +1051,10 @@ func (p *Proxy) upstream(ctx context.Context, req *http.Request, body []byte, ac
 	}
 
 	p.noticed(ctx, s, action, resp.StatusCode, head)
+
+	if reviews {
+		p.appReviewed(ctx, resp, review)
+	}
 
 	return resp, resp.StatusCode, ""
 }

@@ -24,10 +24,10 @@ func TestOwnerSetsUpTheGateway(t *testing.T) {
 
 	cfg := vaultConfig(t, sqlitetest.Migrated(t, orchestration.Migrate), "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(t.Context(), cfg.Database)
+	db, err := sqlitetest.Open(t.Context(), cfg.Database)
 	require.NoError(t, err)
 
-	_, err = orchestration.New(db, platform.SystemClock{}, platform.NewID).ApplyProvider(t.Context(), "",
+	_, err = orchestration.New(db, platform.SystemClock{}, platform.NewID).Profiles().ApplyProvider(t.Context(), "",
 		"name: router\nkind: openai_compatible\nbase_url: https://router.example/v1\n"+
 			"api_key_ref: vault:router\nmodels: [cx/gpt-6.1-sol]\n")
 	require.NoError(t, err)
@@ -134,4 +134,26 @@ func TestOwnerSetsAntigravityRewrites(t *testing.T) {
 	out, err = command(t, cfg, "gateway", "antigravity-rewrites", "set", empty)
 	require.NoError(t, err)
 	assert.Contains(t, out, "0 Antigravity rewrite(s) set")
+}
+
+// Scenario (review of #949, round 2): the gateway is told a provider's version floor (min_versions, issue #642), so
+// that a model below it is not served by a name the provider does not publish.
+func TestTheGatewayIsGivenAProvidersVersionFloor(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	_, err = orch.Profiles().ApplyProvider(t.Context(), "antigravity-subscription", "name: antigravity-subscription\n"+
+		"kind: antigravity_subscription\nmin_versions: {gemini: \"3.8\"}\nmodels: [gemini-3.8-flash-high]\n")
+	require.NoError(t, err)
+
+	p, err := gatewayProviders(orch)(t.Context(), "antigravity-subscription")
+	require.NoError(t, err)
+	require.NotNil(t, p.Admits)
+	assert.False(t, p.Admits("gemini-3.1-pro-high"), "below the floor")
+	assert.True(t, p.Admits("gemini-4-carbon-high"))
+	assert.True(t, p.Admits("claude-opus-5-5-high"), "a family with no floor")
 }

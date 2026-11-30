@@ -45,6 +45,7 @@ func toRun(r orchestration.Run) openapi.Run {
 		Id: r.ID, Objective: r.Objective, Status: openapi.RunStatus(r.Status), CreatedBy: r.CreatedBy,
 		Repo: ptr(r.Repo), RepoHost: ptr(r.RepoHost), Base: ptr(r.Base),
 		CoordinatorTokenId: ptr(r.CoordinatorTokenID), ChatId: ptr(r.ChatID), Bot: ptr(r.Bot), Uses: usesOf(r.Uses),
+		RoutedBy:  routedBy(r.RoutedBy),
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt, ReviewStall: review,
 	}
 }
@@ -129,16 +130,22 @@ func toDispatch(d orchestration.Dispatch) openapi.Dispatch {
 }
 
 func toQuestion(q orchestration.Question) openapi.Question {
-	options := make([]openapi.Option, 0, len(q.Options))
-	for _, o := range q.Options {
-		options = append(options, openapi.Option{Label: o.Label, AllowsText: ptr(o.AllowsText)})
-	}
-
 	out := openapi.Question{
 		Id: q.ID, DispatchId: q.DispatchID, TaskId: q.TaskID, RunId: q.RunID, Mode: openapi.QuestionMode(q.Mode),
-		AddressedTo: openapi.Addressee(q.AddressedTo), Text: q.Text, Options: options,
+		AddressedTo: openapi.Addressee(q.AddressedTo), Header: ptr(q.Header), Text: q.Text,
+		Options: toOptions(q.Options), Summary: ptr(q.Summary),
 		Status: openapi.QuestionStatus(q.Status), CancelReason: ptr(q.CancelReason), AnsweredAt: q.AnsweredAt,
 		CreatedAt: q.CreatedAt,
+	}
+
+	// The more decisions of issue #1219; a question asked before has none, and none is listed.
+	if len(q.More) > 0 {
+		more := make([]openapi.QuestionPart, 0, len(q.More))
+		for _, p := range q.More {
+			more = append(more, openapi.QuestionPart{Header: ptr(p.Header), Text: p.Text, Options: toOptions(p.Options)})
+		}
+
+		out.More = &more
 	}
 
 	if q.AnsweredBy != "" {
@@ -147,6 +154,35 @@ func toQuestion(q orchestration.Question) openapi.Question {
 
 	if q.Answer != nil {
 		out.Answer = &openapi.Answer{Option: q.Answer.Option, Text: ptr(q.Answer.Text)}
+
+		if len(q.Answer.More) > 0 {
+			more := make([]openapi.Choice, 0, len(q.Answer.More))
+			for _, c := range q.Answer.More {
+				more = append(more, openapi.Choice{Option: c.Option, Text: ptr(c.Text)})
+			}
+
+			out.Answer.More = &more
+		}
+	}
+
+	return out
+}
+
+func toOptions(given []orchestration.Option) []openapi.Option {
+	out := make([]openapi.Option, 0, len(given))
+	for _, o := range given {
+		out = append(out, openapi.Option{Label: o.Label, Description: ptr(o.Description), AllowsText: ptr(o.AllowsText)})
+	}
+
+	return out
+}
+
+// answerOf is an answer for orchestration: the first decision's choice, and
+// the more's in their order.
+func answerOf(a openapi.Answer) orchestration.Answer {
+	out := orchestration.Answer{Option: a.Option, Text: val(a.Text)}
+	for _, c := range val(a.More) {
+		out.More = append(out.More, orchestration.Choice{Option: c.Option, Text: val(c.Text)})
 	}
 
 	return out
@@ -181,7 +217,21 @@ func toNode(n orchestration.Node) openapi.Node {
 		UnavailableAt: n.UnavailableAt, Connected: n.Connected, Active: n.Active, CreatedAt: n.CreatedAt,
 		Terminal: ptr(n.Terminal), Device: ptr(openapi.NodeDevice(n.Device)), Kvm: ptr(n.KVM),
 		GitHosts: gitHostsOf(n.GitHosts), Tools: nodeToolsOf(n.Tools), TempIsolation: toNodeTempIsolation(n.TempIsolation),
+		MemoryLimit: toNodeMemoryLimit(n.MemoryLimit),
 	}
+}
+
+func toNodeMemoryLimit(m *orchestration.MemoryLimit) *openapi.NodeMemoryLimit {
+	if m == nil {
+		return nil
+	}
+
+	out := &openapi.NodeMemoryLimit{On: m.On}
+	if m.Reason != "" {
+		out.Reason = &m.Reason
+	}
+
+	return out
 }
 
 func toNodeTempIsolation(t *orchestration.TempIsolation) *openapi.NodeTempIsolation {
@@ -344,4 +394,13 @@ func toWorkUsage(u orchestration.WorkUsage) openapi.WorkUsage {
 	out.Reported.CacheRead, out.Reported.CacheWrite = u.Reported.CacheRead, u.Reported.CacheWrite
 
 	return out
+}
+
+// routedBy is why a Run went to its chat (issue #1334); absent for a Run made before, or without a chat.
+func routedBy(r orchestration.RoutedBy) *openapi.RoutedBy {
+	if r == "" {
+		return nil
+	}
+
+	return new(openapi.RoutedBy(r))
 }

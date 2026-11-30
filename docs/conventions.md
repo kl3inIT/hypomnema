@@ -95,16 +95,38 @@ The three boundaries that matter:
 2. **Orchestration state has one writer**: only `controlplane/orchestration` uses the generated sqlc code for Run, Task,
    Dispatch, Gate, leases and nodes, and exposes named operations (`ClaimNextDispatch`, `ExpireLeases`,
    `MarkNodeLost`…), as Omnara's `internal/storage`. A domain that writes no other's tables (the web's users, the
-   memories, the Channels, the Routines) is a store under the tree, `orchestration/userstore`,
-   `orchestration/memorystore`, `orchestration/channelstore` and `orchestration/routinestore`, reached through the
-   root's accessors (`Users()`, `Memories()`, `Channels()`, `Routines()`), as Omnara's `*store` packages behind its
-   facade (issue #404). It imports the generated queries, `internal/storeutil` and `storeerr`, never the root; what
+   memories, the Channels, the Routines, the profiles) is a store under the tree, `orchestration/userstore`,
+   `orchestration/memorystore`, `orchestration/channelstore`, `orchestration/routinestore` and
+   `orchestration/profilestore`, reached through the root's accessors (`Users()`, `Memories()`, `Channels()`,
+   `Routines()`, `Profiles()`), as Omnara's `*store` packages behind its facade (issues #404, #1241). It imports the generated queries, `internal/storeutil` and `storeerr`, never the root; what
    of it ends in `Tx` takes the caller's queries and begins no transaction, and a write that spans another domain
    stays in the root and calls it. These rows change together under concurrency, so one package holds one lock
    order.
 3. **Untrusted input passes policy**: every state change requested by a Coordinator, a Bot, a Channel or a webhook goes
    through the client API, which checks what the token may do, and every request to a service through the service
    proxy, which answers by the Connection's actions. This one cannot be linted; it is held by design review and tests.
+
+**One package owns one domain, and the root only assembles** (issue #1240; [research](research/2026-11-27-go-package-split.md)):
+packages are by feature, each the sole owner of one domain, its store apart from its logic (Grafana's
+`contribute/backend/package-hierarchy.md`, and its `AGENTS.md`: "business logic in `pkg/services/<domain>/`").
+`internal/controlplane`, the root, holds only:
+
+- **assembly**: building each service and wiring `serve`, and the adapters that only connect one package's interface
+  to another's, as Omnara's `cmd/api/main.go`, Grafana's `pkg/server/wire.go` and Gitea's `routers/init.go` do. The
+  vault's values reach a feature through such an adapter, since the APIs, the coordinator and orchestration may not
+  open the vault (`vault_values_stay_inside`, issue #66);
+- **the owner's server-side commands**, which open the database directly (`owner.go`, `accounts.go`, `secrets.go`,
+  `users.go`, `push.go`, the gateway's and the machines' commands).
+
+Feature logic, a decision of the feature such as which key a call is recorded on, a model list's update rule or
+how a service's API is called, goes into the package that owns the feature (`modelgateway`, `subscription`, `inbox`,
+`speech`…). A domain whose owner is already a store package and that only lacks a place for its logic, such as
+calls to another service's HTTP API, gets a sibling package for that logic beside its store, as Grafana separates a
+service from its store ("Separate store and logic"): the Inbox's store is `orchestration/inboxstore`, and its reading
+and sending in the owner's chats is `inbox`. When no package owns the domain at all, the logic stays in the root and
+the pull request says why, rather than a package being made for it. A store package never imports orchestration's root (Omnara's stores under `internal/storage`); a write
+across domains stays in orchestration's root, which opens the transaction and calls each store's `…Tx` functions,
+as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no reference has a size rule.
 
 **Enforcement**, run by `make verify` locally and in CI:
 
@@ -235,12 +257,33 @@ The three boundaries that matter:
   hand-written at the boundary, and tests stay plain functions.
 - Every test names the observable contract and the regression it would catch, at the smallest boundary that can
   detect it.
-- Persistence and concurrency are tested against a real SQLite file in `t.TempDir()`, opened with
-  `internal/shared/sqlite` as in production: guarded transitions, lease expiry, two claimers on one Dispatch, stale
-  epochs.
+- Persistence and concurrency are tested against a real SQLite file in `t.TempDir()`, with the settings of
+  production: guarded transitions, lease expiry, two claimers on one Dispatch, stale epochs.
+- A test opens a temporary database it made with `sqlitetest.Open`: `sqlite.Open` and all its checks, then
+  `synchronous=OFF` on that connection, so a commit waits for no disk (issue #1436, as Grafana opens its test
+  databases, `pkg/services/sqlstore/sqlutil/sqlutil.go`). A crash of the test process loses no committed data; a
+  crash of the machine may corrupt the file, which only these tests would notice, so they keep `sqlite.Open` and its
+  `synchronous=FULL`: the tests of `internal/shared/sqlite`; tests of durability, recovery after a crash, a killed
+  process, a backup or a restore (the self-update's rollback in `internal/controlplane/selfupdate`); and a database
+  the product's own start or another process opens. When unsure, keep `sqlite.Open`. Only `_test.go` files import
+  `sqlitetest`; product databases stay at `FULL`, which `sqlite.Open` reads back.
 - Runtime adapters are tested against recorded CLI output, plus a live test per runtime run on demand.
 - Node and control plane share a resilience contract: dropped connections, restarts mid-Dispatch and duplicated
   messages are tested with a fault proxy.
+
+## Pull requests
+
+A pull request's body follows [the template](../.github/pull_request_template.md): Why, What changed,
+Verification, Risks (owner, 2026-11-27, issue #1280; OpenClaw `.github/pull_request_template.md`, t3code
+`.github/pull_request_template.md`, omp `.github/PULL_REQUEST_TEMPLATE.md`). Workers are given the Verification
+rule in `internal/node/runner/prompt.go`, and the reviewer checks it by `deploy/profiles/reviewer.yaml`.
+
+| Rule | From |
+|---|---|
+| **Verification says what was run and what was seen**: each command with its result, the scenario exercised. A planned check is not a result; "tests pass" or a typecheck alone is not verification of a change of behavior. | OpenClaw `.github/pull_request_template.md:54-62` (b7943beac); t3code `CONTRIBUTING.md:89` (521056e3); omp `CONTRIBUTING.md:64-75` (55d4bdb); pstack `skills/poteto-mode/playbooks/shipping.md:5` (green CI is not a verdict) (4d5593e) |
+| **A bug fix shows its test failing on the base and passing with the fix**, or why no cheap test reaches the bug and the closest check. | OpenClaw `AGENTS.md:91`; pstack `skills/poteto-mode/playbooks/bug-fix.md:10-15`; omp `CONTRIBUTING.md:69-70` (the same repro no longer fails) |
+| **A UI change embeds desktop and phone screenshots** of each changed screen and state, taken by its scenario in `web/tests` ([Web client](#web-client)). | OpenClaw `AGENTS.md:94`; t3code `CONTRIBUTING.md:91-92`, `AGENTS.md:95`; desktop and phone: t3code, Omnigent |
+| **The reviewer passes only with it**: `correct` only when Verification matches the diff and is enough for it; otherwise a P1 "evidence missing: …". | pstack `skills/poteto-mode/playbooks/shipping.md:5` (only a verdict from an agent that ran the change counts); owner, 2026-11-27 (that the finding blocks) |
 
 ## Web client
 
@@ -273,8 +316,9 @@ How the references keep a UI consistent is in
 - **A dialog is as wide as what it holds**: the primitive's default is t3code's `max-w-lg`; a dialog with one
   field narrows it, one with a command or a table of choices widens it, by the dialog's `size` (t3code, Orca: each dialog sets
   its own).
-- **Icons** are lucide's. A brand's mark, which lucide does not carry, is an SVG component in
-  `web/src/components/icons` (Orca, Omnigent).
+- **Icons** use Lucide by default. Brand marks are SVG components in `web/src/components/icons` (Orca,
+  Omnigent). File chips in Bot replies and Inbox comments, the attachment strip, and file Artifacts use
+  [Material Icon Theme](../web/THIRD_PARTY_NOTICES.md) by file extension (issue #1253, owner, 2026-11-27).
 - **A thing that has a logo is shown with it** beside its name: a git host, a runtime, a service, a model's
   maker (owner, 2026-11-10). A generic icon is for what has none.
 - **Where code lives** ([research](research/2026-11-15-web-code-organisation.md); owner, 2026-11-15). A screen
@@ -301,7 +345,8 @@ How the references keep a UI consistent is in
   clearly) is not forced into a primitive. The reason is written where it is kept (owner, 2026-11-10).
 - **A change that succeeded says so** in a toast (Omnigent, Orca, Infisical, Coder).
 - **A UI change is looked at** on a desktop and a phone before its pull request, in pictures taken by its
-  scenario in `web/tests` (t3code, Omnigent).
+  scenario in `web/tests` (t3code, Omnigent), and those pictures are embedded in its
+  [Verification](#pull-requests).
 
 ## Go
 
