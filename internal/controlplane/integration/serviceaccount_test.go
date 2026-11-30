@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // A BigQuery Connection (issue #976): a service account's key, made in the test with a throwaway RSA key, checked
@@ -484,13 +487,22 @@ func TestAPassingTokenOutageMarksNothing(t *testing.T) {
 	assert.Contains(t, err.Error(), "503")
 	assert.False(t, w.needsSignIn("ga4"))
 
+	// The owner's "Check again" meets the 503 too (review round 4, CodeRabbit #4641253099): it says Google is
+	// unavailable, not that the key failed, and marks nothing.
+	w.svc.WithChecker(func(context.Context, string, string) error { return nil })
+
 	_, err = w.svc.Check(t.Context(), integration.BigQueryID, "ga4")
-	require.Error(t, err, "no checker here, and the exchange failed")
+	require.ErrorIs(t, err, orchestration.ErrUnavailable)
+	require.NotErrorIs(t, err, integration.ErrSignInFailed)
+	assert.Contains(t, err.Error(), "the token's exchange")
 	assert.False(t, w.needsSignIn("ga4"), "a check that met a 503 marks nothing either")
 
 	w.tokens.set(func(g *googleTokens) { g.unavailable = false })
 	w.fake.Columns = []string{"n"}
 	require.NoError(t, w.query("ga4"))
+
+	_, err = w.svc.Check(t.Context(), integration.BigQueryID, "ga4")
+	require.NoError(t, err)
 }
 
 // Scenario (review round 1): a call made with key A ends in Google refusing A after the owner replaced it with
@@ -618,6 +630,55 @@ func TestADisconnectThatLeftItsKeyCanBeFinished(t *testing.T) {
 
 	_, err = w.svc.Disconnect(t.Context(), integration.BigQueryID, "ga4")
 	require.ErrorIs(t, err, integration.ErrNotFound)
+}
+
+// unreadAfterStore answers that the label has no Connection at the first read, as when a disconnect had removed it,
+// then fails every read after it, as a database that fails while a reconnect made the label's Connection again.
+type unreadAfterStore struct {
+	*orchestration.Service
+
+	reads *atomic.Int32
+}
+
+func (u unreadAfterStore) ConnectionOf(ctx context.Context, integration, label string,
+) (orchestration.Connection, error) {
+	if u.reads.Add(1) == 1 {
+		return orchestration.Connection{}, orchestration.ErrNotFound
+	}
+
+	return orchestration.Connection{}, errors.New("reading connection: the database is gone")
+}
+
+// Scenario (review round 4, CodeRabbit #4641253121): finishing a disconnect cannot read whether the label has a
+// Connection again. The key is kept, as it may be a reconnect's, and the read's failure is answered, even with a
+// vault that knows nothing of what uses a secret.
+func TestAFinishedDisconnectThatCannotReadKeepsTheKey(t *testing.T) {
+	t.Parallel()
+
+	w := newBigQueryWorld(t)
+	key, _ := serviceAccountKey(t, nil)
+
+	_, err := w.connect("ga4", key)
+	require.NoError(t, err)
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: w.path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	entry, err := vault.GenerateKey("k1")
+	require.NoError(t, err)
+	keys, err := vault.ParseKeyring(entry, "k1")
+	require.NoError(t, err)
+
+	bare := vault.New(db, w.clock, platform.NewID, keys, nil)
+	svc := integration.New(unreadAfterStore{w.orch, &atomic.Int32{}}, bare, w.clock, platform.NewID,
+		integration.BigQuery()).WithGoogle(w.tokens.URL, w.fake.URL)
+
+	_, err = svc.Disconnect(t.Context(), integration.BigQueryID, "ga4")
+	require.ErrorContains(t, err, "the database is gone")
+
+	_, err = w.vault.Get(t.Context(), "integration-bigquery-ga4")
+	require.NoError(t, err, "the key is kept")
 }
 
 // Scenario (review round 1): reconnects, disconnects and cap changes of one label run at the same time. Whatever

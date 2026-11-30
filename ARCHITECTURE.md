@@ -3400,7 +3400,8 @@ flowchart LR
     - The control plane signs the JWT (RS256, scope `bigquery` alone, the bearer grant as `golang.org/x/oauth2/jwt`
       sends it) and keeps the token in memory, renewed a minute before it ends; the exchange runs on the context of
       the call that needs it. Only a key Google refuses (400 or 401) marks the Connection as needing to be connected
-      again, and only while that key is still the Connection's; a 503 or the network marks nothing. A Connection's
+      again, and only while that key is still the Connection's; a 503 or the network marks nothing and is answered as
+      unavailable. A Connection's
       writes (connect, disconnect, the cap, the refused mark) run one at a time; the key and the Connection are written
       in one transaction (`vault.PutStep` in `SaveServiceConnectionTx`), so they are committed together
       or not at all and nothing is undone; a disconnect whose key's removal failed is finished by disconnecting

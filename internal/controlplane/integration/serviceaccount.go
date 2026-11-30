@@ -558,7 +558,8 @@ func (s *Service) checkServiceAccount(ctx context.Context, connection string, se
 			return fmt.Errorf("%w: %w: %w: %s", ErrSignInFailed, errTokenExchange, errKeyRefused, tokenErr.Message)
 		}
 
-		return fmt.Errorf("%w: %w: %s", ErrSignInFailed, errTokenExchange, bigquery.Cause(err))
+		// A 503 or the network says nothing of the key: Google is unavailable, and it is tried again later.
+		return fmt.Errorf("%w: %w: %s", orchestration.ErrUnavailable, errTokenExchange, bigquery.Cause(err))
 	}
 
 	client, err := s.bigqueryClient(ctx, connection, settings, token)
@@ -820,13 +821,18 @@ func (s *Service) cleanupServiceAccount(ctx context.Context, d Definition, label
 	s.saMu.Lock()
 	defer s.saMu.Unlock()
 
-	if _, err := s.store.ConnectionOf(ctx, d.ID, label); err == nil {
+	_, err := s.store.ConnectionOf(ctx, d.ID, label)
+
+	switch {
+	case err == nil:
 		return false, nil // Connected again meanwhile: its key is its own.
+	case !errors.Is(err, ErrNotFound):
+		return false, err // Not known: the key may be a reconnect's, and it is kept.
 	}
 
 	secret := serviceAccountSecretName(d.ID, label)
 
-	err := s.vault.Delete(ctx, secret)
+	err = s.vault.Delete(ctx, secret)
 
 	switch {
 	case errors.Is(err, vault.ErrNotFound):
