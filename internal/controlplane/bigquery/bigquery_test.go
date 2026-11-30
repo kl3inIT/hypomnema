@@ -310,8 +310,10 @@ func TestALostSubmitIsCanceledFromWhatWasKept(t *testing.T) {
 	assert.Equal(t, canceled.JobID, ref["jobId"])
 }
 
-// Scenario: a cancel BigQuery answers with 404 says the job was never made.
-func TestACancelOfAJobNeverMadeSaysSo(t *testing.T) {
+// Scenario (review round 4, CodeRabbit #4641253054): a submission that got no answer, then a cancel BigQuery answers
+// with 404 in the job's location. The submission may still be on its way, so the 404 proves nothing: the answer
+// says whether the job runs is not known, and that it may be billed.
+func TestACancelOf404AfterALostSubmitKnowsNothing(t *testing.T) {
 	t.Parallel()
 
 	fake := bigquerytest.New(t)
@@ -323,8 +325,86 @@ func TestACancelOfAJobNeverMadeSaysSo(t *testing.T) {
 
 	var canceled *bigquery.CancelError
 	require.ErrorAs(t, err, &canceled)
-	assert.True(t, canceled.Never)
-	assert.Contains(t, err.Error(), "did not start")
+	assert.True(t, canceled.Unknown)
+	assert.NotContains(t, err.Error(), "did not start")
+	assert.Contains(t, err.Error(), "may still run and be billed up to the cap")
+	require.Len(t, fake.Cancels(), 1)
+	assert.Contains(t, fake.Cancels()[0].Query, "location=US")
+}
+
+// unionOfFive reads five daily tables: BigQuery bills at least 10 MiB for each table a query references, so it
+// bills 50 MiB however few bytes it reads.
+const unionOfFive = "SELECT event_name FROM `data-project.analytics_1.events_20261115` UNION ALL " +
+	"SELECT event_name FROM `data-project.analytics_1.events_20261116` UNION ALL " +
+	"SELECT event_name FROM `data-project.analytics_1.events_20261117` UNION ALL " +
+	"SELECT event_name FROM `data-project.analytics_1.events_20261118` UNION ALL " +
+	"SELECT event_name FROM `data-project.analytics_1.events_20261119`"
+
+// billingMinimum is BigQuery's answer to a query whose cap is under its minimum bill.
+const billingMinimum = "Query exceeded limit for bytes billed: 50000000. 52428800 or higher required."
+
+// Scenario (owner, 2026-11-30): a cap of 50,000,000 bytes and a query of five tables, which BigQuery bills at least
+// 52,428,800. Its dry run reads a few bytes and passes the cap; the job is refused before it runs, which bills
+// nothing. The agent is told BigQuery's own words, with the minimum it needs; nothing is canceled. A dry run that
+// BigQuery refuses for the same reason is a refusal, and no job is sent.
+func TestABillingMinimumOverTheCapIsSaidAsBigQuerySaysIt(t *testing.T) {
+	t.Parallel()
+
+	settings := bigquery.Settings{MaxBytesBilled: 50_000_000}
+
+	ran := bigquerytest.New(t)
+	ran.DryRun = map[string]any{"statementType": "SELECT", "totalBytesProcessed": "5242880"}
+	ran.JobErrorReason, ran.JobErrorMessage = "bytesBilledLimitExceeded", billingMinimum
+
+	_, err := client(t, ran, settings).Query(t.Context(), bigquery.Request{SQL: unionOfFive})
+	require.ErrorContains(t, err, "the job failed, bytesBilledLimitExceeded: "+billingMinimum)
+	require.NotErrorIs(t, err, bigquery.ErrRefused, "the job was sent")
+
+	var canceled *bigquery.CancelError
+	require.NotErrorAs(t, err, &canceled)
+	assert.Empty(t, ran.Cancels())
+	assert.Equal(t, "50000000",
+		field(t, field(t, ran.Jobs()[0].Body, "configuration"), "query")["maximumBytesBilled"])
+
+	dry := bigquerytest.New(t)
+	dry.DryRunStatus, dry.DryRunReason, dry.DryRunMessage = 400, "bytesBilledLimitExceeded", billingMinimum
+
+	_, err = client(t, dry, settings).Query(t.Context(), bigquery.Request{SQL: unionOfFive})
+	require.ErrorIs(t, err, bigquery.ErrRefused)
+	assert.Contains(t, err.Error(), billingMinimum)
+	assert.Empty(t, dry.Jobs(), "no job that could bill")
+}
+
+// Scenario (owner, 2026-11-30): BigQuery answers the job's submission itself with a refusal, the billing minimum's
+// or the account's. It made no job: the agent is told what BigQuery said, and no cancel is sent for a submission
+// that did get its answer.
+func TestASubmissionBigQueryRefusesIsNotCanceled(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		status         int
+		reason, answer string
+	}{
+		"the billing minimum": {400, "bytesBilledLimitExceeded", billingMinimum},
+		"the account":         {403, "accessDenied", "Access Denied: Project billing-project: User does not have bigquery.jobs.create permission"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := bigquerytest.New(t)
+			fake.InsertStatus, fake.InsertReason, fake.InsertMessage = c.status, c.reason, c.answer
+
+			_, err := client(t, fake, bigquery.Settings{MaxBytesBilled: 50_000_000}).Query(t.Context(),
+				bigquery.Request{SQL: unionOfFive})
+			require.Error(t, err)
+
+			var canceled *bigquery.CancelError
+			require.NotErrorAs(t, err, &canceled)
+			assert.Contains(t, err.Error(), c.reason+": "+c.answer)
+			assert.NotContains(t, err.Error(), "no answer")
+			assert.Empty(t, fake.Cancels())
+		})
+	}
 }
 
 // Scenario: a job still running at the limit is canceled, and the answer says the cancel was requested.
@@ -550,7 +630,6 @@ func TestACancelWithoutALocationKnowsNothing(t *testing.T) {
 
 	var canceled *bigquery.CancelError
 	require.ErrorAs(t, err, &canceled)
-	assert.False(t, canceled.Never)
 	assert.Contains(t, err.Error(), "may still run and be billed")
 	assert.NotContains(t, fake.Cancels()[0].Query, "location=")
 }
@@ -760,7 +839,6 @@ func TestACancelOf404AfterAConfirmedSubmitKnowsNothing(t *testing.T) {
 
 	var canceled *bigquery.CancelError
 	require.ErrorAs(t, err, &canceled)
-	assert.False(t, canceled.Never, "a confirmed job was made")
 	assert.True(t, canceled.Unknown)
 	assert.NotContains(t, err.Error(), "did not start")
 	assert.Contains(t, err.Error(), "may still run and be billed up to the cap")

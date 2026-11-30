@@ -86,6 +86,11 @@ type Server struct {
 	// JobErrorReason and JobErrorMessage make the ended job fail with that error.
 	JobErrorReason  string
 	JobErrorMessage string
+	// InsertStatus answers the real jobs.insert with that status and InsertReason and InsertMessage: BigQuery
+	// refusing the job itself.
+	InsertStatus  int
+	InsertReason  string
+	InsertMessage string
 	// CancelStatus answers jobs.cancel; zero is 200.
 	CancelStatus int
 	// RowStatus answers tabledata.list; zero is 200.
@@ -299,6 +304,7 @@ func (s *Server) insert(w http.ResponseWriter, r *http.Request, project string, 
 	s.mu.Lock()
 	dryStats, dryStatus, location := s.DryRun, s.DryRunStatus, s.DryRunLocation
 	hang, hangJob := s.HangInsert, s.HangJob
+	insertStatus, insertReason, insertMessage := s.InsertStatus, s.InsertReason, s.InsertMessage
 	s.mu.Unlock()
 
 	if dry, _ := config["dryRun"].(bool); dry {
@@ -339,6 +345,12 @@ func (s *Server) insert(w http.ResponseWriter, r *http.Request, project string, 
 
 	if hang {
 		<-r.Context().Done()
+
+		return
+	}
+
+	if insertStatus != 0 {
+		writeError(w, insertStatus, insertReason, insertMessage)
 
 		return
 	}

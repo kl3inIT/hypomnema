@@ -3402,10 +3402,11 @@ flowchart LR
       the call that needs it. Only a key Google refuses (400 or 401) marks the Connection as needing to be connected
       again, and only while that key is still the Connection's; a 503 or the network marks nothing. A Connection's
       writes (connect, disconnect, the cap, the refused mark) run one at a time; the key and the Connection are written
-      in one transaction (`vault.CreateTx`/`RotateTx` in `SaveServiceConnectionTx`), so they are committed together
+      in one transaction (`vault.PutStep` in `SaveServiceConnectionTx`), so they are committed together
       or not at all and nothing is undone; a disconnect whose key's removal failed is finished by disconnecting
-      again. A 404 to a job's cancel says it never started only when its submission got no answer; once BigQuery
-      confirmed it, the job's state is unknown and may still be billed. Google's error messages are stripped of tokens, JWTs and key
+      again. A job's submission that BigQuery refuses (400, 401, 403, 404; its minimum bill over the cap is a 400 or
+      the job's own error) made no job and sends no cancel; one that got no answer is canceled, and a cancel that
+      fails, a 404 too, leaves the job's state unknown: it may still be billed. Google's error messages are stripped of tokens, JWTs and key
       material before they are logged or answered.
       Calls go through `cloud.google.com/go/bigquery` (metadata, jobs, rows) and its REST client (the dry run,
       `tables.list` with types, `jobs.cancel`); the node links none of it (`make deps-check`).
