@@ -521,7 +521,7 @@ func (s *Service) keyWrite(ctx context.Context, d Definition, label, secret stri
 				orchestration.Use(d.ID, label))
 		}
 
-		return nil, nil
+		return nil, nil //nolint:nilnil // No write is an answer, not a failure.
 	case err != nil && !errors.Is(err, vault.ErrNotFound):
 		return nil, vaultError(err)
 	}
