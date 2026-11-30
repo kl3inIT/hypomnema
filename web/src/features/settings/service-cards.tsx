@@ -224,7 +224,9 @@ export function ServiceCard({ service }: { service: Integration }) {
   // A device whose service needs more than the owner's phone (Telegram's api_id and api_hash in the vault, issue
   // #1184) is not set up until the server says nothing is missing.
   const telegram = device && service.id === "telegram"
-  const ready = device ? !service.unready : account || app || role || keyed || Boolean(service.client_id)
+  const ready = device
+    ? !service.unready
+    : account || app || role || keyed || Boolean(service.client_id)
   // The owner may sign in to an app service as himself through one of its apps (issue #468): a user Connection.
   const apps = service.connections.filter((c) => !c.app)
   const add = (
