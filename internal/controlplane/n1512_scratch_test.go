@@ -182,6 +182,8 @@ func n1512Measure(t *testing.T, size n1512Size) {
 		{"GET /accounts", http.MethodGet, "/api/v1/accounts", owner, ""},
 		{"GET /gateway/models", http.MethodGet, "/api/v1/gateway/models", owner, ""},
 		{"POST /v1/messages (gateway)", http.MethodPost, "/v1/messages", key, msg},
+		{"POST /v1/responses (gateway, codex; vendor answers 503)", http.MethodPost, "/v1/responses", key,
+			`{"model":"codex-subscription/model-00","input":"hi"}`},
 	}
 
 	// Warm: first reads of the vendors' lists start in the background.
@@ -200,7 +202,9 @@ func n1512Measure(t *testing.T, size n1512Size) {
 			code := call(f.method, f.path, f.auth, f.body)
 			durs = append(durs, time.Since(begin))
 			counts, micros = sqlite.ScratchTake()
-			require.Equal(t, 200, code, f.name)
+			if !strings.Contains(f.name, "codex") {
+				require.Equal(t, 200, code, f.name)
+			}
 		}
 		slices.Sort(durs)
 		total := 0

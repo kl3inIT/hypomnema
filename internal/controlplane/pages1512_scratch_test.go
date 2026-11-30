@@ -31,7 +31,7 @@ func TestPages1512(t *testing.T) {
 	if os.Getenv("PAGES1512") == "" {
 		t.Skip("PAGES1512=1")
 	}
-	for _, n := range []int{5, 50} {
+	for _, n := range []int{1, 5, 50} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) { pages1512(t, n) })
 	}
 }
