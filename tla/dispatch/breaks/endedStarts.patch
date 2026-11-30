@@ -1,0 +1,13 @@
+diff --git a/internal/node/runner/supervisor.go b/internal/node/runner/supervisor.go
+index 3ef99029..db98f43d 100644
+--- a/internal/node/runner/supervisor.go
++++ b/internal/node/runner/supervisor.go
+@@ -903,7 +903,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
+ 		w.Report(ctx, err)
+ 	}
+ 
+-	if w.adopted && !started && (finished || res.Done) {
++	if false && w.adopted && !started && (finished || res.Done) {
+ 		w.Started(ctx, "")
+ 		started = w.started
+ 	}

@@ -1,0 +1,14 @@
+diff --git a/internal/controlplane/orchestration/dispatch.go b/internal/controlplane/orchestration/dispatch.go
+index 32af138b..fa71402c 100644
+--- a/internal/controlplane/orchestration/dispatch.go
++++ b/internal/controlplane/orchestration/dispatch.go
+@@ -1044,7 +1044,8 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
+ 			return err
+ 		}
+ 
+-		if err := reapLeases(ctx, q, now, &out); err != nil {
++		if err := error(nil); err != nil { // the reaper of lost leases is not run
++			_ = reapLeases
+ 			return err
+ 		}
+ 

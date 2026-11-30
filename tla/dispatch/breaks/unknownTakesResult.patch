@@ -1,0 +1,13 @@
+diff --git a/internal/controlplane/orchestration/dispatch.go b/internal/controlplane/orchestration/dispatch.go
+index 32af138b..e5094866 100644
+--- a/internal/controlplane/orchestration/dispatch.go
++++ b/internal/controlplane/orchestration/dispatch.go
+@@ -558,7 +558,7 @@ var reportable = map[DispatchStatus][]FailureClass{
+ 	// Never executed: the launch failed, or the account was refused before the CLI ran.
+ 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
+ 	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
+-	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
++	DispatchUnknown:  {FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
+ 	// stop_unknown: the worker finished before it saw the stop.
+ 	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
+ }

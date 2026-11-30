@@ -1,0 +1,80 @@
+---
+title: "One Dispatch: does a finished worker's result survive?"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: kept
+    lg1: finished
+    lg2: working
+    lg3: Breaks NoDeadlock or NotStuck in some cases
+    lg4: Path to the NoDeadlock or NotStuck bug
+  }
+  class lg0 teal
+  class lg1 orange
+  class lg2 blue
+  class lg3 mayBreak
+  class lg4 bugPath
+  s0: Waiting for a node
+  s1: Accepted, start not seen
+  s2: Accepted, start not seen, worker finished
+  s3: Running
+  s4: Asked to stop
+  s5: Running, worker finished
+  s6: Asked to stop, worker finished
+  s7: Result saved, worker finished
+  s8: Stop unknown, Task blocked
+  s9: Stop unknown, Task blocked, worker finished
+  s10: Asked to stop, worker finished, report dropped
+  s11: Runs again (stalled)
+  s12: Runs again (stalled), worker finished
+  s13: Stop unknown, Task blocked, worker finished, report dropped
+  [*] --> s0
+  s0 --> s0: the node takes the offer
+  s0 --> s1: the control plane answers a report
+  s1 --> s1: the node starts the worker or the worker's CLI starts or the node reports the start
+  s1 --> s2: the worker calls finish
+  s1 --> s3: the control plane answers a report
+  s3 --> s4: the loop guard stops the worker
+  s3 --> s5: the worker calls finish
+  s2 --> s5: the control plane answers a report
+  s4 --> s4: the node hears its start was answered
+  s4 --> s6: the worker calls finish
+  s5 --> s6: the loop guard stops the worker
+  s6 --> s6: the node queues the final report or the control plane answers a report
+  s4 --> s8: the stop is not confirmed in time
+  s5 --> s7: the control plane answers a report
+  s8 --> s9: the worker calls finish
+  s6 --> s9: the stop is not confirmed in time
+  s6 --> s10: the node forgets the Dispatch
+  s10 --> s10: the lease runs out
+  s4 --> s11: the control plane answers a report
+  s6 --> s12: the control plane answers a report
+  s10 --> s13: the reaper marks the outcome unknown or the stop is not confirmed in time
+  s9 --> s7: the control plane answers a report
+  s8 --> s11: the control plane answers a report
+  s9 --> s12: the control plane answers a report
+  s9 --> s13: the node forgets the Dispatch or the node starts the worker
+  s13 --> s12: the control plane answers a report
+  classDef mayBreak fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06
+  class s0 blue
+  class s0 bugPath
+  class s1 blue
+  class s1 bugPath
+  class s2 orange
+  class s3 blue
+  class s3 bugPath
+  class s4 blue
+  class s4 bugPath
+  class s5 orange
+  class s6 orange
+  class s6 bugPath
+  class s7 teal
+  class s8 blue
+  class s9 orange
+  class s10 orange
+  class s10 bugPath
+  class s11 teal
+  class s12 teal
+  class s13 orange
+  class s13 mayBreak
+  class s13 bugPath

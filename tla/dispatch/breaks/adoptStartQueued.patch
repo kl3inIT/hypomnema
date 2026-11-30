@@ -1,0 +1,13 @@
+diff --git a/internal/node/runner/supervisor.go b/internal/node/runner/supervisor.go
+index 3ef99029..36e9f307 100644
+--- a/internal/node/runner/supervisor.go
++++ b/internal/node/runner/supervisor.go
+@@ -478,7 +478,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch,
+ 	_, state := readCheckpoint(dir)
+ 	w := &Worker{
+ 		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
+-		started: d.StartQueued,
++		started: true,
+ 		adopted: true,
+ 	}
+ 

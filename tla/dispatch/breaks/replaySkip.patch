@@ -1,0 +1,13 @@
+diff --git a/internal/node/daemon/daemon.go b/internal/node/daemon/daemon.go
+index 9e3328a1..b066932e 100644
+--- a/internal/node/daemon/daemon.go
++++ b/internal/node/daemon/daemon.go
+@@ -632,7 +632,7 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
+ 	out := make(chan nodeproto.Message, len(pending)+256)
+ 	starting := map[string]bool{}
+ 	for _, r := range pending {
+-		if starting[r.DispatchID] && waitsForStart(r) {
++		if false && starting[r.DispatchID] && waitsForStart(r) {
+ 			continue
+ 		}
+ 

@@ -1,0 +1,13 @@
+diff --git a/internal/node/daemon/daemon.go b/internal/node/daemon/daemon.go
+index 9e3328a1..47638d67 100644
+--- a/internal/node/daemon/daemon.go
++++ b/internal/node/daemon/daemon.go
+@@ -780,7 +780,7 @@ func waitsForStart(r nodeproto.Report) bool {
+ // reports behind an unsettled one; review round 1 of PR #1467). It is sent once the start is settled (release),
+ // or replayed after a reconnect.
+ func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
+-	if !waitsForStart(r) {
++	if true || !waitsForStart(r) {
+ 		return false
+ 	}
+ 

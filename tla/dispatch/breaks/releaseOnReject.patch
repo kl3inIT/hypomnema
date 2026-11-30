@@ -1,0 +1,13 @@
+diff --git a/internal/node/daemon/handle.go b/internal/node/daemon/handle.go
+index f8b6c548..01a46356 100644
+--- a/internal/node/daemon/handle.go
++++ b/internal/node/daemon/handle.go
+@@ -183,7 +183,7 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
+ 		return err
+ 	}
+ 
+-	if r.Kind == nodeproto.ReportStarted {
++	if r.Kind == nodeproto.ReportStarted && ack.Status == nodeproto.AckCommitted {
+ 		return d.release(ctx, r.DispatchID)
+ 	}
+ 

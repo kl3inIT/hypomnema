@@ -1,0 +1,13 @@
+diff --git a/internal/controlplane/orchestration/connect.go b/internal/controlplane/orchestration/connect.go
+index f5e3f580..754d8e4a 100644
+--- a/internal/controlplane/orchestration/connect.go
++++ b/internal/controlplane/orchestration/connect.go
+@@ -70,7 +70,7 @@ func (s *Service) NodeConnect(ctx context.Context, nodeID string, h Hello, claim
+ 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+ 		out = out[:0]
+ 
+-		if h.ListsHeld {
++		if false && h.ListsHeld {
+ 			if err := s.settleMissing(ctx, q, now, nodeID, h.Held, claims); err != nil {
+ 				return err
+ 			}
