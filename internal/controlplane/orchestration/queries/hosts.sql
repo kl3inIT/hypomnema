@@ -37,14 +37,18 @@ DELETE FROM repos WHERE name = @name;
 -- @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
 -- choice while connecting again is set beside, with SetConnectionChats.
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    chats, created_at, updated_at)
-VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @chats, @now,
-    @now)
+    settings, chats, created_at, updated_at)
+VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @settings,
+    @chats, @now, @now)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
-    sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
+    settings = excluded.settings, sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
     updated_at = excluded.updated_at;
+
+-- name: SetConnectionSettings :execrows
+-- What the owner set beside the credential (issue #976): a BigQuery Connection's cap.
+UPDATE connections SET settings = @settings, updated_at = @now WHERE integration = @integration AND label = @label;
 
 -- name: SetConnectionSignInFailed :execrows
 -- Whether the service refused the account the last time the control plane signed in. Only a change is written.

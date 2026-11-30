@@ -22,6 +22,9 @@ type Act struct {
 	Label       string
 	// ChatID is the chat a coordinator works in, so that the Approval it waits for is answered there.
 	ChatID string
+	// RunKey is the key of the Routine's run whose script asks (issue #976, as Call's), so that the Approval it
+	// waits for belongs to that run, waits as long as a run waits, and a grant for the Routine passes its later runs.
+	RunKey string
 	// Action is the id of the action, one of the Integration's catalog.
 	Action string
 	// Subject says which one it is, after the action's name in the Approval's title.
@@ -50,8 +53,8 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 	}
 
 	s := session{
-		caller: a.Caller, integration: a.Integration, label: a.Label, chatID: a.ChatID, catalog: catalog,
-		attempt: a.AttemptID, opened: a.Opened,
+		caller: a.Caller, integration: a.Integration, label: a.Label, chatID: a.ChatID, runKey: a.RunKey,
+		catalog: catalog, attempt: a.AttemptID, opened: a.Opened,
 	}
 
 	if err := p.readsOnly(ctx, &s); err != nil {

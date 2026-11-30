@@ -108,8 +108,10 @@ type Secret struct {
 	Kind Kind
 	// Metadata is not secret: what the owner needs to recognize the secret.
 	Metadata map[string]string
-	// Version counts from 1 and grows with each rotation.
-	Version int
+	// Version counts from 1 and grows with each rotation; VersionID names the current version and, unlike its
+	// number, is never given to another version, even of a secret deleted and made again (issue #976).
+	Version   int
+	VersionID string
 	// KeyID names the root key the current version is sealed under;
 	// KeyMissing says that key is not in the keyring, so the secret cannot be
 	// opened until it is put back.
@@ -679,7 +681,7 @@ func (s *Service) describe(row store.Secret, current store.SecretVersion) (Secre
 
 	return Secret{
 		ID: row.ID, Name: row.Name, Kind: Kind(row.Kind), Metadata: metadata,
-		Version: int(current.VersionNumber), KeyID: current.KeyID,
+		Version: int(current.VersionNumber), VersionID: row.CurrentVersionID, KeyID: current.KeyID,
 		KeyMissing:           s.keyring != nil && !s.keyring.has(current.KeyID),
 		AccessTokenExpiresAt: optionalTime(current.AccessTokenExpiresAt),
 		LoginRequired:        row.LoginRequiredAt.Valid,

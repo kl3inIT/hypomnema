@@ -82,8 +82,8 @@ var releasedStubs = map[string][]string{
 // names its Integration's command, which every agent given a Connection of
 // it has.
 var storeSkills = []string{
-	"pdf", "slides", "pages", "google-workspace", "lark", "aws", "superset", "android-device", "github", "gitlab",
-	"social-listening",
+	"pdf", "slides", "pages", "google-workspace", "lark", "aws", "superset", "bigquery", "android-device", "github",
+	"gitlab", "social-listening",
 }
 
 // StoreSkills are the skills the control plane publishes into its skills

@@ -342,6 +342,7 @@ type Connection struct {
 	GitName            sql.NullString
 	GitEmail           sql.NullString
 	GitSecretVersionID sql.NullString
+	Settings           sql.NullString
 }
 
 type ConnectionRequest struct {

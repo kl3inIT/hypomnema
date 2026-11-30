@@ -514,7 +514,7 @@ func (p *Proxy) decide(ctx context.Context, action Action, s session, preapprove
 		return named, "owner-read-only", agenttool.OwnerReadOnlyRefusal, nil
 	}
 	if s.caller.ReadRun {
-		if !readRunIntegration(s.integration) && s.integration != SupersetID {
+		if !readRunIntegration(s.integration) && s.integration != SupersetID && s.integration != BigQueryID {
 			return action, "read-only", agenttool.ReadRunRefusal, nil
 		}
 

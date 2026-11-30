@@ -366,7 +366,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	})
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
-		integration.Zalo(), integration.Telegram())
+		integration.Zalo(), integration.Telegram(), integration.BigQuery())
+	integrations.WithLogger(logger)
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
@@ -601,7 +602,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// Superset's tools of a worker and a Bot's pi (issue #536) are relayed through the same decision as the
 	// client API's Superset routes; the proxy is made after the agent API it asks who an agent is.
 	agents.WithRelay(proxy)
-	agents.WithMessaging(integrations).WithJudge(proxy)
+	agents.WithMessaging(integrations).WithJudge(proxy).WithBigQuery(integrations)
 	// The owner's own Lark sign-in, by its label.
 	larkToken := func(ctx context.Context, label string) (string, error) {
 		if !integrations.Has(larkIntegration) {
@@ -778,7 +779,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithSecrets(ownerSecrets{vault: secrets, referrers: referrers}).
 		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).
 		WithInboxChats(secretaryChats).
-		WithApprovals(proxy).WithRelay(proxy).WithLarkChannels(larkSettings).
+		WithApprovals(proxy).WithRelay(proxy).WithBigQuery(integrations, proxy).WithLarkChannels(larkSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).
