@@ -132,7 +132,9 @@ func TestAReadRunReadsMeetingsAndNothingThatWrites(t *testing.T) {
 	reads := []string{ToolMeetingList, ToolMeetingGet, ToolMemory, ToolSupersetDashboards, ToolSupersetDashboard,
 		ToolSupersetChartData, ToolSupersetFilterValues, ToolWhatsAppChats, ToolWhatsAppMessages, ToolWhatsAppMedia,
 		ToolWhatsAppHistory, ToolZaloChats, ToolZaloMessages, ToolZaloMedia, ToolZaloHistory, ToolTelegramChats,
-		ToolTelegramMessages, ToolTelegramMedia, ToolTelegramHistory}
+		ToolTelegramMessages, ToolTelegramMedia, ToolTelegramHistory,
+		// BigQuery's reads: a query is one SELECT under the Connection's cap (issue #976).
+		ToolBigQueryDatasets, ToolBigQueryTables, ToolBigQueryTable, ToolBigQueryQuery}
 
 	var allowed []string
 

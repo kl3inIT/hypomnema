@@ -25,9 +25,10 @@ func TestMigrationRepairsInboxConnectionLabels(t *testing.T) {
 	db := orchestration.BeforeInboxConnectionRepair(t)
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 
-	_, err := svc.SaveServiceConnection(ctx, orchestration.Connection{
-		Integration: "whatsapp", Label: "main", Account: "+84 369 230 426", Secret: "conn-whatsapp-main",
-	}, nil)
+	// The Connection is written as the database at that version holds it: today's code writes columns added
+	// after it (a BigQuery Connection's settings, issue #976).
+	_, err := db.ExecContext(ctx, `INSERT INTO connections (integration, label, account, secret, created_at, updated_at)
+		VALUES ('whatsapp', 'main', '+84 369 230 426', 'conn-whatsapp-main', 1, 1)`)
 	require.NoError(t, err)
 
 	for id, account := range map[string]string{

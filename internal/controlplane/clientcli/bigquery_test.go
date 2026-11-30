@@ -173,7 +173,8 @@ func TestTheOwnerUsesBigQueryFromTheCLI(t *testing.T) {
 
 	connected := w.connect(t)
 	assert.Equal(t, "bigquery:ga4 is connected as hypomnema-ga4@data-project.iam.gserviceaccount.com\n"+
-		"datasets data-project.analytics_1, billed to billing-project, at most 10GiB a query\n", connected)
+		"datasets data-project.analytics_1, billed to billing-project, at most 10GiB a query\n"+
+		"off for chats; turn it on with `hypomnema integrations chats bigquery:ga4 on`\n", connected)
 
 	listed, err := w.cmd(t, "integrations", "list")
 	require.NoError(t, err)
@@ -286,14 +287,14 @@ func TestARoutinesBigQueryQueryWaitsWithinItsLimit(t *testing.T) { //nolint:para
 	into := filepath.Join(t.TempDir(), "routines")
 
 	// launch is the launcher starting a run: `routines script` writes the script and the run's key and prints
-	// the file's name and the seconds the launcher gives `timeout`.
+	// the file's name, the seconds the launcher gives `timeout`, and 0: it resumes no cut run.
 	launch := func() routinestore.RoutineRun {
 		started, err := w.svc.RunRoutineNow(t.Context(), report.ID)
 		require.NoError(t, err)
 
 		said, err := script.cmd(t, "routines", "script", report.ID, "--bot", "coordinator", "--into", into)
 		require.NoError(t, err)
-		assert.Equal(t, "ga4.sh\n2520\n", said, "the launcher's limit is the Routine's timeout_seconds")
+		assert.Equal(t, "ga4.sh\n2520\n0\n", said, "the launcher's limit is the Routine's timeout_seconds")
 
 		return started.Run
 	}
