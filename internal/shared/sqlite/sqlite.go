@@ -54,7 +54,7 @@ func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", dsn(path))
+	db, err := sql.Open(driverName(), dsn(path))
 	if err != nil {
 		return nil, fmt.Errorf("opening the database: %w", err)
 	}
