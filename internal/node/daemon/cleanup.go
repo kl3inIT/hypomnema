@@ -26,6 +26,9 @@ type Maintenance struct {
 	Stopped       func(id string, missingOK bool) bool
 	CleanTemp     func(ctx context.Context, id string) error
 	CleanWorktree func(ctx context.Context, path string, hasRepo bool, stopped func() bool) error
+	// CleanMergedWorktree removes an open Run's worktree whose pull request merged at mergedHead (issue #1472,
+	// section 1). Without it the node does not ask for open Runs' worktrees, and keeps them.
+	CleanMergedWorktree func(ctx context.Context, path, mergedHead string, stopped func() bool) error
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
 	TrimCaches func(ctx context.Context, whileIdle func(func())) (blocked bool)
 	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
@@ -188,19 +191,26 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		return nil
 	}
 	for _, path := range paths {
-		confirmed := slices.ContainsFunc(ack.Worktrees, func(tree nodeproto.CleanupWorktree) bool {
-			return tree.WorktreePath == path && len(tree.Accepted) > 0
+		index := slices.IndexFunc(ack.Worktrees, func(tree nodeproto.CleanupWorktree) bool {
+			return tree.WorktreePath == path
 		})
-		if !confirmed {
+		switch {
+		case index >= 0 && ack.Worktrees[index].Keep != "":
+			r.kept(ClassWorktree, worktreeID(path), keepReason(ack.Worktrees[index].Keep))
+		case index < 0 || len(ack.Worktrees[index].Accepted) == 0:
 			r.kept(ClassWorktree, worktreeID(path), KeepOpenRun)
 		}
 	}
 	for _, tree := range ack.Worktrees {
-		if ctx.Err() != nil || len(tree.Accepted) == 0 || !slices.Contains(paths, tree.WorktreePath) {
+		if ctx.Err() != nil || len(tree.Accepted) == 0 || tree.Keep != "" || !slices.Contains(paths, tree.WorktreePath) {
 			continue
 		}
 		id := worktreeID(tree.WorktreePath)
 		tree.Path = filepath.Join(root, tree.RunID, tree.TaskID)
+		if tree.MergedHead != "" && (!tree.HasRepo || d.cfg.Maintenance.CleanMergedWorktree == nil) {
+			r.kept(ClassWorktree, id, nodeproto.KeepUnknown)
+			continue
+		}
 
 		stopped := func() bool {
 			return d.worktreeStopped(ctx, tree)
@@ -210,7 +220,12 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 			continue
 		}
 		_, bytes := diskguard.TreeSize(ctx, tree.Path)
-		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
+		var err error
+		if tree.MergedHead != "" {
+			err = d.cfg.Maintenance.CleanMergedWorktree(ctx, tree.Path, tree.MergedHead, stopped)
+		} else {
+			err = d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
+		}
 		d.outcome(ctx, r, ClassWorktree, id, tree.Path, bytes, err)
 		if err != nil || r.DryRun {
 			continue
@@ -227,7 +242,8 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 func (d *Daemon) requestCleanup(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
 	paths []nodeproto.WorktreePath,
 ) (nodeproto.CleanupAck, error) {
-	check := nodeproto.CleanupCheck{ID: d.newID("cln"), Paths: paths}
+	check := nodeproto.CleanupCheck{ID: d.newID("cln"), Paths: paths,
+		OpenRuns: len(paths) > 0 && d.cfg.Maintenance.CleanMergedWorktree != nil}
 	msg, err := nodeproto.Encode(nodeproto.TypeCleanupCheck, check)
 	if err != nil {
 		return nodeproto.CleanupAck{}, err

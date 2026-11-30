@@ -7503,7 +7503,22 @@ Node (`internal/node`):
   `sandbox-exec`); if confinement is unavailable, the checkout is kept. Cleanup holds the worktree path's lock, and
   the mirror's lock around `git worktree remove`, the same locks Dispatch setup takes; that Git process holds them
   too, until it exits (issue #868).
-  Open Runs keep their worktrees for follow-ups.
+  An open Run's worktree is kept for follow-ups until its Task's pull request merged (issue #1472, section 1; owner,
+  2026-11-30). Only a node whose cleanup check says `open_runs` is told of open Runs, so an older node keeps them
+  all. For such a node, orchestration lets one go only when every Dispatch there settled, the Task succeeded, and
+  the pull request of its last Dispatch was settled as merged (its `pull_request` escalation) with a full commit id
+  as head; it sends that head as `merged_head` and leaves the path out of that answer's protected list. Every
+  other open Run's worktree comes back with the reason it is kept: `in-use` (a Dispatch not settled), `unmerged`
+  (the pull request is open, or was closed without a merge, or conflicts or failed after the Task) or `unknown`
+  (no pull request found, or anything else). The node then makes every check above, and two more, with them and
+  again under the mirror's lock right before `git worktree remove`: the checkout's `HEAD` is `merged_head`
+  (`head-differs` otherwise; from t3code `apps/server/src/storageCleanup.ts:299-317`), and Git's status with
+  `--ignored=matching` lists no ignored path but folders named `node_modules`, at any depth (`ignored-files`
+  otherwise; t3code's "Any local files", `storageCleanup.ts:976`). The Task's branch stays in the mirror, so the next
+  Dispatch's `Ensure` makes the worktree again from `hyp/<task>` with its commits. A pull request closed without
+  a merge removes nothing, and there is no idle rule. Finished and canceled Runs keep the rule above, so their
+  ignored files still go with the tree. The cleanup record and `hypomnema-node cleanup --dry-run` show each kept
+  worktree with its reason and no file names.
 - Setup and the worker get private `TMPDIR`, `TEMP`, `TMP` and `GOTMPDIR` under `run/<dispatch>/tmp`. The worker prompt
   says to put all temporary files and directories there, including database data, sockets and clones, not in
   `/tmp` or another hard-coded path (issue #895). The node removes that directory after the Dispatch; it uses temp

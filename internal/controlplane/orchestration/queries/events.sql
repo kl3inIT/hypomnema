@@ -36,3 +36,12 @@ SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id;
 -- later lookup that found none (issue #1168).
 INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (@dispatch_id, @url, @now)
 ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <> '';
+
+-- name: PullRequestOutcomesOf :many
+-- What a Dispatch's pull request did, as its pull_request escalations say (issue #1053): the state and the head the
+-- host gave (merged, closed, ...). An open Run's worktree may go only after one that says merged (issue #1472).
+SELECT CAST(coalesce(json_extract(payload, '$.state'), '') AS TEXT) AS state,
+       CAST(coalesce(json_extract(payload, '$.head'), '') AS TEXT) AS head
+FROM events
+WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+ORDER BY seq;

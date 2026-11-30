@@ -169,3 +169,46 @@ func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (P
 	err := row.Scan(&i.DispatchID, &i.Url, &i.Since)
 	return i, err
 }
+
+const pullRequestOutcomesOf = `-- name: PullRequestOutcomesOf :many
+SELECT CAST(coalesce(json_extract(payload, '$.state'), '') AS TEXT) AS state,
+       CAST(coalesce(json_extract(payload, '$.head'), '') AS TEXT) AS head
+FROM events
+WHERE task_id = ?1 AND dispatch_id = ?2 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+ORDER BY seq
+`
+
+type PullRequestOutcomesOfParams struct {
+	TaskID     sql.NullString
+	DispatchID sql.NullString
+}
+
+type PullRequestOutcomesOfRow struct {
+	State string
+	Head  string
+}
+
+// What a Dispatch's pull request did, as its pull_request escalations say (issue #1053): the state and the head the
+// host gave (merged, closed, ...). An open Run's worktree may go only after one that says merged (issue #1472).
+func (q *Queries) PullRequestOutcomesOf(ctx context.Context, arg PullRequestOutcomesOfParams) ([]PullRequestOutcomesOfRow, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestOutcomesOf, arg.TaskID, arg.DispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequestOutcomesOfRow{}
+	for rows.Next() {
+		var i PullRequestOutcomesOfRow
+		if err := rows.Scan(&i.State, &i.Head); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

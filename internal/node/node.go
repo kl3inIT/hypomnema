@@ -334,7 +334,8 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		Maintenance: &daemon.Maintenance{
 			NodeHome: home, Binary: exe,
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.Stopped,
-			CleanTemp: all.supervisor.CleanTemp, CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
+			CleanTemp: all.supervisor.CleanTemp, CleanWorktree: all.supervisor.Worktrees.Clean,
+			CleanMergedWorktree: all.supervisor.Worktrees.CleanMerged, TrimCaches: caches.Trim,
 			CacheAges: caches.Ages,
 		},
 		Reach:       ReachHost,

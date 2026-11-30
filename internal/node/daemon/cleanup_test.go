@@ -462,3 +462,105 @@ func TestTrimThatBeganBeforeARecoveryDoesNotSetBlocked(t *testing.T) {
 	require.NoError(t, json.Unmarshal(d.heartbeat(ctx).Payload, &hb))
 	assert.True(t, hb.Disk.Blocked, "a trim after the drop reports it")
 }
+
+// Scenario: issue #1472, section 1 (design tests 3 and 7). The node asks about open Runs' worktrees only when it can
+// apply their rule, removes one only at the merged head the control plane gives, through the open-Run check, and
+// records each kept one with its reason: the control plane's (unmerged, unknown, in-use) and its own (ignored
+// files, a HEAD that differs). A finished Run's worktree keeps today's rule; a merged head without a repository is
+// unknown and kept.
+func TestOpenRunWorktreesGoOnlyAtTheMergedHeadWithTheirReasons(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	tree := func(name string) nodeproto.WorktreePath {
+		return nodeproto.WorktreePath{RunID: "run_" + name, TaskID: "tsk_1", Path: filepath.Join(root, "run_"+name, "tsk_1")}
+	}
+	merged, ignored, differs, unmerged, unknown, unsettled, absent, noRepo, finished := tree("merged"),
+		tree("ignored"), tree("differs"), tree("unmerged"), tree("unknown"), tree("unsettled"), tree("absent"),
+		tree("norepo"), tree("finished")
+	paths := []nodeproto.WorktreePath{merged, ignored, differs, unmerged, unknown, unsettled, absent, noRepo, finished}
+	var cleaned, mergedCleaned []string
+	d := New(Config{WorktreeRoot: root, Maintenance: &Maintenance{
+		Stopped: func(string, bool) bool { return true },
+		CleanWorktree: func(_ context.Context, path string, _ bool, _ func() bool) error {
+			cleaned = append(cleaned, path)
+			return nil
+		},
+		CleanMergedWorktree: func(_ context.Context, path, at string, stopped func() bool) error {
+			require.Equal(t, head, at)
+			require.True(t, stopped())
+			mergedCleaned = append(mergedCleaned, path)
+			switch path {
+			case ignored.Path:
+				return diskguard.ErrIgnoredFiles
+			case differs.Path:
+				return diskguard.ErrHeadDiffers
+			}
+			return nil
+		},
+	}}, db, nil, slog.New(slog.DiscardHandler))
+	out, acks := make(chan nodeproto.Message, 1), make(chan nodeproto.CleanupAck, 1)
+	report := CleanupReport{}
+	done := make(chan error, 1)
+	go func() { done <- d.cleanBatch(ctx, out, acks, paths, &report) }()
+
+	var check nodeproto.CleanupCheck
+	require.NoError(t, json.Unmarshal((<-out).Payload, &check))
+	assert.True(t, check.OpenRuns, "the node says it applies the open-Run rule")
+	dispatch := platform.NewID("dsp")
+	approved := func(path nodeproto.WorktreePath, repo bool, at string) nodeproto.CleanupWorktree {
+		return nodeproto.CleanupWorktree{WorktreePath: path, HasRepo: repo, Dispatches: []string{dispatch},
+			Accepted: []string{dispatch}, MergedHead: at}
+	}
+	protected := []string{}
+	acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &protected, Worktrees: []nodeproto.CleanupWorktree{
+		approved(merged, true, head), approved(ignored, true, head), approved(differs, true, head),
+		{WorktreePath: unmerged, Keep: nodeproto.KeepUnmerged}, {WorktreePath: unknown, Keep: nodeproto.KeepUnknown},
+		{WorktreePath: unsettled, Keep: nodeproto.KeepInUse}, approved(noRepo, false, head),
+		approved(finished, true, ""),
+	}}
+	require.NoError(t, <-done)
+
+	assert.Equal(t, []string{merged.Path, ignored.Path, differs.Path}, mergedCleaned)
+	assert.Equal(t, []string{finished.Path}, cleaned, "a finished Run's worktree keeps today's rule")
+	assert.Equal(t, []RemovedClass{{Class: ClassWorktree, Count: 2}}, report.Removed)
+	assert.ElementsMatch(t, []ReportItem{
+		{Class: ClassWorktree, ID: "run_unmerged/tsk_1", Reason: "unmerged"},
+		{Class: ClassWorktree, ID: "run_unknown/tsk_1", Reason: "unknown"},
+		{Class: ClassWorktree, ID: "run_unsettled/tsk_1", Reason: "in-use"},
+		{Class: ClassWorktree, ID: "run_absent/tsk_1", Reason: "open-run"},
+		{Class: ClassWorktree, ID: "run_norepo/tsk_1", Reason: "unknown"},
+		{Class: ClassWorktree, ID: "run_ignored/tsk_1", Reason: "ignored-files"},
+		{Class: ClassWorktree, ID: "run_differs/tsk_1", Reason: "head-differs"},
+	}, report.Kept)
+	assert.Empty(t, report.Failed)
+}
+
+// Scenario: issue #1472, section 1. A node built without the open-Run rule does not say it applies it, so the
+// control plane lets none of its open Runs' worktrees go.
+func TestANodeWithoutTheOpenRunRuleDoesNotAskForIt(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	d := New(Config{WorktreeRoot: root, Maintenance: &Maintenance{}}, db, nil, slog.New(slog.DiscardHandler))
+	out := make(chan nodeproto.Message, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = d.requestCleanup(ctx, out, nil, []nodeproto.WorktreePath{{RunID: "run_1", TaskID: "tsk_1"}})
+	}()
+
+	var check nodeproto.CleanupCheck
+	require.NoError(t, json.Unmarshal((<-out).Payload, &check))
+	cancel()
+	<-done
+	assert.False(t, check.OpenRuns)
+}

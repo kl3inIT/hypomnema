@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // The classes of what a cleanup pass looks at, and the reasons it keeps one. The reasons are Hermes' keep-* words
@@ -25,7 +26,21 @@ const (
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"
 	KeepDirty   = "dirty"
+	// An open Run's worktree (issue #1472, section 1): its HEAD is not the merged head, or it holds ignored files
+	// other than node_modules folders. The control plane's reasons, unmerged and unknown, are nodeproto's.
+	KeepHeadDiffers  = "head-differs"
+	KeepIgnoredFiles = "ignored-files"
 )
+
+// keepReason is a reason the control plane gave, as the record says it; one this node does not know is open-run.
+func keepReason(reason string) string {
+	switch reason {
+	case nodeproto.KeepInUse, nodeproto.KeepUnmerged, nodeproto.KeepUnknown:
+		return reason
+	default:
+		return KeepOpenRun
+	}
+}
 
 // ReportFile is the record of the last real pass, in the node's home.
 const ReportFile = "cleanup-report.json"
@@ -88,6 +103,10 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path 
 		r.kept(class, id, KeepInUse)
 	case errors.Is(err, diskguard.ErrDirty):
 		r.kept(class, id, KeepDirty)
+	case errors.Is(err, diskguard.ErrHeadDiffers):
+		r.kept(class, id, KeepHeadDiffers)
+	case errors.Is(err, diskguard.ErrIgnoredFiles):
+		r.kept(class, id, KeepIgnoredFiles)
 	default:
 		reason := diskguard.FailureReason(err)
 		r.Failed = append(r.Failed, ReportItem{Class: class, ID: id, Reason: reason})

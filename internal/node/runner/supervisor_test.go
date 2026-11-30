@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
@@ -27,9 +29,18 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-// The test binary plays three parts: the tests, the shim (`shim --dir D`),
-// and a fake CLI (FAKE_CLI set) that speaks a protocol of its own.
+// The test binary plays four parts: the tests, the shim (`shim --dir D`),
+// a fake CLI (FAKE_CLI set) that speaks a protocol of its own, and the node's
+// confined `git worktree remove` (diskguard.ScopedSubcommand), as the node's
+// own binary does.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == diskguard.ScopedSubcommand {
+		if err := diskguard.ScopedExec(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+
 	if len(os.Args) == 4 && os.Args[1] == "shim" && os.Args[2] == "--dir" {
 		if err := shim.Main(context.Background(), os.Args[3]); err != nil {
 			os.Exit(2)

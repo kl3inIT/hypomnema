@@ -967,7 +967,7 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 			})
 		}
 
-		worktrees, protected, err := c.srv.svc.CheckWorktreeCleanupWithProtection(ctx, c.nodeID, check.Paths)
+		worktrees, protected, err := c.srv.svc.CheckWorktreeCleanupFor(ctx, c.nodeID, check)
 		if err != nil {
 			c.srv.logger.WarnContext(ctx, "could not check worktree cleanup", slog.Any("error", err))
 			return c.send(ctx, nodeproto.TypeCleanupAck, nodeproto.CleanupAck{ID: check.ID})

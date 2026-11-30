@@ -16,6 +16,14 @@ var ErrInUse = errors.New("in use")
 // them.
 var ErrDirty = errors.New("holds changes")
 
+// ErrHeadDiffers says an open Run's worktree was kept because its HEAD is not the commit its pull request merged at
+// (issue #1472, section 1).
+var ErrHeadDiffers = errors.New("HEAD is not the merged head")
+
+// ErrIgnoredFiles says an open Run's worktree was kept because it holds an ignored file or folder other than a
+// node_modules folder (issue #1472, section 1).
+var ErrIgnoredFiles = errors.New("holds ignored files")
+
 type dryRunKey struct{}
 
 // WithDryRun marks a cleanup pass that runs every check and removes nothing (Hermes' `worktree prune --dry-run`,
