@@ -146,3 +146,111 @@ func TestOnlyARefusalForGoodFailsTheAsk(t *testing.T) {
 	assert.Equal(t, map[string]string{short: "q_1"}, asked)
 	assert.Equal(t, map[string]string{long: reason}, refused, "a kept question is not refused")
 }
+
+// Scenario: issue #1553. A Dispatch's lease was lost at epoch 1 and the node reconnects: its reattach waits in the
+// outbox. A question the worker asked before it (early) may have reached the control plane while the Dispatch ran
+// at epoch 1, so it keeps its report id: the control plane's receipt answers a copy sent again, and a refusal reaches
+// the ask, so it is never asked twice. Questions asked after the reattach was queued (late, later) carry epoch 1 but
+// reach the control plane after it has marked the Dispatch unknown, so none can have been asked. When the reattach is
+// answered at epoch 2 they move to it, in their order, under ids derived from theirs. The copies sent at epoch 1 are
+// refused as stale, and those refusals find nothing to act on. The moved question's id is passed to the ask by the
+// report id it was first sent with, the one its worker knows (Kafka's producer re-stamps with a new epoch only a batch
+// never assigned a sequence, RecordAccumulator.java:1036-1048 at b019122dff; issue #1497's final report).
+func TestAQuestionAskedWhileAReattachWaitsMovesToTheNewEpoch(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	runner := &askRunner{asked: map[string]string{}, refused: map[string]string{}}
+	d := New(Config{}, db, runner, slog.New(slog.DiscardHandler))
+	offer := nodeproto.Offer{DispatchID: "dsp_1", QuestionParts: true}
+	accept := nodeproto.Report{ReportID: "rep_accept", Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}
+	added, err := db.AddOffer(ctx, offer, accept)
+	require.NoError(t, err)
+	require.True(t, added)
+	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1})
+	require.NoError(t, err)
+	require.NoError(t, db.Done(ctx, accept.ReportID))
+
+	out, err := d.openOut(ctx)
+	require.NoError(t, err)
+	type sentReport struct {
+		id    string
+		epoch int
+	}
+	sent := func() []sentReport {
+		var got []sentReport
+		for len(out) > 0 {
+			var r nodeproto.Report
+			require.NoError(t, json.Unmarshal((<-out).Payload, &r))
+			got = append(got, sentReport{r.ReportID, r.Epoch})
+		}
+
+		return got
+	}
+	worker := d.worker(offer.DispatchID)
+	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1"))
+	started := sent()
+	require.Len(t, started, 1)
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: started[0].id, Status: nodeproto.AckCommitted}))
+
+	early, err := worker.Ask(ctx, nodeproto.Ask{Text: "asked before the lease was lost", To: "owner"})
+	require.NoError(t, err)
+	reattach := nodeproto.Report{
+		ReportID: "rep_reattach", Kind: nodeproto.ReportReattach, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: json.RawMessage(`{"process_ref":"shim:42"}`),
+	}
+	require.NoError(t, d.submit(ctx, reattach))
+	late, err := worker.Ask(ctx, nodeproto.Ask{Text: "asked while the reattach waits", To: "owner"})
+	require.NoError(t, err)
+	later, err := worker.Ask(ctx, nodeproto.Ask{Text: "asked after it", To: "coordinator"})
+	require.NoError(t, err)
+	assert.Equal(t, []sentReport{{early, 1}, {reattach.ReportID, 1}, {late, 1}, {later, 1}}, sent())
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{
+		ReportID: reattach.ReportID, Status: nodeproto.AckCommitted, Response: json.RawMessage(`{"epoch":2}`),
+	}))
+	moved := sent()
+	require.Len(t, moved, 2, "the questions asked after the reattach go again at its epoch")
+	assert.Equal(t, 2, moved[0].epoch)
+	assert.Equal(t, 2, moved[1].epoch)
+	assert.NotEqual(t, late, moved[0].id)
+	assert.NotEqual(t, later, moved[1].id)
+
+	pending, err := db.Pending(ctx)
+	require.NoError(t, err)
+	var queued []sentReport
+	for _, r := range pending {
+		queued = append(queued, sentReport{r.ReportID, r.Epoch})
+	}
+	assert.Equal(t, []sentReport{{early, 1}, moved[0], moved[1]}, queued,
+		"the question asked before the reattach keeps its id and epoch; the moved ones keep their order")
+
+	stale := "conflict: epoch 1 of dispatch dsp_1 is stale; the current one is 2"
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: late, Status: nodeproto.AckRejected, Error: stale}))
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: later, Status: nodeproto.AckRejected, Error: stale}))
+	asked, refused := runner.state()
+	assert.Empty(t, refused, "the refusal of a copy sent at epoch 1 does not end the ask")
+	assert.Empty(t, asked)
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{
+		ReportID: moved[0].id, Status: nodeproto.AckCommitted, Response: json.RawMessage(`{"question_id":"q_late"}`),
+	}))
+	notRunning := "conflict: dispatch dsp_1 is unknown, not running"
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: early, Status: nodeproto.AckRejected,
+		Error: notRunning}))
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: moved[1].id, Status: nodeproto.AckRejected,
+		Error: "conflict: dispatch dsp_1 already waits for an answer"}))
+	asked, refused = runner.state()
+	assert.Equal(t, map[string]string{late: "q_late"}, asked, "the ask learns the id by the report id it knows")
+	assert.Equal(t, map[string]string{
+		early: notRunning, later: "conflict: dispatch dsp_1 already waits for an answer",
+	}, refused)
+
+	d.closeOut()
+	out, err = d.openOut(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, sent(), "a question answered or refused is not sent again")
+}

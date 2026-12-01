@@ -140,10 +140,25 @@ func TestAQuestionOverTheLimitFailsTheAskAtOnce(t *testing.T) {
 
 // Scenario: issue #1518. The control plane refuses a question for good, for
 // whatever reason; its refusal may be recorded before the relay marks the
-// question as sent (issue #1506). The waiting ask ends with the reason, as an
-// error, and a later question is asked and answered as before.
+// question as sent (issue #1506), or after it (issue #1553: the order the
+// review of PR #1539 found untested). Either way the waiting ask ends with the
+// reason, as an error, and a later question is asked and answered as before.
 func TestARefusedQuestionEndsTheAskWithItsReason(t *testing.T) {
 	t.Parallel()
+
+	for _, order := range []struct {
+		name         string
+		refusalFirst bool
+	}{{"refusal before the mark", true}, {"refusal after the mark", false}} {
+		t.Run(order.name, func(t *testing.T) {
+			t.Parallel()
+			refusedQuestionEndsTheAsk(t, order.refusalFirst)
+		})
+	}
+}
+
+func refusedQuestionEndsTheAsk(t *testing.T, refusalFirst bool) {
+	t.Helper()
 
 	c := newClient(t)
 	c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
@@ -159,8 +174,13 @@ func TestARefusedQuestionEndsTheAskWithItsReason(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 
 	reason := "conflict: dispatch dsp_1 already waits for an answer"
-	require.NoError(t, bridge.Reject(c.dir, "rep_1", reason))
-	require.NoError(t, bridge.Mark(c.dir, qs[0].Seq, "report", "rep_1"))
+	if refusalFirst {
+		require.NoError(t, bridge.Reject(c.dir, "rep_1", reason))
+		require.NoError(t, bridge.Mark(c.dir, qs[0].Seq, "report", "rep_1"))
+	} else {
+		require.NoError(t, bridge.Mark(c.dir, qs[0].Seq, "report", "rep_1"))
+		require.NoError(t, bridge.Reject(c.dir, "rep_1", reason))
+	}
 
 	reply, isError := c.reply(1, 5*time.Second)
 	assert.True(t, isError)

@@ -927,6 +927,43 @@ func TestARefusedQuestionEndsTheWorkersAsk(t *testing.T) {
 	assert.Equal(t, 1, r.asked(), "a refused question is not asked again")
 }
 
+// Scenario: issue #1553, the order the review of PR #1539 found untested. The
+// control plane's refusal lands after the relay has marked the question with
+// its report id; it still reaches the worker's waiting ask with the reason, and
+// the question is not asked again.
+func TestARefusalAfterTheMarkEndsTheWorkersAsk(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "ask")
+	d := g.dispatch()
+	reason := "conflict: dispatch dsp_1 already waits for an answer"
+
+	r := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+
+	dir := bridge.Dir(g.sup.dir(d.ID))
+	require.Eventually(t, func() bool {
+		qs, err := bridge.Questions(dir)
+		if err != nil || len(qs) != 1 {
+			return false
+		}
+
+		reportID, marked := bridge.Marked(dir, qs[0].Seq, "report")
+
+		return marked && reportID == "rep_q"
+	}, 20*time.Second, 20*time.Millisecond, "the relay marks the question with its report id")
+	g.sup.Refused(d.ID, "rep_q", reason)
+	r.wait(t)
+
+	refused, err := os.ReadFile(filepath.Join(g.worktree, "refused.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, reason, string(refused))
+	assert.NoFileExists(t, filepath.Join(g.worktree, "answer.txt"))
+	require.Len(t, r.finished, 1)
+	assert.Equal(t, "the question was refused", r.finished[0].Summary)
+	assert.Equal(t, 1, r.asked(), "a refused question is not asked again")
+}
+
 // ackedBeforeReturn is a reporter whose question is acknowledged by the
 // control plane before Ask returns its report id.
 type ackedBeforeReturn struct {

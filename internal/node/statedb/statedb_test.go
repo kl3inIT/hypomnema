@@ -153,3 +153,50 @@ func TestAReattachAnsweredAfterTheWorkerEndedMovesItsFinalReport(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, repeat)
 }
+
+// Scenario: issue #1553. A reattach is answered while questions wait in the outbox at the old epoch. Only those
+// queued after the reattach move to the new epoch, in their order, under ids derived from theirs: one queued before
+// it may have been asked at the old epoch, and keeps its id so the control plane's receipt answers it. The same answer
+// again moves nothing more, and an accept, with no reattach queued, moves nothing.
+func TestAReattachAnsweredMovesOnlyTheQuestionsQueuedAfterIt(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openDB(t)
+	_, err := db.AddOffer(ctx, nodeproto.Offer{DispatchID: "dsp_1"},
+		nodeproto.Report{ReportID: "rep_accept", Kind: nodeproto.ReportAccept, DispatchID: "dsp_1"})
+	require.NoError(t, err)
+	again, err := db.Accept(ctx, "dsp_1", nodeproto.Accepted{Epoch: 1})
+	require.NoError(t, err)
+	assert.Empty(t, again)
+	require.NoError(t, db.Done(ctx, "rep_accept"))
+
+	question := func(id string) nodeproto.Report {
+		return nodeproto.Report{ReportID: id, Kind: nodeproto.ReportQuestion, DispatchID: "dsp_1", Epoch: 1,
+			Payload: []byte(`{"text":"` + id + `","to":"owner"}`)}
+	}
+	reattach := nodeproto.Report{ReportID: "rep_reattach", Kind: nodeproto.ReportReattach, DispatchID: "dsp_1", Epoch: 1}
+	effect := nodeproto.Report{ReportID: "rep_effect", Kind: nodeproto.ReportEffect, DispatchID: "dsp_1", Epoch: 1}
+	other := nodeproto.Report{ReportID: "rep_other", Kind: nodeproto.ReportQuestion, DispatchID: "dsp_2", Epoch: 1}
+
+	for _, r := range []nodeproto.Report{question("rep_early"), reattach, question("rep_late"), effect, other,
+		question("rep_later")} {
+		require.NoError(t, db.Enqueue(ctx, r))
+	}
+
+	again, err = db.Accept(ctx, "dsp_1", nodeproto.Accepted{Epoch: 2})
+	require.NoError(t, err)
+
+	late, later := question("rep_late"), question("rep_later")
+	late.ReportID, late.Epoch = "rep_late.e2", 2
+	later.ReportID, later.Epoch = "rep_later.e2", 2
+	assert.Equal(t, []nodeproto.Report{late, later}, again)
+
+	pending, err := db.Pending(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []nodeproto.Report{question("rep_early"), reattach, effect, other, late, later}, pending)
+
+	repeat, err := db.Accept(ctx, "dsp_1", nodeproto.Accepted{Epoch: 2})
+	require.NoError(t, err)
+	assert.Empty(t, repeat, "a repeated answer moves nothing more")
+}
