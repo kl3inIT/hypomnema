@@ -7421,7 +7421,13 @@ Node (`internal/node`):
   process's later reports behind an unsettled one; it is sent once the start is settled.
 - A final report carries the epoch the node holds as the worker ends, read in the transaction that queues it. A
   reattach answered after the worker ended records the new epoch, keeps the Dispatch ended, and queues its final
-  report again at that epoch, in one transaction, so it is not refused as stale (issue #1497).
+  report again at that epoch, in one transaction, so it is not refused as stale (issue #1497). The same
+  transaction moves to the new epoch the questions queued after the reattach being answered, in their order (issue
+  #1553). Those reach the control plane only after it found the Dispatch unknown, so none can have been asked at
+  the old epoch. A question queued before the reattach may have been asked there, so it keeps its report id: the
+  control plane's receipt answers it, or it is refused, and it is never asked twice. Each moved report takes an id
+  derived from its own (`<id>.e<epoch>`), the copy sent at the old epoch is refused with nothing left to act on,
+  and the daemon passes a moved question's id or refusal to its worker under the first id.
 - The node records the process reference and queues the start report in one transaction, and marks the row
   (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
   again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint

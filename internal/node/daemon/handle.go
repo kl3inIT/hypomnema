@@ -220,12 +220,13 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 			return err
 		}
 
-		if h.State == statedb.StateEnded {
-			// The worker ended before the answer came: its final report goes at the new epoch (issue #1497).
-			for _, final := range again {
-				d.sendDurable(ctx, final)
-			}
+		// What waited at the old epoch and cannot have been applied there goes at the new one: the final report of a
+		// worker that ended before the answer came (issue #1497), the questions asked after the reattach (#1553).
+		for _, moved := range again {
+			d.sendDurable(ctx, moved)
+		}
 
+		if h.State == statedb.StateEnded {
 			return nil
 		}
 
@@ -240,7 +241,7 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		if !committed {
 			// The worker's ask waits for this question: it ends with the reason, whatever it is, rather than
 			// waiting for an answer that cannot come (issue #1518).
-			d.runner.Refused(r.DispatchID, r.ReportID, ack.Error)
+			d.runner.Refused(r.DispatchID, statedb.FirstID(r.ReportID), ack.Error)
 
 			return nil
 		}
@@ -250,7 +251,8 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 			return fmt.Errorf("decoding the question id: %w", err)
 		}
 
-		d.runner.Asked(r.DispatchID, r.ReportID, asked.QuestionID)
+		// A question moved to a new epoch (issue #1553) is known to its worker by the report id it was first sent with.
+		d.runner.Asked(r.DispatchID, statedb.FirstID(r.ReportID), asked.QuestionID)
 
 		return nil
 	case nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:

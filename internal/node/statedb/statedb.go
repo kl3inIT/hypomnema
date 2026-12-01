@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -118,7 +119,8 @@ func (s *DB) AddOffer(ctx context.Context, o nodeproto.Offer, accept nodeproto.R
 // Accept records the control plane's accept or reattach response. A Dispatch whose worker ended meanwhile stays
 // ended, and its final report, queued at the epoch held before, is queued again at the new epoch, in the same
 // transaction: the reattach proved the same process, and a report at the old epoch would be refused as stale (issue
-// #1497). It returns the reports queued again, for the caller to send.
+// #1497). A question queued after the reattach being answered moves to the new epoch too (issue #1553). It returns
+// the reports queued again, in their order, for the caller to send.
 func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) ([]nodeproto.Report, error) {
 	raw, err := json.Marshal(a)
 	if err != nil {
@@ -142,11 +144,7 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) ([]nod
 			return fmt.Errorf("recording the accept of %s: %w", id, err)
 		}
 
-		if State(state) != StateEnded {
-			return nil
-		}
-
-		again, err = requeueFinal(ctx, tx, now, id, a.Epoch)
+		again, err = requeue(ctx, tx, now, id, a.Epoch, State(state) == StateEnded)
 
 		return err
 	})
@@ -159,16 +157,25 @@ var finalKinds = []string{
 	nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped, nodeproto.ReportLowDisk,
 }
 
-// requeueFinal moves the queued final report of an ended Dispatch to epoch, under an id derived from its own (a
-// repeat gives the same one, as Orca derives the ids of reports that may repeat): a copy already sent at the old
-// epoch is refused as stale, and its answer then finds no report to act on.
-func requeueFinal(ctx context.Context, tx *sql.Tx, now int64, id string, epoch int) ([]nodeproto.Report, error) {
+// requeue moves to epoch, in the order queued, the reports of a Dispatch that wait at an older one and that the
+// control plane cannot have applied there: the final report of an ended Dispatch (issue #1497), and the questions
+// queued after the reattach being answered (issue #1553). A node queues a reattach only after a hello found the
+// Dispatch unknown, and an unknown Dispatch runs again only at a higher epoch, so a question queued after it was
+// never asked at its own. A question queued before it may have been, with its answer lost: it keeps its id, so the
+// control plane's receipt answers a copy sent again, and it is never asked twice (Kafka's producer re-stamps with a
+// new epoch only a batch never sent, RecordAccumulator.java:1036-1048 at b019122dff). Each moved report gets an id
+// derived from its own (a repeat gives the same one, as Orca derives the ids of reports that may repeat): a copy
+// already sent at the old epoch is refused as stale, and its answer then finds no report to act on.
+func requeue(ctx context.Context, tx *sql.Tx, now int64, id string, epoch int, ended bool) ([]nodeproto.Report, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT report FROM outbox
-		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') IN (?, ?, ?, ?)
-		  AND json_extract(report, '$.epoch') < ?
-		ORDER BY seq`, id, finalKinds[0], finalKinds[1], finalKinds[2], finalKinds[3], epoch)
+		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.epoch') < ?
+		  AND ((? AND json_extract(report, '$.kind') IN (?, ?, ?, ?))
+		    OR (json_extract(report, '$.kind') = ? AND seq > (SELECT min(seq) FROM outbox
+		      WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') = ?)))
+		ORDER BY seq`, id, epoch, ended, finalKinds[0], finalKinds[1], finalKinds[2], finalKinds[3],
+		nodeproto.ReportQuestion, id, nodeproto.ReportReattach)
 	if err != nil {
-		return nil, fmt.Errorf("reading the final report of %s: %w", id, err)
+		return nil, fmt.Errorf("reading the reports of %s to move: %w", id, err)
 	}
 
 	defer func() { _ = rows.Close() }()
@@ -190,11 +197,11 @@ func requeueFinal(ctx context.Context, tx *sql.Tx, now int64, id string, epoch i
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading the final report of %s: %w", id, err)
+		return nil, fmt.Errorf("reading the reports of %s to move: %w", id, err)
 	}
 
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("reading the final report of %s: %w", id, err)
+		return nil, fmt.Errorf("reading the reports of %s to move: %w", id, err)
 	}
 
 	again := make([]nodeproto.Report, 0, len(old))
@@ -213,6 +220,14 @@ func requeueFinal(ctx context.Context, tx *sql.Tx, now int64, id string, epoch i
 	}
 
 	return again, nil
+}
+
+// FirstID is the id a report was first queued with: one moved to a new epoch carries an id derived from it
+// (requeue), and the worker whose question it is knows it by the first. A node's ids hold no dot.
+func FirstID(reportID string) string {
+	first, _, _ := strings.Cut(reportID, ".")
+
+	return first
 }
 
 // Start records the process reference and queues its start report in the same transaction.
