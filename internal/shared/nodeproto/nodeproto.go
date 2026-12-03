@@ -1043,6 +1043,9 @@ type Usage struct {
 type Finished struct {
 	Class    string     `json:"class,omitempty"`
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
+	// Cooling says why a rate_limited account rests, when it is not a limit: "auth", a refusal of the account itself
+	// (issue #1794). Empty for a limit.
+	Cooling  string     `json:"cooling,omitempty"`
 	Summary  string     `json:"summary"`
 	Evidence []Evidence `json:"evidence,omitempty"`
 	Exit     Exit       `json:"exit"`

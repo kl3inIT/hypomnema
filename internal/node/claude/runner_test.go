@@ -893,3 +893,22 @@ func TestClaudeCodesGitSnapshotIsOff(t *testing.T) {
 
 	assert.Contains(t, newRig(t, "success").rt.env("dir", nil), "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1")
 }
+
+// Issue #1794: Claude Code's refusal of an organization that turned its subscription access off is an auth refusal
+// of the account, a rate_limited Dispatch the control plane rests the account for; another error stays a worker_error.
+func TestOrganizationRefusalOfSubscriptionAccessRestsTheAccount(t *testing.T) {
+	t.Parallel()
+
+	refusal := "Your organization has disabled Claude subscription access for Claude Code · " +
+		"Use an Anthropic API key instead, or ask your admin to enable access"
+	for text, want := range map[string][2]string{
+		refusal:                               {"rate_limited", "auth"},
+		"The team has disabled billing":       {"worker_error", ""},
+		"organization has disabled something": {"worker_error", ""},
+	} {
+		turn := &turn{result: &event{Subtype: "success", IsError: true, Result: text}}
+		got := turn.Outcome(nodeproto.Exit{})
+		assert.Equal(t, want[0], got.Class, text)
+		assert.Equal(t, want[1], got.Cooling, text)
+	}
+}

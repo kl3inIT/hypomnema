@@ -46,6 +46,10 @@ const (
 	// RateLimitCooldown: how long an account cools down when a rate limit gives
 	// no reset time (inferred).
 	RateLimitCooldown = time.Minute
+	// AuthCooldown: how long an account the runtime refused (CoolingAuth) rests when no reset is named. It is the
+	// gateway's wait for a refused key or sign-in, the usage wait of an hour, as nothing changes until the owner
+	// acts (modelgateway/accounts.go quotaCooldown, ownersWait; issue #1335, row 4).
+	AuthCooldown = time.Hour
 	// TaskExpiryPenaltyWindow ranks down nodes where this Task went unclaimed (Nomad's rescheduling penalty).
 	TaskExpiryPenaltyWindow = time.Hour
 	// ExpiriesBeforeUnavailable within NodeExpiryWindow escalate node_unavailable (Nezha's windowed offline rule).

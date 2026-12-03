@@ -235,7 +235,11 @@ type NodeCall struct {
 type Outcome struct {
 	Class    FailureClass
 	ResetsAt *time.Time
-	Result   Result
+	// Cooling is the code the account rests under after a rate_limited Dispatch that was no limit: CoolingAuth, a
+	// refusal of the account itself (issue #1794). Empty for a limit, and left out of the JSON then, so a report
+	// hashes as before it (payloadHash).
+	Cooling string `json:",omitempty"`
+	Result  Result
 	// Gate: the worker ended to wait for this decision.
 	Gate *Ask
 	// ContextOverflow: the worker_error was the CLI's session outgrowing the model's context window; the
