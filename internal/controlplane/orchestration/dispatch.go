@@ -641,7 +641,7 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return s.settleGated(ctx, q, now, d, o)
 		}
 
-		if err := s.settle(ctx, q, now, d, to, o.Class, &o.Result, o.ResetsAt, true); err != nil {
+		if err := s.settle(ctx, q, now, d, to, o.Class, &o.Result, o.ResetsAt, true, o.Cooling); err != nil {
 			return err
 		}
 
@@ -822,7 +822,7 @@ func reattachTaken(ctx context.Context, q *store.Queries, now int64, d store.Dis
 // false when the coordinator decided instead of the worker; the Conversation
 // is then closed, and the next Dispatch starts fresh with the recovery note.
 func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
-	to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time, firstHand bool,
+	to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time, firstHand bool, cooling ...string,
 ) error {
 	conv, err := q.GetConversation(ctx, d.ConversationID)
 	if err != nil {
@@ -928,12 +928,13 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		}
 	}
 
-	return s.afterSettle(ctx, q, now, d, conv, to, class, result, resetsAt)
+	return s.afterSettle(ctx, q, now, d, conv, to, class, result, resetsAt, cooling...)
 }
 
 // afterSettle moves the Task once its Dispatch ended, by failure class.
 func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
 	conv store.Conversation, to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time,
+	cooling ...string,
 ) error {
 	switch to {
 	case DispatchSucceeded:
@@ -959,11 +960,19 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
 		until := now + RateLimitCooldown.Milliseconds()
+		code := CoolingRateLimit
+
 		if resetsAt != nil {
 			until = max(resetsAt.UnixMilli(), now)
 		}
 
-		if err := coolAccount(ctx, q, now, d.ID, conv, until); err != nil {
+		if slices.Contains(cooling, CoolingAuth) {
+			// The runtime refused the account: it rests as the gateway rests a refused key, for the hour the owner
+			// needs, or the reset the runtime names when that is later (modelgateway ownersWait).
+			until, code = max(until, now+AuthCooldown.Milliseconds()), CoolingAuth
+		}
+
+		if err := coolAccount(ctx, q, now, d.ID, conv, until, code); err != nil {
 			return err
 		}
 
@@ -1032,14 +1041,14 @@ func stalledAttempts(ctx context.Context, q *store.Queries, taskID string) (bool
 // coolAccount cools an account down after a rate limit, on every node. A
 // long cooldown that leaves its runtime with no free account is escalated.
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
-	until int64,
+	until int64, code string,
 ) error {
 	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
 	}
 
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: conv.Runtime, AccountRef: conv.AccountRef, Until: until, Code: CoolingRateLimit,
+		Runtime: conv.Runtime, AccountRef: conv.AccountRef, Until: until, Code: code,
 		Reason: string(FailureRateLimited),
 	}); err != nil {
 		return fmt.Errorf("cooling down %s/%s: %w", conv.Runtime, conv.AccountRef, err)

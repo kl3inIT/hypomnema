@@ -191,7 +191,8 @@ func optionsOf(given []nodeproto.Option) []orchestration.Option {
 
 func outcomeOf(f nodeproto.Finished) orchestration.Outcome {
 	out := orchestration.Outcome{
-		Class: orchestration.FailureClass(f.Class), ResetsAt: f.ResetsAt, ContextOverflow: f.ContextOverflow,
+		Class: orchestration.FailureClass(f.Class), ResetsAt: f.ResetsAt, Cooling: f.Cooling,
+		ContextOverflow: f.ContextOverflow,
 		Result: orchestration.Result{
 			Summary: f.Summary,
 			Exit: orchestration.Exit{

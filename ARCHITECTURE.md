@@ -2834,6 +2834,13 @@ flowchart LR
   escalated (`fallback`, with `profile`, `fallback` and `until`), so a coordinator hears of one stretch of a limit
   once. Each pass starts from the chain's first entry, so work returns when the limit has reset. The Agents page
   edits the list with the Bot page's picker of models, and a Task's card says which profile it stands in for.
+  Claude Code's "has disabled Claude subscription access for Claude Code" (an organization that turned the
+  subscription off, issue #1794) is read by the node (`internal/node/claude/runner.go`, `Outcome`) as a refusal of the
+  account, as the gateway's `auth` (`modelgateway/cooling_code.go`, `classifyFailure`): the Dispatch ends
+  `rate_limited` with `cooling: auth`, so it is not counted toward the Task's attempts, and the account rests under
+  the code `auth` for an hour (`AuthCooldown`, the gateway's wait for a refused key) or the reset the node names,
+  and the next Dispatch takes another account or the chain's next entry, as for a used-up limit (OpenClaw,
+  `src/agents/model-fallback-runner.ts:648`, which skips a candidate whose auth failed on the next turn).
   A Task whose worker met the limit under way is handed off (issue #187, after Orca's hand-off of a session to
   another agent and OpenMausBot's resending of a limited turn;
   [research](docs/research/2026-11-11-work-moves-when-out-of-quota.md), section 4): when its Dispatch ends

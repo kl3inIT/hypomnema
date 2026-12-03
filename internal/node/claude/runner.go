@@ -520,6 +520,10 @@ func usage(res *event) *nodeproto.Usage {
 	}
 }
 
+// subscriptionDisabled is the stable part of Claude Code's "Your organization has disabled Claude subscription access
+// for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access" (issue #1794), lowercased.
+const subscriptionDisabled = "has disabled claude subscription access for claude code"
+
 // Outcome is a worker that exited with a result but without calling finish:
 // a rate limit, a login, or else a failure (Orca: "Worker stopped without
 // reporting").
@@ -538,6 +542,11 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 		f.Class, f.ResetsAt = "rate_limited", t.limited
 	case res.APIErrorStatus == http.StatusTooManyRequests:
 		f.Class = "rate_limited"
+	case strings.Contains(lower, subscriptionDisabled):
+		// The organization turned its subscription access off: the account is refused, as the gateway's auth
+		// refusal (cooling_code.go classifyFailure). It rests and the Task moves on, as OpenClaw's
+		// failover skips a candidate after an auth failure (src/agents/model-fallback-runner.ts:648).
+		f.Class, f.Cooling = "rate_limited", "auth"
 	case strings.Contains(lower, "invalid api key") || strings.Contains(lower, "please run /login") ||
 		strings.Contains(lower, "authentication") || strings.Contains(lower, "oauth token"):
 		f.Class = "needs_auth"
