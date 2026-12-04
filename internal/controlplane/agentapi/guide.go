@@ -134,6 +134,14 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 		}
 	}
 
+	// A remote server's tools whose line the block tells (agenttool.RemoteToolLines): the agent's own tools/list says
+	// which it has, the Connection offered, on for chats and not left out by the owner (mcpToolList).
+	for _, t := range s.mcpToolList(ctx, a) {
+		if agenttool.IsRemoteGuideTool(t.Name) {
+			out = append(out, t.Name)
+		}
+	}
+
 	return append(out, s.commandTools(ctx, a)...)
 }
 

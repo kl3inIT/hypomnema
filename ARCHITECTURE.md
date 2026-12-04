@@ -3746,6 +3746,14 @@ flowchart LR
       removal closes the session.
       Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
       the list it last answered differs after a call.
+    - Context7 is the first server connected (owner, 2026-12-04): Connection `mcp:context7` at
+      `https://mcp.context7.com/mcp`, no key, chats on, its tools `resolve-library-id` and `query-docs` set to allow.
+      Its line in the "Tools" block (`agenttool.RemoteToolLines`: "for a library's API, configuration or version,
+      resolve the id first, then query with the whole question") is told only to an agent that has both tools in its
+      own list, `context7__resolve-library-id` and `context7__query-docs`: `standingTools` (`agentapi/guide.go`) adds
+      the names of those tools from `mcpToolList`, so the Connection must be offered to the agent, on for chats and
+      neither tool left out by `--exclude` or `--include`. It is keyed by the tools, not the server's address. A tool
+      set to never still counts, since the action policy is not read for the block (the call is refused).
     - A server advertising resources offers `<label>__list_resources` and `<label>__read_resource`. A server
       advertising prompts offers `<label>__list_prompts` and `<label>__get_prompt`. Native tools keep their
       names on a collision. Each capability tool uses its own action and filter ID, such as

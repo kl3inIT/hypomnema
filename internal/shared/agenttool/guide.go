@@ -50,6 +50,12 @@ func ToolGuide(tools []string) string {
 		}
 	}
 
+	for _, r := range RemoteToolLines {
+		if r.has(tools) {
+			lines = append(lines, "- "+r.Title+": "+r.WhenToUse+"\n")
+		}
+	}
+
 	if len(lines) == 0 {
 		return ""
 	}
@@ -65,4 +71,32 @@ func (f ToolFamily) title() string {
 	}
 
 	return strings.ToUpper(f.Name[:1]) + f.Name[1:]
+}
+
+// RemoteToolLine is the line of a well-known remote MCP server (issue #1772, decision 14), told to an agent that has
+// every one of the server's tools Tools names, as the agent's tools/list gives them (<label>__<tool>): the Connection
+// offered to it, on for chats, and no tool of these left out by the owner. It is keyed by the tools the agent has,
+// as the families' lines are, never by the server's address, which the owner may change.
+type RemoteToolLine struct {
+	Title     string
+	Tools     []string
+	WhenToUse string
+}
+
+// RemoteToolLines are the remote servers with a line in the "Tools" block. Context7 is the first (owner, 2026-12-04):
+// its Connection is mcp:context7, and its tools resolve-library-id and query-docs are its own.
+var RemoteToolLines = []RemoteToolLine{
+	{Title: "Context7", Tools: []string{"context7__resolve-library-id", "context7__query-docs"},
+		WhenToUse: "For a library's API, configuration or version, resolve the id first (resolve-library-id), then " +
+			"query with the whole question (query-docs)."},
+}
+
+func (r RemoteToolLine) has(tools []string) bool {
+	return len(r.Tools) > 0 && !slices.ContainsFunc(r.Tools, func(t string) bool { return !slices.Contains(tools, t) })
+}
+
+// IsRemoteGuideTool says whether a tool's name is one a RemoteToolLine is told by, so that the names a "Tools"
+// block is built from carry it.
+func IsRemoteGuideTool(name string) bool {
+	return slices.ContainsFunc(RemoteToolLines, func(r RemoteToolLine) bool { return slices.Contains(r.Tools, name) })
 }
