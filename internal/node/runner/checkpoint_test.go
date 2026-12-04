@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,11 +29,10 @@ func TestSupervisorCaptureTurnCheckpoint(t *testing.T) {
 	gitRun(t, wt, "commit", "-q", "-m", "initial")
 	headSHA := gitRun(t, wt, "rev-parse", "HEAD")
 
-	sup := &Supervisor{
+	sup := newTestSupervisor(t, &Supervisor{
 		Home:      root,
 		Worktrees: worktree.Maker{Root: root},
-		Logger:    slog.New(slog.DiscardHandler),
-	}
+	})
 
 	offer := nodeproto.Offer{
 		DispatchID: "dsp_1",
