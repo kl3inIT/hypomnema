@@ -3625,12 +3625,12 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 6 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 7 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
     - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
-      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}`
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off]` (`PUT /integrations/mcp/connections/{name}`
       with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
       signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
       <name>`. The
@@ -3766,7 +3766,77 @@ flowchart LR
       file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
       reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
       permissions and remote files never enter runtime skill directories.
-    - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
+    - A server's events (step 7, decision 20; `integration/mcpevents.go`, `mcpclient/events.go`,
+      `orchestration/mcpevents.go`) wake the Bots given it, each in the main chat it has; an event never makes a
+      chat. The owner turns them on per server, off until then (as Hermes and fast-agent opt in): `integrations mcp
+      add <name> --events on|off`, `events` of the API, the switch of the web's server dialog, the `events` column of
+      `connections`. The control plane is the client of the Events extension (SEP-3415,
+      `io.modelcontextprotocol/events`) in its webhook mode only, as OpenClaw's `mcp-events` and Hermes. A pass at
+      start, when a server is added or changed, and when the first refresh is due (the loop sleeps until then, a
+      minute at most) subscribes each server whose events are on, that advertises the extension in 2026-07-28, and
+      that at least one Bot that may use it (`Bot.MayUse`, the rule its tools are listed by) and has a main chat can
+      be woken for, **once for each** event type it delivers by webhook whose `inputSchema` takes no arguments, with
+      the server's own credential: one subscription a type and server, whichever Bots it wakes, so a server that
+      takes one subscription a credential (`ResourceExhausted`) serves every Bot. `events/subscribe` carries
+      `Mcp-Name`, the callback `<public URL>/api/v1/integrations/mcp/events/<name>/<binding>` and a `whsec_` secret of
+      32 random bytes; the binding and the secret are sealed with the server's address and headers in
+      `conn-mcp-<name>` before the first subscribe, which the server verifies with a signed challenge, and a new
+      address or credential makes new ones. Each subscription is kept by its binding and type in
+      `mcp_event_subscriptions`, with its cursor, or without one for a type that does not replay. It asks for an
+      hour and refreshes at 80% of the lifetime granted, a minute before its end at the latest, and at its half for
+      a lifetime shorter than that; a failure is tried again after 30 s doubling to an hour, and a type the server
+      refuses for good is left out. Which Bots an event wakes is read as it arrives, so a grant taken or given
+      changes no subscription while one Bot is left; a pass that finds the events off, no Bot left to wake, or the
+      extension gone (then without any `events/*` request) ends the subscriptions while the credential is still in
+      the vault; removing the server does so first, from the subscriptions kept, so after a restart too. Without an
+      https public URL nothing is subscribed. The receiver (`POST` on that path, no session) refuses a body over
+      256 KiB (413), anything that is not uncompressed JSON (415), a binding that is not the server's, a server
+      whose events are off, or one no Bot with a main chat is given (410), and a Standard Webhooks signature that
+      does not verify over the raw body within five minutes (401); it echoes a verification's challenge, keeps a
+      gap's cursor and drops a terminated type until the next pass. An event is written as a wake-up in the main
+      chat of each Bot given the server that has one, and kept by the server, the Bot, the type and the `eventId` in
+      `mcp_event_deliveries`, with its cursor, in one transaction (`orchestration.DeliverMCPEvent`): a retry, a
+      replay from the cursor after a restart, or the same event twice wakes no Bot again (2xx is answered once it
+      is kept; 503 asks for a retry). The wake-up shows the event inside an `<mcp-event>` tag only the control plane
+      closes (fast-agent's), its data as JSON with the server's headers, tokens and signing secret hidden by the
+      tool results' redactor, escaped, then cut at 32 KiB, and says it is untrusted data that allows nothing. A
+      server wakes each Bot at most 20 times an hour, counted by the server and the Bot in `mcp_event_deliveries`,
+      which no grant change, switch or subscription change deletes (a week's rows are kept); an event over that is
+      kept and acknowledged, and the next wake-up says how many were skipped. The status's `events` (`integrations
+      mcp list`, the API's `mcp.events`, the "Events" line of the web's server card, read again every two seconds
+      while pending) says off, pending, no_bot (with the Bots that have no main chat), unsupported, subscribed with
+      the types and the Bots it wakes, or error with its reason (the server refused every type, or a subscribe
+      failed), when the first subscription ends, and the events delivered and skipped since the start. Poll and push
+      delivery (`events/poll`, `events/stream`) are not built.
+    - **Apps** (decision 19; MCP Apps, `io.modelcontextprotocol/ui`, read at modelcontextprotocol/ext-apps 87bcdc8,
+      `specification/2026-01-26/apps.mdx` and `draft/apps.mdx`). The client declares the extension with the type
+      `text/html;profile=mcp-app` (`mcpclient/apps.go`). A tool whose `_meta.ui.resourceUri` (or the older
+      `_meta["ui/resourceUri"]`) is a `ui://` address has an app; a tool whose `visibility` leaves out `model` is not
+      listed to agents, and one that leaves out `app` is not callable from its page. When a Bot's pi (not a worker)
+      calls such a tool, the control plane answers the agent as for any tool and, after, reads the page with
+      `resources/read` from the same server with the same credential: exactly one content of that type, at most
+      2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from the
+      content or else the resource listing. Another type, a larger page or none at the address is logged
+      (`agentapi.mcp_app_refused`) and changes nothing of the tool's result. A page shown is kept with the call's
+      arguments and result (at most 6 MiB in all) in `mcp_apps`, its HTML once by SHA-256 in `mcp_app_pages`, and a
+      system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as long as the chat and
+      is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
+      /chats/{id}/mcp-apps/{app}` gives the app and a token address `/api/v1/mcp-app-frames/<token>` (an hour after
+      its last use, as an artifact's frame), which serves the HTML with a header policy `sandbox allow-scripts
+      allow-forms`, `default-src 'none'`, inline script and style, the declared https/wss origins only, never
+      `'self'`, `frame-ancestors 'self'`; the frame has the same `sandbox` attribute and no `allow-same-origin`, so
+      its origin is opaque and it reaches no cookie, storage or API of the web client. The bridge is the
+      extension's `AppBridge` over `PostMessageTransport` (only the frame's own window is heard; an unknown request
+      is "method not found"): `ui/initialize` (inline only, the chat's width, a height of 80 to 4000 px),
+      then the tool's input and result, `size-changed`, `ui/open-link` (http(s) only, after the owner confirms,
+      in a new tab without referrer) and `tools/call`. A page's tool call goes to `POST
+      /chats/{id}/mcp-apps/{app}/tools/call` and is made by the control plane as the chat's Bot
+      (`agentapi.CallMCPApp`): only a tool of the app's own server that the Bot is still given, that the server's
+      include and exclude lists let through and whose visibility includes `app`, decided by the owner's allow, ask
+      or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
+      `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
+      (camera, microphone), and a rate limit on a page's calls.
+    - Not built yet (#1772, step 9): Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -4694,8 +4764,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
   `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
   on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
-  active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
-  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
+  connected node in the pool with the fewest accounts of its runtime (a drained node still lends its address, issue
+  #1945), and keeps it (sticky); the owner may fix one
+  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed or out of the
   pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
   account whose node is unreachable is not cooled (the node failed, not the account; issue #1950, from 9router-go's
   `failoverWithoutPark`) and the next account is tried; it never goes direct, and when none can carry the request the
@@ -4717,7 +4788,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`gateway_antigravity_modes`): `agy`, the default with no row (owner, 2026-12-04), or `direct`, the Cloud Code call
   above. Both use the same accounts, their tokens, their order and their waits, so switching needs no new sign-in. On
   agy the gateway picks the account as before, refreshes its token when it ends within 30 minutes
-  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, one
+  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is connected, one
   not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
   `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
@@ -8059,7 +8130,9 @@ The owner's commands:
   For a head with no Task branch or recorded worker push in that repository, the delivery queues
   `success` with “no review needed.” A quick Task gets the same exemption if its Dispatch reported
   publishing that exact head on its branch (`dispatch_effects` `git_push`), including quick docs
-  changes. On success, a quick Task is kept in `no_review_requests` so the follower can still find
+  changes, unless an earlier non-quick, non-reviewer Task also reported a push to that branch: a
+  quick Task waives nothing it continues, so the head stays pending and the control plane starts its
+  reviewer from the quick Task (`BranchHasReviewableWork`; PR #1979). On success, a quick Task is kept in `no_review_requests` so the follower can still find
   the PR after the Run finishes. A new head pushed by another Task follows that Task's review
   requirements.
   Each status is queued in `review_statuses` by PR URL and full SHA, with any deciding Task and the
