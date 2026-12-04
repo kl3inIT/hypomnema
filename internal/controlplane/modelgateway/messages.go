@@ -493,8 +493,11 @@ func (s *Server) relayFromChat(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	scanner.Buffer(*scanBuf, maxEventBytes)
 
 	stream := claude.NewFromChatStream(id, model)
 	sent := 0
@@ -666,8 +669,11 @@ func (s *Server) relayMessages(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	scanner.Buffer(*scanBuf, maxEventBytes)
 
 	var (
 		usage                 claude.PassUsage
