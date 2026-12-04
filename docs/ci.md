@@ -18,8 +18,9 @@ A failed or cancelled job makes the gate fail.
 
 Race shards restore their own Go build caches and populate them on main. The
 Playwright jobs restore the pnpm store and the headless Chromium cache. The
-setup-web action first checks that `pnpm --version` matches web/package.json's
-`packageManager` and fails with that cause when it does not (#1773). When a
+setup-web action installs the pinned pnpm release binary directly from GitHub
+Releases, checks that `pnpm --version` matches web/package.json's
+`packageManager`, and fails with that cause when it does not (#1773). When a
 failed shard outlives the web artifact, rerun all jobs to rebuild the artifact.
 
 To rehearse the main checks against a CI branch, use
