@@ -54,3 +54,23 @@ func TestAnAdoptedTurnKeepsBackgroundHoldAndPendingFinish(t *testing.T) {
 	assert.Equal(t, before.toolCalls, after.toolCalls)
 	assert.Equal(t, before.wait, after.wait)
 }
+
+// Scenario: Claude Code exits on an organization that refuses subscription OAuth (issue #1915). Retrying cannot help,
+// so the exit is needs_auth and the task blocks at once, not three worker_error retries.
+func TestASubscriptionDisabledExitNeedsAuth(t *testing.T) {
+	t.Parallel()
+
+	for _, result := range []string{
+		"Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead.",
+		"This organization has been disabled.",
+		"OAuth is currently not allowed for this organization.",
+	} {
+		var res event
+		raw, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "result": result})
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &res))
+
+		got := (&turn{result: &res}).Outcome(nodeproto.Exit{Kind: "exited"})
+		assert.Equal(t, "needs_auth", got.Class, result)
+	}
+}

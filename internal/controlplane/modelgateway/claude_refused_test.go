@@ -32,6 +32,10 @@ const (
 		`"message":"This organization has been disabled."},"request_id":"req_fake"}`
 	claudeOAuthNotAllowed = `{"type":"error","error":{"type":"permission_error",` +
 		`"message":"OAuth authentication is currently not allowed for this organization."},"request_id":"req_fake"}`
+	claudeOAuthNotAllowedCode = `{"type":"error","error":{"type":"permission_error","message":"Forbidden",` +
+		`"details":{"error_code":"oauth_not_allowed_for_organization"}},"request_id":"req_fake"}`
+	claudeOtherForbidden = `{"type":"error","error":{"type":"permission_error",` +
+		`"message":"Request not allowed"},"request_id":"req_fake"}`
 	claudeInvalidToken = `{"type":"error","error":{"type":"authentication_error",` +
 		`"message":"Invalid bearer token"},"request_id":"req_fake"}`
 	claudeRateLimited = `{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"}}`
@@ -124,8 +128,18 @@ func TestAClaudeAccountRefusedForGoodIsTakenOff(t *testing.T) {
 			answers: []claudeAnswer{{http.StatusUnauthorized, claudeInvalidToken}},
 		},
 		{
-			name:    "an organization's policy refuses OAuth",
+			name:    "an organization's policy refuses OAuth, by its code",
+			answers: []claudeAnswer{{http.StatusForbidden, claudeOAuthNotAllowedCode}},
+			off:     true, reason: "permission_error oauth_not_allowed_for_organization: Forbidden",
+		},
+		{
+			name:    "an organization's policy refuses OAuth, in words",
 			answers: []claudeAnswer{{http.StatusForbidden, claudeOAuthNotAllowed}},
+			off:     true, reason: "permission_error: OAuth authentication is currently not allowed for this organization.",
+		},
+		{
+			name:    "another 403 rests",
+			answers: []claudeAnswer{{http.StatusForbidden, claudeOtherForbidden}},
 		},
 		{
 			name:    "a rate limit",

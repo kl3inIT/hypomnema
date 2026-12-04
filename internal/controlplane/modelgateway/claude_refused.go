@@ -30,8 +30,10 @@ import (
 // The account is taken off only while the token set refused is still its current one (orchestration.TakeAccountOff):
 // a 401 that comes back after the owner signed it in again records nothing.
 //
-// Everything else rests as before (claudeCool): another 401 or 403, such as an organization's policy refusing OAuth
-// (oauth_not_allowed_for_organization), a 429 and any server error. 9router-go reads every 401 and 403 as one
+//   - an organization whose policy refuses OAuth: a 403 permission_error whose code is
+//     oauth_not_allowed_for_organization or whose words say "not allowed for this organization" (issue #1915).
+//
+// Everything else rests as before (claudeCool): another 401 or 403, a 429 and any server error. 9router-go reads every 401 and 403 as one
 // credential failure that rests (internal/errclass/classify.go classifyType, classifyStatus): nothing there tells an
 // account gone, so this stays Claude's.
 
@@ -42,6 +44,13 @@ var claudeRevokedText = regexp.MustCompile(`^OAuth (?:access )?token has been re
 const (
 	claudeOrgDisabledText = "organization has been disabled"
 	claudeOrgDisabledCode = "organization_disabled"
+
+	// An organization whose policy refuses OAuth, inference included (an unassigned Team seat): OpenClaw's
+	// permanent auth patterns hold "not allowed for this organization" (src/agents/failover/message-patterns.ts:90-97),
+	// OmniRoute reads the code as a refusal of every OAuth call (open-sse/services/usage/claude.ts:404-416) and sub2api
+	// disables the account on a 403 (ratelimit_service.go handle403).
+	claudeOAuthNotAllowedCode = "oauth_not_allowed_for_organization"
+	claudeOAuthNotAllowedText = "not allowed for this organization"
 )
 
 // claudeRefusedForGood reports whether an answer of Anthropic's refuses its account for good, and its code and short
@@ -85,7 +94,9 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
 
 		return reason, stood && auth && claudeRevokedText.MatchString(message)
 	case http.StatusForbidden:
-		disabled := code == claudeOrgDisabledCode || strings.Contains(strings.ToLower(message), claudeOrgDisabledText)
+		lower := strings.ToLower(message)
+		disabled := code == claudeOrgDisabledCode || strings.Contains(lower, claudeOrgDisabledText) ||
+			code == claudeOAuthNotAllowedCode || strings.Contains(lower, claudeOAuthNotAllowedText)
 
 		return reason, e.Type == "permission_error" && disabled
 	default:
