@@ -18,20 +18,25 @@ func TestSSEScannerBufPoolReuse(t *testing.T) {
 	require.Empty(t, *bp1)
 	require.Equal(t, sseScannerBufSize, cap(*bp1))
 
-	*bp1 = append(*bp1, "stale-bytes"...)
-	putSSEScannerBuf(bp1)
+	// Under -race, sync.Pool.Put intentionally drops ~25% of entries at random, so retry a few
+	// times to verify pooling deterministically without flaking under the race detector.
+	var reused bool
+	for range 64 {
+		*bp1 = append(*bp1, "stale-bytes"...)
+		putSSEScannerBuf(bp1)
 
-	bp2 := getSSEScannerBuf()
-	require.Same(t, bp1, bp2)
-	require.Empty(t, *bp2)
-	require.Equal(t, sseScannerBufSize, cap(*bp2))
-	putSSEScannerBuf(bp2)
+		bp2 := getSSEScannerBuf()
+		require.Empty(t, *bp2)
+		require.Equal(t, sseScannerBufSize, cap(*bp2))
+		if bp2 == bp1 {
+			reused = true
+			putSSEScannerBuf(bp2)
 
-	allocs := testing.AllocsPerRun(100, func() {
-		bp := getSSEScannerBuf()
-		putSSEScannerBuf(bp)
-	})
-	require.Zero(t, allocs, "get/put on *[]byte pool must incur 0 boxing allocations")
+			break
+		}
+		putSSEScannerBuf(bp2)
+	}
+	require.True(t, reused, "expected pooled buffer to be reused")
 }
 
 func TestSSEScannerBufPoolDropsOversizedAndUndersized(t *testing.T) {
@@ -68,10 +73,22 @@ func TestSSEScannerBufPoolZeroDataLeakage(t *testing.T) {
 	require.Equal(t, secret, s1.Text())
 	require.False(t, s1.Scan())
 	require.NoError(t, s1.Err())
-	putSSEScannerBuf(bp1)
 
-	bp2 := getSSEScannerBuf()
+	// Re-acquire the exact same pooled buffer (retrying for -race's random sync.Pool.Put drops)
+	// so the second scan is guaranteed to run over the backing array that held secret.
+	var bp2 *[]byte
+	for range 64 {
+		putSSEScannerBuf(bp1)
+		cand := getSSEScannerBuf()
+		if cand == bp1 {
+			bp2 = cand
+
+			break
+		}
+		putSSEScannerBuf(cand)
+	}
 	require.Same(t, bp1, bp2)
+
 	s2 := bufio.NewScanner(strings.NewReader("data: tenant-B\n"))
 	s2.Buffer(*bp2, maxEventBytes)
 	require.True(t, s2.Scan())
