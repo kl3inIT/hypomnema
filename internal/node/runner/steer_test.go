@@ -64,7 +64,7 @@ func TestSupervisorSteerFIFODedupAndFallback(t *testing.T) {
 	turn := &steerTestTurn{accept: true}
 	rep := &steerTestReporter{ch: make(chan nodeproto.MessageAck, 8)}
 	w := &Worker{id: "dsp_1", r: rep, turn: turn}
-	sup := &Supervisor{jobs: map[string]*Worker{"dsp_1": w}}
+	sup := newTestSupervisor(t, &Supervisor{jobs: map[string]*Worker{"dsp_1": w}})
 
 	sup.Steer("dsp_1", nodeproto.SteerMessage{ID: "m1", Seq: 1, DispatchID: "dsp_1", Body: "first"})
 	sup.Steer("dsp_1", nodeproto.SteerMessage{ID: "m1", Seq: 1, DispatchID: "dsp_1", Body: "first"}) // duplicate
