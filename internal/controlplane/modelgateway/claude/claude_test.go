@@ -741,6 +741,61 @@ func TestBuildRequestTranslatesThinking(t *testing.T) {
 	}
 }
 
+// Scenario: a model that refuses sampling settings gets no temperature or
+// top_p, with or without thinking; older models keep their behavior.
+func TestBuildRequestSamplingByModel(t *testing.T) {
+	t.Parallel()
+
+	const sampling = `"temperature":0.3,"top_p":0.9`
+
+	tests := []struct {
+		name, model, extra string
+		temperature, topP  any // nil: absent
+	}{
+		{name: "opus 5.5", model: "claude-opus-5-5", extra: sampling},
+		{name: "opus 5.5 thinking", model: "claude-opus-5-5", extra: sampling + `,"reasoning_effort":"high"`},
+		{name: "opus 4.7 dotted", model: "claude-opus-4.7", extra: sampling},
+		{name: "opus 4.8", model: "claude-opus-4-8", extra: sampling + `,"reasoning_effort":"high"`},
+		{name: "sonnet 5.5", model: "claude-sonnet-5-5", extra: sampling},
+		{name: "haiku 5.5 dotted", model: "Claude-Haiku-5.5", extra: sampling},
+		{name: "fable 5", model: "claude-fable-5-2", extra: sampling},
+		{name: "mythos 5", model: "claude-mythos-5", extra: sampling},
+		{name: "opus 4.6 keeps both", model: "claude-opus-4-6", extra: sampling,
+			temperature: 0.3, topP: 0.9},
+		{name: "opus 4.6 thinking pins temperature", model: "claude-opus-4-6",
+			extra: sampling + `,"reasoning_effort":"high"`, temperature: 1.0},
+		{name: "sonnet 4.5 keeps both", model: "claude-sonnet-4-5-20250929", extra: sampling,
+			temperature: 0.3, topP: 0.9},
+		{name: "sonnet 4.5 thinking pins temperature", model: "claude-sonnet-4-5-20250929",
+			extra: sampling + `,"reasoning_effort":"high"`, temperature: 1.0},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			built, err := claude.BuildRequest(
+				[]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],`+tc.extra+`}`),
+				claude.Options{Model: tc.model, Plain: true})
+			require.NoError(t, err)
+
+			body := decode(t, built)
+
+			if tc.temperature == nil {
+				assert.NotContains(t, body, "temperature")
+			} else {
+				assert.Equal(t, tc.temperature, body["temperature"])
+			}
+
+			if tc.topP == nil {
+				assert.NotContains(t, body, "top_p")
+			} else {
+				assert.Equal(t, tc.topP, body["top_p"])
+			}
+		})
+	}
+}
+
 // event wraps a Messages SSE payload as one data frame.
 func msg(payload string) []byte { return []byte(payload) }
 

@@ -43,6 +43,28 @@ func adaptive(model string) bool {
 	return false
 }
 
+// noSamplingModels are the parts of a model's name marking a model that
+// refuses temperature, top_p and top_k ("`temperature` is deprecated for this
+// model"): Opus 4.7+/5.x, Sonnet 5.x, Haiku 5.5, Fable 5.x, Mythos 5.x (pi
+// anthropic.ts:67-78; OpenClaw requiresClaudeDefaultSampling). Opus and
+// Sonnet 4.6 and older keep them.
+var noSamplingModels = []string{
+	"haiku-5-5", "sonnet-5", "opus-4-7", "opus-4-8", "opus-5", "fable-5", "mythos-5",
+}
+
+// supportsSampling reports whether a model accepts temperature and top_p.
+func supportsSampling(model string) bool {
+	name := strings.ReplaceAll(strings.ToLower(model), ".", "-")
+
+	for _, part := range noSamplingModels {
+		if strings.Contains(name, part) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // hasXHigh reports whether an adaptive model offers the xhigh effort: the 4.6
 // models lack it (9router-go thinking_levels.go levelClaudeNoXHigh).
 func hasXHigh(model string) bool {
@@ -95,7 +117,7 @@ func applyThinking(body item, model, effort string, outputConfig item, hasSampli
 
 	// A sampling setting and thinking cannot both stand: Anthropic wants
 	// temperature 1 and no top_p then.
-	if hasSampling {
+	if hasSampling && supportsSampling(model) {
 		body["temperature"] = 1.0
 		delete(body, "top_p")
 	}

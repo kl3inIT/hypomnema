@@ -128,13 +128,15 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
 	applyResponseFormat(body, opt.Model, in.ResponseFormat, in.OutputConfig)
 
-	if in.Temperature != nil {
+	sampling := supportsSampling(opt.Model)
+
+	if in.Temperature != nil && sampling {
 		if _, pinned := body["temperature"]; !pinned {
 			body["temperature"] = *in.Temperature
 		}
 	}
 
-	if in.TopP != nil {
+	if in.TopP != nil && sampling {
 		if _, thinking := body["thinking"]; !thinking {
 			body["top_p"] = *in.TopP
 		}
