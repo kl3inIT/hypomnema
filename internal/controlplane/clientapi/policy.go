@@ -164,6 +164,7 @@ var policies = map[string]policy{
 	"GetSecretValue":            {scope: scopeOwner},
 	"PutSecret":                 {scope: scopeOwner},
 	"DeleteSecret":              {scope: scopeOwner},
+	"ListSecretReads":           {scope: scopeOwner},
 	"PutGitHostConnection":      {scope: scopeOwner},
 	"DeleteGitHostConnection":   {scope: scopeOwner},
 	"PutIntegrationClient":      {scope: scopeOwner},
