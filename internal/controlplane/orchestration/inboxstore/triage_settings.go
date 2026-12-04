@@ -138,7 +138,7 @@ func checkTriageSettings(s TriageSettings) (TriageSettings, error) {
 
 // TriageSettings returns the owner's triage filter settings, or DefaultTriageSettings when never saved.
 func (s *Store) TriageSettings(ctx context.Context) (TriageSettings, error) {
-	row, err := store.New(s.db).GetInboxTriageSettings(ctx)
+	row, err := s.read().GetInboxTriageSettings(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DefaultTriageSettings(), nil
 	}

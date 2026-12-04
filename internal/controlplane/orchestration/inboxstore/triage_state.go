@@ -92,7 +92,7 @@ func (s *Store) TriageState(ctx context.Context, routineID string) (TriageState,
 		return TriageState{}, fmt.Errorf("%w: routine id is required", storeerr.ErrInvalid)
 	}
 
-	row, err := store.New(s.db).GetInboxTriageState(ctx, routineID)
+	row, err := s.read().GetInboxTriageState(ctx, routineID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TriageState{Sources: map[string]TriageSourceState{}}, nil
 	}
