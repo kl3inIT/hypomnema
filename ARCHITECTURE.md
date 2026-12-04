@@ -3568,7 +3568,7 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 5 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 6 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
@@ -3591,7 +3591,7 @@ flowchart LR
       tool names and the include/exclude filter. Edit keeps the label and leaves the stored header values
       write-only. The card uses the existing owner actions API and approval choices. OAuth opens the server's
       authorization page and waits for the existing callback.
-    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
+    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` at commit `723d70e8`, notice in
       `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
       `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server
       answers only that, as the SDK's `Client.Connect` does. A server's request for input (MRTR, `resultType:
@@ -3607,7 +3607,7 @@ flowchart LR
       edit that keeps a server's address and auth keeps its issuer and the client its sign-in was made with, so its
       sign-in; a change of address or auth forgets them, since the new one may have another authorization server and
       another grant.
-    - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so pinned at v1.9.0 and
+    - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so the SDK is pinned and
       covered by the tests of `mcpclient` and `integration` against a fake authorization server). Discovery reads
       the server's 401 `WWW-Authenticate`: the `resource_metadata` it names (RFC 9728), else the well-known address
       at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
@@ -3697,7 +3697,19 @@ flowchart LR
       pages within the same item bound as the tool inventory. Results are credential-redacted JSON in a tool
       text block marked as untrusted, limited to 64 KiB of JSON. Prompt roles stay inside that data. Protocol
       metadata is dropped and binary bodies are omitted.
-    - Not built yet (#1772, steps 6 to 9): skills, events, apps and Context7 on zm.
+    - A server advertising SEP-2640 skills and resources offers `<label>__list_skills` and `<label>__get_skill`.
+      These use the same Connection grants, filters and action approvals as the other capabilities.
+      Listing gives candidate metadata from `skills/list`, with names scoped by server label and qualified by
+      URI when a name repeats. Getting a candidate by name or SKILL.md URI uses `skills/get` and reads its
+      static files from the same server through `resources/read`. The control plane accepts bundles up to
+      SEP-2640's 512 files and 16 MiB, checks each file's SHA-256 digest and the SKILL.md frontmatter before
+      returning any of its text, and returns at most 64 KiB of redacted JSON to the model. Only SKILL.md is
+      decoded as text; a supporting file served as a blob is omitted as binary, as are other resource blobs.
+      The streamable HTTP transport bounds one SSE event at 4/3 of 16 MiB plus an envelope, since base64 puts a
+      file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
+      reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
+      permissions and remote files never enter runtime skill directories.
+    - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -4612,6 +4624,38 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   refreshes and post-login checks leave through the account's node too (subscription's `WithEgress`). The accounts
   page shows each account's node and tests it through `POST /gateway/egress/accounts/{id}/test`, which returns the
   address the provider would see; `hypomnema gateway egress` sets the switch, a node's place and an account's binding.
+- Antigravity through the official agy CLI on the nodes (issue #1867; ported from 9router-go's agy-acp provider,
+  `internal/acp/agy/*` and `internal/proxy/executor/agy_acp.go`, with Orca's launch, quota notices and usage reading,
+  `src/main/antigravity`, `src/main/acp/acp-dialects/antigravity-*.ts`,
+  `src/main/rate-limits/providers/antigravity/antigravity-usage-*.ts`). Each Antigravity provider has a mode
+  (`gateway_antigravity_modes`): `agy`, the default with no row (owner, 2026-12-04), or `direct`, the Cloud Code call
+  above. Both use the same accounts, their tokens, their order and their waits, so switching needs no new sign-in. On
+  agy the gateway picks the account as before, refreshes its token when it ends within 30 minutes
+  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, the
+  one running the fewest turns first (four places each): it asks on the node's socket (`agy_open`), the node presents
+  `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
+  `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
+  2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
+  account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
+  no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
+  one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --dangerously-skip-permissions` worker per account
+  home (at most four, idle 5 minutes, handshake 30 s, 32 waiters for 30 s; a changed token pair replaces the worker),
+  refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` with the client's tools on a loopback MCP
+  bridge, `session/set_model` (agy ignores `session/new`'s model) and `session/prompt`, folding the conversation into
+  one labelled prompt after a gateway preamble; a call of one of the client's tools ends the turn as OpenAI's
+  `tool_calls` and cancels the prompt, and the tool's result sent back is given to agy by name. agy reports faults as
+  `⚠` text then `end_turn`: the leading text is held until real output, and a fault line is classified (auth, quota
+  with its "Resets in", ban or licence, refusal, unknown model, stall after two nudges for a "checking in the
+  background" line). The gateway maps them to the direct path's handling: a quota waits for the reset (or 30 minutes),
+  a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
+  account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
+  status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
+  is a 503 and nothing rests. agy reports no token usage: the request is recorded with the gateway's estimate. Text
+  only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
+  on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
+  The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
+  of the fleet's agent CLIs (below); `hypomnema gateway antigravity-mode` and the Antigravity card's "Served by" set
+  the mode.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
@@ -8011,7 +8055,8 @@ Node (`internal/node`):
   the control plane records them as at hello. A release file that is no archive is the command itself; a release
   file may be up to 512 MB (omp's is 286 MB), or the size the control plane names with it. An older node is not
   told: it would fetch omp every 5 minutes and fail.
-- The node keeps its own copies of the four agent CLIs, Claude Code, Codex, omp and opencode, not pi
+- The node keeps its own copies of the agent CLIs, Claude Code, Codex, omp and opencode, and agy, which serves the
+  gateway's Antigravity turns (issue #1867), not pi
   (`internal/node/agentcli`, issue #919, after Orca's managed runtimes and OpenMausBot's engine updates). A tool the
   control plane names with one of their names is installed by it, not as an Integration's tool: into
   `tools/<name>/.download-*/`, checked there, then renamed whole to `tools/<name>/<version>/`. The checks are the
@@ -8055,7 +8100,9 @@ Node (`internal/node`):
   omp's GitHub release `vX.Y.Z` and `SHA256SUMS.txt`; opencode's `@opencode/cli` `latest` on npm and each
   system's `@opencode/cli-<target>` package, its `dist.integrity` SHA-512 as hex and the tarball's size from a
   HEAD, else from a ranged GET's `Content-Range` (npm answers a HEAD without a length; Orca's
-  `runtime-download-size.ts`). A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
+  `runtime-download-size.ts`); agy's manifest for each platform, as its installer reads it
+  (`<release server>/manifests/<os>_<arch>.json`: version, a `.tar.gz` whose `antigravity` is the command, and its
+  SHA-512), every platform naming the same version, 1.5.5 or later (issue #1867). A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
   with GitHub's own asset digest fails the lookup. A failed or slow lookup keeps the last good release and records
   why (`agent_clis.lookup_error`). Each release found is kept in `agent_cli_releases` with its files by system, and
   this release's own pins of omp and opencode are kept there at start. Nodes are told, at hello and in each
@@ -9609,6 +9656,7 @@ internal/node/runner      the Supervisor: every worker's shim, journal and offse
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
 internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
+internal/node/agy         the official Antigravity CLI for the gateway: warm `agy acp` workers per account home, the MCP bridge of the client's tools, `agy -p /usage`
 internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface

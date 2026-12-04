@@ -20,7 +20,7 @@ import (
 // DecisionOrder is the order a decision request that names no model asks the decision models in: the owner's,
 // else the default (decisionOrder).
 func (s *Service) DecisionOrder(ctx context.Context) ([]string, error) {
-	order, err := store.New(s.db).ListGatewayDecisionModels(ctx)
+	order, err := s.read().ListGatewayDecisionModels(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading the decision order: %w", err)
 	}
@@ -96,7 +96,7 @@ func (s *Service) DecisionCounts(
 		return out, nil
 	}
 
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("reading the decision counts: %w", err)
 	}
