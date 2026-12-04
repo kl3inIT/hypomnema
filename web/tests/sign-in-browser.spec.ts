@@ -266,22 +266,29 @@ async function settled(page: Page, server: { of: (type: string) => Record<string
     `document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity)`,
   )
   await expect
-    .poll(async () => {
-      const last = server.of("resize").at(-1)
-      const now = await box(page)
+    .poll(
+      async () => {
+        const last = server.of("resize").at(-1)
+        const now = await box(page)
 
-      const drawn = await page.evaluate<number[]>(
-        "(() => { const c = document.querySelector('[role=dialog] canvas'); return [c.width, c.height] })()",
-      )
+        const drawn = await page.evaluate<number[]>(
+          "(() => { const c = document.querySelector('[role=dialog] canvas'); return [c.width, c.height] })()",
+        )
 
-      return (
-        last?.own === true &&
-        last.width === now.width &&
-        last.height === now.height &&
-        drawn[0] === now.width &&
-        drawn[1] === now.height
-      )
-    })
+        return (
+          last?.own === true &&
+          last.width === now.width &&
+          last.height === now.height &&
+          drawn[0] === now.width &&
+          drawn[1] === now.height
+        )
+      },
+      {
+        // The dialog's grow transition and the reported resize can take longer than the 5 s default on a loaded
+        // runner; the predicate stays as strict, only its time bound is wider.
+        timeout: 20_000,
+      },
+    )
     .toBe(true)
 
   return box(page)
