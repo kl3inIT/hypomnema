@@ -529,7 +529,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       const hidden = request.method() === "PUT"
       calls.push(call)
 
-      const owner = providers.find((p) => p.name === id)
+      const owner = providerList.find((p) => p.name === id)
       if (!owner) return json({ code: "not_found", message: `not found: provider ${id}` }, 404)
 
       owner.hidden_models = hidden
