@@ -552,6 +552,12 @@ type Event struct {
 	CreatedAt  int64
 }
 
+type GatewayAntigravityMode struct {
+	Provider  string
+	Mode      string
+	UpdatedAt int64
+}
+
 type GatewayAudioProvider struct {
 	Provider    string
 	Off         int64
@@ -777,6 +783,18 @@ type InboxChatRead struct {
 	ChatID      string
 	Reads       int64
 	SetAt       int64
+}
+
+type InboxTriageSetting struct {
+	ID           int64
+	SettingsJson string
+	UpdatedAt    int64
+}
+
+type InboxTriageState struct {
+	RoutineID string
+	StateJson string
+	UpdatedAt int64
 }
 
 type IntegrationClient struct {
@@ -1225,6 +1243,7 @@ type Routine struct {
 	UpdatedAt      int64
 	Access         string
 	ResumeRunID    sql.NullString
+	BuiltinCheck   string
 }
 
 type RoutineGrant struct {
@@ -1256,6 +1275,7 @@ type RoutineRun struct {
 	ScriptText     string
 	TimeoutSeconds int64
 	ResumesRunID   sql.NullString
+	BuiltinCheck   string
 }
 
 type Run struct {

@@ -36,6 +36,7 @@ import {
   getAccountLimits,
   hideProviderModel,
   setGatewayEgressNode,
+  setGatewayAntigravityMode,
   setGatewayEgressProvider,
   showProviderModel,
   testAccountEgress,
@@ -198,11 +199,15 @@ export function useDecisions() {
   return useQuery({ ...getDecisionsOptions(), refetchInterval: 30_000 })
 }
 
-// useShowDecisions shows the models the server answered a change with: the body of their read.
+// useShowDecisions shows the models the server answered a change with: the body of their read, cancelling any
+// in-flight GET so a stale poll cannot overwrite the saved order.
 export function useShowDecisions() {
   const queryClient = useQueryClient()
 
-  return (decisions: Decisions) => queryClient.setQueryData(getDecisionsQueryKey(), decisions)
+  return async (decisions: Decisions) => {
+    await queryClient.cancelQueries({ queryKey: getDecisionsQueryKey(), exact: true })
+    queryClient.setQueryData(getDecisionsQueryKey(), decisions)
+  }
 }
 
 // The audio providers and each kind's order. A key's rest ends on its own, so they are read again now and then while
@@ -284,6 +289,17 @@ export function useSetProviderEgress() {
   return useMutation({
     mutationFn: ({ provider, enabled }: { provider: string; enabled: boolean }) =>
       setGatewayEgressProvider({ path: { provider }, body: { enabled } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useSetAntigravityMode serves an Antigravity provider by agy on the nodes or by the direct call (issue #1867).
+export function useSetAntigravityMode() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ provider, mode }: { provider: string; mode: "agy" | "direct" }) =>
+      setGatewayAntigravityMode({ path: { provider }, body: { mode } }),
     onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
   })
 }

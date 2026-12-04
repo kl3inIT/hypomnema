@@ -47,6 +47,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
@@ -330,11 +332,13 @@ func Migrate(ctx context.Context, cfg Config, stdout io.Writer) error {
 func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	logger := platform.NewLogger(stdout, cfg.Log, binary)
 
-	db, err := sqlite.Open(ctx, cfg.Database)
+	pool, err := sqlite.OpenDB(ctx, cfg.Database)
 	if err != nil {
 		return err
 	}
-	defer db.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+	defer pool.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+
+	db, readDB := pool.WriteDB(), pool.ReadDB()
 
 	if err := orchestration.CheckSchema(ctx, db); err != nil {
 		return err
@@ -343,6 +347,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithReadDB(readDB),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
 	publishBuiltinSkills(ctx, svc, logger)
 
@@ -351,9 +356,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer cancel(nil)
 
 	mux := http.NewServeMux()
-	platform.RegisterHealth(mux, sqlite.Ready(db), logger)
+	platform.RegisterHealth(mux, sqlite.Ready(readDB), logger)
 	referrers := secretReferrers(svc)
-	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers).WithReadDB(readDB)
 	svc.WithShareVault(secrets.Copies())
 
 	// The account each git host token belongs to is read at its host once, so workers commit as it (issue #991).
@@ -444,7 +449,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// list at once (issue #1752); its loop starts below.
 	vendor, servedLimits := gatewayVendorModels(subscriptions, svc, logger, "")
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
-		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
+		gatewaySecrets(secrets)).WithReadDB(readDB).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
@@ -475,6 +480,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer relayProxy.Close(ctx) //nolint:errcheck // Closing at shutdown.
 	egressResolver := gatewayegress.New(svc, nodes, egressProviderOf(svc), platform.SystemClock{}, cfg.EgressIPURL)
 	subscriptions.WithEgress(egressAccountDialer{resolver: egressResolver})
+	// Antigravity's turns and quota through agy on the nodes (issue #1867), while its provider's mode is agy.
+	agy := agyNodes{svc: svc, nodes: nodes}
+	subscriptions.WithAgyUsage(agyUsage{agyNodes: agy, subs: subscriptions, providerOf: egressProviderOf(svc),
+		logger: logger})
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -682,6 +691,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Speech:             voice,
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
+		Agy:                agy,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
@@ -804,10 +814,92 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
 	})
 
+	// Built-in Go pre-run check for the secretary's Inbox triage Routine (issue #1814).
+	triageCheck := inbox.NewTriageCheck(inbox.TriageCheckConfig{
+		Sources: func(ctx context.Context, botID string) ([]inbox.TriageSource, error) {
+			bot, err := svc.GetBot(ctx, botID)
+			if err != nil {
+				return nil, err
+			}
+
+			var out []inbox.TriageSource
+			for _, name := range []string{"zalo", "whatsapp", "telegram", "lark", "google"} {
+				conns, err := svc.ConnectionsOf(ctx, name)
+				if err != nil {
+					return nil, err
+				}
+
+				for _, c := range conns {
+					if !bot.MayUse(c) {
+						continue
+					}
+
+					switch c.Integration {
+					case "zalo", "whatsapp", "telegram":
+						out = append(out, inbox.TriageSource{Kind: "messaging", Service: c.Integration, Label: c.Label})
+					case "lark":
+						if c.User() {
+							out = append(out, inbox.TriageSource{
+								Kind: "lark", Account: orchestration.Use(c.Integration, c.Label), Label: c.Label,
+							})
+						}
+					case "google":
+						out = append(out, inbox.TriageSource{
+							Kind: "gmail", Account: orchestration.Use(c.Integration, c.Label), Label: c.Label,
+						})
+					}
+				}
+			}
+
+			out = append(out, inbox.TriageSource{Kind: "meetings"})
+
+			return out, nil
+		},
+		Settings: svc.Inbox().TriageSettings, State: svc.Inbox().TriageState, SaveState: svc.Inbox().SaveTriageState,
+		ChatReads: svc.Inbox().ChatReads, Messages: integrations.Messages, Chats: integrations.Chats,
+		LarkToken: larkToken,
+		GoogleToken: func(ctx context.Context, label string) (string, error) {
+			token, err := integrations.Token(ctx, integration.GoogleID, label)
+
+			return token.AccessToken, err
+		},
+		Meetings: func(ctx context.Context, since time.Time, limit int) ([]meetingstore.Meeting, error) {
+			all, err := svc.Meetings().List(ctx, "", 500)
+			if err != nil {
+				return nil, err
+			}
+
+			out := make([]meetingstore.Meeting, 0, min(len(all), limit))
+			for _, m := range all {
+				if len(out) >= limit {
+					break
+				}
+
+				changed := m.UpdatedAt
+				if m.Notes.WrittenAt != nil && m.Notes.WrittenAt.After(changed) {
+					changed = *m.Notes.WrittenAt
+				}
+
+				if !since.IsZero() && changed.Before(since) {
+					continue
+				}
+
+				out = append(out, m)
+			}
+
+			return out, nil
+		},
+		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
+		Client: &http.Client{Timeout: 30 * time.Second},
+	})
+
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
 		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		PreChecks: map[string]routines.PreCheck{
+			routinestore.BuiltinCheckInboxTriage: triageCheck,
+		},
 	})
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
