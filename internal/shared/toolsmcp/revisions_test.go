@@ -311,22 +311,22 @@ func TestAnIDSpelledWithAnEscapeIsAnswered(t *testing.T) {
 		_ = fromServer.Close()
 	}()
 
-	go func() {
-		// The id "a", spelled with an escape: a backslash, then u0061.
-		_, _ = fromClient.Write([]byte(initialize + `{"jsonrpc":"2.0","id":"` + `\` + `u0061","method":"ping"}` + "\n"))
-	}()
+	_, err := fromClient.Write([]byte(initialize))
+	require.NoError(t, err)
 
 	decoder := json.NewDecoder(toClient)
 
-	var answers []map[string]any
+	var initReply map[string]any
+	require.NoError(t, decoder.Decode(&initReply))
 
-	for len(answers) < 2 {
-		var msg map[string]any
-		require.NoError(t, decoder.Decode(&msg))
-		answers = append(answers, msg)
-	}
+	// The id "a", spelled with an escape: a backslash, then u0061.
+	_, err = fromClient.Write([]byte(`{"jsonrpc":"2.0","id":"` + `\` + `u0061","method":"ping"}` + "\n"))
+	require.NoError(t, err)
 
-	assert.Equal(t, "a", answers[1]["id"])
+	var pingReply map[string]any
+	require.NoError(t, decoder.Decode(&pingReply))
+
+	assert.Equal(t, "a", pingReply["id"])
 	require.NoError(t, fromClient.Close())
 
 	go func() { _, _ = io.Copy(io.Discard, toClient) }()
@@ -398,39 +398,61 @@ func TestAnUnknownRevisionTakenAsOlderStillHearsOfAChangedList(t *testing.T) {
 	toServer, fromClient := io.Pipe()
 	toClient, fromServer := io.Pipe()
 
+	done := make(chan error, 1)
+
 	go func() {
-		_ = toolsmcp.Serve(context.WithoutCancel(t.Context()), toServer, fromServer, changingTools())
+		done <- toolsmcp.Serve(context.WithoutCancel(t.Context()), toServer, fromServer, changingTools())
 		_ = fromServer.Close()
 	}()
 
-	t.Cleanup(func() { _ = fromClient.Close() })
+	t.Cleanup(func() {
+		_ = fromClient.Close()
+		_ = toClient.Close()
 
-	go func() {
-		_, _ = fromClient.Write([]byte(strings.Replace(initialize, "2025-11-25", "2099-01-01", 1) +
-			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
-			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory","arguments":{}}}` + "\n"))
-	}()
+		ended(t, done)
+	})
 
 	decoder := json.NewDecoder(toClient)
+
+	type rpcMsg struct {
+		ID     *int           `json:"id"`
+		Method string         `json:"method"`
+		Result map[string]any `json:"result"`
+	}
+
+	// Send initialize, tools/list, and tools/call sequentially: the SDK dispatches each incoming JSON-RPC request in
+	// its own goroutine, so pipelining tools/list and tools/call in one write lets tools/call race ahead of tools/list.
+	_, err := fromClient.Write([]byte(strings.Replace(initialize, "2025-11-25", "2099-01-01", 1)))
+	require.NoError(t, err)
+
+	var initReply rpcMsg
+	require.NoError(t, decoder.Decode(&initReply))
+	require.NotNil(t, initReply.ID)
+	require.Equal(t, 1, *initReply.ID)
+	assert.Equal(t, "2025-11-25", initReply.Result["protocolVersion"])
+
+	_, err = fromClient.Write([]byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"))
+	require.NoError(t, err)
+
+	var listReply rpcMsg
+	require.NoError(t, decoder.Decode(&listReply))
+	require.NotNil(t, listReply.ID)
+	require.Equal(t, 2, *listReply.ID)
+
+	_, err = fromClient.Write([]byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call",` +
+		`"params":{"name":"memory","arguments":{}}}` + "\n"))
+	require.NoError(t, err)
 
 	var notes []string
 
 	for {
-		var msg struct {
-			ID     *int           `json:"id"`
-			Method string         `json:"method"`
-			Result map[string]any `json:"result"`
-		}
+		var msg rpcMsg
 		require.NoError(t, decoder.Decode(&msg))
 
 		if msg.ID == nil {
 			notes = append(notes, msg.Method)
 
 			continue
-		}
-
-		if *msg.ID == 1 {
-			assert.Equal(t, "2025-11-25", msg.Result["protocolVersion"])
 		}
 
 		if *msg.ID == 3 {
