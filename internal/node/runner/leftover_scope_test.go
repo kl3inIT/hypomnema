@@ -526,7 +526,7 @@ func TestAReleaseOrShutdownAfterStartReturnedKillsNoScopeDuringD2aLookup(t *test
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			g := newRig(t, "done")
+			g := newRig(t, "hang")
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 
@@ -545,6 +545,10 @@ func TestAReleaseOrShutdownAfterStartReturnedKillsNoScopeDuringD2aLookup(t *test
 
 			r := newReporter()
 			require.NoError(t, g.sup.Start(ctx, g.rt, g.dispatch(), r))
+			t.Cleanup(func() { g.sup.Release("dsp_1") })
+			w := g.sup.get("dsp_1")
+			require.NotNil(t, w)
+			require.NoError(t, w.Send(t.Context(), []byte(`{"type":"result"}`), []byte(shim.CloseLine)))
 			r.wait(t)
 			g.sup.tails.Wait()
 			g.sup.ending.Wait()
