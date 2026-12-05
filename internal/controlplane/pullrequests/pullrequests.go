@@ -138,13 +138,23 @@ func (f *Follower) ReadPullRequest(ctx context.Context, req orchestration.Follow
 ) (githost.Request, githost.RequestState, error) {
 	// A repository the owner's GitHub App covers is read with the App's token, which counts against the App's own
 	// limit (issue #1262).
+	var appErr error
 	if f.app != nil {
-		if r, st, ok, err := f.app.FindRequest(ctx, req.Kind, req.Repo, req.Branch, req.Hint); ok {
+		r, st, ok, err := f.app.FindRequest(ctx, req.Kind, req.Repo, req.Branch, req.Hint)
+		if ok {
 			return r, st, err
 		}
+
+		appErr = err
 	}
 
 	client, token, err := f.repoClient(ctx, req.Repo)
+	if errors.Is(err, orchestration.ErrCannotFollow) && appErr != nil {
+		// The App covers the repository but its token could not be made: a failure that says nothing of the pull
+		// request, not a repository without a token (issue #2101).
+		return githost.Request{}, githost.RequestState{}, appErr
+	}
+
 	if err != nil {
 		return githost.Request{}, githost.RequestState{}, err
 	}
