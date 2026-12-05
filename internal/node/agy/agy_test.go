@@ -730,7 +730,7 @@ func TestClassifyError(t *testing.T) {
 		"account disabled policy":          ErrPolicy,
 		"acp error -32000: Authentication": ErrAuth,
 	} {
-		assert.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
+		require.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
 	}
 
 	// Token counts or identifiers embedding 429/401/403 must not be misread as HTTP status codes.
