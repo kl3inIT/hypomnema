@@ -2,17 +2,8 @@ import { Brain } from "lucide-react"
 import { lazy, Suspense, useState } from "react"
 
 import type { Model, Profile, RoleRoutingRole, ToolAccess } from "@/api/generated/types.gen"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Alert, AlertDescription } from "@/components/ui/alert"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
@@ -28,6 +19,8 @@ import { SkillsField } from "@/features/skills/skills-field"
 import { ToolsField } from "@/features/tools/tools-field"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard"
 
 import { FallbackModels } from "./fallback-models"
 import { ModelPicker } from "./model-picker"
@@ -105,6 +98,7 @@ export function ProfileEditor({
   const changed = yaml !== null ? yaml !== (startSource ?? "") : !untouched
   const dirty = stored || yaml !== null ? changed : !sameDraft(draft, emptyDraft)
   const wrong = yaml === null ? problem(draft) : yaml.trim() === "" ? "The YAML is empty." : null
+  const guard = useUnsavedGuard(changed)
 
   const set = (change: Partial<Draft>) => {
     apply.reset()
@@ -134,7 +128,10 @@ export function ProfileEditor({
     apply.mutate(
       { name, source: shown },
       {
-        onSuccess: onSaved,
+        onSuccess: (profile) => {
+          guard.bypass()
+          onSaved(profile)
+        },
       },
     )
   }
@@ -218,30 +215,19 @@ export function ProfileEditor({
         </Button>
       </div>
 
-      <AlertDialog open={asking} onOpenChange={setAsking}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Discard YAML edits?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The builder does not read YAML back. Switching to it discards these edits and writes
-              the config from the builder&apos;s fields again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing YAML</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                setYaml(null)
-                setMode("builder")
-                setAsking(false)
-              }}
-            >
-              Discard edits
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title="Discard YAML edits?"
+        consequence="The builder does not read YAML back. Switching to it discards these edits and writes the config from the builder's fields again."
+        cancel="Keep editing YAML"
+        action="Discard edits"
+        run={() => {
+          setYaml(null)
+          setMode("builder")
+        }}
+      />
+      <UnsavedChangesDialog guard={guard} />
     </form>
   )
 }

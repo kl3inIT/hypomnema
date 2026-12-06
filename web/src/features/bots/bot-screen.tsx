@@ -5,6 +5,7 @@ import { useState } from "react"
 
 import { getBotQueryKey, listBotsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import type { Bot, Model } from "@/api/generated/types.gen"
+import { DetailSkeleton } from "@/components/screen-skeleton"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -21,6 +22,8 @@ import { useModels } from "@/features/agents/use-profiles"
 import { LarkIcon } from "@/components/icons/brand-icons"
 import { appNameOf, channelsOf, channelState } from "@/features/settings/channels-state"
 import { ConfirmDialog } from "@/components/confirm-dialog"
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard"
 import { useLarkChannels } from "@/features/settings/use-channels"
 import { useServices } from "@/features/settings/use-integrations"
 import { BotRoutines } from "@/features/routines/bot-routines"
@@ -86,7 +89,7 @@ export function BotScreen({ id }: { id: string }) {
               </Link>
             </div>
           ) : !b ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+            <DetailSkeleton />
           ) : (
             <>
               <header className="flex items-center gap-3.5">
@@ -211,6 +214,7 @@ export function BotForm({
   const showCapabilities = sections === "all" || sections === "capabilities"
   const dirty = !sameDraft(draft, start)
   const wrong = stored ? null : problem(draft, taken)
+  const guard = useUnsavedGuard(dirty)
   const set = (change: Partial<Draft>) => {
     put.reset()
     setDraft((d) => ({ ...d, ...change }))
@@ -223,6 +227,7 @@ export function BotForm({
       { id: stored?.id, name: draft.name.trim(), settings },
       {
         onSuccess: (bot) => {
+          guard.bypass()
           setStart(draftOf(bot))
           setDraft(draftOf(bot))
           onSaved?.(bot)
@@ -349,6 +354,7 @@ export function BotForm({
           {stored ? "Save" : "Create Bot"}
         </Button>
       </div>
+      <UnsavedChangesDialog guard={guard} />
     </form>
   )
 }
