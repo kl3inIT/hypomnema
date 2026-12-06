@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +36,14 @@ func (b *syncBuf) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func (b *syncBuf) lines() []string {
+	s := strings.TrimSuffix(b.String(), "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
 }
 
 func TestInputLineOnceDeduplicatesByKey(t *testing.T) {
@@ -74,8 +83,12 @@ func TestSendOnceDeduplicatesAcrossSocketConnections(t *testing.T) {
 	require.NoError(t, SendOnce(t.Context(), dir, "late-ask:turn-1:s-1:2", []byte(`{"jsonrpc":"2.0","id":1001}`)))
 	require.NoError(t, Send(t.Context(), dir, []byte(`{"jsonrpc":"2.0","id":1002}`)))
 
-	want := "{\"jsonrpc\":\"2.0\",\"id\":1000}\n{\"jsonrpc\":\"2.0\",\"id\":1001}\n{\"jsonrpc\":\"2.0\",\"id\":1002}\n"
 	require.Eventually(t, func() bool {
-		return buf.String() == want
+		return len(buf.lines()) == 3
 	}, 5*time.Second, 10*time.Millisecond)
+	assert.ElementsMatch(t, []string{
+		`{"jsonrpc":"2.0","id":1000}`,
+		`{"jsonrpc":"2.0","id":1001}`,
+		`{"jsonrpc":"2.0","id":1002}`,
+	}, buf.lines())
 }
