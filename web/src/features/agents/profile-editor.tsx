@@ -19,6 +19,8 @@ import { SkillsField } from "@/features/skills/skills-field"
 import { ToolsField } from "@/features/tools/tools-field"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog"
+import { useUnsavedGuard } from "@/hooks/use-unsaved-guard"
 
 import { FallbackModels } from "./fallback-models"
 import { ModelPicker } from "./model-picker"
@@ -96,6 +98,7 @@ export function ProfileEditor({
   const changed = yaml !== null ? yaml !== (startSource ?? "") : !untouched
   const dirty = stored || yaml !== null ? changed : !sameDraft(draft, emptyDraft)
   const wrong = yaml === null ? problem(draft) : yaml.trim() === "" ? "The YAML is empty." : null
+  const guard = useUnsavedGuard(changed)
 
   const set = (change: Partial<Draft>) => {
     apply.reset()
@@ -125,7 +128,10 @@ export function ProfileEditor({
     apply.mutate(
       { name, source: shown },
       {
-        onSuccess: onSaved,
+        onSuccess: (profile) => {
+          guard.bypass()
+          onSaved(profile)
+        },
       },
     )
   }
@@ -221,6 +227,7 @@ export function ProfileEditor({
           setMode("builder")
         }}
       />
+      <UnsavedChangesDialog guard={guard} />
     </form>
   )
 }
