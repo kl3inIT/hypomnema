@@ -24,7 +24,13 @@ export function useUnsavedGuard(isDirty: boolean): UnsavedGuard {
   }, [isDirty])
 
   const blocker = useBlocker({
-    shouldBlockFn: () => isDirty && !bypassedRef.current,
+    shouldBlockFn: ({ current, next }) => {
+      if (!isDirty || bypassedRef.current) return false
+      // Same-page hash or search updates keep the editor mounted and never discard unsaved edits.
+      if (current.pathname === next.pathname) return false
+
+      return true
+    },
     enableBeforeUnload: () => isDirty && !bypassedRef.current,
     disabled: !isDirty,
     withResolver: true,

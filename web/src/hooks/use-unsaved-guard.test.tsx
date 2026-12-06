@@ -41,6 +41,9 @@ function EditorPage() {
       >
         Save and leave
       </button>
+      <Link to="/routines" hash="section">
+        Jump to section
+      </Link>
       <Link to="/bots">Go to other</Link>
       <UnsavedChangesDialog guard={guard} />
     </div>
@@ -106,6 +109,21 @@ describe("useUnsavedGuard", () => {
     await user.click(screen.getByRole("button", { name: "Leave without saving" }))
 
     expect(await screen.findByRole("heading", { name: "Other page" })).toBeInTheDocument()
+  })
+
+  test("allows same-page hash navigation when dirty without discarding edits", async () => {
+    const user = userEvent.setup()
+    const { history } = renderRoutedEditor()
+
+    const box = await screen.findByRole("textbox", { name: "Draft" })
+    await user.type(box, "Unsaved instructions")
+    await user.click(screen.getByRole("link", { name: "Jump to section" }))
+
+    await waitFor(() => {
+      expect(history.location.hash).toBe("#section")
+    })
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    expect(box).toHaveValue("Unsaved instructions")
   })
 
   test("allows synchronous post-save navigation after bypass()", async () => {
