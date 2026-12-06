@@ -144,6 +144,21 @@ describe("detectAuthIssues", () => {
 
     expect(issues.map((i) => i.kind)).toEqual(["provider", "integration", "integration", "secret"])
   })
+
+  test("handles a minimal bot without connections safely", () => {
+    const issues = detectAuthIssues({
+      chatProvider: "gateway",
+      providers: [],
+      accounts: [],
+      services: [oauthService],
+      bot: {},
+      messages: [],
+      secrets: [],
+    })
+
+    expect(issues).toHaveLength(1)
+    expect(issues[0]?.kind).toBe("integration")
+  })
 })
 
 describe("ProviderAuthBanner", () => {

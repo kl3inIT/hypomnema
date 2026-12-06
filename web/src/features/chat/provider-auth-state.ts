@@ -118,7 +118,7 @@ export function detectAuthIssues({
   providers: readonly Provider[]
   accounts: readonly Account[]
   services: readonly Integration[]
-  bot?: Pick<Bot, "connections">
+  bot?: Partial<Pick<Bot, "connections">>
   messages: readonly ChatMessage[]
   secrets?: readonly Secret[]
 }): AuthIssue[] {
@@ -151,10 +151,10 @@ export function detectAuthIssues({
     })
   }
 
-  const allowedNames = bot?.connections.limited ? new Set(bot.connections.names) : null
+  const allowedNames = bot?.connections?.limited ? new Set(bot.connections.names ?? []) : null
   for (const service of services) {
     if (service.kind !== "oauth" && service.kind !== "mcp") continue
-    for (const connection of service.connections) {
+    for (const connection of service.connections ?? []) {
       if (!connection.sign_in_required) continue
       const connKey = `${service.id}:${connection.label}`
       if (allowedNames) {

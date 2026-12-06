@@ -32,7 +32,7 @@ export function ProviderAuthBanner({
   messages,
 }: {
   chatProvider: string
-  bot?: Pick<Bot, "connections">
+  bot?: Partial<Pick<Bot, "connections">>
   messages: readonly ChatMessage[]
 }) {
   const queryClient = useQueryClient()
