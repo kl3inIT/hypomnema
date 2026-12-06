@@ -396,7 +396,7 @@ const tableColumns: TableColumn[] = [
     id: "name",
     name: "Name",
     enableHiding: false,
-    className: "max-w-64 overflow-hidden",
+    className: "max-w-56 overflow-hidden",
     cell: (profile) => (
       <span className="flex min-w-0 items-center gap-2.5">
         <Face profile={profile} />
@@ -418,7 +418,7 @@ const tableColumns: TableColumn[] = [
   {
     id: "now",
     name: "Now",
-    className: "max-w-56 overflow-hidden text-xs whitespace-nowrap",
+    className: "max-w-48 overflow-hidden text-xs whitespace-nowrap",
     cell: (profile) => (
       <span className="flex min-w-0" title={standing(profile)?.text}>
         <StandingText profile={profile} />
