@@ -18,7 +18,7 @@ import (
 )
 
 func canPublish(o nodeproto.Offer) bool {
-	return o.Repo != "" && o.RepoHost == githost.GitHubHost && (!o.RoleRouted || o.Profile == "implementer")
+	return o.Repo != "" && o.RepoHost == githost.GitHubHost && !isReadOnlyOffer(o)
 }
 
 // pushBranch is the branch the Task's commits go to: the branch of the Task it continues, else its own (issue #690).
