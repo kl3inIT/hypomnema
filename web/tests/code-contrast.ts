@@ -21,7 +21,10 @@ export async function codeContrast(scope: Locator, split: string) {
   const contrast: Record<string, number> = {}
   for (const token of await scope.locator(tokens).all()) {
     const said = (await token.textContent())?.trim()
-    if (said) contrast[said] = await textContrast(token)
+    if (said) {
+      const ratio = await textContrast(token)
+      contrast[said] = contrast[said] === undefined ? ratio : Math.min(contrast[said], ratio)
+    }
   }
   return contrast
 }
