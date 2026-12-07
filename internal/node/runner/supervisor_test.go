@@ -66,19 +66,52 @@ const testsPIDEnv = "HYPOMNEMA_RUNNER_TESTS_PID"
 // before its cleanups ran, it kills the shim's process group, its worker included (issue #1525). Only the test
 // binary's shim has it: the node's own shim outlives the daemon that started it, by design.
 func endWithTheTests() {
-	pid, err := strconv.Atoi(os.Getenv(testsPIDEnv))
-	if err != nil || pid <= 1 {
+	parsed, err := strconv.ParseInt(os.Getenv(testsPIDEnv), 10, 32)
+	if err != nil || parsed <= 1 {
 		return
 	}
 
+	pid := int32(parsed)
+
+	var created int64
+	if p, err := process.NewProcess(pid); err == nil {
+		if ct, err := p.CreateTime(); err == nil {
+			created = ct
+		}
+	}
+
 	go func() {
-		for shim.Alive(pid) {
+		for testBinaryAlive(pid, created) {
 			time.Sleep(100 * time.Millisecond)
 		}
 
 		_ = shim.Kill(os.Getpid())
 		os.Exit(3)
 	}()
+}
+
+// testBinaryAlive reports whether pid is still the live (non-zombie) test binary started at created (issue #1659).
+func testBinaryAlive(pid int32, created int64) bool {
+	if pid <= 1 || !shim.Alive(int(pid)) {
+		return false
+	}
+
+	p, err := process.NewProcess(pid)
+	if err != nil {
+		return false
+	}
+
+	if status, err := p.Status(); err == nil && slices.Contains(status, process.Zombie) {
+		return false
+	}
+
+	if created > 0 {
+		if ct, err := p.CreateTime(); err == nil && ct > 0 && ct != created {
+			return false
+		}
+	}
+
+	return true
 }
 
 // line is a line of the fake CLI, either way.
@@ -584,9 +617,14 @@ func noShimLeft(t *testing.T, home string) {
 	}
 }
 
-// shimsUnder lists the running shims over a directory under home, found by their command line,
-// `shim --dir <home>/run/<id>`, which outlives the run directory.
+// shimsUnder lists the running shims of this test binary over a directory under home, found by their command line,
+// `<exe> shim --dir <home>/run/<id>`, which outlives the run directory (issue #1659).
 func shimsUnder(home string) ([]int, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+
 	procs, err := process.Processes()
 	if err != nil {
 		return nil, err
@@ -595,7 +633,8 @@ func shimsUnder(home string) ([]int, error) {
 	var pids []int
 	for _, p := range procs {
 		args, err := p.CmdlineSlice()
-		if err != nil || len(args) < 4 || args[len(args)-3] != "shim" || args[len(args)-2] != "--dir" ||
+		if err != nil || len(args) < 4 || !sameExecutable(args[0], exe) ||
+			args[len(args)-3] != "shim" || args[len(args)-2] != "--dir" ||
 			!strings.HasPrefix(args[len(args)-1], home+string(filepath.Separator)) {
 			continue
 		}
@@ -606,6 +645,18 @@ func shimsUnder(home string) ([]int, error) {
 	}
 
 	return pids, nil
+}
+
+func sameExecutable(got, want string) bool {
+	got = strings.Trim(got, `"`)
+	if filepath.Clean(got) == filepath.Clean(want) {
+		return true
+	}
+
+	gi, gerr := os.Stat(got)
+	wi, werr := os.Stat(want)
+
+	return gerr == nil && werr == nil && os.SameFile(gi, wi)
 }
 
 func newRig(t *testing.T, mode string) *rig {
