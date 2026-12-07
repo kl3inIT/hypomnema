@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
+	"github.com/kl3inIT/hypomnema/internal/node/nodeexec"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -438,4 +439,95 @@ func TestReviewD5CommandUsesOnlyKernelProcessName(t *testing.T) {
 	p, ok := describe(cmd.Process.Pid)
 	require.True(t, ok)
 	assert.Equal(t, "hypomnema-worke", p.Command)
+}
+
+// Scenario (issue #1756, P2): if a Dispatch enters the candidate list before its worker is registered or starts
+// emptying its scope, Leftovers re-checks worker state and the emptying mark just before adding the result so it never
+// lists an active or emptying scope as a leftover for the owner to kill.
+func TestLeftoversRechecksWorkerStateAndEmptyingAfterCandidateSnapshot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("emptying mark set after candidate snapshot", func(t *testing.T) {
+		t.Parallel()
+
+		id := platform.NewID("dsp")
+		scope := fakeScope(t, id, false)
+		left := sleeper(t, id)
+		procs(t, scope, left)
+
+		var sup *Supervisor
+		scopes := &fakeScopes{dir: scope}
+		scopes.finding = func() {
+			sup.setEmptying(&Worker{id: id}, true)
+		}
+		sup = newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes, Tagged: TaggedProcesses})
+		runDir(t, sup, id, false)
+
+		count := sup.Leftovers(t.Context(), notLive)
+		assert.Empty(t, count.Dispatches, "a scope that started emptying after the snapshot must not be listed")
+		assert.Contains(t, strings.Join(count.Uncounted, "\n"), id+": "+emptyingReason)
+	})
+
+	t.Run("dispatch becomes live after candidate snapshot", func(t *testing.T) {
+		t.Parallel()
+
+		id := platform.NewID("dsp")
+		scope := fakeScope(t, id, false)
+		left := sleeper(t, id)
+		procs(t, scope, left)
+
+		var liveNow atomic.Bool
+		scopes := &fakeScopes{dir: scope}
+		scopes.finding = func() {
+			liveNow.Store(true)
+		}
+		sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes, Tagged: TaggedProcesses})
+		runDir(t, sup, id, false)
+
+		count := sup.Leftovers(t.Context(), func(got string) bool { return got == id && liveNow.Load() })
+		assert.Empty(t, count.Dispatches, "a Dispatch that became live after the snapshot must not be listed")
+		assert.NotContains(t, strings.Join(count.Uncounted, "\n"), id+": "+emptyingReason)
+	})
+}
+
+// Scenario (issue #1756, coverage gap): a background command started through nodeexec runs outside any worker scope
+// and carries no Dispatch tag; it is neither listed by Leftovers nor killed when the owner runs kill-scope.
+func TestNodeExecBackgroundCommandSurvivesKillScope(t *testing.T) {
+	t.Parallel()
+
+	c := newKillCase(t)
+	execs := nodeexec.New()
+	t.Cleanup(execs.Close)
+
+	pidFile := filepath.Join(t.TempDir(), "nodeexec.pid")
+	started := execs.Start(nodeexec.Request{Command: "echo $$ > " + pidFile + "; sleep 60"})
+	require.Empty(t, started.Error)
+	require.True(t, started.Running)
+
+	var bgPID int
+	require.Eventually(t, func() bool {
+		raw, err := os.ReadFile(pidFile) //nolint:gosec // test temp file
+		if err != nil {
+			return false
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || n <= 0 {
+			return false
+		}
+		bgPID = n
+
+		return true
+	}, 5*time.Second, 20*time.Millisecond)
+
+	count := c.sup.Leftovers(t.Context(), notLive)
+	for _, d := range count.Dispatches {
+		assert.NotContains(t, pidsOf(d.Processes), bgPID, "nodeexec process must not appear in Leftovers")
+	}
+
+	done, err := c.sup.KillScope(t.Context(), c.id, notLive, true)
+	require.NoError(t, err)
+	assert.True(t, done.Killed)
+	assert.NotContains(t, append(pidsOf(done.Processes), pidsOf(done.Tagged)...), bgPID)
+	assert.True(t, lives(bgPID), "nodeexec background process outside worker scopes must survive kill-scope")
+	assert.True(t, execs.Output(t.Context(), "", started.ProcessID, 0).Running)
 }

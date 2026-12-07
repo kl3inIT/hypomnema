@@ -122,23 +122,18 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 }
 
 // countLeftovers counts, for a dry run, what the Dispatches the node does not hold live left running (issue #1705, D5).
-// It needs no control plane: a Dispatch is live while the node's state holds it and it has not ended.
+// It needs no control plane: a Dispatch is live while the node's state holds it and it has not ended. Each live check
+// queries state.db directly via d.Live rather than a pre-scan snapshot so a Dispatch that starts during the scan is
+// seen as live (issue #1756).
 func (d *Daemon) countLeftovers(ctx context.Context, r *CleanupReport) {
 	if d.cfg.Maintenance.Leftovers == nil || ctx.Err() != nil {
 		return
 	}
-	held, err := d.db.List(ctx)
-	if err != nil {
+	if _, err := d.db.List(ctx); err != nil {
 		r.notLookedAt(ClassLeftovers, "the node's state could not be read")
 		return
 	}
-	live := map[string]bool{}
-	for _, h := range held {
-		if h.State != statedb.StateEnded {
-			live[h.ID] = true
-		}
-	}
-	count := d.cfg.Maintenance.Leftovers(ctx, func(id string) bool { return live[id] })
+	count := d.cfg.Maintenance.Leftovers(ctx, func(id string) bool { return d.Live(ctx, id) })
 	r.Leftovers = &count
 }
 
