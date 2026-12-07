@@ -383,7 +383,7 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 		return err
 	}
 
-	s.channels.Forget(name)
+	s.channels.Forget(ctx, name)
 
 	if ch.Secret == "" {
 		return nil

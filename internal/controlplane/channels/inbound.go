@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -36,7 +37,7 @@ func (cn *conn) menued(ctx context.Context, out *said, ch channelstore.Channel, 
 	return cn.direct(ctx, out, ch, Message{
 		ID: id, ChatID: chatID, Direct: true, Text: commandMenu + " " + speaker(p.Key), IsText: true,
 		Sender: p.Operator, FromPerson: true, SenderOrg: p.Org, Org: p.Org, Menu: true,
-	})
+	}, nil)
 }
 
 // directChat is the id of the direct chat a person has with the bot, which a
@@ -59,7 +60,7 @@ func (cn *conn) directChat(ctx context.Context, personID string) (string, error)
 
 // direct handles a direct message that was taken: who may send it, then what
 // it is.
-func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, m Message) error {
+func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, m Message, vc *voiceCache) error {
 	store := cn.all.store
 
 	if refusal := cn.refusal(ctx, ch, m); refusal != "" {
@@ -131,8 +132,15 @@ func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, 
 
 	body := m.Text
 	if voice {
-		// A voice message is heard before the Bot reads it (issue #723), on the chat's key.
-		body = cn.heard(ctx, recorder, chat.ChatID, m)
+		if vc != nil && vc.done {
+			body = vc.text
+		} else {
+			// A voice message is heard before the Bot reads it (issue #723), on the chat's key.
+			body = cn.heard(ctx, recorder, chat.ChatID, m)
+			if vc != nil {
+				vc.text, vc.done = body, true
+			}
+		}
 	}
 
 	// The files it carries are kept in the chat's attachments before the Bot reads it (issue #829).
@@ -340,14 +348,14 @@ func (cn *conn) refusal(ctx context.Context, ch channelstore.Channel, m Message)
 		return fmt.Sprintf(noticeOutsider, cn.caps.Platform)
 	}
 
-	return cn.refusalOf(ctx, ch, m.Sender)
+	return cn.refusalOf(ctx, ch, m, "")
 }
 
 // refusalOf says why the Channel's mode does not let a sender ask, or
-// nothing when it does: the same choice in a direct message and, for each
-// sender, in a group.
-func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, sender string) string {
-	if sender == ch.OwnerID {
+// nothing when it does: the same choice in a direct message (groupID empty)
+// and, for each sender, in a group (groupID is the group's chat id).
+func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, m Message, groupID string) string {
+	if m.Sender == ch.OwnerID {
 		return ""
 	}
 
@@ -355,14 +363,100 @@ func (cn *conn) refusalOf(ctx context.Context, ch channelstore.Channel, sender s
 	case channelstore.ChannelEveryone:
 		return ""
 	case channelstore.ChannelAllowlist:
-		if _, err := cn.all.store.ChannelPerson(ctx, cn.name, sender); err == nil {
+		if _, err := cn.all.store.ChannelPerson(ctx, cn.name, m.Sender); err == nil {
 			return ""
 		}
 
 		return noticeAllowlist
+	case channelstore.ChannelGroups:
+		if cn.inEnabledGroup(ctx, m, groupID) {
+			return ""
+		}
+
+		return noticeGroups
 	default:
 		return noticeOwnerOnly
 	}
+}
+
+// inEnabledGroup says whether sender is a member now of groupID (for a group
+// message, where groupID is already known to be switched on), or of any
+// switched-on group of this Channel (for a direct message). Membership is read
+// from the service at the time of the message; any failure refuses (closed by
+// default) and is logged (issue #2283).
+func (cn *conn) inEnabledGroup(ctx context.Context, m Message, groupID string) bool {
+	reader, ok := cn.conn.(GroupMembers)
+	if !ok {
+		cn.all.logger.WarnContext(ctx, "channel cannot read group members",
+			slog.String("event", "channels.group_members_unsupported"),
+			slog.String("channel", cn.name), slog.String("sender", m.Sender))
+
+		return false
+	}
+
+	var groupIDs []string
+
+	if groupID != "" {
+		groupIDs = []string{groupID}
+	} else {
+		groups, err := cn.all.store.ChannelGroups(ctx, cn.name)
+		if err != nil {
+			cn.all.logger.WarnContext(ctx, "a channel's groups were not read for admission",
+				slog.String("event", "channels.group_members_failed"),
+				slog.String("channel", cn.name), slog.String("sender", m.Sender), slog.Any("error", err))
+
+			return false
+		}
+
+		for _, g := range groups {
+			if g.Enabled {
+				groupIDs = append(groupIDs, g.ChatID)
+			}
+		}
+	}
+
+	ids := m.senderIDs()
+
+	for _, id := range groupIDs {
+		readCtx, cancel := context.WithTimeout(ctx, sendTimeout)
+		members, err := reader.GroupMembers(readCtx, id)
+
+		cancel()
+
+		if err != nil {
+			cn.all.logger.WarnContext(ctx, "a group's members were not read",
+				slog.String("event", "channels.group_members_failed"),
+				slog.String("channel", cn.name), slog.String("group", id),
+				slog.String("sender", m.Sender), slog.Any("error", err))
+
+			return false
+		}
+
+		for _, senderID := range ids {
+			if slices.Contains(members, senderID) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// senderIDs returns every id that names the sender: Sender first, then any
+// distinct non-empty alternate ids in SenderIDs.
+func (m Message) senderIDs() []string {
+	ids := make([]string, 0, 1+len(m.SenderIDs))
+	if m.Sender != "" {
+		ids = append(ids, m.Sender)
+	}
+
+	for _, id := range m.SenderIDs {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
 }
 
 // nameOf is how a sender is named to the Bot: the name the owner added them

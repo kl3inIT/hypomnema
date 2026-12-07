@@ -738,7 +738,7 @@ func (q *Queries) ListWorkerConnections(ctx context.Context) ([]ListWorkerConnec
 
 const reviewStatusOfRepo = `-- name: ReviewStatusOfRepo :one
 SELECT review_status FROM repos
-WHERE host = ?1 AND path = ?2 COLLATE NOCASE ORDER BY name LIMIT 1
+WHERE host = ?1 AND path = ?2 COLLATE NOCASE ORDER BY review_status ASC, name ASC LIMIT 1
 `
 
 type ReviewStatusOfRepoParams struct {
@@ -747,6 +747,7 @@ type ReviewStatusOfRepoParams struct {
 }
 
 // Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265).
+// When several names register one repository, any name with review_status off disables posting (fail closed, issue #2284).
 func (q *Queries) ReviewStatusOfRepo(ctx context.Context, arg ReviewStatusOfRepoParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, reviewStatusOfRepo, arg.Host, arg.Path)
 	var review_status int64

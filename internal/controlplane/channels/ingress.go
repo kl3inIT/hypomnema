@@ -18,7 +18,18 @@ const (
 	takeAttempts = 8
 	retryFirst   = time.Second
 	retryMost    = 3 * time.Minute
+	// maxHandling bounds concurrent message handlers per Channel (issue #1704).
+	maxHandling = 16
+	// maxKeepFailed bounds the set of message ids already notified after a failed keep.
+	maxKeepFailed = 1024
 )
+
+// voiceCache holds a voice message's transcript across retries of handle so a
+// failed chat write does not transcribe the same recording again (issue #1704).
+type voiceCache struct {
+	text string
+	done bool
+}
 
 // received is a message as it is kept until it is done (issue #1171): what the
 // service sent, a message or a press of the menu.
@@ -94,12 +105,31 @@ func (cn *conn) accept(ctx context.Context, id, chatID string, in received) {
 		cn.all.logger.WarnContext(ctx, "a message was not taken", slog.String("event", "channels.take_failed"),
 			slog.String("channel", cn.name), slog.String("message_id", id), slog.Any("error", err))
 
-		if chatID != "" {
+		if chatID != "" && cn.markKeepFailed(id) {
 			go cn.notice(ctx, chatID, noticeFailed)
 		}
 	case first:
-		go cn.handle(ctx, id)
+		go cn.handle(ctx, id, chatID)
 	}
+}
+
+// markKeepFailed records that noticeFailed will be sent for id on a failed
+// keep, returning false when it was already sent (issue #1704).
+func (cn *conn) markKeepFailed(id string) bool {
+	cn.mu.Lock()
+	defer cn.mu.Unlock()
+
+	if cn.keepFailed[id] {
+		return false
+	}
+
+	if len(cn.keepFailed) >= maxKeepFailed {
+		clear(cn.keepFailed)
+	}
+
+	cn.keepFailed[id] = true
+
+	return true
 }
 
 // drain handles the messages a restart left pending, once the Channel is
@@ -116,7 +146,7 @@ func (cn *conn) drain(ctx context.Context) {
 	}
 
 	for _, id := range ids {
-		cn.handle(ctx, id)
+		cn.handle(ctx, id, "")
 	}
 }
 
@@ -136,14 +166,24 @@ var errHandled = errors.New("the message was handled already")
 // after the last attempt the message is done and the person told it could not
 // be taken; one the control plane stopped during is left pending for its next
 // start.
-func (cn *conn) handle(ctx context.Context, id string) {
+func (cn *conn) handle(ctx context.Context, id, chatID string) {
 	if !cn.claim(id) {
 		return
 	}
 
 	defer cn.unclaim(id)
 
-	wait := retryFirst
+	select {
+	case cn.sem <- struct{}{}:
+		defer func() { <-cn.sem }()
+	case <-ctx.Done():
+		return
+	}
+
+	var (
+		vc   voiceCache
+		wait = retryFirst
+	)
 
 	for attempt := 1; ; attempt++ {
 		in, pending, err := cn.pending(ctx, id)
@@ -151,10 +191,14 @@ func (cn *conn) handle(ctx context.Context, id string) {
 			return
 		}
 
+		if err == nil && in.Message != nil {
+			chatID = in.Message.ChatID
+		}
+
 		var out said
 
 		if err == nil {
-			err = cn.handled(ctx, &out, id, in)
+			err = cn.handled(ctx, &out, id, in, &vc)
 		}
 
 		if errors.Is(err, errHandled) {
@@ -179,8 +223,14 @@ func (cn *conn) handle(ctx context.Context, id string) {
 			slog.Bool("final", final), slog.Any("error", err))
 
 		if final {
-			if cn.finish(ctx, id) && in.Message != nil {
-				cn.notice(ctx, in.Message.ChatID, noticeFailed)
+			// If pending reads failed on every attempt and chatID is unknown (drain), leave the row pending
+			// instead of finishing and dropping it silently (issue #1704).
+			if in.Message == nil && in.Menu == nil && chatID == "" {
+				return
+			}
+
+			if cn.finish(ctx, id) && chatID != "" {
+				cn.notice(ctx, chatID, noticeFailed)
 			}
 
 			return
@@ -288,7 +338,7 @@ func (s *said) send(ctx context.Context) {
 }
 
 // handled handles a kept message: who may send it, then what it is.
-func (cn *conn) handled(ctx context.Context, out *said, id string, in received) error {
+func (cn *conn) handled(ctx context.Context, out *said, id string, in received, vc *voiceCache) error {
 	ch, err := cn.all.store.Channel(ctx, cn.name)
 	if errors.Is(err, orchestration.ErrNotFound) || (err == nil && !ch.Enabled) {
 		return nil // A Channel that was switched off or removed takes nothing and says nothing.
@@ -304,6 +354,6 @@ func (cn *conn) handled(ctx context.Context, out *said, id string, in received) 
 	case !in.Message.Direct:
 		return cn.inGroup(ctx, out, ch, *in.Message, in.At)
 	default:
-		return cn.direct(ctx, out, ch, *in.Message)
+		return cn.direct(ctx, out, ch, *in.Message, vc)
 	}
 }

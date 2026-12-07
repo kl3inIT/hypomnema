@@ -535,6 +535,7 @@ async function fakeWhatsApp(page: Page) {
 
     const link = /^\/channels\/whatsapp\/([^/]+)\/links(?:\/([^/]+))?$/.exec(path)
     const group = /^\/channels\/whatsapp\/([^/]+)\/groups\/([^/]+)$/.exec(path)
+    const ch = /^\/channels\/whatsapp\/([^/]+)$/.exec(path)
     const code = { id: "walink_1", qr_code: "2@fake-qr-code", expires_in_seconds: 1800 }
 
     if (call === "GET /channels/whatsapp") return json({ data: channels })
@@ -567,6 +568,14 @@ async function fakeWhatsApp(page: Page) {
       channels = [linked]
 
       return json(linked)
+    }
+
+    if (ch && request.method() === "PUT") {
+      const set = request.postDataJSON() as Partial<WhatsAppChannel>
+      let stored: WhatsAppChannel | undefined
+      channels = channels.map((c) => (c.name === ch[1] ? (stored = { ...c, ...set }) : c))
+
+      return stored ? json(stored) : json({ code: "not_found", message: "no such channel" }, 404)
     }
 
     if (group && request.method() === "PUT") {
@@ -653,6 +662,14 @@ test("the owner links the bot's WhatsApp number and switches its group on", asyn
   await desk.scrollIntoViewIfNeeded()
   await shot(page, "channels-whatsapp-group")
 
+  const mode = card.getByLabel("Who may talk to it")
+  await expect(mode).toContainText("Only you")
+  await choose(page, mode, "You and members of enabled groups")
+  await expect(mode).toContainText("You and members of enabled groups")
+  expect(await fits(page)).toBe(true)
+  await card.scrollIntoViewIfNeeded()
+  await shot(page, "channels-whatsapp-mode-groups")
+
   expect(wa.calls).toEqual([
     {
       call: "POST /channels/whatsapp/support/links",
@@ -666,6 +683,10 @@ test("the owner links the bot's WhatsApp number and switches its group on", asyn
     {
       call: "PUT /channels/whatsapp/support/groups/120363000000000001@g.us",
       body: { always: true },
+    },
+    {
+      call: "PUT /channels/whatsapp/support",
+      body: { mode: "groups" },
     },
   ])
 })

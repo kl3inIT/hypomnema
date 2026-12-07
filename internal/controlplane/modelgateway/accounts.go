@@ -365,15 +365,15 @@ func (s *Server) tryAccounts(
 	if firstFree != nil && (refusal != nil && (refusal.StatusCode == http.StatusTooManyRequests || onAccount) ||
 		refusal == nil && errors.As(stopping, &cooling)) {
 		if rest := firstFree(); !rest.Until.IsZero() {
-			var liveOverload bool
+			cooling := &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
 			if refusal != nil {
-				liveOverload = isBreakerFailureResponse(refusal.StatusCode, refusalCause)
+				cooling.liveOverload = isBreakerFailureResponse(refusal.StatusCode, refusalCause)
+				cooling.refusedCode = refusalCause
+				cooling.refusal = refusalText(refusal, refusalCause)
 				drain(refusal)
 			}
 
-			return nil, &CoolingError{
-				Until: rest.Until, Code: rest.Code, Reason: rest.Reason, liveOverload: liveOverload,
-			}
+			return nil, cooling
 		}
 	}
 

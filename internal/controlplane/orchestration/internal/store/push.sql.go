@@ -182,6 +182,34 @@ func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription
 	return items, nil
 }
 
+const lookTodosNeedYou = `-- name: LookTodosNeedYou :one
+SELECT count(*) FROM todos t
+WHERE t.source_kind = 'look' AND t.source_id = ?1
+  AND t.state NOT IN ('done', 'dropped', 'duplicate')
+  AND NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(?2 AS INTEGER))
+  AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(?3 AS INTEGER))
+  AND (t.state = 'proposed'
+    OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
+    OR (t.assignee_kind = 'me' AND t.draft <> '')
+    OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+    OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+    OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(?3 AS INTEGER)))
+`
+
+type LookTodosNeedYouParams struct {
+	LookID      string
+	StaleBefore int64
+	Now         int64
+}
+
+// How many suggestions of one look still need the owner now (issue #1933).
+func (q *Queries) LookTodosNeedYou(ctx context.Context, arg LookTodosNeedYouParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lookTodosNeedYou, arg.LookID, arg.StaleBefore, arg.Now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const renewPushSubscription = `-- name: RenewPushSubscription :one
 UPDATE push_subscriptions
 SET endpoint = ?1, p256dh = ?2, auth = ?3, updated_at = ?4

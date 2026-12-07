@@ -388,6 +388,10 @@ func (s *Service) todoNotice(ctx context.Context, id string) (PushNotice, error)
 		}
 	}
 
+	if todo.Source.Kind == inboxstore.FromLook && todo.Source.ID != "" {
+		return s.lookTodoNotice(ctx, todo, who, now, needs > 0)
+	}
+
 	// The Inbox has no page in the web client yet (issue #838): the push opens the chat the item came from, when it
 	// came from one.
 	path := "/"
@@ -396,6 +400,42 @@ func (s *Service) todoNotice(ctx context.Context, id string) (PushNotice, error)
 	}
 
 	return PushNotice{Waiting: needs > 0, Title: who + " added a to-do", Body: todo.Title, Path: path}, nil
+}
+
+// lookTodoNotice builds the single push for one look's new suggestions, naming how many still wait (issue #1933).
+func (s *Service) lookTodoNotice(ctx context.Context, todo inboxstore.Todo, who string, now time.Time, firstWaits bool,
+) (PushNotice, error) {
+	count, err := s.read().LookTodosNeedYou(ctx, store.LookTodosNeedYouParams{
+		LookID: todo.Source.ID, Now: now.UnixMilli(), StaleBefore: now.Add(-inboxstore.StaleAfter).UnixMilli(),
+	})
+	if err != nil {
+		return PushNotice{}, fmt.Errorf("counting waiting suggestions of look %s: %w", todo.Source.ID, err)
+	}
+
+	if count == 0 {
+		return PushNotice{Waiting: false, Path: "/"}, nil
+	}
+
+	if count == 1 {
+		body := todo.Title
+		if !firstWaits {
+			body = "1 new suggestion in your Inbox"
+		}
+
+		return PushNotice{Waiting: true, Title: who + " suggested 1 next step", Body: body, Path: "/"}, nil
+	}
+
+	body := fmt.Sprintf("%d new suggestions in your Inbox", count)
+	if firstWaits {
+		body = fmt.Sprintf("%s (and %d more)", todo.Title, count-1)
+	}
+
+	return PushNotice{
+		Waiting: true,
+		Title:   fmt.Sprintf("%s suggested %d next steps", who, count),
+		Body:    body,
+		Path:    "/",
+	}, nil
 }
 
 // runAsker names a Run by its chat's Bot, or by its objective when it has no chat, and the page that shows its

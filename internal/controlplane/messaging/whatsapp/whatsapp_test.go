@@ -474,7 +474,7 @@ func TestAChatsMembersAreReadByEveryIDTheyHave(t *testing.T) {
 	lanLID := types.NewJID("168453096898812", types.HiddenUserServer)
 	hoa := types.NewJID("84922222222", types.DefaultUserServer)
 
-	got := groupMembers(&types.GroupInfo{
+	got := GroupMembers(&types.GroupInfo{
 		GroupName: types.GroupName{Name: "Nhóm dự án"},
 		Participants: []types.GroupParticipant{
 			{JID: lanLID, PhoneNumber: lan, LID: lanLID},

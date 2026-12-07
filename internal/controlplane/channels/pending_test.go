@@ -306,6 +306,149 @@ func TestUnlistedGroupMentionIsNotReplayedAfterResync(t *testing.T) {
 	w.waitGroups(t, team+" (Maps team): off")
 }
 
+// Scenario (issue #1704): writing a voice message into its chat fails twice before succeeding. The recording is
+// transcribed once, not once per retry attempt.
+func TestAVoiceMessageIsNotRetranscribedOnRetry(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.setUp(channelstore.ChannelOwner)
+
+		w.lark.mu.Lock()
+		w.lark.recordings["file_retry"] = []byte("deploy now")
+		w.lark.mu.Unlock()
+
+		var (
+			mu      sync.Mutex
+			failing = 2
+			writes  = 0
+		)
+
+		w.asks.beforeWrite(func(context.Context) error {
+			mu.Lock()
+			defer mu.Unlock()
+
+			writes++
+			if failing > 0 {
+				failing--
+
+				return errors.New("database is locked")
+			}
+
+			return nil
+		})
+
+		m := direct("om_v1", ownerDM, ownerID, "")
+		m.IsText, m.Voice = false, "file_retry"
+		w.lark.say(m)
+
+		time.Sleep(time.Minute)
+		synctest.Wait()
+
+		chat := w.chatOf(ownerDM)
+		assert.Equal(t, []string{"owner: \"deploy now\"\n[voice message, transcribed]"}, w.texts(chat))
+
+		mu.Lock()
+		assert.Equal(t, 3, writes, "three write attempts")
+		mu.Unlock()
+
+		w.hearing.mu.Lock()
+		assert.Equal(t, []string{chat + ": deploy now"}, w.hearing.heard, "transcribed once across retries")
+		w.hearing.mu.Unlock()
+	})
+}
+
+// Scenario (issue #1704): ResetChannelChat creates the new chat in the same write that marks /new done, so a replayed
+// /new (ErrChannelMessageDone) creates no orphan empty chat.
+func TestResetChannelChatReplayCreatesNoOrphanChat(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "hello"))
+	first := w.chatOf(ownerDM)
+	chatsBefore := len(w.larkChats())
+
+	kept, err := w.orch.Channels().KeepChannelMessage(t.Context(), main, "om_new", []byte("{}"))
+	require.NoError(t, err)
+	require.True(t, kept)
+
+	done, err := w.orch.Channels().FinishChannelMessage(t.Context(), main, "om_new")
+	require.NoError(t, err)
+	require.True(t, done)
+
+	_, err = w.orch.ResetChannelChat(t.Context(), main, ownerDM, "",
+		&orchestration.ChannelMessageRef{Channel: main, MessageID: "om_new"})
+	require.ErrorIs(t, err, orchestration.ErrChannelMessageDone)
+
+	assert.Len(t, w.larkChats(), chatsBefore, "a replayed /new opens no orphan empty chat")
+	assert.Equal(t, first, w.chatOf(ownerDM))
+}
+
+// Scenario (issue #1704): when KeepChannelMessage fails and the service redelivers the same message, the failure
+// notice is sent once, not on every redelivery.
+func TestFailedKeepNotifiesOncePerMessage(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	w.asks.failKeeping(2)
+	msg := direct("om_keep_fail", ownerDM, ownerID, "hello")
+	w.lark.say(msg)
+	w.lark.say(msg)
+
+	require.Eventually(t, func() bool { return len(w.lark.noticed()) == 1 }, eventual, tick)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, []string{ownerDM + ": This message could not be taken. Try again."}, w.lark.noticed(),
+		"redelivery of a message whose keep failed does not repeat the notice")
+}
+
+// Scenario (issue #1704): if every pending read fails, a message from accept notifies its known chat instead of being
+// dropped silently, and a message from drain (whose chat is unknown) is left pending instead of being marked done.
+func TestPendingReadFailureNeverDropsSilently(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.setUp(channelstore.ChannelOwner)
+
+		w.asks.failPendingReads(8)
+		w.lark.say(direct("om_p1", ownerDM, ownerID, "hello"))
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+
+		assert.Equal(t, []string{ownerDM + ": This message could not be taken. Try again."}, w.lark.noticed(),
+			"accept knows the chat and notifies on final pending read failure")
+
+		pending, err := w.orch.Channels().PendingChannelMessages(t.Context(), main)
+		require.NoError(t, err)
+		assert.Empty(t, pending, "the notified message is marked done")
+
+		payload := `{"message":{"id":"om_p2","chat_id":"oc_dm","direct":true,"text":"hi",` +
+			`"is_text":true,"sender":"ou_owner","from_person":true,"sender_org":"org","org":"org"}}`
+		kept, err := w.orch.Channels().KeepChannelMessage(t.Context(), main, "om_p2", []byte(payload))
+		require.NoError(t, err)
+		require.True(t, kept)
+
+		w.stop()
+		w.asks.failPendingReads(8)
+		w.start()
+		w.run(main)
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+
+		pending, err = w.orch.Channels().PendingChannelMessages(t.Context(), main)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"om_p2"}, pending,
+			"a drained message whose pending reads all fail is left pending rather than silently dropped")
+	})
+}
+
 // restart is the control plane stopping and starting again, and nothing more
 // reaching Lark or a chat for a little while.
 func (w *world) restart() {

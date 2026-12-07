@@ -289,8 +289,22 @@ func DeliveryFailure(ds []Delivery) string {
 	return strings.Join(out, "; ")
 }
 
-// DeliveryLines formats how a run went to each destination, one line each.
+// DeliveryLines formats how a run went to each destination, one line each. When every destination shares the same
+// non-empty error (such as a Routine-wide refusal after the script changed, issue #2271), the shared reason is
+// written once before listing each destination so long destination lists fit without truncation.
 func DeliveryLines(ds []Delivery) string {
+	if len(ds) > 1 && ds[0].Error != "" && allShareDeliveryError(ds) {
+		state := strings.ReplaceAll(ds[0].Delivery, "_", " ")
+		lines := make([]string, len(ds)+1)
+		lines[0] = state + ": " + ds[0].Error
+
+		for i, d := range ds {
+			lines[i+1] = "- " + d.To + ": " + state
+		}
+
+		return strings.Join(lines, "\n")
+	}
+
 	lines := make([]string, len(ds))
 
 	for i, d := range ds {
@@ -301,6 +315,16 @@ func DeliveryLines(ds []Delivery) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+func allShareDeliveryError(ds []Delivery) bool {
+	for _, d := range ds[1:] {
+		if d.Delivery != ds[0].Delivery || d.Error != ds[0].Error {
+			return false
+		}
+	}
+
+	return true
 }
 
 // DeliveryReport formats the owner-facing title and message for a run whose external delivery failed or ended

@@ -183,8 +183,9 @@ WHERE host = @host AND path = @path AND ssh_url IS NOT NULL ORDER BY name LIMIT 
 
 -- name: ReviewStatusOfRepo :one
 -- Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265).
+-- When several names register one repository, any name with review_status off disables posting (fail closed, issue #2284).
 SELECT review_status FROM repos
-WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY name LIMIT 1;
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY review_status ASC, name ASC LIMIT 1;
 
 -- name: SSHOfDispatch :one
 -- The SSH address and host keys of the repository a Dispatch's Run works on, when it is registered with an

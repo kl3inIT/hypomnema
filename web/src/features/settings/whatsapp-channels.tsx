@@ -107,6 +107,7 @@ import { useRefreshChannels, useWhatsAppChannels } from "./use-channels"
 const waModeNames: Record<WhatsAppChannelMode, string> = {
   owner: "Only you",
   allowlist: "You and the people you add",
+  groups: "You and members of enabled groups",
   everyone: "Everyone who writes to the number",
 }
 

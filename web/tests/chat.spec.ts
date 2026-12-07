@@ -2779,27 +2779,78 @@ test("chat background keeps code blocks opaque", async ({ page }) => {
   expect(opacity).toBe(1)
 })
 
-test("the light destructive colour holds 4.5:1 on the page background", async ({ page }) => {
+test("the light destructive colour holds 4.5:1 on light surfaces and tints", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("theme", "light"))
   await fakeServer(page, () => ({ status: 201, body: message(2, { role: "owner", text: "x" }) }))
   await open(page)
-  const ratio = await page.evaluate<number>(`(() => {
-    const rgb = (value) => {
-      const canvas = document.createElement("canvas").getContext("2d");
-      canvas.fillStyle = value;
-      canvas.fillRect(0, 0, 1, 1);
-      return Array.from(canvas.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  const ratios = await page.evaluate<Record<string, number>>(`(() => {
+    const rgba = (value) => {
+      const trimmed = String(value ?? "").trim();
+      if (!trimmed || !CSS.supports("color", trimmed)) {
+        throw new Error("unparseable colour: " + JSON.stringify(value));
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = trimmed;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
     };
+    const over = ([fr, fg, fb, fa], [br, bg, bb]) => [
+      fr * fa + br * (1 - fa),
+      fg * fa + bg * (1 - fa),
+      fb * fa + bb * (1 - fa),
+    ];
     const luminance = (c) => c.reduce((sum, v, i) => {
       const x = v / 255;
       return sum + [0.2126, 0.7152, 0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
     }, 0);
-    const style = getComputedStyle(document.documentElement);
-    const a = luminance(rgb(style.getPropertyValue("--destructive"))) + 0.05;
-    const b = luminance(rgb(style.getPropertyValue("--background"))) + 0.05;
-    return Math.max(a, b) / Math.min(a, b);
+    const contrast = (a, b) => {
+      const la = luminance(a) + 0.05;
+      const lb = luminance(b) + 0.05;
+      return Math.max(la, lb) / Math.min(la, lb);
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      const surfaces = ["bg-background", "bg-card", "bg-muted", "bg-popover"];
+      const variants = [
+        ["text-destructive", "text-destructive"],
+        ["bg-destructive/10 text-destructive", "bg-destructive/10 text-destructive"],
+        ["text-destructive/80", "text-destructive/80"],
+      ];
+      const out = {};
+      for (const surface of surfaces) {
+        const box = document.createElement("div");
+        box.className = surface;
+        host.appendChild(box);
+        const surfaceColor = rgba(getComputedStyle(box).backgroundColor);
+        if (surfaceColor[3] < 1) {
+          throw new Error("expected opaque surface for " + surface);
+        }
+        const baseRgb = surfaceColor.slice(0, 3);
+        for (const [label, cls] of variants) {
+          const el = document.createElement("span");
+          el.className = cls;
+          el.textContent = "Remove";
+          box.appendChild(el);
+          const cs = getComputedStyle(el);
+          const bgTint = rgba(cs.backgroundColor);
+          const effectiveBg = bgTint[3] > 0 ? over(bgTint, baseRgb) : baseRgb;
+          const fg = over(rgba(cs.color), effectiveBg);
+          out[surface + " / " + label] = contrast(fg, effectiveBg);
+        }
+      }
+      return out;
+    } finally {
+      host.remove();
+    }
   })()`)
-  expect(ratio).toBeGreaterThanOrEqual(4.5)
+  for (const [pair, ratio] of Object.entries(ratios)) {
+    expect(ratio, pair).toBeGreaterThanOrEqual(4.5)
+  }
 })
 
 // Qoder's models as the server lists them (issue #1750): each with the full name Qoder's list gives it.

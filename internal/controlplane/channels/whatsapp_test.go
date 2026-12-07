@@ -16,7 +16,9 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 
+	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/whatsapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
@@ -52,6 +54,10 @@ type phone struct {
 	// opened are the devices the Channel opened; linked the one the phone linked.
 	opened []string
 	linked string
+	// groupInfo and groupInfoErr control GroupInfo responses; groupInfoReads records each queried group id.
+	groupInfo      map[string]*types.GroupInfo
+	groupInfoErr   map[string]error
+	groupInfoReads []string
 	// sent are the texts sent, as "chat: text" or "chat: text (quoting id)", and reacted the reactions.
 	sent    []string
 	reacted []string
@@ -165,6 +171,43 @@ func (p *phone) JoinedGroups(context.Context) ([]*types.GroupInfo, error) {
 	defer p.mu.Unlock()
 
 	return slices.Clone(p.groups), nil
+}
+
+func (p *phone) GroupInfo(_ context.Context, jid types.JID) (*types.GroupInfo, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	id := jid.String()
+	p.groupInfoReads = append(p.groupInfoReads, id)
+
+	if err := p.groupInfoErr[id]; err != nil {
+		return nil, err
+	}
+
+	if info, ok := p.groupInfo[id]; ok {
+		return info, nil
+	}
+
+	for _, g := range p.groups {
+		if g != nil && g.JID.String() == id {
+			return g, nil
+		}
+	}
+
+	return nil, errors.New("group not found")
+}
+
+func (p *phone) groupReads() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return slices.Clone(p.groupInfoReads)
+}
+
+func (p *phone) clearGroupReads() {
+	p.mu.Lock()
+	p.groupInfoReads = nil
+	p.mu.Unlock()
 }
 
 func (p *phone) Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
@@ -499,4 +542,271 @@ func TestTheOwnerAnswersAQuestionsChoiceOnWhatsAppByItsNumber(t *testing.T) {
 	assert.Equal(t, 1, *q.Answer.Option, "the number answers with its choice")
 	assert.Empty(t, q.Answer.Text)
 	assert.Empty(t, w.larkChats(), "an answer is not a message for the Bot")
+}
+
+// waGroupMsg is any sender writing in a given WhatsApp group, optionally mentioning the bot.
+func waGroupMsg(id, groupUser string, sender, senderAlt types.JID, text string, mentions ...types.JID) *events.Message {
+	ci := &waE2E.ContextInfo{}
+	for _, m := range mentions {
+		ci.MentionedJID = append(ci.MentionedJID, m.String())
+	}
+
+	return &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{
+				Chat: types.NewJID(groupUser, types.GroupServer), Sender: sender, SenderAlt: senderAlt,
+				IsGroup: true,
+			},
+			ID: waMsgBase + id,
+		},
+		Message: &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new(text), ContextInfo: ci}},
+	}
+}
+
+// Scenario (issue #2283): a WhatsApp Channel in `groups` mode admits the owner and any current member of its
+// switched-on groups, both in the group and by DM, matched on number or LID via GetGroupInfo; non-members,
+// members of switched-off groups, and failed GetGroupInfo reads are refused (closed by default). DM checks
+// stop at the first matching switched-on group.
+func TestWhatsAppChannelGroupsMode(t *testing.T) {
+	t.Parallel()
+
+	const (
+		groupOn1User = "120363000000000001"
+		groupOn2User = "120363000000000002"
+		groupOffUser = "120363000000000003"
+		groupOn1     = groupOn1User + "@g.us"
+		groupOn2     = groupOn2User + "@g.us"
+		groupOff     = groupOffUser + "@g.us"
+	)
+
+	var (
+		waMember    = types.NewJID("15550100003", types.DefaultUserServer)
+		waOffMember = types.NewJID("15550100004", types.DefaultUserServer)
+		waLIDOnly   = types.NewJID("100000000000099", types.HiddenUserServer)
+	)
+
+	setup := func(t *testing.T) *world {
+		t.Helper()
+
+		w := newWorld(t)
+		w.phone.groups = []*types.GroupInfo{
+			{
+				JID:       types.NewJID(groupOn1User, types.GroupServer),
+				GroupName: types.GroupName{Name: "Client A"},
+				Participants: []types.GroupParticipant{
+					{JID: waMember, PhoneNumber: waMember},
+					{JID: waLIDOnly, LID: waLIDOnly},
+				},
+			},
+			{
+				JID:       types.NewJID(groupOn2User, types.GroupServer),
+				GroupName: types.GroupName{Name: "Client B"},
+				Participants: []types.GroupParticipant{
+					{JID: waMember, PhoneNumber: waMember},
+				},
+			},
+			{
+				JID:       types.NewJID(groupOffUser, types.GroupServer),
+				GroupName: types.GroupName{Name: "Muted"},
+				Participants: []types.GroupParticipant{
+					{JID: waOffMember, PhoneNumber: waOffMember},
+				},
+			},
+		}
+		w.linkWhatsApp(t)
+		w.waGroups(t, groupOn1+": off", groupOn2+": off", groupOff+": off")
+
+		on := true
+		_, err := w.waSvc.SetGroup(t.Context(), waChannel, groupOn1, &on, nil)
+		require.NoError(t, err)
+		_, err = w.waSvc.SetGroup(t.Context(), waChannel, groupOn2, &on, nil)
+		require.NoError(t, err)
+
+		st, err := w.waSvc.Set(t.Context(), waChannel, wachannel.Settings{Mode: channelstore.ChannelGroups})
+		require.NoError(t, err)
+		assert.Equal(t, channelstore.ChannelGroups, st.Channel.Mode)
+
+		return w
+	}
+
+	t.Run("member in switched-on group passes in group and by DM", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+
+		w.phone.receive(waGroupMsg("10", groupOn1User, waMember, types.EmptyJID, "@100000000000001 hello", waBotLID))
+		groupChat := w.chatOf(groupOn1)
+		require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(groupChat)[0], "hello")
+
+		w.phone.receive(waDirect("11", waMember, "dm question"))
+		dmChat := w.chatOf(waMember.String())
+		require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(dmChat)[0], "dm question")
+
+		// Owner always passes even when not listed in group participants.
+		w.phone.clearGroupReads()
+		w.phone.receive(waDirect("12", waOwner, "owner ping"))
+		ownerChat := w.chatOf(waOwner.String())
+		require.Eventually(t, func() bool { return len(w.texts(ownerChat)) == 1 }, eventual, tick)
+		assert.Empty(t, w.phone.groupReads(), "owner is admitted without querying group membership")
+	})
+
+	t.Run("non-member refused in group and by DM", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+
+		w.phone.receive(waGroupMsg("20", groupOn1User, waOther, types.EmptyJID, "@100000000000001 intruder", waBotLID))
+		time.Sleep(200 * time.Millisecond)
+		assert.Empty(t, w.larkChats(), "non-member in group is refused")
+
+		w.phone.receive(waDirect("21", waOther, "dm from stranger"))
+		require.Eventually(t, func() bool { return len(w.phone.texts()) == 1 }, eventual, tick)
+		assert.Equal(t, waOther.String()+": This bot takes messages from its owner and members of its groups.",
+			w.phone.texts()[0])
+		assert.Empty(t, w.larkChats(), "non-member DM starts no chat")
+	})
+
+	t.Run("member of switched-off group refused", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		w.phone.clearGroupReads()
+
+		w.phone.receive(waGroupMsg("30", groupOffUser, waOffMember, types.EmptyJID, "@100000000000001 hi", waBotLID))
+		time.Sleep(200 * time.Millisecond)
+		assert.Empty(t, w.larkChats(), "switched-off group ignores mentions")
+		assert.Empty(t, w.phone.groupReads(), "switched-off group does not query GetGroupInfo")
+
+		w.phone.receive(waDirect("31", waOffMember, "dm from off-group member"))
+		require.Eventually(t, func() bool { return len(w.phone.texts()) == 1 }, eventual, tick)
+		assert.Equal(t, waOffMember.String()+": This bot takes messages from its owner and members of its groups.",
+			w.phone.texts()[0])
+		assert.NotContains(t, w.phone.groupReads(), groupOff, "DM check skips switched-off groups")
+		assert.Empty(t, w.larkChats())
+	})
+
+	t.Run("LID-only sender passes", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+
+		w.phone.receive(waGroupMsg("40", groupOn1User, waLIDOnly, types.EmptyJID, "@100000000000001 lid group",
+			waBotLID))
+		groupChat := w.chatOf(groupOn1)
+		require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(groupChat)[0], "lid group")
+
+		w.phone.receive(waDirect("41", waLIDOnly, "lid dm"))
+		dmChat := w.chatOf(waLIDOnly.String())
+		require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(dmChat)[0], "lid dm")
+	})
+
+	t.Run("LID-only participant passes when message carries both LID and phone number", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		waLIDPhone := types.NewJID("15550100005", types.DefaultUserServer)
+
+		// Group message: Sender is LID, SenderAlt is phone number (participant_pn), while GetGroupInfo only has LID.
+		w.phone.receive(waGroupMsg("42", groupOn1User, waLIDOnly, waLIDPhone, "@100000000000001 lid with pn",
+			waBotLID))
+		groupChat := w.chatOf(groupOn1)
+		require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(groupChat)[0], "lid with pn")
+
+		// DM: Sender is LID, SenderAlt is phone number (sender_pn), while GetGroupInfo only has LID.
+		dm := waDirect("43", waLIDPhone, "lid dm with pn")
+		dm.Info.Sender = waLIDOnly
+		dm.Info.SenderAlt = waLIDPhone
+		w.phone.receive(dm)
+		dmChat := w.chatOf(waLIDPhone.String())
+		require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+		assert.Contains(t, w.texts(dmChat)[0], "lid dm with pn")
+	})
+
+	t.Run("failed members read refuses", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		w.phone.mu.Lock()
+		w.phone.groupInfoErr = map[string]error{
+			groupOn1: errors.New("whatsapp disconnected"),
+			groupOn2: errors.New("whatsapp disconnected"),
+		}
+		w.phone.mu.Unlock()
+
+		w.phone.receive(waGroupMsg("50", groupOn1User, waMember, types.EmptyJID, "@100000000000001 hello", waBotLID))
+		time.Sleep(200 * time.Millisecond)
+		assert.Empty(t, w.larkChats(), "failed GetGroupInfo refuses in group")
+
+		w.phone.receive(waDirect("51", waMember, "hello dm"))
+		require.Eventually(t, func() bool { return len(w.phone.texts()) == 1 }, eventual, tick)
+		assert.Equal(t, waMember.String()+": This bot takes messages from its owner and members of its groups.",
+			w.phone.texts()[0])
+		assert.Empty(t, w.larkChats(), "failed GetGroupInfo refuses DM")
+	})
+
+	t.Run("DM refuses when first switched-on group read fails", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		w.phone.clearGroupReads()
+		w.phone.mu.Lock()
+		w.phone.groupInfoErr = map[string]error{
+			groupOn1: whatsmeow.ErrNotInGroup,
+		}
+		w.phone.mu.Unlock()
+
+		w.phone.receive(waDirect("52", waMember, "dm during partial read failure"))
+		require.Eventually(t, func() bool { return len(w.phone.texts()) == 1 }, eventual, tick)
+		assert.Equal(t, waMember.String()+": This bot takes messages from its owner and members of its groups.",
+			w.phone.texts()[0])
+		assert.Empty(t, w.larkChats(), "DM is refused when a group read fails even if another group has the sender")
+		assert.Equal(t, []string{groupOn1}, w.phone.groupReads(), "stops on first read failure")
+	})
+
+	t.Run("DM stops at first matching group", func(t *testing.T) {
+		t.Parallel()
+
+		w := setup(t)
+		w.phone.clearGroupReads()
+
+		w.phone.receive(waDirect("60", waMember, "bounded check"))
+		dmChat := w.chatOf(waMember.String())
+		require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+		assert.Len(t, w.phone.groupReads(), 1, "DM membership check stops after the first matching enabled group")
+	})
+}
+
+// Scenario (issue #2283): Lark and Zalo Channels must keep refusing mode `groups`, both through their
+// services and directly at the store.
+func TestLarkAndZaloRefuseGroupsMode(t *testing.T) {
+	t.Parallel()
+
+	w := newZaloWorld(t)
+
+	_, err := w.svc.Set(t.Context(), main, larkchannel.Settings{
+		AppID: "cli_1", AppSecret: "sec_1", Owner: "ou_owner", Mode: channelstore.ChannelGroups,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid, "Lark service refuses groups mode")
+
+	_, err = w.zaloSvc.Set(t.Context(), "zalo-main", zalochannel.Settings{
+		Token: "123456:token", Mode: channelstore.ChannelGroups,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid, "Zalo service refuses groups mode")
+
+	_, err = w.orch.Channels().SetChannel(t.Context(), channelstore.Channel{
+		Name: "lark-g", Kind: channelstore.KindLark, AppID: "cli_g", Secret: "sec_g",
+		Bot: orchestration.DefaultBotID, Mode: channelstore.ChannelGroups, OwnerID: "ou_owner",
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid, "store refuses groups mode for Lark")
+
+	_, err = w.orch.Channels().SetChannel(t.Context(), channelstore.Channel{
+		Name: "zalo-g", Kind: channelstore.KindZalo, AppID: "123456", Secret: "zalo-g",
+		Bot: orchestration.DefaultBotID, Mode: channelstore.ChannelGroups,
+	})
+	require.ErrorIs(t, err, orchestration.ErrInvalid, "store refuses groups mode for Zalo")
 }
