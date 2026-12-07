@@ -74,6 +74,19 @@ func (o *owner) gatewayRouterBench(ctx context.Context, args []string) error {
 	decisionModelVal := strings.TrimSpace(*decisionModel)
 
 	key := strings.TrimSpace(*gatewayKey)
+	if !*dryRun && key != "" {
+		k, err := o.gateway.Authenticate(ctx, key)
+		if err != nil {
+			return fmt.Errorf("%w: --gateway-key must be an active benchmark key "+
+				"(omit --gateway-key to mint one): %w", ErrUsage, err)
+		}
+
+		if !k.OmitErrorText {
+			return fmt.Errorf("%w: --gateway-key must be a benchmark key with error-text redaction enabled "+
+				"(omit --gateway-key to mint an ephemeral benchmark key)", ErrUsage)
+		}
+	}
+
 	if !*dryRun && key == "" {
 		allowedModels := uniqueModels(cheapModels, judgeModel, decisionModelVal)
 		name := fmt.Sprintf("router-bench-%d", time.Now().UnixNano())
