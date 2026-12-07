@@ -195,6 +195,11 @@ type conn struct {
 	// goroutine at a time: the one it came to, or the one that drains those a
 	// restart left.
 	handling map[string]bool
+	// keepFailed remembers message ids for which a keep-failure notice was
+	// already sent, so redeliveries do not repeat the notice (issue #1704).
+	keepFailed map[string]bool
+	// sem bounds concurrent message handlers per Channel (issue #1704).
+	sem chan struct{}
 	// history is what each group said that the bot did not answer, kept as
 	// context for its next answer there (history.go); lastLine numbers them.
 	history  map[string][]contextLine
@@ -400,7 +405,8 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	ctx, stop := context.WithCancel(ctx)
 	cn := &conn{
 		all: c, name: ch.Name, appID: ch.AppID, cancel: stop, relays: map[string]*relay{},
-		turns: map[string]*sync.Mutex{}, handling: map[string]bool{}, history: map[string][]contextLine{},
+		turns: map[string]*sync.Mutex{}, handling: map[string]bool{}, keepFailed: map[string]bool{},
+		sem: make(chan struct{}, maxHandling), history: map[string][]contextLine{},
 	}
 
 	caps, err := c.Capabilities(ch.Kind)

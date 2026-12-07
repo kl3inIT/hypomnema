@@ -36,7 +36,7 @@ func (cn *conn) menued(ctx context.Context, out *said, ch channelstore.Channel, 
 	return cn.direct(ctx, out, ch, Message{
 		ID: id, ChatID: chatID, Direct: true, Text: commandMenu + " " + speaker(p.Key), IsText: true,
 		Sender: p.Operator, FromPerson: true, SenderOrg: p.Org, Org: p.Org, Menu: true,
-	})
+	}, nil)
 }
 
 // directChat is the id of the direct chat a person has with the bot, which a
@@ -59,7 +59,7 @@ func (cn *conn) directChat(ctx context.Context, personID string) (string, error)
 
 // direct handles a direct message that was taken: who may send it, then what
 // it is.
-func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, m Message) error {
+func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, m Message, vc *voiceCache) error {
 	store := cn.all.store
 
 	if refusal := cn.refusal(ctx, ch, m); refusal != "" {
@@ -131,8 +131,15 @@ func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, 
 
 	body := m.Text
 	if voice {
-		// A voice message is heard before the Bot reads it (issue #723), on the chat's key.
-		body = cn.heard(ctx, recorder, chat.ChatID, m)
+		if vc != nil && vc.done {
+			body = vc.text
+		} else {
+			// A voice message is heard before the Bot reads it (issue #723), on the chat's key.
+			body = cn.heard(ctx, recorder, chat.ChatID, m)
+			if vc != nil {
+				vc.text, vc.done = body, true
+			}
+		}
 	}
 
 	// The files it carries are kept in the chat's attachments before the Bot reads it (issue #829).
