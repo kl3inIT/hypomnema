@@ -27,6 +27,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
   bootstrap reads, running turn and image blocks protected). Full originals are written fail-safely to
   `<sessionDir>/pruned/` before stubbing, and active projections are persisted via `pi.appendEntry` so follow-up turns
   and `pi` restarts replay identical prefixes.
+- **Pre-execution command guard.** `deploy/coordinator/pi-command-guard.mts` (issue #2338, refs #2212) hooks `pi`'s
+  `tool_call` for `bash`/`powershell` only and blocks catastrophic/out-of-cwd deletes (`rm -rf` on `/`, `~`, unguarded
+  `$VAR/*`, outside `cwd`, `find -delete`, `xargs rm -rf`, `rsync --delete`, `dd`/`mkfs`) and destructive git
+  (`push --force`/`--delete`/`--mirror`, `reset --hard`, `clean -f`, `-c alias.*`). Claude Code workers enforce the
+  same rules in-process via `internal/node/cmdguard` inside `permission` (`internal/node/claude/runner.go`).
 - **Scoped host launchers.** File browsing (`HYPOMNEMA_BOT_FILES_COMMAND`), deleted chat cleanup
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never

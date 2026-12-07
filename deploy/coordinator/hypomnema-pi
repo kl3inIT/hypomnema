@@ -23,6 +23,7 @@ node=/opt/hypomnema-node
 bwrap=/usr/bin/bwrap
 images=/usr/local/lib/hypomnema/pi-image-eviction.mts
 tool_pruning=/usr/local/lib/hypomnema/pi-tool-pruning.mts
+command_guard=/usr/local/lib/hypomnema/pi-command-guard.mts
 read_files=/usr/local/lib/hypomnema/pi-read-run.mts
 background=/usr/local/lib/hypomnema/pi-background.mts
 secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts
@@ -194,6 +195,11 @@ set -- "$@" --extension "$images"
 # same projected prefix across restarts.
 [ -r "$tool_pruning" ] || fail "pi's tool-pruning extension $tool_pruning is not installed (setup-coordinator.sh installs it)"
 set -- "$@" --extension "$tool_pruning"
+
+# pi's pre-execution command guard (issue #2338, refs #2212): blocks catastrophic deletions and destructive git
+# commands before bash/powershell runs, without touching read/write/edit.
+[ -r "$command_guard" ] || fail "pi's command-guard extension $command_guard is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$command_guard"
 
 # pi's extension that writes the chat's summary when pi compacts it (issue #2176): Hypomnema's sections, where a rule
 # given for one list, task or day stays with that item, after a prefix saying the summary is background reference
