@@ -364,7 +364,6 @@ func (a *accounts) codeOf(id string) modelgateway.CoolingCode {
 	return a.codes[id]
 }
 
-// waited returns how long each cooldown of an account was, in order.
 // refreshCount is how many times an account's sign-in was refreshed.
 func (a *accounts) refreshCount() int {
 	a.mu.Lock()
@@ -373,6 +372,7 @@ func (a *accounts) refreshCount() int {
 	return a.refreshes
 }
 
+// waited returns how long each cooldown of an account was, in order.
 func (a *accounts) waited(id string) []time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
