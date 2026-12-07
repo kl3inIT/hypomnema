@@ -132,7 +132,12 @@ const tasks = [
     profile: "explorer",
     status: "succeeded",
     finished_at: ago(7200),
-    latest_dispatch: dispatch("dsp_4", "tsk_4", "nod_2", { status: "succeeded" }),
+    latest_dispatch: dispatch("dsp_4", "tsk_4", "nod_2", {
+      status: "succeeded",
+      settled_at: ago(7200),
+      memory_peak_bytes: 2899102720,
+      cpu_usec: 152_000_000,
+    }),
   }),
 ]
 
@@ -578,6 +583,19 @@ test("a Task on a machine opens its panel over the map", async ({ page }) => {
   await page.keyboard.press("Escape")
   await expect(panel).toBeHidden()
   await expect(page).not.toHaveURL(/task=/)
+})
+
+// Scenario (issue #2287): a finished Task's panel says the memory peak and CPU time of its last worker, as its node
+// read them from the worker's scope when it ended.
+test("a finished Task says what its last worker used on its machine", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/team?task=tsk_4")
+
+  const panel = page.getByRole("dialog")
+  await expect(panel.getByRole("heading", { name: "Summarise the week's usage" })).toBeVisible()
+  await expect(panel).toContainText("Last worker: peak memory 2.7 GiB · CPU time 2 min 32 s")
+  await panel.getByText("Last worker:").scrollIntoViewIfNeeded()
+  await shot(page, "team-task-used")
 })
 
 // Scenario: a worker asks the owner. Its Task opens from the URL, the owner reads the whole question and answers
