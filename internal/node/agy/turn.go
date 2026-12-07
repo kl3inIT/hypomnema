@@ -41,7 +41,40 @@ var (
 	// ErrRelayAgent is agy failing to load the relay agent or its --ide-mcp-port tool bridge (issue #2026); the turn
 	// fails before any prompt runs, never silently on agy's default agent.
 	ErrRelayAgent = errors.New("agy relay agent setup failed")
+	// ErrContextOverflow is a folded prompt longer than agy keeps whole (issue #2277). Its words are an overflow's, so
+	// that the client compacts and sends again (contextwindow, pi's overflow patterns).
+	ErrContextOverflow = errors.New("the prompt is too long")
 )
+
+// agy keeps only the head of a prompt past about 192,000 bytes, with a "<truncated N bytes>" note the client never
+// sees (Hermes plugin hermes-plugin-antigravity-agy, README.md:10, "roughly 65-69k tokens"). The cap is on bytes,
+// not tokens: measured 2026-12-07 with agy 1.5.25 through the gateway (gemini-4-neon-low and claude-sonnet-5-5-low,
+// one user message of N bytes ending in a code the model is asked to repeat), a prompt folded by BuildPrompt to
+// 192,099 bytes came back whole and one of 192,119 was cut to its first 191,583 bytes, the same for English, Vietnamese
+// and digits; near the cap agy reported 51,577 to 85,535 prompt tokens. agyPromptMargin, about 2%, leaves room for
+// what agy adds of its own and for a later agy's cap moving (inference: no reference measures it).
+const (
+	agyPromptWhole  = 192_099
+	agyPromptMargin = 4_096
+	// agyPromptLimit is the longest folded prompt a turn sends.
+	agyPromptLimit = agyPromptWhole - agyPromptMargin
+)
+
+// checkPromptSize refuses a chat whose folded prompt agy would cut, before a worker is taken. It is folded as for an
+// agy that takes no images: each image counts as its short marker, as no measure says how agy counts an image block.
+func checkPromptSize(chat *ChatRequest) error {
+	n := 0
+	for _, b := range BuildPrompt(chat, false) {
+		n += len(b.Text)
+	}
+
+	if n > agyPromptLimit {
+		return fmt.Errorf("%w: the folded prompt is %d bytes and exceeds the context window agy keeps whole "+
+			"(%d bytes)", ErrContextOverflow, n, agyPromptLimit)
+	}
+
+	return nil
+}
 
 // TurnEvent is one thing a turn shows: text, thinking or a call of a client's tool.
 type TurnEvent struct {

@@ -175,7 +175,8 @@ func initGateway(
 		WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(servedNames).
-		WithServedFree(gatewayServedFree(subscriptions))
+		WithServedFree(gatewayServedFree(subscriptions)).
+		WithAntigravityMode(svc.AntigravityModeOf)
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
