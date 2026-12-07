@@ -277,6 +277,8 @@ func TestAPrimaryRestingUntilItsResetServesAtTheReset(t *testing.T) {
 	moved := c.ask(t)
 	assert.Equal(t, "backup1", moved.Model)
 	assert.Equal(t, modelgateway.CoolingUsageLimit, moved.CoolingCode)
+	assert.Contains(t, moved.MovedOnReason, "HTTP 429", "the primary's status is kept with its text")
+	assert.Contains(t, moved.MovedOnReason, "exceed your account's rate limit")
 	assert.Equal(t, 1, claudeCalls.calls())
 	usedUp.Store(false)
 	require.True(t, resetAt.Equal(subs.cooledUntil()), "the account rests until the window's reset")
@@ -334,4 +336,39 @@ func TestAFailingPinnedFallbackDropsThePin(t *testing.T) {
 	c.clock.advance(time.Minute)
 	assert.Equal(t, "primary", c.ask(t).Model)
 	assert.Equal(t, 3, backup1Calls.calls(), "the pin was dropped when backup1 failed")
+}
+
+// Scenario (review of PR #2286): of two Claude accounts, acc_1 rests for a second more on a rate limit from before and acc_2 answers
+// this request 503. The request moves on, but on the 503, this request's failure, not on acc_1's older limit: no pin
+// is made, and once acc_1's rest ends the primary serves.
+func TestAnOlderRestDoesNotPinALiveServerError(t *testing.T) {
+	t.Parallel()
+
+	claude, claudeCalls := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer acc_2-access-0" {
+			plain(http.StatusServiceUnavailable, `{"type":"error","error":{"type":"api_error","message":"busy"}}`)(w, r)
+
+			return
+		}
+		stream(claudeHello...)(w, r)
+	})
+	backup1, _ := provider(t, plain(http.StatusOK, answer))
+	backup2, _ := provider(t, plain(http.StatusOK, answer))
+	subs := &accounts{ids: []string{"acc_1", "acc_2"}}
+	c := newPinnedChat(t, modelgateway.Config{Subscriptions: subs, ClaudeBaseURL: claude.URL},
+		"name: primary\ntargets: [{provider: claude-subscription, model: claude-sonnet-5-5}]\n",
+		claude, backup1, backup2)
+	subs.clock = c.clock.Now
+	require.NoError(t, subs.CoolDown(t.Context(), "claude", "acc_1", c.clock.Now().Add(time.Second),
+		modelgateway.CoolingRateLimit, "slow down"))
+
+	moved := c.ask(t)
+	assert.Equal(t, "backup1", moved.Model)
+	assert.Contains(t, moved.MovedOnReason, "HTTP 503")
+	assert.Contains(t, moved.MovedOnReason, "busy")
+	assert.Equal(t, 1, claudeCalls.calls())
+
+	c.clock.advance(time.Second)
+	assert.Equal(t, "primary", c.ask(t).Model, "a live 503 makes no pin, whatever rested before")
+	assert.Equal(t, 2, claudeCalls.calls())
 }
