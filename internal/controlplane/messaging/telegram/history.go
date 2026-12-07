@@ -97,21 +97,34 @@ func (a *Account) fetch(ctx context.Context, client api, peer tg.InputPeerClass,
 	stop := a.losses.watch()
 	added, complete, err := a.pages(ctx, client, peer, minID, offsetID, count,
 		func(res tg.MessagesMessagesClass) ([]tg.MessageClass, int, error) { return a.keepPage(ctx, res) })
+	a.unlistLost(ctx, stop())
 
-	return added, complete, errors.Join(err, a.unlistLost(ctx, stop()))
+	return added, complete, err
 }
 
-// unlistLost takes off the list again the channels lost while a fetch waited for its answers: an answer Telegram made
-// before the loss names the channel as the account still in it, and arrives after the loss was kept
-// (OnChannelInaccessible), as the deletions a catch-up applies again (catchUp).
-func (a *Account) unlistLost(ctx context.Context, lost []string) error {
-	var errs []error
-
-	for _, chat := range lost {
-		errs = append(errs, a.store.unlist(ctx, a.key, chat))
+// unlistLost takes off the list again the channels lost while a fetch waited for its answers, unless a live update
+// rejoined them meanwhile (issue #1672): an answer Telegram made before the loss names the channel as the account
+// still in it, and arrives after the loss was kept (OnChannelInaccessible). It uses a detached bounded context so a
+// canceled fetch ctx cannot leave a lost channel listed, and logs store errors without failing an otherwise good
+// fetch.
+func (a *Account) unlistLost(ctx context.Context, events []channelAccess) {
+	if len(events) == 0 {
+		return
 	}
 
-	return errors.Join(errs...)
+	final := map[string]bool{}
+	for _, ev := range events {
+		final[ev.chat] = ev.listed
+	}
+
+	unlistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	for chat, listed := range final {
+		if !listed {
+			a.spawned(unlistCtx, "taking a lost channel off the list", a.store.unlist(unlistCtx, a.key, chat))
+		}
+	}
 }
 
 // catchUp fills a gap: it fetches up to maxCatchUp messages of a peer between minID, the last message known before
@@ -134,7 +147,9 @@ func (a *Account) catchUp(ctx context.Context, client api, peer tg.InputPeerClas
 		err = errors.Join(err, a.store.revoke(ctx, a.key, r.chat, r.ids))
 	}
 
-	return errors.Join(err, a.unlistLost(ctx, stopLosses()))
+	a.unlistLost(ctx, stopLosses())
+
+	return err
 }
 
 func (a *Account) fetchAndKeep(ctx context.Context, client api, peer tg.InputPeerClass, minID, offsetID int,
@@ -346,17 +361,23 @@ func (a *Account) syncDialogs(ctx context.Context, c conn) error {
 		req := &tg.MessagesGetDialogsRequest{OffsetPeer: offset, OffsetID: cur.offsetID, OffsetDate: cur.offsetDate,
 			Limit: pageSize}
 
+		stopLosses := a.losses.watch()
 		res, err := c.api.MessagesGetDialogs(ctx, req)
 		if err != nil {
+			stopLosses()
+
 			return fmt.Errorf("telegram: listing the dialogs: %w", err)
 		}
 
 		page, ok := res.AsModified()
 		if !ok {
+			stopLosses()
+
 			return nil
 		}
 
 		next, err := a.keepDialogs(ctx, c, page, cur)
+		a.unlistLost(ctx, stopLosses())
 		if err != nil {
 			return err
 		}
