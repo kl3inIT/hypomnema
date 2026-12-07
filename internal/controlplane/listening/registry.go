@@ -354,6 +354,20 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 		items := s.inWindow(res, p.Name, b.Name, sq.Label, req, &st.report.dropped)
 		if f := res.Failed; f != nil && len(items) == 0 {
+			// The search itself was stopped while reading results (e.g. a yt-dlp video read after web discovery):
+			// do not rest the backend or ask further backends with a done context (issue #1683).
+			if ctx.Err() != nil {
+				if !f.resting {
+					f = &SourceError{
+						Code: CodeTimeout, Detail: "the search was stopped before this source answered", transient: true,
+					}
+				}
+
+				skip(f)
+
+				break
+			}
+
 			if f.resting {
 				skip(f)
 
