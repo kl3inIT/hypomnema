@@ -60,11 +60,12 @@ const (
 	agyPromptLimit = agyPromptWhole - agyPromptMargin
 )
 
-// checkPromptSize refuses a chat whose folded prompt agy would cut, before a worker is taken. It is folded as for an
-// agy that takes no images: each image counts as its short marker, as no measure says how agy counts an image block.
-func checkPromptSize(chat *ChatRequest) error {
+// checkPromptSize refuses to send messages[from:] when their folded prompt is one agy would cut. It is folded as for
+// an agy that takes no images: each image counts as its short marker, as no measure says how agy counts an image
+// block.
+func checkPromptSize(messages []ChatMessage, from int) error {
 	n := 0
-	for _, b := range BuildPrompt(chat, false) {
+	for _, b := range foldMessages(messages, from, false) {
 		n += len(b.Text)
 	}
 
@@ -96,10 +97,16 @@ type TurnOptions struct {
 	// FallbackNC is the hypomnema-node executable used to supply a loopback-only `nc` wrapper when system `nc`
 	// is missing from PATH. Empty preserves the fail-fast `nc` check.
 	FallbackNC string
+	// Conversation is the turn's conversation (nodeproto.AgyRequest.Session); empty keeps no session for it.
+	Conversation string
 }
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
 // The client leaving cancels the prompt (session/cancel) and keeps the worker; a fault of the agent drops it.
+//
+// A turn of a conversation (opts.Conversation) whose earlier messages an agy session of the worker holds goes on in
+// that session and is sent only the messages after them; any other opens a session and is sent the whole fold, which
+// must fit agy's cap (issue #2277).
 func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model string, chat *ChatRequest,
 	onEvent func(TurnEvent),
 ) error {
@@ -111,8 +118,24 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 
 	bridge := l.entry.bridge
 
-	sid := l.sid
-	if sid == "" {
+	held, from := l.entry.continuation(opts.Conversation, model, chat.Messages)
+	if err := checkPromptSize(chat.Messages, from); err != nil {
+		return err
+	}
+
+	var sid string
+
+	switch {
+	case held != nil:
+		sid = held.id
+
+		if l.sid != "" {
+			// The prepared session stays for a later turn that needs one.
+			l.entry.sid, l.entry.preparedFor = l.sid, model
+		}
+	case l.sid != "":
+		sid = l.sid
+	default:
 		sid, err = l.newSession(ctx, model)
 		if err != nil {
 			return err
@@ -122,12 +145,27 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 	bridge.beginTurn(sid)
 	defer bridge.endTurn()
 
-	prompt := BuildPrompt(chat, l.entry.acceptsImages)
+	prompt := foldMessages(chat.Messages, from, l.entry.acceptsImages)
 
-	if err := streamPrompt(ctx, l.entry.client, sid, prompt, bridge, onEvent); err != nil {
+	var reply replyNotes
+
+	err = streamPrompt(ctx, l.entry.client, sid, prompt, bridge, func(ev TurnEvent) {
+		reply.note(ev)
+		onEvent(ev)
+	})
+	if err != nil {
 		l.dirty = ctx.Err() == nil
+		// The session holds part of a turn the client never got whole: it is not gone on with.
+		l.entry.forget(ctx, sid)
 
 		return err
+	}
+
+	if opts.Conversation != "" {
+		l.entry.hold(ctx, held, sessionState{
+			id: sid, conversation: opts.Conversation, model: model, seen: digests(chat.Messages),
+			reply: reply.reply(),
+		}, pool.now())
 	}
 
 	return nil

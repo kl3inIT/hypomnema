@@ -84,12 +84,15 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		return fmt.Errorf("the chat body does not parse: %w", err)
 	}
 
-	if err := checkPromptSize(&chat); err != nil {
+	bin, root, err := s.prepare(req)
+	if err != nil {
 		return err
 	}
 
-	bin, root, err := s.prepare(req)
-	if err != nil {
+	// A fold agy would cut is refused before a worker is taken, unless a session of the conversation may hold its
+	// start; runTurn decides then.
+	if err := checkPromptSize(chat.Messages, 0); err != nil &&
+		!s.pool.mayContinue(root, req.Session, req.Model, chat.Messages) {
 		return err
 	}
 
@@ -118,7 +121,7 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 	opts := TurnOptions{
 		AccountRoot: root, Credentials: req.Credentials,
 		MCPTools:   ToolsFromOpenAI(chat.Tools),
-		FallbackNC: s.NodeExe,
+		FallbackNC: s.NodeExe, Conversation: req.Session,
 	}
 
 	var (

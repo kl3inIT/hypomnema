@@ -41,6 +41,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   refuses a longer folded prompt as `context_overflow` (`internal/node/agy` `checkPromptSize`), and a model served
   through `agy` reports `AgyContextWindow` as its window (`attributes.go`), so clients compact before the cap
   (issue #2277).
+- **One agy session per conversation.** The cap is on one prompt, not on a session. A node keeps the agy session of
+  each conversation (`AgyRequest.Session`, the gateway's `chatSession`) on the account's warm worker and sends it only
+  the messages after those it holds (`internal/node/agy/session.go`). A history it did not see (compacted, edited), or
+  a session that ended with its worker, is a full fold on a new session, under the cap. The gateway keeps a
+  conversation on one account and sends its turns back to the node that served it last (`agyState.order`).
 - **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream

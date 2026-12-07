@@ -29,7 +29,9 @@ import (
 // request, the conversation folded into one prompt, the client's tools on an MCP bridge, a tool call that ends the
 // turn, errors before the first byte as a status the gateway can fail over on. Orca gives the quota notice's reset
 // (src/main/acp/acp-dialects/antigravity-quota-notice.ts, provider-reset-wait.ts). Running one account on several
-// nodes at once is the owner's (owner, 2026-12-04): no reference does it.
+// nodes at once is the owner's (owner, 2026-12-04): no reference does it. A conversation's later turns go on in the
+// agy session the node keeps for it and carry only its new messages, from the Hermes plugin's successor
+// (soyelmismo/hermes-antigravity-subscription; issue #2277, internal/node/agy/session.go).
 
 const (
 	// agyNodeSlots is how many turns a node runs at once (9router-go's pool of four workers); a node with fewer
@@ -37,6 +39,10 @@ const (
 	agyNodeSlots = 4
 	// agyMissingFor is how long a node that said it has no agy is left out before it is asked again.
 	agyMissingFor = 10 * time.Minute
+	// agySessionFor is how long a conversation's turns go back to the node that served it last, where its agy session
+	// is kept (issue #2277): the node's warm worker, and its sessions, end after five idle minutes
+	// (internal/node/agy poolIdleTTL).
+	agySessionFor = 5 * time.Minute
 )
 
 // The modes of an Antigravity provider (orchestration.AntigravityAgy and AntigravityDirect).
@@ -79,10 +85,20 @@ type agyState struct {
 	// node already runs waits there (internal/node/agy's Pool).
 	accounts map[agyTurnOf]int
 	missing  map[string]time.Time
+	// served is the node that served each conversation of an account last, and when (issue #2277).
+	served map[agyConversation]agyServed
 }
 
 // agyTurnOf is an account on a node.
 type agyTurnOf struct{ node, account string }
+
+// agyConversation is a conversation (chatSession) under an account.
+type agyConversation struct{ account, session string }
+
+type agyServed struct {
+	node string
+	at   time.Time
+}
 
 func newAgyState(nodes AgyNodes) *agyState {
 	if nodes == nil {
@@ -91,6 +107,7 @@ func newAgyState(nodes AgyNodes) *agyState {
 
 	return &agyState{
 		nodes: nodes, load: map[string]int{}, accounts: map[agyTurnOf]int{}, missing: map[string]time.Time{},
+		served: map[agyConversation]agyServed{},
 	}
 }
 
@@ -111,9 +128,10 @@ func (s *Server) usesAgy(ctx context.Context, provider string) bool {
 	return mode == AntigravityAgy
 }
 
-// order is the nodes to try for an account: those not running it first, as there its turn does not wait for its
-// one worker, then those with the most free places; a node known to lack agy is left out.
-func (a *agyState) order(nodes []string, account string, now time.Time) []string {
+// order is the nodes to try for a conversation of an account: the node that served the conversation last, where its
+// agy session is kept, while it does not run the account; then those not running the account, as there its turn
+// does not wait for its one worker, then those with the most free places. A node known to lack agy is left out.
+func (a *agyState) order(nodes []string, account, session string, now time.Time) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -140,7 +158,32 @@ func (a *agyState) order(nodes []string, account string, now time.Time) []string
 		return min(a.load[x], agyNodeSlots) - min(a.load[y], agyNodeSlots)
 	})
 
+	if last, ok := a.served[agyConversation{account, session}]; ok && now.Sub(last.at) < agySessionFor &&
+		a.accounts[agyTurnOf{last.node, account}] == 0 {
+		if i := slices.Index(out, last.node); i > 0 {
+			out = slices.Insert(slices.Delete(out, i, i+1), 0, last.node)
+		}
+	}
+
 	return out
+}
+
+// serve notes the node a conversation's turn went to, and forgets the conversations no node keeps a session of.
+func (a *agyState) serve(node, account, session string, now time.Time) {
+	if session == "" {
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	for c, last := range a.served {
+		if now.Sub(last.at) >= agySessionFor {
+			delete(a.served, c)
+		}
+	}
+
+	a.served[agyConversation{account, session}] = agyServed{node: node, at: now}
 }
 
 func (a *agyState) enter(node, account string) {
@@ -246,14 +289,15 @@ func (s *Server) agyServe(
 		return nil, nil, fmt.Errorf("listing the nodes that run agy: %w", err)
 	}
 
+	session := chatSession(call)
 	req := nodeproto.AgyRequest{
 		Kind: nodeproto.AgyTurn, AccountID: token.AccountID, Credentials: creds, Model: call.upstream.Model,
-		Body: call.req.raw,
+		Body: call.req.raw, Session: session,
 	}
 
 	var busy *nodeproto.AgyError
 
-	for _, node := range s.agy.order(nodes, token.AccountID, s.svc.clock.Now()) {
+	for _, node := range s.agy.order(nodes, token.AccountID, session, s.svc.clock.Now()) {
 		if err := s.checkAntigravityVerification(ctx, token); err != nil {
 			return nil, nil, err
 		}
@@ -298,6 +342,8 @@ func (s *Server) agyServe(
 
 			return nil, first.Error, nil
 		}
+
+		s.agy.serve(node, token.AccountID, session, s.svc.clock.Now())
 
 		resp, err := s.agyAnswer(ctx, call, token, node, stream, first)
 

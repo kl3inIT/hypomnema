@@ -1220,3 +1220,32 @@ func TestReview2069ToolTextBoundaries(t *testing.T) {
 		assert.Equal(t, []string{dataURL}, gotImgs)
 	})
 }
+
+// Scenario (issue #2277): a node keeps an agy session per conversation, so the gateway names the conversation (its
+// chat session, here the client's prompt_cache_key) in the request and sends its next turn back to the node that
+// served it, though another node is now freer.
+func TestAConversationsTurnsGoToTheNodeThatKeepsItsSession(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_b"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	status, _, body := g.call(t, g.key, askFlash+`,"prompt_cache_key":"chat-1"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "chat-1", nodes.lastRequest(t).Session)
+
+	nodes.mu.Lock()
+	nodes.nodes = []string{"nod_a", "nod_b"}
+	nodes.mu.Unlock()
+
+	status, _, body = g.call(t, g.key, askFlash+`,"prompt_cache_key":"chat-1"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, nodes.count("nod_b"), "the conversation's node")
+	assert.Equal(t, 0, nodes.count("nod_a"))
+
+	status, _, body = g.call(t, g.key, askFlash+`}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, nodes.count("nod_a"), "another conversation goes to the freer node")
+	assert.True(t, strings.HasPrefix(nodes.lastRequest(t).Session, "key:"),
+		"without a key of the client's, the conversation is the gateway key's: %q", nodes.lastRequest(t).Session)
+}

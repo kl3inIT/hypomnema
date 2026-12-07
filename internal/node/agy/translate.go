@@ -311,14 +311,20 @@ func appendMarker(sb *strings.Builder, marker string) {
 // acceptsImages is false or an image is invalid or oversized, a short text marker is emitted instead. Text-only chats
 // produce a single text block byte-identical to before image support (issue #2056).
 func BuildPrompt(req *ChatRequest, acceptsImages bool) []PromptBlock {
+	return foldMessages(req.Messages, 0, acceptsImages)
+}
+
+// foldMessages folds messages[from:] as BuildPrompt folds them all: an agy session that holds the earlier ones is
+// sent only the rest (issue #2277). A tool result's name is looked up in every message.
+func foldMessages(messages []ChatMessage, from int, acceptsImages bool) []PromptBlock {
 	var pb promptBuilder
 
 	pb.writeText(gatewayPreamble)
 	pb.writeText("\n\n")
 
-	names := toolCallNames(req.Messages)
+	names := toolCallNames(messages)
 
-	for _, m := range req.Messages {
+	for _, m := range messages[from:] {
 		parts := messageParts(m.Content)
 
 		if m.Role == "tool" {

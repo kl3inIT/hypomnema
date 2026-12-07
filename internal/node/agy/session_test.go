@@ -2,6 +2,7 @@ package agy
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -157,8 +158,10 @@ func TestServeKeepsEachConversationOnItsOwnSession(t *testing.T) {
 
 	require.Len(t, a, 2)
 	require.Len(t, b, 2)
-	assert.NotContains(t, a[1], "B")
-	assert.NotContains(t, b[1], "A")
+	assert.Contains(t, a[1], "follow-up A")
+	assert.NotContains(t, a[1], "question A")
+	assert.Contains(t, b[1], "follow-up B")
+	assert.NotContains(t, b[1], "question B")
 
 	// chat-c's messages extend chat-a's session's, but chat-c is another conversation.
 	c := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-c",
@@ -185,4 +188,22 @@ func TestServeGrowsASessionPastTheCapOfOnePrompt(t *testing.T) {
 	assert.Equal(t, nodeproto.AgyErrContextOverflow, third[0].Error.Kind,
 		"without a session the whole fold is over the cap")
 	assert.Len(t, prompts(t, log)["s-1"], 2)
+}
+
+// A worker keeps a bounded number of sessions: past it, the least recently used is closed in agy and forgotten, and
+// its conversation's next turn is a full send on a new session.
+func TestServeClosesTheLeastRecentlyUsedSessionPastTheBound(t *testing.T) {
+	s, log := newTestService(t, "pool")
+
+	first := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-0", user("question 0"))))
+
+	for i := 1; i <= maxHeldSessions; i++ {
+		serve(t, s, t.Context(), sessionTurn(t, fmt.Sprintf("chat-%d", i), user(fmt.Sprintf("question %d", i))))
+	}
+
+	assert.Contains(t, readLog(t, log), "close "+strings.TrimPrefix(first, "OK:"))
+
+	again := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-0", user("question 0"), assistant(first),
+		user("follow-up 0"))))
+	assert.NotEqual(t, first, again, "the closed session is not gone on with")
 }
