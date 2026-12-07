@@ -86,7 +86,7 @@ describe("workerResources", () => {
       "peak memory 2.7 GiB",
       "CPU time 2 min 32 s",
     ])
-    expect(workerResources({ cpu_usec: 9_123_456 })).toEqual(["CPU time 9.1 s"])
+    expect(workerResources({ cpu_usec: 9_123_456 })).toEqual(["CPU time 9.12 s"])
   })
 })
 

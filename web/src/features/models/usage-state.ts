@@ -208,8 +208,9 @@ export function outcome(o: GatewayRequest["outcome"]): { label: string; tone: To
 export function duration(ms: number): string {
   if (ms < 1000) return `${ms} ms`
   if (ms < 60_000) return `${trim(ms / 1000)} s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
+  const total = Math.round(ms / 1000)
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
   return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`
 }
 
@@ -307,7 +308,10 @@ export function workerResources(
   if (!d) return []
 
   const parts: string[] = []
-  if (d.memory_peak_bytes !== undefined) parts.push(`peak memory ${gib(d.memory_peak_bytes)}`)
+  if (d.memory_peak_bytes !== undefined) {
+    const peak = d.memory_peak_bytes
+    parts.push(`peak memory ${peak < 2 ** 30 ? `${Math.round(peak / 2 ** 20)} MiB` : gib(peak)}`)
+  }
   if (d.cpu_usec !== undefined) parts.push(`CPU time ${duration(Math.round(d.cpu_usec / 1000))}`)
 
   return parts
