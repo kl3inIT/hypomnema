@@ -68,7 +68,7 @@ func TestInputLineOnceDeduplicatesByKey(t *testing.T) {
 func TestSendOnceDeduplicatesAcrossSocketConnections(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
+	dir := shimTestDir(t)
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, SocketFile))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
