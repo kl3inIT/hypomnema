@@ -38,9 +38,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   errors consistently across gateway adapters and node runtimes so callers compact or fail fast instead of burning
   fallback targets or retries.
 - **agy's prompt cap.** `agy` keeps only the head of a prompt past about 192,000 bytes and says nothing. The node
-  refuses a longer folded prompt as `context_overflow` (`internal/node/agy` `checkPromptSize`), and a model served
-  through `agy` reports `AgyContextWindow` as its window (`attributes.go`), so clients compact before the cap
-  (issue #2277).
+  refuses a longer folded prompt as `context_overflow` (`internal/node/agy` `checkPromptSize`, counting the longer of
+  the folds with and without images), and a model served through `agy` reports `AgyContextWindow` as its window, also
+  when nothing else gives it one (`attributes.go`), so clients compact before the cap (issue #2277).
 - **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream
