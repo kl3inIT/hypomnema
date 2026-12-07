@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,6 +219,7 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 			OwnerMemoryEntries: ownerMemEntries,
 			OwnerMemoryLimit:   memorystore.MaxOwnerMemory,
 			Notes:              memNotes,
+			GitHubRepos:        botGitHubRepos(b),
 		})
 
 		full := agentsMD
@@ -349,4 +351,19 @@ func localGatewayURL(addr string) string {
 	}
 
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// botGitHubRepos returns the deduplicated, sorted GitHub repositories from all github.com scopes of b (issue #2249).
+func botGitHubRepos(b orchestration.Bot) []string {
+	var repos []string
+
+	for use, sc := range b.Scopes {
+		if strings.HasPrefix(use, "github.com:") {
+			repos = append(repos, sc.Repositories...)
+		}
+	}
+
+	slices.Sort(repos)
+
+	return slices.Compact(repos)
 }

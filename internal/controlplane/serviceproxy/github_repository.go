@@ -175,7 +175,11 @@ func (p *Proxy) decideRequest(ctx context.Context, req *http.Request, body []byt
 			}
 		}
 
-		named, repository = p.resolveByID(ctx, req, body, *s, id, rest, named)
+		var refused string
+		named, repository, refused = p.resolveByID(ctx, req, body, *s, id, rest, named)
+		if refused != "" {
+			return lookup, "repos-limit", refused, nil
+		}
 	}
 
 	preapproved := named.ID == "github.comments.create" && codeRabbitTrigger(req, body, *s)
@@ -211,25 +215,32 @@ func lookupAsking(req *http.Request, body []byte, lookup Action, s session, id s
 }
 
 // resolveByID resolves a repository's id and names the request as its /repos/{owner}/{repo} form; an id that is not
-// resolved leaves it as it was named (github.unlisted).
+// resolved leaves it as it was named (github.unlisted), except when a Bot limited to repositories is refused access by
+// GitHub (403/404), which returns a refusal at once so it never becomes a github.unlisted approval (issue #2249).
 func (p *Proxy) resolveByID(ctx context.Context, req *http.Request, body []byte, s session, id, rest string,
 	named Action,
-) (Action, byID) {
-	repo, ok := p.githubRepository(ctx, s, id)
+) (Action, byID, string) {
+	repo, status, ok := p.githubRepository(ctx, s, id)
 	if !ok {
-		return named, byID{}
+		if _, limited := s.caller.GitHubRepos[s.connection()]; limited &&
+			(status == http.StatusNotFound || status == http.StatusForbidden) {
+			return named, byID{}, "Refused: this bot does not have access to repository id " + id +
+				" (GitHub answered " + strconv.Itoa(status) + "). The request was not run"
+		}
+
+		return named, byID{}, ""
 	}
 
 	path, err := url.Parse("/repos/" + repo.FullName + rest)
 	if err != nil {
-		return named, byID{}
+		return named, byID{}, ""
 	}
 
 	path.RawQuery = req.URL.RawQuery
 	as := req.Clone(ctx)
 	as.URL = path
 
-	return s.catalog.Of(as, body, s.host), repo
+	return s.catalog.Of(as, body, s.host), repo, ""
 }
 
 // allows is whether an action runs for the session's Connection without asking anyone: the owner allowed it, or a
@@ -265,31 +276,31 @@ func repositoryKey(s session, id string) string {
 
 // githubRepository resolves a repository's id to its owner/name: the name kept for the Connection, or GitHub's
 // GET /repositories/{id} read through it. false when GitHub does not answer it as a repository the account can
-// read.
-func (p *Proxy) githubRepository(ctx context.Context, s session, id string) (byID, bool) {
+// read; status is GitHub's HTTP status when GitHub answered one.
+func (p *Proxy) githubRepository(ctx context.Context, s session, id string) (byID, int, bool) {
 	if fullName, ok := p.repositories.get(repositoryKey(s, id), time.Now()); ok {
-		return byID{ID: id, FullName: fullName, Cached: true}, true
+		return byID{ID: id, FullName: fullName, Cached: true}, http.StatusOK, true
 	}
 
-	fullName, ok := p.freshGitHubRepository(ctx, s, id)
+	fullName, status, ok := p.freshGitHubRepository(ctx, s, id)
 
-	return byID{ID: id, FullName: fullName}, ok
+	return byID{ID: id, FullName: fullName}, status, ok
 }
 
 // freshGitHubRepository reads a repository's owner/name from GitHub now, and keeps it.
-func (p *Proxy) freshGitHubRepository(ctx context.Context, s session, id string) (string, bool) {
-	fullName, reason := p.lookUpGitHubRepository(ctx, s, id)
+func (p *Proxy) freshGitHubRepository(ctx context.Context, s session, id string) (string, int, bool) {
+	fullName, status, reason := p.lookUpGitHubRepository(ctx, s, id)
 	if reason != "" {
 		p.cfg.Logger.InfoContext(ctx, "a repository's id was not resolved",
 			slog.String("event", "serviceproxy.repository_unresolved"), slog.String("connection", s.connection()),
 			slog.String("repository_id", id), slog.String("reason", reason))
 
-		return "", false
+		return "", status, false
 	}
 
 	p.repositories.put(repositoryKey(s, id), fullName, time.Now())
 
-	return fullName, true
+	return fullName, http.StatusOK, true
 }
 
 // shown is how the owner is told which repository a request by its id is, when it asks (review of #813): its name
@@ -298,7 +309,7 @@ func (p *Proxy) freshGitHubRepository(ctx context.Context, s session, id string)
 func (p *Proxy) shown(ctx context.Context, s session, repo byID) string {
 	fullName, ok := repo.FullName, !repo.Cached
 	if !ok {
-		fullName, ok = p.freshGitHubRepository(ctx, s, repo.ID)
+		fullName, _, ok = p.freshGitHubRepository(ctx, s, repo.ID)
 	}
 
 	if !ok {
@@ -308,8 +319,10 @@ func (p *Proxy) shown(ctx context.Context, s session, repo byID) string {
 	return fullName + " (id " + repo.ID + ")"
 }
 
-// lookUpGitHubRepository asks GitHub for a repository by its id; reason says why it gave no owner/name.
-func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string) (fullName, reason string) {
+// lookUpGitHubRepository asks GitHub for a repository by its id; reason says why it gave no owner/name, and status
+// is GitHub's HTTP status when GitHub answered one.
+func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string,
+) (fullName string, status int, reason string) {
 	ctx, cancel := context.WithTimeout(ctx, githubLookupTimeout)
 	defer cancel()
 
@@ -318,26 +331,26 @@ func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string
 	if repos, limited := s.caller.GitHubRepos[s.connection()]; limited {
 		var refused string
 		if token, refused = p.reposToken(ctx, s, repos); refused != "" {
-			return "", "no token of the GitHub App for the bot's repositories"
+			return "", 0, "no token of the GitHub App for the bot's repositories"
 		}
 	} else {
 		var err error
 		if token, err = p.cfg.Token(ctx, s.integration, s.label); err != nil {
-			return "", "the account's token could not be read"
+			return "", 0, "the account's token could not be read"
 		}
 	}
 
 	// The address is GitHub's own, with the id read as the number githubRepositoryPath let through.
 	n, err := strconv.ParseUint(id, 10, 64)
 	if err != nil {
-		return "", "the id is not a number"
+		return "", 0, "the id is not a number"
 	}
 
 	target := url.URL{Scheme: "https", Host: githubAPI, Path: "/repositories/" + strconv.FormatUint(n, 10)}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), http.NoBody)
 	if err != nil {
-		return "", err.Error()
+		return "", 0, err.Error()
 	}
 
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -346,18 +359,18 @@ func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string
 
 	way, _, err := p.way(ctx, s)
 	if err != nil {
-		return "", "the account's connection could not be read"
+		return "", 0, "the account's connection could not be read"
 	}
 
 	resp, err := way.RoundTrip(req)
 	if err != nil {
-		return "", "GitHub could not be reached: " + rootCause(err)
+		return "", 0, "GitHub could not be reached: " + rootCause(err)
 	}
 
 	defer resp.Body.Close() //nolint:errcheck // Only the body was read; closing adds nothing.
 
 	if resp.StatusCode != http.StatusOK {
-		return "", "GitHub answered " + strconv.Itoa(resp.StatusCode)
+		return "", resp.StatusCode, "GitHub answered " + strconv.Itoa(resp.StatusCode)
 	}
 
 	var got struct {
@@ -366,17 +379,17 @@ func (p *Proxy) lookUpGitHubRepository(ctx context.Context, s session, id string
 	}
 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, githubLookupMaxResponse)).Decode(&got); err != nil {
-		return "", "GitHub's answer is not a repository"
+		return "", resp.StatusCode, "GitHub's answer is not a repository"
 	}
 
 	owner, name, found := strings.Cut(got.FullName, "/")
 
 	switch {
 	case strconv.FormatInt(got.ID, 10) != id:
-		return "", "GitHub answered another repository"
+		return "", resp.StatusCode, "GitHub answered another repository"
 	case !found || !githubPathPart(owner) || !githubPathPart(name):
-		return "", "GitHub's answer names no owner and repository"
+		return "", resp.StatusCode, "GitHub's answer names no owner and repository"
 	}
 
-	return got.FullName, ""
+	return got.FullName, http.StatusOK, ""
 }

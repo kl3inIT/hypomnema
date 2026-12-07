@@ -1050,3 +1050,43 @@ func TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory(t *tes
 	assert.NotContains(t, gotSystemPrompt, "OWNER_FACT_AFTER_TURN",
 		"bench must exclude owner memory entries dated after turn.CreatedAt")
 }
+
+// Scenario (issue #2249): router-bench replay prompts include the Bot's "## GitHub" repository list when the Bot is
+// limited to specific GitHub repositories.
+func TestGatewayRouterBenchIncludesBotGitHubReposInPrompt(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	_, err = svc.SetConnection(ctx, "github.com", "default", "", "conn-github-com-default", nil)
+	require.NoError(t, err)
+
+	b, err := svc.PutBot(ctx, orchestration.Bot{
+		Name: "support",
+		Scopes: map[string]orchestration.ConnectionScope{
+			"github.com:default": {Repositories: []string{"o/b", "o/a"}},
+		},
+	})
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, b.ID, "support chat")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "check open issues")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "looking now")
+	require.NoError(t, err)
+
+	turns, err := (&owner{svc: svc}).loadRouterBenchTurns(ctx, 10, 4)
+	require.NoError(t, err)
+	require.Len(t, turns, 1)
+	assert.Contains(t, turns[0].SystemPrompt, "## GitHub")
+	assert.Contains(t, turns[0].SystemPrompt, "o/a")
+	assert.Contains(t, turns[0].SystemPrompt, "o/b")
+}
