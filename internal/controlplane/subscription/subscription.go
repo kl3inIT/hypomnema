@@ -450,8 +450,8 @@ func (s *Service) save(ctx context.Context, runtime string, login Login, label s
 }
 
 // List returns every account, those logged in here with the state of their
-// tokens. The accounts' secrets are read in one batch (issue #1582). Within a request that reads them once
-// (WithAccountsRead), the first List's answer is given again.
+// tokens. The accounts' secrets are read in one batch (issue #1582). Within a request using WithAccountsRead,
+// the last List's answer is reused unless a list of models was read since.
 func (s *Service) List(ctx context.Context) ([]Account, error) {
 	if once, ok := ctx.Value(accountsReadKey{}).(*accountsRead); ok && once != nil {
 		return once.get(ctx, s.listsRead.Load(), s.list)
