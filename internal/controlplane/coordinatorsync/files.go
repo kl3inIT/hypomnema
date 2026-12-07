@@ -53,6 +53,10 @@ func Manifest(o Options) []ManagedFile {
 			Mode: 0o644, DirMode: 0o755, Owner: "root",
 		},
 		{
+			Embedded: "pi-tool-pruning.mts", Dest: filepath.Join(o.LibDir, "pi-tool-pruning.mts"),
+			Mode: 0o644, DirMode: 0o755, Owner: "root",
+		},
+		{
 			Embedded: "pi-compaction.mts", Dest: filepath.Join(o.LibDir, "pi-compaction.mts"),
 			Mode: 0o644, DirMode: 0o755, Owner: "root",
 		},

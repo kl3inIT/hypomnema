@@ -179,16 +179,17 @@ type GateSummary struct {
 
 // ModelReport holds aggregate metrics, sweeps, and gate evaluation for one cheap model (issue #2214).
 type ModelReport struct {
-	Model             string      `json:"model"`
-	CheapAnswered     int         `json:"cheap_answered"`
-	CheapTruncated    int         `json:"cheap_truncated"`
-	CheapErrors       int         `json:"cheap_errors"`
-	Judged            int         `json:"judged"`
-	JudgeTruncated    int         `json:"judge_truncated"`
-	JudgeErrors       int         `json:"judge_errors"`
-	VerdictSame       int         `json:"verdict_same"`
-	VerdictSlightly   int         `json:"verdict_slightly_worse"`
-	VerdictClearly    int         `json:"verdict_clearly_worse"`
+	Model           string `json:"model"`
+	CheapAnswered   int    `json:"cheap_answered"`
+	CheapTruncated  int    `json:"cheap_truncated"`
+	CheapErrors     int    `json:"cheap_errors"`
+	Judged          int    `json:"judged"`
+	JudgeTruncated  int    `json:"judge_truncated"`
+	JudgeErrors     int    `json:"judge_errors"`
+	VerdictSame     int    `json:"verdict_same"`
+	VerdictSlightly int    `json:"verdict_slightly_worse"`
+	VerdictClearly  int    `json:"verdict_clearly_worse"`
+	// AgreementRate is the share of judged turns not clearly worse: (VerdictSame + VerdictSlightly) / Judged (issue #2205).
 	AgreementRate     float64     `json:"agreement_rate"`
 	ClearlyWorseShare float64     `json:"clearly_worse_share"`
 	CheapRequests     int         `json:"cheap_requests"`
@@ -222,15 +223,16 @@ type Report struct {
 	DecisionP50MS     float64 `json:"decision_p50_ms"`
 	DecisionP95MS     float64 `json:"decision_p95_ms"`
 
-	CheapAnswered     int           `json:"cheap_answered"`
-	CheapTruncated    int           `json:"cheap_truncated"`
-	CheapErrors       int           `json:"cheap_errors"`
-	Judged            int           `json:"judged"`
-	JudgeTruncated    int           `json:"judge_truncated"`
-	JudgeErrors       int           `json:"judge_errors"`
-	VerdictSame       int           `json:"verdict_same"`
-	VerdictSlightly   int           `json:"verdict_slightly_worse"`
-	VerdictClearly    int           `json:"verdict_clearly_worse"`
+	CheapAnswered   int `json:"cheap_answered"`
+	CheapTruncated  int `json:"cheap_truncated"`
+	CheapErrors     int `json:"cheap_errors"`
+	Judged          int `json:"judged"`
+	JudgeTruncated  int `json:"judge_truncated"`
+	JudgeErrors     int `json:"judge_errors"`
+	VerdictSame     int `json:"verdict_same"`
+	VerdictSlightly int `json:"verdict_slightly_worse"`
+	VerdictClearly  int `json:"verdict_clearly_worse"`
+	// AgreementRate is the share of judged turns not clearly worse: (VerdictSame + VerdictSlightly) / Judged (issue #2205).
 	AgreementRate     float64       `json:"agreement_rate"`
 	RoutedShare       float64       `json:"routed_share"`
 	ClearlyWorseShare float64       `json:"clearly_worse_share"`
@@ -1081,23 +1083,38 @@ func callChatCompletion(ctx context.Context, cfg Config, model string, msgs []ch
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens     int64    `json:"prompt_tokens"`
-			CompletionTokens int64    `json:"completion_tokens"`
-			Cost             *float64 `json:"cost"`
+			PromptTokens        int64 `json:"prompt_tokens"`
+			CompletionTokens    int64 `json:"completion_tokens"`
+			PromptTokensDetails struct {
+				CachedTokens              int64 `json:"cached_tokens"`
+				CacheCreationTokenDetails struct {
+					Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
+				} `json:"cache_creation_token_details"`
+			} `json:"prompt_tokens_details"`
+			CacheReadInputTokens     int64    `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64    `json:"cache_creation_input_tokens"`
+			Cost                     *float64 `json:"cost"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return "", 0, errors.New("decoding chat response")
 	}
 
+	cacheRead := max(parsed.Usage.PromptTokensDetails.CachedTokens, parsed.Usage.CacheReadInputTokens)
+	cacheWrite := parsed.Usage.CacheCreationInputTokens
+	cacheWrite1h := parsed.Usage.PromptTokensDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens
+
 	costUSD := 0.0
 	if parsed.Usage.Cost != nil {
 		costUSD = *parsed.Usage.Cost
-	} else if parsed.Usage.PromptTokens > 0 || parsed.Usage.CompletionTokens > 0 {
+	} else if parsed.Usage.PromptTokens > 0 || parsed.Usage.CompletionTokens > 0 || cacheRead > 0 || cacheWrite > 0 {
 		if p, ok := prices.Lookup("", model, parsed.Model); ok {
 			micros := prices.Cost(p, prices.Tokens{
-				Input:  parsed.Usage.PromptTokens,
-				Output: parsed.Usage.CompletionTokens,
+				Input:        parsed.Usage.PromptTokens,
+				CacheRead:    cacheRead,
+				CacheWrite:   cacheWrite,
+				CacheWrite1h: cacheWrite1h,
+				Output:       parsed.Usage.CompletionTokens,
 			})
 			costUSD = float64(micros) / 1e6
 		}
@@ -1392,10 +1409,10 @@ func FormatReport(w io.Writer, rep Report) error {
 		status := gateStatusLabel(mr.Gate)
 		fmt.Fprintf(&b, "model %s: answered=%d, truncated=%d, errors=%d, judged=%d, judge_truncated=%d, "+
 			"judge_errors=%d, same=%d, slightly_worse=%d, clearly_worse=%d "+
-			"(%.1f%% of %d judged comparable turns, excl. needed_tools); gate=%s\n",
+			"(%.1f%% of %d judged comparable %s, excl. needed_tools); gate=%s\n",
 			mr.Model, mr.CheapAnswered, mr.CheapTruncated, mr.CheapErrors, mr.Judged, mr.JudgeTruncated,
 			mr.JudgeErrors, mr.VerdictSame, mr.VerdictSlightly, mr.VerdictClearly,
-			mr.ClearlyWorseShare*100, mr.Judged, status)
+			mr.ClearlyWorseShare*100, mr.Judged, turnLabel(mr.Judged), status)
 	}
 
 	fmt.Fprintf(&b, "cheap & judge: cheap_answered=%d, cheap_truncated=%d, cheap_errors=%d, "+
@@ -1407,9 +1424,9 @@ func FormatReport(w io.Writer, rep Report) error {
 	}
 
 	fmt.Fprintf(&b, "verdicts: same=%d, slightly_worse=%d, clearly_worse=%d "+
-		"(%.1f%% of %d turns, incl. hard/fallback, excl. needed_tools); agreement=%.1f%%\n",
+		"(%.1f%% of %d %s, incl. hard/fallback, excl. needed_tools); agreement (same+slightly_worse)=%.1f%%\n",
 		rep.VerdictSame, rep.VerdictSlightly, rep.VerdictClearly,
-		rep.ClearlyWorseShare*100, qualityDenom, rep.AgreementRate*100)
+		rep.ClearlyWorseShare*100, qualityDenom, turnLabel(qualityDenom), rep.AgreementRate*100)
 	fmt.Fprintf(&b, "gateway: requests=%d (decision=%d, cheap=%d, judge=%d), cost=$%.6f "+
 		"(decision=$%.6f, cheap=$%.6f, judge=$%.6f)\n",
 		rep.TotalRequests, rep.DecisionRequests, rep.CheapRequests, rep.JudgeRequests,
@@ -1467,4 +1484,12 @@ func gateStatusLabel(g GateSummary) string {
 	}
 
 	return GateStatusFail
+}
+
+func turnLabel(n int) string {
+	if n == 1 {
+		return "turn"
+	}
+
+	return "turns"
 }

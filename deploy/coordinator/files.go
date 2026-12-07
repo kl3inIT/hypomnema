@@ -14,7 +14,7 @@ import (
 //
 //go:embed AGENTS.md hypomnema-background hypomnema-chat-rm hypomnema-pi hypomnema-routine
 //go:embed package.json package-lock.json pi-background.mts pi-compaction.mts pi-image-eviction.mts pi-read-run.mts
-//go:embed pi-secret-mask.mts
+//go:embed pi-secret-mask.mts pi-tool-pruning.mts
 //go:embed setup-box.sh setup-coordinator.sh
 var Files embed.FS
 

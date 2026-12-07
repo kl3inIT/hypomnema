@@ -22,6 +22,7 @@ hypomnema=/usr/local/bin/hypomnema
 node=/opt/hypomnema-node
 bwrap=/usr/bin/bwrap
 images=/usr/local/lib/hypomnema/pi-image-eviction.mts
+tool_pruning=/usr/local/lib/hypomnema/pi-tool-pruning.mts
 read_files=/usr/local/lib/hypomnema/pi-read-run.mts
 background=/usr/local/lib/hypomnema/pi-background.mts
 secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts
@@ -187,6 +188,12 @@ set -- "$@" --extension "$secrets"
 # many screenshots would fail every call once its history is too large, so pi does not start.
 [ -r "$images" ] || fail "pi's image extension $images is not installed (setup-coordinator.sh installs it)"
 set -- "$@" --extension "$images"
+
+# pi's cache-TTL tool-result pruning extension (issue #2328): after Anthropic's 1h prompt-cache TTL expires, trims
+# oversized old tool results without an LLM call, backs up originals under the chat's session dir, and replays the
+# same projected prefix across restarts.
+[ -r "$tool_pruning" ] || fail "pi's tool-pruning extension $tool_pruning is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$tool_pruning"
 
 # pi's extension that writes the chat's summary when pi compacts it (issue #2176): Hypomnema's sections, where a rule
 # given for one list, task or day stays with that item, after a prefix saying the summary is background reference

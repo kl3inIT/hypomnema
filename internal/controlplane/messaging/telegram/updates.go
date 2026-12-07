@@ -29,12 +29,29 @@ func (h updateHandler) Handle(ctx context.Context, u tg.UpdatesClass) error {
 
 	switch u := u.(type) {
 	case *tg.Updates:
+		h.a.recordChannelAccess(u.Chats)
 		_, err = h.a.keepRaw(ctx, u.Users, u.Chats)
 	case *tg.UpdatesCombined:
+		h.a.recordChannelAccess(u.Chats)
 		_, err = h.a.keepRaw(ctx, u.Users, u.Chats)
 	}
 
 	return errors.Join(err, h.dispatch.Handle(ctx, u))
+}
+
+// recordChannelAccess notes live channel membership changes carried by an update's entities so an in-flight fetch
+// does not unlist a channel rejoined after a loss (issue #1672).
+func (a *Account) recordChannelAccess(chats []tg.ChatClass) {
+	for _, c := range chats {
+		switch ch := c.(type) {
+		case *tg.Channel:
+			if !ch.Min {
+				a.losses.record(channelAccess{chat: channelID(ch.ID), listed: !ch.Left})
+			}
+		case *tg.ChannelForbidden:
+			a.losses.record(channelAccess{chat: channelID(ch.ID), listed: false})
+		}
+	}
 }
 
 // handler is the handler of the updates the account keeps.
@@ -81,6 +98,12 @@ type watchLog[T any] struct {
 type revocation struct {
 	chat string
 	ids  []int
+}
+
+// channelAccess is a live change in whether the account has access to a channel (issue #1672).
+type channelAccess struct {
+	chat   string
+	listed bool
 }
 
 // watch keeps what is recorded from now on, until the stop it gives, which says what it was.

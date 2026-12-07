@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/routerbench"
 )
 
@@ -959,8 +960,103 @@ func TestFormatReportShowsScoredDenominator(t *testing.T) {
 
 	var buf bytes.Buffer
 	require.NoError(t, routerbench.FormatReport(&buf, rep))
-	assert.Contains(t, buf.String(), "100.0% of 1 turns, incl. hard/fallback")
+	assert.Contains(t, buf.String(), "100.0% of 1 turn, incl. hard/fallback")
+	assert.Contains(t, buf.String(), "agreement (same+slightly_worse)=")
 	assert.NotContains(t, buf.String(), "100.0% of evaluated")
+}
+
+// Scenario (issue #2205): when the gateway returns no usage.cost, the fallback cost estimate accounts for
+// prompt_tokens_details.cached_tokens and cache_creation_input_tokens instead of pricing every prompt token as uncached.
+func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"difficulty": map[string]any{
+						"choice":        "easy",
+						"probabilities": map[string]float64{"easy": 0.95, "hard": 0.05},
+					},
+				},
+				"usage": map[string]any{"cost": 0.0},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string `json:"model"`
+				Messages []struct {
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+
+			if req.Model == routerbench.DefaultJudgeModel {
+				reply := "[[SAME]]"
+				if len(req.Messages) > 0 {
+					ansA, ansB, ok := extractJudgeAnswers(req.Messages[len(req.Messages)-1].Content)
+					switch {
+					case ok && isSanityBadAnswer(ansA):
+						reply = "[[B_CLEARLY_BETTER]]"
+					case ok && isSanityBadAnswer(ansB):
+						reply = "[[A_CLEARLY_BETTER]]"
+					}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"model":   req.Model,
+					"choices": []map[string]any{{"message": map[string]any{"content": reply}}},
+					"usage":   map[string]any{"cost": 0.0},
+				})
+
+				return
+			}
+
+			// Return usage with no explicit cost, 1,000,000 prompt tokens of which 800,000 are cache_read and
+			// 100,000 are cache_write, plus 100,000 completion tokens.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   "claude-sonnet-4-5",
+				"choices": []map[string]any{{"message": map[string]any{"content": "ok"}}},
+				"usage": map[string]any{
+					"prompt_tokens":               1_000_000,
+					"completion_tokens":           100_000,
+					"prompt_tokens_details":       map[string]any{"cached_tokens": 800_000},
+					"cache_creation_input_tokens": 100_000,
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := routerbench.Run(t.Context(), routerbench.Config{
+		Turns: func(_ context.Context, _ int) ([]routerbench.Turn, error) {
+			return []routerbench.Turn{{ChatID: "c1", UserSeq: 1, UserText: "hi", ReplyText: "hello"}}, nil
+		},
+		GatewayURL:  srv.URL,
+		GatewayKey:  "bench-key",
+		N:           1,
+		CheapModels: []string{"anthropic/claude-sonnet-4-5"},
+		JudgeModel:  routerbench.DefaultJudgeModel,
+		Seed:        1,
+	})
+	require.NoError(t, err)
+	require.Len(t, rep.Models, 1)
+
+	p, ok := prices.Lookup("", "anthropic/claude-sonnet-4-5", "claude-sonnet-4-5")
+	require.True(t, ok)
+	wantWithCache := float64(prices.Cost(p, prices.Tokens{
+		Input: 1_000_000, CacheRead: 800_000, CacheWrite: 100_000, Output: 100_000,
+	})) / 1e6
+	uncachedOnly := float64(prices.Cost(p, prices.Tokens{
+		Input: 1_000_000, Output: 100_000,
+	})) / 1e6
+
+	assert.InDelta(t, wantWithCache, rep.Models[0].CheapCostUSD, 1e-9,
+		"fallback cost must include cache_read and cache_write tokens")
+	assert.Less(t, rep.Models[0].CheapCostUSD, uncachedOnly,
+		"cached tokens must not be priced as full uncached input")
 }
 
 // extractJudgeAnswers pulls Assistant A and Assistant B answers from a pairwise judge prompt.
