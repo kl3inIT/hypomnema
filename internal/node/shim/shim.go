@@ -347,9 +347,13 @@ func (o *output) copy() error {
 // before it looks at the pipe, and by then the pipe holds the rest of what the worker wrote.
 func (o *output) copyReady(buf []byte) error {
 	if err := o.read.SetReadDeadline(time.Time{}); err != nil {
-		return nil //nolint:nilerr // a pipe that cannot take a deadline never had one
+		return fmt.Errorf("clearing output pipe deadline: %w", err)
 	}
-	for left := readyBytes(o.read); left > 0; {
+	left, err := readyBytes(o.read)
+	if err != nil {
+		return err
+	}
+	for left > 0 {
 		n, err := o.read.Read(buf[:min(left, len(buf))])
 		if n > 0 {
 			if _, werr := o.journal.Write(buf[:n]); werr != nil {
