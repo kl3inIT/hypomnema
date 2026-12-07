@@ -1166,3 +1166,44 @@ func TestDeliveryNoticeKeyCollisionNeverBlocksRunSettlement(t *testing.T) {
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, &inboxstore.Link{Kind: inboxstore.LinkRun, Ref: started.ID}, page.Items[0].Source.Ref)
 }
+
+// Scenario (issue #2271): a Routine with 30 approved Zalo destinations whose script changes after approval records
+// all 30 failed destinations and keeps the shared refusal once plus all 30 destinations in the owner Inbox item's
+// notes (never truncated by MaxNotes).
+func TestLongDestinationListKeepsAllDestinationsInInboxNotice(t *testing.T) {
+	t.Parallel()
+
+	w, _ := delivering(t)
+	ctx := t.Context()
+	chat := w.chat()
+
+	dests := make([]string, 30)
+	for i := range 30 {
+		dests[i] = fmt.Sprintf("zalo:main:7000000000000000%03d", i+1)
+	}
+	stats := w.stats(chat, to(dests...))
+
+	// Bot edits the script after owner approval: every destination shares the same refusal.
+	_, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: stats.Name, Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho 'Hôm qua: 19 đơn'\n", Cron: "0 8 * * *", Timezone: "Asia/Ho_Chi_Minh",
+		ChatID: chat, Announce: true,
+	}, routinestore.RoutineAuthor{Bot: true})
+	require.NoError(t, err)
+
+	w.script.then(exits("Hôm qua: 19 đơn\n", 0))
+	run := w.run(stats.ID, 1)
+	assert.Equal(t, routinestore.DeliveryNotDelivered, run.Delivery)
+	require.Len(t, run.Deliveries, 30)
+
+	page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	notes := page.Items[0].Notes
+
+	assert.Equal(t, 1, strings.Count(notes, "the routine changed since the owner set where it delivers"),
+		"shared refusal should appear once in Inbox notes")
+	for _, dest := range dests {
+		assert.Contains(t, notes, "- "+dest+": not delivered", "destination %s must not be truncated", dest)
+	}
+}
