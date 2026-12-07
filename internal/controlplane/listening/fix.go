@@ -138,11 +138,11 @@ func tiktokRouted(a Attempt) bool {
 }
 
 // tiktokRefusal reads a TikTok refusal's cause from the attempts of a reading (issue #1600): the attempt that names it,
-// the routes without the account refused on their own when it is theirs, and when they are asked again. An attempt
-// refused is one whose result is the refusal, or the one that served a stream in part beside it (servedInPart). It is
-// the routes' own only when every attempt refused is a route's (tiktokRouted); any other is the account's, and wins, a
-// person having to act (inference: no reference has both), whatever order they came in. ok is false when none
-// refused; routes is empty for the account's.
+// the routes without the account refused on their own when it is theirs, and the latest time any of them is asked again
+// (issue #1697). An attempt refused is one whose result is the refusal, or the one that served a stream in part beside
+// it (servedInPart). It is the routes' own only when every attempt refused is a route's (tiktokRouted); any other is
+// the account's, and wins, a person having to act (inference: no reference has both), whatever order they came in. ok
+// is false when none refused; routes is empty for the account's.
 func tiktokRefusal(streams []Stream) (cause Attempt, routes []string, until time.Time, ok bool) {
 	var own, other *Attempt
 
@@ -166,7 +166,7 @@ func tiktokRefusal(streams []Stream) (cause Attempt, routes []string, until time
 					routes = append(routes, a.Backend)
 				}
 
-				if t, err := time.Parse(time.RFC3339, a.Until); err == nil && until.IsZero() {
+				if t, err := time.Parse(time.RFC3339, a.Until); err == nil && t.After(until) {
 					until = t
 				}
 			}
