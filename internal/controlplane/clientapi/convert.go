@@ -233,7 +233,9 @@ func toDispatch(d orchestration.Dispatch) openapi.Dispatch {
 		FallbackFor: ptr(d.FallbackFor), FallbackUntil: d.FallbackUntil, Handoff: ptr(d.Handoff),
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		StartedAt: d.StartedAt, ProgressAt: d.ProgressAt, SettledAt: d.SettledAt, WaitingSince: d.WaitingSince,
-		Activity: ptr(d.Activity),
+		Activity:        ptr(d.Activity),
+		MemoryPeakBytes: d.Used.MemoryPeakBytes, CpuUsec: d.Used.CPUUsec,
+		CpuUserUsec: d.Used.CPUUserUsec, CpuSystemUsec: d.Used.CPUSystemUsec,
 	}
 
 	if d.Result != nil {

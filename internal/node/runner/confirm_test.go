@@ -204,10 +204,10 @@ func (r *endWatch) note() {
 	r.mu.Unlock()
 }
 
-func (r *endWatch) Exited(ctx context.Context, cp *nodeproto.Checkpoint) error {
+func (r *endWatch) Exited(ctx context.Context, e nodeproto.Exited) error {
 	r.note()
 
-	return r.reporter.Exited(ctx, cp)
+	return r.reporter.Exited(ctx, e)
 }
 
 func (r *endWatch) Finished(ctx context.Context, f nodeproto.Finished) error {
@@ -216,10 +216,10 @@ func (r *endWatch) Finished(ctx context.Context, f nodeproto.Finished) error {
 	return r.reporter.Finished(ctx, f)
 }
 
-func (r *endWatch) Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error {
+func (r *endWatch) Stopped(ctx context.Context, st nodeproto.Stopped) error {
 	r.note()
 
-	return r.reporter.Stopped(ctx, cp)
+	return r.reporter.Stopped(ctx, st)
 }
 
 func (r *reporter) ends() int {

@@ -163,6 +163,17 @@ func OwnOOMKills() (int64, error) {
 	return OOMKills(events)
 }
 
+// OwnResources is what the cgroup the calling process is in used over its life (ScopeResources), or nil when its
+// cgroup cannot be found.
+func OwnResources() *nodeproto.Resources {
+	dir, err := OwnCgroup()
+	if err != nil {
+		return nil
+	}
+
+	return ScopeResources(dir)
+}
+
 // unifiedPath is the cgroup v2 path in a /proc/<pid>/cgroup, the line "0::<path>".
 func unifiedPath(raw []byte) (string, error) {
 	for line := range bytes.Lines(raw) {

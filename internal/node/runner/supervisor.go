@@ -202,6 +202,9 @@ type Worker struct {
 	stoppedUnstarted bool
 	// preCheckpoint holds the best-effort hidden Git snapshot captured before the shim launched (issue #1980).
 	preCheckpoint *nodeproto.Checkpoint
+	// used is what the worker's scope used, from its shim's exit record, set as it ended for its end report (issue
+	// #2287).
+	used *nodeproto.Resources
 	// startCause is the cancel cause of the context the worker's start ran with, nil while it is not canceled (nil
 	// for an adopted worker): read whenever it is asked, it says whether a release or the daemon's shutdown canceled
 	// the start (spared).

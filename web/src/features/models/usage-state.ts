@@ -1,4 +1,5 @@
 import type {
+  Dispatch,
   GatewayPerformance,
   GatewayRequest,
   GatewayTaskUsage,
@@ -7,6 +8,7 @@ import type {
   GatewayUsageGroup,
   WorkUsage,
 } from "@/api/generated/types.gen"
+import { gib } from "@/features/machines/machines-state"
 
 export type Period = "24h" | "7d" | "30d" | "90d" | "12m"
 
@@ -294,6 +296,21 @@ export function workUsage(u: WorkUsage | undefined): string | undefined {
   }
 
   return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+// workerResources says what the Task's last worker used on its node (issue #2287), as its node read its scope's cgroup
+// when it ended: ["peak memory 2.7 GiB", "CPU time 2 min 32 s"]. A value the node could not read is left out, and
+// nothing is said when it read neither.
+export function workerResources(
+  d: Pick<Dispatch, "memory_peak_bytes" | "cpu_usec"> | undefined,
+): string[] {
+  if (!d) return []
+
+  const parts: string[] = []
+  if (d.memory_peak_bytes !== undefined) parts.push(`peak memory ${gib(d.memory_peak_bytes)}`)
+  if (d.cpu_usec !== undefined) parts.push(`CPU time ${duration(Math.round(d.cpu_usec / 1000))}`)
+
+  return parts
 }
 
 // effortLabel says an effort as a word: "Low", "Xhigh"; a dash when there is none (issue #2174).
