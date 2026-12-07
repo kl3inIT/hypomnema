@@ -521,7 +521,9 @@ func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call
 
 	call.ConnectionLabel = label
 	res, err := session.Call(ctx, call)
-	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+	// ErrContentTooLarge is a per-request client-side size rejection; tearing down the shared session would abort
+	// concurrent calls in flight on the same session with "connection closed".
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) && !errors.Is(err, mcpclient.ErrContentTooLarge) {
 		var toClose *mcpclient.Session
 
 		l.mu.Lock()

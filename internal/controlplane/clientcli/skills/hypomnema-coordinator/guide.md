@@ -263,7 +263,9 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   hypomnema tasks follow-up <task_id> --note-file <file> --json
   ```
   The note says what to change or add. The Task is ready again; its worker continues its own conversation in the
-  same worktree and branch, updates the same pull request, and finishes again; its end wakes you as before.
+  same worktree and branch, updates the same pull request (or, for a read-only worker such as a reviewer, architect,
+  or explorer, leaves the worktree unchanged and reports again without pushing), and finishes again; its end wakes you
+  as before.
   `tasks show` lists the follow-ups. A follow-up is for a succeeded Task, or one blocked at a gate, whose gate it
   replaces (the gate is closed and the worker goes on with your note); a failed one is the `recovery` reference's.
 - To steer a running worker without waiting for it to finish (or send a message to a running, succeeded, or

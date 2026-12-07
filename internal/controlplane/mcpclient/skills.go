@@ -97,7 +97,7 @@ func (s *Session) skillCatalog(ctx context.Context, label string, diagnostics ma
 
 		entries += len(page.Skills) + len(page.InvalidSkills)
 		if entries > maxTools {
-			return nil, errContentTooLarge
+			return nil, ErrContentTooLarge
 		}
 
 		for _, invalid := range page.InvalidSkills {
@@ -123,7 +123,7 @@ func (s *Session) skillCatalog(ctx context.Context, label string, diagnostics ma
 
 		size += len(page.NextCursor)
 		if size > maxContentBytes {
-			return nil, errContentTooLarge
+			return nil, ErrContentTooLarge
 		}
 
 		if page.NextCursor == "" {
@@ -137,7 +137,7 @@ func (s *Session) skillCatalog(ctx context.Context, label string, diagnostics ma
 		cursors[cursor] = true
 	}
 
-	return nil, errContentTooLarge
+	return nil, ErrContentTooLarge
 }
 
 func candidateOf(label string, skill *skills.Skill) skillCandidate {

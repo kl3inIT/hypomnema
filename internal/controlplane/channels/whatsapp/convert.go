@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,6 +57,7 @@ func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Messa
 
 	m.IsText = strings.TrimSpace(m.Text) != ""
 	m.Sender = c.person(ctx, info.Sender, info.SenderAlt)
+	m.SenderIDs = senderIDs(m.Sender, info.Sender, info.SenderAlt)
 
 	for _, raw := range ci.GetMentionedJID() {
 		jid, err := types.ParseJID(raw)
@@ -104,6 +106,26 @@ func (c *conn) person(ctx context.Context, jid, alt types.JID) string {
 	}
 
 	return jid.String()
+}
+
+// senderIDs collects any non-empty, non-AD JIDs from jids that differ from
+// primary, so group membership matching can check both a sender's normalized
+// phone number and their LID (issue #2283).
+func senderIDs(primary string, jids ...types.JID) []string {
+	var alt []string
+
+	for _, jid := range jids {
+		if jid.IsEmpty() {
+			continue
+		}
+
+		id := jid.ToNonAD().String()
+		if id != primary && !slices.Contains(alt, id) {
+			alt = append(alt, id)
+		}
+	}
+
+	return alt
 }
 
 // The Markdown a Bot writes, in WhatsApp's own marks: **bold** and __bold__ as *bold*, ~~struck~~ as ~struck~, a

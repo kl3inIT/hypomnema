@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +74,19 @@ func (o *owner) gatewayRouterBench(ctx context.Context, args []string) error {
 	decisionModelVal := strings.TrimSpace(*decisionModel)
 
 	key := strings.TrimSpace(*gatewayKey)
+	if !*dryRun && key != "" {
+		k, err := o.gateway.Authenticate(ctx, key)
+		if err != nil {
+			return fmt.Errorf("%w: --gateway-key must be an active benchmark key "+
+				"(omit --gateway-key to mint one): %w", ErrUsage, err)
+		}
+
+		if !k.OmitErrorText {
+			return fmt.Errorf("%w: --gateway-key must be a benchmark key with error-text redaction enabled "+
+				"(omit --gateway-key to mint an ephemeral benchmark key)", ErrUsage)
+		}
+	}
+
 	if !*dryRun && key == "" {
 		allowedModels := uniqueModels(cheapModels, judgeModel, decisionModelVal)
 		name := fmt.Sprintf("router-bench-%d", time.Now().UnixNano())
@@ -218,6 +232,7 @@ func (o *owner) loadRouterBenchTurns(ctx context.Context, limit, historyTurns in
 			OwnerMemoryEntries: ownerMemEntries,
 			OwnerMemoryLimit:   memorystore.MaxOwnerMemory,
 			Notes:              memNotes,
+			GitHubRepos:        botGitHubRepos(b),
 		})
 
 		full := agentsMD
@@ -349,4 +364,19 @@ func localGatewayURL(addr string) string {
 	}
 
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// botGitHubRepos returns the deduplicated, sorted GitHub repositories from all github.com scopes of b (issue #2249).
+func botGitHubRepos(b orchestration.Bot) []string {
+	var repos []string
+
+	for use, sc := range b.Scopes {
+		if strings.HasPrefix(use, "github.com:") {
+			repos = append(repos, sc.Repositories...)
+		}
+	}
+
+	slices.Sort(repos)
+
+	return slices.Compact(repos)
 }

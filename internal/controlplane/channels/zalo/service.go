@@ -158,7 +158,15 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 		return err
 	}
 
-	if token, err := s.Secret(ctx, st.Channel); err == nil {
+	token, tokenErr := s.Secret(ctx, st.Channel)
+
+	if err := s.Service.Remove(ctx, name); err != nil {
+		return err
+	}
+
+	// A connected Channel's webhook was taken off by Close (via Forget); otherwise take it off here in case a webhook
+	// was set in an earlier run.
+	if !st.State.Connected && tokenErr == nil {
 		if opened, err := s.Connect(ctx, st.Channel, token); err == nil {
 			if c, ok := opened.(*conn); ok {
 				_ = c.api.deleteWebhook(ctx)
@@ -166,7 +174,7 @@ func (s *Service) Remove(ctx context.Context, name string) error {
 		}
 	}
 
-	return s.Service.Remove(ctx, name)
+	return nil
 }
 
 // AddPerson adds someone who may talk through a Channel when its mode is the allowlist, by their Zalo user id.

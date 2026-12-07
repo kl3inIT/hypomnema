@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
@@ -82,23 +83,39 @@ func (s *Service) ResetChannelChat(ctx context.Context, channel, externalChatID,
 		return channelstore.ChannelChat{}, err
 	}
 
-	chat, err := s.CreateChat(ctx, ch.Bot, title)
-	if err != nil {
-		return channelstore.ChannelChat{}, err
+	bot := ch.Bot
+	if bot == "" {
+		bot = DefaultBotID
 	}
 
-	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = untitled
+	}
+
+	if len(title) > 200 {
+		return channelstore.ChannelChat{}, fmt.Errorf("%w: a chat title is at most 200 characters", ErrInvalid)
+	}
+
+	var chatID string
+
+	if err := s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := finishFrom(ctx, q, from); err != nil {
 			return err
 		}
 
-		return channelstore.ResetChannelChatTx(ctx, q, channel, externalChatID, chat.ID, old.Group)
+		var err error
+		if chatID, _, err = s.createChatTx(ctx, q, now, "", bot, title, ChatModel{}, notMain); err != nil {
+			return err
+		}
+
+		return channelstore.ResetChannelChatTx(ctx, q, channel, externalChatID, chatID, old.Group)
 	}); err != nil {
 		return channelstore.ChannelChat{}, fmt.Errorf("starting Lark chat %s over: %w", externalChatID, err)
 	}
 
 	return channelstore.ChannelChat{
-		Channel: channel, ExternalChatID: externalChatID, PersonID: old.PersonID, ChatID: chat.ID, Bot: chat.Bot,
+		Channel: channel, ExternalChatID: externalChatID, PersonID: old.PersonID, ChatID: chatID, Bot: bot,
 		Group: old.Group,
 	}, nil
 }

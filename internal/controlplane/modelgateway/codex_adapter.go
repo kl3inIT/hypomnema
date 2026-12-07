@@ -117,6 +117,10 @@ type CoolingError struct {
 	// liveOverload says this error came from a live upstream overload failure across accounts rather than
 	// pre-existing account rests (issue #1984).
 	liveOverload bool
+	// refusedCode is why an account refused this very request before every account rested, and refusal its status
+	// and text; empty when only rests from before stopped it (issue #2282).
+	refusedCode CoolingCode
+	refusal     string
 }
 
 func (e *CoolingError) Error() string {
@@ -269,10 +273,11 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 // codexCall sends a built request for model under an account. A token the
 // backend refuses is refreshed once and the request sent again; token is then
 // the new one. A 401 that is the provider's refusal for its safety policy is
-// the request's, not the token's: it is passed on as it came, with no refresh
-// and no second call (issue #1445), as Codex never retries its typed
-// CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs,
-// RetryPolicy::Never).
+// the request's, not the token's: by issue #1445's settled decision it is
+// passed on as it came, with no refresh and no second call (codex-rs itself
+// maps CyberPolicy/BioPolicy with RetryPolicy::Never only from 400 bodies in
+// api_bridge.rs:196-221; Hypomnema extends that no-retry guard to 401 policy
+// refusals as well).
 func (s *Server) codexCall(
 	ctx context.Context, provider string, token *AccountToken, model forModel, built codex.Request,
 ) (*http.Response, error) {

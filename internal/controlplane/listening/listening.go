@@ -286,6 +286,9 @@ type Service struct {
 	mu sync.Mutex
 	// resting is each backend's rest, by "<platform>/<backend>", and each path's, by "path:<path>".
 	resting map[string]*SourceError
+	// routeOthers records whether another backend was asked beside a TikTok route refusal, by "<platform>/<backend>"
+	// (issue #1697), so keptFix omits "Its other backends serve meanwhile." after a pinned plan.
+	routeOthers map[string]bool
 	// pathOwner is the source whose search rested a path, whose test clears it.
 	pathOwner map[string]string
 	// keys counts each keyed backend's keys saved, by "<platform>/<backend>" (keys.go).
@@ -321,8 +324,9 @@ func New(cfg Config) *Service {
 		platforms: cfg.Platforms, now: cfg.Now, pacer: NewPacer(cfg.Now, cfg.Sleep), logger: cfg.Logger,
 		db: cfg.DB, tell: cfg.Tell, reviewModel: cfg.ReviewModel, readModel: cfg.ReadModel,
 		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now),
-		resting: map[string]*SourceError{}, pathOwner: map[string]string{}, health: map[string]*Health{},
-		keys: map[string]int{},
+		resting: map[string]*SourceError{}, routeOthers: map[string]bool{}, pathOwner: map[string]string{},
+		health: map[string]*Health{},
+		keys:   map[string]int{},
 		acc: accounts{
 			browser: cfg.Browser, secrets: cfg.Secrets, secretName: cfg.SecretName,
 			checking: map[string]bool{}, checked: map[string]verification{}, tabs: map[string]chan struct{}{},

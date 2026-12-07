@@ -131,8 +131,13 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 			})
 		}
 
-		refusal, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+		refusal, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 		_ = resp.Body.Close()
+
+		if readErr != nil && ctx.Err() != nil {
+			return nil, fmt.Errorf("provider %q, through OpenCode Free's relay: %w", call.upstream.Provider, readErr)
+		}
+
 		resp.Body = io.NopCloser(bytes.NewReader(refusal))
 
 		if freeTierRefusal(resp.StatusCode, refusal) && node != "" {

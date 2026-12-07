@@ -29,8 +29,9 @@ func ScopeOOMKills(string) (int64, error) { return 0, errors.New("cgroups are Li
 
 // Holder is never started off Linux.
 type Holder struct {
-	PID   int
-	Start uint64
+	PID    int
+	Start  uint64
+	BootID string
 }
 
 // StartHolder is never asked off Linux.

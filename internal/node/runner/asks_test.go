@@ -222,3 +222,28 @@ func TestAWithdrawnAskAnEarlierReleaseQueuedIsNotSent(t *testing.T) {
 	assert.True(t, g.sup.Withdrawn("dsp_1", "rep_older_a"))
 	assert.False(t, g.sup.Withdrawn("dsp_1", "rep_older_b"))
 }
+
+// Scenario (issue #1729): Supervisor.Withdrawn only pairs unmarked bridge questions with earlier random-id reports for
+// adopted workers, matching relay's earlierOf gate; a freshly started worker's withdrawn question must not drop an
+// unrelated random-id report in the outbox.
+func TestWithdrawnSkipsEarlierReportPairingForFreshWorker(t *testing.T) {
+	t.Parallel()
+
+	g := newRelayRig(t)
+	seq := g.ask("which?")
+	require.NoError(t, bridge.Withdraw(g.bridge(), seq))
+
+	raw, err := json.Marshal(nodeproto.Ask{Text: "which?", To: "owner"})
+	require.NoError(t, err)
+
+	r := newReporter()
+	r.queued = []nodeproto.Report{{
+		ReportID: "rep_older_a", Kind: nodeproto.ReportQuestion, DispatchID: "dsp_1", Epoch: 1, Payload: raw,
+	}}
+	w := g.reader(r, false)
+	require.True(t, g.sup.put(w))
+
+	assert.False(t, g.sup.Withdrawn("dsp_1", "rep_older_a"), "a fresh worker does not pair legacy random-id reports")
+	assert.True(t, g.sup.Withdrawn("dsp_1", daemon.QuestionReportID("dsp_1", seq)),
+		"the fresh worker's own derived report id is still withdrawn")
+}

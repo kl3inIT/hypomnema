@@ -70,7 +70,13 @@ test("a registered repository is named again as the server took it", () => {
   const created_at = "2026-11-16T00:00:00Z"
   expect(repoRef({ host: "github.com", path: "owner/app" })).toBe("owner/app")
   expect(
-    formOf({ name: "app", host: "git.company.example", path: "team/app", created_at }),
+    formOf({
+      name: "app",
+      host: "git.company.example",
+      path: "team/app",
+      review_status: false,
+      created_at,
+    }),
   ).toEqual({
     repo: "https://git.company.example/team/app",
     name: "app",
@@ -78,5 +84,20 @@ test("a registered repository is named again as the server took it", () => {
     over: "https",
     sshUrl: "",
     sshHostKey: "",
+    reviewStatus: "off",
+  })
+  expect(
+    bodyOf(
+      formOf({
+        name: "app",
+        host: "git.company.example",
+        path: "team/app",
+        review_status: true,
+        created_at,
+      }),
+    ),
+  ).toEqual({
+    repo: "https://git.company.example/team/app",
+    review_status: true,
   })
 })

@@ -25,11 +25,11 @@ import (
 const signInHash = "signin"
 
 // SignInKey is the key an account's open "log in again" item holds.
-func SignInKey(account string) string { return "hypomnema:signin:" + account }
+func SignInKey(account string) string { return systemKeyPrefix + "signin:" + account }
 
 // closedSignInPrefix starts the key a closed "log in again" item keeps, its own: it names the item and the account,
 // so that a reopen knows which account's key to take again.
-const closedSignInPrefix = "hypomnema:signin-closed:"
+const closedSignInPrefix = systemKeyPrefix + "signin-closed:"
 
 // release lets an account's key go from the item id, which keeps a key of its own.
 func release(ctx context.Context, q *store.Queries, id, account string) error {

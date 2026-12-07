@@ -538,6 +538,9 @@ type AgyRequest struct {
 	Credentials AgyCredentials  `json:"credentials"`
 	Model       string          `json:"model,omitempty"`
 	Body        json.RawMessage `json:"body,omitempty"`
+	// Session names the conversation a turn belongs to (the gateway's chat session, issue #2277): the node keeps an
+	// agy session for it and reuses it only for a turn of the same Session. Empty from a control plane before it.
+	Session string `json:"session,omitempty"`
 }
 
 // AgyCredentials is an Antigravity account's OAuth pair, as agy's file token store keeps it.
@@ -581,6 +584,8 @@ const (
 	AgyErrBusy = "busy"
 	// AgyErrUnavailable: the node has no agy it can run, or one too old.
 	AgyErrUnavailable = "unavailable"
+	// AgyErrContextOverflow: the folded prompt is longer than agy keeps whole (issue #2277); the client compacts.
+	AgyErrContextOverflow = "context_overflow"
 	// AgyErrFailed: any other failure.
 	AgyErrFailed = "failed"
 )

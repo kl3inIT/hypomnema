@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -422,6 +423,69 @@ func TestServeRefusesAModelTheAccountDoesNotOffer(t *testing.T) {
 
 	require.Len(t, events, 1)
 	assert.Equal(t, nodeproto.AgyErrNoModel, events[0].Error.Kind)
+}
+
+// Issue #2277: agy silently keeps only the head of a prompt past about 192,000 bytes. A folded prompt over the limit
+// fails as an overflow the client compacts on, before agy starts; one under it is served.
+func TestServeRefusesAFoldedPromptOverTheCap(t *testing.T) {
+	s, log := newTestService(t, "hello")
+
+	over := serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
+		"role": "user", "content": strings.Repeat("a", 200_000),
+	})))
+
+	require.Len(t, over, 1)
+	require.Equal(t, nodeproto.AgyFailed, over[0].Kind)
+	assert.Equal(t, nodeproto.AgyErrContextOverflow, over[0].Error.Kind)
+	assert.True(t, contextwindow.Exceeded(over[0].Error.Message), over[0].Error.Message)
+	assert.NotContains(t, readLog(t, log), "start ", "agy is not started for a prompt it would cut")
+
+	under := serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
+		"role": "user", "content": strings.Repeat("a", 180_000),
+	})))
+
+	assert.Equal(t, "Hello world", texts(under))
+}
+
+// Issue #2277: an agy that takes images gets tool-result images framed in more text than the marker an agy without
+// them gets, so the size is checked on the longer of the two folds, whichever the worker turns out to declare.
+func TestAPromptWithToolImagesIsCheckedAsTheLongerFold(t *testing.T) {
+	img := tinyPNG(t, color.RGBA{G: 255, A: 255})
+
+	chat := func(pad int) *ChatRequest {
+		msgs := []ChatMessage{{Role: "user", Content: json.RawMessage(strconv.Quote(strings.Repeat("a", pad)))}}
+		for i := range 70 {
+			id := fmt.Sprintf("call_%d", i)
+			msgs = append(msgs,
+				ChatMessage{Role: "assistant", ToolCalls: json.RawMessage(
+					`[{"id":"` + id + `","type":"function","function":{"name":"screenshot","arguments":"{}"}}]`)},
+				ChatMessage{Role: "tool", ToolCallID: id, Content: json.RawMessage(
+					`[{"type":"image_url","image_url":{"url":"data:image/png;base64,` + img + `"}}]`)})
+		}
+
+		return &ChatRequest{Messages: msgs}
+	}
+
+	textBytes := func(c *ChatRequest, acceptsImages bool) int {
+		n := 0
+		for _, b := range BuildPrompt(c, acceptsImages) {
+			n += len(b.Text)
+		}
+
+		return n
+	}
+
+	base := chat(0)
+	plain, framed := textBytes(base, false), textBytes(base, true)
+	require.Greater(t, framed, plain, "a framed tool image is longer than its marker")
+
+	// Without images the fold is under the limit; framed, agy is sent more than the limit.
+	c := chat(agyPromptLimit - (plain+framed)/2)
+	require.LessOrEqual(t, textBytes(c, false), agyPromptLimit)
+	require.Greater(t, textBytes(c, true), agyPromptLimit)
+
+	err := checkPromptSize(c.Messages, 0)
+	require.ErrorIs(t, err, ErrContextOverflow)
 }
 
 func TestServeRefusesAnAgyOlderThanTheMinimum(t *testing.T) {

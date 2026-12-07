@@ -34,6 +34,7 @@ const repo = (name: string, host = "gitlab.company.example", over: Partial<Repo>
   name,
   host,
   path: host === "github.com" ? `owner/${name}` : "team/app",
+  review_status: host === "github.com",
   created_at: new Date().toISOString(),
   ...over,
 })
@@ -287,6 +288,7 @@ function server(
         base: body?.base,
         ssh_url: body?.ssh_url,
         ssh_host_key: body?.ssh_host_key,
+        review_status: (body as { review_status?: boolean } | undefined)?.review_status ?? false,
         created_at: new Date().toISOString(),
       }
       repos = [...repos, added]
@@ -484,9 +486,39 @@ test("the owner moves a repository to SSH from its Edit dialog", async () => {
         connection: "work",
         ssh_url: sshUrl,
         ssh_host_key: hostKey,
+        review_status: false,
       },
     },
   ])
+})
+
+// Scenario (issue #2265): the owner switches review commit status on for a GitLab repository from its Edit dialog.
+test("the owner toggles review commit status on a repository", async () => {
+  const user = userEvent.setup()
+  const requests = server({
+    repos: [repo("app", "gitlab.company.example", { review_status: false })],
+  })
+  await open(Repositories, "Repositories")
+
+  const initialRow = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
+  expect(within(initialRow).getByText("Review status off")).toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Edit app" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  await user.click(dialog.getByRole("button", { name: "On" }))
+  await user.click(dialog.getByRole("button", { name: "Save" }))
+
+  expect(requests).toEqual([
+    {
+      call: "PUT /repos/app",
+      body: {
+        repo: "https://gitlab.company.example/team/app",
+        review_status: true,
+      },
+    },
+  ])
+  const updatedRow = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
+  expect(within(updatedRow).queryByText("Review status off")).not.toBeInTheDocument()
 })
 
 // Scenario: the owner gives gitlab.com a token. It is typed into a password field, sent once without the spaces

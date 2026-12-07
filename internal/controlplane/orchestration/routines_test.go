@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
@@ -995,4 +996,57 @@ func TestAPromptRunBeginsWithTheOwnersContext(t *testing.T) {
 		"the context comes before what the check printed")
 	assert.Less(t, strings.Index(prompt, topics), strings.Index(prompt, "## Script Output"),
 		"and so does the list of topic notes")
+}
+
+// Scenario (issue #2272): a pre-existing Inbox item holding hypomnema:routine-delivery:<run-id> with a non-system
+// idempotency hash must never roll back FinishRoutineRun and leave the run stuck running.
+func TestFinishRoutineRunSettlesDespitePreexistingDeliveryNoticeKey(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	dests, err := routinestore.ParseDestinations("zalo:main:7000000000000000001")
+	require.NoError(t, err)
+
+	r := w.routine(routineSpec{
+		Bot: DefaultBotID, Name: "daily-stats", Kind: routinestore.RoutineScript, Script: "stats.sh",
+		ScriptText: "#!/bin/sh\necho ok\n", EveryMinutes: 60, Announce: true,
+		Deliver: &dests,
+	})
+	started, err := w.s.RunRoutineNow(ctx, r.ID)
+	require.NoError(t, err)
+
+	existing, err := w.s.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Owner}, inboxstore.NewTodo{
+		Title:          "Preexisting item",
+		State:          inboxstore.Open,
+		Source:         inboxstore.Source{Kind: inboxstore.ByHand},
+		Assignee:       inboxstore.Assignee{Kind: inboxstore.Me},
+		IdempotencyKey: "preexisting-key",
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.db.ExecContext(ctx,
+		`UPDATE todos SET idempotency_key = ? WHERE id = ?`,
+		"hypomnema:routine-delivery:"+started.Run.ID, existing.ID,
+	)
+	require.NoError(t, err)
+
+	settled, err := w.s.FinishRoutineRun(ctx, started.Run.ID, routinestore.RunResult{
+		State:    routinestore.RunSucceeded,
+		Delivery: routinestore.DeliveryUnknown,
+		Deliveries: []routinestore.Delivery{{
+			To:       "zalo:main:7000000000000000001",
+			Delivery: routinestore.DeliveryUnknown,
+			Error:    "the control plane restarted before the delivery outcome was recorded",
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, routinestore.RunSucceeded, settled.Run.State)
+	assert.Equal(t, routinestore.DeliveryUnknown, settled.Run.Delivery)
+
+	runs := w.runs(r.ID)
+	require.Len(t, runs, 1)
+	assert.Equal(t, routinestore.RunSucceeded, runs[0].State)
+	assert.Equal(t, routinestore.DeliveryUnknown, runs[0].Delivery)
 }

@@ -2561,9 +2561,9 @@ export type WhatsAppChannelList = {
 };
 
 /**
- * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+ * Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
  */
-export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'everyone';
+export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'groups' | 'everyone';
 
 export type WhatsAppChannelSettings = {
   /**
@@ -3524,6 +3524,10 @@ export type Repo = {
    */
   ssh_host_key?: string;
   /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+   */
+  review_status: boolean;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
@@ -3597,6 +3601,10 @@ export type NewRepo = {
    * The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
    */
   ssh_host_key?: string;
+  /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+   */
+  review_status?: boolean;
 };
 
 export type NodeList = {
@@ -4775,7 +4783,7 @@ export type GatewayRequest = {
   error?: string;
   cooling_code?: CoolingCode;
   /**
-   * Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+   * Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
    */
   moved_on_reason?: string;
   /**
@@ -5158,7 +5166,7 @@ export type GatewayModelAttributes = {
 };
 
 /**
- * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+ * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
  */
 export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'opencode_go' | 'qoder' | 'unknown';
 

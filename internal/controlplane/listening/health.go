@@ -157,9 +157,10 @@ type sourceRead struct {
 	until  time.Time
 }
 
-// tiktokCause names a TikTok refusal by its cause (tiktokRefusal): the attempt the reading is kept under, so the page
-// names yt-dlp only for yt-dlp's own refusal or the account's refusal it was skipped for (Service.keptFix), and
-// whether it is yt-dlp's own (issue #1600).
+// tiktokCause names a TikTok refusal by its cause (tiktokRefusal): the attempt the reading is kept under, the routes
+// without the account refused on their own (yt-dlp and/or site_search, routes []string), and the latest time they are
+// asked again (until), so the page and notice name a route's own refusal rather than the account's (issues #1600,
+// #1603, #1697).
 func (r sourceRead) tiktokCause(streams []Stream) sourceRead {
 	if r.source != SourceTikTok || r.code != CodeRefused {
 		return r
@@ -347,6 +348,47 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 	if flagged && s.tell != nil {
 		s.tell(ctx, Broken{Source: r.source, Code: r.code, Detail: r.detail, Fix: r.fix()})
 	}
+
+	s.rememberRouteOthers(r)
+}
+
+func (s *Service) rememberRouteOthers(r sourceRead) {
+	if r.source != SourceTikTok {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(r.routes) > 0 {
+		others := otherBackends(r.tried, r.routes)
+		for _, b := range r.routes {
+			s.routeOthers[r.source+"/"+b] = others
+		}
+	}
+
+	for _, a := range r.tried {
+		if a.Skipped || !tiktokRouted(a) {
+			continue
+		}
+
+		if a.Result != string(CodeRefused) && (a.failure == nil || a.failure.Code != CodeRefused) {
+			continue
+		}
+
+		if slices.Contains(r.routes, a.Backend) {
+			continue
+		}
+
+		s.routeOthers[r.source+"/"+a.Backend] = otherBackends(r.tried, []string{a.Backend})
+	}
+}
+
+func (s *Service) routeOthersOf(source, backend string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.routeOthers[source+"/"+backend]
 }
 
 // States are the sources as the page shows them, in order.
@@ -457,7 +499,7 @@ func (s *Service) keptFix(p Platform, code Code, backend string, signed *SignedS
 
 	refused := signed != nil && signed.Account != nil && signed.Account.State == AccountRefused
 	if p.Name == SourceTikTok && code == CodeRefused && tiktokRouted(Attempt{Backend: backend}) && !refused {
-		return tiktokRouteFix([]string{backend}, restWhen(until, " on the next search"), true)
+		return tiktokRouteFix([]string{backend}, restWhen(until, " on the next search"), s.routeOthersOf(p.Name, backend))
 	}
 
 	return Fix(p.Name, code, until)

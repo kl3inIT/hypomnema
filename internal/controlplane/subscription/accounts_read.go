@@ -9,7 +9,7 @@ import (
 // accountsReadKey keys the accounts a request read once (WithAccountsRead).
 type accountsReadKey struct{}
 
-// accountsRead holds the accounts as the first List of a request read them, and how many lists of models had been
+// accountsRead holds the accounts as the last List of a request read them, and how many lists of models had been
 // read then (Service.listsRead).
 type accountsRead struct {
 	mu        sync.Mutex
@@ -18,9 +18,9 @@ type accountsRead struct {
 	accounts  []Account
 }
 
-// WithAccountsRead makes every List of the request of ctx, and every read built on it (servedOf, Get), give the
-// accounts its first List read (issue #1582): a request that asks once per model, as GET /gateway/models does, reads
-// them once, not once per model. It lives as long as the request: nothing is kept across requests. A request that
+// WithAccountsRead makes every List of the request of ctx, and every read built on it (servedOf, Get), reuse the
+// accounts its last List read (issue #1582): a request that asks once per model, as GET /gateway/models does, reads
+// them once instead of once per model. It lives as long as the request: nothing is kept across requests. A request that
 // changes an account, or reads one again on purpose to see a change (tokenAmong's stillServes), must not use it, as
 // Gitea keeps its request cache to what does not change during the request (modules/cache/context.go,
 // WithCacheContext and the warning on GetWithContextCache). A failed read is not kept, as Gitea's

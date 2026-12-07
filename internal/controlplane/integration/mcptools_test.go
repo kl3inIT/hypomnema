@@ -483,3 +483,149 @@ func TestTransientRelistFailureKeepsLastKnownCapabilities(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, want, names(got))
 }
+
+// Scenario (#2289): rejecting an oversized resource (either at the 64 KiB JSON budget or the 448 KiB HTTP wire cap)
+// must not close the shared MCP session and abort concurrent in-flight reads with "connection closed".
+func TestAnOversizedResourceReadDoesNotCloseConcurrentCalls(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		uri  string
+	}{
+		{name: "json_budget", uri: "docs://medium-oversized"},
+		{name: "http_wire_cap", uri: "docs://huge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			inFlight := make(chan struct{})
+			release := make(chan struct{})
+			t.Cleanup(func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			})
+
+			mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
+				SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+					c.TTLMs = int(time.Hour.Milliseconds())
+				},
+			})
+			read := func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				switch req.Params.URI {
+				case "docs://medium-oversized":
+					return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+						{URI: req.Params.URI, MIMEType: "text/plain", Text: strings.Repeat("m", 80<<10)},
+					}}, nil
+				case "docs://huge":
+					return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+						{URI: req.Params.URI, MIMEType: "text/plain", Text: strings.Repeat("h", 600<<10)},
+					}}, nil
+				case "docs://huge-blob":
+					return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+						{URI: req.Params.URI, MIMEType: "application/octet-stream", Blob: make([]byte, 80<<10)},
+					}}, nil
+				case "docs://small":
+					return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+						{URI: req.Params.URI, MIMEType: "text/plain", Text: "ok"},
+					}}, nil
+				default:
+					return nil, errors.New("not found")
+				}
+			}
+			mcpSrv.AddResource(&mcp.Resource{URI: "docs://medium-oversized", Name: "medium"}, read)
+			mcpSrv.AddResource(&mcp.Resource{URI: "docs://huge", Name: "huge"}, read)
+			mcpSrv.AddResource(&mcp.Resource{URI: "docs://huge-blob", Name: "blob"}, read)
+			mcpSrv.AddResource(&mcp.Resource{URI: "docs://small", Name: "small"}, read)
+
+			handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv },
+				&mcp.StreamableHTTPOptions{Stateless: true})
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(body))
+
+				if bytes.Contains(body, []byte(`"docs://huge-blob"`)) {
+					// Flush headers so the SDK's Write returns and handleJSON/handleSSE is reading the body
+					// while the concurrent oversized call completes.
+					rec := httptest.NewRecorder()
+					handler.ServeHTTP(rec, r)
+					for k, vals := range rec.Header() {
+						w.Header()[k] = vals
+					}
+					w.WriteHeader(rec.Code)
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+
+					close(inFlight)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+
+					_, _ = w.Write(rec.Body.Bytes())
+
+					return
+				}
+
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			base, ok := srv.Client().Transport.(*http.Transport)
+			require.True(t, ok)
+
+			w := newWorld(t)
+			svc := integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.MCP()).
+				WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
+			t.Cleanup(svc.CloseMCP)
+
+			_, err := svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{
+				URL:         srv.URL,
+				CallTimeout: new(3 * time.Second),
+			})
+			require.NoError(t, err)
+
+			// Warm the shared session.
+			_, err = svc.MCPTools(t.Context(), "docs")
+			require.NoError(t, err)
+
+			blobErr := make(chan error, 1)
+			go func() {
+				_, callErr := svc.CallMCP(t.Context(), "docs", mcpclient.Call{
+					Tool:      "read_resource#capability",
+					Operation: mcpclient.ReadResource,
+					Arguments: json.RawMessage(`{"uri":"docs://huge-blob"}`),
+				})
+				blobErr <- callErr
+			}()
+
+			<-inFlight
+
+			_, err = svc.CallMCP(t.Context(), "docs", mcpclient.Call{
+				Tool:      "read_resource#capability",
+				Operation: mcpclient.ReadResource,
+				Arguments: json.RawMessage(`{"uri":"` + tc.uri + `"}`),
+			})
+			require.ErrorIs(t, err, mcpclient.ErrContentTooLarge)
+
+			close(release)
+
+			err = <-blobErr
+			require.ErrorIs(t, err, mcpclient.ErrContentTooLarge)
+
+			// The shared session stays usable after an oversized rejection.
+			res, err := svc.CallMCP(t.Context(), "docs", mcpclient.Call{
+				Tool:      "read_resource#capability",
+				Operation: mcpclient.ReadResource,
+				Arguments: json.RawMessage(`{"uri":"docs://small"}`),
+			})
+			require.NoError(t, err)
+			require.NotNil(t, res.Tool)
+		})
+	}
+}

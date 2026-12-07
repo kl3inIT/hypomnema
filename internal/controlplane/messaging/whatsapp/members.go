@@ -26,7 +26,7 @@ func (a *account) Members(ctx context.Context, chat string) (messaging.Members, 
 			return messaging.Members{}, fmt.Errorf("whatsapp: reading the members of group %s: %w", jid, err)
 		}
 
-		return groupMembers(info), nil
+		return GroupMembers(info), nil
 	case types.DefaultUserServer, types.HiddenUserServer:
 		ids := []string{jid.ToNonAD().String()}
 
@@ -41,9 +41,13 @@ func (a *account) Members(ctx context.Context, chat string) (messaging.Members, 
 	return messaging.Members{}, fmt.Errorf("whatsapp: chat %s is neither a group nor a person", chat)
 }
 
-// groupMembers are a group's participants, each by his JID, his number's JID and his LID, those WhatsApp gives
+// GroupMembers are a group's participants, each by his JID, his number's JID and his LID, those WhatsApp gives
 // (types.GroupParticipant), listed too person by person, and the group's name.
-func groupMembers(info *types.GroupInfo) messaging.Members {
+func GroupMembers(info *types.GroupInfo) messaging.Members {
+	if info == nil {
+		return messaging.Members{IDs: []string{}}
+	}
+
 	m := messaging.Members{Name: info.Name, IDs: []string{}}
 
 	for _, p := range info.Participants {

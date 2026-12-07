@@ -11,6 +11,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp/githubapptest"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/githubstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 )
 
@@ -213,10 +214,16 @@ func TestABotsGitHubLimitAppliesOnAnOpenTunnel(t *testing.T) {
 	require.Equal(t, "Bearer "+connToken, w.lastAuth("/repos/o/elsewhere"))
 
 	w.limit(bot, "o/a", "o/b")
+	before := len(w.gh.TokenBodies())
 
 	status, _ = gh.get("repos/o/elsewhere")
 	assert.Equal(t, http.StatusNotFound, status, "the limit applies at the next request on the open tunnel")
 	assert.NotEqual(t, "Bearer "+connToken, w.lastAuth("/repos/o/elsewhere"))
+
+	bodies := w.gh.TokenBodies()[before:]
+	require.Len(t, bodies, 1, "one token is requested for both repositories")
+	assert.JSONEq(t, fmt.Sprintf(`{"repository_ids":[%d,%d]}`, w.gh.RepositoryID("o/a"), w.gh.RepositoryID("o/b")),
+		bodies[0], "the token request body carries both repository ids (issue #2249)")
 
 	status, _ = gh.get("repos/o/b")
 	require.Equal(t, http.StatusOK, status)
@@ -242,10 +249,16 @@ func TestABotLimitedToItsRepositoriesLooksUpARepositoryIDWithItsToken(t *testing
 		bot, chat := w.botChat(limitedTo("o/a"))
 		gh := w.ghOf(chat, bot)
 
-		gh.get(fmt.Sprintf("repositories/%d/issues", w.gh.RepositoryID("o/b")))
+		status, body := gh.get(fmt.Sprintf("repositories/%d/issues", w.gh.RepositoryID("o/b")))
+		assert.Equal(t, http.StatusForbidden, status, "refused lookup answers repository-access error at once (issue #2249)")
+		assert.Contains(t, body, "does not have access to repository id")
 
 		lookup := fmt.Sprintf("/repositories/%d", w.gh.RepositoryID("o/b"))
 		require.NotEmpty(t, w.lastAuth(lookup), "the id is looked up")
+
+		approvals, err := w.svc.ListApprovals(t.Context(), orchestration.ApprovalFilter{})
+		require.NoError(t, err)
+		assert.Empty(t, approvals, "no github.unlisted approval is recorded when the lookup refuses (issue #2249)")
 
 		for _, r := range w.gh.Requests() {
 			assert.NotEqual(t, "Bearer "+connToken, r.Auth, "the Connection's token never reaches GitHub: %s", r.Path)
@@ -265,4 +278,31 @@ func TestABotLimitedToItsRepositoriesLooksUpARepositoryIDWithItsToken(t *testing
 		assert.Contains(t, body, "the GitHub App is not installed on o/uncovered")
 		assert.Len(t, w.gh.Requests(), sent, "nothing is sent to GitHub")
 	})
+}
+
+// Scenario (issue #2249): a Bot limited to two repositories in two different GitHub App installations fails closed:
+// TokenOfRepos returns ErrInvalid, gh is refused with HTTP 403, and nothing is sent to GitHub.
+func TestABotLimitedToRepositoriesInTwoInstallationsIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newRepoWorld(t)
+	ctx := t.Context()
+
+	require.NoError(t, w.svc.GitHub().SetInstallations(ctx, []githubstore.Installation{
+		{Repository: "o/a", RepositoryID: 1001, InstallationID: 101, Account: "o"},
+		{Repository: "other/c", RepositoryID: 2002, InstallationID: 202, Account: "other"},
+	}))
+
+	_, err := w.app.TokenOfRepos(ctx, []string{"o/a", "other/c"})
+	require.ErrorIs(t, err, orchestration.ErrInvalid)
+	require.ErrorContains(t, err, "different installations")
+
+	bot, chat := w.botChat(limitedTo("o/a", "other/c"))
+	gh := w.ghOf(chat, bot)
+	sent := len(w.gh.Requests())
+
+	status, body := gh.get("repos/o/a")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "different installations")
+	assert.Len(t, w.gh.Requests(), sent, "nothing is sent to GitHub when repositories span two installations")
 }

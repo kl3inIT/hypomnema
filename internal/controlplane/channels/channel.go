@@ -111,7 +111,7 @@ type Conn interface {
 // same name opens a new connection. A Conn that is not one (Lark's SDK
 // cannot close one) stays until the process ends.
 type Closer interface {
-	Close()
+	Close(ctx context.Context)
 }
 
 // Recorder is a Conn that reads a voice message's recording (issue #723):
@@ -134,6 +134,12 @@ type File struct {
 // #829): at most limit bytes of one, or an error.
 type Downloader interface {
 	Download(ctx context.Context, messageID string, f File, limit int64) ([]byte, error)
+}
+
+// GroupMembers is a Conn that reads who is in a group now, as every id the
+// service names each participant by (issue #2283).
+type GroupMembers interface {
+	GroupMembers(ctx context.Context, chatID string) ([]string, error)
 }
 
 // Reply is a reply being written. Its text is replaced as more is written,
@@ -182,9 +188,12 @@ type Message struct {
 	// Voice is the service's key of a voice message's recording, which the
 	// Conn reads as a Recorder; empty for any other message (issue #723).
 	Voice string
-	// Sender is the sender's id; FromPerson says a person sent it, not an
-	// app.
+	// Sender is the sender's id; SenderIDs holds any alternate ids the service
+	// also gave for the sender (such as WhatsApp's LID beside a phone number),
+	// matched when checking group membership (issue #2283). FromPerson says a
+	// person sent it, not an app.
 	Sender     string
+	SenderIDs  []string
 	FromPerson bool
 	// SenderOrg and Org are the organization of the sender and of the
 	// account (MemoryOS, ChannelFeatures).

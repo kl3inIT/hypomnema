@@ -446,6 +446,14 @@ func main() {
 			}
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
+		case "session/close":
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+			logLine("close " + p.SessionID)
+			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/cancel":
 			var p struct {
 				SessionID string `json:"sessionId"`

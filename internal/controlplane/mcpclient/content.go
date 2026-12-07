@@ -27,7 +27,9 @@ const (
 	maxContentResponseBytes = 7 * maxContentBytes
 )
 
-var errContentTooLarge = errors.New("the MCP server's result is too large")
+// ErrContentTooLarge is returned when an MCP resource, prompt, or skill response exceeds the client's byte budget or
+// HTTP response cap. The underlying session stays healthy because the rejection is client-side and per-request.
+var ErrContentTooLarge = errors.New("the MCP server's result is too large")
 
 func (s *Session) capabilities() *mcp.ServerCapabilities {
 	if r := s.cs.InitializeResult(); r != nil && r.Capabilities != nil {
@@ -81,7 +83,7 @@ func (s *Session) callContent(ctx context.Context, call Call) (Result, error) {
 		call.Operation, args.URI, args.Name, args.Arguments)
 	if err != nil {
 		if limit.exceeded.Load() {
-			return Result{}, errContentTooLarge
+			return Result{}, ErrContentTooLarge
 		}
 
 		return Result{}, s.auth.explain(string(call.Operation), err)
@@ -177,7 +179,7 @@ func collectContent[T any](ctx context.Context, list func(context.Context, strin
 		}
 
 		if len(items) > maxTools-len(out) {
-			return nil, errContentTooLarge
+			return nil, ErrContentTooLarge
 		}
 
 		for _, item := range items {
@@ -192,7 +194,7 @@ func collectContent[T any](ctx context.Context, list func(context.Context, strin
 
 			size += len(raw) + 1
 			if size > maxContentBytes {
-				return nil, errContentTooLarge
+				return nil, ErrContentTooLarge
 			}
 
 			out = append(out, raw)
@@ -210,7 +212,7 @@ func collectContent[T any](ctx context.Context, list func(context.Context, strin
 		cursor = next
 	}
 
-	return nil, errContentTooLarge
+	return nil, ErrContentTooLarge
 }
 
 // contentJSON renders server content as JSON text, with no protocol metadata, attachments, or role promotion.
@@ -225,7 +227,7 @@ func (r redactor) contentJSON(data map[string]any) ([]byte, error) {
 	}
 
 	if len(raw) > maxContentBytes {
-		return nil, errContentTooLarge
+		return nil, ErrContentTooLarge
 	}
 
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -246,7 +248,7 @@ func (r redactor) contentJSON(data map[string]any) ([]byte, error) {
 
 	raw, err = json.Marshal(redacted)
 	if len(raw) > maxContentBytes {
-		return nil, errContentTooLarge
+		return nil, ErrContentTooLarge
 	}
 
 	return raw, err
@@ -255,7 +257,7 @@ func (r redactor) contentJSON(data map[string]any) ([]byte, error) {
 // checkContentBudget rejects values whose fields already exceed limit bytes before json.Marshal allocates.
 func checkContentBudget(v any, limit int) error {
 	if limit < 0 {
-		return errContentTooLarge
+		return ErrContentTooLarge
 	}
 
 	remaining := limit
@@ -265,7 +267,7 @@ func checkContentBudget(v any, limit int) error {
 
 func chargeBudget(remaining *int, n int) error {
 	if n > *remaining {
-		return errContentTooLarge
+		return ErrContentTooLarge
 	}
 
 	*remaining -= n

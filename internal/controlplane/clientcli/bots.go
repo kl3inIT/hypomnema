@@ -536,7 +536,15 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
-	return e.print(fs, saved, func() {
+	var out any = saved
+	if looked {
+		out = struct {
+			*openapi.Bot
+			LookAround openapi.LookAround `json:"look_around"`
+		}{Bot: saved, LookAround: look}
+	}
+
+	return e.print(fs, out, func() {
 		printBot(e, saved)
 
 		if looked {

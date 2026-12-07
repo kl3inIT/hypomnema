@@ -7,6 +7,10 @@ updates:
     directories: ["/", "/tools/ci", "/tools/goose"]
     schedule: { interval: weekly }
     groups:
+      # goose's library (/) and CLI (/tools/goose) must stay on the same version (make goose-version-check, #1666).
+      goose:
+        patterns: ["github.com/pressly/goose/v3"]
+        group-by: dependency-name
       go:
         update-types: [minor, patch]
       go-security:

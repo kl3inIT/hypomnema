@@ -196,7 +196,17 @@ func launchHolder(mode string) int {
 
 func shimTestDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+
+	var (
+		dir string
+		err error
+	)
+	if runtime.GOOS != "windows" {
+		dir, err = os.MkdirTemp("/tmp", "hy-") //nolint:usetesting // Keep Unix socket paths below sun_path limit.
+	}
+	if dir == "" || err != nil {
+		dir, err = os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	}
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
 	realDir, err := filepath.EvalSymlinks(dir) // a shim runs only in a real directory

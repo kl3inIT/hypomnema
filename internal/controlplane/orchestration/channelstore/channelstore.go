@@ -97,11 +97,22 @@ const (
 	ChannelAllowlist ChannelMode = "allowlist"
 	// ChannelEveryone: every member of the app's Lark organization.
 	ChannelEveryone ChannelMode = "everyone"
+	// ChannelGroups: the owner and current members of the Channel's switched-on groups (WhatsApp only, issue #2283).
+	ChannelGroups ChannelMode = "groups"
 )
 
-// ValidChannelMode says whether m is a mode.
+// ValidChannelMode says whether m is a mode every kind accepts.
 func ValidChannelMode(m ChannelMode) bool {
 	return m == ChannelOwner || m == ChannelAllowlist || m == ChannelEveryone
+}
+
+// ValidChannelModeFor says whether m is a mode a Channel of kind accepts.
+func ValidChannelModeFor(kind ChannelKind, m ChannelMode) bool {
+	if ValidChannelMode(m) {
+		return true
+	}
+
+	return kind == KindWhatsApp && m == ChannelGroups
 }
 
 // MaxChannelName is the most characters of a Channel's name: the vault
@@ -280,7 +291,12 @@ func validChannel(c Channel) error {
 			"with a letter, at most %d characters", storeerr.ErrInvalid, MaxChannelName)
 	case c.Bot == "":
 		return fmt.Errorf("%w: a channel names the bot it talks to", storeerr.ErrInvalid)
-	case !ValidChannelMode(c.Mode):
+	case !ValidChannelModeFor(c.Kind, c.Mode):
+		if c.Kind == KindWhatsApp {
+			return fmt.Errorf("%w: the mode is %s, %s, %s or %s", storeerr.ErrInvalid, ChannelOwner,
+				ChannelAllowlist, ChannelGroups, ChannelEveryone)
+		}
+
 		return fmt.Errorf("%w: the mode is %s, %s or %s", storeerr.ErrInvalid, ChannelOwner,
 			ChannelAllowlist, ChannelEveryone)
 	}

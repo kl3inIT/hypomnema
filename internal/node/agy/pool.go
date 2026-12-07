@@ -52,7 +52,8 @@ type poolEntry struct {
 	gen           uint64 // bumped on lease; a refill of an older one is dropped
 	lastUsed      time.Time
 	inUse         bool
-	acceptsImages bool // agentCapabilities.promptCapabilities.image from initialize (issue #2056)
+	acceptsImages bool            // agentCapabilities.promptCapabilities.image from initialize (issue #2056)
+	sessions      []*sessionState // the conversations' sessions the worker keeps (issue #2277)
 }
 
 // Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy

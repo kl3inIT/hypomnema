@@ -217,3 +217,36 @@ func TestReviewTikTokCancelledSearchRestsNoFallback(t *testing.T) {
 	st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
 	assert.Equal(t, listening.BackendYtDlp, st.ServedBy, "the stopped search rested no fallback: %+v", st.Tried)
 }
+
+// Issue #1683: a search canceled after web discovery, while yt-dlp reads a video (returning res.Failed), rests no
+// fallback and asks no further backend; the next search reads TikTok through yt-dlp at once.
+func TestReviewTikTokCanceledDuringYtDlpReadRestsNoFallback(t *testing.T) {
+	rig, _ := tiktokYtDlpSearchRig(t)
+	serve := rig.web
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var asks int
+
+	rig.web = func(c context.Context, q string, limit int) (websearch.Answer, error) {
+		asks++
+
+		return serve(c, q, limit)
+	}
+	rig.yt.failure = func(string) (string, error) {
+		cancel()
+
+		return "", ctx.Err()
+	}
+
+	p := plan([]string{listening.SourceTikTok}, "VETC")
+	p.WindowDays = 30
+	_, _ = rig.svc.Search(ctx, p, listening.Caller{Web: rig.web})
+	assert.Equal(t, 1, asks, "no further backend is asked once the search was canceled during yt-dlp read")
+
+	rig.web = serve
+	rig.yt.failure = nil
+	st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+	assert.Equal(t, listening.BackendYtDlp, st.ServedBy, "the canceled yt-dlp read rested no fallback: %+v", st.Tried)
+}

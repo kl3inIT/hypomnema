@@ -36,7 +36,7 @@ const fixtures: Record<string, Chat[]> = {
   ],
   "whatsapp/me": [
     {
-      id: "8490000001@s.whatsapp.net",
+      id: "contact-kai@s.whatsapp.net",
       name: "Kai",
       kind: "direct",
       reads: true,
@@ -107,14 +107,14 @@ async function serve(page: Page) {
           {
             integration: "whatsapp",
             label: "me",
-            account: "+84 90 000 0000",
+            account: "alex-whatsapp",
             counts: countOf(chats["whatsapp/me"]),
           },
           { integration: "lark", label: "me", account: "", counts: countOf(chats["lark/me"]) },
           {
             integration: "telegram",
             label: "main",
-            account: "+999 66 1 2345",
+            account: "alex-telegram",
             counts: countOf(chats["telegram/main"]),
           },
         ],

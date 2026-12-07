@@ -98,6 +98,7 @@ func newBoxWorld(t *testing.T, bwrap string) *boxWorld {
 
 	// pi's image extension, which the launcher gives pi (issue #675).
 	write(t, filepath.Join(root, "lib", "pi-image-eviction.mts"), "export default function () {}\n", 0o600)
+	write(t, filepath.Join(root, "lib", "pi-tool-pruning.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-read-run.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-background.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-secret-mask.mts"), "export default function () {}\n", 0o600)
@@ -169,6 +170,8 @@ if touch "$H/tools/envs/documents/x" 2> /dev/null; then echo documents=writable;
 		"bwrap=/usr/bin/bwrap":               "bwrap=" + bwrap,
 		"images=/usr/local/lib/hypomnema/pi-image-eviction.mts": "images=" + filepath.Join(root, "lib",
 			"pi-image-eviction.mts"),
+		"tool_pruning=/usr/local/lib/hypomnema/pi-tool-pruning.mts": "tool_pruning=" + filepath.Join(root, "lib",
+			"pi-tool-pruning.mts"),
 		"read_files=/usr/local/lib/hypomnema/pi-read-run.mts": "read_files=" + filepath.Join(root, "lib", "pi-read-run.mts"),
 		"background=/usr/local/lib/hypomnema/pi-background.mts": "background=" + filepath.Join(root, "lib",
 			"pi-background.mts"),
@@ -271,6 +274,7 @@ func TestPiRunsInItsBoxWithItsOwnToken(t *testing.T) {
 		" --extension "+filepath.Join(w.root, "lib", "pi-background.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-secret-mask.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-image-eviction.mts")+
+		" --extension "+filepath.Join(w.root, "lib", "pi-tool-pruning.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-compaction.mts"), seen["args"])
 	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"])
 	assert.Equal(t, work, seen["cwd"], "the main Bot works where pi always worked, the path its sessions record")

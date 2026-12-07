@@ -50,6 +50,56 @@ const maxSocketPath = 104
 
 func cleanupSocket(home string) string { return filepath.Join(home, cleanupSocketFile) }
 
+// listenCleanup opens a Unix socket restricted to the node's user (0600) at path. When path+".tmp" fits within
+// maxSocketPath, it binds and chmods the temporary path before publishing path via rename so path never appears on disk
+// with a broader mode (issue #2336).
+func listenCleanup(ctx context.Context, path string) (net.Listener, error) {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode().Type() != fs.ModeSocket {
+			return nil, errors.New("not replacing a file that is not the cleanup socket")
+		}
+	}
+
+	var config net.ListenConfig
+	if tmp := path + ".tmp"; len(tmp) < maxSocketPath {
+		if info, err := os.Lstat(tmp); err == nil {
+			if info.Mode().Type() != fs.ModeSocket {
+				return nil, errors.New("not replacing a file that is not the cleanup socket")
+			}
+			_ = os.Remove(tmp)
+		}
+		listener, err := config.Listen(ctx, "unix", tmp)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.Chmod(tmp, 0o600); err != nil {
+			_ = listener.Close()
+			_ = os.Remove(tmp)
+			return nil, err
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			_ = listener.Close()
+			_ = os.Remove(tmp)
+			return nil, err
+		}
+		if uln, ok := listener.(*net.UnixListener); ok {
+			uln.SetUnlinkOnClose(false)
+		}
+		return listener, nil
+	}
+
+	_ = os.Remove(path)
+	listener, err := config.Listen(ctx, "unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
+}
+
 // serveCleanup answers dry runs, and the owner's kill-scope command when kill is set, on the node's own socket, for its
 // user only, until ctx ends.
 func serveCleanup(ctx context.Context, path string, d *daemon.Daemon, kill scopeKiller, logger *slog.Logger) {
@@ -58,23 +108,15 @@ func serveCleanup(ctx context.Context, path string, d *daemon.Daemon, kill scope
 			slog.String("path", path))
 		return
 	}
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode().Type() != fs.ModeSocket {
-			logger.WarnContext(ctx, "not replacing a file that is not the cleanup socket", slog.String("path", path))
-			return
-		}
-		_ = os.Remove(path)
-	}
-	var config net.ListenConfig
-	listener, err := config.Listen(ctx, "unix", path)
+	listener, err := listenCleanup(ctx, path)
 	if err != nil {
-		logger.WarnContext(ctx, "could not open the cleanup socket", slog.Any("error", err))
+		logger.WarnContext(ctx, "could not open the cleanup socket", slog.String("path", path), slog.Any("error", err))
 		return
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	defer func() {
 		_ = listener.Close()
-		return
-	}
+		_ = os.Remove(path)
+	}()
 	go func() {
 		<-ctx.Done()
 		_ = listener.Close()

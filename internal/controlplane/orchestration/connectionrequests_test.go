@@ -657,13 +657,13 @@ func TestRepoGrantDeclineStaleAndNeverSteals(t *testing.T) {
 	w := newRequestWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.AddRepo(ctx, "free-app", "acme/free-app", "main", "", "", "")
+	_, err := w.s.AddRepo(ctx, "free-app", "acme/free-app", "main", "", "", "", nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "taken-app", "acme/taken-app", "main", "", "", "")
+	_, err = w.s.AddRepo(ctx, "taken-app", "acme/taken-app", "main", "", "", "", nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "race-app", "acme/race-app", "main", "", "", "")
+	_, err = w.s.AddRepo(ctx, "race-app", "acme/race-app", "main", "", "", "", nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "gone-app", "acme/gone-app", "main", "", "", "")
+	_, err = w.s.AddRepo(ctx, "gone-app", "acme/gone-app", "main", "", "", "", nil)
 	require.NoError(t, err)
 
 	rival, err := w.s.PutBot(ctx, Bot{Name: "rival", AgentSpec: AgentSpec{Instructions: "code"}})

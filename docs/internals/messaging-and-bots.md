@@ -21,6 +21,12 @@ Routines, Inbox workflows, and media/meeting pipelines.
   the recent turns verbatim (`keepRecentTokens`), and writes its own summary if the hook throws or its request passes
   its 120-second deadline (OpenClaw's `compactWithSafetyTimeout`, Hermes's compression timeout), from the previous
   summary without the prefix.
+- **Cache-TTL tool-result pruning (no-LLM).** `deploy/coordinator/pi-tool-pruning.mts` (issue #2328) trims oversized old
+  `toolResult` text blocks on `pi`'s `context` event after the 1h prompt-cache TTL expires (OpenClaw `session-pruning`,
+  Hermes `context_compressor_prune.py`: 30% soft-trim / 50% hard-clear, 16k-token reclaim gate, last 3 assistant turns,
+  bootstrap reads, running turn and image blocks protected). Full originals are written fail-safely to
+  `<sessionDir>/pruned/` before stubbing, and active projections are persisted via `pi.appendEntry` so follow-up turns
+  and `pi` restarts replay identical prefixes.
 - **Scoped host launchers.** File browsing (`HYPOMNEMA_BOT_FILES_COMMAND`), deleted chat cleanup
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never
@@ -69,7 +75,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
   WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
-  is used from the next start.
+  is used from the next start. WhatsApp Channels also support mode `groups` (issue #2283): the owner is always
+  admitted; in a switched-on group, any current participant of that group is admitted, and by DM, any current
+  participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
+  (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
+  logging on read failure); Lark and Zalo keep refusing `groups`.
 - **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
   the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
   token is in the API's address, so an error is cut to its cause and never carries it. With a public address

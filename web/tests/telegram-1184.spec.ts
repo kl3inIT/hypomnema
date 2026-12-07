@@ -133,7 +133,7 @@ async function serve(
             {
               integration: "telegram",
               label: "main",
-              account: "+999 66 1 2345",
+              account: "alex-telegram",
               counts: countOf(telegramChats),
             },
           ],
@@ -274,7 +274,7 @@ for (const theme of ["light", "dark"] as const) {
       const dialog = page.getByRole("dialog")
       await dialog.getByRole("button", { name: "Use phone number" }).click()
 
-      await dialog.getByLabel("Phone number").fill("+9996612345")
+      await dialog.getByLabel("Phone number").fill("+000-test-phone")
       await shot(page, `telegram-link-phone-${theme}`)
       await dialog.getByRole("button", { name: "Continue" }).click()
 

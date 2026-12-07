@@ -1,6 +1,7 @@
 package memlimit
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,7 @@ func TestStartHolderKeepsARecordedHolderUntilStopped(t *testing.T) {
 
 	got, ok := readHolder(dir)
 	require.True(t, ok, "the record names a live holder")
+	assert.NotEmpty(t, h.BootID, "a new holder records the boot ID")
 	assert.Equal(t, h, got)
 
 	again, err := StartHolder(dir)
@@ -98,6 +100,106 @@ func TestAHolderDoesNotOutliveADaemonThatDiedBeforeRecordingIt(t *testing.T) {
 
 	assert.Eventually(t, func() bool { return !running(holder) }, 5*time.Second, 20*time.Millisecond,
 		"the unrecorded holder outlived the daemon that started it")
+}
+
+// Scenario (issue #1702): when StartHolder's all-clear write fails, it removes the holder record only if the file
+// still names its own pid and start time, leaving a record written by another StartHolder untouched.
+func TestRemoveHolderIfMatchOnlyRemovesMatchingRecord(t *testing.T) {
+	t.Parallel()
+
+	mine := Holder{PID: 4242, Start: 987654}
+	writeRecord := func(t *testing.T, dir string, h Holder) string {
+		t.Helper()
+
+		raw, err := json.Marshal(h)
+		require.NoError(t, err)
+
+		path := filepath.Join(dir, holderFile)
+		require.NoError(t, os.WriteFile(path, raw, 0o600))
+
+		return path
+	}
+
+	t.Run("matching pid and start time is removed", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		path := writeRecord(t, dir, mine)
+
+		removeHolderIfMatch(dir, mine)
+		assert.NoFileExists(t, path)
+	})
+
+	t.Run("different pid is kept", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		other := Holder{PID: 9999, Start: 987654}
+		path := writeRecord(t, dir, other)
+
+		removeHolderIfMatch(dir, mine)
+		assert.FileExists(t, path)
+
+		raw, err := os.ReadFile(path) //nolint:gosec // the test's own temp dir
+		require.NoError(t, err)
+
+		var got Holder
+		require.NoError(t, json.Unmarshal(raw, &got))
+		assert.Equal(t, other, got)
+	})
+
+	t.Run("same pid with different start time is kept", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		reused := Holder{PID: mine.PID, Start: mine.Start + 1}
+		path := writeRecord(t, dir, reused)
+
+		removeHolderIfMatch(dir, mine)
+		assert.FileExists(t, path)
+
+		raw, err := os.ReadFile(path) //nolint:gosec // the test's own temp dir
+		require.NoError(t, err)
+
+		var got Holder
+		require.NoError(t, json.Unmarshal(raw, &got))
+		assert.Equal(t, reused, got)
+	})
+
+	t.Run("missing record is a no-op", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		removeHolderIfMatch(dir, mine)
+		assert.NoFileExists(t, filepath.Join(dir, holderFile))
+	})
+}
+
+// Scenario (issue #1741): StopHolder must not kill a live process whose PID and start ticks happen to match a
+// scope-holder.json recorded in another boot; it only removes the stale record.
+func TestStopHolderIgnoresRecordFromAnotherBoot(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.Command("sleep", "60") //nolint:noctx // killed in cleanup
+	require.NoError(t, cmd.Start())
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+	start, err := startTime(cmd.Process.Pid)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	stale := Holder{PID: cmd.Process.Pid, Start: start, BootID: "00000000-0000-0000-0000-000000000000"}
+	raw, err := json.Marshal(stale)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, holderFile), raw, 0o600))
+
+	_, ok := readHolder(dir)
+	assert.False(t, ok, "a record from another boot must not match a live process")
+
+	StopHolder(dir)
+	assert.NoFileExists(t, filepath.Join(dir, holderFile), "the stale record is still removed")
+	assert.True(t, running(stale), "a process in the current boot must not be killed by a prior boot's record")
 }
 
 // TestHolderFixture is the daemon of TestAHolderDoesNotOutliveADaemonThatDiedBeforeRecordingIt: it starts a holder

@@ -195,9 +195,15 @@ const rules =
 // last. That the recovery note, a follow-up and a Gate come after the spec
 // follows Anthropic's Fable 5.2 page, which puts what changed in the newest
 // turn; the exact order is inferred.
+// isReadOnlyOffer reports whether an offer is for a read-only role-routed worker (any role other than implementer),
+// shared by Prompt, followUp, and canPublish so their predicates stay in sync (issue #1682).
+func isReadOnlyOffer(o nodeproto.Offer) bool {
+	return o.RoleRouted && o.Profile != "implementer"
+}
+
 func Prompt(d statedb.Dispatch) string {
 	o := d.Offer
-	readOnly := o.RoleRouted && o.Profile != "implementer"
+	readOnly := isReadOnlyOffer(o)
 
 	// Issue #952: a read-only worker may also use its scratch copy (below), so every "only here" line names it.
 	here := "this directory"
@@ -418,7 +424,7 @@ func followUp(d statedb.Dispatch) string {
 
 	next := "Continue in this directory, then call `finish` again.\n"
 	switch {
-	case d.Offer.Repo != "" && d.Offer.RoleRouted && d.Offer.Profile != "implementer":
+	case d.Offer.Repo != "" && isReadOnlyOffer(d.Offer):
 		next = "Continue in this worktree and leave it unchanged: do not edit, commit or push. " +
 			"Report through `finish` again.\n"
 	case d.Offer.Repo != "":

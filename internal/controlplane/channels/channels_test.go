@@ -540,8 +540,55 @@ type asking struct {
 	// failFinish is how many of the next marks of a Channel's message as done fail: the store fails, or the
 	// control plane stops before the mark.
 	failFinish int
+	// failKeep and failPending fail the next n KeepChannelMessage / PendingChannelMessage calls.
+	failKeep    int
+	failPending int
 	// answers counts the answers each question was given.
 	answers map[string]int
+}
+
+// failKeeping has the next n KeepChannelMessage calls fail.
+func (a *asking) failKeeping(n int) {
+	a.mu.Lock()
+	a.failKeep = n
+	a.mu.Unlock()
+}
+
+func (a *asking) KeepChannelMessage(ctx context.Context, channel, messageID string, payload []byte) (bool, error) {
+	a.mu.Lock()
+	fail := a.failKeep > 0
+	if fail {
+		a.failKeep--
+	}
+	a.mu.Unlock()
+
+	if fail {
+		return false, errors.New("database is locked")
+	}
+
+	return a.Store.KeepChannelMessage(ctx, channel, messageID, payload)
+}
+
+// failPendingReads has the next n PendingChannelMessage calls fail.
+func (a *asking) failPendingReads(n int) {
+	a.mu.Lock()
+	a.failPending = n
+	a.mu.Unlock()
+}
+
+func (a *asking) PendingChannelMessage(ctx context.Context, channel, messageID string) ([]byte, error) {
+	a.mu.Lock()
+	fail := a.failPending > 0
+	if fail {
+		a.failPending--
+	}
+	a.mu.Unlock()
+
+	if fail {
+		return nil, errors.New("database is locked")
+	}
+
+	return a.Store.PendingChannelMessage(ctx, channel, messageID)
 }
 
 // failFinishing has the next n marks of a Channel's message as done fail.

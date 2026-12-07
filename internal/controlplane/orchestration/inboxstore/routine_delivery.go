@@ -62,7 +62,7 @@ func (s *Store) TellRoutineDeliveryTx(ctx context.Context, q *store.Queries, now
 	}
 
 	system := Actor{Kind: System, ID: "routines"}
-	key := "hypomnema:routine-delivery:" + n.RunID
+	key := systemKeyPrefix + "routine-delivery:" + n.RunID
 
 	sourceKind, sourceID := FromRoutine, n.RunID
 	if n.ChatID != "" {
@@ -77,9 +77,9 @@ func (s *Store) TellRoutineDeliveryTx(ctx context.Context, q *store.Queries, now
 	row, err := q.GetTodoByIdempotencyKey(ctx, nullString(key))
 
 	switch {
-	case err == nil && row.IdempotencyHash.String != routineDeliveryHash:
-		return Todo{}, false, fmt.Errorf("%w: the key of a delivery notice is another to-do's", storeerr.ErrConflict)
 	case err == nil:
+		// Any existing item holding this key (including a legacy row from before systemKeyPrefix was reserved)
+		// is treated as already told so a key collision never rolls back the Routine run's settlement (issue #2272).
 		t, err = s.get(ctx, q, row.ID)
 
 		return t, false, err

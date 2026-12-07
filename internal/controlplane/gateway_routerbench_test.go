@@ -1050,3 +1050,114 @@ func TestGatewayRouterBenchPromptMatchesBotsPromptAndExcludesFutureMemory(t *tes
 	assert.NotContains(t, gotSystemPrompt, "OWNER_FACT_AFTER_TURN",
 		"bench must exclude owner memory entries dated after turn.CreatedAt")
 }
+
+// Scenario (issue #2249): router-bench replay prompts include the Bot's "## GitHub" repository list when the Bot is
+// limited to specific GitHub repositories.
+func TestGatewayRouterBenchIncludesBotGitHubReposInPrompt(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+
+	_, err = svc.SetConnection(ctx, "github.com", "default", "", "conn-github-com-default", nil)
+	require.NoError(t, err)
+
+	b, err := svc.PutBot(ctx, orchestration.Bot{
+		Name: "support",
+		Scopes: map[string]orchestration.ConnectionScope{
+			"github.com:default": {Repositories: []string{"o/b", "o/a"}},
+		},
+	})
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, b.ID, "support chat")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "check open issues")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "looking now")
+	require.NoError(t, err)
+
+	turns, err := (&owner{svc: svc}).loadRouterBenchTurns(ctx, 10, 4)
+	require.NoError(t, err)
+	require.Len(t, turns, 1)
+	assert.Contains(t, turns[0].SystemPrompt, "## GitHub")
+	assert.Contains(t, turns[0].SystemPrompt, "o/a")
+	assert.Contains(t, turns[0].SystemPrompt, "o/b")
+}
+
+// Scenario (issue #2205): passing a regular (non-benchmark) gateway key to router-bench is refused with ErrUsage so
+// error-text redaction cannot be bypassed; a benchmark key created via AddBenchmarkKey is accepted.
+func TestGatewayRouterBenchRefusesNonBenchmarkKey(t *testing.T) {
+	t.Parallel()
+
+	cfg := migratedConfig(t)
+	ctx := t.Context()
+
+	db, err := sqlite.Open(ctx, cfg.Database)
+	require.NoError(t, err)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+	gw := modelgateway.New(db, platform.SystemClock{}, platform.NewID, nil, nil)
+
+	_, regularSecret, err := gw.AddKey(ctx, "regular-key", []string{"claude-subscription/claude-sonnet-5-5"}, nil)
+	require.NoError(t, err)
+
+	_, benchSecret, err := gw.AddBenchmarkKey(ctx, "bench-key",
+		[]string{"claude-subscription/claude-sonnet-5-5", routerbench.DefaultJudgeModel},
+		[]modelgateway.Endpoint{modelgateway.EndpointDecisions})
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, "", "key check")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "ping")
+	require.NoError(t, err)
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatCoordinator, "pong")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/systemone":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"difficulty": map[string]any{
+						"choice":        "easy",
+						"probabilities": map[string]float64{"easy": 0.9, "hard": 0.1},
+					},
+				},
+				"usage": map[string]any{"cost": 0.0},
+			})
+		case "/v1/chat/completions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":   "claude-sonnet-5-5",
+				"choices": []map[string]any{{"message": map[string]any{"content": "[[SAME]]"}}},
+				"usage":   map[string]any{"cost": 0.0},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	_, err = command(t, cfg, "gateway", "router-bench", "--n", "1",
+		"--cheap", "claude-subscription/claude-sonnet-5-5",
+		"--gateway-url", srv.URL, "--gateway-key", regularSecret)
+	require.ErrorIs(t, err, ErrUsage)
+	require.ErrorContains(t, err, "benchmark key")
+	assert.Zero(t, calls.Load(), "regular key must be rejected before any gateway call")
+
+	_, err = command(t, cfg, "gateway", "router-bench", "--n", "1",
+		"--cheap", "claude-subscription/claude-sonnet-5-5",
+		"--gateway-url", srv.URL, "--gateway-key", benchSecret)
+	require.NoError(t, err)
+	assert.Positive(t, calls.Load(), "benchmark key is accepted")
+}

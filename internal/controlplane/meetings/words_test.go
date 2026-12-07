@@ -21,7 +21,7 @@ func TestEveryTranscriptionIsGivenTheWordsAndTheNamesFound(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.orch.AddRepo(ctx, "shop", "acme/shop", "", "", "", "")
+	_, err := w.orch.AddRepo(ctx, "shop", "acme/shop", "", "", "", "", nil)
 	require.NoError(t, err)
 	require.NoError(t, w.svc.SetWords(ctx, []string{"MapOps", " ", "mapops", "Lan"}))
 

@@ -167,10 +167,15 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	// round-robins (session empty) and leans on nearQuota ranking instead.
 	// A provider whose mode is agy has its turns run by the official CLI on the nodes (issue #1867); the accounts,
 	// their order and their waits are the same.
-	var attempt func(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error)
+	var (
+		attempt func(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error)
+		// session keeps a conversation on agy to one account, whose node keeps its agy session (issue #2277).
+		session string
+	)
 
 	if s.usesAgy(ctx, call.upstream.Provider) {
 		attempt = s.agyAttempt
+		session = chatSession(call)
 	} else {
 		// A body Google already refused with 429 is answered locally until its
 		// block ends, whichever account is next in turn: the budget below spans
@@ -189,7 +194,7 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 		}
 	}
 
-	resp, err := s.underModelAccounts(ctx, antigravityRuntime, listedModel(model), "", nearQuota, modelReset,
+	resp, err := s.underModelAccounts(ctx, antigravityRuntime, listedModel(model), session, nearQuota, modelReset,
 		func(token AccountToken) (*http.Response, error) {
 			return attempt(ctx, call, token)
 		})

@@ -393,6 +393,9 @@ test("the owner adds, resumes and fails to remove a machine", async ({ page, bas
   await page.getByRole("button", { name: "Actions for gpu-box" }).click()
   await page.getByRole("menuitem", { name: "Resume" }).click()
   await expect(page.getByRole("article", { name: "gpu-box" })).toContainText("Online")
+  // Wait for gpu-box's closing menu to unmount before opening aioffice-app's menu,
+  // otherwise both menus match getByRole("menuitem", { name: "Remove" }) (#2275).
+  await expect(page.getByRole("menu")).toHaveCount(0)
 
   await page.getByRole("button", { name: "Actions for aioffice-app" }).click()
   await page.getByRole("menuitem", { name: "Remove" }).click()

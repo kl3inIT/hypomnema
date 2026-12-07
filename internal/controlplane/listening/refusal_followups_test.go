@@ -58,10 +58,12 @@ func TestTikTokSiteSearchRefusalAsksNoSignIn(t *testing.T) {
 	require.NotNil(t, src.LastError)
 	assert.Equal(t, listening.BackendSiteSearch, src.LastError.Backend)
 	assertNoSignIn(t, src.LastError.Fix)
+	assert.NotContains(t, src.LastError.Fix, "other backends")
 	b := backendStateOf(t, src, listening.BackendSiteSearch)
 	require.NotNil(t, b.LastError)
 	assertNoSignIn(t, b.LastError.Fix)
 	assert.Contains(t, b.LastError.Fix, "asked again"+restEnd)
+	assert.NotContains(t, b.LastError.Fix, "other backends")
 }
 
 // yt-dlp and the web search both refused, the account fine and asked: the text names both routes and asks no
@@ -87,7 +89,8 @@ func TestTikTokYtDlpAndSiteSearchRefusedAskNoSignIn(t *testing.T) {
 	assertNoSignIn(t, src.LastError.Fix)
 }
 
-// A plan pinned to yt-dlp has no other backend serving meanwhile; an unpinned one does.
+// A plan pinned to yt-dlp has no other backend serving meanwhile on the coverage, notice or page;
+// an unpinned one does (issue #1697).
 func TestTikTokRouteFixSaysOtherBackendsOnlyWhenAsked(t *testing.T) {
 	rig, _ := tiktokYtDlpSearchRig(t)
 	rig.signIn(t)
@@ -100,6 +103,51 @@ func TestTikTokRouteFixSaysOtherBackendsOnlyWhenAsked(t *testing.T) {
 	assert.NotContains(t, cov.Fix, "other backends")
 	require.Equal(t, 1, rig.told.Count())
 	assert.NotContains(t, rig.told.all[0].Fix, "other backends")
+
+	src := stateOf(t, rig.svc, listening.SourceTikTok)
+	require.NotNil(t, src.LastError)
+	assertRouteFix(t, src.LastError.Fix, restEnd)
+	assert.NotContains(t, src.LastError.Fix, "other backends")
+	b := backendStateOf(t, src, listening.BackendYtDlp)
+	require.NotNil(t, b.LastError)
+	assertRouteFix(t, b.LastError.Fix, restEnd)
+	assert.NotContains(t, b.LastError.Fix, "other backends")
+
+	// An unpinned search asks other backends beside yt-dlp, so the page says they serve meanwhile.
+	rig.tab.answer = func(string) map[string]any { return map[string]any{"status": 200, "body": "<html>"} }
+	rig.search(t)
+	src = stateOf(t, rig.svc, listening.SourceTikTok)
+	require.NotNil(t, src.LastError)
+	assert.Contains(t, src.LastError.Fix, "Its other backends serve meanwhile.")
+	b = backendStateOf(t, src, listening.BackendYtDlp)
+	require.NotNil(t, b.LastError)
+	assert.Contains(t, b.LastError.Fix, "Its other backends serve meanwhile.")
+}
+
+// When yt-dlp rests from an earlier refusal and site_search refuses later, the two-route text names the latest rest
+// end, not yt-dlp's earlier one (issue #1697).
+func TestTikTokTwoRoutesRestEndUsesLatest(t *testing.T) {
+	rig, _ := tiktokYtDlpSearchRig(t)
+	rig.signIn(t)
+	rig.tab.answer = func(string) map[string]any { return map[string]any{"status": 200, "body": "<html>"} }
+	refuseYtDlp(rig, ytDlpRefusals[0].message, func(string) bool { return true })
+
+	// First search at start: yt-dlp refuses and rests until start + RefusedRest.
+	_, err := rig.svc.Search(t.Context(), tiktokPinned(listening.BackendYtDlp), listening.Caller{Web: rig.web})
+	require.NoError(t, err)
+
+	// One hour later, an unpinned search skips resting yt-dlp (until start + 6h) and site_search refuses now
+	// (until start + 7h).
+	rig.clock.Advance(time.Hour)
+	refuseSiteSearch(rig)
+	laterEnd := " at " + start.Add(time.Hour+listening.RefusedRest).UTC().Format("15:04 UTC, Jan 2")
+
+	cov := coverageOf(t, rig.search(t), listening.SourceTikTok)
+	require.Equal(t, listening.CodeRefused, cov.Code)
+	assertNoSignIn(t, cov.Fix)
+	assert.Contains(t, cov.Fix, "yt-dlp and the web search")
+	assert.Contains(t, cov.Fix, "asked again"+laterEnd)
+	assert.NotContains(t, cov.Fix, "asked again"+restEnd)
 }
 
 // A reading served in part beside its own failure, after another backend failed otherwise, is kept under the backend

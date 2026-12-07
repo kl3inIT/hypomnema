@@ -523,3 +523,36 @@ func TestWhileIdleIgnoresStopUnprovenAndGatesOnLiveDispatches(t *testing.T) {
 	d.trimCaches(ctx, &r)
 	assert.False(t, pruned, "live dispatch in state.db must block pnpm prune")
 }
+
+// Scenario (issue #1756): countLeftovers queries live state on demand rather than snapshotting state.db once before
+// scanning, so a Dispatch that arrives while Leftovers is running is seen as live on re-check.
+func TestCountLeftoversReadsFreshLiveState(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	lateID := platform.NewID("dsp")
+	var before, after bool
+	d := New(Config{Maintenance: &Maintenance{
+		Leftovers: func(lctx context.Context, isLive func(string) bool) Leftovers {
+			before = isLive(lateID)
+			added, addErr := db.AddOffer(lctx, nodeproto.Offer{DispatchID: lateID}, nodeproto.Report{
+				ReportID: platform.NewID("rep"), Kind: nodeproto.ReportAccept, DispatchID: lateID,
+			})
+			require.NoError(t, addErr)
+			require.True(t, added)
+			after = isLive(lateID)
+
+			return Leftovers{}
+		},
+	}}, db, nil, slog.New(slog.DiscardHandler))
+
+	var r CleanupReport
+	d.countLeftovers(ctx, &r)
+	require.NotNil(t, r.Leftovers)
+	assert.False(t, before, "absent dispatch is not live before it is added")
+	assert.True(t, after, "dispatch added during the dry run must be seen as live")
+}

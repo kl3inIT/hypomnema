@@ -247,6 +247,51 @@ func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 	assert.Equal(t, modelgateway.SourceAntigravity, got.MaxOutput.Source)
 }
 
+// Scenario (issue #2277): an Antigravity provider served through agy reports the window agy keeps whole, under
+// whatever the subscription or the model's YAML gives, so a client compacts before agy would cut its prompt; on the
+// direct mode the subscription's window stays.
+func TestAnAgyServedModelReportsTheCappedWindow(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	mode := modelgateway.AntigravityAgy
+	g := modelgateway.New(db, fixedClock{}, platform.NewID,
+		func(context.Context, string) (modelgateway.ProviderInfo, error) {
+			return modelgateway.ProviderInfo{
+				Name: "antigravity-subscription", Kind: "antigravity_subscription",
+				Models: []string{"gemini-4-neon-high", "claude-sonnet-4-6"},
+			}, nil
+		}, func(context.Context, string) (string, error) { return "", nil }).
+		WithAntigravityMode(func(context.Context, string) (string, error) { return mode, nil })
+
+	neon := modelgateway.Model{
+		Name:    "antigravity-subscription/gemini-4-neon-high",
+		Targets: []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: "gemini-4-neon-high"}},
+	}
+	set := modelgateway.Model{
+		Name:       "sonnet",
+		Targets:    []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: "claude-sonnet-4-6"}},
+		Attributes: modelgateway.Attributes{ContextWindow: ptr[int64](300_000)},
+	}
+
+	for _, m := range []modelgateway.Model{neon, set} {
+		got, err := g.Resolve(t.Context(), m)
+		require.NoError(t, err)
+		require.NotNil(t, got.ContextWindow.Value, m.Name)
+		assert.Equal(t, modelgateway.AgyContextWindow, *got.ContextWindow.Value, m.Name)
+	}
+
+	mode = modelgateway.AntigravityDirect
+
+	got, err := g.Resolve(t.Context(), neon)
+	require.NoError(t, err)
+	require.NotNil(t, got.ContextWindow.Value)
+	assert.Equal(t, modelgateway.MaxContextWindow, *got.ContextWindow.Value)
+}
+
 // With no live list, subscription models use their route's published limits.
 // Antigravity's effort names share limits and take the base model's price (#1502); -sonar has no price yet (#1402).
 func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {

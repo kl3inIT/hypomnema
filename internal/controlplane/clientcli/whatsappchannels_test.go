@@ -63,6 +63,10 @@ func (s *whatsAppChannelSettings) Set(ctx context.Context, channel string, set w
 	if set.Enabled != nil {
 		s.st.Channel.Enabled, s.st.State.Connected = *set.Enabled, *set.Enabled
 	}
+
+	if set.Mode != "" {
+		s.st.Channel.Mode = set.Mode
+	}
 	s.mu.Unlock()
 
 	return s.Status(ctx, channel)
@@ -190,6 +194,10 @@ func TestLinkingAWhatsAppChannelFromTheCLI(t *testing.T) {
 	out, err = w.cmd(t, "channels", "whatsapp", "allow", "support", "+1 555 010 0002")
 	require.NoError(t, err)
 	assert.Equal(t, "+15550100002 may talk through WhatsApp channel support\n", out)
+
+	out, err = w.cmd(t, "channels", "whatsapp", "set", "support", "-mode", "groups")
+	require.NoError(t, err)
+	assert.Contains(t, out, "support\tbot coordinator\tnumber +15550100000\toff\tmode groups\t")
 
 	w.login(t, bearertoken.Coordinator)
 
