@@ -22,6 +22,15 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		enabled, err := reviewStatusEnabled(ctx, q, githost.GitHub, r.Repo)
+		if err != nil {
+			return err
+		}
+
+		if !enabled {
+			return nil
+		}
+
 		taskID, quick, err := reviewTaskOfGitHubHead(ctx, q, r.Repo.Path, branch, head)
 		if err != nil {
 			return err
@@ -94,6 +103,15 @@ func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch,
 // queueFollowedGitHubHead covers worker PRs whose webhook was missed or arrived before publish_branch finished.
 func (s *Service) queueFollowedGitHubHead(ctx context.Context, f FollowedRequest, st githost.RequestState) error {
 	if f.Kind != githost.GitHub || st.Status != githost.RequestOpen || !fullSHA.MatchString(f.Head) {
+		return nil
+	}
+
+	enabled, err := reviewStatusEnabled(ctx, s.read(), f.Kind, f.Repo)
+	if err != nil {
+		return err
+	}
+
+	if !enabled {
 		return nil
 	}
 

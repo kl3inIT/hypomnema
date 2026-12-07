@@ -3524,6 +3524,10 @@ export type Repo = {
    */
   ssh_host_key?: string;
   /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+   */
+  review_status: boolean;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
@@ -3597,6 +3601,10 @@ export type NewRepo = {
    * The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
    */
   ssh_host_key?: string;
+  /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+   */
+  review_status?: boolean;
 };
 
 export type NodeList = {

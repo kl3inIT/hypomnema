@@ -8594,6 +8594,9 @@ type NewRepo struct {
 	// Repo owner/name on GitHub, or the URL of a repository on a known host.
 	Repo string `json:"repo"`
 
+	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+	ReviewStatus *bool `json:"review_status,omitempty"`
+
 	// SshHostKey The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
 	SshHostKey *string `json:"ssh_host_key,omitempty"`
 
@@ -9274,6 +9277,9 @@ type Repo struct {
 	Host       string    `json:"host"`
 	Name       string    `json:"name"`
 	Path       string    `json:"path"`
+
+	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+	ReviewStatus bool `json:"review_status"`
 
 	// SshHostKey The SSH host's public keys the owner confirmed, one "<type> <base64>" a line; nodes trust the host under them alone.
 	SshHostKey *string `json:"ssh_host_key,omitempty"`

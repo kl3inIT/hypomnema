@@ -13,6 +13,7 @@ export const repoSchema = z
     over: z.enum(["https", "ssh"]),
     sshUrl: z.string().trim(),
     sshHostKey: z.string().trim(),
+    reviewStatus: z.enum(["default", "on", "off"]),
   })
   .superRefine((value, ctx) => {
     if (value.over !== "ssh") return
@@ -45,7 +46,17 @@ export function repoRef(repo: Pick<Repo, "host" | "path">): string {
 
 // formOf is what the dialog starts from: empty to add one, what the repository is now to edit it.
 export function formOf(repo?: Repo): RepoForm {
-  if (!repo) return { repo: "", name: "", base: "", over: "https", sshUrl: "", sshHostKey: "" }
+  if (!repo) {
+    return {
+      repo: "",
+      name: "",
+      base: "",
+      over: "https",
+      sshUrl: "",
+      sshHostKey: "",
+      reviewStatus: "default",
+    }
+  }
 
   return {
     repo: repoRef(repo),
@@ -54,6 +65,7 @@ export function formOf(repo?: Repo): RepoForm {
     over: repo.ssh_url ? "ssh" : "https",
     sshUrl: repo.ssh_url ?? "",
     sshHostKey: repo.ssh_host_key ?? "",
+    reviewStatus: repo.review_status ? "on" : "off",
   }
 }
 
@@ -68,6 +80,7 @@ export function bodyOf(value: RepoForm, connection?: string): NewRepo {
     ...(value.over === "ssh"
       ? { ssh_url: value.sshUrl.trim(), ssh_host_key: value.sshHostKey.trim() }
       : {}),
+    ...(value.reviewStatus === "default" ? {} : { review_status: value.reviewStatus === "on" }),
   }
 }
 

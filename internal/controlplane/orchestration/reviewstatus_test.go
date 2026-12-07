@@ -602,6 +602,10 @@ func TestAHeadWithoutTheQuickTasksPushRecordGetsNoNoReviewStatus(t *testing.T) {
 
 	var err error
 
+	// Enable review status explicitly so this test exercises the missing-push-record guard, not the GitLab default.
+	_, err = w.s.AddRepo(ctx, "project", "https://gitlab.com/group/project.git", "", "", "", "", new(true))
+	require.NoError(t, err)
+
 	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Rename it", CreatedBy: "pi",
 		Repo: "https://gitlab.com/group/project.git"})
 	require.NoError(t, err)
@@ -677,4 +681,163 @@ func TestAQuickTaskContinuingANarrowTaskDoesNotWaiveItsReview(t *testing.T) {
 	require.Len(t, h.posted, 1)
 	assert.Equal(t, githost.StatusPending, h.posted[0].State)
 	assert.Equal(t, "waiting for review", h.posted[0].Description)
+}
+
+func migrationVersions(t *testing.T, suffix string) (before, own int64) {
+	t.Helper()
+
+	entries, err := fs.ReadDir(migrations, "migrations")
+	require.NoError(t, err)
+
+	for _, e := range entries {
+		version, err := strconv.ParseInt(strings.SplitN(e.Name(), "_", 2)[0], 10, 64)
+		require.NoError(t, err)
+
+		if strings.HasSuffix(e.Name(), suffix) {
+			return before, version
+		}
+
+		before = version
+	}
+
+	require.FailNowf(t, "missing migration", "no migration with suffix %s", suffix)
+
+	return 0, 0
+}
+
+// Scenario (issue #2265): review commit status posting is configured per repository, on by default for GitHub and
+// off by default for GitLab. When off, reviews still run and record their verdict, while no commit status is posted;
+// turning it on for a GitLab repository posts the status; turning it off for a GitHub repository posts none.
+func TestRepoReviewStatusControlsPosting(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	_, err := w.s.AddGitHost(ctx, "gitlab.company.example", githost.GitLab)
+	require.NoError(t, err)
+
+	infra, err := w.s.AddRepo(ctx, "infra", "https://gitlab.company.example/mobility/infrastructure", "", "", "", "", nil)
+	require.NoError(t, err)
+	assert.False(t, infra.ReviewStatus, "GitLab repositories default to review status off")
+
+	glMR := "https://gitlab.company.example/mobility/infrastructure/-/merge_requests/49"
+	glReview := w.tasks(NewTask{Ref: "gl-review", Profile: "reviewer",
+		Spec: "Review merge request: " + glMR + "\nHead: " + statusHead})[0]
+	finishReview(w, glReview.ID, "Verdict: correct\nHead: "+statusHead+"\nEvidence: test-verified", nil)
+
+	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead}}
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	assert.Empty(t, h.posted, "a GitLab repo with default review_status=off posts no commit status")
+	assert.Zero(t, h.reads, "no host read is made when review_status is off")
+
+	// The verdict was still recorded in review_verdicts: a second review of the same head is refused.
+	_, err = w.s.CreateTasks(ctx, w.run.ID, []NewTask{{
+		Ref: "gl-dup", Profile: "reviewer",
+		Spec: "Review merge request: " + glMR + "\nHead: " + statusHead,
+	}})
+	require.ErrorIs(t, err, ErrConflict, "the verdict is recorded even when commit status posting is off")
+
+	// Turning review_status on for the GitLab repository posts on the next reviewed head.
+	infraOn, err := w.s.AddRepo(ctx, "infra", "https://gitlab.company.example/mobility/infrastructure",
+		"", "", "", "", new(true))
+	require.NoError(t, err)
+	assert.True(t, infraOn.ReviewStatus)
+
+	glReview2 := w.tasks(NewTask{Ref: "gl-review-2", Profile: "reviewer",
+		Spec: "Review merge request: " + glMR + "\nHead: " + statusNewHead})[0]
+	finishReview(w, glReview2.ID, "Verdict: correct\nHead: "+statusNewHead+"\nEvidence: test-verified", nil)
+
+	h.state.Head = statusNewHead
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	require.Len(t, h.posted, 1, "a GitLab repo with review_status=on posts its commit status")
+	assert.Equal(t, githost.GitLab, h.posted[0].Kind)
+	assert.Equal(t, statusNewHead, h.posted[0].Head)
+	assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
+
+	// GitHub defaults to on and still posts.
+	hyp, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", nil)
+	require.NoError(t, err)
+	assert.True(t, hyp.ReviewStatus, "GitHub repositories default to review status on")
+
+	ghPR := "https://github.com/kl3inIT/hypomnema/pull/10"
+	ghReview := w.tasks(NewTask{Ref: "gh-review", Profile: "reviewer",
+		Spec: "Review pull request: " + ghPR + "\nHead: " + statusHead})[0]
+	finishReview(w, ghReview.ID, "Verdict: correct\nHead: "+statusHead+"\nEvidence: test-verified", nil)
+
+	h.state.Head = statusHead
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	require.Len(t, h.posted, 2, "a GitHub repo with default review_status=on posts its commit status")
+	assert.Equal(t, githost.GitHub, h.posted[1].Kind)
+	assert.Equal(t, githost.StatusSuccess, h.posted[1].State)
+
+	// Turning review_status off on GitHub stops both webhook and verdict statuses while keeping the verdict.
+	hypOff, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(false))
+	require.NoError(t, err)
+	assert.False(t, hypOff.ReviewStatus)
+
+	prReq := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 10}
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, "feat", statusNewHead))
+	ghReview2 := w.tasks(NewTask{Ref: "gh-review-2", Profile: "reviewer",
+		Spec: "Review pull request: " + ghPR + "\nHead: " + statusNewHead})[0]
+	finishReview(w, ghReview2.ID, "Verdict: correct\nHead: "+statusNewHead+"\nEvidence: test-verified", nil)
+
+	h.state.Head = statusNewHead
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	assert.Len(t, h.posted, 2, "a GitHub repo with review_status=off posts no commit status")
+
+	_, err = w.s.CreateTasks(ctx, w.run.ID, []NewTask{{
+		Ref: "gh-dup", Profile: "reviewer",
+		Spec: "Review pull request: " + ghPR + "\nHead: " + statusNewHead,
+	}})
+	require.ErrorIs(t, err, ErrConflict, "the verdict is still recorded when GitHub review_status is off")
+}
+
+// Scenario (issue #2265): the migration adding repos.review_status leaves existing GitHub rows on and sets existing
+// GitLab rows (both gitlab.com and declared self-hosted GitLab servers) off.
+func TestRepoReviewStatusMigrationSetsGitLabOffAndGitHubOn(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	before, own := migrationVersions(t, "_repo_review_status.sql")
+	p, err := provider(w.db)
+	require.NoError(t, err)
+
+	_, err = p.DownTo(ctx, before)
+	require.NoError(t, err)
+
+	now := w.clock.now.UnixMilli()
+	_, err = w.db.ExecContext(ctx, `INSERT INTO git_hosts (host, kind, created_at) VALUES
+		('gitlab.company.example', 'gitlab', ?),
+		('github.company.example', 'github', ?)`, now, now)
+	require.NoError(t, err)
+
+	_, err = w.db.ExecContext(ctx, `INSERT INTO repos (name, host, path, created_at) VALUES
+		('gh-default', 'github.com', 'kl3inIT/hypomnema', ?),
+		('gh-enterprise', 'github.company.example', 'team/app', ?),
+		('gl-default', 'gitlab.com', 'group/app', ?),
+		('gl-company', 'gitlab.company.example', 'mobility/infrastructure', ?)`, now, now, now, now)
+	require.NoError(t, err)
+
+	_, err = p.UpTo(ctx, own)
+	require.NoError(t, err)
+	_, err = p.Up(ctx)
+	require.NoError(t, err)
+
+	repos, err := w.s.ListRepos(ctx)
+	require.NoError(t, err)
+
+	got := make(map[string]bool, len(repos))
+	for _, r := range repos {
+		got[r.Name] = r.ReviewStatus
+	}
+
+	assert.Equal(t, map[string]bool{
+		"gh-default":    true,
+		"gh-enterprise": true,
+		"gl-default":    false,
+		"gl-company":    false,
+	}, got)
 }

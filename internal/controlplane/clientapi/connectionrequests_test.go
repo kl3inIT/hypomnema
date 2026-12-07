@@ -158,7 +158,7 @@ func TestSkillAndRepoGrantsOverClientAPIAndPiRecycle(t *testing.T) {
 	_, _, err = w.svc.AddSkill(ctx, sk, orchestration.SkillSource{Source: orchestration.SkillUpload})
 	require.NoError(t, err)
 
-	_, err = w.svc.AddRepo(ctx, "backend", "acme/backend", "main", "", "", "")
+	_, err = w.svc.AddRepo(ctx, "backend", "acme/backend", "main", "", "", "", nil)
 	require.NoError(t, err)
 
 	coder, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "coder"})

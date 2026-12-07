@@ -104,9 +104,9 @@ func TestOnlyAWorkerWhoseRepositoryIsClonedOverSSHGetsTheSSHKey(t *testing.T) {
 	_, err := w.svc.AddGitHost(ctx, "gitlab.company.example", githost.GitLab)
 	require.NoError(t, err)
 	_, err = w.svc.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "",
-		"ssh://git@167.254.68.172:222/mobility/platform.git", hostKey)
+		"ssh://git@167.254.68.172:222/mobility/platform.git", hostKey, nil)
 	require.NoError(t, err)
-	_, err = w.svc.AddRepo(ctx, "site", "https://gitlab.company.example/mobility/site", "", "", "", "")
+	_, err = w.svc.AddRepo(ctx, "site", "https://gitlab.company.example/mobility/site", "", "", "", "", nil)
 	require.NoError(t, err)
 
 	onPlatform, platformDispatch := w.workerOnRepo("box-1", "platform")

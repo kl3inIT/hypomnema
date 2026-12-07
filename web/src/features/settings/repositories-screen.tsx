@@ -245,6 +245,7 @@ function RepoRow({ repo }: { repo: Repo }) {
         <ItemTitle>
           {repo.name}
           <Badge variant="outline">{repo.ssh_url ? "SSH" : "HTTPS"}</Badge>
+          {!repo.review_status && <Badge variant="secondary">Review status off</Badge>}
         </ItemTitle>
         <ItemDescription>
           <Link to="/settings/integrations" className="text-link hover:underline">
@@ -431,6 +432,31 @@ function RepoDialog({ repo }: { repo?: Repo }) {
                   )
                 }
               </form.Subscribe>
+              <form.Field name="reviewStatus">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Review commit status</FieldLabel>
+                    <ToggleGroup
+                      aria-label="Review commit status"
+                      value={[field.state.value]}
+                      onValueChange={(next: string[]) =>
+                        next[0] && field.handleChange(next[0] as RepoForm["reviewStatus"])
+                      }
+                      variant="choice"
+                      size="sm"
+                      spacing={1}
+                    >
+                      {!repo && <ToggleGroupItem value="default">Default</ToggleGroupItem>}
+                      <ToggleGroupItem value="on">On</ToggleGroupItem>
+                      <ToggleGroupItem value="off">Off</ToggleGroupItem>
+                    </ToggleGroup>
+                    <FieldDescription>
+                      Posts a review commit status on pull or merge requests. Default: on for
+                      GitHub, off for GitLab. Reviews still run when off.
+                    </FieldDescription>
+                  </Field>
+                )}
+              </form.Field>
             </FieldGroup>
             <ErrorAlert error={save.error} />
           </form>

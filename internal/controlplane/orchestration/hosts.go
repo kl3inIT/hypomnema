@@ -51,6 +51,9 @@ type Repo struct {
 	// "<type> <base64>" a line: the node trusts the host under them alone.
 	// Set whenever SSHURL is.
 	SSHHostKey string
+	// ReviewStatus reports whether the control plane posts its review commit
+	// status on pull or merge requests of this repository (issue #2265).
+	ReviewStatus bool
 	// Bot is the id of the Bot that owns its work (issue #1334; botrepos.go), empty for none: a Run on it goes to that
 	// Bot's chat. Filled by ListRepos.
 	Bot       string
@@ -223,6 +226,7 @@ func (s *Service) KindOfHost(ctx context.Context, host string) (githost.Kind, bo
 // as ssh-keyscan prints them, which it must then be given: the node trusts
 // the host under them alone, never on first use.
 func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, sshURL, sshHostKey string,
+	reviewStatus *bool,
 ) (Repo, error) {
 	if !repoNamePattern.MatchString(name) {
 		return Repo{}, fmt.Errorf("%w: a repository's name is lower-case letters, digits, dots and dashes", ErrInvalid)
@@ -252,7 +256,8 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 	}
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		if _, err := gitHostOf(ctx, q, parsed.Host); err != nil {
+		host, err := gitHostOf(ctx, q, parsed.Host)
+		if err != nil {
 			return err
 		}
 
@@ -267,10 +272,19 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 			}
 		}
 
+		enabled := host.Kind != githost.GitLab
+		if reviewStatus != nil {
+			enabled = *reviewStatus
+		} else if existing, err := q.GetRepo(ctx, name); err == nil && existing.Host == parsed.Host {
+			enabled = existing.ReviewStatus != 0
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("reading repository %s: %w", name, err)
+		}
+
 		return q.UpsertRepo(ctx, store.UpsertRepoParams{
 			Name: name, Host: parsed.Host, Path: parsed.Path, Base: nullString(base),
 			Connection: nullString(connection), SshUrl: nullString(sshURL), SshHostKey: nullString(sshHostKey),
-			Now: now,
+			ReviewStatus: boolInt(enabled), Now: now,
 		})
 	})
 	if err != nil {
@@ -335,7 +349,8 @@ func (s *Service) ListRepos(ctx context.Context) ([]Repo, error) {
 func repoFromRow(r store.Repo) Repo {
 	return Repo{
 		Name: r.Name, Host: r.Host, Path: r.Path, Base: r.Base.String, Connection: r.Connection.String,
-		SSHURL: r.SshUrl.String, SSHHostKey: r.SshHostKey.String, CreatedAt: millis(r.CreatedAt),
+		SSHURL: r.SshUrl.String, SSHHostKey: r.SshHostKey.String, ReviewStatus: r.ReviewStatus != 0,
+		CreatedAt: millis(r.CreatedAt),
 	}
 }
 
