@@ -35,6 +35,7 @@ func TestStartHolderKeepsARecordedHolderUntilStopped(t *testing.T) {
 
 	got, ok := readHolder(dir)
 	require.True(t, ok, "the record names a live holder")
+	assert.NotEmpty(t, h.BootID, "a new holder records the boot ID")
 	assert.Equal(t, h, got)
 
 	again, err := StartHolder(dir)
@@ -172,6 +173,33 @@ func TestRemoveHolderIfMatchOnlyRemovesMatchingRecord(t *testing.T) {
 		removeHolderIfMatch(dir, mine)
 		assert.NoFileExists(t, filepath.Join(dir, holderFile))
 	})
+}
+
+// Scenario (issue #1741): StopHolder must not kill a live process whose PID and start ticks happen to match a
+// scope-holder.json recorded in another boot; it only removes the stale record.
+func TestStopHolderIgnoresRecordFromAnotherBoot(t *testing.T) {
+	t.Parallel()
+
+	cmd := exec.Command("sleep", "60") //nolint:noctx // killed in cleanup
+	require.NoError(t, cmd.Start())
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+	start, err := startTime(cmd.Process.Pid)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	stale := Holder{PID: cmd.Process.Pid, Start: start, BootID: "00000000-0000-0000-0000-000000000000"}
+	raw, err := json.Marshal(stale)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, holderFile), raw, 0o600))
+
+	_, ok := readHolder(dir)
+	assert.False(t, ok, "a record from another boot must not match a live process")
+
+	StopHolder(dir)
+	assert.NoFileExists(t, filepath.Join(dir, holderFile), "the stale record is still removed")
+	assert.True(t, running(stale), "a process in the current boot must not be killed by a prior boot's record")
 }
 
 // TestHolderFixture is the daemon of TestAHolderDoesNotOutliveADaemonThatDiedBeforeRecordingIt: it starts a holder

@@ -204,8 +204,9 @@ func pause(ctx context.Context) error {
 // only process left, and stops it, or until a release (issue #1705, I4). It is kept in a file of the worker's run directory, with its start time, so a later daemon stops it and no other
 // process that took its pid.
 type Holder struct {
-	PID   int    `json:"pid"`
-	Start uint64 `json:"start"`
+	PID    int    `json:"pid"`
+	Start  uint64 `json:"start"`
+	BootID string `json:"boot_id,omitempty"`
 }
 
 // holderFile is where a worker's holder is kept, in its run directory.
@@ -260,6 +261,11 @@ func StartHolder(dir string) (Holder, error) {
 
 	h := Holder{PID: cmd.Process.Pid}
 	if h.Start, err = startTime(h.PID); err != nil {
+		_ = cmd.Process.Kill()
+
+		return Holder{}, err
+	}
+	if h.BootID, err = holderBootID(); err != nil {
 		_ = cmd.Process.Kill()
 
 		return Holder{}, err
@@ -337,7 +343,8 @@ func removeHolderIfMatch(dir string, h Holder) {
 	_ = os.Remove(path) //nolint:gosec // the daemon's own run directory
 }
 
-// readHolder is the holder recorded in dir, when that process still runs: the same pid and start time.
+// readHolder is the holder recorded in dir, when that process still runs: the same boot (when recorded), pid and start
+// time.
 func readHolder(dir string) (Holder, bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, holderFile)) //nolint:gosec // the daemon's own run directory
 	if err != nil {
@@ -349,12 +356,28 @@ func readHolder(dir string) (Holder, bool) {
 		return Holder{}, false
 	}
 
+	if h.BootID != "" {
+		boot, err := holderBootID()
+		if err != nil || boot != h.BootID {
+			return Holder{}, false
+		}
+	}
+
 	start, err := startTime(h.PID)
 	if err != nil || start != h.Start {
 		return Holder{}, false
 	}
 
 	return h, true
+}
+
+func holderBootID() (string, error) {
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(raw)), nil
 }
 
 // startTime is a process's start time, in clock ticks since boot (proc(5), /proc/<pid>/stat field 22).
