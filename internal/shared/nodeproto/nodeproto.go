@@ -581,6 +581,8 @@ const (
 	AgyErrBusy = "busy"
 	// AgyErrUnavailable: the node has no agy it can run, or one too old.
 	AgyErrUnavailable = "unavailable"
+	// AgyErrContextOverflow: the folded prompt is longer than agy keeps whole (issue #2277); the client compacts.
+	AgyErrContextOverflow = "context_overflow"
 	// AgyErrFailed: any other failure.
 	AgyErrFailed = "failed"
 )

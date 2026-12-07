@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -422,6 +423,28 @@ func TestServeRefusesAModelTheAccountDoesNotOffer(t *testing.T) {
 
 	require.Len(t, events, 1)
 	assert.Equal(t, nodeproto.AgyErrNoModel, events[0].Error.Kind)
+}
+
+// Issue #2277: agy silently keeps only the head of a prompt past about 192,000 bytes. A folded prompt over the limit
+// fails as an overflow the client compacts on, before agy starts; one under it is served.
+func TestServeRefusesAFoldedPromptOverTheCap(t *testing.T) {
+	s, log := newTestService(t, "hello")
+
+	over := serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
+		"role": "user", "content": strings.Repeat("a", 200_000),
+	})))
+
+	require.Len(t, over, 1)
+	require.Equal(t, nodeproto.AgyFailed, over[0].Kind)
+	assert.Equal(t, nodeproto.AgyErrContextOverflow, over[0].Error.Kind)
+	assert.True(t, contextwindow.Exceeded(over[0].Error.Message), over[0].Error.Message)
+	assert.NotContains(t, readLog(t, log), "start ", "agy is not started for a prompt it would cut")
+
+	under := serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
+		"role": "user", "content": strings.Repeat("a", 180_000),
+	})))
+
+	assert.Equal(t, "Hello world", texts(under))
 }
 
 func TestServeRefusesAnAgyOlderThanTheMinimum(t *testing.T) {
