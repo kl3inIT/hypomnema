@@ -64,11 +64,45 @@ type ReviewStatusHost struct {
 // fullSHA is a whole commit SHA, lowercase hex, as a host names a head.
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// reviewStatusEnabled reports whether the control plane posts its review commit status on pull or merge requests
+// of repo (issue #2265). A registered repository uses its configured switch; an unregistered one defaults to on on
+// GitHub and off on GitLab.
+func reviewStatusEnabled(ctx context.Context, q *store.Queries, kind githost.Kind, repo githost.Repo) (bool, error) {
+	on, err := q.ReviewStatusOfRepo(ctx, store.ReviewStatusOfRepoParams{Host: repo.Host, Path: repo.Path})
+	if errors.Is(err, sql.ErrNoRows) {
+		return kind != githost.GitLab, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("reading the review status setting of %s/%s: %w", repo.Host, repo.Path, err)
+	}
+
+	return on != 0, nil
+}
+
 // queueVerdictStatus queues the status of a verdict on head, replacing what that head had; an abbreviated head is
 // not queued.
 func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict string) error {
 	if !fullSHA.MatchString(head) {
 		return nil
+	}
+
+	kind := githost.GitHub
+	kindOf := registeredKind(ctx, q)
+	if request, ok := githost.ParseRequest(pr, func(h string) (githost.Kind, bool) {
+		resolved, known := kindOf(h)
+		kind = resolved
+
+		return resolved, known
+	}); ok {
+		enabled, err := reviewStatusEnabled(ctx, q, kind, request.Repo)
+		if err != nil {
+			return err
+		}
+
+		if !enabled {
+			return nil
+		}
 	}
 
 	if err := q.QueueReviewVerdictStatus(ctx, store.QueueReviewVerdictStatusParams{
@@ -100,6 +134,15 @@ func keepNoReview(ctx context.Context, q *store.Queries, now int64, task store.T
 	hint := ""
 
 	if host, err := gitHostOf(ctx, q, repo.Host); err == nil {
+		enabled, err := reviewStatusEnabled(ctx, q, host.Kind, repo)
+		if err != nil {
+			return err
+		}
+
+		if !enabled {
+			return nil
+		}
+
 		d, err := q.LastDispatchOfTask(ctx, task.ID)
 
 		switch {
@@ -213,6 +256,15 @@ func (s *Service) findNoReview(ctx context.Context, q *store.Queries, host Revie
 	}
 
 	repo := githost.Repo{Host: row.RepoHost, Path: row.Repo}
+	enabled, err := reviewStatusEnabled(ctx, q, registered.Kind, repo)
+	if err != nil {
+		return false, err
+	}
+
+	if !enabled {
+		return true, nil
+	}
+
 	f := FollowedRequest{TaskID: row.TaskID, Kind: registered.Kind, Repo: repo, Branch: row.Branch}
 
 	if row.PullRequest != "" {
@@ -326,6 +378,15 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		return resolved, known
 	})
 	if !ok {
+		return statusUnfollowed, nil
+	}
+
+	enabled, err := reviewStatusEnabled(ctx, q, kind, request.Repo)
+	if err != nil {
+		return "", err
+	}
+
+	if !enabled {
 		return statusUnfollowed, nil
 	}
 

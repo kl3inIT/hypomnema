@@ -18,11 +18,11 @@ SELECT count(*) FROM runs WHERE status = 'open' AND repo IS NOT NULL AND repo_ho
 SELECT count(*) FROM repos WHERE host = @host;
 
 -- name: UpsertRepo :exec
-INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, created_at)
-VALUES (@name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @now)
+INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, review_status, created_at)
+VALUES (@name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @now)
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
-    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key;
+    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status;
 
 -- name: GetRepo :one
 SELECT * FROM repos WHERE name = @name;
@@ -180,6 +180,11 @@ WHERE host = @host AND path = @path AND connection IS NOT NULL ORDER BY name LIM
 -- The SSH address a repository registered at this host and path is cloned from (issue #625).
 SELECT ssh_url FROM repos
 WHERE host = @host AND path = @path AND ssh_url IS NOT NULL ORDER BY name LIMIT 1;
+
+-- name: ReviewStatusOfRepo :one
+-- Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265).
+SELECT review_status FROM repos
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY name LIMIT 1;
 
 -- name: SSHOfDispatch :one
 -- The SSH address and host keys of the repository a Dispatch's Run works on, when it is registered with an

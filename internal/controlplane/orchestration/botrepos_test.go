@@ -62,7 +62,7 @@ func TestARepositoryHasOneOwningBot(t *testing.T) {
 
 	assert.Equal(t, []string{"acme/atlas"}, w.atlas.Repos)
 
-	_, err := w.s.AddRepo(ctx, "atlas", "acme/Atlas", "", "", "", "")
+	_, err := w.s.AddRepo(ctx, "atlas", "acme/Atlas", "", "", "", "", nil)
 	require.NoError(t, err)
 
 	repos, err := w.s.ListRepos(ctx)

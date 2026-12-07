@@ -1315,14 +1315,15 @@ type RemovedBot struct {
 }
 
 type Repo struct {
-	Name       string
-	Host       string
-	Path       string
-	Base       sql.NullString
-	CreatedAt  int64
-	Connection sql.NullString
-	SshUrl     sql.NullString
-	SshHostKey sql.NullString
+	Name         string
+	Host         string
+	Path         string
+	Base         sql.NullString
+	CreatedAt    int64
+	Connection   sql.NullString
+	SshUrl       sql.NullString
+	SshHostKey   sql.NullString
+	ReviewStatus int64
 }
 
 type RestartBoot struct {

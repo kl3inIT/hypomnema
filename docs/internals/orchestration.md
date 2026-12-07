@@ -70,6 +70,10 @@ worker itself.
   limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
   and model take when the routing is applied and lowered to the nearest level they take when it runs
   (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **Per-repository review commit status.** `repos.review_status` (`reviewstatus.go`, `reviewgate.go`, issue #2265)
+  controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
+  GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
+  their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
   and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
   rules.

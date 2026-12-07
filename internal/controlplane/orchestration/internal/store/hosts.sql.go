@@ -218,7 +218,7 @@ func (q *Queries) GetIntegrationClient(ctx context.Context, integration string) 
 }
 
 const getRepo = `-- name: GetRepo :one
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key FROM repos WHERE name = ?1
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status FROM repos WHERE name = ?1
 `
 
 func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
@@ -233,6 +233,7 @@ func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
 		&i.Connection,
 		&i.SshUrl,
 		&i.SshHostKey,
+		&i.ReviewStatus,
 	)
 	return i, err
 }
@@ -543,7 +544,7 @@ func (q *Queries) ListIntegrationClientsBySecret(ctx context.Context, secret str
 }
 
 const listRepos = `-- name: ListRepos :many
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key FROM repos ORDER BY name
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status FROM repos ORDER BY name
 `
 
 func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
@@ -564,6 +565,7 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 			&i.Connection,
 			&i.SshUrl,
 			&i.SshHostKey,
+			&i.ReviewStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -732,6 +734,24 @@ func (q *Queries) ListWorkerConnections(ctx context.Context) ([]ListWorkerConnec
 		return nil, err
 	}
 	return items, nil
+}
+
+const reviewStatusOfRepo = `-- name: ReviewStatusOfRepo :one
+SELECT review_status FROM repos
+WHERE host = ?1 AND path = ?2 COLLATE NOCASE ORDER BY name LIMIT 1
+`
+
+type ReviewStatusOfRepoParams struct {
+	Host string
+	Path string
+}
+
+// Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265).
+func (q *Queries) ReviewStatusOfRepo(ctx context.Context, arg ReviewStatusOfRepoParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, reviewStatusOfRepo, arg.Host, arg.Path)
+	var review_status int64
+	err := row.Scan(&review_status)
+	return review_status, err
 }
 
 const revokeAgentSessionsOfDispatch = `-- name: RevokeAgentSessionsOfDispatch :execrows
@@ -1158,22 +1178,23 @@ func (q *Queries) UpsertIntegrationClient(ctx context.Context, arg UpsertIntegra
 }
 
 const upsertRepo = `-- name: UpsertRepo :exec
-INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, review_status, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
-    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key
+    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status
 `
 
 type UpsertRepoParams struct {
-	Name       string
-	Host       string
-	Path       string
-	Base       sql.NullString
-	Connection sql.NullString
-	SshUrl     sql.NullString
-	SshHostKey sql.NullString
-	Now        int64
+	Name         string
+	Host         string
+	Path         string
+	Base         sql.NullString
+	Connection   sql.NullString
+	SshUrl       sql.NullString
+	SshHostKey   sql.NullString
+	ReviewStatus int64
+	Now          int64
 }
 
 func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
@@ -1185,6 +1206,7 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.Connection,
 		arg.SshUrl,
 		arg.SshHostKey,
+		arg.ReviewStatus,
 		arg.Now,
 	)
 	return err

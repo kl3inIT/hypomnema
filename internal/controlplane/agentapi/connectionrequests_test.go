@@ -287,7 +287,7 @@ func TestRequestSkillAndRequestRepoTools(t *testing.T) {
 		ctx, makeTestSkill(t, "sql-audit"), orchestration.SkillSource{Source: orchestration.SkillUpload},
 	)
 	require.NoError(t, err)
-	_, err = w.svc.AddRepo(ctx, "backend", "acme/backend", "main", "", "", "")
+	_, err = w.svc.AddRepo(ctx, "backend", "acme/backend", "main", "", "", "", nil)
 	require.NoError(t, err)
 
 	bot, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "coder"})

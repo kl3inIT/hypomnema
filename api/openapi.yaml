@@ -11461,7 +11461,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, created_at]
+      required: [name, host, path, review_status, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -11482,6 +11482,12 @@ components:
           description: >-
             The SSH host's public keys the owner confirmed, one "<type>
             <base64>" a line; nodes trust the host under them alone.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their
+            verdicts.
         bot:
           type: string
           description: >-
@@ -11574,6 +11580,12 @@ components:
             The SSH host's public keys, as `ssh-keyscan -p <port> <host>`
             prints them; required with ssh_url. Nodes trust the host under
             them alone, never on first use.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing
+            repository on the same host keeps its setting.
     NodeList:
       type: object
       required: [data]

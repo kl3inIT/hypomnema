@@ -69,8 +69,14 @@ The GitHub App observes PRs when they open, reopen or receive a push. Owner and 
 without a worker association get `success` with “no review needed.” Docs-only work can use a quick
 Task, the same exemption as other quick work. A quick Task must report publishing that exact head
 through `publish_branch` to qualify. The follower also picks up open worker heads while their Runs
-are active and keeps looking up quick heads after their Runs finish. GitLab uses the existing
-`review` commit status and quick-head lookup.
+are active and keeps looking up quick heads after their Runs finish.
+
+Posting the review commit status is configurable per repository (`hypomnema repos set <name>
+--review-status on|off`, API `review_status`, and the web Repositories form; issue #2265). It
+defaults to on for GitHub (`hypomnema/review`) and off for GitLab (where commit statuses appear as
+an external pipeline stage; when enabled on GitLab it posts `review`). When off, reviews still run
+on every head and record their verdicts for the Run and coordinator Bot, while no pending, success,
+or failed status is posted.
 
 The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic
 token with `repo` scope. The GitHub App reads PRs and receives webhook deliveries. The follower retries
