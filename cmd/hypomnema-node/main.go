@@ -26,7 +26,7 @@
 //	                        gh script the daemon puts first on the worker's PATH)
 //	hypomnema-node git-credential get
 //	                        git's credential helper for github.com, with a fresh token of the App's
-//	hypomnema-node hypomnema DIR ci wait PR [--timeout 2h]
+//	hypomnema-node hypomnema DIR ci wait PR [--timeout 2h] [--interval 60]
 //	                        the worker's `hypomnema ci wait`: wait for a pull request's CI on the App's events
 //	hypomnema-node agy-nc HOST PORT
 //	                        loopback-only TCP stdio relay for `agy --ide-mcp-port` when the node has no system `nc`

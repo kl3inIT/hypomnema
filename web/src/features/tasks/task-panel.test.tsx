@@ -146,6 +146,33 @@ test("a Task asked to stop says so in its panel instead of offering Cancel Task"
   expect(screen.queryByRole("button", { name: "Cancel Task" })).toBeNull()
 })
 
+// Scenario (issue #2287): a Task whose last worker's node read its scope's memory peak and CPU time shows them under
+// Used; a worker whose node read nothing (macOS, an older node, a kernel without memory.peak) shows no such line.
+test("a Task shows its last worker's memory peak and CPU time when its node read them", async () => {
+  const settled: Dispatch = {
+    ...activeDispatch,
+    status: "succeeded",
+    settled_at: "2026-11-17T10:03:00Z",
+    memory_peak_bytes: 2899102720,
+    cpu_usec: 152_000_000,
+  }
+  show(task({ status: "succeeded", latest_dispatch: settled }))
+
+  const line = await screen.findByText(
+    (_, el) =>
+      el?.tagName === "P" &&
+      el.textContent === "Last worker: peak memory 2.7 GiB · CPU time 2 min 32 s",
+  )
+  expect(line).toBeVisible()
+})
+
+test("a Task whose worker's node read nothing shows no memory peak", async () => {
+  show(task({ status: "succeeded", latest_dispatch: { ...activeDispatch, status: "succeeded" } }))
+
+  expect(await screen.findByText("Add the /health handler", { selector: "p" })).toBeVisible()
+  expect(screen.queryByText(/Last worker:/)).toBeNull()
+})
+
 test("a running Task not asked to stop offers Cancel Task", async () => {
   show(task({}))
 

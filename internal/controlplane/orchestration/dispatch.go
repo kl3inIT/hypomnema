@@ -545,6 +545,10 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 			return err
 		}
 
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
+			return err
+		}
+
 		switch DispatchStatus(d.Status) {
 		case DispatchCanceled:
 			return nil
@@ -568,6 +572,10 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 	return nodeVoid(ctx, s, call, "exited", nil, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
 			return err
 		}
 
@@ -654,6 +662,10 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 
 	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
 			return err
 		}
 
@@ -1859,6 +1871,23 @@ func payloadHash(method string, call NodeCall, payload any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordUsed records on the Dispatch what its worker used, as its node reported with its end (issue #2287). A
+// node that reported none, an older one or one that could read nothing, leaves what is recorded as it is.
+func recordUsed(ctx context.Context, q *store.Queries, id string, r *WorkerUsage) error {
+	if r == nil {
+		return nil
+	}
+
+	if err := q.RecordDispatchResources(ctx, store.RecordDispatchResourcesParams{
+		MemoryPeakBytes: nullInt(r.MemoryPeakBytes), CpuUsec: nullInt(r.CPUUsec),
+		CpuUserUsec: nullInt(r.CPUUserUsec), CpuSystemUsec: nullInt(r.CPUSystemUsec), ID: id,
+	}); err != nil {
+		return fmt.Errorf("recording what the worker of %s used: %w", id, err)
+	}
+
+	return nil
+}
+
 // checkEpoch refuses a call from an epoch other than the Dispatch's current one.
 func checkEpoch(d store.Dispatch, call NodeCall) error {
 	if int64(call.Epoch) != d.Epoch {
@@ -1892,6 +1921,10 @@ func dispatchFromRow(d store.Dispatch) (Dispatch, error) {
 		Model:      d.Model.String, Effort: d.Effort.String, ProfileVersionID: d.ProfileVersionID.String,
 		FallbackFor: d.FallbackFor.String, FallbackUntil: optionalTime(d.FallbackUntil), Handoff: d.Handoff == 1,
 		Activity: d.Activity.String, StalledReason: d.StalledReason.String,
+		Used: WorkerUsage{
+			MemoryPeakBytes: optionalInt(d.MemoryPeakBytes), CPUUsec: optionalInt(d.CpuUsec),
+			CPUUserUsec: optionalInt(d.CpuUserUsec), CPUSystemUsec: optionalInt(d.CpuSystemUsec),
+		},
 	}
 
 	if d.Result.Valid {

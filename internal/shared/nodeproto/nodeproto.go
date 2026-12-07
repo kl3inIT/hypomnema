@@ -1162,11 +1162,24 @@ const (
 type Exited struct {
 	Confirmed  bool        `json:"confirmed,omitempty"`
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
 }
 
 // Stopped is the optional payload of a stopped report (earlier nodes send none).
 type Stopped struct {
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
+}
+
+// Resources is what a worker's scope used over its run, read from its cgroup v2 as the worker ended (issue #2287):
+// memory.peak, the most memory the scope held at once, and cpu.stat's usage_usec, user_usec and system_usec. A
+// value the node could not read (no scope of its own, macOS, Windows, a kernel before 5.19 for memory.peak) is left
+// out, never guessed. A node before issue #2287 sends none, and a control plane before it ignores it.
+type Resources struct {
+	MemoryPeakBytes *int64 `json:"memory_peak_bytes,omitempty"`
+	CPUUsec         *int64 `json:"cpu_usec,omitempty"`
+	CPUUserUsec     *int64 `json:"cpu_user_usec,omitempty"`
+	CPUSystemUsec   *int64 `json:"cpu_system_usec,omitempty"`
 }
 
 // DispatchHeartbeat is the optional payload of a ReportHeartbeat report (issue #2057; earlier nodes send none).
@@ -1389,6 +1402,7 @@ type Finished struct {
 	CoolingCode string `json:"cooling_code,omitempty"`
 	// Checkpoint is the post-turn hidden Git snapshot captured after the worker settled (issue #1980).
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
 }
 
 // Reattach is the payload of a reattach report.

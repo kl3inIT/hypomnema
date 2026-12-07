@@ -539,6 +539,22 @@ export type Dispatch = {
    * One line about the newest thing the worker said or did.
    */
   activity?: string;
+  /**
+   * The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+   */
+  memory_peak_bytes?: number;
+  /**
+   * The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+   */
+  cpu_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+   */
+  cpu_user_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+   */
+  cpu_system_usec?: number;
 };
 
 export type TranscriptItemKind = 'message' | 'reasoning' | 'tool_call' | 'tool_result' | 'notice';

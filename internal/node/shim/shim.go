@@ -31,6 +31,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // File names inside a shim's directory.
@@ -127,6 +128,9 @@ type Exit struct {
 	// until the kernel said it had no child left (ECHILD) before it wrote this record (issue #1705, D1). It is a
 	// diagnostic only: it proves nothing about a process that left the shim's tree.
 	Reaped bool `json:"reaped,omitempty"`
+	// Resources is what the shim's scope, its worker's tree and itself, used over the run, read as the worker ended
+	// (issue #2287); nil outside a scope of its own, or when nothing could be read.
+	Resources *nodeproto.Resources `json:"resources,omitempty"`
 }
 
 // WriteSpec writes the spec a shim will run into dir, private to the owner.
@@ -248,7 +252,7 @@ func Main(ctx context.Context, socketDir string) error {
 	stopping := make(chan string, 1)
 	go accept(ln, in, stopping)
 	finished := make(chan Exit, 1)
-	go func() { finished <- ended(cmd, spec.Bwrap, oom, stop, out) }()
+	go func() { finished <- ended(cmd, spec.Bwrap, spec.MemoryScope, oom, stop, out) }()
 
 	select {
 	case exit := <-finished:
@@ -264,7 +268,7 @@ func Main(ctx context.Context, socketDir string) error {
 		}
 		// The stop's record, too, waits for the drain: nothing the worker started outlives it.
 		actual := <-finished
-		exit.Code, exit.Reaped = actual.Code, actual.Reaped
+		exit.Code, exit.Reaped, exit.Resources = actual.Code, actual.Reaped, actual.Resources
 		if actual.Signal != "" {
 			exit.Signal = actual.Signal
 		}
@@ -282,10 +286,15 @@ const outputWait = time.Second
 // is killed and reaped to ECHILD, so no process the worker started still writes to its stdout, and the journal gets
 // all that is left in the pipe and is synced. Only then may the record be written: the reader reads one more batch
 // after it.
-func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *output) Exit {
+func ended(cmd *exec.Cmd, bwrap, scope bool, oom oomCount, stop workerStop, out *output) Exit {
 	exit := exitOf(cmd, bwrap, cmd.Wait())
 	exit.OOMKills = oom.since()
 	exit.Reaped = stop.drain()
+	// Read once the tree is drained, so the CPU time of what the worker left behind counts too, and before the shim
+	// exits: the scope's cgroup goes with its last process.
+	if scope {
+		exit.Resources = memlimit.OwnResources()
+	}
 	return exit.with(out.finish())
 }
 

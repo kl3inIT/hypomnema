@@ -528,6 +528,10 @@ type Dispatch struct {
 	DeclinedLowDisk  int64
 	StopReason       sql.NullString
 	ResumeFailed     int64
+	MemoryPeakBytes  sql.NullInt64
+	CpuUsec          sql.NullInt64
+	CpuUserUsec      sql.NullInt64
+	CpuSystemUsec    sql.NullInt64
 }
 
 type DispatchCheckpoint struct {

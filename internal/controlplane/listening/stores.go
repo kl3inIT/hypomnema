@@ -293,19 +293,26 @@ func appStoreFeed(ctx context.Context, client *http.Client, r Request, host, add
 	}
 
 	if form == "json" {
-		var feed struct {
-			Feed struct {
-				Entry json.RawMessage `json:"entry"`
-			} `json:"feed"`
-		}
+		c.json = true
 
-		err := callJSON(ctx, client, r, c, &feed)
+		a, err := c.do(ctx, client, r)
 		if err != nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
 			return nil, errNoSpelling
 		}
 
 		if err != nil {
 			return nil, err
+		}
+
+		var feed struct {
+			Feed struct {
+				Entry json.RawMessage `json:"entry"`
+			} `json:"feed"`
+		}
+
+		if err := json.Unmarshal(a.body, &feed); err != nil {
+			return nil, errors.Join(errNotAFeed,
+				Fail(CodeBroken, "the answer is not the App Store's reviews feed: %s", err.Error()))
 		}
 
 		return appStoreEntries(feed.Feed.Entry), nil
@@ -475,6 +482,10 @@ func appStoreBackend(e Endpoints, client *http.Client) Backend {
 						}
 
 						if err != nil {
+							if len(items) > 0 {
+								return Result{Items: items, Detail: "app " + app, Failed: AsFailure(err)}, nil
+							}
+
 							return Result{}, err
 						}
 

@@ -545,3 +545,18 @@ func TestABareModelNameReachesNoProvider(t *testing.T) {
 
 	assert.Zero(t, backend.got.calls(), "no provider is asked")
 }
+
+// Scenario (issue #1671, item 4; updated by #1794/#1821): an OpenCode Go 402 rests the account with billing
+// (429 account_unavailable to the client) and keeps Go's provider words in the usage row.
+func TestGo402CoolsWithBillingAndRecordsProviderWords(t *testing.T) {
+	t.Parallel()
+
+	msg := "OpenCode Go plan balance exhausted"
+	backend := newGoBackend(t, plain(http.StatusPaymentRequired, `{"error":{"message":"`+msg+`"}}`))
+	g := newGoGateway(t, backend, &accounts{})
+
+	status, _, body := g.call(t, g.key, `{"model":"opencode-go/glm-5.3","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, `"cooling_code":"billing"`)
+	assert.Contains(t, g.lastUsage(t).Error, msg)
+}

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/cmdguard"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/skills"
@@ -471,7 +472,8 @@ func emptyNotification(e event) bool {
 		e.NumTurns != nil && *e.NumTurns == 0 && e.Result == ""
 }
 
-// permission answers a permission prompt: allowed, for now.
+// permission answers a permission prompt: checks Bash/PowerShell commands with
+// cmdguard (issue #2338, refs #2212) and allows everything else.
 func permission(ctx context.Context, w *runner.Worker, e event) {
 	var req struct {
 		Subtype  string          `json:"subtype"`
@@ -481,6 +483,35 @@ func permission(ctx context.Context, w *runner.Worker, e event) {
 
 	if json.Unmarshal(e.Request, &req) != nil || req.Subtype != "can_use_tool" {
 		return
+	}
+
+	if req.ToolName == "Bash" || req.ToolName == "PowerShell" {
+		var cmdIn struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(req.Input, &cmdIn) == nil {
+			if res, blocked := cmdguard.Check(cmdIn.Command, w.Dir()); blocked {
+				w.Logger().WarnContext(ctx, "tool blocked by command guard",
+					slog.String("event", "node.tool_blocked"),
+					slog.String("dispatch_id", w.ID()),
+					slog.String("tool", req.ToolName),
+					slog.String("rule_id", res.RuleID),
+					slog.String("command", cmdIn.Command))
+
+				resp, err := json.Marshal(map[string]any{
+					"type": "control_response",
+					"response": map[string]any{
+						"subtype": "success", "request_id": e.RequestID,
+						"response": map[string]any{"behavior": "deny", "message": res.Reason},
+					},
+				})
+				if err == nil {
+					w.Report(ctx, w.Send(ctx, resp))
+				}
+
+				return
+			}
+		}
 	}
 
 	w.Logger().InfoContext(ctx, "tool allowed",

@@ -87,6 +87,19 @@ func itemText(it Item) string {
 // label all come from the copy read better (betterRead), so the label describes the text shown; a near-duplicate,
 // which may be another post, never gives the kept item its words or its label (issue #1610).
 func merge(kept, later Item, same bool) Item {
+	if later.Source != "" && later.Source != kept.Source {
+		if len(kept.copies) == 0 && kept.Source != "" {
+			kept.copies = keepCopy(nil, kept, same)
+		}
+
+		kept.copies = keepCopy(kept.copies, later, same)
+		for _, cp := range later.copies {
+			if cp.Source != "" {
+				kept.copies = keepCopy(kept.copies, cp, same)
+			}
+		}
+	}
+
 	for _, label := range later.Subqueries {
 		if !slices.Contains(kept.Subqueries, label) {
 			kept.Subqueries = append(slices.Clone(kept.Subqueries), label)
@@ -141,6 +154,24 @@ func merge(kept, later Item, same bool) Item {
 	}
 
 	return kept
+}
+
+// keepCopy records a non-primary source's copy so withoutOff can re-credit it with its own fields if the primary
+// source is switched off during the search (issue #1673).
+func keepCopy(copies []Item, cp Item, same bool) []Item {
+	cp.copies = nil
+	cp.SeenIn = nil
+
+	out := slices.Clone(copies)
+	for i := range out {
+		if out[i].Source == cp.Source {
+			out[i] = merge(out[i], cp, same)
+
+			return out
+		}
+	}
+
+	return append(out, cp)
 }
 
 // evidenceOrder ranks the labels, the post itself first and a search's card last (issue #1610, an inference: radar

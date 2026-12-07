@@ -131,6 +131,10 @@ const rules =
 	// Codex codex-rs/linux-sandbox/src/linux_run_main.rs:59-61 uses bubblewrap for security isolation, not this.
 	"- Keep temporary files and directories under $TMPDIR, private to this task and removed after it ends. " +
 	"Never use /tmp or another hard-coded temp path, even for databases, sockets or clones you start yourself.\n" +
+	// Issue #2212 / #2338: ShellCheck SC2115 ("Use \"${var:?}\" to ensure this never expands to /*");
+	// Buildkite internal/cache/restore.go:699-708; deploy/coordinator/setup-box.sh:15.
+	"- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty or `/`: " +
+	"write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n" +
 	// Issue #2261: guard destructive deletes against empty or root paths. From: ShellCheck SC2115;
 	// buildkite/agent cache cleaner refusing empty, `.`, `/` (internal/cache/restore.go:699-708) and
 	// protected directories including home (internal/cache/restore.go:723-731).

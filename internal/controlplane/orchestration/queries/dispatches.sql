@@ -340,3 +340,9 @@ FROM dispatches d JOIN tasks t ON t.id = d.task_id
 WHERE d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
   AND d.settled_at >= @since
 GROUP BY t.profile, t.kind, d.role_chain, d.chain_entry;
+
+-- name: RecordDispatchResources :exec
+UPDATE dispatches
+SET memory_peak_bytes = @memory_peak_bytes, cpu_usec = @cpu_usec, cpu_user_usec = @cpu_user_usec,
+    cpu_system_usec = @cpu_system_usec
+WHERE id = @id;

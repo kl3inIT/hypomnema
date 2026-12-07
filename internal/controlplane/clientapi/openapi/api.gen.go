@@ -6051,7 +6051,16 @@ type Dispatch struct {
 	Activity *string `json:"activity,omitempty"`
 
 	// ChainEntry One-based position in the Task's effective routing chain.
-	ChainEntry   *int      `json:"chain_entry,omitempty"`
+	ChainEntry *int `json:"chain_entry,omitempty"`
+
+	// CpuSystemUsec The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+	CpuSystemUsec *int64 `json:"cpu_system_usec,omitempty"`
+
+	// CpuUsec The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+	CpuUsec *int64 `json:"cpu_usec,omitempty"`
+
+	// CpuUserUsec The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+	CpuUserUsec  *int64    `json:"cpu_user_usec,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	Effort       *string   `json:"effort,omitempty"`
 	Epoch        int       `json:"epoch"`
@@ -6064,10 +6073,13 @@ type Dispatch struct {
 	FallbackUntil *time.Time `json:"fallback_until,omitempty"`
 
 	// Handoff With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
-	Handoff *bool   `json:"handoff,omitempty"`
-	Id      string  `json:"id"`
-	Model   *string `json:"model,omitempty"`
-	NodeId  string  `json:"node_id"`
+	Handoff *bool  `json:"handoff,omitempty"`
+	Id      string `json:"id"`
+
+	// MemoryPeakBytes The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
+	Model           *string `json:"model,omitempty"`
+	NodeId          string  `json:"node_id"`
 
 	// ProfileVersionId The profile version it ran with; absent for Dispatches from before profiles.
 	ProfileVersionId *string         `json:"profile_version_id,omitempty"`

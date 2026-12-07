@@ -171,6 +171,36 @@ func TestAppStoreXHTMLOnTheXMLFormStillAsksTheJSONForm(t *testing.T) {
 	}
 }
 
+// Issue #1673, P3: when a later page answers HTML on both XML and JSON forms, earlier pages are kept as partial
+// rather than failing the whole read.
+func TestAppStoreHTMLOnBothXMLAndJSONKeepsEarlierPagesPartial(t *testing.T) {
+	t.Parallel()
+
+	_, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/search":
+			jsonAnswer(w, map[string]any{"results": []map[string]any{{"trackId": 1179408386, "trackName": "VETC"}}})
+		case strings.Contains(r.URL.Path, "/page=1/") && strings.HasSuffix(r.URL.Path, "/xml"):
+			emptyAppStoreXML(w)
+		case strings.Contains(r.URL.Path, "/page=1/") && strings.HasSuffix(r.URL.Path, "/json"):
+			jsonAnswer(w, map[string]any{"feed": map[string]any{"entry": []any{
+				appStoreEntry("a1", "minh", "Lỗi", "VETC trừ tiền sai", "1", "2026-11-26T19:42:23-07:00"),
+			}}})
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<!doctype html><html><body><p>Not a feed.</p></body></html>`))
+		}
+	})
+
+	a := one(t, keyless(newClock(), listening.Endpoints{ITunesURL: base}), listening.SourceAppStore, "VETC")
+	assert.Equal(t, []string{"Lỗi"}, ids(a.Items),
+		"earlier page's reviews are kept when page 2 answers HTML on both forms")
+
+	cov := coverageOf(t, a, listening.SourceAppStore)
+	assert.Equal(t, listening.StatePartial, cov.State)
+	assert.Equal(t, listening.CodeRefused, cov.Code)
+}
+
 // dataAPIBackend is the Data API backend's line on the Social listening page.
 func dataAPIBackend(t *testing.T, s *listening.Service) listening.BackendState {
 	t.Helper()
@@ -338,7 +368,17 @@ func TestASharedPostOfASourceSwitchedOffStaysTheOnSources(t *testing.T) {
 
 			platforms := make([]listening.Platform, 0, len(order))
 			for _, n := range order {
-				platforms = append(platforms, forum(n, post("shared-page", "VETC trừ tiền hai lần", 1)))
+				it := post(n+"-id", "VETC trừ tiền hai lần ("+n+")", 1)
+				it.URL = "https://example.test/posts/shared-page"
+				it.Author = n + "-author"
+				it.Container = n + "-container"
+				it.Engagement = map[string]float64{"likes": 10}
+				if n == "board" {
+					it.Engagement = map[string]float64{"likes": 3}
+				}
+
+				b := (&backend{items: []listening.Item{it}}).spec(n+"_backend", n+".example")
+				platforms = append(platforms, listening.Platform{Name: n, Backends: []listening.Backend{b}})
 			}
 
 			s = listening.New(listening.Config{Platforms: platforms, Now: newClock().Now, Sleep: noSleep, DB: migrated(t)})
@@ -358,11 +398,28 @@ func TestASharedPostOfASourceSwitchedOffStaysTheOnSources(t *testing.T) {
 			assert.Equal(t, listening.StateOK, coverageOf(t, a, "board").State)
 
 			require.Len(t, a.Items, 1, "the on source read the post")
-			assert.Equal(t, "board", a.Items[0].Source)
-			assert.Empty(t, a.Items[0].SeenIn, "the switched-off source is no contributor")
+			got := a.Items[0]
+			assert.Equal(t, "board", got.Source)
+			assert.Equal(t, "board-id", got.NativeID, "re-credited duplicate keeps the on source's native id")
+			assert.Equal(t, "board_backend", got.Backend, "re-credited duplicate keeps the on source's backend")
+			assert.Equal(t, "board-author", got.Author, "re-credited duplicate keeps the on source's author")
+			assert.Equal(t, "board-container", got.Container, "re-credited duplicate keeps the on source's container")
+			assert.Equal(t, "VETC trừ tiền hai lần (board)", got.Title, "re-credited duplicate keeps the on source's title")
+			assert.Equal(t, map[string]float64{"likes": 3}, got.Engagement,
+				"re-credited duplicate keeps the on source's engagement")
+			assert.Empty(t, got.SeenIn, "the switched-off source is no contributor")
+
+			// Verify ID matches board's own itemID, not forum's.
+			alone := one(t, listening.New(listening.Config{
+				Platforms: []listening.Platform{platforms[0], platforms[1]},
+				Now:       newClock().Now,
+				Sleep:     noSleep,
+			}), "board", "VETC")
+			require.Len(t, alone.Items, 1)
+			assert.Equal(t, alone.Items[0].ID, got.ID, "re-credited duplicate keeps the on source's id")
 
 			require.Len(t, a.Clusters, 1)
-			assert.Equal(t, []string{a.Items[0].ID}, a.Clusters[0].Items)
+			assert.Equal(t, []string{got.ID}, a.Clusters[0].Items)
 			assert.Equal(t, []string{"board"}, a.Clusters[0].Sources)
 		})
 	}

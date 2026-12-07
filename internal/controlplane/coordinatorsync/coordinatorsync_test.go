@@ -135,6 +135,7 @@ func TestEveryExtensionTheLauncherGivesPiIsInstalled(t *testing.T) {
 
 	assert.Contains(t, named, "pi-compaction.mts")
 	assert.Contains(t, named, "pi-tool-pruning.mts")
+	assert.Contains(t, named, "pi-command-guard.mts")
 }
 
 func TestSyncFilesRewritesChangedAndSkipsUnchanged(t *testing.T) {
@@ -144,7 +145,7 @@ func TestSyncFilesRewritesChangedAndSkipsUnchanged(t *testing.T) {
 
 	res, err := coordinatorsync.SyncFiles(t.Context(), o)
 	require.NoError(t, err)
-	assert.Len(t, res.Updated, 11)
+	assert.Len(t, res.Updated, 12)
 	assert.Empty(t, res.Unchanged)
 	assert.Empty(t, res.OutOfDate)
 
@@ -162,7 +163,7 @@ func TestSyncFilesRewritesChangedAndSkipsUnchanged(t *testing.T) {
 	res2, err := coordinatorsync.SyncFiles(t.Context(), o)
 	require.NoError(t, err)
 	assert.Equal(t, []string{routine}, res2.Updated)
-	assert.Len(t, res2.Unchanged, 10)
+	assert.Len(t, res2.Unchanged, 11)
 	assert.Empty(t, res2.OutOfDate)
 
 	launcherInfo, err := os.Stat(launcher)

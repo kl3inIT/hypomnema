@@ -25,7 +25,7 @@ import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { PendingApprovals } from "@/features/approvals/approval-card"
 import { ConfirmAction } from "@/features/runs/run-actions"
 import { QuestionForm } from "@/features/questions/question-form"
-import { workUsage } from "@/features/models/usage-state"
+import { workerResources, workUsage } from "@/features/models/usage-state"
 import { PullRequestBadge } from "@/features/work/pull-request-badge"
 import { useRun, useTask, useWork } from "@/features/work/use-work"
 import { chainWaits, waitingText } from "@/features/work/waiting"
@@ -306,7 +306,7 @@ function PanelBody({
                 </p>
               </Section>
 
-              <Used taskId={task.id} />
+              <Used taskId={task.id} dispatch={dispatch} />
 
               {task.follow_ups?.map((f) => (
                 <Section
@@ -397,16 +397,28 @@ function statusText(card: Card) {
 }
 
 // Used says what the Task's workers used and what it would cost at the API (issue #856), read with the Task: the
-// board's Tasks do not carry it.
-function Used({ taskId }: { taskId: string }) {
+// board's Tasks do not carry it; then the memory peak and CPU time of its last worker (issue #2287).
+function Used({ taskId, dispatch }: { taskId: string; dispatch: Dispatch | undefined }) {
   const task = useTask(taskId, true)
   const line = workUsage(task.data?.usage)
+  const resources = workerResources(dispatch)
 
-  if (!line) return null
+  if (!line && resources.length === 0) return null
 
   return (
     <Section title="Used">
-      <p className="text-sm text-foreground/88 tabular-nums">{line}</p>
+      {line && <p className="text-sm text-foreground/88 tabular-nums">{line}</p>}
+      {resources.length > 0 && (
+        <p className="text-sm text-foreground/88 tabular-nums">
+          Last worker:{" "}
+          {resources.map((part, i) => (
+            <span key={part}>
+              {i > 0 && " · "}
+              <span className="whitespace-nowrap">{part}</span>
+            </span>
+          ))}
+        </p>
+      )}
     </Section>
   )
 }

@@ -38,6 +38,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 
 	started := w.started
 	res := w.turn.Result()
+	w.used = exit.Resources
 
 	code := exit.Code
 	ex := nodeproto.Exit{Kind: "exited", Code: &code, Signal: exit.Signal}
@@ -79,7 +80,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	}
 
 	if stopping {
-		w.Report(ctx, w.r.Stopped(ctx, postCheckpoint))
+		w.Report(ctx, w.r.Stopped(ctx, nodeproto.Stopped{Checkpoint: postCheckpoint, Resources: w.used}))
 
 		return
 	}
@@ -102,21 +103,21 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	switch {
 	case !started && (!res.Done || unqueued):
 		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
-		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+		w.Report(ctx, w.finished(ctx, nodeproto.Finished{
 			Class: "start_failed", Summary: summary, Exit: ex, Checkpoint: postCheckpoint,
 		}))
 	case finished:
-		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+		w.Report(ctx, w.finished(ctx, nodeproto.Finished{
 			Summary: final.Summary, Evidence: final.Evidence, Gate: final.Gate, Exit: ex, Usage: res.Usage,
 			Checkpoint: postCheckpoint,
 		}))
 	case !res.Done && res.Failure == "":
 		// No result and nothing said: the outcome is unknown.
-		w.Report(ctx, w.r.Exited(ctx, postCheckpoint))
+		w.Report(ctx, w.r.Exited(ctx, nodeproto.Exited{Checkpoint: postCheckpoint, Resources: w.used}))
 	default:
 		out := w.turn.Outcome(ex)
 		out.Checkpoint = postCheckpoint
-		w.Report(ctx, w.r.Finished(ctx, out))
+		w.Report(ctx, w.finished(ctx, out))
 	}
 }
 
@@ -154,7 +155,7 @@ func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool
 	}
 
 	f.Summary = withOOM(oom, said)
-	w.Report(ctx, w.r.Finished(ctx, f))
+	w.Report(ctx, w.finished(ctx, f))
 }
 
 // endedUncontained ends an adopted worker the Supervisor stopped because it could not put it in its scope of the
@@ -170,7 +171,7 @@ func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bo
 		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
-	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+	w.Report(ctx, w.finished(ctx, nodeproto.Finished{
 		Class: "worker_error", Exit: ex, Usage: res.Usage, Checkpoint: postCP,
 		Summary: "the worker could not be moved into " + nodeproto.WorkerSlice + ": " + why,
 	}))
@@ -188,7 +189,7 @@ func (s *Supervisor) endedForToolLoop(ctx context.Context, w *Worker, started bo
 		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
-	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+	w.Report(ctx, w.finished(ctx, nodeproto.Finished{
 		Class: "worker_error", Exit: ex, Usage: res.Usage, Summary: why, Checkpoint: postCP,
 	}))
 }
@@ -251,4 +252,11 @@ func FirstLine(values ...string) string {
 	}
 
 	return "the worker did not start"
+}
+
+// finished reports the worker's outcome with what its scope used (issue #2287).
+func (w *Worker) finished(ctx context.Context, f nodeproto.Finished) error {
+	f.Resources = w.used
+
+	return w.r.Finished(ctx, f)
 }
