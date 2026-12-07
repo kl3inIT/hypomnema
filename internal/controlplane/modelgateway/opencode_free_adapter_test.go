@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -390,4 +391,60 @@ func TestTheGatewaySendsTheRelayNoControlHeader(t *testing.T) {
 	assert.Empty(t, header.Get("X-Opencode-Relay-Proxy"))
 	assert.Empty(t, header.Get("X-Opencode-Relay-Auth"))
 	assert.Equal(t, "Bearer public", header.Get("Authorization"), "the client's gateway key is not passed on either")
+}
+
+// Scenario (issue #1717, item 2): when the caller cancels while OpenCode Free's non-200 error body is being read,
+// usage records client_gone rather than upstream_error and the free model is not rested.
+func TestCancelWhileReadingFreeErrorBodyRecordsClientGone(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{})
+	first := true
+	slowThenOK := func(w http.ResponseWriter, r *http.Request) {
+		if first {
+			first = false
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"FreeUsageLimitError","message":"partial`)
+
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+
+			close(started)
+			<-r.Context().Done()
+
+			return
+		}
+
+		freeAnswer(w, r)
+	}
+
+	g := newFreeGateway(t, slowThenOK)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+g.key)
+	req.Header.Set("Content-Type", "application/json")
+
+	rec := httptest.NewRecorder()
+	g.mux.ServeHTTP(rec, req)
+
+	usage := g.lastUsage(t)
+	assert.Equal(t, modelgateway.OutcomeClientGone, usage.Outcome)
+	assert.NotContains(t, g.logs.String(), "modelgateway.free_model_rests",
+		"a canceled read must not rest the free model")
+
+	status, _, body := g.call(t, g.key,
+		`{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, g.relay.got.calls(), "next request must still reach OpenCode Free")
 }
