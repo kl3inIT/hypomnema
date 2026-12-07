@@ -278,7 +278,7 @@ func StartHolder(dir string) (Holder, error) {
 
 	if _, err := send.WriteString("recorded\n"); err != nil {
 		_ = cmd.Process.Kill()
-		_ = os.Remove(filepath.Join(dir, holderFile)) //nolint:gosec // the daemon's own run directory
+		removeHolderIfMatch(dir, h)
 
 		return Holder{}, fmt.Errorf("releasing the scope's holder: %w", err)
 	}
@@ -317,6 +317,24 @@ func StopHolder(dir string) {
 	}
 
 	_ = os.Remove(filepath.Join(dir, holderFile))
+}
+
+// removeHolderIfMatch removes the holder record in dir only when it still names h (same pid and start time), so a
+// failing StartHolder does not delete a record written by another StartHolder meanwhile (issue #1702).
+func removeHolderIfMatch(dir string, h Holder) {
+	path := filepath.Join(dir, holderFile)
+
+	raw, err := os.ReadFile(path) //nolint:gosec // the daemon's own run directory
+	if err != nil {
+		return
+	}
+
+	var recorded Holder
+	if json.Unmarshal(raw, &recorded) != nil || recorded != h {
+		return
+	}
+
+	_ = os.Remove(path) //nolint:gosec // the daemon's own run directory
 }
 
 // readHolder is the holder recorded in dir, when that process still runs: the same pid and start time.
