@@ -15,7 +15,7 @@ const pushItem = "tdo_pushpushpushpushpushpushpu"
 const teamChat = "2900339445898790001"
 const thanhChat = "2900339445898790002"
 const lanChat = "2900339445898790003"
-const minhChat = "84900000001@s.whatsapp.net"
+const minhChat = "contact-minh@s.whatsapp.net"
 const larkGroup = "oc_9143bfddcd80cdb37d137257859e5000"
 
 type Message = { service: "zalo" | "whatsapp"; id: string; chat: string; chat_name: string }
