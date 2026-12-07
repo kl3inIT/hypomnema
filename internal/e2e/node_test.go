@@ -159,12 +159,13 @@ func (r *fakeRunner) snapshot() fakeRunner {
 
 // world is a control plane with one node and one account, and the node's state file.
 type world struct {
-	t     *testing.T
-	svc   *orchestration.Service
-	clock *shiftClock
-	url   string
-	token string
-	state string
+	t              *testing.T
+	expireReceipts func()
+	svc            *orchestration.Service
+	clock          *shiftClock
+	url            string
+	token          string
+	state          string
 	// leaseEvery is how often the node renews its leases; zero: the daemon's default.
 	leaseEvery time.Duration
 }
@@ -249,7 +250,12 @@ func newWorldWithGateway(t *testing.T, upstreamURL string) *world {
 	require.NoError(t, err)
 
 	return &world{
-		t: t, svc: svc, clock: clock, url: srv.URL, token: token, state: filepath.Join(t.TempDir(), "node", "state.db"),
+		t: t, svc: svc, clock: clock, url: srv.URL, token: token,
+		state: filepath.Join(t.TempDir(), "node", "state.db"),
+		expireReceipts: func() {
+			_, err := db.ExecContext(t.Context(), `DELETE FROM receipts`)
+			require.NoError(t, err)
+		},
 	}
 }
 

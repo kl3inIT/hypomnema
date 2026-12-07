@@ -234,6 +234,14 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		d.mu.Unlock()
 
 		again, err := d.db.Accept(ctx, r.DispatchID, a, moveAsks)
+		if errors.Is(err, statedb.ErrNotFound) {
+			d.logger.InfoContext(ctx, "accept or reattach ack arrived for a Dispatch no longer held",
+				slog.String("event", "node.accept_not_held"), slog.String("dispatch_id", r.DispatchID),
+				slog.String("kind", r.Kind))
+
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}
@@ -245,6 +253,10 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		}
 
 		h, err := d.db.Get(ctx, r.DispatchID)
+		if errors.Is(err, statedb.ErrNotFound) {
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}

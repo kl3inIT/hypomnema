@@ -765,15 +765,16 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 	starting := map[string]bool{}
 	reattaching := map[string]bool{}
 	for _, r := range pending {
-		if d.asksAcrossEpochs && r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
+		if d.asksAcrossEpochs && r.Kind == nodeproto.ReportReattach && !staleDispatchReport(r, epochs) {
 			reattaching[r.DispatchID] = true
 		}
 	}
 	for _, r := range pending {
-		if staleReattach(r, epochs) {
-			d.logger.InfoContext(ctx, "an answered reattach left in the outbox is not sent again",
+		if staleDispatchReport(r, epochs) {
+			d.logger.InfoContext(ctx, "a stale accept or reattach left in the outbox is not sent again",
 				slog.String("event", "node.reattach_stale"), slog.String("dispatch_id", r.DispatchID),
-				slog.Int("epoch", r.Epoch), slog.Int("held_epoch", epochs[r.DispatchID]))
+				slog.String("kind", r.Kind), slog.Int("epoch", r.Epoch),
+				slog.Int("held_epoch", epochs[r.DispatchID]))
 
 			if err := d.db.Done(ctx, r.ReportID); err != nil {
 				return nil, err
@@ -850,7 +851,7 @@ func (d *Daemon) reattaching(ctx context.Context, held []statedb.Dispatch) (map[
 	epochs := heldEpochs(held)
 	out := map[string]bool{}
 	for _, r := range pending {
-		if r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
+		if r.Kind == nodeproto.ReportReattach && !staleDispatchReport(r, epochs) {
 			out[r.DispatchID] = true
 		}
 	}
@@ -868,15 +869,18 @@ func heldEpochs(held []statedb.Dispatch) map[string]int {
 	return epochs
 }
 
-// staleReattach says a queued reattach is older than the epoch its Dispatch is held at: the answer that moved the
-// epoch was applied, and the node stopped before it removed the report (issue #1548). Sent again it is refused, and
-// the refusal would release a worker the control plane holds running. A queued message stamped with an older epoch
-// or index is not acted on once a newer one is held (Nomad client.go updateAlloc's AllocModifyIndex check; Omnara
-// report_outbox.go skips on replay what the local state says is settled).
-func staleReattach(r nodeproto.Report, epochs map[string]int) bool {
+// staleDispatchReport says a queued accept or reattach no longer applies to local state: either the Dispatch row is
+// already gone (e.g. hello removed it because the Dispatch ended, issue #1637), or a reattach is older than the epoch
+// its Dispatch is held at (the answer that moved the epoch was applied before the node stopped, issue #1548). A queued
+// message stamped with an older epoch or for a removed Dispatch is not acted on (Nomad client.go updateAlloc's
+// AllocModifyIndex check; Omnara report_outbox.go skips on replay what the local state says is settled).
+func staleDispatchReport(r nodeproto.Report, epochs map[string]int) bool {
 	epoch, held := epochs[r.DispatchID]
+	if !held {
+		return r.Kind == nodeproto.ReportAccept || r.Kind == nodeproto.ReportReattach
+	}
 
-	return r.Kind == nodeproto.ReportReattach && held && r.Epoch < epoch
+	return r.Kind == nodeproto.ReportReattach && r.Epoch < epoch
 }
 
 func (d *Daemon) closeOut() {
