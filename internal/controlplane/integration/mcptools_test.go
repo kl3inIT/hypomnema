@@ -611,14 +611,12 @@ func TestAnOversizedResourceReadDoesNotCloseConcurrentCalls(t *testing.T) {
 				Operation: mcpclient.ReadResource,
 				Arguments: json.RawMessage(`{"uri":"` + tc.uri + `"}`),
 			})
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "too large")
+			require.ErrorIs(t, err, mcpclient.ErrContentTooLarge)
 
 			close(release)
 
 			err = <-blobErr
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "too large")
+			require.ErrorIs(t, err, mcpclient.ErrContentTooLarge)
 
 			// The shared session stays usable after an oversized rejection.
 			res, err := svc.CallMCP(t.Context(), "docs", mcpclient.Call{
