@@ -111,7 +111,7 @@ type Conn interface {
 // same name opens a new connection. A Conn that is not one (Lark's SDK
 // cannot close one) stays until the process ends.
 type Closer interface {
-	Close()
+	Close(ctx context.Context)
 }
 
 // Recorder is a Conn that reads a voice message's recording (issue #723):

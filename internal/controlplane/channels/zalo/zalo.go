@@ -210,14 +210,16 @@ func (c *conn) Listen(ctx context.Context, on channels.Events) error {
 	return nil
 }
 
-// Close takes the Channel's webhook off the control plane; polling ends with the context Listen was given.
-func (c *conn) Close() {
+// Close takes the Channel's webhook off the control plane and Zalo; polling ends with the context Listen was given.
+func (c *conn) Close(ctx context.Context) {
 	c.mu.Lock()
 	secret := c.secret
+	c.secret = ""
 	c.mu.Unlock()
 
 	if secret != "" {
 		c.ch.hooks.close(c.name, secret)
+		_ = c.api.deleteWebhook(ctx)
 	}
 }
 
