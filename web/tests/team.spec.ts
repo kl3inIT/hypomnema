@@ -141,6 +141,21 @@ const tasks = [
   }),
 ]
 
+// cpuOnlyTasks is the Tasks as a node on a kernel before 5.19 reports them: tsk_4's worker has no memory peak.
+const cpuOnlyTasks = () =>
+  tasks.map((t) =>
+    t.id === "tsk_4"
+      ? {
+          ...t,
+          latest_dispatch: dispatch("dsp_4", "tsk_4", "nod_2", {
+            status: "succeeded",
+            settled_at: ago(7200),
+            cpu_usec: 152_000_000,
+          }),
+        }
+      : t,
+  )
+
 // A review held after its chain of models was tried (issue #1424): its own model rests, the next is the author's
 // vendor, and the last two rest too. Made-up times.
 const held1424 = task("tsk_5", "run_1", "Review the /health handler", {
@@ -289,6 +304,7 @@ async function fakeServer(
     waiting?: boolean
     checkpoints?: boolean
     diff?: boolean
+    cpuOnly?: boolean
   } = {},
 ): Promise<Sent> {
   const sent: Sent = { answers: [], decisions: [], messages: [], rewinds: [] }
@@ -347,7 +363,11 @@ async function fakeServer(
         return json({ ...held, status: "approved", scope: "session" })
       case "/tasks":
         return json({
-          data: start.waiting ? [...tasks, held1424, retry1424] : tasks,
+          data: start.waiting
+            ? [...tasks, held1424, retry1424]
+            : start.cpuOnly
+              ? cpuOnlyTasks()
+              : tasks,
           runs,
           after: 5,
         })
@@ -596,6 +616,20 @@ test("a finished Task says what its last worker used on its machine", async ({ p
   await expect(panel).toContainText("Last worker: peak memory 2.7 GiB · CPU time 2 min 32 s")
   await panel.getByText("Last worker:").scrollIntoViewIfNeeded()
   await shot(page, "team-task-used")
+})
+
+// Scenario (issue #2287): on a kernel before 5.19 a worker's scope has no memory.peak, so its node reads only the CPU
+// time, and the panel says only that.
+test("a finished Task whose node read no memory peak says only its CPU time", async ({ page }) => {
+  await fakeServer(page, { cpuOnly: true })
+  await page.goto("/team?task=tsk_4")
+
+  const panel = page.getByRole("dialog")
+  await expect(panel.getByRole("heading", { name: "Summarise the week's usage" })).toBeVisible()
+  await expect(panel).toContainText("Last worker: CPU time 2 min 32 s")
+  await expect(panel).not.toContainText("peak memory")
+  await panel.getByText("Last worker:").scrollIntoViewIfNeeded()
+  await shot(page, "team-task-used-cpu-only")
 })
 
 // Scenario: a worker asks the owner. Its Task opens from the URL, the owner reads the whole question and answers
