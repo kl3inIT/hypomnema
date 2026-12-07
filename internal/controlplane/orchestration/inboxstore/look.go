@@ -152,6 +152,13 @@ func (s *Store) Suggest(ctx context.Context, bot, look string, sugs []LookSugges
 			out.Added = append(out.Added, id)
 		}
 
+		// Queue at most one push per look (issue #1933): todoNotice counts how many suggestions of this look wait.
+		if len(out.Added) > 0 {
+			if err := queuePush(ctx, q, now, actor, out.Added[0]); err != nil {
+				return err
+			}
+		}
+
 		if !replace {
 			return nil
 		}
@@ -214,10 +221,6 @@ func (s *Store) addLookItem(ctx context.Context, q *store.Queries, now int64, ac
 	}
 
 	if err := addEvent(ctx, q, id, now, 1, actor, EventCreated, map[string]any{}, fields(row)); err != nil {
-		return "", err
-	}
-
-	if err := queuePush(ctx, q, now, actor, id); err != nil {
 		return "", err
 	}
 

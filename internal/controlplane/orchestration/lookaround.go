@@ -13,6 +13,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // Look around (issue #1811): a Bot looks, a few times a day, for what waits on the owner and suggests up to five
@@ -344,6 +345,10 @@ func (s *Service) StartLook(ctx context.Context, bot string, slot time.Time, by 
 		if err := q.InsertLookRun(ctx, store.InsertLookRunParams{
 			ID: id, BotID: bot, Slot: at, StartedBy: by, Now: now,
 		}); err != nil {
+			if sqlite.IsUnique(err) {
+				return fmt.Errorf("%w: bot %s is looking around already", ErrConflict, bot)
+			}
+
 			return fmt.Errorf("recording the look of bot %s: %w", bot, err)
 		}
 
