@@ -117,6 +117,9 @@ type CoolingError struct {
 	// liveOverload says this error came from a live upstream overload failure across accounts rather than
 	// pre-existing account rests (issue #1984).
 	liveOverload bool
+	// refused says an account refused this very request before every account rested, not only rests from before
+	// (issue #2282).
+	refused bool
 }
 
 func (e *CoolingError) Error() string {

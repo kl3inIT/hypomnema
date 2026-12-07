@@ -373,6 +373,7 @@ func (s *Server) tryAccounts(
 
 			return nil, &CoolingError{
 				Until: rest.Until, Code: rest.Code, Reason: rest.Reason, liveOverload: liveOverload,
+				refused: refusal != nil,
 			}
 		}
 	}

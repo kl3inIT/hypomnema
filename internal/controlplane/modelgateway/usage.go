@@ -77,10 +77,11 @@ type Usage struct {
 	// CoolingCode is why the request last moved on to the next target or the Bot's fallback (issue #1335, row 6);
 	// empty when it did not move on.
 	CoolingCode CoolingCode
-	// MovedOnReason is each failure the request moved on from when it gave no answer to keep, a network failure or a
-	// missed first event (issue #1550), in attempt order joined by "; ", such as `provider of model "primary": no
-	// first event for 2m; provider of model "backup": connection closed`; repeated reasons are counted (`×N`) and a
-	// missed first-event deadline is kept within the stored limit (issue #1817); empty when it moved on from none.
+	// MovedOnReason is each failure the request moved on from, in attempt order joined by "; ": a network failure or a
+	// missed first event (issue #1550), a refusal with its status and text, or every account of a target resting
+	// (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP
+	// 503 (overloaded): busy`; repeated reasons are counted (`×N`) and a missed first-event deadline is kept within
+	// the stored limit (issue #1817); empty when it moved on from none.
 	MovedOnReason string
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.
@@ -120,7 +121,7 @@ type Usage struct {
 	// Source says who reported the row (issue #2118): UsageSourceGateway for a request the gateway served, UsageSourceWorker for
 	// a turn of a worker that called its model from its node.
 	Source UsageSource
-	// failure is the network failure of the attempt just made, which MovedOnReason keeps if the request moves on.
+	// failure is why the attempt just made failed, which MovedOnReason keeps if the request moves on.
 	failure string
 	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.
 	trackTPM bool
