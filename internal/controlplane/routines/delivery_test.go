@@ -17,6 +17,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/storeerr"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 )
@@ -1109,5 +1110,59 @@ func TestRecoveryCancellationKeepsDeliveryInboxNotice(t *testing.T) {
 	page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1, "owner Inbox notice must survive recovery cancellation")
+	assert.Equal(t, &inboxstore.Link{Kind: inboxstore.LinkRun, Ref: started.ID}, page.Items[0].Source.Ref)
+}
+
+// Scenario (issue #2272): a caller attempting to claim hypomnema:routine-delivery:<run-id> as an Inbox idempotency key
+// is refused, so recovery of an interrupted delivery always settles the run as succeeded/unknown and records the
+// owner's delivery notice.
+func TestDeliveryNoticeKeyCollisionNeverBlocksRunSettlement(t *testing.T) {
+	t.Parallel()
+
+	w, m := delivering(t)
+	ctx := t.Context()
+	chat := w.chat()
+	za := "zalo:main:" + zaloGroup
+	stats := w.stats(chat, to(za))
+
+	accepted, receipt := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(receipt) })
+	t.Cleanup(release)
+
+	m.beforeReceipt = func() {
+		close(accepted)
+		<-receipt
+	}
+
+	w.script.then(exits("Hôm qua: 18 đơn\n", 0))
+	started, err := w.runner.RunNow(ctx, stats.ID)
+	require.NoError(t, err)
+	select {
+	case <-accepted:
+	case <-time.After(eventual):
+		t.Fatal("the stand-in Zalo did not accept the output")
+	}
+
+	_, err = w.svc.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Owner}, inboxstore.NewTodo{
+		Title:          "Colliding caller item",
+		State:          inboxstore.Open,
+		Source:         inboxstore.Source{Kind: inboxstore.ByHand},
+		Assignee:       inboxstore.Assignee{Kind: inboxstore.Me},
+		IdempotencyKey: "hypomnema:routine-delivery:" + started.ID,
+	})
+	require.ErrorIs(t, err, storeerr.ErrInvalid, "system key prefix must be reserved")
+
+	w.runner.Interrupted(ctx)
+	release()
+
+	runs, err := w.svc.Routines().ListRoutineRuns(ctx, stats.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	assert.Equal(t, routinestore.RunSucceeded, runs[0].State)
+	assert.Equal(t, routinestore.DeliveryUnknown, runs[0].Delivery)
+
+	page, err := w.svc.Inbox().List(ctx, inboxstore.Filter{WithClosed: true}, "", 50)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
 	assert.Equal(t, &inboxstore.Link{Kind: inboxstore.LinkRun, Ref: started.ID}, page.Items[0].Source.Ref)
 }
