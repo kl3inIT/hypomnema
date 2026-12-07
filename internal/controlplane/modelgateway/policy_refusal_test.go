@@ -2,6 +2,7 @@ package modelgateway_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -267,4 +268,45 @@ func TestARefusalWithOnlyACodeIsCounted(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Scenario (issue #1671, item 3): a safety-policy refusal on /v1/messages keeps its words, stops moving on, and
+// records RefusalPolicy in the usage row just like /v1/chat/completions and /v1/responses.
+func TestMessagesPolicyRefusalRecordsRefusalPolicy(t *testing.T) {
+	t.Parallel()
+
+	g, subs, codexCalls, otherCalls, key := refusalGateway(t,
+		plain(http.StatusBadRequest, `{"error":`+cyberError+`}`))
+
+	status, _, body := g.send(t, "/v1/messages",
+		`{"model":"sol","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`,
+		claudeCodeHeaders(key)...)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, cyberMessage)
+	assert.Equal(t, 1, codexCalls.calls())
+	assert.Zero(t, otherCalls.calls())
+	assert.Empty(t, subs.waited("acc_1"))
+
+	usage := g.lastUsage(t)
+	assert.Equal(t, modelgateway.RefusalPolicy, usage.Refusal)
+	assert.Equal(t, "acc_1", usage.AccountID)
+}
+
+// Scenario (issue #1671, item 1): an external provider sending X-Hypomnema-Client-Body cannot override the body
+// served to the client because doChatHTTP strips the internal header from provider responses.
+func TestProviderCannotSpoofClientBodyHeader(t *testing.T) {
+	t.Parallel()
+
+	spoofing, _ := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Hypomnema-Client-Body", `{"error":{"message":"spoofed body"}}`)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"real provider body"}}`)
+	})
+
+	g := newChatGateway(t, modelgateway.Config{}, spoofing)
+	status, _, body := g.call(t, g.key, `{"model":"gpt","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "real provider body")
+	assert.NotContains(t, body, "spoofed body")
 }
