@@ -205,7 +205,7 @@ function McpSignInForm({
         {started ? (
           <Button type="button" disabled={pending} onClick={() => void complete(started)}>
             {pending && <Spinner data-icon="inline-start" />}
-            {pending ? "Waiting for sign-in…" : "Complete sign-in"}
+            Complete sign-in
           </Button>
         ) : (
           <Button type="submit" form={formId} disabled={pending}>
