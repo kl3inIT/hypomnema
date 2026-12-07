@@ -382,8 +382,9 @@ func TestACoordinatorFollowsTheRecipe(t *testing.T) {
 	w.jsonCmd(t, &forwarded, "", "questions", "forward", second)
 	assert.Equal(t, openapi.AddresseeOwner, forwarded.AddressedTo)
 
-	// The worker finishes; its Task succeeds and the coordinator reads the evidence.
-	wk.succeed(t, w)
+	// The worker finishes; its Task succeeds and the coordinator reads the evidence, and what the worker used.
+	peak, cpu := int64(2899102720), int64(9123456)
+	wk.succeedUsing(t, w, &orchestration.WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu})
 
 	w.jsonCmd(t, &waited, "", "runs", "wait", run.Id, "--after", strconv.FormatInt(waited.After, 10))
 	require.NotEmpty(t, waited.Wake)
@@ -394,6 +395,9 @@ func TestACoordinatorFollowsTheRecipe(t *testing.T) {
 	require.NotNil(t, shown.LatestDispatch)
 	require.NotNil(t, shown.LatestDispatch.Result)
 	assert.Equal(t, "pull_request", shown.LatestDispatch.Result.Evidence[0].Kind)
+	assert.Equal(t, &peak, shown.LatestDispatch.MemoryPeakBytes)
+	assert.Equal(t, &cpu, shown.LatestDispatch.CpuUsec)
+	assert.Nil(t, shown.LatestDispatch.CpuUserUsec, "a value the node did not read is not shown")
 
 	var cancel openapi.Task
 	w.jsonCmd(t, &cancel, "", "tasks", "cancel", tasks.Data[1].Id)
@@ -530,7 +534,16 @@ func (wk *worker) askAgain(t *testing.T, w *world, previous, text string) string
 func (wk *worker) succeed(t *testing.T, w *world) {
 	t.Helper()
 
-	require.NoError(t, w.svc.ReportFinished(t.Context(), wk.next(), orchestration.Outcome{
+	wk.succeedUsing(t, w, nil)
+}
+
+// succeedUsing is succeed by a node that read what the worker used (issue #2287).
+func (wk *worker) succeedUsing(t *testing.T, w *world, used *orchestration.WorkerUsage) {
+	t.Helper()
+
+	call := wk.next()
+	call.Used = used
+	require.NoError(t, w.svc.ReportFinished(t.Context(), call, orchestration.Outcome{
 		Result: orchestration.Result{
 			Summary:  "added GET /health",
 			Evidence: []orchestration.Evidence{{Kind: "pull_request", Ref: "https://github.com/kl3inIT/demo/pull/7"}},

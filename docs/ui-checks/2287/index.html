@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Issue #2287: a Task's last worker's memory peak and CPU time</title>
+<style>body{font-family:sans-serif;margin:24px}img{max-width:100%;border:1px solid #ccc;margin:8px 0}figure{margin:0 0 24px}.phone{max-width:360px}</style>
+<h1>A finished Task's panel says its last worker's memory peak and CPU time (issue #2287)</h1>
+<p>Taken by <code>web/tests/team.spec.ts</code>, "a finished Task says what its last worker used on its machine", with made-up data.</p>
+<figure><figcaption>Light, desktop</figcaption><img src="task-used-light-desktop.png"></figure>
+<figure><figcaption>Light, phone</figcaption><img class="phone" src="task-used-light-phone.png"></figure>
+<figure><figcaption>Dark, desktop</figcaption><img src="task-used-dark-desktop.png"></figure>
+<figure><figcaption>Dark, phone</figcaption><img class="phone" src="task-used-dark-phone.png"></figure>
+<h2>A node on a kernel before 5.19 reads no memory.peak: the panel says only the CPU time</h2>
+<p>Taken by "a finished Task whose node read no memory peak says only its CPU time", with made-up data.</p>
+<figure><figcaption>Light, desktop</figcaption><img src="task-used-cpu-only-light-desktop.png"></figure>
+<figure><figcaption>Light, phone</figcaption><img class="phone" src="task-used-cpu-only-light-phone.png"></figure>
+<figure><figcaption>Dark, desktop</figcaption><img src="task-used-cpu-only-dark-desktop.png"></figure>
+<figure><figcaption>Dark, phone</figcaption><img class="phone" src="task-used-cpu-only-dark-phone.png"></figure>

@@ -704,7 +704,7 @@ func TestCancelStopsTheWorker(t *testing.T) {
 	require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
 	require.Eventually(t, func() bool { return len(r.snapshot().stops) > 0 }, wait, 5*time.Millisecond)
 
-	require.NoError(t, worker.Stopped(t.Context(), nil))
+	require.NoError(t, worker.Stopped(t.Context(), nodeproto.Stopped{}))
 	w.eventually(task.ID, orchestration.TaskCanceled)
 }
 

@@ -8360,6 +8360,27 @@ components:
         activity:
           type: string
           description: One line about the newest thing the worker said or did.
+        memory_peak_bytes:
+          type: integer
+          format: int64
+          description: >-
+            The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its
+            node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS,
+            Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+        cpu_usec:
+          type: integer
+          format: int64
+          description: >-
+            The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat
+            usage_usec (issue #2287). Absent when the node could not read it.
+        cpu_user_usec:
+          type: integer
+          format: int64
+          description: The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+        cpu_system_usec:
+          type: integer
+          format: int64
+          description: The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
     TranscriptItemKind:
       type: string
       enum: [message, reasoning, tool_call, tool_result, notice]

@@ -18,6 +18,7 @@ import {
   successTone,
   tiles,
   tokens,
+  workerResources,
   units,
   unitsOf,
   workUsage,
@@ -70,6 +71,22 @@ describe("share and duration", () => {
     expect(duration(640)).toBe("640 ms")
     expect(duration(2400)).toBe("2.4 s")
     expect(duration(65_000)).toBe("1 min 5 s")
+    expect(duration(119_600)).toBe("2 min")
+  })
+})
+
+// Issue #2287: a small worker's peak is said in MiB, not as "0.0 GiB".
+describe("workerResources", () => {
+  it("says a peak and a CPU time in units that show them", () => {
+    expect(workerResources({ memory_peak_bytes: 32 * 2 ** 20, cpu_usec: 119_600_000 })).toEqual([
+      "peak memory 32 MiB",
+      "CPU time 2 min",
+    ])
+    expect(workerResources({ memory_peak_bytes: 2899102720, cpu_usec: 152_000_000 })).toEqual([
+      "peak memory 2.7 GiB",
+      "CPU time 2 min 32 s",
+    ])
+    expect(workerResources({ cpu_usec: 9_123_456 })).toEqual(["CPU time 9.12 s"])
   })
 })
 

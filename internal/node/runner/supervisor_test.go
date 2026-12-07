@@ -414,8 +414,10 @@ type reporter struct {
 	askErr   error
 	exited   int
 	stopped  int
-	done     chan struct{}
-	once     sync.Once
+	// used is what each Exited or Stopped report said the worker used.
+	used []*nodeproto.Resources
+	done chan struct{}
+	once sync.Once
 }
 
 func newReporter() *reporter { return &reporter{done: make(chan struct{})} }
@@ -519,18 +521,20 @@ func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	return nil
 }
 
-func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Exited(_ context.Context, e nodeproto.Exited) error {
 	r.mu.Lock()
 	r.exited++
+	r.used = append(r.used, e.Resources)
 	r.mu.Unlock()
 	r.end()
 
 	return nil
 }
 
-func (r *reporter) Stopped(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Stopped(_ context.Context, st nodeproto.Stopped) error {
 	r.mu.Lock()
 	r.stopped++
+	r.used = append(r.used, st.Resources)
 	r.mu.Unlock()
 	r.end()
 
@@ -1419,6 +1423,47 @@ func TestAWorkerKilledForMemoryEndsOOMKilled(t *testing.T) {
 		shim.Exit{Code: -1, Signal: "killed"})
 	assert.Equal(t, 1, plain.exited)
 	assert.Empty(t, plain.finished)
+}
+
+// Scenario (issue #2287): what the worker's scope used, from its shim's exit record, goes with its end report,
+// whichever it is: a finish, a kill for memory, an exit without a report, a confirmed stop. A shim that read nothing
+// (no scope, macOS, an older shim) reports none.
+func TestAWorkersEndReportsWhatItsScopeUsed(t *testing.T) {
+	t.Parallel()
+
+	peak, cpu := int64(2899102720), int64(9123456)
+	used := &nodeproto.Resources{MemoryPeakBytes: &peak, CPUUsec: &cpu}
+	sup := newTestSupervisor(t, &Supervisor{})
+
+	finished := newReporter()
+	dir := t.TempDir()
+	require.NoError(t, bridge.Finish(bridge.Dir(dir), bridge.Final{Summary: "done"}))
+	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: dir, r: finished, turn: &fakeTurn{done: true}, started: true},
+		shim.Exit{Code: 0, Resources: used})
+	require.Len(t, finished.finished, 1)
+	assert.Equal(t, used, finished.finished[0].Resources)
+
+	oom := newReporter()
+	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: t.TempDir(), r: oom, turn: &fakeTurn{}, started: true},
+		shim.Exit{Code: -1, Signal: "killed", OOMKills: 1, Resources: used})
+	require.Len(t, oom.finished, 1)
+	assert.Equal(t, used, oom.finished[0].Resources)
+
+	exited := newReporter()
+	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: t.TempDir(), r: exited, turn: &fakeTurn{}, started: true},
+		shim.Exit{Code: -1, Signal: "killed", Resources: used})
+	assert.Equal(t, []*nodeproto.Resources{used}, exited.used)
+
+	stopped := newReporter()
+	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: t.TempDir(), r: stopped, turn: &fakeTurn{}, started: true,
+		stopping: true}, shim.Exit{Code: -1, Signal: "terminated", Resources: used})
+	assert.Equal(t, 1, stopped.stopped)
+	assert.Equal(t, []*nodeproto.Resources{used}, stopped.used)
+
+	none := newReporter()
+	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: t.TempDir(), r: none, turn: &fakeTurn{}, started: true},
+		shim.Exit{Code: -1, Signal: "killed"})
+	assert.Equal(t, []*nodeproto.Resources{nil}, none.used)
 }
 
 // Scenario: the kernel killed one of the worker's test binaries for memory, and the worker went on and finished

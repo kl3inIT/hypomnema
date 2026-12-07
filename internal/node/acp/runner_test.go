@@ -291,7 +291,7 @@ func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	return nil
 }
 
-func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Exited(context.Context, nodeproto.Exited) error {
 	r.mu.Lock()
 	r.exited++
 	r.mu.Unlock()
@@ -300,7 +300,7 @@ func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
 	return nil
 }
 
-func (r *reporter) Stopped(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Stopped(context.Context, nodeproto.Stopped) error {
 	r.mu.Lock()
 	r.stopped++
 	r.mu.Unlock()

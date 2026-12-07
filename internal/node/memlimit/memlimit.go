@@ -252,6 +252,45 @@ func OOMKills(events []byte) (int64, error) {
 	return n, nil
 }
 
+// ScopeResources is what a cgroup directory used over its life (issue #2287), as VPA's recommender reads a container's
+// peak usage: memory.peak, the most memory it held at once (Documentation/admin-guide/cgroup-v2.rst, since Linux
+// 5.19), and cpu.stat's usage_usec, user_usec and system_usec. Each value that cannot be read is left out, and nil
+// is returned when none could be: the Dispatch then records nothing rather than a guess.
+func ScopeResources(dir string) *nodeproto.Resources {
+	var out nodeproto.Resources
+
+	read := func(name string) []byte {
+		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the kernel's file
+		if err != nil {
+			return nil
+		}
+
+		return raw
+	}
+
+	if raw := read("memory.peak"); raw != nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); err == nil && n >= 0 {
+			out.MemoryPeakBytes = &n
+		}
+	}
+
+	if stat := read("cpu.stat"); stat != nil {
+		for key, field := range map[string]**int64{
+			"usage_usec": &out.CPUUsec, "user_usec": &out.CPUUserUsec, "system_usec": &out.CPUSystemUsec,
+		} {
+			if n, err := eventCount(stat, key); err == nil {
+				*field = &n
+			}
+		}
+	}
+
+	if out == (nodeproto.Resources{}) {
+		return nil
+	}
+
+	return &out
+}
+
 // eventCount is the count of a key of a cgroup's flat-keyed events file, such as memory.events or cgroup.events.
 func eventCount(events []byte, key string) (int64, error) {
 	sc := bufio.NewScanner(bytes.NewReader(events))

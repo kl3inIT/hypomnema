@@ -75,8 +75,8 @@ type Reporter interface {
 	// Dispatch and turn make (TurnUsageReportID), so a turn reported again is the same report (issue #2118).
 	TurnUsage(ctx context.Context, u nodeproto.TurnUsage) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
-	Exited(ctx context.Context, cp *nodeproto.Checkpoint) error
-	Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error
+	Exited(ctx context.Context, e nodeproto.Exited) error
+	Stopped(ctx context.Context, st nodeproto.Stopped) error
 }
 
 // Runner runs workers. Its methods return quickly, but for Start; what a

@@ -51,8 +51,8 @@ func (r *steerTestReporter) PublishedHead(context.Context, nodeproto.PublishedHe
 }
 func (r *steerTestReporter) TurnUsage(context.Context, nodeproto.TurnUsage) error { return nil }
 func (r *steerTestReporter) Finished(context.Context, nodeproto.Finished) error   { return nil }
-func (r *steerTestReporter) Exited(context.Context, *nodeproto.Checkpoint) error  { return nil }
-func (r *steerTestReporter) Stopped(context.Context, *nodeproto.Checkpoint) error { return nil }
+func (r *steerTestReporter) Exited(context.Context, nodeproto.Exited) error       { return nil }
+func (r *steerTestReporter) Stopped(context.Context, nodeproto.Stopped) error     { return nil }
 func (r *steerTestReporter) MessageAcked(_ context.Context, ack nodeproto.MessageAck) error {
 	r.mu.Lock()
 	r.acks = append(r.acks, ack)

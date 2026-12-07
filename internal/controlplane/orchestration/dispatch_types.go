@@ -149,6 +149,19 @@ type Dispatch struct {
 	// StalledReason says why the control plane stopped the worker, which
 	// looped (issue #359): the Dispatch ends failed with it as its summary.
 	StalledReason string
+	// Used is what its worker used, as its node reported with its end (issue #2287).
+	Used WorkerUsage
+}
+
+// WorkerUsage is what a Dispatch's worker used over its run, read by its node from the worker's cgroup v2 scope as it
+// ended (issue #2287), as VPA's recommender reads a container's peak usage: the most memory the scope held at once
+// (memory.peak), and its CPU time in microseconds (cpu.stat usage_usec, user_usec, system_usec). A value the node
+// could not read is nil, never a guess.
+type WorkerUsage struct {
+	MemoryPeakBytes *int64
+	CPUUsec         *int64
+	CPUUserUsec     *int64
+	CPUSystemUsec   *int64
 }
 
 // Conversation is the worker's CLI session for one Task: one node, worktree,
@@ -236,6 +249,9 @@ type NodeCall struct {
 	// escalate a healthy silent turn. Like ConfirmsExits and Checkpoint, it is excluded from receipt payload
 	// hashing so retries stay backwards-compatible.
 	BackgroundWork bool
+	// Used is what the worker used, reported with its end (issue #2287). Like Checkpoint, it is excluded from
+	// receipt payload hashing, so a control plane and a node on either side of it agree on a repeat.
+	Used *WorkerUsage
 }
 
 // Outcome is a worker's final report: success when Class is FailureNone.

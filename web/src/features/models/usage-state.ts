@@ -1,4 +1,5 @@
 import type {
+  Dispatch,
   GatewayPerformance,
   GatewayRequest,
   GatewayTaskUsage,
@@ -7,6 +8,7 @@ import type {
   GatewayUsageGroup,
   WorkUsage,
 } from "@/api/generated/types.gen"
+import { gib } from "@/features/machines/machines-state"
 
 export type Period = "24h" | "7d" | "30d" | "90d" | "12m"
 
@@ -206,8 +208,9 @@ export function outcome(o: GatewayRequest["outcome"]): { label: string; tone: To
 export function duration(ms: number): string {
   if (ms < 1000) return `${ms} ms`
   if (ms < 60_000) return `${trim(ms / 1000)} s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1000)
+  const total = Math.round(ms / 1000)
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
   return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`
 }
 
@@ -294,6 +297,24 @@ export function workUsage(u: WorkUsage | undefined): string | undefined {
   }
 
   return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+// workerResources says what the Task's last worker used on its node (issue #2287), as its node read its scope's cgroup
+// when it ended: ["peak memory 2.7 GiB", "CPU time 2 min 32 s"]. A value the node could not read is left out, and
+// nothing is said when it read neither.
+export function workerResources(
+  d: Pick<Dispatch, "memory_peak_bytes" | "cpu_usec"> | undefined,
+): string[] {
+  if (!d) return []
+
+  const parts: string[] = []
+  if (d.memory_peak_bytes !== undefined) {
+    const peak = d.memory_peak_bytes
+    parts.push(`peak memory ${peak < 2 ** 30 ? `${Math.round(peak / 2 ** 20)} MiB` : gib(peak)}`)
+  }
+  if (d.cpu_usec !== undefined) parts.push(`CPU time ${duration(Math.round(d.cpu_usec / 1000))}`)
+
+  return parts
 }
 
 // effortLabel says an effort as a word: "Low", "Xhigh"; a dash when there is none (issue #2174).

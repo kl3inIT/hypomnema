@@ -73,3 +73,40 @@ func TestScopeEmptyReadsTheWholeSubtree(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #2287): what a worker's scope used is read from its cgroup's memory.peak and cpu.stat, the files
+// of a cgroup made by the test with the kernel's names and formats. A file that is missing or cannot be parsed
+// leaves its values out, never a guess; a scope where nothing can be read gives nil.
+func TestScopeResourcesReadsThePeakAndTheCPUTime(t *testing.T) {
+	t.Parallel()
+
+	n := func(v int64) *int64 { return &v }
+	cpuStat := "usage_usec 9123456\nuser_usec 7000000\nsystem_usec 2123456\nnr_periods 0\nnr_throttled 0\n" +
+		"throttled_usec 0\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  *nodeproto.Resources
+	}{
+		{name: "both", files: map[string]string{"memory.peak": "2899102720\n", "cpu.stat": cpuStat},
+			want: &nodeproto.Resources{
+				MemoryPeakBytes: n(2899102720), CPUUsec: n(9123456), CPUUserUsec: n(7000000), CPUSystemUsec: n(2123456),
+			}},
+		{name: "no memory.peak, a kernel before 5.19", files: map[string]string{"cpu.stat": cpuStat},
+			want: &nodeproto.Resources{CPUUsec: n(9123456), CPUUserUsec: n(7000000), CPUSystemUsec: n(2123456)}},
+		{name: "an unreadable peak", files: map[string]string{"memory.peak": "max\n"}},
+		{name: "no cgroup", files: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := filepath.Join(t.TempDir(), "hypomnema-worker-dsp_1.scope")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			for name, content := range tc.files {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+			}
+
+			assert.Equal(t, tc.want, ScopeResources(dir))
+		})
+	}
+}
