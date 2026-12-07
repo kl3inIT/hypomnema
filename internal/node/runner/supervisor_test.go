@@ -417,7 +417,7 @@ type reporter struct {
 	// used is what each Exited or Stopped report said the worker used.
 	used []*nodeproto.Resources
 	done chan struct{}
-	once     sync.Once
+	once sync.Once
 }
 
 func newReporter() *reporter { return &reporter{done: make(chan struct{})} }
