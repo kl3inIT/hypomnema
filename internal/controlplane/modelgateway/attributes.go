@@ -309,7 +309,8 @@ func (s *Service) resolve(
 
 	out.ContextWindow = capContextWindow(out.ContextWindow, MaxContextWindow)
 
-	// agy cuts a longer prompt whatever the model's own window, or one set on the model (issue #2277).
+	// agy cuts a longer prompt whatever the model's own window, or one set on the model, and one whose window nothing
+	// gives (issue #2277).
 	if kind == "antigravity_subscription" && modes != nil {
 		mode, err := modes(ctx, m.Targets[0].Provider)
 		if err != nil {
@@ -317,6 +318,13 @@ func (s *Service) resolve(
 		}
 
 		if mode == AntigravityAgy {
+			if out.ContextWindow.Value == nil {
+				window := AgyContextWindow
+				out.ContextWindow = Value[int64]{
+					Value: &window, Source: SourceAntigravity, ModelsDev: out.ContextWindow.ModelsDev,
+				}
+			}
+
 			out.ContextWindow = capContextWindow(out.ContextWindow, AgyContextWindow)
 		}
 	}

@@ -53,6 +53,14 @@ var (
 // 192,099 bytes came back whole and one of 192,119 was cut to its first 191,583 bytes, the same for English, Vietnamese
 // and digits; near the cap agy reported 51,577 to 85,535 prompt tokens. agyPromptMargin, about 2%, leaves room for
 // what agy adds of its own and for a later agy's cap moving (inference: no reference measures it).
+//
+// To measure again, with a gateway key whose models include one agy serves; N is the message's bytes, and one user
+// message folds to N+549 bytes. The reply is ZEBRA<N> while whole, and names "<truncated K bytes>" or misses the code
+// once cut:
+//
+//	N=191550
+//	python3 -c 'import json,sys;n=int(sys.argv[1]);c=f"The secret code is ZEBRA{n}. Reply with only the secret code.";t="".join(f"Record {i} has weight {i*7%101} and color c{i%13}.\n" for i in range(n//30))[:n-len(c)]+c;print(json.dumps({"model":sys.argv[2],"messages":[{"role":"user","content":t}]}))' $N antigravity-subscription/gemini-4-neon-low |
+//	  curl -s "$GATEWAY/v1/chat/completions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d @- | jq '.choices[0].message.content, .usage.prompt_tokens'
 const (
 	agyPromptWhole  = 192_099
 	agyPromptMargin = 4_096
@@ -60,13 +68,12 @@ const (
 	agyPromptLimit = agyPromptWhole - agyPromptMargin
 )
 
-// checkPromptSize refuses a chat whose folded prompt agy would cut, before a worker is taken. It is folded as for an
-// agy that takes no images: each image counts as its short marker, as no measure says how agy counts an image block.
+// checkPromptSize refuses a chat whose folded prompt agy would cut, before a worker is taken. Which fold agy gets
+// depends on whether the worker declares images, known only once it is taken, so the longer text of the two counts:
+// a tool-result image is framed in more text than its marker. An image block counts as none, as no measure says how
+// agy counts one.
 func checkPromptSize(chat *ChatRequest) error {
-	n := 0
-	for _, b := range BuildPrompt(chat, false) {
-		n += len(b.Text)
-	}
+	n := max(promptTextBytes(chat, false), promptTextBytes(chat, true))
 
 	if n > agyPromptLimit {
 		return fmt.Errorf("%w: the folded prompt is %d bytes and exceeds the context window agy keeps whole "+
@@ -74,6 +81,15 @@ func checkPromptSize(chat *ChatRequest) error {
 	}
 
 	return nil
+}
+
+func promptTextBytes(chat *ChatRequest, acceptsImages bool) int {
+	n := 0
+	for _, b := range BuildPrompt(chat, acceptsImages) {
+		n += len(b.Text)
+	}
+
+	return n
 }
 
 // TurnEvent is one thing a turn shows: text, thinking or a call of a client's tool.
