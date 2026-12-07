@@ -6551,7 +6551,7 @@ type GatewayRequest struct {
 	// ModelBase The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
 	ModelBase *string `json:"model_base,omitempty"`
 
-	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+	// MovedOnReason Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
 	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
 	Outcome       GatewayRequestOutcome `json:"outcome"`
 

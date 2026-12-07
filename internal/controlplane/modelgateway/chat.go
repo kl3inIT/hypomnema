@@ -519,7 +519,7 @@ func (s *Server) serveChat(
 		// was, only while its fallback answers; another fallback is pinned anew only after the primary's limit.
 		var (
 			code           CoolingCode
-			refused        bool
+			live           CoolingCode
 			primaryLimited bool
 			winner         string
 		)
@@ -533,9 +533,9 @@ func (s *Server) serveChat(
 			}
 			more := i < len(candidates)-1
 			var exhausted bool
-			exhausted, code, refused = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
+			exhausted, code, live = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
 			if cand.Name == model.Name {
-				primaryLimited = refused && pinsFallback(code)
+				primaryLimited = pinsFallback(live)
 			}
 			if !exhausted {
 				winner = cand.Name
@@ -551,9 +551,9 @@ func (s *Server) serveChat(
 			s.fallbackPins.clear(key.ID, model.Name)
 		}
 	} else {
-		exhausted, code, refused := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
+		exhausted, code, live := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
 		if exhausted {
-			primaryLimited := refused && pinsFallback(code)
+			primaryLimited := pinsFallback(live)
 			laterModel()
 			for i, fallback := range fallbacks {
 				if ctx.Err() != nil {
@@ -661,26 +661,26 @@ func (s *Server) botFallbacks(ctx context.Context, key Key, model Model) []Model
 
 // tryChat tries a model's targets in order. It reports whether the last target
 // ended on a network failure or a code that moves on, including resting
-// accounts, and returns that code (issues #1335, #1550 and #1916), and whether
-// the code is of a refusal made to this request rather than of rests from
-// before (issue #2282). laterModel
+// accounts, and returns that code (issues #1335, #1550 and #1916), and the code
+// of the refusal made to this request, empty when only rests from before
+// stopped it (issue #2282). laterModel
 // says a Bot fallback follows the model; any streamed attempt that another
 // target or fallback follows waits firstEventTimeout for its first event
 // (first_event.go).
 func (s *Server) tryChat(
 	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage, reply *chatReply,
 	laterModel func() bool,
-) (bool, CoolingCode, bool) {
+) (bool, CoolingCode, CoolingCode) {
 	var (
 		cooling   modelCooling
 		exhausted bool
 		code      CoolingCode
-		refused   bool
+		live      CoolingCode
 	)
 	record.Outcome, record.Error = "", ""
 	for i, target := range model.Targets {
 		if ctx.Err() != nil {
-			return false, "", false
+			return false, "", ""
 		}
 		last := i == len(model.Targets)-1
 		noteServed(ctx, "")
@@ -692,7 +692,7 @@ func (s *Server) tryChat(
 		probe, retryAfter, allowed := s.modelBreakers.allow(target.Provider, target.UpstreamModel)
 		if !allowed {
 			cooling.addCircuitOpen(retryAfter)
-			exhausted, code, refused = true, CoolingOverloaded, false
+			exhausted, code, live = true, CoolingOverloaded, ""
 			if !last {
 				record.movedOn(CoolingOverloaded)
 			}
@@ -720,7 +720,7 @@ func (s *Server) tryChat(
 				_ = resp.Body.Close()
 			}
 
-			return false, "", false
+			return false, "", ""
 		}
 		if first != nil {
 			resp, err = first.wait(resp, err) //nolint:bodyclose // chatReply owns the body.
@@ -736,7 +736,7 @@ func (s *Server) tryChat(
 					if rest.Code != "" {
 						code = rest.Code
 					}
-					refused = rest.refused
+					live = rest.refusedCode
 					record.failure = restFailure(model.Name, rest)
 				}
 				if !last {
@@ -746,7 +746,7 @@ func (s *Server) tryChat(
 				continue
 			}
 			network, moves := errors.AsType[*chatTransportError](err)
-			exhausted, code, refused = moves, "", false
+			exhausted, code, live = moves, "", ""
 			failed := *record
 			failed.Outcome = OutcomeTransportError
 			if moves {
@@ -774,9 +774,8 @@ func (s *Server) tryChat(
 		code, moves = targetMovesOn(resp)
 		s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, resp, code, nil)
 		if moves {
-			refused = true
-			record.failure = fmt.Sprintf("provider of model %q: HTTP %d (%s): %s",
-				model.Name, resp.StatusCode, code, errorText(peekBody(resp)))
+			live = code
+			record.failure = fmt.Sprintf("provider of model %q: %s", model.Name, refusalText(resp, code))
 		}
 		reply.keep(*record, resp, true)
 		if moves && !last {
@@ -785,19 +784,31 @@ func (s *Server) tryChat(
 			continue
 		}
 
-		return moves, code, refused
+		return moves, code, live
 	}
 
 	//nolint:bodyclose // chatReply owns the body.
 	resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record, len(req.raw))
 	reply.keep(*record, resp, false)
 
-	return exhausted, code, refused
+	return exhausted, code, live
+}
+
+// refusalText is a provider's refusal for Usage.MovedOnReason: its status, code and error text.
+func refusalText(resp *http.Response, code CoolingCode) string {
+	if code == "" {
+		code = CoolingUnknown
+	}
+
+	return fmt.Sprintf("HTTP %d (%s): %s", resp.StatusCode, code, errorText(peekBody(resp)))
 }
 
 // restFailure is why a model's target was passed over when every account of it rested, for Usage.MovedOnReason: the
-// rest's code and the provider's words for it.
+// refusal made to this request when an account refused it, else the rest's code and the provider's words for it.
 func restFailure(model string, rest *CoolingError) string {
+	if rest.refusal != "" {
+		return fmt.Sprintf("provider of model %q: %s", model, rest.refusal)
+	}
 	code := rest.Code
 	if code == "" {
 		code = CoolingUnknown
