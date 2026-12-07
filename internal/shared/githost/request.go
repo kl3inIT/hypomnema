@@ -246,11 +246,13 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 		state  RequestState
 		checks []githubCheck
 		runs   []string
-		after  string
+		// Each connection is followed by its own cursor; once one has no next page its nodes are not taken again.
+		after, suitesAfter     string
+		checksDone, suitesDone bool
 	)
 
-	for page := 0; ; page++ {
-		req, err := githubRequestQuery(ctx, r, after)
+	for page := 0; !checksDone || !suitesDone; page++ {
+		req, err := githubRequestQuery(ctx, r, after, suitesAfter)
 		if err != nil {
 			return RequestState{}, fmt.Errorf("asking %s for a pull request: %w", r.Repo.Host, err)
 		}
@@ -260,23 +262,24 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 			return RequestState{}, err
 		}
 
-		got, more, running, next, err := githubRequestPage(body)
+		got, more, running, next, suitesNext, err := githubRequestPage(body)
 		if err != nil {
 			return RequestState{}, err
 		}
 
-		// Every page answers the same check suites.
 		if page == 0 {
-			state, runs = got, running
+			state = got
 		}
 
-		checks = append(checks, more...)
-
-		if next == "" {
-			break
+		if !checksDone {
+			checks = append(checks, more...)
+			after, checksDone = next, next == ""
 		}
 
-		after = next
+		if !suitesDone {
+			runs = append(runs, running...)
+			suitesAfter, suitesDone = suitesNext, suitesNext == ""
+		}
 	}
 
 	// The review starts when CI passes. Its own merge gate is a required status on GitHub,
@@ -324,7 +327,9 @@ func ask(client *http.Client, req *http.Request, token, host string) ([]byte, er
 	return body, nil
 }
 
-const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+const githubRequestGraphQL = `query(
+  $owner: String!, $name: String!, $number: Int!, $after: String, $suitesAfter: String
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state
@@ -352,7 +357,10 @@ const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: In
                 }
               }
             }
-            checkSuites(first: 100) { nodes { status workflowRun { workflow { name } } } }
+            checkSuites(first: 100, after: $suitesAfter) {
+              pageInfo { hasNextPage endCursor }
+              nodes { status workflowRun { workflow { name } } }
+            }
           }
         }
       }
@@ -362,7 +370,7 @@ const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: In
 
 // githubRequestQuery is the GraphQL request: api.github.com/graphql for github.com, /api/graphql on a GitHub
 // Enterprise host, as gh sends it.
-func githubRequestQuery(ctx context.Context, r Request, after string) (*http.Request, error) {
+func githubRequestQuery(ctx context.Context, r Request, after, suitesAfter string) (*http.Request, error) {
 	owner, name, ok := strings.Cut(r.Repo.Path, "/")
 	if !ok || strings.Contains(name, "/") {
 		return nil, fmt.Errorf("%s is not owner/name", r.Repo.Path)
@@ -376,6 +384,10 @@ func githubRequestQuery(ctx context.Context, r Request, after string) (*http.Req
 	variables := map[string]any{"owner": owner, "name": name, "number": r.Number}
 	if after != "" {
 		variables["after"] = after
+	}
+
+	if suitesAfter != "" {
+		variables["suitesAfter"] = suitesAfter
 	}
 
 	body, err := json.Marshal(map[string]any{"query": githubRequestGraphQL, "variables": variables})
@@ -429,8 +441,8 @@ type githubCheckSuite struct {
 }
 
 // githubRequestPage reads one answer: the pull request's state, this page's checks, the workflows whose run on the
-// head has not completed, and the cursor of the next page, "" when there is none.
-func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, string, error) {
+// head has not completed, and the next-page cursors for contexts and checkSuites, "" when there is none.
+func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, string, string, error) {
 	var answer struct {
 		Data struct {
 			Repository struct {
@@ -459,6 +471,10 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 									} `json:"contexts"`
 								} `json:"statusCheckRollup"`
 								CheckSuites struct {
+									PageInfo struct {
+										HasNextPage bool   `json:"hasNextPage"`
+										EndCursor   string `json:"endCursor"`
+									} `json:"pageInfo"`
 									Nodes []githubCheckSuite `json:"nodes"`
 								} `json:"checkSuites"`
 							} `json:"commit"`
@@ -473,7 +489,7 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 	}
 
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return RequestState{}, nil, nil, "", fmt.Errorf("reading GitHub's pull request: %w", err)
+		return RequestState{}, nil, nil, "", "", fmt.Errorf("reading GitHub's pull request: %w", err)
 	}
 
 	pr := answer.Data.Repository.PullRequest
@@ -484,11 +500,11 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 		// exist or that the token cannot see (docs.github.com/graphql/guides/forming-calls-with-graphql).
 		for _, e := range answer.Errors {
 			if e.Type == "NOT_FOUND" {
-				return RequestState{}, nil, nil, "", fmt.Errorf("%w: %w", err, ErrRequestGone)
+				return RequestState{}, nil, nil, "", "", fmt.Errorf("%w: %w", err, ErrRequestGone)
 			}
 		}
 
-		return RequestState{}, nil, nil, "", err
+		return RequestState{}, nil, nil, "", "", err
 	}
 
 	state := RequestState{
@@ -518,13 +534,17 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 	}
 
 	var (
-		checks  []githubCheck
-		running []string
-		next    string
+		checks     []githubCheck
+		running    []string
+		next       string
+		suitesNext string
 	)
 
 	for _, n := range pr.Commits.Nodes {
 		running = append(running, runningWorkflows(n.Commit.CheckSuites.Nodes)...)
+		if n.Commit.CheckSuites.PageInfo.HasNextPage && n.Commit.CheckSuites.PageInfo.EndCursor != "" {
+			suitesNext = n.Commit.CheckSuites.PageInfo.EndCursor
+		}
 
 		if rollup := n.Commit.StatusCheckRollup; rollup != nil {
 			checks = append(checks, rollup.Contexts.Nodes...)
@@ -535,7 +555,7 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 		}
 	}
 
-	return state, checks, running, next, nil
+	return state, checks, running, next, suitesNext, nil
 }
 
 // runningWorkflows names the workflows whose run on the head has not completed (issue #1456): a check suite of a

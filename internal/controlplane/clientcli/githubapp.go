@@ -158,7 +158,7 @@ func githubAppCommands() []command {
 		},
 		{
 			name: "ci wait", args: "<pr>", min: 1, max: 1,
-			summary: "wait for a pull request's required checks to end, on the GitHub App's events, without calling " +
+			summary: "wait for a pull request's checks and workflow runs to end, on the GitHub App's events, without calling " +
 				"GitHub; exits 0 when they passed or it merged, 1 when one failed or it closed, 8 when still pending at " +
 				"--timeout; a repository the App is not installed on is waited for with `gh pr checks --watch`; every " +
 				"check and workflow run of the head is waited for, a queued one too",

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -144,6 +145,61 @@ func TestReadRequestPendsOnEveryRunningCheckAndWorkflowRun(t *testing.T) {
 	assert.Empty(t, got.Failing, "only the required checks fail the wait")
 	assert.Equal(t, 2, got.Checks)
 	assert.Equal(t, "2026-11-29T19:40:09Z", got.Completed)
+}
+
+// Scenario (issue #1670): ReadRequest paginates checkSuites so a queued workflow run on a later page is not missed
+// when a pull request head has more than 100 check suites.
+func TestReadRequestPaginatesCheckSuites(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string]string{
+		"": `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+			"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},
+			"nodes":[{"__typename":"StatusContext","context":"migrations-current","state":"SUCCESS",
+			"createdAt":"2026-11-29T19:32:48Z","isRequired":true}]}},
+			"checkSuites":{"pageInfo":{"hasNextPage":true,"endCursor":"suite_p1"},
+			"nodes":[{"status":"COMPLETED","workflowRun":{"workflow":{"name":"Migration numbers on main"}}}]}}}]}}}}}`,
+		"suite_p1": `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+			"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},
+			"nodes":[]}},
+			"checkSuites":{"pageInfo":{"hasNextPage":false,"endCursor":"suite_p2"},
+			"nodes":[{"status":"QUEUED","workflowRun":{"workflow":{"name":"CI"}}}]}}}]}}}}}`,
+	}
+
+	var cursors []string
+
+	transport := &suitePaging{pages: pages, cursors: &cursors}
+	r := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 1670}
+
+	got, err := ReadRequest(t.Context(), &http.Client{Transport: transport}, GitHub, r, "the-token")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"", "suite_p1"}, cursors)
+	assert.Equal(t, 1, got.Checks)
+	assert.Equal(t, []string{"CI"}, got.Pending)
+}
+
+type suitePaging struct {
+	pages   map[string]string
+	cursors *[]string
+}
+
+func (p *suitePaging) RoundTrip(r *http.Request) (*http.Response, error) {
+	var sent struct {
+		Variables map[string]any `json:"variables"`
+	}
+
+	body, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(body, &sent)
+
+	cursor, _ := sent.Variables["suitesAfter"].(string)
+	*p.cursors = append(*p.cursors, cursor)
+
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(p.pages[cursor])),
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+	}, nil
 }
 
 // paging answers GitHub's GraphQL by the cursor asked for: the first page without one, the next with it.
