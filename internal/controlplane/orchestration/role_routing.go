@@ -179,21 +179,32 @@ func resolveRoleEntry(ctx context.Context, q *store.Queries, version store.Profi
 ) (resolved, error) {
 	entry := chain[index]
 	// The effort comes from where the chain came from: a role's routing, the entry's own or its role's default (issue
-	// #2155), or a profile's own (issue #1336). A Task that names its own still overrides it. Whichever it is, it is
-	// normalized to what the entry's runtime and model take, as oh-my-opencode normalizes a rung's reasoning to what
-	// the model supports (docs/guide/agent-model-matching.md:279).
+	// #2155), or a profile's own (issue #1336). A Task that names its own still overrides it. Effort normalization
+	// applies only to role-routed Tasks (issue #2188), as oh-my-opencode normalizes a rung's reasoning to what the
+	// model supports (docs/guide/agent-model-matching.md:279); outside profiles with fallbacks keep their requested
+	// effort just like outside profiles without fallbacks.
 	effort := or(task.Effort.String, version.Effort.String)
-	if roleRouted(version, task) && task.Effort.String == "" {
+	if roleRouted(version, task) {
+		if task.Effort.String == "" {
+			var err error
+			if effort, err = profilestore.RoleEntryEffortTx(ctx, q, task.Profile, task.Kind, entry); err != nil {
+				return resolved{}, err
+			}
+		}
+
 		var err error
-		if effort, err = profilestore.RoleEntryEffortTx(ctx, q, task.Profile, task.Kind, entry); err != nil {
+		if effort, err = profilestore.EntryEffortTx(ctx, q, entry, effort); err != nil {
 			return resolved{}, err
 		}
-	}
-	effort, err := profilestore.EntryEffortTx(ctx, q, entry, effort)
-	if err != nil {
-		return resolved{}, err
-	}
-	if err := profilestore.CheckRoleEntryTx(ctx, q, entry, effort); err != nil {
+
+		if err := profilestore.CheckRoleEntryTx(ctx, q, entry, effort); err != nil {
+			return resolved{}, err
+		}
+	} else if _, err := profilestore.CheckModelTx(ctx, q, entry.Runtime, entry.Provider, entry.Model, effort); err != nil {
+		if errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) {
+			return resolved{}, fmt.Errorf("%w: %s/%s: %w", profilestore.ErrRoleEntry, entry.Provider, entry.Model, err)
+		}
+
 		return resolved{}, err
 	}
 	version.Runtime, version.Provider, version.Model, version.Effort = entry.Runtime,

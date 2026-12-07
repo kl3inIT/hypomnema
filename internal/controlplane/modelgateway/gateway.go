@@ -228,6 +228,9 @@ type Service struct {
 	free func(ctx context.Context, kind, upstream string) bool
 	// servedName gives the full name a subscription's vendor gives a model (Qoder, issue #1750).
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
+	// antigravityMode is how an Antigravity provider's turns are served, AntigravityAgy or AntigravityDirect; nil
+	// reports no model as served through agy (issue #2277).
+	antigravityMode func(ctx context.Context, provider string) (string, error)
 	// ownerKeyMu serializes first-time creation of owner-scoped gateway keys (issue #1728).
 	ownerKeyMu sync.Mutex
 	// limiter tracks in-memory 1-minute sliding windows for per-key RPM and TPM limits.
@@ -558,6 +561,14 @@ func (s *Service) WithServedLimits(
 // issue #1750).
 func (s *Service) WithServedName(name func(ctx context.Context, kind, upstream string) (string, bool)) *Service {
 	s.servedName = name
+
+	return s
+}
+
+// WithAntigravityMode gives the gateway each Antigravity provider's mode, so that a model served through agy reports
+// the window agy keeps whole (issue #2277).
+func (s *Service) WithAntigravityMode(mode func(ctx context.Context, provider string) (string, error)) *Service {
+	s.antigravityMode = mode
 
 	return s
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -617,6 +618,31 @@ func TestAnAgyRefusalRestsNothing(t *testing.T) {
 
 	status, _, body := g.call(t, g.key, askFlash+`}`)
 	assert.Equal(t, http.StatusBadRequest, status, body)
+
+	until, _ := account.parked()
+	assert.True(t, until.IsZero())
+}
+
+// Scenario (issue #2277): the node refuses a folded prompt agy would cut. The client gets the gateway's
+// context_overflow, in words its overflow compaction reads, and nothing of the account rests.
+func TestAnAgyPromptOverTheCapIsAContextOverflow(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_a", "nod_b"}, script: answers(failed(nodeproto.AgyErrContextOverflow,
+		"the prompt is too long: the folded prompt is 200549 bytes and exceeds the context window agy keeps whole"))}
+	account := &agyAccount{}
+	g, _ := newAgyGateway(t, nodes, account)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	require.Equal(t, http.StatusBadRequest, status, body)
+
+	var got struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &got), body)
+	assert.Equal(t, "context_overflow", got.Error.Code)
+	assert.True(t, contextwindow.Exceeded(got.Error.Message), got.Error.Message)
+	assert.Equal(t, 1, nodes.count("nod_a")+nodes.count("nod_b"), "another node would cut it too")
 
 	until, _ := account.parked()
 	assert.True(t, until.IsZero())

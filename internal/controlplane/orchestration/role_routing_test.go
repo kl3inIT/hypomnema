@@ -494,3 +494,32 @@ reviewer:
 	require.NoError(t, err)
 	assert.NotContains(t, source, "effort: high", "the refused routing is not stored")
 }
+
+// Scenario (issue #2188): an outside profile with fallbacks keeps its requested effort without role-routing effort
+// clamping, matching an outside profile without fallbacks.
+func TestOutsideProfileWithFallbackKeepsRequestedEffort(t *testing.T) {
+	t.Parallel()
+
+	w := roleWorld(t)
+	ctx := t.Context()
+
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "custom-omp", `name: custom-omp
+description: custom omp profile with fallback
+runtime: omp
+model:
+  provider: opencode-go
+  name: deepseek-v4.1-flash
+fallbacks:
+  - opencode-go/glm-5.3-flash
+`)
+	require.NoError(t, err)
+
+	tasks := w.tasks(NewTask{Ref: "custom", Profile: "custom-omp", Effort: "medium", Spec: "keep medium effort"})
+	require.Len(t, w.schedule().Created, 1)
+
+	dispatch, err := w.s.LatestDispatch(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, "omp", w.conversation(dispatch.ConversationID).Runtime)
+	assert.Equal(t, "opencode-go/deepseek-v4.1-flash", dispatch.Model)
+	assert.Equal(t, "medium", dispatch.Effort, "outside profile with fallback must not clamp medium to low")
+}

@@ -455,6 +455,10 @@ func (s *Server) agyRefused(ctx context.Context, token AccountToken, model strin
 	case nodeproto.AgyErrNoModel:
 		// The account's agy does not list the model: nothing of the account rests, the next one is tried.
 		return openAIError(failure.Status, typeInvalidRequest, failure.Code, failure.Message, 0)
+	case nodeproto.AgyErrContextOverflow:
+		// The prompt is longer than agy keeps whole (issue #2277): nothing rests, and the client compacts on the
+		// gateway's overflow as on any model's.
+		return openAIError(failure.Status, typeInvalidRequest, failure.Code, failure.Message, 0)
 	case nodeproto.AgyErrPolicy:
 		// agy reports a ban in words, with no typed TOS_VIOLATION detail and no appeal link: the account rests a day,
 		// as before issue #1841 took a typed one off until the owner turns it on (antigravitySuspended).
@@ -499,6 +503,8 @@ func agyFailure(f *nodeproto.AgyError) *antigravity.Failure {
 		return &antigravity.Failure{Status: http.StatusBadRequest, Code: "content_filter", Message: message}
 	case nodeproto.AgyErrNoModel:
 		return &antigravity.Failure{Status: http.StatusNotFound, Code: "model_not_found", Message: message}
+	case nodeproto.AgyErrContextOverflow:
+		return &antigravity.Failure{Status: http.StatusBadRequest, Code: codeContextOverflow, Message: message}
 	case nodeproto.AgyErrStall:
 		return &antigravity.Failure{Status: http.StatusBadGateway, Code: "agy_stalled", Message: message}
 	default:

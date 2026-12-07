@@ -25,6 +25,14 @@ import (
 // keep their real smaller window.
 const MaxContextWindow int64 = 400_000
 
+// AgyContextWindow caps the window of a model served through agy (issue #2277), which keeps only the head of a
+// folded prompt past about 192,000 bytes (internal/node/agy agyPromptWhole, where the measure is). Near that cap agy
+// reported 51,577 prompt tokens for English docs, 62,093 for Go code, 63,447 for a coordinator's chat (every cut
+// request on 2026-12-07) and more for digits or Vietnamese. With pi's reserve, at least 16,384 tokens
+// (orchestration.CompactReserve), a chat compacts at 46,616 tokens, before the cap even for English; a longer prompt
+// is refused as a context_overflow by the node.
+const AgyContextWindow int64 = 63_000
+
 // Inputs a model may take.
 const (
 	InputText  = "text"
@@ -196,7 +204,7 @@ func listOf(l []string) *[]string {
 // the model of its first target, under the vendor of that target's provider.
 // A provider that is gone resolves as one of unknown kind.
 func (s *Service) Resolve(ctx context.Context, m Model) (Resolved, error) {
-	return s.resolve(ctx, m, s.providers)
+	return s.resolve(ctx, m, s.providers, s.antigravityMode)
 }
 
 // ResolveAll is Resolve of each model, in their order, reading each provider once for them all (issue #1582): a list
@@ -218,9 +226,28 @@ func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, e
 		return r.p, r.err
 	}
 
+	type mode struct {
+		mode string
+		err  error
+	}
+
+	var modes func(ctx context.Context, provider string) (string, error)
+	if s.antigravityMode != nil {
+		read := map[string]mode{}
+		modes = func(ctx context.Context, provider string) (string, error) {
+			m, ok := read[provider]
+			if !ok {
+				m.mode, m.err = s.antigravityMode(ctx, provider)
+				read[provider] = m
+			}
+
+			return m.mode, m.err
+		}
+	}
+
 	out := make([]Resolved, 0, len(models))
 	for _, m := range models {
-		r, err := s.resolve(ctx, m, providers)
+		r, err := s.resolve(ctx, m, providers, modes)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +258,9 @@ func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, e
 	return out, nil
 }
 
-func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Resolved, error) {
+func (s *Service) resolve(
+	ctx context.Context, m Model, providers Providers, modes func(ctx context.Context, provider string) (string, error),
+) (Resolved, error) {
 	var kind, upstream string
 
 	if len(m.Targets) > 0 {
@@ -278,17 +307,36 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 		}
 	}
 
-	out.ContextWindow = capContextWindow(out.ContextWindow)
+	out.ContextWindow = capContextWindow(out.ContextWindow, MaxContextWindow)
+
+	// agy cuts a longer prompt whatever the model's own window, or one set on the model, and one whose window nothing
+	// gives (issue #2277).
+	if kind == "antigravity_subscription" && modes != nil {
+		mode, err := modes(ctx, m.Targets[0].Provider)
+		if err != nil {
+			return Resolved{}, err
+		}
+
+		if mode == AntigravityAgy {
+			if out.ContextWindow.Value == nil {
+				window := AgyContextWindow
+				out.ContextWindow = Value[int64]{
+					Value: &window, Source: SourceAntigravity, ModelsDev: out.ContextWindow.ModelsDev,
+				}
+			}
+
+			out.ContextWindow = capContextWindow(out.ContextWindow, AgyContextWindow)
+		}
+	}
 
 	return out, nil
 }
 
-// capContextWindow limits a resolved context window to MaxContextWindow without
+// capContextWindow limits a resolved context window to limit without
 // inflating smaller windows or mutating the underlying pointer.
-func capContextWindow(v Value[int64]) Value[int64] {
-	if v.Value != nil && *v.Value > MaxContextWindow {
-		capped := MaxContextWindow
-		v.Value = &capped
+func capContextWindow(v Value[int64], limit int64) Value[int64] {
+	if v.Value != nil && *v.Value > limit {
+		v.Value = &limit
 	}
 
 	return v

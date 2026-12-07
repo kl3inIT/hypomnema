@@ -386,7 +386,7 @@ func whatsAppChannelGroup(ctx context.Context, e *env, fs *flag.FlagSet) error {
 func whatsAppChannelFlags(fs *flag.FlagSet) {
 	fs.String("bot", "", "the bot the channel talks to, by id or name; the main bot for a new channel")
 	fs.String("owner", "", "your own WhatsApp number with its country code, by which your messages are known")
-	fs.String("mode", "", "who may talk through the channel: owner, allowlist or everyone; owner for a new one")
+	fs.String("mode", "", "who may talk through the channel: owner, allowlist, groups or everyone; owner for a new one")
 	fs.Bool("on", false, "switch the channel on")
 	fs.Bool("off", false, "switch the channel off")
 	fs.Bool("web-link", false, "end a direct chat's reply with a link to the chat in the web client; "+

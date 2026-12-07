@@ -437,6 +437,16 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		}
 	}
 
+	// Re-check right before posting in case the switch was turned off while host.Read was in flight (issue #2284).
+	enabled, err = reviewStatusEnabled(ctx, q, kind, request.Repo)
+	if err != nil {
+		return "", err
+	}
+
+	if !enabled {
+		return statusUnfollowed, nil
+	}
+
 	state, description := reviewStatusOf(kind, row.Reason, task)
 
 	err = host.Post(ctx, ReviewStatus{

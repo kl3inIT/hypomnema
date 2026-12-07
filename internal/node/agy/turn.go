@@ -41,7 +41,56 @@ var (
 	// ErrRelayAgent is agy failing to load the relay agent or its --ide-mcp-port tool bridge (issue #2026); the turn
 	// fails before any prompt runs, never silently on agy's default agent.
 	ErrRelayAgent = errors.New("agy relay agent setup failed")
+	// ErrContextOverflow is a folded prompt longer than agy keeps whole (issue #2277). Its words are an overflow's, so
+	// that the client compacts and sends again (contextwindow, pi's overflow patterns).
+	ErrContextOverflow = errors.New("the prompt is too long")
 )
+
+// agy keeps only the head of a prompt past about 192,000 bytes, with a "<truncated N bytes>" note the client never
+// sees (Hermes plugin hermes-plugin-antigravity-agy, README.md:10, "roughly 65-69k tokens"). The cap is on bytes,
+// not tokens: measured 2026-12-07 with agy 1.5.25 through the gateway (gemini-4-neon-low and claude-sonnet-5-5-low,
+// one user message of N bytes ending in a code the model is asked to repeat), a prompt folded by BuildPrompt to
+// 192,099 bytes came back whole and one of 192,119 was cut to its first 191,583 bytes, the same for English, Vietnamese
+// and digits; near the cap agy reported 51,577 to 85,535 prompt tokens. agyPromptMargin, about 2%, leaves room for
+// what agy adds of its own and for a later agy's cap moving (inference: no reference measures it).
+//
+// To measure again, with a gateway key whose models include one agy serves; N is the message's bytes, and one user
+// message folds to N+549 bytes. The reply is ZEBRA<N> while whole, and names "<truncated K bytes>" or misses the code
+// once cut:
+//
+//	N=191550
+//	python3 -c 'import json,sys;n=int(sys.argv[1]);c=f"The secret code is ZEBRA{n}. Reply with only the secret code.";t="".join(f"Record {i} has weight {i*7%101} and color c{i%13}.\n" for i in range(n//30))[:n-len(c)]+c;print(json.dumps({"model":sys.argv[2],"messages":[{"role":"user","content":t}]}))' $N antigravity-subscription/gemini-4-neon-low |
+//	  curl -s "$GATEWAY/v1/chat/completions" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d @- | jq '.choices[0].message.content, .usage.prompt_tokens'
+const (
+	agyPromptWhole  = 192_099
+	agyPromptMargin = 4_096
+	// agyPromptLimit is the longest folded prompt a turn sends.
+	agyPromptLimit = agyPromptWhole - agyPromptMargin
+)
+
+// checkPromptSize refuses a chat whose folded prompt agy would cut, before a worker is taken. Which fold agy gets
+// depends on whether the worker declares images, known only once it is taken, so the longer text of the two counts:
+// a tool-result image is framed in more text than its marker. An image block counts as none, as no measure says how
+// agy counts one.
+func checkPromptSize(chat *ChatRequest) error {
+	n := max(promptTextBytes(chat, false), promptTextBytes(chat, true))
+
+	if n > agyPromptLimit {
+		return fmt.Errorf("%w: the folded prompt is %d bytes and exceeds the context window agy keeps whole "+
+			"(%d bytes)", ErrContextOverflow, n, agyPromptLimit)
+	}
+
+	return nil
+}
+
+func promptTextBytes(chat *ChatRequest, acceptsImages bool) int {
+	n := 0
+	for _, b := range BuildPrompt(chat, acceptsImages) {
+		n += len(b.Text)
+	}
+
+	return n
+}
 
 // TurnEvent is one thing a turn shows: text, thinking or a call of a client's tool.
 type TurnEvent struct {

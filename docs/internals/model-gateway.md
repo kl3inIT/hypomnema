@@ -27,7 +27,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
     Anthropic-compatible providers.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
-  the next eligible target while preserving sticky routing for healthy streams.
+  the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
+  (`fallback_sticky.go`) only when its primary refused this request for a rate or usage limit; the pin ends 10 minutes
+  idle or 30 minutes after it was made, and its use never moves that time (OpenClaw's sticky rate-limit fallback,
+  issue #2282). Without a pin each request tries the primary first, which cooling skips until its rest ends.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
@@ -37,6 +40,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Context-window vs rate-limit errors.** `internal/shared/contextwindow` and `context_guard.go` detect prompt-too-long
   errors consistently across gateway adapters and node runtimes so callers compact or fail fast instead of burning
   fallback targets or retries.
+- **agy's prompt cap.** `agy` keeps only the head of a prompt past about 192,000 bytes and says nothing. The node
+  refuses a longer folded prompt as `context_overflow` (`internal/node/agy` `checkPromptSize`, counting the longer of
+  the folds with and without images), and a model served through `agy` reports `AgyContextWindow` as its window, also
+  when nothing else gives it one (`attributes.go`), so clients compact before the cap (issue #2277).
 - **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream

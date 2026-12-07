@@ -46,7 +46,7 @@ func (s *Store) TellAccount(ctx context.Context, n AccountNotice) (t Todo, added
 	}
 
 	system := Actor{Kind: System, ID: "accounts"}
-	key := "hypomnema:account:" + n.Key
+	key := systemKeyPrefix + "account:" + n.Key
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		row, err := q.GetTodoByIdempotencyKey(ctx, nullString(key))

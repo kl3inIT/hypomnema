@@ -841,3 +841,94 @@ func TestRepoReviewStatusMigrationSetsGitLabOffAndGitHubOn(t *testing.T) {
 		"gl-company":    false,
 	}, got)
 }
+
+// Scenario (issue #2284): two registered names for the same repository (including case-insensitive path matching)
+// with different review_status settings fail closed: when any alias has review_status off (e.g. a=on, z=off),
+// no commit status is queued or posted. Turning every alias on resumes posting.
+func TestRepoReviewStatusAliasesFailClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	_, err := w.s.AddRepo(ctx, "a", "kl3inIT/hypomnema", "", "", "", "", new(true))
+	require.NoError(t, err)
+	_, err = w.s.AddRepo(ctx, "z", "kl3init/HYPOMNEMA", "", "", "", "", new(false))
+	require.NoError(t, err)
+
+	ghPR := "https://github.com/kl3inIT/hypomnema/pull/10"
+	prReq := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 10}
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, "feat", statusHead))
+
+	review := w.tasks(NewTask{Ref: "review", Profile: "reviewer",
+		Spec: "Review pull request: " + ghPR + "\nHead: " + statusHead})[0]
+	finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+"\nEvidence: test-verified", nil)
+
+	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead}}
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	assert.Empty(t, h.posted, "an alias with review_status=off disables posting even when an earlier name is on")
+	assert.Zero(t, h.reads, "no host read is made when an alias disables review_status")
+
+	// Turning the second alias on enables posting again.
+	_, err = w.s.AddRepo(ctx, "z", "kl3init/HYPOMNEMA", "", "", "", "", new(true))
+	require.NoError(t, err)
+
+	review2 := w.tasks(NewTask{Ref: "review-2", Profile: "reviewer",
+		Spec: "Review pull request: " + ghPR + "\nHead: " + statusNewHead})[0]
+	finishReview(w, review2.ID, "Verdict: correct\nHead: "+statusNewHead+"\nEvidence: test-verified", nil)
+
+	h.state.Head = statusNewHead
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	require.Len(t, h.posted, 1, "posting resumes once every alias has review_status=on")
+	assert.Equal(t, statusNewHead, h.posted[0].Head)
+	assert.Equal(t, githost.StatusSuccess, h.posted[0].State)
+}
+
+// Scenario (issue #2284): on a GitLab repository with review_status turned on by hand, turning the switch off
+// while host.Read is in flight skips host.Post and marks the queued status unfollowed.
+func TestRepoReviewStatusDisableDuringReadSkipsPost(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	_, err := w.s.AddGitHost(ctx, "gitlab.company.example", githost.GitLab)
+	require.NoError(t, err)
+
+	_, err = w.s.AddRepo(ctx, "infra", "https://gitlab.company.example/mobility/infrastructure",
+		"", "", "", "", new(true))
+	require.NoError(t, err)
+
+	glMR := "https://gitlab.company.example/mobility/infrastructure/-/merge_requests/49"
+	review := w.tasks(NewTask{Ref: "gl-review", Profile: "reviewer",
+		Spec: "Review merge request: " + glMR + "\nHead: " + statusHead})[0]
+	finishReview(w, review.ID, "Verdict: correct\nHead: "+statusHead+"\nEvidence: test-verified", nil)
+
+	var reads int
+	var posted []ReviewStatus
+
+	host := ReviewStatusHost{
+		Read: func(readCtx context.Context, _ githost.Kind, _ githost.Request) (githost.RequestState, error) {
+			reads++
+			// Simulate the owner saving Off while the merge request read is in flight.
+			_, disableErr := w.s.AddRepo(readCtx, "infra", "https://gitlab.company.example/mobility/infrastructure",
+				"", "", "", "", new(false))
+			require.NoError(t, disableErr)
+
+			return githost.RequestState{Status: githost.RequestOpen, Head: statusHead}, nil
+		},
+		Post: func(_ context.Context, s ReviewStatus) error {
+			posted = append(posted, s)
+
+			return nil
+		},
+	}
+
+	require.NoError(t, w.s.PostReviewStatuses(ctx, host))
+	assert.Equal(t, 1, reads, "the host read ran before the switch was turned off")
+	assert.Empty(t, posted, "re-reading review_status before host.Post skips posting")
+
+	require.NoError(t, w.s.PostReviewStatuses(ctx, host))
+	assert.Equal(t, 1, reads, "the unfollowed status is not retried on the next pass")
+	assert.Empty(t, posted)
+}

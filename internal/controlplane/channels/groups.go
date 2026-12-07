@@ -149,7 +149,7 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 		return err
 	}
 
-	refusal := cn.refusalOf(ctx, ch, m.Sender)
+	refusal := cn.refusalOf(ctx, ch, m, m.ChatID)
 
 	// Only a kind that takes every group message answers one without a mention (WhatsApp's /activation).
 	always := g.Always && cn.caps.GroupContext

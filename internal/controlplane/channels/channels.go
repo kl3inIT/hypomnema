@@ -49,6 +49,7 @@ type Store interface {
 	ChannelGroupChatFor(ctx context.Context, channel, externalChatID, title string) (channelstore.ChannelChat, error)
 	ChannelChats(ctx context.Context, channel string) ([]channelstore.ChannelChat, error)
 	ChannelGroup(ctx context.Context, channel, chatID string) (channelstore.ChannelGroup, error)
+	ChannelGroups(ctx context.Context, channel string) ([]channelstore.ChannelGroup, error)
 	JoinChannelGroup(ctx context.Context, channel, chatID, name string) error
 	JoinChannelGroupFrom(ctx context.Context, channel, chatID, name, messageID string) error
 	LeaveChannelGroup(ctx context.Context, channel, chatID string) error
@@ -108,6 +109,7 @@ type Coordinator interface {
 const (
 	noticeOwnerOnly = "This bot takes messages from its owner only."
 	noticeAllowlist = "This bot takes messages from its owner and the people he added."
+	noticeGroups    = "This bot takes messages from its owner and members of its groups."
 	noticeOutsider  = "This bot serves members of its %s organization only."
 	noticeTextOnly  = "This bot cannot read this kind of message: send text, a voice message, an image or a file."
 	noticeNoAnswer  = "%s is not running, so nothing will answer. Your message is kept."
@@ -195,6 +197,11 @@ type conn struct {
 	// goroutine at a time: the one it came to, or the one that drains those a
 	// restart left.
 	handling map[string]bool
+	// keepFailed remembers message ids for which a keep-failure notice was
+	// already sent, so redeliveries do not repeat the notice (issue #1704).
+	keepFailed map[string]bool
+	// sem bounds concurrent message handlers per Channel (issue #1704).
+	sem chan struct{}
 	// history is what each group said that the bot did not answer, kept as
 	// context for its next answer there (history.go); lastLine numbers them.
 	history  map[string][]contextLine
@@ -400,7 +407,8 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	ctx, stop := context.WithCancel(ctx)
 	cn := &conn{
 		all: c, name: ch.Name, appID: ch.AppID, cancel: stop, relays: map[string]*relay{},
-		turns: map[string]*sync.Mutex{}, handling: map[string]bool{}, history: map[string][]contextLine{},
+		turns: map[string]*sync.Mutex{}, handling: map[string]bool{}, keepFailed: map[string]bool{},
+		sem: make(chan struct{}, maxHandling), history: map[string][]contextLine{},
 	}
 
 	caps, err := c.Capabilities(ch.Kind)
@@ -420,21 +428,27 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	}
 
 	c.mu.Lock()
-	delete(c.starting, ch.Name)
-
 	forgotten := c.forgotten[ch.Name]
 	delete(c.forgotten, ch.Name)
 
 	if err == nil && forgotten {
 		if closer, ok := cn.conn.(Closer); ok {
 			c.mu.Unlock()
-			closer.Close()
+			closer.Close(ctx)
 			stop()
+
+			c.mu.Lock()
+			delete(c.starting, ch.Name)
+			delete(c.forgotten, ch.Name)
+			c.mu.Unlock()
+
 			c.Look()
 
 			return
 		}
 	}
+
+	delete(c.starting, ch.Name)
 
 	if err != nil {
 		c.failures[ch.Name] = err.Error()
@@ -477,7 +491,7 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 // Forget closes a removed Channel's connection when it is a Closer, and
 // forgets it, so that a Channel set up again with its name connects anew.
 // A connection still being opened is closed once it is open.
-func (c *Channels) Forget(channel string) {
+func (c *Channels) Forget(ctx context.Context, channel string) {
 	c.mu.Lock()
 	if c.starting[channel] {
 		c.forgotten[channel] = true
@@ -496,7 +510,7 @@ func (c *Channels) Forget(channel string) {
 	c.mu.Unlock()
 
 	if ok {
-		closer.Close()
+		closer.Close(ctx)
 		cn.cancel()
 	}
 }

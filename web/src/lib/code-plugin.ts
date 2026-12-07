@@ -1,11 +1,13 @@
 import { createCodePlugin } from "@streamdown/code"
 import type { ThemeRegistrationRaw } from "shiki"
+import githubDarkDefault from "shiki/themes/github-dark-default.mjs"
 import githubLight from "shiki/themes/github-light.mjs"
 
 // codePlugin colours the code of every Markdown view (the chat, a folder's file, an artifact) with one pair of
-// Shiki themes, so code reads the same in each (issue #1474). Dark is github-dark-default, whose comments read on
-// the dark code surface (#1466); light is github-light with each syntax colour darkened to 4.5:1, as t3code darkens
-// pierre-light (apps/web/src/lib/readableSyntaxTheme.ts, MIT, Copyright (c) 2026 T3 Tools Inc.).
+// Shiki themes, so code reads the same in each (issue #1474). Dark is github-dark-default with any low-contrast
+// token fill darkened to 4.5:1 (carriage-return, issue #1700), whose comments read on the dark code surface (#1466);
+// light is github-light with each syntax colour darkened to 4.5:1, as t3code darkens pierre-light
+// (apps/web/src/lib/readableSyntaxTheme.ts, MIT, Copyright (c) 2026 T3 Tools Inc.).
 
 const minContrast = 4.5
 // The darkest light code surface is github-light's background of a changed line (#ffebda, luminance 0.857),
@@ -55,4 +57,23 @@ export const readableLightTheme: ThemeRegistrationRaw = {
   }),
 }
 
-export const codePlugin = createCodePlugin({ themes: [readableLightTheme, "github-dark-default"] })
+// github-dark-default's carriage-return rule draws #f0f6fc on #ff7b72 (2.317:1, issue #1700). Darken any
+// token fill that falls under 4.5:1 against lighter text so every dark rule clears WCAG AA too.
+export const readableDarkTheme: ThemeRegistrationRaw = {
+  ...githubDarkDefault,
+  name: "hypomnema-dark",
+  tokenColors: githubDarkDefault.tokenColors?.map((rule) => {
+    const { foreground, background } = rule.settings
+    const ink = foreground && rgbOf(foreground)
+    const fill = background && rgbOf(background)
+    if (!ink || !fill || luminance(ink) <= luminance(fill)) return rule
+    const adjusted = darkened(background, luminance(ink))
+    if (adjusted === background) return rule
+    return {
+      ...rule,
+      settings: { ...rule.settings, background: adjusted },
+    }
+  }),
+}
+
+export const codePlugin = createCodePlugin({ themes: [readableLightTheme, readableDarkTheme] })

@@ -84,6 +84,10 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		return fmt.Errorf("the chat body does not parse: %w", err)
 	}
 
+	if err := checkPromptSize(&chat); err != nil {
+		return err
+	}
+
 	bin, root, err := s.prepare(req)
 	if err != nil {
 		return err
@@ -327,6 +331,8 @@ func failure(err error) *nodeproto.AgyError {
 		kind = nodeproto.AgyErrBusy
 	case errors.Is(err, ErrBinary):
 		kind = nodeproto.AgyErrUnavailable
+	case errors.Is(err, ErrContextOverflow):
+		kind = nodeproto.AgyErrContextOverflow
 	}
 
 	message := err.Error()
