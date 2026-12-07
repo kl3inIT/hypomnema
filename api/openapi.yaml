@@ -9353,7 +9353,7 @@ components:
         group: { $ref: "#/components/schemas/ListeningGroup" }
         code:
           $ref: "#/components/schemas/ListeningCode"
-          description: Why its last reading did not pass, when it is broken or was read in part.
+          description: Why its last reading did not pass, when it is broken, was read in part, or is unverified after a failed reading.
         regressed:
           type: boolean
           description: It passed on an earlier day and fails today.

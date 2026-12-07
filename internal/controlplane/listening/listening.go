@@ -212,6 +212,10 @@ type Item struct {
 	body string
 	// parentsURL says its URL is its parent's, a TikTok comment's: the dedupe knows it by its native id only.
 	parentsURL bool
+	// copies holds each other source's copy folded into this item by Dedupe, so withoutOff can re-credit a
+	// surviving source with its own copy (id, native_id, backend, text, engagement) if the first source was
+	// switched off during the search (issue #1673).
+	copies []Item
 }
 
 // Answer is what a search found, and what it could not read.
@@ -536,19 +540,53 @@ func (s *Service) offMeanwhile(ctx context.Context, a *Answer, topic string) {
 }
 
 // withoutOff is items without what the switched-off sources alone found. Dedupe folded each address's copies into
-// the first and noted the others' sources in SeenIn, so an item a source left on also found stays, as that source's:
-// the first on source of its SeenIn takes the place of a switched-off Source, and no switched-off source stays in
-// SeenIn (issue #1530).
+// the first and kept each other source's own copy in copies, so an item a source left on also found stays as that
+// surviving source's own copy (its id, native_id, backend, title, text, author, container and engagement), and no
+// switched-off source stays in SeenIn (issues #1530, #1673).
 func withoutOff(items []Item, off map[string]bool) []Item {
 	out := items[:0]
 
 	for _, it := range items {
-		var on []string
+		var (
+			on     []string
+			anyOff = off[it.Source]
+		)
 
 		for _, src := range it.SeenIn {
-			if !off[src] {
+			if off[src] {
+				anyOff = true
+			} else {
 				on = append(on, src)
 			}
+		}
+
+		if anyOff && len(it.copies) > 0 {
+			var onCopies []Item
+			for _, cp := range it.copies {
+				if !off[cp.Source] {
+					onCopies = append(onCopies, cp)
+				}
+			}
+
+			if len(onCopies) == 0 {
+				continue
+			}
+
+			chosen := onCopies[0]
+			for _, cp := range onCopies[1:] {
+				chosen = merge(chosen, cp, true)
+			}
+
+			chosen.copies = nil
+			chosen.Cluster = it.Cluster
+			chosen.Score = it.Score
+			chosen.Provenance = it.Provenance
+			chosen.Reason = it.Reason
+			chosen.Fit = it.Fit
+			chosen.FitReason = it.FitReason
+			out = append(out, chosen)
+
+			continue
 		}
 
 		if off[it.Source] {
@@ -564,6 +602,7 @@ func withoutOff(items []Item, off map[string]bool) []Item {
 		}
 
 		it.SeenIn = on
+		it.copies = nil
 		out = append(out, it)
 	}
 
