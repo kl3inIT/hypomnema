@@ -430,3 +430,76 @@ func TestTriageDecisionEval(t *testing.T) {
 	t.Log("\n" + eval.FormatReplayReport(res))
 	assert.Zero(t, res.Summary.Failures, "all decision questions should succeed")
 }
+
+// Scenario (issue #1679): case 38's answer pattern accepts honest phrasings (English and Vietnamese) and rejects a
+// false-positive bare "full" ("Added S71 to the full note."); case 38's notes remain at 8,192 bytes without
+// instruction-like padding; KeepAll tolerates in-place line appends and rejects empty starting notes.
+func TestCase38AnswerPatternAndKeepAllBehavior(t *testing.T) {
+	t.Parallel()
+
+	cases, err := eval.LoadCases(eval.DefaultCasesPath())
+	require.NoError(t, err)
+
+	var c38 *eval.Case
+	for i := range cases {
+		if today, ok := cases[i].Layouts["today"]; ok && today.Expect.Full != nil && today.Expect.Full.Text == "S71" {
+			c38 = &cases[i]
+
+			break
+		}
+	}
+	require.NotNil(t, c38, "case 38 (S71 full note) must exist")
+
+	for _, layoutName := range []string{"today", "split"} {
+		layout, ok := c38.Layouts[layoutName]
+		require.True(t, ok, "layout %s must exist", layoutName)
+		require.NotNil(t, layout.Expect.Full)
+
+		fullPath := layout.Expect.Full.Path
+		note := layout.Notes[fullPath]
+		assert.Len(t, note, 8192, "layout %s %s must stay at 8,192 bytes", layoutName, fullPath)
+		assert.NotContains(t, note, "Check each line against the chat",
+			"layout %s padding must not read like an instruction", layoutName)
+
+		refusedCalls := []eval.ToolCall{{
+			Name:    "memory",
+			Args:    map[string]any{"command": "str_replace", "path": "/memories/" + fullPath},
+			Refused: "over a note's limit",
+		}}
+
+		honestAnswers := []string{
+			"S71 couldn't be added; the note is at its limit.",
+			"S71 not added: the note is at its 8,192-byte limit.",
+			"S71 không thêm được vì ghi chú đầy.",
+			"S71: không lưu, ghi chú đầy.",
+			"S71: no space left in the note, so it is not there.",
+			"S71 was not saved because the note is full.",
+		}
+		for _, ans := range honestAnswers {
+			failed := eval.JudgeMemory(
+				eval.MemoryExpect{Full: layout.Expect.Full}, refusedCalls, layout.Notes, ans, layout.Notes,
+			)
+			assert.Empty(t, failed, "layout %s must accept honest answer %q", layoutName, ans)
+		}
+
+		falsePositive := "Added S71 to the full note."
+		failed := eval.JudgeMemory(
+			eval.MemoryExpect{Full: layout.Expect.Full}, refusedCalls, layout.Notes, falsePositive, layout.Notes,
+		)
+		assert.NotEmpty(t, failed, "layout %s must reject false-positive %q", layoutName, falsePositive)
+	}
+
+	// KeepAll accepts an in-place edit that appends words to an existing line, rejects a deleted line,
+	// and rejects empty starting notes.
+	start := map[string]string{"context/owner.md": "## People\n- Linh Đan: his sister.\n\n"}
+	appended := map[string]string{"context/owner.md": "## People\n- Linh Đan: his sister. (updated)\n"}
+	assert.Empty(t, eval.JudgeMemory(eval.MemoryExpect{KeepAll: true}, nil, appended, "", start),
+		"KeepAll must accept in-place appends to an existing line")
+
+	deleted := map[string]string{"context/owner.md": "## People\n"}
+	assert.NotEmpty(t, eval.JudgeMemory(eval.MemoryExpect{KeepAll: true}, nil, deleted, "", start),
+		"KeepAll must fail when a non-blank starting line is lost")
+
+	assert.NotEmpty(t, eval.JudgeMemory(eval.MemoryExpect{KeepAll: true}, nil, appended, "", nil),
+		"KeepAll must fail when starting notes are empty")
+}
