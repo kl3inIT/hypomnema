@@ -129,7 +129,7 @@ export function fromModelsDev(value: string | undefined) {
 const ownLists: Partial<Record<GatewayModelSource, string>> = {
   codex: "Codex's own list",
   antigravity: "CLIProxyAPI's list of Antigravity's models",
-  opencode_go: "OpenCode Go's model list",
+  opencode_go: "OpenCode's model list",
   qoder: "Qoder's model list",
 }
 

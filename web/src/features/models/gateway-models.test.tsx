@@ -74,6 +74,9 @@ describe("a gateway model's form", () => {
     expect(tokensHint({ value: 272000, source: "codex" }, 128000).description).toBe(
       "From Codex's own list: 272,000; models.dev gives the API's –.",
     )
+    expect(tokensHint({ value: 200000, source: "opencode_go" }, 128000).description).toBe(
+      "From OpenCode's model list: 200,000; models.dev gives the API's –.",
+    )
     expect(tokensHint({ value: 64000, source: "models_dev", models_dev: 64000 }, 16384)).toEqual({
       placeholder: "64,000",
       description: "From models.dev: 64,000",
