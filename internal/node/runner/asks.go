@@ -380,7 +380,7 @@ func (s *Supervisor) Withdrawn(id, reportID string) bool {
 	}
 
 	w := s.get(id)
-	if w == nil {
+	if w == nil || !w.adopted {
 		return false
 	}
 
