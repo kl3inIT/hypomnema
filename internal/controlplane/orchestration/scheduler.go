@@ -675,7 +675,7 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 		}
 
 		if runtime != "" && p.diskPreventsPlacement(runtime, host) {
-			availability := p.availability(runtime, r.gateway, r.accounts)
+			availability := p.availability(runtime, r.gateway, r.accounts, host)
 			if availability.Reason == ReasonAccountsCooling {
 				return nil, ""
 			}
@@ -1038,7 +1038,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 			*tried = append(*tried, p.unplacedLine(name, earlier, wait))
 			continue
 		}
-		earlier.handoff = open && last.Handoff == 1
+		earlier.handoff = open && last.Handoff == 1 && spec.NodeID == conv.NodeID
 		if index > 0 {
 			earlier.fallbackFor, earlier.fallbackUntil = r.fallbackFor, r.fallbackUntil
 		}

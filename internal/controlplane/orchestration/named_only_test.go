@@ -3,6 +3,7 @@ package orchestration
 import (
 	"path"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -294,6 +295,7 @@ func TestAHandOffOfAnUntargetedTaskLeavesANodeMadeNamedOnly(t *testing.T) {
 	second := w.dispatchOf(created[0])
 	assert.NotEqual(t, first.Model, second.Model)
 	assert.Equal(t, server.ID, second.NodeID)
+	assert.False(t, second.Handoff)
 }
 
 // A Conversation whose session could not be resumed is replaced by a new one (issue #688); on a Node made named-only
@@ -329,6 +331,7 @@ func TestAFailedResumeOfAnUntargetedTaskLeavesANodeMadeNamedOnly(t *testing.T) {
 	third := w.dispatchOf(created[0])
 	assert.NotEqual(t, first.ConversationID, third.ConversationID)
 	assert.Equal(t, server.ID, third.NodeID)
+	assert.False(t, third.Handoff)
 }
 
 // A Dispatch asked for directly keeps to the rule too: a new Conversation of an untargeted Task is refused on a
@@ -362,4 +365,104 @@ func TestANamedNodeOfflineIsNotHiddenByBusyAgyAccounts(t *testing.T) {
 	w.aliveAll(nodes[0])
 	require.Empty(t, w.schedule().Created)
 	assert.Equal(t, ReasonNamedNodeOffline+"laptop_agy", w.task(named.ID).WaitingReason)
+}
+
+// Regression (issue #2357, P2): when an untargeted Task starts on a node later made named-only and hits a usage
+// limit, placeRoleBackup must not stop on a per-entry wait reason (e.g. no_node for a backup runtime missing from the
+// remaining nodes) and must continue to a later chain entry that can run on another node, with Handoff cleared.
+func TestRoleBackupContinuesPastPerEntryWaitWhenLeavingNamedOnlyNode(t *testing.T) {
+	t.Parallel()
+
+	w := fiveEntryWorld(t)
+	server := w.node
+	laptop := w.addNode("laptop", 12, "claude", "codex", "omp")
+	measure := func() {
+		require.NoError(t, w.s.NodeHello(t.Context(), server.ID, Hello{
+			WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
+			Runtimes: []RuntimeInfo{{Runtime: "omp", Path: "/bin/omp", Version: "1.0.0"}},
+		}))
+		require.NoError(t, w.s.NodeStats(t.Context(), server.ID, SystemStats{CPUPercent: 80, MemoryUsedBytes: 8 * gib}))
+		require.NoError(t, w.s.NodeHello(t.Context(), laptop.ID, Hello{
+			WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
+			Runtimes: []RuntimeInfo{
+				{Runtime: "claude", Path: "/bin/claude", Version: "1.0.0"},
+				{Runtime: "codex", Path: "/bin/codex", Version: "1.0.0"},
+				{Runtime: "omp", Path: "/bin/omp", Version: "1.0.0"},
+			},
+		}))
+		require.NoError(t, w.s.NodeStats(t.Context(), laptop.ID, SystemStats{CPUPercent: 5, MemoryUsedBytes: 2 * gib}))
+	}
+	measure()
+
+	w.tasks(NewTask{Ref: "chain", Spec: "work"})
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	require.Equal(t, laptop.ID, first.NodeID)
+	require.Equal(t, "codex-subscription/gpt-6.2-sol", first.Model)
+
+	w.namedOnly(laptop, true)
+	end := w.clock.Now().Add(10 * time.Minute)
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{
+		Class:    FailureRateLimited,
+		ResetsAt: &end,
+		Result:   Result{Summary: "rate limited"},
+	}))
+	measure()
+
+	// Entry 2 (claude) has no eligible node because server only serves omp and laptop is now named-only;
+	// placeRoleBackup must skip past that per-entry no_node wait and land entry 3 (omp) on server.
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	assert.Equal(t, server.ID, second.NodeID)
+	assert.Equal(t, "opencode-go/deepseek-v4.1-flash", second.Model)
+	assert.False(t, second.Handoff)
+}
+
+// Regression (issue #2357, P3): profile availability ignores named-only nodes for untargeted work, while a Task
+// naming a named-only node with low disk still sees nodes_low_disk rather than no_node.
+func TestAvailabilityRespectsNamedOnly(t *testing.T) {
+	t.Parallel()
+
+	w, server, laptop := namedOnlyWorld(t)
+	require.NoError(t, w.s.DrainNode(t.Context(), server.ID))
+	w.measureBoth(server, laptop)
+
+	profiles, err := w.s.Profiles().ListProfiles(t.Context())
+	require.NoError(t, err)
+	var impl *profilestore.Profile
+	for i := range profiles {
+		if profiles[i].Name == "implementer" {
+			impl = &profiles[i]
+			break
+		}
+	}
+	require.NotNil(t, impl)
+	require.NotNil(t, impl.Availability)
+	assert.False(t, impl.Availability.Available)
+	assert.Equal(t, ReasonNoNode, impl.Availability.Reason)
+
+	// A named Task targeting the named-only laptop with low disk still reports nodes_low_disk.
+	require.NoError(t, w.s.NodeDisk(t.Context(), laptop.ID, w.diskSample(0)))
+	named := w.tasks(NewTask{Ref: "named", Profile: "implementer", Spec: "work", Node: laptop.Name})[0]
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, ReasonNodesLowDisk, w.task(named.ID).WaitingReason)
+}
+
+// Regression (issue #2357, P3): whitespace-only node input is rejected, and naming a node by its exact id resolves
+// even when another live node's name equals that id.
+func TestNamedNodeRejectsBlankAndPrefersExactID(t *testing.T) {
+	t.Parallel()
+
+	w, _, laptop := namedOnlyWorld(t)
+	_, err := w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{{
+		Ref: "blank", Profile: "implementer", Spec: "work", Node: "   ",
+	}})
+	require.ErrorIs(t, err, ErrInvalid)
+
+	// Another live node whose name collides with laptop's ID must not make laptop.ID ambiguous.
+	w.addNode(laptop.ID, 4, "claude")
+	task := w.tasks(NewTask{Ref: "exact-id", Profile: "implementer", Spec: "work", Node: laptop.ID})[0]
+	assert.Equal(t, laptop.ID, task.NodeID)
 }

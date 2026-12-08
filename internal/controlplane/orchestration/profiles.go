@@ -120,7 +120,7 @@ func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profil
 			gateway = profilestore.ThroughGateway(row.Kind) && !signsIn
 		}
 
-		a := pl.availability(pr.Runtime, gateway, accounts)
+		a := pl.availability(pr.Runtime, gateway, accounts, where{})
 		profiles[i].Availability = &a
 	}
 

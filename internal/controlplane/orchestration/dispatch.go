@@ -107,8 +107,12 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		recovery = last.Recovery == 1
 		r.handoff = last.Handoff == 1
 	}
-	if last.ResumeFailed == 1 {
+	if last.ResumeFailed == 1 && last.NodeID == node {
 		r.handoff = true
+	}
+	if last.ID != "" && last.NodeID != node {
+		// A new Conversation on another node starts in a fresh worktree, not a same-worktree hand-off (issue #2357).
+		r.handoff = false
 	}
 
 	followUp, err := pendingFollowUp(ctx, q, task.ID)

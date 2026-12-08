@@ -478,13 +478,13 @@ func (p *placement) serves(n *nodeLoad, runtime string) error {
 // root, then an account that is not cooling down, or none for a model the
 // gateway serves. A node at its limit still counts: the Task waits its turn.
 // A runtime that runs only through the gateway cannot start without it.
-func (p *placement) availability(runtime string, gateway bool, accounts string) profilestore.Availability {
+func (p *placement) availability(runtime string, gateway bool, accounts string, w where) profilestore.Availability {
 	if !gateway && profilestore.GatewayOnly(runtime) {
 		return profilestore.Availability{Reason: ReasonNeedsGateway}
 	}
 
 	if !slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return p.serves(n, runtime) == nil && n.row.WorktreeRoot.String != ""
+		return n.chooses(w) && p.serves(n, runtime) == nil && n.row.WorktreeRoot.String != ""
 	}) {
 		return profilestore.Availability{Reason: ReasonNoNode}
 	}

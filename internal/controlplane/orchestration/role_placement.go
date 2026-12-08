@@ -159,6 +159,15 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if err != nil {
 		return nil, current, reason, err
 	}
+	// A hand-off stays on conv's node only when the Task may still choose it; once the node is named-only for an
+	// untargeted Task, each backup starts fresh through placeNew so a per-entry wait does not skip later entries
+	// and the new worker is not marked as a same-worktree hand-off (issue #2357).
+	inPlace := started
+	if inPlace {
+		if n, ok := p.nodes[conv.NodeID]; ok && !n.chooses(host) {
+			inPlace = false
+		}
+	}
 	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
 	// as omp moves to each fallback once, and any vendor that already refused this Task skipped (issue #1917).
 	for index := current.routingAt + 1; index < len(current.routing); index++ {
@@ -193,7 +202,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			continue
 		}
 		var spec *DispatchSpec
-		if started {
+		if inPlace {
 			var wait string
 			spec, wait = placeHandoff(p, task, conv, backup, host.asking(backup), avoided)
 			if wait != "" {
@@ -214,7 +223,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 				continue
 			}
 		}
-		backup.fallbackFor, backup.fallbackUntil, backup.handoff = task.Profile, max(until, task.UpdatedAt), started
+		backup.fallbackFor, backup.fallbackUntil, backup.handoff = task.Profile, max(until, task.UpdatedAt), inPlace
 		return spec, backup, "", nil
 	}
 	return nil, current, reason, nil
