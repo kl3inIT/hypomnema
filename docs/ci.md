@@ -7,7 +7,7 @@ and filters jobs by surface (`go`, `web`, and `web_server`, issue #2209):
 Go jobs (`Static`, `Unit`, `Race`) run on Go/shared/migration/OpenAPI/tooling/CI changes;
 web client jobs (`Web checks`, `Web e2e`) run on `web/**`, `api/openapi.yaml`, `Makefile`, or `.github/**` changes;
 `Web e2e (server)` runs on `web/**`, `api/**`, `internal/controlplane/**`, `internal/shared/**`, `go.mod`, `go.sum`, `Makefile`, or `.github/**` changes;
-and `Web build` runs whenever `web`, `web_server` or `windows` is active.
+and `Web build` runs whenever `web`, `web_server`, `macos` or `windows` is active.
 On non-docs pushes to `main` and manual dispatches, every surface runs, except `macos` and `windows`:
 `Mac app` runs only when `apps/macos/**`, `apps/shared/**`, `api/openapi.yaml`, `Makefile` or `ci.yml` changes,
 on `main` too, and on manual dispatches (issue #2316);

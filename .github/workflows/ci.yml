@@ -869,7 +869,7 @@ jobs:
             fi
           }
           web_build_expected=false
-          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ] || [ "$WINDOWS" = true ]; then
+          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ] || [ "$WINDOWS" = true ] || [ "$MACOS" = true ]; then
             web_build_expected=true
           fi
           check static "$GO" "$STATIC"
