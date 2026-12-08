@@ -333,12 +333,12 @@ func (s *Service) restUntilWindowReset(ctx context.Context, a Account, window Wi
 
 	switch {
 	case cooling && seen.Code == usageLimitCode:
-		if seen.Until.Equal(window.ResetsAt) && seen.Reason == reason {
+		if seen.Until.UnixMilli() == window.ResetsAt.UnixMilli() && seen.Reason == reason {
 			return
 		}
 
 		err = s.accounts.ReplaceUsageCooldown(ctx, a.Runtime, a.ID, window.ResetsAt, reason)
-	case cooling && !seen.Until.Before(window.ResetsAt):
+	case cooling && seen.Until.UnixMilli() >= window.ResetsAt.UnixMilli():
 		return
 	case cooling && (seen.Code == verificationCode || seen.Code == "billing"):
 		return
@@ -390,7 +390,7 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 		return
 	}
 
-	if s.keepExhaustedRest(ctx, a) || quotaBack(limits, nil) != nil {
+	if s.keepExhaustedRest(ctx, a) || quotaBack(limits, nil) != nil || a.Status != orchestration.AccountActive {
 		return
 	}
 
@@ -409,17 +409,23 @@ func (s *Service) afterReading(ctx context.Context, id string, limits Limits) {
 		return
 	}
 
-	ended, err := s.accounts.AccountUsableAgain(ctx, a.Runtime, a.ID, limits.ReadAt, s.servesUpstream(a))
+	s.usableAfter(ctx, a, limits.ReadAt, "reading")
+}
+
+// usableAfter tells orchestration that an active account read as usable at readAt, clearing any stale model-wide
+// waits and releasing held tasks (issues #2401, #2433).
+func (s *Service) usableAfter(ctx context.Context, a Account, readAt time.Time, by string) {
+	ended, err := s.accounts.AccountUsableAgain(ctx, a.Runtime, a.ID, readAt, s.servesUpstream(a))
 	if err != nil {
-		s.logger.WarnContext(ctx, "the waits of an account's models were not ended after a reading",
+		s.logger.WarnContext(ctx, "the waits of an account's models were not ended after a "+by,
 			slog.String("event", "subscription.waits_kept"), slog.String("account_id", a.ID),
 			slog.String("error", err.Error()))
 
 		return
 	}
 
-	if len(ended.Models) > 0 {
-		s.logEnded(ctx, a, "reading", ended)
+	if len(ended.Models) > 0 || len(ended.Tasks) > 0 {
+		s.logEnded(ctx, a, by, ended)
 	}
 }
 

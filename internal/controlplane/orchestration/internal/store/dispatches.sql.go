@@ -221,6 +221,23 @@ func (q *Queries) CountRecentNodeExpiries(ctx context.Context, arg CountRecentNo
 	return count, err
 }
 
+const deleteCooldownByCode = `-- name: DeleteCooldownByCode :exec
+DELETE FROM account_cooldowns
+WHERE runtime = ?1 AND account_ref = ?2 AND code = ?3
+`
+
+type DeleteCooldownByCodeParams struct {
+	Runtime    string
+	AccountRef string
+	Code       string
+}
+
+// Turning an account back on clears a rest of that kind (issue #2433).
+func (q *Queries) DeleteCooldownByCode(ctx context.Context, arg DeleteCooldownByCodeParams) error {
+	_, err := q.db.ExecContext(ctx, deleteCooldownByCode, arg.Runtime, arg.AccountRef, arg.Code)
+	return err
+}
+
 const deleteCooldownIfUnchanged = `-- name: DeleteCooldownIfUnchanged :execrows
 DELETE FROM account_cooldowns
 WHERE runtime = ?1 AND account_ref = ?2 AND until = ?3 AND code = ?4 AND reason = ?5

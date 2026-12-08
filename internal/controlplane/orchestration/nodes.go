@@ -1119,9 +1119,28 @@ func (s *Service) DisableAccount(ctx context.Context, id string) error {
 	return s.setAccountStatus(ctx, id, AccountDisabled)
 }
 
-// EnableAccount lets placement use an account again.
+// EnableAccount lets placement use an account again, clearing any auth rest left by a prior ban or refusal
+// (issue #2433).
 func (s *Service) EnableAccount(ctx context.Context, id string) error {
-	return s.setAccountStatus(ctx, id, AccountActive)
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		acct, err := q.GetAccount(ctx, id)
+		if err != nil {
+			return notFound(err, "account", id)
+		}
+
+		n, err := q.SetAccountStatus(ctx, store.SetAccountStatusParams{Now: now, Status: string(AccountActive), ID: id})
+		if err := oneRow(n, err, "account", id); err != nil {
+			return err
+		}
+
+		if err := q.DeleteCooldownByCode(ctx, store.DeleteCooldownByCodeParams{
+			Runtime: acct.Runtime, AccountRef: id, Code: CoolingAuth,
+		}); err != nil {
+			return fmt.Errorf("clearing auth cooldown of account %s: %w", id, err)
+		}
+
+		return nil
+	})
 }
 
 func (s *Service) setAccountStatus(ctx context.Context, id string, status AccountStatus) error {

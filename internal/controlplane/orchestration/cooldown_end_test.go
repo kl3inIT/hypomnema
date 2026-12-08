@@ -362,3 +362,57 @@ func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
 		assert.Len(t, w.coolingRows(), 2)
 	})
 }
+
+// Scenario (issue #2433): a manually disabled account cannot serve models, so ending its own usage_limit cooldown
+// must not clear gateway_model_cooling or release Tasks held on the gateway.
+func TestDisabledAccountEndUsageCooldownKeepsModelWait(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	until := t0.Add(3 * time.Hour)
+
+	task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "narrow", Runtime: "codex", Spec: "work"},
+		"/v1/responses", codexModel, until)
+	require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, until, CoolingUsageLimit, "used up"))
+	require.NoError(t, w.s.DisableAccount(ctx, codexRef))
+
+	seen, cooling, err := w.s.AccountCooldown(ctx, "codex", codexRef)
+	require.NoError(t, err)
+	require.True(t, cooling)
+
+	ended, err := w.s.EndUsageCooldown(ctx, seen, servesCodex)
+	require.NoError(t, err)
+	assert.Empty(t, ended.Models, "a disabled account must not clear model-wide waits")
+	assert.Empty(t, ended.Tasks, "a disabled account must not release waiting tasks")
+	assert.Equal(t, map[string]int64{"/v1/responses " + codexModel: until.UnixMilli()}, w.coolingRows())
+	require.NotNil(t, w.task(task.ID).NotBefore)
+	assert.Equal(t, until, *w.task(task.ID).NotBefore)
+}
+
+// Scenario (issue #2433): turning a banned account back on clears its 24h auth rest so it can serve right away,
+// while leaving any usage_limit rest on another account intact.
+func TestEnableAccountClearsAuthCooldownOnly(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+
+	banned, err := w.s.AddAccount(ctx, "agy", "banned@example.com")
+	require.NoError(t, err)
+	require.NoError(t, w.s.CoolAccount(ctx, "agy", banned.ID, t0.Add(24*time.Hour), CoolingAuth, "banned"))
+	require.NoError(t, w.s.DisableAccount(ctx, banned.ID))
+
+	limited, err := w.s.AddAccount(ctx, "codex", "limited@example.com")
+	require.NoError(t, err)
+	require.NoError(t, w.s.CoolAccount(ctx, "codex", limited.ID, t0.Add(3*time.Hour), CoolingUsageLimit, "used up"))
+	require.NoError(t, w.s.DisableAccount(ctx, limited.ID))
+
+	require.NoError(t, w.s.EnableAccount(ctx, banned.ID))
+	_, cooling, err := w.s.AccountCooldown(ctx, "agy", banned.ID)
+	require.NoError(t, err)
+	assert.False(t, cooling, "re-enabling clears the auth cooldown")
+
+	require.NoError(t, w.s.EnableAccount(ctx, limited.ID))
+	_, cooling, err = w.s.AccountCooldown(ctx, "codex", limited.ID)
+	require.NoError(t, err)
+	assert.True(t, cooling, "re-enabling keeps a non-auth cooldown")
+}

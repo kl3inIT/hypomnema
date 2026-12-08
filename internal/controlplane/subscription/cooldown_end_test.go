@@ -1,6 +1,7 @@
 package subscription_test
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -290,5 +291,127 @@ func TestTheOwnersActionNeedsAFreshReadingAndTheSameCooldown(t *testing.T) {
 
 		_, err := subs.EndUsageLimit(t.Context(), a.ID)
 		require.ErrorIs(t, err, subscription.ErrNoLimits)
+	})
+}
+
+// Scenario (issue #2433): a manually disabled account whose fresh reading shows quota below 100% must not end its
+// cooldown or clear model-wide waits.
+func TestDisabledAccountFreshReadingDoesNotClearWaits(t *testing.T) {
+	c := newUsedUpClaude(t)
+	ctx := t.Context()
+
+	require.NoError(t, c.w.orch.DisableAccount(ctx, c.id))
+	c.answer(0, 40)
+
+	_, err := c.w.subs.Limits(ctx, c.id, true)
+	require.NoError(t, err)
+
+	_, cooling, err := c.w.orch.AccountCooldown(ctx, "claude", c.id)
+	require.NoError(t, err)
+	assert.True(t, cooling, "a manually disabled account keeps its cooldown on a fresh reading")
+	assert.Empty(t, c.w.logs.events("subscription.cooldown_ended"))
+}
+
+// Scenario (issue #2433): restUntilWindowReset compares Reset times at millisecond precision (matching SQLite),
+// so a reading whose resets_at carries sub-millisecond nanoseconds does not trigger redundant writes.
+func TestRestUntilWindowResetSkipsSubMillisecondRewrite(t *testing.T) {
+	c := newUsedUpClaude(t)
+	ctx := t.Context()
+
+	resetNano := t0.Add(2*time.Hour + 123*time.Millisecond + 456789*time.Nanosecond)
+	c.onUsage(func(rw http.ResponseWriter) {
+		writeJSON(rw, map[string]any{
+			"five_hour": map[string]any{"utilization": 100, "resets_at": resetNano.UTC().Format(time.RFC3339Nano)},
+			"seven_day": map[string]any{"utilization": 20},
+		})
+	})
+
+	_, err := c.w.subs.Limits(ctx, c.id, true)
+	require.NoError(t, err)
+	first, cooling, err := c.w.orch.AccountCooldown(ctx, "claude", c.id)
+	require.NoError(t, err)
+	require.True(t, cooling)
+
+	_, err = c.w.subs.Limits(ctx, c.id, true)
+	require.NoError(t, err)
+	second, cooling, err := c.w.orch.AccountCooldown(ctx, "claude", c.id)
+	require.NoError(t, err)
+	require.True(t, cooling)
+	assert.Equal(t, first.Revision, second.Revision, "sub-millisecond difference must not rewrite the cooldown")
+}
+
+type usableStubAccounts struct {
+	subscription.Accounts
+	usableCalls int
+	usableOut   orchestration.EndedCooldown
+}
+
+func (u *usableStubAccounts) AccountUsableAgain(
+	ctx context.Context, runtime, id string, readAt time.Time, serves func(upstream string) bool,
+) (orchestration.EndedCooldown, error) {
+	u.usableCalls++
+	if len(u.usableOut.Models) > 0 || len(u.usableOut.Tasks) > 0 {
+		return u.usableOut, nil
+	}
+
+	return u.Accounts.AccountUsableAgain(ctx, runtime, id, readAt, serves)
+}
+
+// Scenario (issue #2433): UseReset calls AccountUsableAgain when the account has no stored usage_limit row
+// (for example, the rest expired just before the reset), clearing any stale model-wide wait. Also, afterReading
+// logs subscription.cooldown_ended when only Tasks (no Models) are released.
+func TestUseResetWithoutCooldownAndTasksOnlyLogging(t *testing.T) {
+	t.Run("UseReset without stored cooldown calls AccountUsableAgain", func(t *testing.T) {
+		c := newUsedUpClaude(t)
+		ctx := t.Context()
+
+		// Advance past the stored cooldown so AccountCooldown returns false when UseReset starts.
+		c.w.clock.advance(4 * time.Hour)
+		_, cooling, err := c.w.orch.AccountCooldown(ctx, "claude", c.id)
+		require.NoError(t, err)
+		require.False(t, cooling)
+
+		stub := &usableStubAccounts{
+			Accounts:  c.w.orch,
+			usableOut: orchestration.EndedCooldown{Models: []string{"claude-subscription/claude-sonnet-5-5"}},
+		}
+		logs := &lockedBuffer{}
+		vendor := subscription.NewClaude(subscription.ClaudeOptions{
+			AuthBase: c.w.oauth.srv.URL, TokenBase: c.w.oauth.srv.URL, ProfileBase: c.w.oauth.srv.URL,
+		}, c.w.clock)
+		subs := subscription.New(stub, c.w.vault, c.w.clock, slog.New(slog.NewJSONHandler(logs, nil)), vendor)
+
+		c.afterReset(func() { c.answer(0, 40) })
+		_, err = subs.UseReset(ctx, c.id, "req-stale-wait", "")
+		require.NoError(t, err)
+		assert.Equal(t, 1, stub.usableCalls, "UseReset must call AccountUsableAgain when no cooldown row exists")
+		ended := logs.events("subscription.cooldown_ended")
+		require.Len(t, ended, 1)
+		assert.Equal(t, "reset", ended[0]["by"])
+	})
+
+	t.Run("afterReading logs when only Tasks are released", func(t *testing.T) {
+		c := newUsedUpClaude(t)
+		ctx := t.Context()
+		c.w.clock.advance(4 * time.Hour)
+		c.answer(0, 40)
+
+		stub := &usableStubAccounts{
+			Accounts:  c.w.orch,
+			usableOut: orchestration.EndedCooldown{Tasks: []string{"tsk_only_task"}},
+		}
+		logs := &lockedBuffer{}
+		vendor := subscription.NewClaude(subscription.ClaudeOptions{
+			AuthBase: c.w.oauth.srv.URL, TokenBase: c.w.oauth.srv.URL, ProfileBase: c.w.oauth.srv.URL,
+		}, c.w.clock)
+		subs := subscription.New(stub, c.w.vault, c.w.clock, slog.New(slog.NewJSONHandler(logs, nil)), vendor)
+
+		_, err := subs.Limits(ctx, c.id, true)
+		require.NoError(t, err)
+		assert.Equal(t, 1, stub.usableCalls)
+		ended := logs.events("subscription.cooldown_ended")
+		require.Len(t, ended, 1)
+		assert.Equal(t, "reading", ended[0]["by"])
+		assert.Equal(t, []any{"tsk_only_task"}, ended[0]["tasks"])
 	})
 }
