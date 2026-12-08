@@ -240,6 +240,10 @@ func Prompt(d statedb.Dispatch) string {
 		b.WriteString("- Do not start subagents, and do not work outside " + here + ".\n")
 	}
 	b.WriteString(rules)
+	if o.ModelKey != "" {
+		// Issue #2400: a Dispatch's gateway key reaches every gateway model (inference, no reference).
+		b.WriteString("- Other gateway models can be called with the same model gateway key; `GET /v1/models` lists them.\n")
+	}
 
 	// The "Tools" block (issue #723, decisions 2.2 to 2.4): built from the tools the worker gets alone, so it is the
 	// same for every worker with the same tools and sits with the rules, before anything of the task.

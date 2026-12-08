@@ -152,6 +152,10 @@ func (s *Supervisor) publishBranch(ctx context.Context, w *Worker) (string, erro
 	if !githubPushRemote(o) {
 		return "", errors.New("the configured SSH destination does not match this Run's GitHub repository")
 	}
+	if isFork(o) && !o.GitHubApp && o.RepoToken == "" {
+		return "", fmt.Errorf("cannot push to fork %s: the GitHub App is not installed on %s and no %s Connection "+
+			"token is available for this Dispatch", o.PushRepo, o.PushRepo, o.RepoHost)
+	}
 	src, err := s.freshSource(ctx, o)
 	if err != nil {
 		return "", err

@@ -689,3 +689,21 @@ func TestPromptForkUpstreamBaseAndGitLabCommands(t *testing.T) {
 	assert.Contains(t, glPrompt,
 		"glab mr create --target-project team/platform/api --target-branch develop --source-branch fix/mr-12 --yes")
 }
+
+// Scenario (issue #2400): a worker with a model gateway key is told it can call other gateway models with the same key
+// and list them via GET /v1/models; a worker without a gateway key (e.g. agy) is not.
+func TestPromptTellsGatewayWorkerAboutOtherModels(t *testing.T) {
+	t.Parallel()
+
+	const want = "- Other gateway models can be called with the same model gateway key; `GET /v1/models` lists them.\n"
+
+	noKey := offered()
+	assert.NotContains(t, Prompt(noKey), want)
+
+	withKey := offered()
+	withKey.Offer.ModelKey = "hyp_gateway_v1_dispatch"
+	p := Prompt(withKey)
+	assert.Contains(t, p, want)
+	assert.Less(t, strings.Index(p, want), strings.Index(p, "Task (implementer):"),
+		"the gateway models line comes before the task, for the prompt cache")
+}

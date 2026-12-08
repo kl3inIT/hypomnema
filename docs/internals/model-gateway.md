@@ -12,7 +12,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Claude Code workers run through the gateway only.** Claude Code workers do not receive raw Claude subscription
   credentials on a node ([ADR](../decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md)).
 - **Virtual keys are hashed and scoped.** Keys are stored as hashes (`bearertoken`), bound to allowed model names (or
-  `*`), optional expiry, and limits (`key_limits.go`, `key_routing.go`). Undeclared model names are refused.
+  `*`), optional expiry, and limits (`key_limits.go`, `key_routing.go`). Undeclared model names are refused. A
+  Dispatch's key covers every gateway model (`*`, issue #2400), as a chat's key does when the Bot names none; the
+  worker's runtime still starts with the Dispatch's own model, and each request's usage is recorded under the Dispatch
+  with the model actually called. Offline benchmark keys (`AddBenchmarkKey`) remain explicit-only.
 
 ## Routing, adapters, and translation
 

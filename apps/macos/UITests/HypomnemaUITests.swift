@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Opens the built app against the stand-in server the CI job starts (stub-server.py) and takes the screenshots the
@@ -191,25 +192,42 @@ final class HypomnemaUITests: XCTestCase {
         screenshot("21-mac-update-downloading", of: updateWindow(app, button: nil))
 
         // 3. Ready to install: Sparkle's "Install and Relaunch" button.
+        let bundleID = "io.github.kl3init.hypomnema"
         let relaunchButton = app.buttons["Install and Relaunch"].firstMatch
         XCTAssertTrue(relaunchButton.waitForExistence(timeout: 45), "Sparkle ready-to-install button did not appear")
         screenshot("22-mac-update-ready-to-install", of: updateWindow(app, button: "Install and Relaunch"))
+        let oldPIDs = Set(
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
         relaunchButton.click()
 
-        // 4. Reopened on build N+1 (0.2.0, build 2): wait for Sparkle to quit, replace and relaunch.
-        let relaunched = XCUIApplication(bundleIdentifier: "io.github.kl3init.hypomnema")
-        let deadline = Date().addingTimeInterval(60)
+        // 4. Reopened on build N+1 (0.2.0, build 2): wait for Sparkle to quit build N and finish launching build N+1
+        // before creating XCUIApplication(bundleIdentifier:), so XCTest binds directly to the new PID.
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 30), "build N did not quit for Sparkle relaunch")
+        let launchDeadline = Date().addingTimeInterval(60)
+        var relaunchedRunning = false
+        while Date() < launchDeadline {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            let oldExited = running.allSatisfy { !oldPIDs.contains($0.processIdentifier) }
+            let newReady = running.contains { !oldPIDs.contains($0.processIdentifier) && $0.isFinishedLaunching }
+            if oldExited, newReady {
+                relaunchedRunning = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(relaunchedRunning, "build N+1 did not relaunch after Sparkle install")
+
+        let relaunched = XCUIApplication(bundleIdentifier: bundleID)
+        let deadline = Date().addingTimeInterval(30)
         var verified = false
         while Date() < deadline {
-            if relaunched.state == .runningForeground || relaunched.state == .runningBackground {
-                let win = relaunched.windows["connection-window"]
-                if win.waitForExistence(timeout: 5) {
-                    pane("About", of: win).click()
-                    if win.staticTexts["Version 0.2.0 (2)"].waitForExistence(timeout: 5) {
-                        screenshot("23-mac-reopened-new-version", of: win)
-                        verified = true
-                        break
-                    }
+            let win = relaunched.windows["connection-window"]
+            if win.waitForExistence(timeout: 5) {
+                pane("About", of: win).click()
+                if win.staticTexts["Version 0.2.0 (2)"].waitForExistence(timeout: 5) {
+                    screenshot("23-mac-reopened-new-version", of: win)
+                    verified = true
+                    break
                 }
             }
             Thread.sleep(forTimeInterval: 1)

@@ -75,6 +75,34 @@ func TestTheOfferNamesTheTasksBranches(t *testing.T) {
 	assert.Contains(t, brief, "a git worktree of nhuxuanviet/hypomnema on branch hyp/tsk_4, started from hyp/tsk_5h23")
 }
 
+// Scenario (issue #2376): a fork fix round whose offer has neither the GitHub App installed on the fork nor a host
+// Connection token must fail clearly before invoking git push, never pushing with an empty token or as upstream.
+func TestPublishBranchRefusesForkWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	sup := newTestSupervisor(t, &Supervisor{})
+	w := &Worker{
+		offer: nodeproto.Offer{
+			TaskID:     "tsk_fork",
+			Repo:       "kl3inIT/hypomnema",
+			RepoHost:   "github.com",
+			RepoKind:   "github",
+			Base:       "main",
+			PushRepo:   "nhuxuanviet/hypomnema",
+			PushBranch: "hyp/tsk_5h23",
+			StartFrom:  "hyp/tsk_5h23",
+			Worktree:   t.TempDir(),
+		},
+	}
+
+	_, err := sup.publishBranch(t.Context(), w)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nhuxuanviet/hypomnema")
+	assert.Contains(t, err.Error(), "GitHub App")
+	assert.Contains(t, err.Error(), "Connection")
+	assert.NotContains(t, err.Error(), "git command while publishing")
+}
+
 const gitRunTimeout = 30 * time.Second
 
 // gitRun runs git in dir as the test's own setup, with an identity of its own and a per-command deadline.

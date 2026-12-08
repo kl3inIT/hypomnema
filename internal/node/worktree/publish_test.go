@@ -3,12 +3,14 @@ package worktree
 import (
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 func TestPublishOnlyAttestsAnAcceptedBranchUpdate(t *testing.T) {
@@ -112,4 +114,61 @@ func TestNonFastForwardDoesNotMistakeHostPolicyForDivergence(t *testing.T) {
 	assert.True(t, nonFastForward("!\t"+refspec+"\t[rejected] (fetch first)\n", refspec))
 	assert.True(t, nonFastForward("!\t"+refspec+"\t[rejected] (non-fast-forward)\n", refspec))
 	assert.False(t, nonFastForward("!\t"+refspec+"\t[remote rejected] (pre-receive hook declined)\n", refspec))
+}
+
+// Scenario (issue #2376): when the host refuses a push (for example because merging main touched .github/workflows/
+// and the GitHub App token lacks workflows permission, or because a fork push was denied), Publish surfaces the
+// host's refusal plainly instead of hiding stderr behind "exit status 1".
+func TestPublishReportsWorkflowPermissionAndRemoteRefusals(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell pre-receive hook fixture")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+
+	for _, tc := range []struct {
+		name       string
+		hookStderr string
+		wantAll    []string
+	}{
+		{
+			name: "github app workflow permission refusal",
+			hookStderr: "refusing to allow a GitHub App to create or update workflow " +
+				"`.github/workflows/ci.yml` without `workflows` permission",
+			wantAll: []string{".github/workflows/", "workflow", "ci.yml"},
+		},
+		{
+			name:       "remote permission refusal",
+			hookStderr: "Permission to nhuxuanviet/hypomnema.git denied to kl3inIT.",
+			wantAll:    []string{"Permission to nhuxuanviet/hypomnema.git denied to kl3inIT."},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			origin(t, root)
+			remote := filepath.Join(root, "kl3inIT", "second-bite")
+			bare := filepath.Join(root, "host.git")
+			run(t, root, "clone", "-q", "--bare", remote, bare)
+			run(t, bare, "branch", "hyp/tsk_old", "main")
+
+			hookPath := filepath.Join(bare, "hooks", "pre-receive")
+			hookScript := "#!/bin/sh\ncat >&2 <<'EOF'\n" + tc.hookStderr + "\nEOF\nexit 1\n"
+			require.NoError(t, platform.WriteExecutable(hookPath, hookScript))
+
+			worktree := filepath.Join(root, "worker")
+			src := Source{URL: bare, Repo: githost.Repo{Host: githost.GitHubHost, Path: "kl3inIT/second-bite"}}
+			maker := Maker{Root: filepath.Join(root, "node")}
+			require.NoError(t, maker.Ensure(t.Context(), src, "hyp/tsk_old", "tsk_new", worktree))
+			run(t, worktree, "commit", "-q", "--allow-empty", "-m", "merge main")
+
+			_, err := Publish(t.Context(), src, worktree, "tsk_new", "hyp/tsk_old")
+			require.Error(t, err)
+			for _, want := range tc.wantAll {
+				assert.Contains(t, err.Error(), want)
+			}
+		})
+	}
 }

@@ -43,7 +43,7 @@ type Gateway struct {
 	ContextWindow int64
 	MaxOutput     int64
 	// Others are the other models the key may use, which a file for the owner names beside Model (Connect a tool,
-	// issue #907); a worker's key is good for its model alone, so its files name that one.
+	// issue #907); a worker's runtime starts with its Dispatch's own model, so its files name that one.
 	Others []Model
 }
 

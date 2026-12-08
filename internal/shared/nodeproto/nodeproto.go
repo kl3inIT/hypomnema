@@ -1003,8 +1003,8 @@ type Offer struct {
 	RepoSSHURL string `json:"repo_ssh_url,omitempty"`
 	// ModelKey is the model gateway's key for this Dispatch, when AccountRef
 	// is "gateway": the worker's CLI calls <control plane URL>/v1 with it (a
-	// Claude Code worker its /v1/messages), for the offer's Model only. It is made as the offer is sent and revoked when
-	// the Dispatch settles; the node keeps it with the offer until then.
+	// Claude Code worker its /v1/messages), reaching every gateway model (issue #2400). It is made as the offer is sent
+	// and revoked when the Dispatch settles; the node keeps it with the offer until then.
 	ModelKey string `json:"model_key,omitempty"`
 	// ModelAPI is the wire a worker that can choose one speaks to the gateway for the model: "anthropic-messages"
 	// for a Claude subscription's, "openai-responses" for a Codex subscription's, empty for chat (issue #549).

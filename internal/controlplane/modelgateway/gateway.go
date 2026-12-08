@@ -159,8 +159,9 @@ func (k Key) OwnerMade() bool {
 const keyPrefixLength = len("hyp_gateway_v1_") + 6
 
 // Allows reports whether the key may use a model.
+// A Dispatch's key reaches every gateway model (issue #2400), including live keys issued before that change.
 func (k Key) Allows(model string) bool {
-	return slices.Contains(k.Models, AllModels) || slices.Contains(k.Models, model)
+	return k.DispatchID != "" || slices.Contains(k.Models, AllModels) || slices.Contains(k.Models, model)
 }
 
 // Endpoint is a kind of request a key may make besides chat (issue #664), as OmniRoute's
@@ -787,7 +788,7 @@ func (s *Service) AddBenchmarkKey(
 	})
 }
 
-// AddDispatchKey makes a key for the Dispatch's model and returns its secret.
+// AddDispatchKey makes a key for a Dispatch, good for every gateway model (issue #2400), and returns its secret.
 // Each resend gets a new key. Earlier keys stay live because the node keeps
 // the first offer it stored for the Dispatch (issue #1500).
 func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) (string, error) {
@@ -798,7 +799,7 @@ func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) 
 	// The name is only for the owner's list; the dispatch is what finds the key.
 	name := strings.ToLower(strings.ReplaceAll(s.newID("dispatch"), "_", "-"))
 
-	_, secret, err := s.addKey(ctx, name, []string{model}, keyOwner{dispatchID: dispatchID})
+	_, secret, err := s.addKey(ctx, name, []string{AllModels}, keyOwner{dispatchID: dispatchID})
 
 	return secret, err
 }

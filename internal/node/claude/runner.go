@@ -219,9 +219,9 @@ const gatewayAccount = "gateway"
 // conversation, which Claude Code gives a subscription of its own but not a
 // gateway's credential (prompt-caching: "set promptCacheTtl to 1h"; omp's
 // getCacheControl gives a subscription the hour too); subagents keep Claude
-// Code's five minutes, as CLIProxyAPI leaves them. The key is good for the
-// offer's model alone, so every model Claude Code names by family is pinned
-// to it (llm-gateway-connect: pin ANTHROPIC_DEFAULT_*_MODEL). There is no
+// Code's five minutes, as CLIProxyAPI leaves them. Every model Claude Code
+// names by family is pinned to the offer's model so the runtime stays on the
+// Dispatch's own model (llm-gateway-connect: pin ANTHROPIC_DEFAULT_*_MODEL). There is no
 // other way: no subscription token comes to the node (issue #381,
 // docs/decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md).
 func (rt *ClaudeRuntime) credentials(o nodeproto.Offer) ([]string, error) {

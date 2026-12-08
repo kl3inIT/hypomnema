@@ -39,7 +39,7 @@ func (d dispatchKeys) AgentKey(ctx context.Context, dispatchID string, uses []st
 	return secret, true
 }
 
-// Key returns a new key for a Dispatch, good for its model only.
+// Key returns a new key for a Dispatch, good for every gateway model (issue #2400).
 func (d dispatchKeys) Key(ctx context.Context, dispatchID, model string) (string, bool) {
 	secret, err := d.gateway.AddDispatchKey(ctx, dispatchID, model)
 	if err != nil {

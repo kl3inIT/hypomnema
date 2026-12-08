@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -18,7 +19,7 @@ func Publish(ctx context.Context, src Source, path, taskID, target string) (stri
 	if target == "" {
 		target = Branch(taskID)
 	}
-	head, err := publishGit(ctx, path, nil, "rev-parse", "--verify", "refs/heads/"+Branch(taskID)+"^{commit}")
+	head, _, err := publishGit(ctx, path, nil, "rev-parse", "--verify", "refs/heads/"+Branch(taskID)+"^{commit}")
 	if err != nil {
 		return "", err
 	}
@@ -26,7 +27,7 @@ func Publish(ctx context.Context, src Source, path, taskID, target string) (stri
 	if _, err := hex.DecodeString(sha); len(sha) != 40 || err != nil {
 		return "", fmt.Errorf("expected the branch's GitHub commit SHA")
 	}
-	objects, err := publishGit(ctx, path, nil, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	objects, _, err := publishGit(ctx, path, nil, "rev-parse", "--path-format=absolute", "--git-path", "objects")
 	if err != nil {
 		return "", err
 	}
@@ -35,13 +36,13 @@ func Publish(ctx context.Context, src Source, path, taskID, target string) (stri
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
-	if _, err := publishGit(ctx, scratch, nil, "init", "--bare", "--template=", "--object-format=sha1"); err != nil {
+	if _, _, err := publishGit(ctx, scratch, nil, "init", "--bare", "--template=", "--object-format=sha1"); err != nil {
 		return "", err
 	}
 	env := append(append([]string{}, src.Env...),
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strings.TrimSpace(objects), "LC_ALL=C")
 	branch := "refs/heads/" + target
-	output, err := publishGit(ctx, scratch, env, "-c", "http.followRedirects=false",
+	output, stderr, err := publishGit(ctx, scratch, env, "-c", "http.followRedirects=false",
 		"push", "--porcelain", "--no-verify", "--no-follow-tags",
 		"--recurse-submodules=no", "--", src.URL, sha+":"+branch)
 	if err != nil {
@@ -49,6 +50,17 @@ func Publish(ctx context.Context, src Source, path, taskID, target string) (stri
 			return "", fmt.Errorf("the host refused the push because %s has commits your branch does not have "+
 				"(it moved meanwhile): run `git fetch origin %s && git merge FETCH_HEAD`, resolve and commit any "+
 				"conflicts, then publish again; the push is never forced", target, branch)
+		}
+		if reason, ok := workflowPermissionRefused(output, stderr); ok {
+			// GitHub requires the explicit `workflows` App permission (or `workflow` PAT/OAuth scope) to push
+			// commits touching .github/workflows/, including merges of an upstream base that changed a workflow
+			// (issue #2376). Report the refusal plainly instead of escalating credentials.
+			return "", fmt.Errorf("the host refused the push because it creates or updates a file under "+
+				".github/workflows/ without workflow permission (this also happens when merging a base branch that "+
+				"changed a workflow): %s", reason)
+		}
+		if detail := pushErrorDetail(output, stderr); detail != "" {
+			return "", fmt.Errorf("the host refused the push: %s (%w)", detail, err)
 		}
 		return "", err
 	}
@@ -79,16 +91,59 @@ func nonFastForward(output, refspec string) bool {
 	return false
 }
 
-// publishGit returns git's standard output, also when it fails: a refused push says why there.
+func workflowPermissionRefused(output, stderr string) (string, bool) {
+	for _, stream := range []string{stderr, output} {
+		for line := range strings.SplitSeq(stream, "\n") {
+			trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "remote:"))
+			lower := strings.ToLower(trimmed)
+			if strings.Contains(lower, "refusing to allow") && strings.Contains(lower, "create or update workflow") {
+				return trimmed, true
+			}
+		}
+	}
+	return "", false
+}
+
+const maxPushErrorBytes = 512
+
+func pushErrorDetail(output, stderr string) string {
+	var parts []string
+	for line := range strings.SplitSeq(stderr, "\n") {
+		trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "remote:"))
+		if trimmed == "" || strings.HasPrefix(trimmed, "To ") || strings.HasPrefix(trimmed, "! [") {
+			continue
+		}
+		parts = append(parts, trimmed)
+	}
+	if len(parts) == 0 {
+		for line := range strings.SplitSeq(output, "\n") {
+			flag, rest, _ := strings.Cut(line, "\t")
+			if flag == "!" && rest != "" {
+				parts = append(parts, strings.TrimSpace(rest))
+			}
+		}
+	}
+	detail := strings.Join(parts, "; ")
+	if len(detail) > maxPushErrorBytes {
+		return detail[:maxPushErrorBytes] + "..."
+	}
+	return detail
+}
+
+// publishGit returns git's stdout and stderr, also when it fails: a refused push says why there.
 //
 //nolint:gosec // the node fixes the commands, ref and remote
-func publishGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+func publishGit(ctx context.Context, dir string, env []string, args ...string) (string, string, error) {
 	cmd := exec.CommandContext(ctx, "git", append(gitOptions(true), args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	out, err := cmd.Output()
 	if err != nil {
-		return string(out), fmt.Errorf("git command while publishing: %w", err)
+		var stderr string
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			stderr = string(exit.Stderr)
+		}
+		return string(out), stderr, fmt.Errorf("git command while publishing: %w", err)
 	}
-	return string(out), nil
+	return string(out), "", nil
 }
