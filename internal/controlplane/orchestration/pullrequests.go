@@ -567,7 +567,8 @@ func (s *Service) noteSummaryRejected(dispatchID, url string) {
 //     Coder gitsync / Orca / t3code / Hermes, issue #1168).
 //  2. Head commit matches a completed git_push effect or a commit entry in the report's evidence.
 //  3. The PR/MR was created during the Task's execution window by the git account of the worker's Connection
-//     (inference for stored reports of shell-pushed MRs in other repositories where no git_push effect exists).
+//     (inference for stored reports of shell-pushed MRs in other repositories where no git_push effect exists),
+//     provided its head branch and commit do not belong to another Task (issue #2347).
 func (s *Service) taskOwnsSummaryRequest(ctx context.Context, f FollowedRequest, st githost.RequestState,
 ) (bool, error) {
 	q := s.read()
@@ -656,11 +657,48 @@ func (s *Service) taskOwnsSummaryRequest(ctx context.Context, f FollowedRequest,
 		return false, err
 	}
 
-	if workerAccount != "" {
-		return st.Author != "" && strings.EqualFold(st.Author, workerAccount), nil
+	if workerAccount != "" && (st.Author == "" || !strings.EqualFold(st.Author, workerAccount)) {
+		return false, nil
 	}
 
-	return true, nil
+	otherOwns, err := anotherTaskOwnsHead(ctx, q, f, st.Branch, head)
+	if err != nil {
+		return false, err
+	}
+
+	return !otherOwns, nil
+}
+
+// anotherTaskOwnsHead reports whether branch or head belongs to another Task's push branch or completed git_push
+// effects, so a concurrent Task sharing the same git account cannot claim a cited PR/MR under rule 3 (issue #2347).
+func anotherTaskOwnsHead(ctx context.Context, q *store.Queries, f FollowedRequest, branch, head string) (bool, error) {
+	if otherID, ok := strings.CutPrefix(branch, "hyp/"); ok && otherID != "" && otherID != f.TaskID {
+		other, err := q.GetTask(ctx, otherID)
+		if err == nil && pushBranchOf(other) == branch {
+			return true, nil
+		}
+
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("reading task %s to check branch ownership: %w", otherID, err)
+		}
+	}
+
+	if branch == "" && head == "" {
+		return false, nil
+	}
+
+	owned, err := q.AnotherTaskOwnsBranchOrCommit(ctx, store.AnotherTaskOwnsBranchOrCommitParams{
+		TaskID:   f.TaskID,
+		RunID:    f.RunID,
+		RepoHost: f.Repo.Host,
+		Branch:   branch,
+		Sha:      head,
+	})
+	if err != nil {
+		return false, fmt.Errorf("checking whether another task owns %s (%s): %w", branch, head, err)
+	}
+
+	return owned, nil
 }
 
 // workerGitAccount returns the git host username/login of the Connection used for repo (falling back to the Run's
@@ -1570,6 +1608,10 @@ func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskP
 
 			if st.Base != "" && st.MergeCommit != "" {
 				payload["base"], payload["merge_commit"] = st.Base, strings.ToLower(st.MergeCommit)
+				if hint := requestOnHost(row.URL, githost.Repo{Host: row.Host, Path: row.Repo},
+					registeredKind(ctx, q)); hint != nil && hint.Repo.Path != "" {
+					payload["repo"] = hint.Repo.Path
+				}
 			}
 
 			if err := s.inbox.CloseMergedReviewStallsTx(ctx, q, now, row.URL); err != nil {

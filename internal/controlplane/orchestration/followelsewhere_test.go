@@ -468,3 +468,81 @@ func TestOnlyTheEvidencesMergeRequestsAreReviewed(t *testing.T) {
 	assert.Equal(t, 0, w.reviewsOf(deploy, secondHead))
 	assert.Len(t, w.reviews(), 1)
 }
+
+// Scenario (issue #2347, P1): two concurrent Tasks share one default GitLab Connection (same author) and overlap in
+// time. Task A opens its own MR and cites Task B's MR (on B's push branch) and Task C's MR (on a custom branch C
+// pushed via git_push) in its summary before B or C reports. Only A's own MR gets a reviewer under A; B's MR gets its
+// reviewer only once B reports.
+func TestConcurrentTaskCitedMergeRequestOnSharedAccountIsNotReviewed(t *testing.T) {
+	t.Parallel()
+
+	const (
+		infraRepo  = "mobility/infrastructure"
+		thirdHead  = "cccccccccccccccccccccccccccccccccccccccc"
+		customHead = "feat/task-c-custom"
+	)
+
+	w := newGitLabWorld(t)
+	tasks := w.tasks(
+		NewTask{Ref: "task-a", Profile: "implementer", Kind: "broad", Spec: "Implement A."},
+		NewTask{Ref: "task-b", Profile: "implementer", Kind: "broad", Spec: "Implement B."},
+		NewTask{Ref: "task-c", Profile: "implementer", Kind: "broad", Spec: "Implement C."},
+	)
+	taskA, taskB, taskC := tasks[0], tasks[1], tasks[2]
+
+	_, cA := w.start(taskA.ID)
+	_, cB := w.start(taskB.ID)
+	dC, _ := w.start(taskC.ID)
+
+	w.advance(time.Minute)
+
+	mrA := mrURL(cdpRepo, 101)
+	mrB := mrURL(cdpRepo, 102)
+	mrC := mrURL(infraRepo, 103)
+
+	w.host.set(cdpRepo, 101, fakeMR{
+		branch: TaskPushBranch(taskA.ID, ""), head: firstHead, state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+	w.host.set(cdpRepo, 102, fakeMR{
+		branch: TaskPushBranch(taskB.ID, ""), head: secondHead, state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+	w.host.set(infraRepo, 103, fakeMR{
+		branch: customHead, head: thirdHead, state: "opened", pipeline: "success",
+		author: workerLogin, createdAt: w.clock.Now(),
+	})
+
+	// Task C pushed customHead at thirdHead via git_push before Task A finishes.
+	require.NoError(t, w.s.write(t.Context(), func(q *store.Queries, now int64) error {
+		return q.RecordPublishedHead(t.Context(), store.RecordPublishedHeadParams{
+			DispatchID: dC.ID, Branch: customHead, Sha: nullString(thirdHead), Now: now,
+		})
+	}))
+
+	w.advance(time.Minute)
+
+	// Task A finishes before B or C reports, citing both B's and C's MRs in its summary.
+	doneA := success("Opened " + mrA + "; depends on " + mrB + " and coordinates with " + mrC + ".")
+	doneA.Result.Evidence = []Evidence{{Kind: "commit", Ref: firstHead}}
+	require.NoError(t, w.finish(cA, doneA))
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(mrA, firstHead), "Task A's own MR gets a reviewer")
+	assert.Equal(t, 0, w.reviewsOf(mrB, secondHead), "Task B's MR cited by A must not be reviewed under A")
+	assert.Equal(t, 0, w.reviewsOf(mrC, thirdHead), "Task C's MR pushed by C and cited by A must not be reviewed under A")
+	assert.Len(t, w.reviews(), 1)
+
+	// Once Task B finishes and reports its own MR, it gets reviewed.
+	doneB := success("Opened " + mrB + ".")
+	doneB.Result.Evidence = []Evidence{{Kind: "commit", Ref: secondHead}}
+	require.NoError(t, w.finish(cB, doneB))
+
+	w.follow()
+	w.follow()
+
+	assert.Equal(t, 1, w.reviewsOf(mrB, secondHead), "Task B's MR gets its reviewer once B reports")
+	assert.Len(t, w.reviews(), 2)
+}
