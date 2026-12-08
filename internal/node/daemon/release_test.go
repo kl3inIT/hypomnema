@@ -116,6 +116,38 @@ func TestAHelloReleaseNeverAsksTheRunnerToStop(t *testing.T) {
 	assert.ErrorIs(t, runner.canceledBy(), ErrReleased, "the start knows a release canceled it, and kills no scope")
 }
 
+// Scenario (issue #1716): when daemon shutdown arrives while a Release is canceling a Start that is already past
+// launch, startAccepted must still call runner.Release after Start returns so the late reader is cleaned up.
+func TestAHelloReleaseDuringShutdownStillReleasesLateReader(t *testing.T) {
+	t.Parallel()
+
+	base, shutdown := context.WithCancel(t.Context())
+	defer shutdown()
+
+	runner := &callRunner{starting: make(chan struct{})}
+	d := New(Config{}, openState(t), runner, slog.New(slog.DiscardHandler))
+	d.base = base
+	h := statedb.Dispatch{ID: "dsp_late", State: statedb.StateAccepted, Epoch: 1}
+
+	d.start(h)
+	select {
+	case <-runner.starting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start did not begin")
+	}
+
+	// Simulate shutdown arriving right as dispose issues Release.
+	d.mu.Lock()
+	d.released[h.ID] = true
+	d.mu.Unlock()
+	shutdown()
+	d.starting.Wait()
+
+	assert.Contains(t, runner.seen(), "release",
+		"runner.Release must run after Start returns even when daemon shutdown canceled d.base")
+	assert.NotContains(t, runner.seen(), "stop")
+}
+
 // Scenario (issue #1705, D2c and I2): the runner learns why its start was canceled. Only a stop the control plane
 // asked lets it roll the launch back in the Dispatch's scope; a release, above, and the daemon's shutdown do not.
 func TestAStartKnowsWhatCanceledIt(t *testing.T) {
