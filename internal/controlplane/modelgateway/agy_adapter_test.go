@@ -52,6 +52,8 @@ type agyNodes struct {
 	script func(node string, req nodeproto.AgyRequest) []nodeproto.AgyEvent
 	// hold, when set, keeps each turn's first event until it is closed.
 	hold chan struct{}
+	// onNext, when set, runs before returning event index read (0-based).
+	onNext func(read int)
 
 	opened   map[string]int
 	requests []nodeproto.AgyRequest
@@ -139,6 +141,13 @@ func (s *agyStream) Next(ctx context.Context) (nodeproto.AgyEvent, error) {
 		case <-ctx.Done():
 			return nodeproto.AgyEvent{}, ctx.Err()
 		}
+	}
+
+	s.nodes.mu.Lock()
+	onNext := s.nodes.onNext
+	s.nodes.mu.Unlock()
+	if onNext != nil {
+		onNext(s.read)
 	}
 
 	if s.read >= len(s.events) {
@@ -1248,4 +1257,78 @@ func TestAConversationsTurnsGoToTheNodeThatKeepsItsSession(t *testing.T) {
 	assert.Equal(t, 1, nodes.count("nod_a"), "another conversation goes to the freer node")
 	assert.True(t, strings.HasPrefix(nodes.lastRequest(t).Session, "key:"),
 		"without a key of the client's, the conversation is the gateway key's: %q", nodes.lastRequest(t).Session)
+}
+
+// Scenario (issue #2329): a Claude Messages client's X-Claude-Code-Session-Id is forwarded to agy so its turns stay
+// on the same conversation and node.
+func TestAMessagesClientForwardsItsSessionToAgy(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_b"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+	reqBody := `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`
+
+	status, _, body := g.send(t, "/v1/messages", reqBody,
+		"Authorization", "Bearer "+g.key,
+		"X-Claude-Code-Session-Id", "claude-sess-1")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "claude-sess-1", nodes.lastRequest(t).Session)
+
+	nodes.mu.Lock()
+	nodes.nodes = []string{"nod_a", "nod_b"}
+	nodes.mu.Unlock()
+
+	status, _, body = g.send(t, "/v1/messages", reqBody,
+		"Authorization", "Bearer "+g.key,
+		"X-Claude-Code-Session-Id", "claude-sess-1")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, nodes.count("nod_b"), "the same Claude session stays on its node")
+	assert.Equal(t, 0, nodes.count("nod_a"))
+
+	status, _, body = g.send(t, "/v1/messages", reqBody,
+		"Authorization", "Bearer "+g.key,
+		"X-Claude-Code-Session-Id", "claude-sess-2")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "claude-sess-2", nodes.lastRequest(t).Session)
+	assert.Equal(t, 1, nodes.count("nod_a"), "another Claude session goes to the freer node")
+}
+
+// Scenario (issue #2329): a turn that streams longer than agy's idle TTL refreshes node affinity on completion, so
+// the next turn still returns to the node holding the warm worker and its session.
+func TestALongAgyTurnRefreshesNodeAffinityAtCompletion(t *testing.T) {
+	t.Parallel()
+
+	clock := newTestClock()
+	advanced := false
+	nodes := &agyNodes{
+		nodes:  []string{"nod_b"},
+		script: answers(helloTurn...),
+		onNext: func(read int) {
+			if read == 1 && !advanced {
+				advanced = true
+				clock.Advance(6 * time.Minute)
+			}
+		},
+	}
+	backend, _ := cloudCode(t, stream(geminiEvents...))
+	g := newClockedAntigravityGateway(t, clock, backend, modelgateway.Config{
+		Subscriptions: &agyAccount{},
+		Agy:           nodes,
+	})
+
+	status, _, body := g.call(t, g.key, askFlash+`,"stream":true,"prompt_cache_key":"chat-long"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.True(t, advanced)
+
+	nodes.mu.Lock()
+	nodes.nodes = []string{"nod_a", "nod_b"}
+	nodes.mu.Unlock()
+
+	// One minute after turn completion (7 minutes after first event): worker is still warm on nod_b.
+	clock.Advance(time.Minute)
+
+	status, _, body = g.call(t, g.key, askFlash+`,"prompt_cache_key":"chat-long"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, nodes.count("nod_b"), "affinity was refreshed at turn completion")
+	assert.Equal(t, 0, nodes.count("nod_a"))
 }

@@ -170,9 +170,12 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 		onEvent(ev)
 	})
 	if err != nil {
-		l.dirty = ctx.Err() == nil
-		// The session holds part of a turn the client never got whole: it is not gone on with.
-		l.entry.forget(ctx, sid)
+		if ctx.Err() == nil {
+			l.dirty = true
+		} else {
+			// The session holds part of a turn the client never got whole: it is not gone on with.
+			l.entry.forget(ctx, sid)
+		}
 
 		return err
 	}

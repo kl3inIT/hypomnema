@@ -277,7 +277,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 				*chosen = &translated
 			}
 
-			resp, err = s.send(attempt, chatCall{req: **chosen, keyID: call.keyID, model: model.Name}, a.target)
+			resp, err = s.send(attempt, chatCall{
+				req: **chosen, keyID: call.keyID, model: model.Name, session: call.session,
+			}, a.target)
 		}
 
 		if first != nil {

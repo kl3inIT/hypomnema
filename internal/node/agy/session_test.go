@@ -1,8 +1,11 @@
 package agy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -206,4 +209,51 @@ func TestServeClosesTheLeastRecentlyUsedSessionPastTheBound(t *testing.T) {
 	again := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-0", user("question 0"), assistant(first),
 		user("follow-up 0"))))
 	assert.NotEqual(t, first, again, "the closed session is not gone on with")
+}
+
+// Scenario (issue #2329): a turn that fails with a worker-dirtying error skips session/close because release kills
+// the worker immediately; a client cancellation keeps the worker alive and still closes the half-finished session.
+func TestServeDirtyWorkerSkipsSessionClose(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	require.NoError(t, os.WriteFile(gate, []byte("go"), 0o600))
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	s, log := newTestService(t, "gate")
+
+	first := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-a", user("first"))))
+	require.Equal(t, "working", first)
+
+	failed := serve(t, s, t.Context(), sessionTurn(t, "chat-a", user("first"), assistant(first), user("QUOTA")))
+	require.NotEmpty(t, failed)
+	require.Equal(t, nodeproto.AgyFailed, failed[len(failed)-1].Kind)
+
+	assert.NotContains(t, readLog(t, log), "close s-1", "a dirty worker is killed directly without session/close")
+}
+
+func TestServeCanceledTurnStillClosesHeldSession(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	require.NoError(t, os.WriteFile(gate, []byte("go"), 0o600))
+	t.Setenv("FAKE_AGY_GATE", gate)
+
+	s, log := newTestService(t, "gate")
+
+	first := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-a", user("first"))))
+	require.Equal(t, "working", first)
+
+	require.NoError(t, os.Remove(gate))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	err := s.Serve(ctx, sessionTurn(t, "chat-a", user("first"), assistant(first), user("second")),
+		func(ev nodeproto.AgyEvent) error {
+			if ev.Kind == nodeproto.AgyText {
+				cancel()
+			}
+
+			return nil
+		})
+	require.ErrorIs(t, err, context.Canceled)
+
+	assert.Contains(t, readLog(t, log), "close s-1", "a canceled turn keeps the worker and closes the session")
 }

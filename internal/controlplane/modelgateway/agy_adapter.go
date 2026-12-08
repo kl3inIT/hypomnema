@@ -345,7 +345,7 @@ func (s *Server) agyServe(
 
 		s.agy.serve(node, token.AccountID, session, s.svc.clock.Now())
 
-		resp, err := s.agyAnswer(ctx, call, token, node, stream, first)
+		resp, err := s.agyAnswer(ctx, call, token, node, session, stream, first)
 
 		return resp, nil, err
 	}
@@ -400,7 +400,8 @@ func (s *Server) agyCredentials(ctx context.Context, token AccountToken) (nodepr
 
 // agyAnswer is the answer of a turn whose first event came: the node's events as a stream the translation reads.
 func (s *Server) agyAnswer(
-	ctx context.Context, call chatCall, token AccountToken, node string, stream AgyStream, first nodeproto.AgyEvent,
+	ctx context.Context, call chatCall, token AccountToken, node, session string, stream AgyStream,
+	first nodeproto.AgyEvent,
 ) (*http.Response, error) {
 	reader, writer := io.Pipe()
 
@@ -454,8 +455,13 @@ func (s *Server) agyAnswer(
 			stream.Close()
 			s.agy.leave(node, token.AccountID)
 		},
-		opened:    func() { s.accountState.served(token.AccountID) },
-		succeeded: func() { s.antigravityVerified(ctx, token) },
+		opened: func() { s.accountState.served(token.AccountID) },
+		succeeded: func() {
+			// Refresh node affinity at turn completion so a long streaming turn does not expire its affinity
+			// before the node's own worker idle timer starts at release (issue #2329).
+			s.agy.serve(node, token.AccountID, session, s.svc.clock.Now())
+			s.antigravityVerified(ctx, token)
+		},
 		refusal: func(rest bool) *http.Response {
 			f := t.failure
 			if f == nil {
