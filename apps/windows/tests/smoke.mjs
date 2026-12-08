@@ -324,9 +324,58 @@ function trayMenuShot(name) {
 }
 
 // Chooses an item of the tray menu by its access key, the first letter of its title (tray.rs, access_key).
+// Runs in a single PowerShell process and verifies the Win32 popup menu (#32768) opens before sending the key
+// and closes after, avoiding focus loss from spawning a second PowerShell process or a concurrent tray rebuild.
 function trayClick(title) {
-  powershell(OPEN_TRAY_MENU);
-  powershell(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${title[0].toLowerCase()}')`);
+  const key = title[0].toLowerCase();
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+${user32}
+$A = [Windows.Automation.AutomationElement]
+function Find($type, $pattern) {
+  $found = $A::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,
+    (New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, $type)))
+  foreach ($b in $found) { if ($b.Current.Name -match $pattern) { return $b } }
+}
+function Click($element, $down, $up) {
+  $r = $element.Current.BoundingRectangle
+  [void][U.W]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+  [U.W]::mouse_event($down, 0, 0, 0, [System.UIntPtr]::Zero)
+  [U.W]::mouse_event($up, 0, 0, 0, [System.UIntPtr]::Zero)
+}
+function PopupOpen { [U.W]::FindWindow('#32768', [NullString]::Value) -ne [IntPtr]::Zero }
+function WaitPopup($wanted, $ms) {
+  $deadline = (Get-Date).AddMilliseconds($ms)
+  while ((Get-Date) -lt $deadline) {
+    if ((PopupOpen) -eq $wanted) { return $true }
+    Start-Sleep -Milliseconds 50
+  }
+  return ((PopupOpen) -eq $wanted)
+}
+$Button = [Windows.Automation.ControlType]::Button
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+  $icon = Find $Button '^Hypomnema($| )'
+  if (-not $icon) {
+    $chevron = Find $Button '(?i)show hidden icons'
+    if (-not $chevron) { throw 'no tray icon and no hidden-icons button' }
+    $chevron.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Milliseconds 800
+    $icon = Find $Button '^Hypomnema($| )'
+  }
+  if (-not $icon) { throw 'the tray icon is not found' }
+  Click $icon 0x0008 0x0010
+  if (WaitPopup $true 2000) {
+    Start-Sleep -Milliseconds 100
+    [System.Windows.Forms.SendKeys]::SendWait('${key}')
+    if (WaitPopup $false 1500) { exit 0 }
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')
+    [void](WaitPopup $false 500)
+  }
+  Start-Sleep -Milliseconds 300
+}
+throw 'the tray menu did not accept access key ${key}'
+`;
+  powershell(script);
   console.log(`ok: chose "${title}" in the tray menu`);
 }
 
@@ -635,6 +684,8 @@ await waitFor("the Node says it is offline", () => readStatus()?.connected === f
 trayMenuShot("24-node-reconnecting");
 lab = await startNode("8443", "front.mjs", new URL(LAB).port, new URL(CONTROL_PLANE).port);
 status = await waitFor("the Node reconnects", () => (readStatus()?.connected ? readStatus() : null));
+// Let follow_node's 500ms ticker finish rebuilding the tray menu before opening it.
+await sleep(1000);
 
 // 22. Stop: the Node ends and stays stopped.
 trayClick("Stop the Node");
