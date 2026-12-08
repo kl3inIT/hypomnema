@@ -216,6 +216,26 @@ func resolveRoleEntry(ctx context.Context, q *store.Queries, version store.Profi
 	return r, err
 }
 
+// resolveFirstRoleEntry resolves the first served entry of chain from start, skipping entries whose model is no
+// longer served (profilestore.ErrRoleEntry) so a retired primary advances to a served backup (issue #1715; OmniRoute
+// open-sse/services/combo/executeTargetGates.ts:373-405, OpenClaw docs/concepts/model-failover.md:16-18). When every
+// entry is unavailable, it returns the first entry's error.
+func resolveFirstRoleEntry(ctx context.Context, q *store.Queries, version store.ProfileVersion, task store.Task,
+	chain []profilestore.RoleEntry, start int,
+) (resolved, error) {
+	var firstErr error
+	for index := start; index < len(chain); index++ {
+		r, err := resolveRoleEntry(ctx, q, version, task, chain, index)
+		if !errors.Is(err, profilestore.ErrRoleEntry) {
+			return r, err
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return resolved{}, firstErr
+}
+
 // currentChain is the chain a Task that ran down one takes now (issue #1446): its role's routing as it is now, without
 // its author's vendor and within what the owner pinned (chosenRoleChain), or its profile's current fallbacks. version
 // is the profile version its last Dispatch ran; the one returned is what the chain's entries run with: that version
@@ -364,10 +384,22 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	case len(current) == 0:
 		r, err = resolveNew(ctx, q, task, currentVersion)
 	default:
-		r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, max(at, 0))
-		if errors.Is(err, profilestore.ErrRoleEntry) && at > 0 {
-			at = -1
-			r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, 0)
+		if roleRouted(version, task) {
+			r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, max(at, 0))
+			if errors.Is(err, profilestore.ErrRoleEntry) && at > 0 {
+				at = -1
+				r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, 0)
+			}
+		} else {
+			if at > 0 {
+				r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, at)
+			}
+			if at <= 0 || errors.Is(err, profilestore.ErrRoleEntry) {
+				if at > 0 {
+					at = -1
+				}
+				r, err = resolveFirstRoleEntry(ctx, q, currentVersion, task, current, 0)
+			}
 		}
 	}
 	if err != nil {

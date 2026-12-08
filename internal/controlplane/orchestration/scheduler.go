@@ -975,6 +975,9 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		}
 	}
 	last, err := q.LastDispatchOfTask(ctx, task.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, r, nil
+	}
 	if err != nil {
 		return nil, r, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
 	}

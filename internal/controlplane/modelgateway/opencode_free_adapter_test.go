@@ -448,3 +448,42 @@ func TestCancelWhileReadingFreeErrorBodyRecordsClientGone(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status, body)
 	assert.Equal(t, 2, g.relay.got.calls(), "next request must still reach OpenCode Free")
 }
+
+// Scenario (issue #1715): a Bot whose primary OpenCode Free model left the list falls back to its configured
+// fallbacks instead of getting 400 model_not_found, while a direct call without fallbacks (or a Bot whose fallbacks
+// are also unserved) still gets 400 model_not_found without reaching the relay.
+func TestABotWhoseFreeModelLeftTheListFallsBack(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	g := newFreeGateway(t, freeAnswer)
+
+	removed, err := g.orch.Profiles().RemoveProviderModel(ctx, "opencode-free", "hy4-flash-free")
+	require.NoError(t, err)
+	require.True(t, removed)
+
+	const ask = `{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`
+
+	status, _, body := g.call(t, g.bot, ask)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, answer, body, "the Bot's fallback serves the request")
+	assert.Zero(t, g.relay.got.calls(), "the free tier is never asked for a retired model")
+
+	usage := g.lastUsage(t)
+	assert.Equal(t, "backup", usage.Model)
+	assert.Equal(t, 1, usage.Attempts)
+	assert.Contains(t, usage.MovedOnReason, "opencode-free/hy4-flash-free")
+
+	status, _, body = g.call(t, g.key, ask)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "model_not_found")
+	assert.Zero(t, g.relay.got.calls())
+
+	// When the Bot's fallback is no longer served either, the request is refused with 400 model_not_found.
+	require.NoError(t, g.svc.DeleteModel(ctx, "backup"))
+
+	status, _, body = g.call(t, g.bot, ask)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "model_not_found")
+	assert.Zero(t, g.relay.got.calls())
+}

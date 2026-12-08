@@ -426,6 +426,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var retiredFallbacks []Model
 	model, err := s.modelOf(r.Context(), req.model)
 	if errors.Is(err, ErrModelNotServed) {
 		writeError(w, http.StatusNotFound, typeInvalidRequest, codeModelNotServed, notServedMessage(req.model))
@@ -433,20 +434,30 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if errors.Is(err, ErrNotFound) || (err == nil && model.Capability != CapabilityChat) {
+	if errors.Is(err, ErrNotFound) {
+		// A Bot whose primary model left its provider's list (such as a retired OpenCode Free model) falls back to
+		// its configured fallbacks instead of failing with 400 model_not_found (issue #1715; OmniRoute
+		// open-sse/services/combo/executeTargetGates.ts:373-405, src/lib/combos/staleModelRefs.ts:38-69; OpenClaw
+		// docs/concepts/model-failover.md:16-18).
+		retiredFallbacks = s.botFallbacks(r.Context(), key, Model{Name: req.model})
+	}
+
+	if (errors.Is(err, ErrNotFound) && len(retiredFallbacks) == 0) || (err == nil && model.Capability != CapabilityChat) {
 		writeError(w, http.StatusBadRequest, typeInvalidRequest, "model_not_found",
 			fmt.Sprintf("the gateway does not serve a chat model named %q", req.model))
 
 		return
 	}
 
-	if err != nil {
+	if err != nil && len(retiredFallbacks) == 0 {
 		s.internal(w, r, "modelgateway.model_failed", err)
 
 		return
 	}
 
-	if !s.svc.KeyServes(r.Context(), key, model) {
+	if len(retiredFallbacks) > 0 {
+		model = Model{Name: req.model, Capability: CapabilityChat}
+	} else if !s.svc.KeyServes(r.Context(), key, model) {
 		writeError(w, http.StatusForbidden, typePermission, "model_not_allowed", accountsRefuseMessage(req.model))
 
 		return
@@ -457,7 +468,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText, Effort: requestEffort(raw),
 	}
 	serving, served := withServed(withKey(r, key))
-	s.serveChat(w, serving, req, model, key, &record, served)
+	s.serveChat(w, serving, req, model, key, &record, served, retiredFallbacks)
 	served.fill(&record)
 	record.Duration = s.svc.clock.Now().Sub(started)
 
@@ -472,102 +483,123 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // and #1550). It selects a reply before writing anything to the client.
 func (s *Server) serveChat(
 	w http.ResponseWriter, r *http.Request, req chatRequest, model Model, key Key, record *Usage, account *served,
+	retiredFallbacks []Model,
 ) {
 	ctx := r.Context()
 	reply := chatReply{account: account, bot: key.ChatID != ""}
 	defer reply.close()
 
-	// The fallbacks are read once, when first needed: after the model's targets, or before its last target's attempt
-	// for a stream, whose first event deadline depends on whether a later model follows (first_event.go).
-	var fallbacks []Model
-	read := false
-	laterModel := func() bool {
-		if !read {
-			fallbacks, read = s.botFallbacks(ctx, key, model), true
-		}
+	if len(retiredFallbacks) > 0 {
+		s.fallbackPins.clear(key.ID, model.Name)
+		record.failure = fmt.Sprintf("model %q is not served", model.Name)
 
-		return len(fallbacks) > 0
-	}
-	// A Bot chat pinned after its primary's limit tries the pinned fallback first, so the primary's return does not
-	// throw away the fallback's prompt cache mid-session (issues #1930 and #2282; fallback_sticky.go).
-	now := s.svc.clock.Now()
-	pinnedIdx := -1
-	if reply.bot {
-		if pinned, ok := s.fallbackPins.get(key.ID, model.Name, now); ok {
-			laterModel()
-			pinnedIdx = slices.IndexFunc(fallbacks, func(m Model) bool { return m.Name == pinned })
-			if pinnedIdx < 0 {
-				s.fallbackPins.clear(key.ID, model.Name)
-			}
-		}
-	}
-
-	answered := func() bool {
-		return ctx.Err() == nil && reply.response != nil && reply.response.StatusCode < http.StatusBadRequest
-	}
-
-	if pinnedIdx >= 0 {
-		candidates := make([]Model, 0, len(fallbacks)+1)
-		candidates = append(candidates, fallbacks[pinnedIdx], model)
-		for i, fb := range fallbacks {
-			if i != pinnedIdx {
-				candidates = append(candidates, fb)
-			}
-		}
-
-		// As OpenClaw takes a sticky entry (model-fallback-sticky.ts:41-43, :100-107): the pin stays, made when it
-		// was, only while its fallback answers; another fallback is pinned anew only after the primary's limit.
-		var (
-			code           CoolingCode
-			live           CoolingCode
-			primaryLimited bool
-			winner         string
-		)
-		for i, cand := range candidates {
+		var code CoolingCode
+		for i, fallback := range retiredFallbacks {
 			if ctx.Err() != nil {
 				break
 			}
-			record.Model = cand.Name
-			if i > 0 {
-				record.movedOn(code)
-			}
-			more := i < len(candidates)-1
+			record.Model = fallback.Name
+			record.movedOn(code)
+			more := i < len(retiredFallbacks)-1
 			var exhausted bool
-			exhausted, code, live = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
-			if cand.Name == model.Name {
-				primaryLimited = pinsFallback(live)
-			}
+			exhausted, code, _ = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
 			if !exhausted {
-				winner = cand.Name
 				break
 			}
 		}
-		switch {
-		case winner == candidates[0].Name && answered():
-			s.fallbackPins.touch(key.ID, model.Name, winner, now)
-		case winner != "" && winner != model.Name && primaryLimited && answered():
-			s.fallbackPins.set(key.ID, model.Name, winner, now)
-		default:
-			s.fallbackPins.clear(key.ID, model.Name)
-		}
 	} else {
-		exhausted, code, live := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
-		if exhausted {
-			primaryLimited := pinsFallback(live)
-			laterModel()
-			for i, fallback := range fallbacks {
+		// The fallbacks are read once, when first needed: after the model's targets, or before its last target's attempt
+		// for a stream, whose first event deadline depends on whether a later model follows (first_event.go).
+		var fallbacks []Model
+		read := false
+		laterModel := func() bool {
+			if !read {
+				fallbacks, read = s.botFallbacks(ctx, key, model), true
+			}
+
+			return len(fallbacks) > 0
+		}
+		// A Bot chat pinned after its primary's limit tries the pinned fallback first, so the primary's return does not
+		// throw away the fallback's prompt cache mid-session (issues #1930 and #2282; fallback_sticky.go).
+		now := s.svc.clock.Now()
+		pinnedIdx := -1
+		if reply.bot {
+			if pinned, ok := s.fallbackPins.get(key.ID, model.Name, now); ok {
+				laterModel()
+				pinnedIdx = slices.IndexFunc(fallbacks, func(m Model) bool { return m.Name == pinned })
+				if pinnedIdx < 0 {
+					s.fallbackPins.clear(key.ID, model.Name)
+				}
+			}
+		}
+
+		answered := func() bool {
+			return ctx.Err() == nil && reply.response != nil && reply.response.StatusCode < http.StatusBadRequest
+		}
+
+		if pinnedIdx >= 0 {
+			candidates := make([]Model, 0, len(fallbacks)+1)
+			candidates = append(candidates, fallbacks[pinnedIdx], model)
+			for i, fb := range fallbacks {
+				if i != pinnedIdx {
+					candidates = append(candidates, fb)
+				}
+			}
+
+			// As OpenClaw takes a sticky entry (model-fallback-sticky.ts:41-43, :100-107): the pin stays, made when it
+			// was, only while its fallback answers; another fallback is pinned anew only after the primary's limit.
+			var (
+				code           CoolingCode
+				live           CoolingCode
+				primaryLimited bool
+				winner         string
+			)
+			for i, cand := range candidates {
 				if ctx.Err() != nil {
 					break
 				}
-				record.Model = fallback.Name
-				record.movedOn(code)
-				more := i < len(fallbacks)-1
-				exhausted, code, _ = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
+				record.Model = cand.Name
+				if i > 0 {
+					record.movedOn(code)
+				}
+				more := i < len(candidates)-1
+				var exhausted bool
+				exhausted, code, live = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
+				if cand.Name == model.Name {
+					primaryLimited = pinsFallback(live)
+				}
 				if !exhausted {
-					if reply.bot && primaryLimited && answered() {
-						s.fallbackPins.set(key.ID, model.Name, fallback.Name, now)
-					}
+					winner = cand.Name
 					break
+				}
+			}
+			switch {
+			case winner == candidates[0].Name && answered():
+				s.fallbackPins.touch(key.ID, model.Name, winner, now)
+			case winner != "" && winner != model.Name && primaryLimited && answered():
+				s.fallbackPins.set(key.ID, model.Name, winner, now)
+			default:
+				s.fallbackPins.clear(key.ID, model.Name)
+			}
+		} else {
+			exhausted, code, live := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
+			if exhausted {
+				primaryLimited := pinsFallback(live)
+				laterModel()
+				for i, fallback := range fallbacks {
+					if ctx.Err() != nil {
+						break
+					}
+					record.Model = fallback.Name
+					record.movedOn(code)
+					more := i < len(fallbacks)-1
+					exhausted, code, _ = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
+					if !exhausted {
+						if reply.bot && primaryLimited && answered() {
+							s.fallbackPins.set(key.ID, model.Name, fallback.Name, now)
+						}
+						break
+					}
 				}
 			}
 		}
