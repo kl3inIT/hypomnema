@@ -168,8 +168,9 @@ export function usedOfTotal(used: number | undefined, total: number | undefined)
 }
 
 // The states the View menu filters by, as Beszel's Status group offers Up, Down and Paused
-// (systems-table.tsx); a machine in another state, being created or removed, shows under All machines only.
-export const filterStates = ["online", "drained", "offline"] as const
+// (systems-table.tsx), plus Starts failing for connected nodes marked unavailable (issue #2374); a machine in
+// another state, being created or removed, shows under All machines only.
+export const filterStates = ["online", "drained", "starts_failing", "offline"] as const
 
 export type FilterState = (typeof filterStates)[number]
 

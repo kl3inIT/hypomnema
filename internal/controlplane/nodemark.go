@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -50,4 +51,53 @@ func nodeMarkText(m orchestration.NodeMark) (title, text string) {
 		"and each of them then started on another node: it takes no new work. The last error: %s. Repair the node "+
 		"(run its install command again); its next connection, or hypomnema nodes resume %s, lets it take work again.",
 		m.Node, m.Tasks, string(last), m.Node)
+}
+
+// queueNodeMarks runs tell off the caller's path while keeping one node's notices in the order they were raised,
+// so a mark and its clearing told moments apart reach the owner in order (issue #2374).
+func queueNodeMarks(tell func(context.Context, orchestration.NodeMark),
+) func(context.Context, orchestration.NodeMark) {
+	var (
+		mu     sync.Mutex
+		queued = map[string][]orchestration.NodeMark{}
+	)
+
+	drain := func(ctx context.Context, nodeID string) {
+		for {
+			mu.Lock()
+			q := queued[nodeID]
+			if len(q) == 0 {
+				delete(queued, nodeID)
+				mu.Unlock()
+
+				return
+			}
+			next := q[0]
+			mu.Unlock()
+
+			tell(ctx, next)
+
+			mu.Lock()
+			rest := queued[nodeID][1:]
+			if len(rest) == 0 {
+				delete(queued, nodeID)
+				mu.Unlock()
+
+				return
+			}
+			queued[nodeID] = rest
+			mu.Unlock()
+		}
+	}
+
+	return func(ctx context.Context, m orchestration.NodeMark) {
+		mu.Lock()
+		wasEmpty := len(queued[m.NodeID]) == 0
+		queued[m.NodeID] = append(queued[m.NodeID], m)
+		mu.Unlock()
+
+		if wasEmpty {
+			go drain(context.WithoutCancel(ctx), m.NodeID)
+		}
+	}
 }

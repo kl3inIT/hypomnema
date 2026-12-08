@@ -616,7 +616,7 @@ func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispat
 const lastFailedStartOfNode = `-- name: LastFailedStartOfNode :one
 SELECT result FROM dispatches
 WHERE node_id = ?1 AND status = 'failed' AND failure_class = 'start_failed'
-ORDER BY created_at DESC, rowid DESC LIMIT 1
+ORDER BY settled_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) LastFailedStartOfNode(ctx context.Context, nodeID string) (sql.NullString, error) {

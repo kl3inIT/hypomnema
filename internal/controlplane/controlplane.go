@@ -555,11 +555,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	nodes.WithDiskAlerts(tellDiskAlert(svc, runtime, logger))
 
 	// So is a node marked for failed starts, and the mark clearing (issue #2261); told apart from the node's report or
-	// hello, which do not wait for a channel.
-	tellMark := tellNodeMark(svc, runtime, logger)
-	svc.WithNodeMarks(func(ctx context.Context, m orchestration.NodeMark) {
-		go tellMark(context.WithoutCancel(ctx), m)
-	})
+	// hello, which do not wait for a channel, while keeping one node's notices in order (issue #2374).
+	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)

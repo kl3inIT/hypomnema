@@ -451,3 +451,35 @@ func TestAMarkSaysTheLastErrorMasked(t *testing.T) {
 	assert.NotContains(t, w.marks[0].LastError, fakeVaultValue)
 	assert.Contains(t, w.marks[0].LastError, "connection refused")
 }
+
+// Scenario: issue #2374. When two failed starts on the same node overlap, the mark reports the error of the one that
+// failed last (settled_at), not the one created last (created_at).
+func TestAMarkSaysTheErrorOfTheLastStartToFail(t *testing.T) {
+	t.Parallel()
+
+	w := newStartWorld(t)
+	w.provenFailure("t0")
+
+	t1 := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "t1"})[0]
+	t2 := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "t2"})[0]
+
+	// d1 is created before d2, but d2 fails before d1 does.
+	d1 := w.dispatchOn(w.node, t1.ID)
+	w.advance(time.Second)
+	d2 := w.dispatchOn(w.node, t2.ID)
+
+	w.advance(time.Second)
+	c2 := w.accept(d2)
+	require.NoError(t, w.finish(c2, Outcome{Class: FailureStartFailed, Result: Result{Summary: "failed first"}}))
+
+	w.advance(time.Second)
+	c1 := w.accept(d1)
+	require.NoError(t, w.finish(c1, Outcome{Class: FailureStartFailed, Result: Result{Summary: "failed last"}}))
+
+	w.advance(3 * BackoffBase)
+	w.startedOn(w.dispatchOn(w.b, t1.ID))
+	w.startedOn(w.dispatchOn(w.b, t2.ID))
+
+	require.Len(t, w.marks, 1)
+	assert.Equal(t, "failed last", w.marks[0].LastError)
+}

@@ -104,6 +104,7 @@ test("a machine says whether it is online, drained or offline", async () => {
     "All machines",
     "Online (1)",
     "Drained (1)",
+    "Starts failing (0)",
     "Offline (1)",
   ])
 })
@@ -131,6 +132,36 @@ test("a machine whose starts fail says so and is resumed from its menu", async (
   await vi.waitFor(() =>
     expect(requests.map((r) => r.call)).toEqual(["POST /nodes/builder/resume"]),
   )
+})
+
+// Scenario: issue #2374. A connected machine marked for failed starts is counted and filtered under "Starts failing"
+// in the View menu instead of falling outside every filter except "All machines".
+test("the View menu filters machines whose starts fail", async () => {
+  const user = userEvent.setup()
+  nodesServer([
+    node("healthy"),
+    node("broken", {
+      unavailable_at: new Date(Date.now() - 60_000).toISOString(),
+      unavailable_reason: "start_failed",
+    }),
+  ])
+  await open()
+  await machine("healthy")
+
+  await user.click(screen.getByRole("button", { name: "View" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: "Starts failing (1)" }))
+  await user.keyboard("{Escape}")
+
+  expect(screen.getAllByTestId("machine")).toHaveLength(1)
+  expect(await machine("broken")).toBeVisible()
+  expect(window.localStorage.getItem("hypomnema.machines.status")).toBe("starts_failing")
+
+  await user.click(screen.getByRole("button", { name: "View" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: "Online (1)" }))
+  await user.keyboard("{Escape}")
+
+  expect(screen.getAllByTestId("machine")).toHaveLength(1)
+  expect(await machine("healthy")).toBeVisible()
 })
 
 // Scenario: the owner shows only the offline machines from the View menu, in the grid and in the table; the choice

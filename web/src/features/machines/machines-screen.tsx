@@ -126,7 +126,9 @@ export function MachinesScreen() {
           <Empty />
         ) : status !== "all" && nodes.length === 0 ? (
           <p className="py-16 text-center text-sm text-muted-foreground">
-            No {stateNames[status].toLowerCase()} machines.
+            {status === "starts_failing"
+              ? "No machines with failing starts."
+              : `No ${stateNames[status].toLowerCase()} machines.`}
           </p>
         ) : layout === "table" ? (
           <MachinesTable

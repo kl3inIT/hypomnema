@@ -259,7 +259,7 @@ WHERE d.node_id = @node_id AND d.status = 'failed' AND d.failure_class = 'start_
 -- name: LastFailedStartOfNode :one
 SELECT result FROM dispatches
 WHERE node_id = @node_id AND status = 'failed' AND failure_class = 'start_failed'
-ORDER BY created_at DESC, rowid DESC LIMIT 1;
+ORDER BY settled_at DESC, rowid DESC LIMIT 1;
 
 -- name: MarkDispatchDeclinedLowDisk :exec
 UPDATE dispatches SET declined_low_disk = 1 WHERE id = @id;
