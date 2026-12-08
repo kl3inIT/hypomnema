@@ -31,6 +31,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`fallback_sticky.go`) only when its primary refused this request for a rate or usage limit; the pin ends 10 minutes
   idle or 30 minutes after it was made, and its use never moves that time (OpenClaw's sticky rate-limit fallback,
   issue #2282). Without a pin each request tries the primary first, which cooling skips until its rest ends.
+- **A model cools for every key only when every account that serves it rests.** `gateway_model_cooling`, which the
+  scheduler reads to hold work on a model, is written when no target of the model answered because every usable
+  account rests (and never for a key limited to some accounts), until the first of them is free again
+  (`coolingResponse`, `recordResponsesCooling`, `FirstFree`). One account at its limit while another serves writes
+  nothing (issue #2401).
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.

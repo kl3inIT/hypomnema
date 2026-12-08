@@ -374,6 +374,12 @@ func (s *Server) tryAccounts(
 			}
 
 			return nil, cooling
+		} else if refusal == nil {
+			// An account rests not: this request's pick passed over it (a token not refreshed now), so the rest
+			// it found is of some accounts only, and says nothing of the model for every key (issue #2401).
+			if picked, ok := errors.AsType[*CoolingError](stopping); ok {
+				picked.someFree = true
+			}
 		}
 	}
 

@@ -206,6 +206,11 @@ func (s *Service) RemoveAccountLogin(ctx context.Context, id string) error {
 			return fmt.Errorf("%w: no account %s that was logged in here", ErrNotFound, id)
 		}
 
+		// A cooldown of an account that is gone would name no account (issue #2401).
+		if err := q.DeleteAccountCooldowns(ctx, id); err != nil {
+			return fmt.Errorf("deleting the cooldowns of account %s: %w", id, err)
+		}
+
 		return nil
 	})
 }

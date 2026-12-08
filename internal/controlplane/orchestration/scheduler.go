@@ -335,7 +335,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// are left as they were.
 			bound := false
 			if spec == nil && !r.gateway && p.full(r.runtime) {
-				bound, err = taskBoundToAccount(ctx, q, task, r)
+				bound, err = taskBoundToAccount(ctx, q, p, task, r)
 				if err != nil {
 					return err
 				}
@@ -619,6 +619,15 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 		}
 
 		switch usable, cooling := p.accountUsable(conv.Runtime, conv.AccountRef); {
+		case !usable && p.accountGoneForGood(conv.Runtime, conv.AccountRef):
+			// Its account will not serve again by itself: the Task goes on under another account of its entry, in its
+			// worktree, as a session leaves its home account while that one rests (subscription.Token; issue #2401).
+			// With no other account free, it waits as it did on its own.
+			spec, reason := placeHandoff(p, task, conv, r, host, avoided)
+			if spec == nil && reason == "" && !cooling {
+				reason = ReasonNoAccount
+			}
+			return spec, reason, nil
 		case cooling:
 			return nil, "", nil
 		case !usable:
@@ -919,12 +928,15 @@ func heldOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, last 
 }
 
 // boundToOwnAccount reports whether a Task resumes an open Conversation bound to its own worker account (not a gateway
-// model and not moved by routing to another entry; issue #2092).
-func boundToOwnAccount(conv store.Conversation, open bool, r resolved) bool {
-	return !r.gateway && !r.moved && open && conv.AccountRef != "" && conv.AccountRef != profilestore.GatewayAccountRef
+// model and not moved by routing to another entry; issue #2092). An account out of use for good binds it no more
+// (accountGoneForGood, issue #2401).
+func (p *placement) boundToOwnAccount(conv store.Conversation, open bool, r resolved) bool {
+	return !r.gateway && !r.moved && open && conv.AccountRef != "" && conv.AccountRef != profilestore.GatewayAccountRef &&
+		!p.accountGoneForGood(conv.Runtime, conv.AccountRef)
 }
 
-func taskBoundToAccount(ctx context.Context, q *store.Queries, task store.Task, r resolved) (bool, error) {
+func taskBoundToAccount(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
+) (bool, error) {
 	if r.gateway || r.moved {
 		return false, nil
 	}
@@ -932,14 +944,14 @@ func taskBoundToAccount(ctx context.Context, q *store.Queries, task store.Task, 
 	if err != nil {
 		return false, err
 	}
-	return boundToOwnAccount(conv, open, r), nil
+	return p.boundToOwnAccount(conv, open, r), nil
 }
 
 // taskCoolingWaitReason follows a Task's own account when it continues an open Conversation, and the runtime's
 // worker accounts otherwise (issue #2027).
 func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved) string {
 	if !r.gateway && !r.moved {
-		if conv, open, err := openConversation(ctx, q, task.ID); err == nil && boundToOwnAccount(conv, open, r) {
+		if conv, open, err := openConversation(ctx, q, task.ID); err == nil && p.boundToOwnAccount(conv, open, r) {
 			if p.accountOnUsageLimit(conv.Runtime, conv.AccountRef) {
 				return ReasonUsageLimit
 			}

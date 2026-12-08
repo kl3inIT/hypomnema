@@ -121,6 +121,9 @@ type CoolingError struct {
 	// and text; empty when only rests from before stopped it (issue #2282).
 	refusedCode CoolingCode
 	refusal     string
+	// someFree says an account of the provider rests not, though this request could use none: the rest is of the
+	// accounts it could pick, not of the model for every key (issue #2401).
+	someFree bool
 }
 
 func (e *CoolingError) Error() string {

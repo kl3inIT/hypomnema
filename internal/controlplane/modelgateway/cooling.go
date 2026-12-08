@@ -26,6 +26,8 @@ type modelCooling struct {
 	circuitOpen       bool
 	circuitRetryAfter time.Duration
 	other             bool
+	// someFree says a target's rest was only of the accounts one request could pick (CoolingError.someFree).
+	someFree bool
 }
 
 func (c *modelCooling) addCircuitOpen(retryAfter time.Duration) {
@@ -39,6 +41,7 @@ func (c *modelCooling) add(err error) bool {
 	var cooling *CoolingError
 	switch {
 	case errors.As(err, &cooling):
+		c.someFree = c.someFree || cooling.someFree
 		if c.first.IsZero() || cooling.Until.Before(c.first) {
 			c.first, c.code, c.reason = cooling.Until, cooling.Code, cooling.Reason
 		}
@@ -85,7 +88,9 @@ func (s *Server) coolingResponse(
 	}
 
 	now := s.svc.clock.Now()
-	s.recordModelCooling(ctx, route, record.Model, c.first, now)
+	if !c.someFree {
+		s.recordModelCooling(ctx, route, record.Model, c.first, now)
+	}
 
 	var refusal string
 	if sv, ok := ctx.Value(servedKey{}).(*served); ok {

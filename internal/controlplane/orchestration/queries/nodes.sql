@@ -238,6 +238,9 @@ WHERE id = @id;
 -- name: DeleteLoginAccount :execrows
 DELETE FROM accounts WHERE id = @id AND secret_ref IS NOT NULL;
 
+-- name: DeleteAccountCooldowns :exec
+DELETE FROM account_cooldowns WHERE account_ref = @account_ref;
+
 -- name: ListAccountLabelsBySecretRef :many
 SELECT runtime, label FROM accounts WHERE secret_ref = @secret_ref ORDER BY runtime, label;
 
@@ -292,9 +295,10 @@ VALUES (@id, @runtime, @label, 'active',
         @secret_ref, @now, @now, @now);
 
 -- name: CountAccountsFreeAfter :one
--- Active accounts of a runtime that a worker can run under, with no cooldown lasting past @after.
+-- Active accounts of a runtime that a worker can run under, with no cooldown lasting past @after: those a node holds,
+-- or, for a worker that signs in itself (@kept = 1), those the control plane keeps.
 SELECT count(*) FROM accounts a
-WHERE a.runtime = @runtime AND a.status = 'active' AND a.secret_ref IS NULL
+WHERE a.runtime = @runtime AND a.status = 'active' AND (a.secret_ref IS NOT NULL) = CAST(@kept AS INTEGER)
   AND NOT EXISTS (SELECT 1 FROM account_cooldowns c
                   WHERE c.runtime = a.runtime AND c.account_ref = a.id AND c.until > @after);
 

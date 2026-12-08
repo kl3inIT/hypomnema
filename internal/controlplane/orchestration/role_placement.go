@@ -134,7 +134,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	}
 	// An entry that is only full waits EntryFullWait for a slot, then is left as a rate-limited one is (issue #2067).
 	// A Task resuming a session bound to its own account waits on that account instead (issue #2092).
-	fullTooLong := !boundToOwnAccount(conv, open, current) && p.fullTooLong(task, current)
+	fullTooLong := !p.boundToOwnAccount(conv, open, current) && p.fullTooLong(task, current)
 	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted && !fullTooLong {
 		return nil, current, reason, nil
 	}

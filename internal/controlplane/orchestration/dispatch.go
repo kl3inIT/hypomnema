@@ -1354,7 +1354,7 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 		return nil // the gateway cools its own accounts down
 	}
 
-	runtime, _ := accountsOf(conv.Runtime)
+	runtime, kept := accountsOf(conv.Runtime)
 
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
 		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code,
@@ -1368,7 +1368,9 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 		return nil
 	}
 
-	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: runtime, After: after})
+	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{
+		Runtime: runtime, Kept: boolInt(kept), After: after,
+	})
 	if err != nil {
 		return fmt.Errorf("counting free accounts of %s: %w", runtime, err)
 	}

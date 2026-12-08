@@ -70,6 +70,15 @@ worker itself.
   limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
   and model take when the routing is applied and lowered to the nearest level they take when it runs
   (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **A worker account out for good frees its Task** (issue #2401). A Task continues its open Conversation under the
+  account it began with, and waits while that account rests for a rate or usage limit (issue #2092). An account that
+  will not serve again by itself, one removed or disabled or resting for `auth` (banned, signed out) or `billing`
+  (`accountGoneForGood`), binds it no more: the Task hands off in its worktree to another account of the same chain
+  entry (`placeHandoff`), and when that entry has none free it is treated as an unbound Task, so a full entry goes down
+  the chain after `EntryFullWait` and an entry whose every account cools goes to the next entry. A removed account's
+  cooldowns go with it, and the `account_cooling` escalation counts the control plane's accounts for a worker that
+  signs in itself (agy), not only those nodes hold. A review's chain is stored without the author's vendor (the
+  reviewer rule), so its `chain_entry` numbers skip that entry.
 - **A failed start moves the retry; proven ones mark the node** (issue #2261). A first Dispatch that ended
   `start_failed` with nothing in its Conversation closes it `never_started`, and for an hour the Task's retry skips
   that node while another node could run it, waiting `nodes_full` for one that is full (`pickNode`). The failure counts

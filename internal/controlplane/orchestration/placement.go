@@ -903,6 +903,28 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
+// accountGoneForGood reports whether a worker account will not serve again until the owner acts: it is no longer an active
+// account (removed or disabled), or it rests for auth or billing (banned, signed out, unpaid), the codes
+// allCoolingOnUsageLimit counts as unable to recover on their own (issue #2401). A rate or usage limit ends by itself.
+func (p *placement) accountGoneForGood(runtime, accountRef string) bool {
+	if profilestore.GatewayOnly(runtime) || accountRef == "" || accountRef == profilestore.GatewayAccountRef {
+		return false
+	}
+	accounts, _ := accountsOf(runtime)
+	i := slices.IndexFunc(p.accounts, func(a store.Account) bool { return a.ID == accountRef })
+	if i < 0 || AccountStatus(p.accounts[i].Status) != AccountActive {
+		return true
+	}
+	if _, ok := p.cooling[[2]string{accounts, accountRef}]; !ok {
+		return false
+	}
+	switch p.codes[[2]string{accounts, accountRef}] {
+	case CoolingAuth, CoolingBilling:
+		return true
+	}
+	return false
+}
+
 // accountOnUsageLimit reports whether one worker account currently rests on CoolingUsageLimit (issue #2027, #2040).
 // Distinguished from a transient throttle by its cooldown code rather than remaining time, so a genuine quota stays
 // counted until its reset passes.
@@ -948,7 +970,7 @@ func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 		switch p.codes[key] {
 		case CoolingUsageLimit:
 			usageLimit = true
-		case CoolingAuth, "billing":
+		case CoolingAuth, CoolingBilling:
 			// Also cannot recover on its own without owner intervention.
 		default:
 			// Ordinary transient throttle (rate_limit, overloaded, unknown): will recover on its own.

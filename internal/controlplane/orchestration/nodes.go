@@ -218,6 +218,9 @@ const CoolingRateLimit = "rate_limit"
 // terms, as the model gateway parks one (modelgateway.CoolingAuth; issue #1956).
 const CoolingAuth = "auth"
 
+// CoolingBilling is the code of an account whose plan or credits its vendor refused (modelgateway.CoolingBilling).
+const CoolingBilling = "billing"
+
 // AccountStatus says whether placement may use an account.
 type AccountStatus string
 
