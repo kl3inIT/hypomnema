@@ -69,6 +69,7 @@ final class NodeSupervisorTests: XCTestCase {
         XCTAssertEqual(node.summary.state, .notPaired)
 
         try await node.pair(server: URL(string: "http://127.0.0.1:4180/")!, token: "hyp_node_v1_secret")
+        XCTAssertEqual(node.pairedServer, URL(string: "http://127.0.0.1:4180/")!)
         let home = node.home
         XCTAssertEqual(
             try String(contentsOf: home.appendingPathComponent("init-token"), encoding: .utf8), "hyp_node_v1_secret")
@@ -110,11 +111,32 @@ final class NodeSupervisorTests: XCTestCase {
         let node = try supervisor(
             NodeRestartPolicy(maximumRestarts: 2, initialDelay: .milliseconds(50), maximumDelay: .milliseconds(50)))
         try await node.pair(server: URL(string: "http://127.0.0.1:4180/")!, token: "hyp_node_v1_secret")
+        XCTAssertEqual(node.pairedServer, URL(string: "http://127.0.0.1:4180/")!)
         await node.stop()
         FileManager.default.createFile(atPath: node.home.appendingPathComponent("fail").path, contents: nil)
 
         node.start()
         await eventually("given up") { node.summary.state == .failed }
         XCTAssertEqual(node.summary.detail, "the node token was refused")
+    }
+
+    @MainActor
+    func testCancelRestartStopsPendingRestartTask() async throws {
+        let node = try supervisor(
+            NodeRestartPolicy(maximumRestarts: 3, initialDelay: .milliseconds(250), maximumDelay: .milliseconds(250)))
+        try await node.pair(server: URL(string: "http://127.0.0.1:4180/")!, token: "hyp_node_v1_secret")
+        await node.stop()
+        FileManager.default.createFile(atPath: node.home.appendingPathComponent("fail").path, contents: nil)
+
+        node.start()
+        await eventually("restarting") {
+            if case .restarting = node.phase { return true }
+            return false
+        }
+
+        node.cancelRestart()
+        XCTAssertEqual(node.phase, .stopped)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(node.phase, .stopped, "cancelled restart does not launch a new child")
     }
 }

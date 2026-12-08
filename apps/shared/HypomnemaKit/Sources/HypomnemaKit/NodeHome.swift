@@ -23,4 +23,15 @@ public enum NodeHome {
         if home.path.utf8.count + socketSuffix <= maxSocketPath { return home }
         return userHome.appendingPathComponent(".hypomnema-mac-node", isDirectory: false)
     }
+
+    /// The control plane URL the Node in `home` is paired to, read from its `config.json` (`internal/node/node.go`,
+    /// `Config.URL`), or nil when unpaired or unreadable (issue #2385).
+    public static func pairedServer(home: URL) -> URL? {
+        struct Config: Decodable { let url: String? }
+        guard let data = try? Data(contentsOf: home.appendingPathComponent("config.json")),
+            let config = try? JSONDecoder().decode(Config.self, from: data),
+            let raw = config.url, !raw.isEmpty
+        else { return nil }
+        return URL(string: raw)
+    }
 }

@@ -19,6 +19,7 @@ final class NodeSupervisor {
     private(set) var phase: NodeProcessPhase = .stopped
     private(set) var status: NodeStatusFile?
     private(set) var paired: Bool
+    private(set) var pairedServer: URL?
 
     var summary: NodeSummary { NodeSummary(paired: paired, phase: phase, status: status) }
 
@@ -48,6 +49,7 @@ final class NodeSupervisor {
         self.policy = policy
         self.defaults = defaults
         paired = FileManager.default.fileExists(atPath: home.appendingPathComponent("config.json").path)
+        pairedServer = NodeHome.pairedServer(home: home)
     }
 
     private var logFile: URL { home.appendingPathComponent("node.log") }
@@ -75,6 +77,13 @@ final class NodeSupervisor {
         await end()
     }
 
+    /// Cancels a pending restart synchronously (e.g. while quitting during `.restarting`, issue #2385).
+    func cancelRestart() {
+        restart?.cancel()
+        restart = nil
+        if case .restarting = phase { phase = .stopped }
+    }
+
     /// Hands a new node's token to the Node and starts it: `hypomnema-node init --app` writes its configuration with
     /// the token from its environment, so that it is never on a command line, on screen or in a file the owner
     /// handles (the architect's answer 2 on #2266).
@@ -89,6 +98,7 @@ final class NodeSupervisor {
             environment: environment)
         guard output.status == 0 else { throw NodeFailure(output.text) }
         paired = true
+        pairedServer = NodeHome.pairedServer(home: home) ?? server
         start()
     }
 

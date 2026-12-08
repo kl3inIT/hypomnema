@@ -80,6 +80,19 @@ final class NodeSummaryTests: XCTestCase {
             NodeStatusFile(
                 pid: 42, connected: true, workers: 1, clis: [.init(name: "omp", state: "ready", version: "14.1.0")]))
     }
+
+    func testCanPairAllowsRePairingWhenSwitchedToAnotherServer() {
+        let serverA = URL(string: "https://a.example.com")!
+        let serverB = URL(string: "https://b.example.com")!
+
+        XCTAssertTrue(NodeSummary(state: .notPaired).canPair(currentServer: serverA, pairedServer: nil))
+        XCTAssertTrue(NodeSummary(state: .failed).canPair(currentServer: serverA, pairedServer: serverA))
+        XCTAssertFalse(NodeSummary(state: .connected).canPair(currentServer: serverA, pairedServer: serverA))
+        XCTAssertFalse(NodeSummary(state: .stopped).canPair(currentServer: serverA, pairedServer: serverA))
+        XCTAssertTrue(NodeSummary(state: .connected).canPair(currentServer: serverB, pairedServer: serverA))
+        XCTAssertTrue(NodeSummary(state: .stopped).canPair(currentServer: serverB, pairedServer: serverA))
+        XCTAssertFalse(NodeSummary(state: .connected).canPair(currentServer: serverA, pairedServer: nil))
+    }
 }
 
 final class NodeHomeTests: XCTestCase {
@@ -99,5 +112,16 @@ final class NodeHomeTests: XCTestCase {
         let long = URL(fileURLWithPath: "/Users/phanhongdatlongname/Library/Application Support/Hypomnema/Node")
         XCTAssertEqual(
             NodeHome.pathForNode(home: long, userHome: longUser).path, "/Users/phanhongdatlongname/.hypomnema-mac-node")
+    }
+
+    func testPairedServerIsReadFromConfig() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        XCTAssertNil(NodeHome.pairedServer(home: home))
+
+        try Data(#"{"url":"https://a.example.com/","token":"secret"}"#.utf8)
+            .write(to: home.appendingPathComponent("config.json"))
+        XCTAssertEqual(NodeHome.pairedServer(home: home), URL(string: "https://a.example.com/")!)
     }
 }

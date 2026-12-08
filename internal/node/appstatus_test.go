@@ -100,5 +100,54 @@ func TestAServersNodeWritesNoAppStatus(t *testing.T) {
 		return nodeproto.ToolState{Name: "omp", Version: "1"}
 	})
 	assert.Equal(t, "1", install(t.Context(), nodeproto.Tool{Name: "omp"}).Version)
-	require.NoError(t, status.run(t.Context()))
+	status.run(t.Context(), func(err error) { t.Fatalf("unexpected warn: %v", err) })
+}
+
+// Scenario (issue #2385): a transient write or rename error warns once and does not stop appStatus.run from writing
+// on subsequent ticks once the path is writable again.
+func TestAppStatusRetriesAfterATransientWriteError(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		home := t.TempDir()
+		status := newAppStatus(home, func() int { return 1 })
+
+		// Block the target path with a directory so os.Rename fails transiently.
+		target := filepath.Join(home, AppStatusFile)
+		require.NoError(t, os.Mkdir(target, 0o700))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var warns []error
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			status.run(ctx, func(err error) { warns = append(warns, err) })
+		}()
+
+		synctest.Wait()
+		require.Len(t, warns, 1, "first failure warns once")
+
+		// A second consecutive failure on the next tick does not spam warnings.
+		time.Sleep(appStatusEvery)
+		synctest.Wait()
+		assert.Len(t, warns, 1, "repeated consecutive failure does not warn again")
+
+		// Once the transient blocker is gone, the next tick writes the status file.
+		require.NoError(t, os.Remove(target))
+		time.Sleep(appStatusEvery)
+		synctest.Wait()
+
+		raw, err := os.ReadFile(target) //nolint:gosec // a file this test's node wrote
+		require.NoError(t, err)
+
+		var out AppStatus
+		require.NoError(t, json.Unmarshal(raw, &out))
+		assert.Equal(t, 1, out.Workers)
+
+		cancel()
+		<-done
+	})
 }

@@ -472,12 +472,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 	go serveCleanup(ctx, cleanupSocket(socketHome), d, kill, logger)
 
-	go func() {
-		if err := status.run(ctx); err != nil {
-			logger.WarnContext(ctx, "the app's status is not written", slog.String("event", "node.app_status_failed"),
-				slog.String("error", err.Error()))
-		}
-	}()
+	go status.run(ctx, func(err error) {
+		logger.WarnContext(ctx, "the app's status is not written", slog.String("event", "node.app_status_failed"),
+			slog.String("error", err.Error()))
+	})
 
 	// The node updates itself only where ending is a restart: under systemd
 	// (INVOCATION_ID) on Linux or launchd (XPC_SERVICE_NAME) on macOS.

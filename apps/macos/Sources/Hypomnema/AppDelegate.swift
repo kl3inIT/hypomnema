@@ -46,12 +46,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Quitting stops the Node before the app ends, as OpenClaw's desktop node dies with its app
     /// (`apps/linux/src-tauri/src/desktop_node_process.rs`).
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        guard case .running = node.phase else { return .terminateNow }
-        Task {
-            await node.shutdown()
-            NSApp.reply(toApplicationShouldTerminate: true)
+        switch node.phase {
+        case .running:
+            Task {
+                await node.shutdown()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        case .restarting:
+            node.cancelRestart()
+            return .terminateNow
+        case .stopped, .gaveUp:
+            return .terminateNow
         }
-        return .terminateLater
     }
 
     /// Opens the current server's web client when its kept session is still taken, else the Connection window.
@@ -304,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         node.refresh()
         if let nodeHeader { nodeHeader.frame.size = nodeHeader.fittingSize }
         let summary = node.summary
-        let canPair = summary.state == .notPaired || summary.state == .failed
+        let canPair = summary.canPair(currentServer: savedServer, pairedServer: node.pairedServer)
         let running = summary.state != .notPaired && summary.state != .stopped && summary.state != .failed
         for item in nodeItems {
             switch item.identifier?.rawValue {

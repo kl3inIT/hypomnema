@@ -1,4 +1,5 @@
 import Foundation
+import HTTPTypes
 import HypomnemaAPI
 import OpenAPIRuntime
 
@@ -22,11 +23,16 @@ public struct NodePairing: Sendable {
     public static let maxName = 64
 
     private let client: Client
+    private let transport: any ClientTransport
+    private let apiURL: URL
+    private let cookie: String
 
     public init(session: StoredSession, transport: (any ClientTransport)? = nil) {
-        client = APIClient.make(
-            origin: session.origin, transport: transport ?? APIClient.defaultTransport(),
-            cookie: session.cookieHeader)
+        let resolved = transport ?? APIClient.defaultTransport()
+        self.transport = resolved
+        apiURL = session.origin.appendingPathComponent("api/v1")
+        cookie = session.cookieHeader
+        client = APIClient.make(origin: session.origin, transport: resolved, cookie: session.cookieHeader)
     }
 
     /// The name a computer pairs under: its own, as the owner named it, trimmed to what the control plane takes.
@@ -37,6 +43,9 @@ public struct NodePairing: Sendable {
 
     public func pair(name: String) async throws -> PairedNode {
         if let existing = try await node(named: name) {
+            if !existing.namedOnly {
+                try await setNamedOnly(nodeID: existing.id)
+            }
             switch try await client.createNodeToken(
                 path: .init(nodeId: existing.id), body: .json(.init(name: Self.tokenName)))
             {
@@ -64,5 +73,28 @@ public struct NodePairing: Sendable {
         case .default(let statusCode, let response):
             throw SessionClient.Failure.rejected(APIClient.message(response, statusCode: statusCode))
         }
+    }
+
+    /// Ensures an existing node of this computer's name takes only the work that names it (`UpdateNode`,
+    /// `PATCH /api/v1/nodes/{node_id}`), as when re-pairing over a legacy LaunchAgent install or a node whose
+    /// `named_only` was turned off (issue #2385).
+    private func setNamedOnly(nodeID: String) async throws {
+        let escaped = nodeID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? nodeID
+        var request = HTTPRequest(method: .patch, scheme: nil, authority: nil, path: "/nodes/\(escaped)")
+        request.headerFields[.accept] = "application/json"
+        request.headerFields[.contentType] = "application/json; charset=utf-8"
+        request.headerFields[.cookie] = cookie
+        let body = HTTPBody(Data(#"{"named_only":true}"#.utf8))
+        let (response, responseBody) = try await transport.send(
+            request, body: body, baseURL: apiURL, operationID: "UpdateNode")
+        if response.status == .ok { return }
+        if let responseBody,
+            let data = try? await Data(collecting: responseBody, upTo: 64 * 1024),
+            let error = try? JSONDecoder().decode(Components.Schemas._Error.self, from: data),
+            !error.message.isEmpty
+        {
+            throw SessionClient.Failure.rejected(error.message)
+        }
+        throw SessionClient.Failure.rejected("The server answered \(response.status.code).")
     }
 }

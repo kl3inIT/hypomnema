@@ -140,4 +140,12 @@ public struct NodeSummary: Equatable, Sendable {
     public var installingLine: String? {
         installing.isEmpty ? nil : "Downloading \(installing.joined(separator: ", "))"
     }
+
+    /// Whether the menu offers "Pair this Mac…": when unpaired, after giving up, or when the app switched to a
+    /// different server than the one the Node is paired to (issue #2385).
+    public func canPair(currentServer: URL?, pairedServer: URL?) -> Bool {
+        if state == .notPaired || state == .failed { return true }
+        guard let currentServer, let pairedServer else { return false }
+        return !ServerAddress.sameOrigin(currentServer, pairedServer)
+    }
 }

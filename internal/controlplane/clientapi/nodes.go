@@ -69,7 +69,7 @@ func (s *Server) createMachine(ctx context.Context, provider string, body *opena
 
 	n, err := s.machines.Create(ctx, machines.NewMachine{
 		Name: body.Name, Provider: provider, Region: val(body.Region), Size: val(body.Size),
-		MaxDispatches: val(body.MaxDispatches), Device: string(val(body.Device)),
+		MaxDispatches: val(body.MaxDispatches), NamedOnly: val(body.NamedOnly), Device: string(val(body.Device)),
 	})
 	if err != nil && n.Machine == nil {
 		return nil, err

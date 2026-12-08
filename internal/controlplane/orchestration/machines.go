@@ -110,6 +110,7 @@ type NewMachine struct {
 	Region        string
 	Size          string
 	MaxDispatches int
+	NamedOnly     bool
 }
 
 // AddMachineProvider records a provider.
@@ -284,6 +285,14 @@ func (s *Service) BeginMachine(ctx context.Context, n NewMachine) (Node, string,
 			Region: nullString(n.Region), Size: nullString(n.Size), Now: now,
 		}); err != nil {
 			return fmt.Errorf("%w: inserting node %q: %w", ErrConflict, n.Name, err)
+		}
+
+		if n.NamedOnly {
+			if _, err := q.SetNodeNamedOnly(ctx, store.SetNodeNamedOnlyParams{
+				Now: now, NamedOnly: boolInt(true), ID: id,
+			}); err != nil {
+				return err
+			}
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{

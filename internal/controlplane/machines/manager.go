@@ -78,6 +78,7 @@ type NewMachine struct {
 	Region        string
 	Size          string
 	MaxDispatches int
+	NamedOnly     bool
 	// Device is DeviceAndroid for a machine that holds an Android emulator; empty for a plain one (issue #417).
 	Device string
 }
@@ -118,6 +119,7 @@ func (m *Manager) Create(ctx context.Context, n NewMachine) (orchestration.Node,
 
 	node, token, tokenID, err := m.reg.BeginMachine(ctx, orchestration.NewMachine{
 		Name: n.Name, ProviderID: rec.ID, Region: region, Size: size, MaxDispatches: n.MaxDispatches,
+		NamedOnly: n.NamedOnly,
 	})
 	if err != nil {
 		return orchestration.Node{}, err

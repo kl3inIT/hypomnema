@@ -10,6 +10,7 @@ import XCTest
 private actor NodesServer: ClientTransport {
     var nodes: [[String: Any]]
     struct Sent: Sendable {
+        let method: HTTPRequest.Method
         let path: String
         let name: String?
         let namedOnly: Bool?
@@ -32,8 +33,8 @@ private actor NodesServer: ClientTransport {
         let path = request.path ?? ""
         requests.append(
             Sent(
-                path: path, name: sent?["name"] as? String, namedOnly: sent?["named_only"] as? Bool,
-                cookie: request.headerFields[.cookie]))
+                method: request.method, path: path, name: sent?["name"] as? String,
+                namedOnly: sent?["named_only"] as? Bool, cookie: request.headerFields[.cookie]))
         switch (request.method, path) {
         case (.get, "/nodes"):
             return answer(.ok, ["data": nodes])
@@ -41,6 +42,10 @@ private actor NodesServer: ClientTransport {
             let node = Self.node(id: "nod_new", name: sent?["name"] as? String ?? "", namedOnly: true)
             nodes.append(node)
             return answer(.created, ["node": node, "token": "hyp_node_v1_first"])
+        case (.patch, let nodePath) where nodePath.hasPrefix("/nodes/"):
+            let id = String(nodePath.dropFirst("/nodes/".count))
+            let updated = Self.node(id: id, name: "Dat's MacBook", namedOnly: sent?["named_only"] as? Bool ?? false)
+            return answer(.ok, updated)
         case (.post, let tokens) where tokens.hasSuffix("/tokens"):
             return answer(.created, ["id": "ntk_2", "name": sent?["name"] ?? "", "token": "hyp_node_v1_again"])
         default:
@@ -88,6 +93,19 @@ final class NodePairingTests: XCTestCase {
 
         let requests = await server.requests
         XCTAssertEqual(requests.map(\.path), ["/nodes", "/nodes/nod_mac/tokens"])
+        XCTAssertEqual(requests.last?.name, NodePairing.tokenName)
+    }
+
+    func testRePairingAnExistingNonNamedOnlyNodeTurnsNamedOnlyBackOn() async throws {
+        let server = NodesServer(nodes: [NodesServer.node(id: "nod_mac", name: "Dat's MacBook", namedOnly: false)])
+        let paired = try await NodePairing(session: session, transport: server).pair(name: "Dat's MacBook")
+        XCTAssertEqual(paired, PairedNode(id: "nod_mac", name: "Dat's MacBook", token: "hyp_node_v1_again"))
+
+        let requests = await server.requests
+        XCTAssertEqual(requests.map(\.method), [.get, .patch, .post])
+        XCTAssertEqual(requests.map(\.path), ["/nodes", "/nodes/nod_mac", "/nodes/nod_mac/tokens"])
+        XCTAssertEqual(requests[1].namedOnly, true)
+        XCTAssertEqual(requests[1].cookie, "hypomnema_session=abc")
         XCTAssertEqual(requests.last?.name, NodePairing.tokenName)
     }
 
