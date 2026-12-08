@@ -33,6 +33,11 @@ const (
 	// (issue #1017): an entry used in the last 2 hours is kept, with the same mtimeInterval of slack Go's trim adds,
 	// so a build in progress keeps what it uses.
 	youngCacheAge = 2*time.Hour + mtimeInterval
+	// emergencyCacheAge is the last-resort floor, taken only when the volume is still below FloorBytes (blocking new
+	// work) after youngCacheAge and shared-cache trimming (issue #2410): continuous builds can fill go-build faster
+	// than 3 hours, so oldest-first eviction drops entries older than 15 minutes while leaving in-flight builds alone
+	// (From: ccache localstorage.cpp:351-416, act_runner handler.go:1265-1341).
+	emergencyCacheAge = 15 * time.Minute
 	// goCacheBatch is how many Go cache entries are unlinked between free-space checks.
 	goCacheBatch = 128
 )
@@ -203,6 +208,9 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 	if needsRoom() {
 		c.trimSharedCaches(guarded, volume, needsRoom)
+	}
+	if after, _ := c.space(ctx); ctx.Err() == nil && !after.AllowsWork() {
+		trim(emergencyCacheAge)
 	}
 
 	current, _ := c.space(ctx)

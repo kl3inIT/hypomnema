@@ -90,8 +90,10 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   or remove the run directory whole while its worktree still exists.
 - **Shared caches and eviction.** Workers share `<nodeHome>/cache` (same volume as default worktrees so pnpm hardlinks
   stay zero-copy) while keeping per-worker `HOME`/`XDG_*` state isolated. Low-disk trimming validates Go/golangci-lint
-  cache `README` headers and hex entry layout, respects Go's 1-hour `mtimeInterval`, runs `pnpm store prune` only when
-  idle, and keeps `go-mod`, state DBs, accounts, mirrors, and active Conversations protected.
+  cache `README` headers and hex entry layout, respects Go's 1-hour `mtimeInterval` above `FloorBytes`, falls back to
+  an emergency 15-minute oldest-first eviction pass only when the volume remains below `FloorBytes` (issue #2410), runs
+  `pnpm store prune` only when idle, and keeps `go-mod`, state DBs, accounts, mirrors, and active Conversations
+  protected.
 - **Linux `/proc` scan holds `syscall.ForkLock`.** Conversation temp cleanup scans `/proc` under `syscall.ForkLock` so
   forking children do not race open directory handles (valid because the node never spawns with `CLONE_NEWUSER`).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
