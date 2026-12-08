@@ -950,6 +950,18 @@ func TestOOMAndUncontainedEndStartFailedWhenStartCannotBeQueued(t *testing.T) {
 		assert.Equal(t, "start_failed", report.finished[0].Class)
 	})
 
+	t.Run("oom start succeeds", func(t *testing.T) {
+		t.Parallel()
+		report := newReporter()
+		w := unqueuedStart(t, report)
+		report.startErr = nil
+		newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 137, OOMKills: 1})
+		assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportFinished}, report.kinds)
+		assert.Equal(t, []string{"ses_fake"}, report.started)
+		require.Len(t, report.finished, 1)
+		assert.Equal(t, "worker_error", report.finished[0].Class)
+	})
+
 	t.Run("uncontained", func(t *testing.T) {
 		t.Parallel()
 		report := newReporter()

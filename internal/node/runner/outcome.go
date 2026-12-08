@@ -136,7 +136,7 @@ func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool
 	case !started:
 		w.Started(ctx, "")
 	case w.adopted:
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), w.startSession, w.preCheckpoint))
 	}
 
 	class := "worker_error"
@@ -173,7 +173,7 @@ func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bo
 	case !started:
 		w.Started(ctx, "")
 	case w.adopted:
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), w.startSession, w.preCheckpoint))
 	}
 
 	class := "worker_error"
@@ -196,7 +196,7 @@ func (s *Supervisor) endedForToolLoop(ctx context.Context, w *Worker, started bo
 	case !started:
 		w.Started(ctx, "")
 	case w.adopted:
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), w.startSession, w.preCheckpoint))
 	}
 
 	class := "worker_error"
