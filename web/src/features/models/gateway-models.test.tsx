@@ -26,7 +26,7 @@ const sol = (): GatewayModel => ({
       source: "models_dev",
       models_dev: ["low", "medium", "high", "xhigh"],
     },
-    price: { input: 2, output: 10, cache_read: 0.1 },
+    price: { input: 2, output: 10, cache_read: 0.1, source: "models_dev" },
   },
 })
 
@@ -39,6 +39,10 @@ describe("a gateway model's form", () => {
       input: "auto",
       reasoning: "auto",
       efforts: "",
+      price_input: "",
+      price_output: "",
+      price_cache_read: "",
+      price_cache_write: "",
     })
     expect(settingsOf(form)).toEqual({ context_window: 272000 })
   })
@@ -51,6 +55,10 @@ describe("a gateway model's form", () => {
         input: "text",
         reasoning: "no",
         efforts: "high, LOW medium",
+        price_input: "",
+        price_output: "",
+        price_cache_read: "",
+        price_cache_write: "",
       }),
     ).toEqual({
       context_window: 200000,
@@ -155,4 +163,59 @@ it("refuses what is not a number of tokens", async () => {
   expect(await screen.findByText("A number of tokens above 0.")).toBeInTheDocument()
   expect(screen.getByText(/^Levels among/)).toBeInTheDocument()
   expect(sent).toHaveLength(0)
+})
+
+// Scenario (issue #2405): the owner sets a self-hosted model's price to 0. The empty fields show the price it is
+// counted at now; saving sends the price with nothing else changed, the cache prices left to the input's.
+it("the owner sets a model's own price of 0", async () => {
+  const user = userEvent.setup()
+  const sent = renderForm(sol())
+
+  await user.click(screen.getByRole("button", { name: "Edit gpt-6.1-sol" }))
+
+  const input = screen.getByLabelText("Input price")
+  expect(input).toHaveValue("")
+  expect(input).toHaveAttribute("placeholder", "2")
+  expect(screen.getByLabelText("Cache read")).toHaveAttribute("placeholder", "0.1")
+  expect(
+    screen.getByText(/^Counted now: \$2 in · \$10 out per 1M \(from models\.dev\)/),
+  ).toBeInTheDocument()
+
+  await user.type(input, "0")
+  await user.type(screen.getByLabelText("Output price"), "0")
+  await user.click(screen.getByRole("button", { name: "Save" }))
+
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]!.body).toEqual({ context_window: 272000, price: { input: 0, output: 0 } })
+})
+
+// Scenario (issue #2405): a price without its output, or one below 0, is refused before anything is sent.
+it("refuses a price without its output or below 0", async () => {
+  const user = userEvent.setup()
+  const sent = renderForm(sol())
+
+  await user.click(screen.getByRole("button", { name: "Edit gpt-6.1-sol" }))
+  await user.type(screen.getByLabelText("Input price"), "1")
+  await user.type(screen.getByLabelText("Cache write"), "-2")
+  await user.click(screen.getByRole("button", { name: "Save" }))
+
+  expect(await screen.findByText("A price sets its output.")).toBeInTheDocument()
+  expect(screen.getByText("Dollars per million tokens, 0 or more.")).toBeInTheDocument()
+  expect(sent).toHaveLength(0)
+})
+
+describe("a gateway model's own price", () => {
+  it("is in the form only when the model sets it, and sent back as set", () => {
+    const own = sol()
+    own.attributes.price = { input: 0.5, output: 2, cache_write: 0.6, source: "set" }
+
+    const form = formOf(own)
+    expect(form).toMatchObject({
+      price_input: "0.5",
+      price_output: "2",
+      price_cache_read: "",
+      price_cache_write: "0.6",
+    })
+    expect(settingsOf(form).price).toEqual({ input: 0.5, output: 2, cache_write: 0.6 })
+  })
 })

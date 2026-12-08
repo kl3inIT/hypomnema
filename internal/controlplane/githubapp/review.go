@@ -66,8 +66,9 @@ func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) er
 
 	// GitHub refuses a review whole when one line comment is off the diff (422), and a reviewer may name a caller
 	// outside it: only the places on the diff's new side get a line comment, as reviewdog filters its comments to
-	// the diff (filter-mode diff_context). The others stay in the summary. A diff that cannot be read filters none.
-	if diff, err := a.client.diff(ctx, token.Value, repo, number); err == nil {
+	// the diff (filter-mode diff_context). The others stay in the summary. A diff that cannot be read, or that was
+	// cut at maxDiff, filters none so findings past the cut are not dropped.
+	if diff, truncated, err := a.client.diff(ctx, token.Value, repo, number); err == nil && !truncated {
 		lines := diffLines(diff)
 		findings = slices.DeleteFunc(slices.Clone(findings), func(f orchestration.ReviewFinding) bool {
 			return !lines[f.Path][f.Line]
@@ -108,7 +109,7 @@ func (a *App) Diff(ctx context.Context, r githost.Request) (string, error) {
 		return "", orchestration.ErrCannotFollow
 	}
 
-	diff, err := a.client.diff(ctx, token.Value, r.Repo.Path, r.Number)
+	diff, _, err := a.client.diff(ctx, token.Value, r.Repo.Path, r.Number)
 
 	return diff, hideToken(err, token.Value)
 }
@@ -212,8 +213,9 @@ func (c Client) findings(ctx context.Context, token, repo string, number int, he
 	return nil
 }
 
-// diff reads a pull request's diff (GET /repos/{owner}/{repo}/pulls/{n}, Accept: application/vnd.github.diff).
-func (c Client) diff(ctx context.Context, token, repo string, number int) (string, error) {
+// diff reads a pull request's diff (GET /repos/{owner}/{repo}/pulls/{n}, Accept: application/vnd.github.diff),
+// and reports whether it was cut at maxDiff.
+func (c Client) diff(ctx context.Context, token, repo string, number int) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitHubRead)
 	defer cancel()
 
@@ -225,7 +227,7 @@ func (c Client) diff(ctx context.Context, token, repo string, number int) (strin
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		strings.TrimRight(base, "/")+"/repos/"+repo+"/pulls/"+strconv.Itoa(number), nil)
 	if err != nil {
-		return "", fmt.Errorf("asking GitHub: %w", err)
+		return "", false, fmt.Errorf("asking GitHub: %w", err)
 	}
 
 	req.Header.Set("Accept", "application/vnd.github.diff")
@@ -240,22 +242,27 @@ func (c Client) diff(ctx context.Context, token, repo string, number int) (strin
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("asking GitHub: %w", err)
+		return "", false, fmt.Errorf("asking GitHub: %w", err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDiff))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDiff+1))
 	if err != nil {
-		return "", fmt.Errorf("reading GitHub's answer: %w", err)
+		return "", false, fmt.Errorf("reading GitHub's answer: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		// GitHub refuses a diff too large to give (406): only its status is said.
-		return "", &Error{Status: resp.StatusCode, Message: "the diff of " + repo + "#" + strconv.Itoa(number)}
+		return "", false, &Error{Status: resp.StatusCode, Message: "the diff of " + repo + "#" + strconv.Itoa(number)}
 	}
 
-	return string(raw), nil
+	truncated := len(raw) > maxDiff
+	if truncated {
+		raw = raw[:maxDiff]
+	}
+
+	return string(raw), truncated, nil
 }
 
 // diffLines are the lines of each file's new side a unified diff shows, added or context: the lines GitHub takes a

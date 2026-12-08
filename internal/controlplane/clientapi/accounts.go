@@ -362,7 +362,7 @@ func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetG
 	b := req.Body
 	m, err := s.gatewayModels.SetAttributes(ctx, req.Model, modelgateway.Attributes{
 		ContextWindow: b.ContextWindow, MaxOutput: b.MaxOutput, Reasoning: b.Reasoning,
-		Input: words(val(b.Input)), Efforts: words(val(b.Efforts)),
+		Input: words(val(b.Input)), Efforts: words(val(b.Efforts)), Price: ownPrice(b.Price),
 	})
 	if err != nil {
 		return nil, gatewayKeyError(err)
@@ -374,6 +374,15 @@ func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetG
 	}
 
 	return openapi.SetGatewayModelAttributes200JSONResponse(toGatewayModel(m, resolved)), nil
+}
+
+// ownPrice is the price a model's settings set for it (issue #2405), nil when they set none.
+func ownPrice(p *openapi.GatewayModelPriceSettings) *modelgateway.ModelPrice {
+	if p == nil {
+		return nil
+	}
+
+	return &modelgateway.ModelPrice{Input: &p.Input, Output: &p.Output, CacheRead: p.CacheRead, CacheWrite: p.CacheWrite}
 }
 
 func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.GatewayModel {
@@ -410,7 +419,7 @@ func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.Gatew
 	if p := r.Price; p != nil {
 		out.Attributes.Price = &openapi.GatewayModelPrice{
 			Input: dollars(p.Input), Output: dollars(p.Output), CacheRead: dollarsOrNil(p.CacheRead),
-			CacheWrite: dollarsOrNil(p.CacheWrite),
+			CacheWrite: dollarsOrNil(p.CacheWrite), Source: openapi.GatewayModelPriceSource(r.PriceSource),
 		}
 	}
 

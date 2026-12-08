@@ -35,7 +35,7 @@ func gatewayOver(t *testing.T, svc *orchestration.Service) *modelgateway.Service
 				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
 			}
 
-			return modelgateway.ProviderInfo{Name: p.Name, Kind: p.Kind, Models: p.Models}, nil
+			return modelgateway.ProviderInfo{Name: p.Name, Kind: p.Kind, Models: p.Models, Free: p.Free}, nil
 		}, func(context.Context, string) (string, error) { return "", nil })
 }
 
@@ -111,4 +111,74 @@ func TestTheOwnerSetsAGatewayModelsAttributes(t *testing.T) {
 	missing, err := owner.SetGatewayModelAttributesWithResponse(ctx, "nope", openapi.GatewayModelSettings{})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
+}
+
+// Scenario (issue #2405): the owner sets a gateway model's own price of 0, which wins over the price book's, and
+// clears it again. Then the owner marks the model's provider free: the model is counted at 0 unless it sets its own
+// price, which still wins. A coordinator can mark nothing; a negative price is refused, and an unknown provider is
+// not found.
+func TestTheOwnerSetsAModelsPriceAndMarksAProviderFree(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	g := gatewayOver(t, w.svc)
+	w.srv.WithGatewayModels(g)
+
+	_, err := g.ApplyModel(ctx, "name: sonnet\ntargets: [{provider: claude-subscription, model: claude-sonnet-5-5}]\n")
+	require.NoError(t, err)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	coord, _ := w.token("pi", bearertoken.Coordinator)
+
+	book, ok := prices.Lookup("claude_subscription", "sonnet", "claude-sonnet-5-5")
+	require.True(t, ok)
+
+	price := func(settings openapi.GatewayModelSettings) *openapi.GatewayModelPrice {
+		t.Helper()
+
+		set, err := owner.SetGatewayModelAttributesWithResponse(ctx, "sonnet", settings)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, set.StatusCode(), string(set.Body))
+		require.NotNil(t, set.JSON200.Attributes.Price)
+
+		return set.JSON200.Attributes.Price
+	}
+
+	zero := openapi.GatewayModelPriceSettings{}
+	p := price(openapi.GatewayModelSettings{Price: &zero})
+	assert.Equal(t, openapi.GatewayModelPriceSourceSet, p.Source)
+	assert.Zero(t, p.Input)
+	assert.Zero(t, p.Output)
+
+	p = price(openapi.GatewayModelSettings{})
+	assert.Equal(t, openapi.GatewayModelPriceSourceModelsDev, p.Source)
+	assert.InDelta(t, float64(*book.Input)/1e6, p.Input, 1e-9)
+
+	refused, err := coord.SetProviderFreeWithResponse(ctx, "claude-subscription", openapi.ProviderFree{Free: true})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	marked, err := owner.SetProviderFreeWithResponse(ctx, "claude-subscription", openapi.ProviderFree{Free: true})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, marked.StatusCode(), string(marked.Body))
+	assert.True(t, marked.JSON200.Free)
+
+	p = price(openapi.GatewayModelSettings{})
+	assert.Equal(t, openapi.GatewayModelPriceSourceFreeProvider, p.Source)
+	assert.Zero(t, p.Input)
+
+	own := openapi.GatewayModelPriceSettings{Input: 1, Output: 2}
+	p = price(openapi.GatewayModelSettings{Price: &own})
+	assert.Equal(t, openapi.GatewayModelPriceSourceSet, p.Source, "the model's own price wins over a free provider")
+	assert.InDelta(t, 1.0, p.Input, 1e-9)
+
+	negative := openapi.GatewayModelPriceSettings{Input: -1, Output: 2}
+	bad, err := owner.SetGatewayModelAttributesWithResponse(ctx, "sonnet", openapi.GatewayModelSettings{Price: &negative})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, bad.StatusCode(), string(bad.Body))
+
+	unknown, err := owner.SetProviderFreeWithResponse(ctx, "nobody", openapi.ProviderFree{Free: true})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, unknown.StatusCode())
 }

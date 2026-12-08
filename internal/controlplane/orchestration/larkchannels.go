@@ -30,17 +30,28 @@ func (s *Service) ChannelGroupChatFor(ctx context.Context, channel, externalChat
 
 func (s *Service) channelChatFor(ctx context.Context, channel, externalChatID, personID, title string, group bool,
 ) (channelstore.ChannelChat, error) {
-	known, err := s.channels.ChannelChat(ctx, channel, externalChatID)
-	if err == nil {
-		return known, nil
-	}
-
-	if !errors.Is(err, ErrNotFound) {
+	ch, err := s.channels.Channel(ctx, channel)
+	if err != nil {
 		return channelstore.ChannelChat{}, err
 	}
 
-	ch, err := s.channels.Channel(ctx, channel)
-	if err != nil {
+	bot := ch.Bot
+	if bot == "" {
+		bot = DefaultBotID
+	}
+
+	known, err := s.channels.ChannelChat(ctx, channel, externalChatID)
+	if err == nil {
+		if known.Bot == bot {
+			return known, nil
+		}
+
+		// The Channel's Bot changed (issue #2423): start a new chat with the current Bot and replace the mapping,
+		// leaving the old chat as history of the old Bot (OpenClaw puts the agent in the session key).
+		return s.rebindChannelChat(ctx, channel, externalChatID, title)
+	}
+
+	if !errors.Is(err, ErrNotFound) {
 		return channelstore.ChannelChat{}, err
 	}
 
@@ -61,6 +72,83 @@ func (s *Service) channelChatFor(ctx context.Context, channel, externalChatID, p
 	}
 
 	return c, nil
+}
+
+func (s *Service) rebindChannelChat(ctx context.Context, channel, externalChatID, title string,
+) (channelstore.ChannelChat, error) {
+	title, err := channelChatTitle(title)
+	if err != nil {
+		return channelstore.ChannelChat{}, err
+	}
+
+	var out channelstore.ChannelChat
+
+	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		ch, err := q.GetChannel(ctx, channel)
+		if err != nil {
+			return err
+		}
+
+		bot := ch.BotID
+		if bot == "" {
+			bot = DefaultBotID
+		}
+
+		row, err := q.GetChannelChat(ctx, store.GetChannelChatParams{
+			Channel: channel, ExternalChatID: externalChatID,
+		})
+		if err != nil {
+			return err
+		}
+
+		existing, err := q.GetChat(ctx, row.ChatID)
+		if err != nil {
+			return err
+		}
+
+		group := existing.ChannelGroup != 0
+		if existing.BotID == bot {
+			out = channelstore.ChannelChat{
+				Channel: row.Channel, ExternalChatID: row.ExternalChatID, PersonID: row.PersonID,
+				ChatID: row.ChatID, Bot: existing.BotID, SentSeq: row.SentSeq, Group: group,
+			}
+
+			return nil
+		}
+
+		chatID, _, err := s.createChatTx(ctx, q, now, "", bot, title, ChatModel{}, notMain)
+		if err != nil {
+			return err
+		}
+
+		if err := channelstore.ResetChannelChatTx(ctx, q, channel, externalChatID, chatID, group); err != nil {
+			return err
+		}
+
+		out = channelstore.ChannelChat{
+			Channel: channel, ExternalChatID: externalChatID, PersonID: row.PersonID,
+			ChatID: chatID, Bot: bot, Group: group,
+		}
+
+		return nil
+	}); err != nil {
+		return channelstore.ChannelChat{}, fmt.Errorf("rebinding channel chat %s: %w", externalChatID, err)
+	}
+
+	return out, nil
+}
+
+func channelChatTitle(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = untitled
+	}
+
+	if len(title) > 200 {
+		return "", fmt.Errorf("%w: a chat title is at most 200 characters", ErrInvalid)
+	}
+
+	return title, nil
 }
 
 // ResetChannelChat gives a chat at a Channel a new chat with its Channel's
@@ -88,13 +176,9 @@ func (s *Service) ResetChannelChat(ctx context.Context, channel, externalChatID,
 		bot = DefaultBotID
 	}
 
-	title = strings.TrimSpace(title)
-	if title == "" {
-		title = untitled
-	}
-
-	if len(title) > 200 {
-		return channelstore.ChannelChat{}, fmt.Errorf("%w: a chat title is at most 200 characters", ErrInvalid)
+	title, err = channelChatTitle(title)
+	if err != nil {
+		return channelstore.ChannelChat{}, err
 	}
 
 	var chatID string

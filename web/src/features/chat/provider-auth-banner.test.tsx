@@ -21,6 +21,7 @@ const claudeProvider: Provider = {
   kind: "claude_subscription",
   models: ["claude-sonnet-4-6"],
   hidden_models: [],
+  free: false,
   source: "subscription",
   updated_at: "2026-11-01T00:00:00Z",
 }

@@ -7,6 +7,7 @@ import {
   Box,
   CalendarDays,
   CalendarPlus,
+  CircleDollarSign,
   Crown,
   ExternalLink,
   Globe,
@@ -111,6 +112,7 @@ import {
   useRereadLimits,
   useSetAntigravityMode,
   useSetProviderEgress,
+  useSetProviderFree,
   useShowLimits,
   useTestAccountEgress,
 } from "./use-models"
@@ -400,6 +402,7 @@ function ApiProviderDetail({ provider, gateway }: { provider: Provider; gateway:
         title="Access"
         note="Endpoint, Vault key reference, and outbound header overrides. The key value stays in the Vault."
       >
+        <FreeControl provider={provider} />
         <ItemGroup>
           {provider.base_url && (
             <Item variant="muted" size="sm">
@@ -700,6 +703,42 @@ function EgressControl({ provider }: { provider: Provider }) {
         checked={enabled}
         disabled={change.isPending}
         onCheckedChange={(next) => change.mutate({ provider: provider.name, enabled: next })}
+      />
+      <ErrorAlert error={change.error} />
+    </div>
+  )
+}
+
+// FreeControl marks a provider free (issue #2405), such as a self-hosted endpoint, a switch beside the others as
+// EgressControl is: its models cost 0 in the usage unless a model sets its own price.
+function FreeControl({ provider }: { provider: Provider }) {
+  const change = useSetProviderFree(provider.name)
+  const id = `free-${provider.name}`
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+      data-testid="free-control"
+    >
+      <label htmlFor={id} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <CircleDollarSign className="size-3" aria-hidden />
+        Free: its models cost $0
+      </label>
+      <Switch
+        id={id}
+        size="sm"
+        checked={provider.free}
+        disabled={change.isPending}
+        onCheckedChange={(next) =>
+          change.mutate(next, {
+            onSuccess: () =>
+              said(
+                next
+                  ? `${provider.name}'s models cost $0 unless a model sets its own price`
+                  : `${provider.name}'s models are priced again`,
+              ),
+          })
+        }
       />
       <ErrorAlert error={change.error} />
     </div>

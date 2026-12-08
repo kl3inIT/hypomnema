@@ -1266,6 +1266,30 @@ func (e GatewayModelInputKind) Valid() bool {
 	}
 }
 
+// Defines values for GatewayModelPriceSource.
+const (
+	GatewayModelPriceSourceFreeModel    GatewayModelPriceSource = "free_model"
+	GatewayModelPriceSourceFreeProvider GatewayModelPriceSource = "free_provider"
+	GatewayModelPriceSourceModelsDev    GatewayModelPriceSource = "models_dev"
+	GatewayModelPriceSourceSet          GatewayModelPriceSource = "set"
+)
+
+// Valid indicates whether the value is a known member of the GatewayModelPriceSource enum.
+func (e GatewayModelPriceSource) Valid() bool {
+	switch e {
+	case GatewayModelPriceSourceFreeModel:
+		return true
+	case GatewayModelPriceSourceFreeProvider:
+		return true
+	case GatewayModelPriceSourceModelsDev:
+		return true
+	case GatewayModelPriceSourceSet:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayModelSource.
 const (
 	GatewayModelSourceAntigravity GatewayModelSource = "antigravity"
@@ -6525,7 +6549,21 @@ type GatewayModelPrice struct {
 	CacheWrite *float64 `json:"cache_write,omitempty"`
 	Input      float64  `json:"input"`
 	Output     float64  `json:"output"`
+
+	// Source Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+	Source GatewayModelPriceSource `json:"source"`
 }
+
+// GatewayModelPriceSettings The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+type GatewayModelPriceSettings struct {
+	CacheRead  *float64 `json:"cache_read,omitempty"`
+	CacheWrite *float64 `json:"cache_write,omitempty"`
+	Input      float64  `json:"input"`
+	Output     float64  `json:"output"`
+}
+
+// GatewayModelPriceSource Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+type GatewayModelPriceSource string
 
 // GatewayModelReasoning defines model for GatewayModelReasoning.
 type GatewayModelReasoning struct {
@@ -6542,7 +6580,10 @@ type GatewayModelSettings struct {
 	Efforts       *[]GatewayModelEffort    `json:"efforts,omitempty"`
 	Input         *[]GatewayModelInputKind `json:"input,omitempty"`
 	MaxOutput     *int64                   `json:"max_output,omitempty"`
-	Reasoning     *bool                    `json:"reasoning,omitempty"`
+
+	// Price The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+	Price     *GatewayModelPriceSettings `json:"price,omitempty"`
+	Reasoning *bool                      `json:"reasoning,omitempty"`
 }
 
 // GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
@@ -9241,6 +9282,9 @@ type Provider struct {
 	// CustomHeaders Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
 	CustomHeaders *map[string]string `json:"custom_headers,omitempty"`
 
+	// Free The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every model it serves at 0, unless the model sets its own price.
+	Free bool `json:"free"`
+
 	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
 	HiddenModels []string     `json:"hidden_models"`
 	Kind         ProviderKind `json:"kind"`
@@ -9255,6 +9299,11 @@ type ProviderApiType string
 
 // ProviderKind defines model for Provider.Kind.
 type ProviderKind string
+
+// ProviderFree defines model for ProviderFree.
+type ProviderFree struct {
+	Free bool `json:"free"`
+}
 
 // ProviderList defines model for ProviderList.
 type ProviderList struct {
@@ -13461,6 +13510,9 @@ type ValidateProviderJSONRequestBody = ValidateProviderRequest
 // ApplyProviderJSONRequestBody defines body for ApplyProvider for application/json ContentType.
 type ApplyProviderJSONRequestBody = Source
 
+// SetProviderFreeJSONRequestBody defines body for SetProviderFree for application/json ContentType.
+type SetProviderFreeJSONRequestBody = ProviderFree
+
 // PutPushSubscriptionJSONRequestBody defines body for PutPushSubscription for application/json ContentType.
 type PutPushSubscriptionJSONRequestBody = NewPushSubscription
 
@@ -17013,6 +17065,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
 	DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetProviderFreeWithBody Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFreeWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetProviderFree Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFree(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	//
@@ -25295,6 +25365,44 @@ func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProvide
 // Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
 func (c *Client) DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDiscoverProviderModelsRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetProviderFreeWithBody Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *Client) SetProviderFreeWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetProviderFreeRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetProviderFree Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *Client) SetProviderFree(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetProviderFreeRequest(c.Server, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -41182,6 +41290,53 @@ func NewDiscoverProviderModelsRequest(server string, name Name) (*http.Request, 
 	return req, nil
 }
 
+// NewSetProviderFreeRequest calls the generic SetProviderFree builder with application/json body
+func NewSetProviderFreeRequest(server string, name Name, body SetProviderFreeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetProviderFreeRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewSetProviderFreeRequestWithBody constructs an http.Request for the SetProviderFree method, with any body, and a specified content type
+func NewSetProviderFreeRequestWithBody(server string, name Name, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/free", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewShowProviderModelRequest constructs an http.Request for the ShowProviderModel method
 func NewShowProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
 	var err error
@@ -48911,6 +49066,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
 	DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error)
+
+	// SetProviderFreeWithBodyWithResponse Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFreeWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error)
+
+	// SetProviderFreeWithResponse Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFreeWithResponse(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error)
 
 	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
 	//
@@ -63905,6 +64078,54 @@ func (r DiscoverProviderModelsResponse) ContentType() string {
 	return ""
 }
 
+type SetProviderFreeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetProviderFreeResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetProviderFreeResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetProviderFreeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetProviderFreeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetProviderFreeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetProviderFreeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ShowProviderModelResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -74423,6 +74644,36 @@ func (c *ClientWithResponses) DiscoverProviderModelsWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseDiscoverProviderModelsResponse(rsp)
+}
+
+// SetProviderFreeWithBodyWithResponse Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *ClientWithResponses) SetProviderFreeWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error) {
+	rsp, err := c.SetProviderFreeWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetProviderFreeResponse(rsp)
+}
+
+// SetProviderFreeWithResponse Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *ClientWithResponses) SetProviderFreeWithResponse(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error) {
+	rsp, err := c.SetProviderFree(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetProviderFreeResponse(rsp)
 }
 
 // ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
@@ -85793,6 +86044,39 @@ func ParseDiscoverProviderModelsResponse(rsp *http.Response) (*DiscoverProviderM
 	return response, nil
 }
 
+// ParseSetProviderFreeResponse parses an HTTP response from a SetProviderFreeWithResponse call
+func ParseSetProviderFreeResponse(rsp *http.Response) (*SetProviderFreeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetProviderFreeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseShowProviderModelResponse parses an HTTP response from a ShowProviderModelWithResponse call
 func ParseShowProviderModelResponse(rsp *http.Response) (*ShowProviderModelResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -89759,6 +90043,9 @@ type ServerInterface interface {
 	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
 	// (POST /providers/{name}/discover-models)
 	DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name)
+	// SetProviderFree Mark a provider free, or not; only the owner
+	// (PUT /providers/{name}/free)
+	SetProviderFree(w http.ResponseWriter, r *http.Request, name Name)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
@@ -99227,6 +99514,32 @@ func (siw *ServerInterfaceWrapper) DiscoverProviderModels(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// SetProviderFree operation middleware
+func (siw *ServerInterfaceWrapper) SetProviderFree(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetProviderFree(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ShowProviderModel operation middleware
 func (siw *ServerInterfaceWrapper) ShowProviderModel(w http.ResponseWriter, r *http.Request) {
 
@@ -102610,6 +102923,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{name}/discover-models", wrapper.DiscoverProviderModels)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/free", wrapper.SetProviderFree)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
@@ -114375,6 +114689,46 @@ func (response DiscoverProviderModelsdefaultJSONResponse) VisitDiscoverProviderM
 	return err
 }
 
+type SetProviderFreeRequestObject struct {
+	Name Name `json:"name"`
+	Body *SetProviderFreeJSONRequestBody
+}
+
+type SetProviderFreeResponseObject interface {
+	VisitSetProviderFreeResponse(w http.ResponseWriter) error
+}
+
+type SetProviderFree200JSONResponse Provider
+
+func (response SetProviderFree200JSONResponse) VisitSetProviderFreeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetProviderFreedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetProviderFreedefaultJSONResponse) VisitSetProviderFreeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ShowProviderModelRequestObject struct {
 	Name  Name   `json:"name"`
 	Model string `json:"model"`
@@ -119078,6 +119432,9 @@ type StrictServerInterface interface {
 	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
 	// (POST /providers/{name}/discover-models)
 	DiscoverProviderModels(ctx context.Context, request DiscoverProviderModelsRequestObject) (DiscoverProviderModelsResponseObject, error)
+	// SetProviderFree Mark a provider free, or not; only the owner
+	// (PUT /providers/{name}/free)
+	SetProviderFree(ctx context.Context, request SetProviderFreeRequestObject) (SetProviderFreeResponseObject, error)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
@@ -127953,6 +128310,39 @@ func (sh *strictHandler) DiscoverProviderModels(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DiscoverProviderModelsResponseObject); ok {
 		if err := validResponse.VisitDiscoverProviderModelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetProviderFree operation middleware
+func (sh *strictHandler) SetProviderFree(w http.ResponseWriter, r *http.Request, name Name) {
+	var request SetProviderFreeRequestObject
+
+	request.Name = name
+
+	var body SetProviderFreeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetProviderFree(ctx, request.(SetProviderFreeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetProviderFree")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetProviderFreeResponseObject); ok {
+		if err := validResponse.VisitSetProviderFreeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

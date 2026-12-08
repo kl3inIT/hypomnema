@@ -204,6 +204,9 @@ type ProviderInfo struct {
 	// Admits says whether the provider takes a model its vendor lists, past its version floor (min_versions, issue
 	// #642); nil takes every model.
 	Admits func(model string) bool
+	// Free says the owner marked the provider free (issue #2405), such as a self-hosted endpoint: every model it
+	// serves costs 0 unless the model sets its own price.
+	Free bool
 }
 
 // Providers looks a provider up; the control plane's wiring gives the

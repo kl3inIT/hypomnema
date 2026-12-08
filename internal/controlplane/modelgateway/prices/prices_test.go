@@ -101,18 +101,18 @@ func TestOpenCodeGoListPricesAreProviderSpecific(t *testing.T) {
 	assert.False(t, ok, "Go's price rows do not seed the model catalog")
 
 	for model, want := range map[string]string{
-		"deepseek-v4.1-flash": "DeepSeek V4.1 Flash 1017",
-		"glm-5.3-flash":       "GLM-5.3-Flash",
-		"hy4-flash-free":      "Hy4 flash Free",
+		"deepseek-v4.1-flash":     "DeepSeek V4.1 Flash 1017",
+		"glm-5.3-flash":           "GLM-5.3-Flash",
+		"minimax-m3.1-flash-free": "MiniMax M3.1 Flash Free",
 	} {
 		got, ok := prices.DisplayName("opencode_go", model)
 		assert.True(t, ok, model)
 		assert.Equal(t, want, got, model)
 	}
 
-	gotFree, ok := prices.DisplayName("opencode_free", "hy4-flash-free")
+	gotFree, ok := prices.DisplayName("opencode_free", "minimax-m3.1-flash-free")
 	assert.True(t, ok)
-	assert.Equal(t, "Hy4 flash Free", gotFree)
+	assert.Equal(t, "MiniMax M3.1 Flash Free", gotFree)
 }
 
 func TestAntigravityEffortPricesFallBackToTheBasePrice(t *testing.T) {
@@ -260,5 +260,25 @@ func TestAntigravityVariantSplitsABaseAndALevel(t *testing.T) {
 		assert.Equal(t, tc.ok, ok, "%s/%s", tc.kind, tc.model)
 		assert.Equal(t, tc.base, base, "%s/%s", tc.kind, tc.model)
 		assert.Equal(t, tc.effort, effort, "%s/%s", tc.kind, tc.model)
+	}
+}
+
+// Scenario (issue #2405): a name in OpenCode Free's namespace, or ending -free or :free, says the model is free, as
+// 9router-go reads them (internal/pricing/free_models_test.go TestIsFreeModel); any other name does not.
+func TestAFreeNameSaysTheModelIsFree(t *testing.T) {
+	t.Parallel()
+
+	for model, free := range map[string]bool{
+		"opencode-free/big-pickle":     true,
+		"OPENCODE-FREE/Big-Pickle":     true,
+		"opencode-go/hungerg-free":     true,
+		"hungerg-free":                 true,
+		"meituan/longcat-2.0:free":     true,
+		"deepseek/deepseek-v4.1-flash": false,
+		"freestyle-7b":                 false,
+		"vmap-nonprod-qwen3-4b":        false,
+		"":                             false,
+	} {
+		assert.Equal(t, free, prices.IsFree(model), model)
 	}
 }

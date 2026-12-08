@@ -632,6 +632,10 @@ type Event struct {
 	CreatedAt  int64
 }
 
+type FreeProvider struct {
+	Provider string
+}
+
 type GatewayAntigravityMode struct {
 	Provider  string
 	Mode      string

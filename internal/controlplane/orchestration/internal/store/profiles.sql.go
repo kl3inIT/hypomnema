@@ -405,6 +405,33 @@ func (q *Queries) ListCurrentProfileVersions(ctx context.Context) ([]ProfileVers
 	return items, nil
 }
 
+const listFreeProviders = `-- name: ListFreeProviders :many
+SELECT provider FROM free_providers ORDER BY provider
+`
+
+func (q *Queries) ListFreeProviders(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFreeProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var provider string
+		if err := rows.Scan(&provider); err != nil {
+			return nil, err
+		}
+		items = append(items, provider)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHiddenModels = `-- name: ListHiddenModels :many
 SELECT provider, model FROM hidden_models ORDER BY provider, model
 `
@@ -591,6 +618,15 @@ func (q *Queries) MarkProfileDeleted(ctx context.Context, arg MarkProfileDeleted
 	return err
 }
 
+const markProviderFree = `-- name: MarkProviderFree :exec
+INSERT INTO free_providers (provider) VALUES (?1) ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) MarkProviderFree(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, markProviderFree, provider)
+	return err
+}
+
 const modelsNamed = `-- name: ModelsNamed :many
 SELECT m.provider, m.name, p.kind FROM models m JOIN providers p ON p.name = m.provider
 WHERE m.name = ?1 ORDER BY m.provider
@@ -714,6 +750,15 @@ func (q *Queries) ToolSwitchesOfDispatch(ctx context.Context, dispatchID string)
 		&i.BotToolsOff,
 	)
 	return i, err
+}
+
+const unmarkProviderFree = `-- name: UnmarkProviderFree :exec
+DELETE FROM free_providers WHERE provider = ?1
+`
+
+func (q *Queries) UnmarkProviderFree(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, unmarkProviderFree, provider)
+	return err
 }
 
 const upsertProvider = `-- name: UpsertProvider :exec

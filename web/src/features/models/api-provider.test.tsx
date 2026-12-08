@@ -27,6 +27,7 @@ const openrouter = (): Provider => ({
   api_key_ref: "vault:openrouter-key",
   models: ["deepseek-v4"],
   hidden_models: [],
+  free: false,
   source: "",
   updated_at: new Date().toISOString(),
 })

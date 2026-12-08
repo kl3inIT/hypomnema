@@ -345,6 +345,7 @@ var policies = map[string]policy{
 	// Hiding a model changes what the owner's pickers and every key's GET /v1/models list (issue #1401).
 	"HideProviderModel": {scope: scopeOwner},
 	"ShowProviderModel": {scope: scopeOwner},
+	"SetProviderFree":   {scope: scopeOwner},
 	"ListModels":        {},
 	"ListTools":         {},
 	// Artifacts (issue #402): every token reads them, a Bot's only its own chat's; only a Bot's shows one, and

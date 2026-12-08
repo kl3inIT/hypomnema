@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -272,6 +273,68 @@ func TestCancelledAskEnds(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, qs, 1)
 	assert.True(t, bridge.Withdrawn(c.dir, qs[0].Seq), "a canceled ask is recorded as withdrawn")
+}
+
+// Scenario (issue #2137): a held agy ask call that the client cancels via MCP cancellation right as an
+// answer lands on the bridge must still mark the question detached: the client has already abandoned this MCP
+// call and will discard its reply, so the runner's late-delivery path must pick the answer up on the next prompt.
+func TestCancelledHeldAskDetachesEvenWhenAnswerLanded(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, bridge.SetAskHold(dir, time.Hour))
+
+	synctest.Test(t, func(t *testing.T) {
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+
+		s := &server{dir: dir, poll: time.Hour, progress: time.Hour}
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+
+			_ = toolsmcp.Serve(context.WithoutCancel(t.Context()), inR, outW, s.config())
+			_ = outW.Close()
+		}()
+
+		defer func() {
+			_ = inW.Close()
+			<-done
+		}()
+
+		sc := bufio.NewScanner(outR)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		c := &client{t: t, in: inW, out: sc, dir: dir}
+
+		c.send(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "initialize",
+			"params": map[string]any{"protocolVersion": "2025-06-18"}})
+		require.Contains(t, c.read(), "result")
+		c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+		c.send(map[string]any{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": map[string]any{
+			"name": "ask", "arguments": map[string]any{"question": "anything?"},
+		}})
+
+		// Wait until the ask handler is durably blocked in select (after its initial poll).
+		synctest.Wait()
+
+		qs, err := bridge.Questions(dir)
+		require.NoError(t, err)
+		require.Len(t, qs, 1)
+
+		// Answer lands on the bridge right before the server handles the MCP cancellation notification.
+		require.NoError(t, bridge.Answer(dir, qs[0].Seq, "go with omp"))
+		c.send(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "notifications/cancelled", //nolint:misspell // the MCP method is spelled this way
+			"params":  map[string]any{"requestId": 9},
+		})
+
+		_ = c.read()
+		assert.False(t, bridge.Withdrawn(dir, qs[0].Seq), "a canceled held ask must not be withdrawn")
+		assert.True(t, bridge.Detached(dir, qs[0].Seq), "a canceled held ask must be detached even if an answer just landed")
+	})
 }
 
 // Scenario: a worker's options, as the ask and finish tools take them

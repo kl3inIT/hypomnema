@@ -45,6 +45,7 @@ import {
   setGatewayEgressNode,
   setGatewayAntigravityMode,
   setGatewayEgressProvider,
+  setProviderFree,
   showProviderModel,
   testAccountEgress,
   validateProvider,
@@ -97,6 +98,22 @@ export function useHideModel(provider: string) {
           listModelsQueryKey(),
           listGatewayModelsQueryKey(),
         ),
+      }),
+  })
+}
+
+// useSetProviderFree marks a provider free or priced (issue #2405), then reads the providers and the gateway's models
+// again: a free provider's models are priced at 0.
+export function useSetProviderFree(provider: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (free: boolean) =>
+      (await setProviderFree({ path: { name: provider }, body: { free }, throwOnError: true }))
+        .data,
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(listProvidersQueryKey(), listGatewayModelsQueryKey()),
       }),
   })
 }

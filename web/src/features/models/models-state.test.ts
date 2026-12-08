@@ -42,6 +42,7 @@ const provider = (name: string, kind: Provider["kind"], models: string[] = []): 
   kind,
   models,
   hidden_models: [],
+  free: false,
   source: "",
   updated_at: later,
 })

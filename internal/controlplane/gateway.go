@@ -429,7 +429,7 @@ func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) (
 			out = append(out, modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef,
 				APIType: p.APIType, CustomHeaders: p.CustomHeaders,
-				Models: p.Models, Hidden: p.HiddenModels,
+				Models: p.Models, Hidden: p.HiddenModels, Free: p.Free,
 			})
 		}
 
@@ -452,7 +452,8 @@ func gatewayProviders(svc *orchestration.Service) modelgateway.Providers {
 		return modelgateway.ProviderInfo{
 			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef,
 			APIType: p.APIType, CustomHeaders: p.CustomHeaders,
-			Models: p.Models, Hidden: p.HiddenModels, Admits: func(model string) bool { return !p.BelowFloor(model) },
+			Models: p.Models, Hidden: p.HiddenModels, Free: p.Free,
+			Admits: func(model string) bool { return !p.BelowFloor(model) },
 		}, nil
 	}
 }

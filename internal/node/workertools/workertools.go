@@ -651,9 +651,17 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 		case <-ctx.Done():
 			if held {
 				// For native agy workers (issue #2058), agy canceling the MCP call itself (the 5 s cancel
-				// margin before its 180 s limit) must not withdraw the question: leave it open for late
-				// delivery unless the Dispatch itself already withdrew it.
-				return s.detachAsk(seq), nil
+				// margin before its 180 s limit) must not withdraw the question: detach it unconditionally
+				// (unless the Dispatch itself already withdrew it) even if an answer or refusal just landed,
+				// because agy has already canceled this call and will discard its reply; late delivery then
+				// picks it up on the next session/prompt (issue #2137).
+				if bridge.Withdrawn(s.dir, seq) {
+					return toolsmcp.Text("The question was withdrawn.", true), nil
+				}
+
+				_ = bridge.Detach(s.dir, seq)
+
+				return toolsmcp.Text(deferredAskResult(s.dir, seq), false), nil
 			}
 
 			// The node never sends a withdrawn question, and takes one still queued out of its outbox (issue
@@ -670,9 +678,9 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 	}
 }
 
-// detachAsk settles a held agy ask call at the hold limit or on client cancellation: if an answer, refusal, or
-// Dispatch withdrawal landed at the boundary it returns that; otherwise it marks the question detached without
-// withdrawing it so the runner delivers the answer in the next session/prompt (issue #2058; omp host.ts:56-58,629).
+// detachAsk settles a held agy ask call at the hold limit: if an answer, refusal, or Dispatch withdrawal landed at
+// the boundary it returns that; otherwise it marks the question detached without withdrawing it so the runner
+// delivers the answer in the next session/prompt (issue #2058; omp host.ts:56-58,629).
 func (s *server) detachAsk(seq int) map[string]any {
 	if bridge.Withdrawn(s.dir, seq) {
 		return toolsmcp.Text("The question was withdrawn.", true)

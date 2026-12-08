@@ -40,6 +40,7 @@ var commands = slices.Concat(
 	memoryNotesCommands(),
 	reposCommands(),
 	profilesCommands(),
+	pricesCommands(),
 	browserCommands(),
 	takesCommands(),
 	videosCommands(),

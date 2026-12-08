@@ -5809,6 +5809,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DiscoverModelsResult" }
         default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/free:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    put:
+      operationId: SetProviderFree
+      summary: Mark a provider free, or not; only the owner
+      description: >-
+        A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The
+        mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderFree" }
+      responses:
+        "200":
+          description: The provider, marked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
   /providers/{name}/hidden-models/{model}:
     parameters:
       - $ref: "#/components/parameters/Name"
@@ -13474,12 +13495,20 @@ components:
         What its tokens cost at the vendor's API, in dollars per million tokens,
         as the gateway counts its usage; a cache price the vendor does not give
         is absent.
-      required: [input, output]
+      required: [input, output, source]
       properties:
+        source: { $ref: "#/components/schemas/GatewayModelPriceSource" }
         input: { type: number, format: double }
         output: { type: number, format: double }
         cache_read: { type: number, format: double }
         cache_write: { type: number, format: double }
+    GatewayModelPriceSource:
+      type: string
+      description: >-
+        Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a
+        provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says
+        it is free (an opencode-free/ name, or one ending -free or :free).
+      enum: [set, free_provider, models_dev, free_model]
     GatewayModelSettings:
       type: object
       additionalProperties: false
@@ -13496,6 +13525,19 @@ components:
           type: array
           maxItems: 7
           items: { $ref: "#/components/schemas/GatewayModelEffort" }
+        price: { $ref: "#/components/schemas/GatewayModelPriceSettings" }
+    GatewayModelPriceSettings:
+      type: object
+      additionalProperties: false
+      description: >-
+        The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A
+        cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+      required: [input, output]
+      properties:
+        input: { type: number, format: double, minimum: 0 }
+        output: { type: number, format: double, minimum: 0 }
+        cache_read: { type: number, format: double, minimum: 0 }
+        cache_write: { type: number, format: double, minimum: 0 }
     GatewayModelList:
       type: object
       required: [data]
@@ -14671,7 +14713,7 @@ components:
           items: { $ref: "#/components/schemas/Profile" }
     Provider:
       type: object
-      required: [name, kind, models, hidden_models, source, updated_at]
+      required: [name, kind, models, hidden_models, free, source, updated_at]
       properties:
         name: { type: string }
         kind:
@@ -14709,8 +14751,19 @@ components:
             The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from
             `models`: a name the vendor no longer lists stays here.
           items: { type: string }
+        free:
+          type: boolean
+          description: >-
+            The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every
+            model it serves at 0, unless the model sets its own price.
         source: { type: string }
         updated_at: { type: string, format: date-time }
+    ProviderFree:
+      type: object
+      additionalProperties: false
+      required: [free]
+      properties:
+        free: { type: boolean }
     ProviderList:
       type: object
       required: [data]

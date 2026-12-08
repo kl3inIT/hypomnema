@@ -70,7 +70,22 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `deleted_chat_id = NULL` and are intentionally left unbackfilled (each chat key carries its own random `chat-*` name
   from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
-  from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.
+  from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables. Refresh it with
+  `curl -sSo "$TMPDIR/api.json" https://models.dev/api.json` and `go run ./internal/controlplane/modelgateway/prices/gen
+  "$TMPDIR/api.json" > internal/controlplane/modelgateway/prices/prices.json`; a model models.dev drops leaves the book.
+- **Which price a request is counted at (issue #2405, `priceOf` in `attributes.go`).** A request's `cost_micros` is
+  fixed when it is recorded (no repricing of old rows), at the first of: the model's own price (`price:` in a gateway
+  model's YAML, dollars per million tokens, `0` included; a cache price left out is the input's); `0` when the
+  target's provider is marked free (the `free_providers` table, kept apart from its YAML, shown as `Provider.free` in
+  the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for a model whose
+  name says it is free (`opencode-free/…`, or
+  ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
+  `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
+  a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
+  audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:
+  `hypomnema models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`,
+  `hypomnema models price <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the
+  model's Edit dialog and the "Free" switch on an API provider's page.
 - **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill) and `gateway_usage_daily.effort`
   (empty string for rows without one) hold the level an Antigravity variant's name states (which wins over any body
   field; `prices.AntigravityVariant`, shared with role routing, strips any `provider/` prefix and matches `-low`,

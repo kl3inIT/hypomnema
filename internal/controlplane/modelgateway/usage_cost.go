@@ -5,15 +5,19 @@ import (
 	"database/sql"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
-// price reckons a request's cost from the price book when it is recorded,
-// as Coder snapshots a cost on its usage row (aibridgedserver/cost.go): the
-// model asked for first, then the provider's, under the provider's vendor. A
-// provider that cannot be read leaves the vendor to the model's name.
+// price reckons a request's cost when it is recorded, as Coder snapshots a cost
+// on its usage row (aibridgedserver/cost.go), at the price priceOf gives: the
+// model's own, a free provider's 0, the price book's (the model asked for
+// first, then the provider's, under the provider's vendor), a free model's 0
+// (issue #2405). A provider that cannot be read leaves the vendor to the
+// model's name.
 //
 // What is not counted in tokens is priced by its unit (issue #723): a web
 // search by its query at the provider that answered, a transcription by the
@@ -52,20 +56,15 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 		return
 	}
 
-	kind := fallbackKind
-	if p, err := s.providers(ctx, u.Provider); err == nil && p.Kind != "" {
-		kind = p.Kind
+	kind, free := fallbackKind, false
+	if p, err := s.providers(ctx, u.Provider); err == nil {
+		free = p.Free
+		if p.Kind != "" {
+			kind = p.Kind
+		}
 	}
 
-	if kind == openCodeFreeKind {
-		// OpenCode's free models cost nothing (issue #1706, decision 9): recorded at 0, not left unpriced.
-		free := int64(0)
-		u.CostMicros, u.PricedModel = &free, u.UpstreamModel
-
-		return
-	}
-
-	p, ok := prices.Lookup(kind, u.Model, u.UpstreamModel)
+	p, _, ok := priceOf(s.ownPrice(ctx, u.Model), free, kind, u.Model, u.UpstreamModel)
 	if !ok {
 		return
 	}
@@ -82,6 +81,22 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 	}
 
 	u.CostMicros, u.PricedModel = &cost, p.Model
+}
+
+// ownPrice is the price a model of the gateway's table sets for itself (issue #2405), nil when it sets none or the
+// name is not in the table.
+func (s *Service) ownPrice(ctx context.Context, name string) *ModelPrice {
+	row, err := s.read().GetGatewayModel(ctx, name)
+	if err != nil {
+		return nil
+	}
+
+	var in modelSource
+	if yaml.Unmarshal([]byte(row.Source), &in) != nil {
+		return nil
+	}
+
+	return in.Price
 }
 
 // priceUnits prices a request by its amount of a unit, in thousandths of it.

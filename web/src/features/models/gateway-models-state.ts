@@ -4,6 +4,8 @@ import type {
   GatewayModel,
   GatewayModelEffort,
   GatewayModelInputKind,
+  GatewayModelPrice,
+  GatewayModelPriceSource,
   GatewayModelSettings,
   GatewayModelSource,
   GatewayModelTokens,
@@ -17,6 +19,12 @@ export type ModelForm = {
   input: "auto" | "text" | "text,image"
   reasoning: "auto" | "yes" | "no"
   efforts: string
+  // The model's own price in dollars per million tokens (issue #2405); all empty leaves it to the free provider, the
+  // price book or the model's name.
+  price_input: string
+  price_output: string
+  price_cache_read: string
+  price_cache_write: string
 }
 
 // The effort levels in their order, as the server names them.
@@ -38,18 +46,39 @@ const tokens = z
     "A number of tokens above 0.",
   )
 
-export const modelFormSchema = z.object({
-  context_window: tokens,
-  max_output: tokens,
-  input: z.enum(["auto", "text", "text,image"]),
-  reasoning: z.enum(["auto", "yes", "no"]),
-  efforts: z
-    .string()
-    .refine(
-      (v) => splitWords(v).every((w) => effortLevels.includes(w as GatewayModelEffort)),
-      `Levels among ${effortLevels.join(", ")}.`,
-    ),
-})
+const dollars = z
+  .string()
+  .trim()
+  .refine((v) => v === "" || /^\d+(\.\d+)?$/.test(v), "Dollars per million tokens, 0 or more.")
+
+export const modelFormSchema = z
+  .object({
+    context_window: tokens,
+    max_output: tokens,
+    input: z.enum(["auto", "text", "text,image"]),
+    reasoning: z.enum(["auto", "yes", "no"]),
+    efforts: z
+      .string()
+      .refine(
+        (v) => splitWords(v).every((w) => effortLevels.includes(w as GatewayModelEffort)),
+        `Levels among ${effortLevels.join(", ")}.`,
+      ),
+    price_input: dollars,
+    price_output: dollars,
+    price_cache_read: dollars,
+    price_cache_write: dollars,
+  })
+  .superRefine((form, ctx) => {
+    const set = [form.price_cache_read, form.price_cache_write].some((v) => v.trim() !== "")
+    const input = form.price_input.trim() !== ""
+    const output = form.price_output.trim() !== ""
+    if (!input && (output || set)) {
+      ctx.addIssue({ code: "custom", path: ["price_input"], message: "A price sets its input." })
+    }
+    if (!output && (input || set)) {
+      ctx.addIssue({ code: "custom", path: ["price_output"], message: "A price sets its output." })
+    }
+  })
 
 function splitWords(v: string) {
   return v
@@ -72,6 +101,19 @@ export function formOf(model: GatewayModel): ModelForm {
     input: input ? (input.includes("image") ? "text,image" : "text") : "auto",
     reasoning: reasoning === undefined ? "auto" : reasoning ? "yes" : "no",
     efforts: set(a.efforts)?.join(", ") ?? "",
+    ...priceForm(a.price),
+  }
+}
+
+function priceForm(price: GatewayModelPrice | undefined) {
+  const own = price?.source === "set" ? price : undefined
+  const text = (v: number | undefined) => (v === undefined ? "" : `${v}`)
+
+  return {
+    price_input: text(own?.input),
+    price_output: text(own?.output),
+    price_cache_read: text(own?.cache_read),
+    price_cache_write: text(own?.cache_write),
   }
 }
 
@@ -94,7 +136,42 @@ export function settingsOf(form: ModelForm): GatewayModelSettings {
     out.efforts = effortLevels.filter((level) => efforts.includes(level))
   }
 
+  const dollars = (v: string) => (v.trim() === "" ? undefined : Number(v.trim()))
+  const priceInput = dollars(form.price_input)
+  const priceOutput = dollars(form.price_output)
+  if (priceInput !== undefined && priceOutput !== undefined) {
+    out.price = { input: priceInput, output: priceOutput }
+    const read = dollars(form.price_cache_read)
+    if (read !== undefined) out.price.cache_read = read
+    const write = dollars(form.price_cache_write)
+    if (write !== undefined) out.price.cache_write = write
+  }
+
   return out
+}
+
+// priceSourceNames say where the price a model's usage is counted at comes from (issue #2405).
+export const priceSourceNames: Record<GatewayModelPriceSource, string> = {
+  set: "Set on this model",
+  free_provider: "Its provider is marked free",
+  models_dev: "From models.dev",
+  free_model: "Its name says it is free",
+}
+
+// priceText is a price on a row: "Free" at 0, else dollars in and out per million tokens.
+export function priceText(price: GatewayModelPrice) {
+  if (price.input === 0 && price.output === 0) return "Free"
+
+  return `$${price.input} in · $${price.output} out per 1M`
+}
+
+// priceNote says what a model's usage is counted at now and where that comes from, under its price fields.
+export function priceNote(price: GatewayModelPrice | undefined) {
+  const now = price
+    ? `${priceText(price)} (${priceSourceNames[price.source].toLowerCase()})`
+    : "unpriced"
+
+  return `Counted now: ${now}. Leave every field empty for its provider's, models.dev's or its free name's; 0 is a price. A cache price left empty is the input's.`
 }
 
 const grouped = new Intl.NumberFormat("en-US")

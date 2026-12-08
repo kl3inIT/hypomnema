@@ -15,7 +15,12 @@ import { useId, useState, type ReactNode } from "react"
 
 import "@/api/client"
 import { setGatewayModelAttributes } from "@/api/generated/sdk.gen"
-import type { GatewayModel, GatewayModelSource, Provider } from "@/api/generated/types.gen"
+import type {
+  GatewayModel,
+  GatewayModelPrice,
+  GatewayModelSource,
+  Provider,
+} from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -59,6 +64,9 @@ import {
   fromModelsDev,
   inputName,
   modelFormSchema,
+  priceNote,
+  priceSourceNames,
+  priceText,
   settingsOf,
   shortTokens,
   tokensHint,
@@ -229,11 +237,7 @@ function ModelRowItem({
                         : "No reasoning"}
                     </Fact>
                   )}
-                  {a.price && (
-                    <Fact icon={CircleDollarSign} source="models_dev">
-                      {`$${a.price.input} in · $${a.price.output} out per 1M`}
-                    </Fact>
-                  )}
+                  {a.price && <PriceFact price={a.price} />}
                 </span>
               )}
             </span>
@@ -291,6 +295,23 @@ function Fact({
       <Icon data-icon="inline-start" aria-hidden />
       {children}
       {source === "set" && <span className="text-foreground">· set</span>}
+    </Badge>
+  )
+}
+
+// PriceFact is the price a model's usage is counted at, a Fact whose title says where it comes from (issue #2405).
+function PriceFact({ price }: { price: GatewayModelPrice }) {
+  const set = price.source === "set"
+
+  return (
+    <Badge
+      variant={set ? "secondary" : "outline"}
+      title={priceSourceNames[price.source]}
+      data-source={price.source}
+    >
+      <CircleDollarSign data-icon="inline-start" aria-hidden />
+      {priceText(price)}
+      {set && <span className="text-foreground">· set</span>}
     </Badge>
   )
 }
@@ -519,6 +540,36 @@ export function EditGatewayModel({ model }: { model: GatewayModel }) {
                   />
                 )}
               </form.Field>
+              <Field>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel>Price (dollars per million tokens)</FieldLabel>
+                  <form.Subscribe
+                    selector={(state) => priceFields.some((f) => state.values[f] !== "")}
+                  >
+                    {(own) => (
+                      <Reset
+                        shown={own}
+                        onReset={() => priceFields.forEach((f) => form.setFieldValue(f, ""))}
+                        label="price"
+                      />
+                    )}
+                  </form.Subscribe>
+                </div>
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                  {priceFields.map((name) => (
+                    <form.Field key={name} name={name}>
+                      {(field) => (
+                        <TextField
+                          field={field}
+                          label={priceLabels[name]}
+                          placeholder={pricePlaceholder(a.price, name)}
+                        />
+                      )}
+                    </form.Field>
+                  ))}
+                </div>
+                <FieldDescription>{priceNote(a.price)}</FieldDescription>
+              </Field>
             </FieldGroup>
           </form>
         </DialogPanel>
@@ -538,6 +589,37 @@ export function EditGatewayModel({ model }: { model: GatewayModel }) {
       </DialogContent>
     </Dialog>
   )
+}
+
+const priceFields = [
+  "price_input",
+  "price_output",
+  "price_cache_read",
+  "price_cache_write",
+] as const
+
+const priceLabels: Record<(typeof priceFields)[number], string> = {
+  price_input: "Input price",
+  price_output: "Output price",
+  price_cache_read: "Cache read",
+  price_cache_write: "Cache write",
+}
+
+// pricePlaceholder shows, in an empty price field, what the model is counted at without a price of its own.
+function pricePlaceholder(
+  price: GatewayModelPrice | undefined,
+  field: (typeof priceFields)[number],
+) {
+  if (!price || price.source === "set") return ""
+
+  const value = {
+    price_input: price.input,
+    price_output: price.output,
+    price_cache_read: price.cache_read,
+    price_cache_write: price.cache_write,
+  }[field]
+
+  return value === undefined ? "" : `${value}`
 }
 
 function choiceFromModelsDev(value: string | undefined) {

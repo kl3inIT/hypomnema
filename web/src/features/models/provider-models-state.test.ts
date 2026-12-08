@@ -9,6 +9,7 @@ const provider = (name: string, models: string[], hidden: string[] = []): Provid
   kind: "codex_subscription",
   models,
   hidden_models: hidden,
+  free: false,
   source: "",
   updated_at: "2026-11-29T10:00:00Z",
 })

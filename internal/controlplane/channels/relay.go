@@ -26,10 +26,16 @@ const (
 )
 
 // relayLocked starts sending a chat's replies to its chat at the service,
-// once, and returns what sends them.
+// once per chat, replacing any relay watching an earlier chat (e.g. after a
+// Channel's Bot changed, issue #2423), and returns what sends them.
 func (cn *conn) relayLocked(ctx context.Context, chat channelstore.ChannelChat) *relay {
 	if r, running := cn.relays[chat.ExternalChatID]; running {
-		return r
+		if r.chat.ChatID == chat.ChatID {
+			return r
+		}
+
+		r.stop()
+		delete(cn.relays, chat.ExternalChatID)
 	}
 
 	ctx, stop := context.WithCancel(ctx)

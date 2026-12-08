@@ -1015,7 +1015,7 @@ func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
 			// Return usage with no explicit cost, 1,000,000 prompt tokens of which 800,000 are cache_read and
 			// 100,000 are cache_write, plus 100,000 completion tokens.
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"model":   "claude-sonnet-4-5",
+				"model":   "claude-sonnet-4-6",
 				"choices": []map[string]any{{"message": map[string]any{"content": "ok"}}},
 				"usage": map[string]any{
 					"prompt_tokens":               1_000_000,
@@ -1037,14 +1037,14 @@ func TestFallbackCostEstimateIncludesCacheTokens(t *testing.T) {
 		GatewayURL:  srv.URL,
 		GatewayKey:  "bench-key",
 		N:           1,
-		CheapModels: []string{"anthropic/claude-sonnet-4-5"},
+		CheapModels: []string{"anthropic/claude-sonnet-4-6"},
 		JudgeModel:  routerbench.DefaultJudgeModel,
 		Seed:        1,
 	})
 	require.NoError(t, err)
 	require.Len(t, rep.Models, 1)
 
-	p, ok := prices.Lookup("", "anthropic/claude-sonnet-4-5", "claude-sonnet-4-5")
+	p, ok := prices.Lookup("", "anthropic/claude-sonnet-4-6", "claude-sonnet-4-6")
 	require.True(t, ok)
 	wantWithCache := float64(prices.Cost(p, prices.Tokens{
 		Input: 1_000_000, CacheRead: 800_000, CacheWrite: 100_000, Output: 100_000,

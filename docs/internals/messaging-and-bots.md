@@ -62,7 +62,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **Closed by default.** A Channel refuses callers not on its allowlist. A public or untrusted channel never assigns
   work directly — it must pass through a Gate answered by the owner.
 - **Several Channels may bind to one Bot.** Each Channel maintains its own persistent connection and maps external DMs
-  or enabled groups to chats with its target Bot via `orchestration/channelstore`.
+  or enabled groups to chats with its target Bot via `orchestration/channelstore`. Changing a Channel's Bot starts a
+  new chat with the new Bot on the next DM or group message, replaces the mapping and relay, and leaves the old chat
+  as history of the old Bot (issue #2423).
 - **Settings are scoped by kind.** Every kind shares `channels.Service`, and each kind's API takes `Service.Of(kind)`:
   the Lark API never lists, changes or removes a WhatsApp Channel, and the reverse. A name is one Channel's across kinds.
 - **Groups: off, then mention or reply, else context.** A group is off until the owner switches it on. In one that is

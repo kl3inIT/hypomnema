@@ -15,6 +15,7 @@ const provider = (name: string, kind: string, models: string[], more: object = {
   kind,
   models,
   hidden_models: [] as string[],
+  free: false,
   source: "",
   updated_at: iso(now),
   ...more,
@@ -47,7 +48,14 @@ type Attributes = {
   input: Attribute<string[]>
   reasoning: Attribute<boolean>
   efforts: Attribute<string[]>
-  price?: { input: number; output: number; cache_read?: number; cache_write?: number }
+  price?: Price
+}
+type Price = {
+  input: number
+  output: number
+  cache_read?: number
+  cache_write?: number
+  source: "set" | "free_provider" | "models_dev" | "free_model"
 }
 
 const seeded = <T>(v: T): Attribute<T> => ({ value: v, source: "models_dev", models_dev: v })
@@ -61,6 +69,7 @@ const models: {
   updated_at: string
   hidden: boolean
   attributes: Attributes
+  ownPrice?: Omit<Price, "source">
 }[] = [
   {
     name: "gpt-6.1-sol",
@@ -74,7 +83,7 @@ const models: {
       input: seeded(["text", "image"]),
       reasoning: seeded(true),
       efforts: seeded(["low", "medium", "high", "xhigh"]),
-      price: { input: 2, output: 10, cache_read: 0.1 },
+      price: { input: 2, output: 10, cache_read: 0.1, source: "models_dev" },
     },
   },
   {
@@ -91,7 +100,7 @@ const models: {
       input: seeded(["text", "image"]),
       reasoning: seeded(true),
       efforts: seeded(["low", "medium", "high", "xhigh", "max"]),
-      price: { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+      price: { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5, source: "models_dev" },
     },
   },
   {
@@ -131,7 +140,11 @@ const models: {
 const defaults = structuredClone(models)
 
 // set is what the server makes of a model's settings: each one set wins, the rest are what they were before.
-function applySettings(model: (typeof models)[number], body: Record<string, unknown>) {
+function applySettings(
+  model: (typeof models)[number],
+  body: Record<string, unknown>,
+  providerList: typeof providers,
+) {
   const a = model.attributes
   const before = defaults.find((m) => m.name === model.name)!.attributes
   for (const key of ["context_window", "max_output", "input", "reasoning", "efforts"] as const) {
@@ -141,6 +154,20 @@ function applySettings(model: (typeof models)[number], body: Record<string, unkn
       value === undefined ? before[key] : { value, source: "set", models_dev: attribute.models_dev }
     ) as never
   }
+  const own = body.price as Omit<Price, "source"> | undefined
+  model.ownPrice = own
+  priceModel(model, providerList)
+}
+
+// priceModel is the price the server counts a model at (issue #2405): its own, else 0 at a provider marked free,
+// else the book's.
+function priceModel(model: (typeof models)[number], providerList: typeof providers) {
+  const before = defaults.find((m) => m.name === model.name)!.attributes
+  const first = (model.targets[0] as { provider: string }).provider
+  if (model.ownPrice) model.attributes.price = { ...model.ownPrice, source: "set" }
+  else if (providerList.find((p) => p.name === first)?.free) {
+    model.attributes.price = { input: 0, output: 0, source: "free_provider" }
+  } else model.attributes.price = before.price
 }
 
 const verifyLink = "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=AKgnsbt-example"
@@ -541,6 +568,19 @@ async function fakeServer(page: Page, start?: Account[]) {
       return json(owner)
     }
 
+    // Marking a provider free (issue #2405): its models without a price of their own cost 0.
+    if (kind === "providers" && id && action === "free") {
+      const owner = providerList.find((p) => p.name === id)
+      if (!owner) return json({ code: "not_found", message: `not found: provider ${id}` }, 404)
+
+      const body = request.postDataJSON() as { free: boolean }
+      calls.push(`${call} ${JSON.stringify(body)}`)
+      owner.free = body.free
+      models.forEach((m) => priceModel(m, providerList))
+
+      return json(owner)
+    }
+
     if (kind === "providers" && id && !action && request.method() === "PUT") {
       const owner = providerList.find((p) => p.name === id)
       if (!owner) return json({ code: "not_found", message: `not found: provider ${id}` }, 404)
@@ -572,7 +612,7 @@ async function fakeServer(page: Page, start?: Account[]) {
 
       const body = request.postDataJSON() as Record<string, unknown>
       calls.push(`${call} ${JSON.stringify(body)}`)
-      applySettings(model, body)
+      applySettings(model, body, providerList)
 
       return json(model)
     }
@@ -1618,6 +1658,57 @@ test("the owner edits a gateway model", async ({ page }) => {
   await dialog.getByRole("button", { name: "Save" }).click()
   await expect(dialog).toHaveCount(0)
   await expect(sol).toContainText("272K context")
+})
+
+// Scenario (issue #2405): the owner marks a self-hosted provider free on its page, and its model without a price
+// costs $0. Then the owner gives the model a price of its own, which wins, and takes both off again.
+test("the owner marks a provider free and sets a model's own price", async ({ page }) => {
+  const calls = await fakeServer(page)
+  await page.goto("/settings/models/openrouter")
+
+  const free = page.getByRole("switch", { name: "Free: its models cost $0" })
+  await expect(free).not.toBeChecked()
+  const deepseek = page.getByLabel("Model deepseek", { exact: true })
+  await expect(deepseek.locator("[data-source=free_provider]")).toHaveCount(0)
+
+  await free.click()
+  await expect(free).toBeChecked()
+  expect(calls).toContain('PUT /providers/openrouter/free {"free":true}')
+  const price = deepseek.locator("[data-source=free_provider]")
+  await expect(price).toHaveText("Free")
+  await expect(price).toHaveAttribute("title", "Its provider is marked free")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "provider-free")
+
+  await deepseek.getByRole("button", { name: "Edit deepseek" }).click()
+  const dialog = page.getByRole("dialog", { name: "deepseek", exact: true })
+  const input = dialog.getByLabel("Input price")
+  await expect(input).toHaveAttribute("placeholder", "0")
+  await expect(dialog).toContainText("Counted now: Free (its provider is marked free).")
+  await input.fill("0.27")
+  await dialog.getByLabel("Output price").fill("1.1")
+  await dialog.getByText(/^Counted now:/).scrollIntoViewIfNeeded()
+  await shot(page, "model-price-edit")
+
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toContain(
+    'PUT /gateway/models/deepseek/attributes {"price":{"input":0.27,"output":1.1}}',
+  )
+  await expect(deepseek.locator("[data-source=set]")).toHaveText("$0.27 in · $1.1 out per 1M· set")
+  await shot(page, "model-price-set")
+
+  await deepseek.getByRole("button", { name: "Edit deepseek" }).click()
+  await expect(dialog.getByLabel("Input price")).toHaveValue("0.27")
+  await dialog.getByRole("button", { name: "Use the default price" }).click()
+  await expect(dialog.getByLabel("Input price")).toHaveValue("")
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(deepseek.locator("[data-source=free_provider]")).toHaveText("Free")
+
+  await free.click()
+  await expect(free).not.toBeChecked()
+  await expect(deepseek.locator("[data-source=free_provider]")).toHaveCount(0)
 })
 
 // Scenario (issue #1414): ChatGPT deactivated a workspace, and its two Codex accounts are off together. They are one

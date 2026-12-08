@@ -2476,6 +2476,80 @@ func TestAPostAnImageAndAFileReachTheBotAsAttachments(t *testing.T) {
 	assert.Empty(t, w.lark.noticed(), "none is refused as not text")
 }
 
+// Scenario (issue #2423): changing a connected Channel's Bot routes the next
+// DM and group message to a new chat of the new Bot and switches the relay to
+// the new chat so the new Bot's replies reach the Channel, while the old chats
+// stay untouched with the old Bot.
+func TestChangingAChannelsBotRelaysTheNewBotsReplies(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.lark.groups = []channels.Group{{ChatID: team, Name: "Maps team"}}
+	w.lark.names[ownerID] = "Owner"
+	w.setUp(channelstore.ChannelOwner)
+	w.waitGroups(t, team+" (Maps team): off")
+
+	_, err := w.svc.SetGroup(t.Context(), main, team, true)
+	require.NoError(t, err)
+
+	botB, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "second-bot"})
+	require.NoError(t, err)
+
+	// Open DM and group chats with the initial Bot and receive replies.
+	w.lark.say(direct("om_1", ownerDM, ownerID, "hi first bot"))
+	dmOld := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 1 }, eventual, tick)
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(dmOld))
+	w.answer(dmOld, "reply from first bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 && w.lark.cardAt(0).closed }, eventual, tick)
+
+	w.lark.say(inGroup("om_2", ownerID, "@_user_1 group hi first", mentionOfBot))
+	grpOld := w.chatOf(team)
+	require.Eventually(t, func() bool { return len(w.texts(grpOld)) == 1 }, eventual, tick)
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(grpOld))
+	w.answer(grpOld, "group reply from first bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 2 && w.lark.cardAt(1).closed }, eventual, tick)
+
+	// Change the Channel's Bot while it is connected.
+	ch, err := w.orch.Channels().Channel(t.Context(), main)
+	require.NoError(t, err)
+	ch.Bot = botB.ID
+	_, err = w.orch.Channels().SetChannel(t.Context(), ch)
+	require.NoError(t, err)
+
+	// Next DM lands in a new chat of botB and its reply is relayed.
+	w.lark.say(direct("om_3", ownerDM, ownerID, "hi second bot"))
+
+	var dmNew string
+
+	require.Eventually(t, func() bool {
+		dmNew = w.chatOf(ownerDM)
+		return dmNew != dmOld && len(w.texts(dmNew)) == 1
+	}, eventual, tick)
+	assert.Equal(t, botB.ID, w.botOf(dmNew))
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(dmOld), "old DM chat stays with the old Bot")
+
+	w.answer(dmNew, "reply from second bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 3 && w.lark.cardAt(2).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(2).text, "reply from second bot")
+
+	// Next group message lands in a new group chat of botB and its reply is relayed.
+	w.lark.say(inGroup("om_4", ownerID, "@_user_1 group hi second", mentionOfBot))
+
+	var grpNew string
+
+	require.Eventually(t, func() bool {
+		grpNew = w.chatOf(team)
+		return grpNew != grpOld && len(w.texts(grpNew)) == 1
+	}, eventual, tick)
+	assert.Equal(t, botB.ID, w.botOf(grpNew))
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(grpOld), "old group chat stays with the old Bot")
+
+	w.answer(grpNew, "group reply from second bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 4 && w.lark.cardAt(3).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(3).text, "group reply from second bot")
+}
+
 // attachments are the files of each message of a chat, in order.
 func (w *world) attachments(chatID string) [][]orchestration.ChatAttachment {
 	w.t.Helper()
