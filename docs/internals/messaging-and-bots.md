@@ -156,6 +156,15 @@ Routines, Inbox workflows, and media/meeting pipelines.
   chat (or Lark Channels when it has none) and recorded atomically with the run's settlement (`FinishRoutineRun` →
   `inboxstore.TellRoutineDeliveryTx`) as one idempotent owner Inbox item linked to the Routine's chat, without
   emitting `inbox.item_created`.
+- **Granted secrets (issue #2422).** Only the owner's token sets a script Routine's vault secrets
+  (`routines set <name> --secret NAME`, repeatable or comma-joined, `none` clears); `routines show` and the API list
+  the names, never values. A change of the script by anyone but the owner (a Bot's `routines set`, an undo) clears
+  them and tells the owner in the Routine's chat. At each run the runner reads each one through the control plane's
+  vault adapter (recorded in `secret_reads` as the Bot's, with `routine_id` and `routine_run_id`, and masked from then
+  on), fails the run before the script on a secret it cannot read, and writes them to the launcher's stdin after the
+  run's token: a line `HYPOMNEMA_SECRET_<NAME>[_<KEY>] <base64 value>` each, then an empty line. The launcher exports
+  them in the clean environment from a pipe, never on a command line. The run's kept output, and everything told or
+  delivered from it, has the values masked.
 
 ## Meetings, speech, videos, and Muse
 

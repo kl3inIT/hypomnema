@@ -9629,6 +9629,9 @@ type Routine struct {
 	// ScriptText What the script's file holds.
 	ScriptText *string `json:"script_text,omitempty"`
 
+	// Secrets The names of the vault secrets the owner granted the Routine's script (issue #2422), which it gets as HYPOMNEMA_SECRET_<NAME> environment variables at each run; never a value. Absent for none. A change of the script by anyone but the owner clears them.
+	Secrets *[]string `json:"secrets,omitempty"`
+
 	// Sentence One sentence that restates the schedule and the work.
 	Sentence string `json:"sentence"`
 
@@ -9866,7 +9869,10 @@ type RoutineSettings struct {
 	// Script A file name, never a path or a command line. With a prompt, the script runs first: when it prints nothing, or its last line is {"wakeAgent": false}, the run ends succeeded with no chat; otherwise the Bot is woken with what it printed before the prompt.
 	Script     *string `json:"script,omitempty"`
 	ScriptText *string `json:"script_text,omitempty"`
-	Summary    *string `json:"summary,omitempty"`
+
+	// Secrets Only the owner may set this field (issue #2422). The names of the vault secrets a script Routine's script gets as environment variables at each run; an item may join several with commas. An empty list, or none alone, grants none. Absent keeps what the Routine has.
+	Secrets *[]string `json:"secrets,omitempty"`
+	Summary *string   `json:"summary,omitempty"`
 
 	// TimeoutSeconds How long a script, or a prompt's check, may run; 600 when absent. A prompt run works for at most an hour.
 	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
@@ -10041,6 +10047,12 @@ type SecretRead struct {
 	DispatchId string `json:"dispatch_id"`
 	Id         int64  `json:"id"`
 
+	// RoutineId The Routine whose script it was given to; absent otherwise.
+	RoutineId *string `json:"routine_id,omitempty"`
+
+	// RoutineRunId The run of that Routine it was read for; absent otherwise.
+	RoutineRunId *string `json:"routine_run_id,omitempty"`
+
 	// RunId The Run of the Dispatch that read it; empty otherwise.
 	RunId  string `json:"run_id"`
 	Secret string `json:"secret"`
@@ -10048,7 +10060,7 @@ type SecretRead struct {
 	// TokenId The owner's token or session, the Bot's pi, the Dispatch, or "host".
 	TokenId string `json:"token_id"`
 
-	// Tool Read through the agents' secret tool; its value is masked from then on.
+	// Tool Read through the agents' secret tool, or for a Routine's script; its value is masked from then on.
 	Tool bool `json:"tool"`
 }
 

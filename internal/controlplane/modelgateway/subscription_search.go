@@ -281,6 +281,11 @@ func (s *Server) claudeSearch(
 	}
 
 	if status != http.StatusOK {
+		if status != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" {
+			s.noteQuota(token, resp.Header, claudeQuotaLeft)
+			s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
+		}
+
 		failure := claude.ParseFailure(status, raw)
 		failure.ResetsAt, _ = claudeResetsAt(resp, raw, failure, now, claudeCode(failure, resp.Header))
 

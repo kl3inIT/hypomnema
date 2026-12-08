@@ -240,6 +240,17 @@ func TestRoutinesFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, out, destination)
 
+	// The owner grants the script vault secrets by name (issue #2422); show names them, never a value.
+	var granted openapi.Routine
+	w.jsonCmd(t, &granted, "", "routines", "set", "sync", "--secret", "shop-admin", "--secret", "google,shop-admin")
+	assert.Equal(t, []string{"shop-admin", "google"}, *granted.Secrets)
+	out, err = w.cmd(t, "routines", "show", sync.Id)
+	require.NoError(t, err)
+	assert.Contains(t, out, "its script gets the secrets shop-admin, google as HYPOMNEMA_SECRET_<NAME> at each run")
+	var revoked openapi.Routine
+	w.jsonCmd(t, &revoked, "", "routines", "set", "sync", "--secret", "none")
+	assert.Nil(t, revoked.Secrets)
+
 	var moved openapi.Routine
 	w.jsonCmd(t, &moved, "", "routines", "set", "sync", "--cron", "0 7 * * *", "--tz", "Asia/Ho_Chi_Minh",
 		"--timeout", "7200", "--quiet")

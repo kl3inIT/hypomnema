@@ -878,7 +878,9 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 				return notFound(err, "conversation", d.ConversationID)
 			}
 
-			refused = conv.AccountRef
+			if conv.AccountRef != profilestore.GatewayAccountRef {
+				refused = conv.AccountRef
+			}
 		}
 
 		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new

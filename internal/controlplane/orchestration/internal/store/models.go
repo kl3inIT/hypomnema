@@ -1448,6 +1448,7 @@ type Routine struct {
 	BuiltinPromptHash string
 	Deliver           string
 	DeliverRevision   int64
+	Secrets           string
 }
 
 type RoutineGrant struct {
@@ -1551,17 +1552,19 @@ type Secret struct {
 }
 
 type SecretRead struct {
-	ID         int64
-	Secret     string
-	TokenID    string
-	CreatedAt  int64
-	Actor      string
-	Tool       int64
-	Bot        string
-	ChatID     string
-	RunID      string
-	DispatchID string
-	VersionID  string
+	ID           int64
+	Secret       string
+	TokenID      string
+	CreatedAt    int64
+	Actor        string
+	Tool         int64
+	Bot          string
+	ChatID       string
+	RunID        string
+	DispatchID   string
+	VersionID    string
+	RoutineID    string
+	RoutineRunID string
 }
 
 type SecretRefreshLease struct {

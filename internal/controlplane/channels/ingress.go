@@ -134,17 +134,7 @@ func (cn *conn) markKeepFailed(id string) bool {
 
 // drain handles the messages a restart left pending, once the Channel is
 // connected (OpenClaw re-drains pending() at start), the oldest first.
-func (cn *conn) drain(ctx context.Context) {
-	ids, err := cn.all.store.PendingChannelMessages(ctx, cn.name)
-	if err != nil {
-		if ctx.Err() == nil {
-			cn.all.logger.WarnContext(ctx, "a channel's pending messages were not read",
-				slog.String("event", "channels.drain_failed"), slog.String("channel", cn.name), slog.Any("error", err))
-		}
-
-		return
-	}
-
+func (cn *conn) drain(ctx context.Context, ids []string) {
 	for _, id := range ids {
 		cn.handle(ctx, id, "")
 	}

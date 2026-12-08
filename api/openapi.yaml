@@ -10224,7 +10224,8 @@ components:
           description: Who read it.
         tool:
           type: boolean
-          description: Read through the agents' secret tool; its value is masked from then on.
+          description: >-
+            Read through the agents' secret tool, or for a Routine's script; its value is masked from then on.
         token_id:
           type: string
           description: The owner's token or session, the Bot's pi, the Dispatch, or "host".
@@ -10232,6 +10233,8 @@ components:
         chat_id: { type: string, description: The chat it was read in; empty otherwise. }
         run_id: { type: string, description: The Run of the Dispatch that read it; empty otherwise. }
         dispatch_id: { type: string, description: The Dispatch that read it; empty otherwise. }
+        routine_id: { type: string, description: The Routine whose script it was given to; absent otherwise. }
+        routine_run_id: { type: string, description: The run of that Routine it was read for; absent otherwise. }
         at: { type: string, format: date-time }
     NewSecretValue:
       type: object
@@ -14119,6 +14122,13 @@ components:
           description: >-
             The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and
             when, has not changed since. When false, nothing is delivered until he sets it again.
+        secrets:
+          type: array
+          items: { type: string }
+          description: >-
+            The names of the vault secrets the owner granted the Routine's script (issue #2422), which it gets as
+            HYPOMNEMA_SECRET_<NAME> environment variables at each run; never a value. Absent for none. A change of
+            the script by anyone but the owner clears them.
         last_deliveries:
           type: array
           items: { $ref: "#/components/schemas/RoutineDelivery" }
@@ -14207,6 +14217,13 @@ components:
             Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join
             several with commas. Setting it is his standing approval of what the Routine sends to exactly that list,
             as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
+        secrets:
+          type: array
+          items: { type: string, maxLength: 256 }
+          description: >-
+            Only the owner may set this field (issue #2422). The names of the vault secrets a script Routine's script
+            gets as environment variables at each run; an item may join several with commas. An empty list, or none
+            alone, grants none. Absent keeps what the Routine has.
         from_routine:
           type: string
           maxLength: 64

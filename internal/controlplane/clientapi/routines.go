@@ -181,6 +181,11 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 		Grants: []openapi.RoutineGrant{},
 	}
 
+	if len(r.Secrets) > 0 {
+		names := append([]string(nil), r.Secrets...)
+		out.Secrets = &names
+	}
+
 	if !r.Deliver.None() {
 		deliver := r.Deliver.Strings()
 		out.Deliver, out.DeliverApproved = &deliver, &r.DeliverApproved
@@ -278,6 +283,10 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	if b.BuiltinCheck != nil && tok.Kind != bearertoken.Owner {
 		return nil, fmt.Errorf("%w: only the owner sets a built-in pre-run check", errForbidden)
 	}
+	if b.Secrets != nil && tok.Kind != bearertoken.Owner {
+		// A grant is the owner's approval of the script (issue #2422), as a destination is (routineDestinations).
+		return nil, fmt.Errorf("%w: only the owner grants a routine secrets", errForbidden)
+	}
 	if b.Access != nil && !b.Access.Valid() {
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
@@ -303,12 +312,15 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		// A run's result goes to the chat the Routine was made in unless the owner chose none.
 		Announce: b.Announce == nil || *b.Announce,
 		Deliver:  deliver,
+		Secrets:  b.Secrets,
 	}, routinestore.RoutineAuthor{
 		Bot: tok.Kind != bearertoken.Owner, FromRun: val(b.FromRoutine) != "" || tok.Routine != "",
 	})
 	if err != nil {
 		return nil, err
 	}
+
+	s.tellSecretsCleared(ctx, r)
 
 	shown, err := s.routine(ctx, r)
 	if err != nil {
@@ -380,6 +392,16 @@ func (s *Server) PatchRoutine(ctx context.Context, req openapi.PatchRoutineReque
 	return openapi.PatchRoutine200JSONResponse(shown), nil
 }
 
+// tellSecretsCleared tells the owner a change took back the secrets he granted a Routine; the change stands when
+// the telling fails.
+func (s *Server) tellSecretsCleared(ctx context.Context, r routinestore.Routine) {
+	if err := s.svc.TellSecretsCleared(ctx, r); err != nil {
+		s.logger.WarnContext(ctx, "telling the owner a routine's secrets were taken back failed",
+			slog.String("event", "routines.secrets_cleared_untold"), slog.String("routine", r.ID),
+			slog.String("error", err.Error()))
+	}
+}
+
 // UndoRoutine undoes a Bot's last change of a Routine.
 func (s *Server) UndoRoutine(ctx context.Context, req openapi.UndoRoutineRequestObject,
 ) (openapi.UndoRoutineResponseObject, error) {
@@ -395,6 +417,8 @@ func (s *Server) UndoRoutine(ctx context.Context, req openapi.UndoRoutineRequest
 	if removed {
 		return openapi.UndoRoutine200JSONResponse{Removed: true}, nil
 	}
+
+	s.tellSecretsCleared(ctx, r)
 
 	shown, err := s.routine(ctx, r)
 	if err != nil {

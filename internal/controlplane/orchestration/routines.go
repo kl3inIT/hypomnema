@@ -397,6 +397,21 @@ func (s *Service) RoutineRunAnswers(ctx context.Context, runID string) (RunAnswe
 	return out, nil
 }
 
+// TellSecretsCleared tells the owner, in the chat a Routine was made in, that a change of its script by someone other
+// than him took back the secrets he granted it (issue #2422); a change that cleared none tells nothing.
+func (s *Service) TellSecretsCleared(ctx context.Context, r routinestore.Routine) error {
+	if len(r.SecretsCleared) == 0 || r.ChatID == "" {
+		return nil
+	}
+
+	text := fmt.Sprintf("Routine %q's script was changed by someone other than you, so the secrets you granted it "+
+		"were taken back: %s. Read the script with `hypomnema routines show %s`, then grant them again with "+
+		"`hypomnema routines set %s --bot %s --secret %s` if it may use them.", r.Name,
+		strings.Join(r.SecretsCleared, ", "), r.ID, r.Name, r.Bot, strings.Join(r.SecretsCleared, ","))
+
+	return s.TellChat(ctx, r.ChatID, text, "", "")
+}
+
 // TellChat adds a line the Bot said to a chat, for whoever reads it: what a
 // Routine's run has to tell where the Routine was made. A run's result names
 // the run in a part, which the web draws as the run's card (OpenMausBot,

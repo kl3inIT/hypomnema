@@ -418,7 +418,15 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 		cn.conn, err = c.Open(ctx, ch)
 	}
 
+	var (
+		pending    []string
+		pendingErr error
+	)
+
 	if err == nil {
+		// Snapshot messages left pending by a prior run before Listen starts taking live
+		// ones, so drain cannot race accept for a live message and lose its chatID.
+		pending, pendingErr = c.store.PendingChannelMessages(ctx, ch.Name)
 		err = cn.conn.Listen(ctx, Events{
 			Message: func(m Message) { cn.take(ctx, m) },
 			Press:   func(p Press) string { return cn.press(ctx, p) },
@@ -501,7 +509,15 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 		go cn.roster(ctx)
 	}
 
-	go cn.drain(ctx)
+	if pendingErr != nil {
+		if ctx.Err() == nil {
+			c.logger.WarnContext(ctx, "a channel's pending messages were not read",
+				slog.String("event", "channels.drain_failed"), slog.String("channel", ch.Name),
+				slog.Any("error", pendingErr))
+		}
+	} else if len(pending) > 0 {
+		go cn.drain(ctx, pending)
+	}
 }
 
 // Forget closes a removed Channel's connection when it is a Closer, and

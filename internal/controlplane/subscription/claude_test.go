@@ -199,6 +199,7 @@ type claudeWorld struct {
 	clock *fakeClock
 	subs  *subscription.Service
 	orch  *orchestration.Service
+	vault *vault.Service
 	// logs are what the service logged, a JSON object a line.
 	logs *lockedBuffer
 }
@@ -249,6 +250,7 @@ func newClaudeWorld(t *testing.T) *claudeWorld {
 	orch := orchestration.New(db, w.clock, platform.NewID)
 	w.orch = orch
 	vlt := vault.New(db, w.clock, platform.NewID, keys, orch.AccountsUsingSecretRef)
+	w.vault = vlt
 
 	vendor := subscription.NewClaude(subscription.ClaudeOptions{
 		AuthBase: w.oauth.srv.URL, TokenBase: w.oauth.srv.URL, ProfileBase: w.oauth.srv.URL,

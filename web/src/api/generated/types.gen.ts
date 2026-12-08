@@ -2275,7 +2275,7 @@ export type SecretRead = {
    */
   actor: 'owner' | 'host' | 'bot' | 'dispatch';
   /**
-   * Read through the agents' secret tool; its value is masked from then on.
+   * Read through the agents' secret tool, or for a Routine's script; its value is masked from then on.
    */
   tool: boolean;
   /**
@@ -2298,6 +2298,14 @@ export type SecretRead = {
    * The Dispatch that read it; empty otherwise.
    */
   dispatch_id: string;
+  /**
+   * The Routine whose script it was given to; absent otherwise.
+   */
+  routine_id?: string;
+  /**
+   * The run of that Routine it was read for; absent otherwise.
+   */
+  routine_run_id?: string;
   at: string;
 };
 
@@ -5818,6 +5826,10 @@ export type Routine = {
    */
   deliver_approved?: boolean;
   /**
+   * The names of the vault secrets the owner granted the Routine's script (issue #2422), which it gets as HYPOMNEMA_SECRET_<NAME> environment variables at each run; never a value. Absent for none. A change of the script by anyone but the owner clears them.
+   */
+  secrets?: Array<string>;
+  /**
    * Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent before one has.
    */
   last_deliveries?: Array<RoutineDelivery>;
@@ -5904,6 +5916,10 @@ export type RoutineSettings = {
    * Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join several with commas. Setting it is his standing approval of what the Routine sends to exactly that list, as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
    */
   deliver?: Array<string>;
+  /**
+   * Only the owner may set this field (issue #2422). The names of the vault secrets a script Routine's script gets as environment variables at each run; an item may join several with commas. An empty list, or none alone, grants none. Absent keeps what the Routine has.
+   */
+  secrets?: Array<string>;
   /**
    * The Routine whose run asks, when one does; it is refused.
    */

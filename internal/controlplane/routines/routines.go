@@ -19,11 +19,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -35,6 +37,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 const (
@@ -141,10 +145,32 @@ type Deliverer interface {
 }
 
 // Exec runs a command until it ends, or until ctx ends, which stops it,
-// with the run's token, when there is one, as the first line of its input.
+// with the run's token, when there is one, as the first line of its input,
+// and after it the secrets granted to the run's script (EnvSecret).
 // It returns what the command printed, its exit code, and an error when it
 // could not be run at all.
-type Exec func(ctx context.Context, argv []string, token string) (output string, exitCode int, err error)
+type Exec func(ctx context.Context, argv []string, token string, secrets []EnvSecret) (output Output, exitCode int,
+	err error)
+
+// Output is what a run's command printed: its end only when Cut, the start dropped.
+type Output struct {
+	Text string
+	Cut  bool
+}
+
+// EnvSecret is one environment variable a run's script gets from a vault secret the owner granted its Routine
+// (issue #2422).
+type EnvSecret struct {
+	Name  string
+	Value string
+}
+
+// Secrets opens the vault's secrets for a run's script: it records the read by whom it names and registers the
+// values to be masked wherever the control plane keeps agents' output, before it returns them (the control plane's
+// wiring, as for an agent's secret_read).
+type Secrets interface {
+	Read(ctx context.Context, name string, by orchestration.SecretReadBy) (map[string]string, error)
+}
 
 // Tokens makes and ends the token of one script run (issue #260's token per
 // pi, for a Routine's script: #211's comment of 2026-11-12). The launcher
@@ -176,6 +202,8 @@ type Config struct {
 	// Tokens makes each script run's token; nil gives the launcher none, and
 	// the launcher then runs no script.
 	Tokens Tokens
+	// Secrets opens the secrets granted to a script; nil fails the run of a Routine that was granted any.
+	Secrets Secrets
 	// Owner tells the owner of repeated failures; nil tells nobody there.
 	Owner Owner
 	// Deliver sends a script run's output to its Routine's destination outside Hypomnema; nil sends nothing, and a
@@ -237,7 +265,7 @@ func New(store Store, routines Routines, cfg Config) *Runner {
 // user, whom the control plane's user cannot signal. It is given a pipe as
 // its standard input, the token first on it, and ends its script when the
 // pipe closes, as pi is stopped by closing its input.
-func run(ctx context.Context, argv []string, token string) (string, int, error) {
+func run(ctx context.Context, argv []string, token string, secrets []EnvSecret) (Output, int, error) {
 	//nolint:gosec // The owner's configured command, with a Bot's name and a Routine's id the control plane made.
 	// It is ended by closing its input, below, not by the context.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), argv[0], argv[1:]...)
@@ -247,7 +275,7 @@ func run(ctx context.Context, argv []string, token string) (string, int, error) 
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return "", 0, fmt.Errorf("opening the launcher's input: %w", err)
+		return Output{}, 0, fmt.Errorf("opening the launcher's input: %w", err)
 	}
 
 	out := &ending{keep: 4 * routinestore.MaxRunOutput}
@@ -256,16 +284,28 @@ func run(ctx context.Context, argv []string, token string) (string, int, error) 
 	cmd.WaitDelay = stopGrace
 
 	if err := cmd.Start(); err != nil {
-		return "", 0, err
+		return Output{}, 0, err
 	}
 
-	// A secret given on stdin, never on a command line: sudo passes no environment (coordinator/proc.go).
+	// A secret given on stdin, never on a command line: sudo passes no environment (coordinator/proc.go). The token's
+	// line is followed by one line for each granted secret, its variable's name and its value in base64, and an empty
+	// line that ends them (deploy/coordinator/hypomnema-routine).
 	if token != "" {
-		if _, err := io.WriteString(stdin, token+"\n"); err != nil {
+		var in strings.Builder
+
+		in.WriteString(token + "\n")
+
+		for _, e := range secrets {
+			in.WriteString(e.Name + " " + base64.StdEncoding.EncodeToString([]byte(e.Value)) + "\n")
+		}
+
+		in.WriteString("\n")
+
+		if _, err := io.WriteString(stdin, in.String()); err != nil {
 			_ = stdin.Close()
 			_ = cmd.Wait()
 
-			return out.String(), 0, fmt.Errorf("giving the launcher the run's token: %w", err)
+			return out.output(), 0, fmt.Errorf("giving the launcher the run's token: %w", err)
 		}
 	}
 
@@ -281,16 +321,16 @@ func run(ctx context.Context, argv []string, token string) (string, int, error) 
 		select {
 		case err = <-done:
 		case <-time.After(stopGrace):
-			return out.String(), 0, errors.New("the script did not stop when it was told to")
+			return out.output(), 0, errors.New("the script did not stop when it was told to")
 		}
 	}
 
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return out.String(), exit.ExitCode(), nil
+		return out.output(), exit.ExitCode(), nil
 	}
 
-	return out.String(), 0, err
+	return out.output(), 0, err
 }
 
 // ending keeps the end of what is written to it: a script may print without
@@ -299,6 +339,7 @@ type ending struct {
 	mu   sync.Mutex
 	keep int
 	buf  bytes.Buffer
+	cut  bool
 }
 
 func (e *ending) Write(p []byte) (int, error) {
@@ -309,16 +350,17 @@ func (e *ending) Write(p []byte) (int, error) {
 
 	if over := e.buf.Len() - 2*e.keep; over > 0 {
 		e.buf.Next(e.buf.Len() - e.keep)
+		e.cut = true
 	}
 
 	return len(p), nil
 }
 
-func (e *ending) String() string {
+func (e *ending) output() Output {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	return strings.ToValidUTF8(e.buf.String(), "")
+	return Output{Text: strings.ToValidUTF8(e.buf.String(), ""), Cut: e.cut}
 }
 
 // Run starts the runs that are due every TickEvery and follows the live
@@ -668,6 +710,13 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 		defer r.cfg.Tokens.RevokeBotToken(token)
 	}
 
+	env, mask, refusal := r.secrets(record, s)
+	if refusal != "" {
+		r.finish(record, s.Run.ID, routinestore.RunResult{State: routinestore.RunFailed, Error: refusal})
+
+		return
+	}
+
 	execCtx := ctx
 	removeEventFile := func() {}
 
@@ -695,7 +744,13 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	}
 
 	argv := append(append([]string{}, r.cfg.Command...), s.Routine.Bot, s.Routine.ID)
-	output, code, err := r.cfg.Exec(execCtx, argv, token)
+	printed, code, err := r.cfg.Exec(execCtx, argv, token, env)
+	// When only the end of what the script printed was kept, a value cut at its start is masked too; a whole output's
+	// first bytes are the script's own (orchestration/background.go masks a truncated output the same way).
+	output := mask.String(printed.Text)
+	if printed.Cut {
+		output = mask.Tail(printed.Text)
+	}
 	removeEventFile()
 	// The launcher gives the file the script left before it ends (Attach).
 	upload := r.takeAttachment(s.Run.ID)
@@ -728,6 +783,88 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 
 	// A check that woke nobody ends here, succeeded, with what it printed kept on the run and told nowhere (finish).
 	r.finish(record, s.Run.ID, r.deliver(record, s, result, upload))
+}
+
+// secrets opens the vault secrets the owner granted a run's script (issue #2422), as the environment variables it
+// gets and a masker of their values for what it prints. Each read is recorded with the Routine and the run before
+// its value is given. A secret that cannot be read fails the run before its script starts, saying which: closed by
+// default.
+func (r *Runner) secrets(ctx context.Context, s routinestore.StartedRun) ([]EnvSecret, *secretmask.Masker, string) {
+	mask := secretmask.New()
+	if len(s.Routine.Secrets) == 0 {
+		return nil, mask, ""
+	}
+
+	switch {
+	case r.cfg.Secrets == nil:
+		return nil, nil, "this control plane gives a routine's script no secrets"
+	case s.Routine.Kind != routinestore.RoutineScript || s.Routine.Script != s.Run.Script ||
+		s.Routine.ScriptText != s.Run.ScriptText:
+		// The grant approved the Routine's script as it is now, not the one this run started with.
+		return nil, nil, "the routine's script changed since the run started; its secrets are given to the script " +
+			"the owner granted them to"
+	}
+
+	var env []EnvSecret
+
+	for _, name := range s.Routine.Secrets {
+		values, err := r.cfg.Secrets.Read(ctx, name, orchestration.SecretReadBy{
+			TokenID: "routine " + s.Routine.ID, Actor: orchestration.SecretReadByBot, Tool: true, Bot: s.Routine.Bot,
+			RoutineID: s.Routine.ID, RoutineRunID: s.Run.ID,
+		})
+		if err != nil {
+			return nil, nil, fmt.Sprintf("secret %q granted to the routine could not be read, so the script did "+
+				"not run: %v", name, err)
+		}
+
+		for _, e := range envOfSecret(name, values) {
+			if slices.ContainsFunc(env, func(x EnvSecret) bool { return x.Name == e.Name }) {
+				return nil, nil, fmt.Sprintf("secret %q gives %s, which another secret granted to the routine "+
+					"gives too, so the script did not run", name, e.Name)
+			}
+
+			env = append(env, e)
+		}
+
+		// A token set's scope is not secret and stays readable, as the control plane's own masker keeps it.
+		for key, v := range values {
+			if key != vault.KeyScope {
+				mask.Add(v)
+			}
+		}
+	}
+
+	return env, mask, ""
+}
+
+// envOfSecret names a secret's values as its script gets them: HYPOMNEMA_SECRET_ and the name upper-cased, every
+// character that is no letter or digit made _, for a generic secret's one value; with _<KEY> after it for each value
+// of a secret that holds several (GitHub Actions gives a workflow its secrets as environment variables).
+func envOfSecret(name string, values map[string]string) []EnvSecret {
+	base := "HYPOMNEMA_SECRET_" + envName(name)
+	if v, ok := values["value"]; ok && len(values) == 1 {
+		return []EnvSecret{{Name: base, Value: v}}
+	}
+
+	out := make([]EnvSecret, 0, len(values))
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		out = append(out, EnvSecret{Name: base + "_" + envName(key), Value: values[key]})
+	}
+
+	return out
+}
+
+func envName(s string) string {
+	return strings.Map(func(c rune) rune {
+		switch {
+		case c >= 'a' && c <= 'z':
+			return c - 'a' + 'A'
+		case c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+			return c
+		}
+
+		return '_'
+	}, s)
 }
 
 // deliver sends what a script Routine's run printed to each of the Routine's destinations outside Hypomnema, when it

@@ -426,6 +426,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	gw.subscriptions.WithAgyUsage(agyUsage{
 		agyNodes: agy, subs: gw.subscriptions, providerOf: egressProviderOf(svc), logger: logger,
 	})
+	// Every read of a value by an agent or a Routine's script is recorded and masked (agentSecrets).
+	vaultReader := agentSecrets{vault: secrets, svc: svc, mask: mask}
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -433,7 +435,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return agentapi.Token{
 			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, ClientID: token.ClientID,
 		}, err
-	}, logger).WithSecrets(agentSecrets{vault: secrets, svc: svc, mask: mask}, mask)
+	}, logger).WithSecrets(vaultReader, mask)
 	// A worker's offer names the tools it gets, for the "Tools" block of its rules (issue #723).
 	nodes.WithToolNames(agents.WorkerTools)
 
@@ -572,7 +574,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	routineRunner := initRoutines(ctx, cfg, svc, integrations, gatewayServer, proxyInbox.proxy,
-		sup, runtime, bots, proxyInbox.larkToken, logger)
+		sup, runtime, bots, proxyInbox.larkToken, vaultReader, logger)
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
 

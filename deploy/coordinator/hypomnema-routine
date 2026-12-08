@@ -7,7 +7,9 @@
 # line). The script gets a clean environment, as pi does: no variable of the caller reaches it.
 #
 # The first line of its stdin is the run's own token, which the control plane made for this run, bound to the Bot,
-# and ends when the run ends; the rest of stdin stays open for as long as the run should go on. The script runs in a
+# and ends when the run ends. The lines after it, up to an empty line, are the vault secrets the owner granted the
+# Routine's script (issue #2422): each its environment variable's name and its value in base64. The rest of stdin
+# stays open for as long as the run should go on. The script runs in a
 # bubblewrap box as pi does (hypomnema-pi): its own PID namespace, the system and the tools read-only, of the
 # coordinator's home only the Bot's directory, read-write, and what the script reads. Other Bots' directories, the
 # chats' sessions and the shared token are not in it. Without a working bubblewrap the script does not run.
@@ -59,6 +61,25 @@ esac
 case "$token" in
   *[!A-Za-z0-9_]*) fail "the first line of stdin is not the run's token; the script does not run without one" ;;
 esac
+
+# The secrets, read here too, before anything else reads stdin. Their values stay in this shell and reach the script
+# on a pipe, never on a command line, which every user may read.
+secrets=""
+while IFS= read -r line; do
+  [ -n "$line" ] || break
+  secret_name=${line%% *}
+  secret_value=${line#* }
+  case "$secret_name" in
+    HYPOMNEMA_SECRET_ | HYPOMNEMA_SECRET_*[!A-Z0-9_]*) fail "a secret's line names no variable" ;;
+    HYPOMNEMA_SECRET_*) ;;
+    *) fail "a secret's line names no variable" ;;
+  esac
+  case "$secret_value" in
+    "$line" | *[!A-Za-z0-9+/=]*) fail "the value of $secret_name is not base64" ;;
+  esac
+  secrets="$secrets$line
+"
+done
 
 [ -x "$bwrap" ] || fail "bubblewrap is not installed (setup-coordinator.sh installs it); a script runs only in its box"
 
@@ -162,7 +183,8 @@ exec 3<&0
 # its PATH and no model. HYPOMNEMA_ROUTINE says that it is a Routine's run; HYPOMNEMA_ROUTINE_RUN_FILE names the
 # file with the run's key, by which what the script asks the owner to approve is known as this run's;
 # HYPOMNEMA_ROUTINE_RESUMED=1 that it catches up a run a restart cut; HYPOMNEMA_ROUTINE_OUTPUT is the run's output
-# directory, read-write in the box, where it leaves the file it delivers. It is ended
+# directory, read-write in the box, where it leaves the file it delivers; HYPOMNEMA_SECRET_<NAME> each secret the owner
+# granted, which a shell in the clean environment exports from fd 5 before it becomes bubblewrap. It is ended
 # at its limit here, outside the box: timeout stops bubblewrap, and the box dies with it.
 timeout -k 10 "$limit" env -i \
   HOME="$user_home" USER=coordinator LOGNAME=coordinator LANG=C.UTF-8 TERM=dumb \
@@ -170,6 +192,18 @@ timeout -k 10 "$limit" env -i \
   HYPOMNEMA_BOT="$bot" HYPOMNEMA_ROUTINE="$routine" HYPOMNEMA_ROUTINE_RUN_FILE="$key" HYPOMNEMA_TOOLS_HOME="$home" \
   HYPOMNEMA_ROUTINE_OUTPUT="$out" \
   ${resumed_env:+"$resumed_env"} \
+  /bin/sh -c '
+    while IFS=" " read -r name value; do
+      [ -n "$name" ] || continue
+      decoded=$(printf "%s" "$value" | base64 -d && echo x) || {
+        echo "hypomnema-routine: the value of $name is not base64" >&2
+        exit 125
+      }
+      export "$name=${decoded%x}"
+    done <&5
+    exec 5<&-
+    exec "$@"
+  ' sh \
   "$bwrap" \
   --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --die-with-parent \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
@@ -188,9 +222,11 @@ timeout -k 10 "$limit" env -i \
   --bind "$out" "$out" \
   --bind "$dir" "$dir" \
   --chdir "$dir" \
-  -- "$run/$name" < /dev/null 3<&- 4<<CLIENT &
+  -- "$run/$name" < /dev/null 3<&- 4<<CLIENT 5<<SECRETS &
 {"url": "$url", "token": "$token"}
 CLIENT
+$secrets
+SECRETS
 script=$!
 
 (

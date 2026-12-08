@@ -63,26 +63,35 @@ type script struct {
 	mu    sync.Mutex
 	calls [][]string
 	next  []answer
-	// tokens are the tokens it was given, one a run.
-	tokens []string
+	// tokens are the tokens it was given, one a run, and secrets the secrets.
+	tokens  []string
+	secrets [][]routines.EnvSecret
+	// cut says the launcher kept only the end of what the script printed.
+	cut bool
 }
 
-func (s *script) exec(ctx context.Context, argv []string, token string) (string, int, error) {
+func (s *script) exec(ctx context.Context, argv []string, token string, secrets []routines.EnvSecret,
+) (routines.Output, int, error) {
 	s.mu.Lock()
 	s.calls = append(s.calls, argv)
 	s.tokens = append(s.tokens, token)
+	s.secrets = append(s.secrets, secrets)
 
 	var do answer
 	if len(s.next) > 0 {
 		do, s.next = s.next[0], s.next[1:]
 	}
+
+	cut := s.cut
 	s.mu.Unlock()
 
 	if do == nil {
-		return "3 rows written\n", 0, nil
+		return routines.Output{Text: "3 rows written\n", Cut: cut}, 0, nil
 	}
 
-	return do(ctx)
+	text, code, err := do(ctx)
+
+	return routines.Output{Text: text, Cut: cut}, code, err
 }
 
 func (s *script) then(do answer) {
@@ -175,6 +184,8 @@ type world struct {
 	runner *routines.Runner
 	// tokens makes each script run's token; nil gives none.
 	tokens routines.Tokens
+	// vault opens the secrets granted to scripts; nil gives none.
+	vault routines.Secrets
 	// waits are the times the runner waited between overdue Routines.
 	waits []time.Duration
 }
@@ -204,6 +215,7 @@ func newWorld(t *testing.T) *world {
 func (w *world) runnerWith(command ...string) *routines.Runner {
 	return routines.New(w.svc, w.svc.Routines(), routines.Config{
 		Command: command, Coordinator: w.pi, Owner: w.lark, Now: w.clock.Now, Exec: w.script.exec, Tokens: w.tokens,
+		Secrets: w.vault,
 		After: func(d time.Duration) <-chan time.Time {
 			w.waits = append(w.waits, d)
 

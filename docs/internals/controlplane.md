@@ -37,6 +37,8 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   they need.
 - **Agent vault reads are audited and masked.** Every Bot and worker may read vault secrets through its secret tool or
   `hypomnema secret` ([ADR](../decisions/2026-12-03-agents-read-the-vault.md)); coordinator tokens and nodes may not.
+  A script Routine's script gets only the secrets the owner granted it, as environment variables at each run
+  ([Routines](messaging-and-bots.md#routines-internalcontrolplaneroutines)).
   Every read is recorded, and `internal/controlplane/secretmask` masks read values as `***` across kept chat messages,
   transcripts, live frames, and logs. Never log or commit secret values.
 

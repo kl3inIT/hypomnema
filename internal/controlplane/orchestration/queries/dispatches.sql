@@ -327,6 +327,11 @@ DELETE FROM account_cooldowns
 WHERE runtime = @runtime AND account_ref = @account_ref AND until = @until AND code = @code AND reason = @reason
   AND revision = @revision;
 
+-- name: DeleteCooldownByCode :exec
+-- Turning an account back on clears a rest of that kind (issue #2433).
+DELETE FROM account_cooldowns
+WHERE runtime = @runtime AND account_ref = @account_ref AND code = @code;
+
 -- name: ListGatewayTasksWaitingUntil :many
 -- Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
 -- wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).

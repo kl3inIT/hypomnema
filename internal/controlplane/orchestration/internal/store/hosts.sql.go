@@ -263,25 +263,29 @@ func (q *Queries) InsertAgentSession(ctx context.Context, arg InsertAgentSession
 }
 
 const insertSecretRead = `-- name: InsertSecretRead :exec
-INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, created_at)
+INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, routine_id,
+                          routine_run_id, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6,
         COALESCE((SELECT t.run_id FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.id = ?7), ''),
-        ?7, ?8, ?9)
+        ?7, ?8, ?9, ?10, ?11)
 `
 
 type InsertSecretReadParams struct {
-	Secret     string
-	TokenID    string
-	Actor      string
-	Tool       int64
-	Bot        string
-	ChatID     string
-	DispatchID string
-	VersionID  string
-	Now        int64
+	Secret       string
+	TokenID      string
+	Actor        string
+	Tool         int64
+	Bot          string
+	ChatID       string
+	DispatchID   string
+	VersionID    string
+	RoutineID    string
+	RoutineRunID string
+	Now          int64
 }
 
-// A worker's read names its Dispatch's Run, read from the Dispatch in the same write.
+// A worker's read names its Dispatch's Run, read from the Dispatch in the same write; a Routine's run's read names
+// the Routine and its run (issue #2422).
 func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadParams) error {
 	_, err := q.db.ExecContext(ctx, insertSecretRead,
 		arg.Secret,
@@ -292,6 +296,8 @@ func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadPara
 		arg.ChatID,
 		arg.DispatchID,
 		arg.VersionID,
+		arg.RoutineID,
+		arg.RoutineRunID,
 		arg.Now,
 	)
 	return err
@@ -581,7 +587,8 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 }
 
 const listSecretReads = `-- name: ListSecretReads :many
-SELECT id, secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, created_at FROM secret_reads
+SELECT id, secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, routine_id, routine_run_id, created_at
+FROM secret_reads
 WHERE secret = ?1 OR ?1 = '' ORDER BY id DESC LIMIT ?2
 `
 
@@ -591,16 +598,18 @@ type ListSecretReadsParams struct {
 }
 
 type ListSecretReadsRow struct {
-	ID         int64
-	Secret     string
-	TokenID    string
-	Actor      string
-	Tool       int64
-	Bot        string
-	ChatID     string
-	RunID      string
-	DispatchID string
-	CreatedAt  int64
+	ID           int64
+	Secret       string
+	TokenID      string
+	Actor        string
+	Tool         int64
+	Bot          string
+	ChatID       string
+	RunID        string
+	DispatchID   string
+	RoutineID    string
+	RoutineRunID string
+	CreatedAt    int64
 }
 
 // The newest reads, of one secret or, with an empty name, of all.
@@ -623,6 +632,8 @@ func (q *Queries) ListSecretReads(ctx context.Context, arg ListSecretReadsParams
 			&i.ChatID,
 			&i.RunID,
 			&i.DispatchID,
+			&i.RoutineID,
+			&i.RoutineRunID,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

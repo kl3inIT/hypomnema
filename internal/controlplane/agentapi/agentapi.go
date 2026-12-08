@@ -106,8 +106,10 @@ type Store interface {
 	Memories() *memorystore.Store
 	// Channels says whether a chat is a Lark group's, which gets no memory tool (issue #589).
 	Channels() *channelstore.Store
-	// Routines keeps the Routines, for a Bot's pi's routines tool (issue #536).
+	// Routines keeps the Routines, for a Bot's pi's routines tool (issue #536); TellSecretsCleared tells the owner a
+	// Bot's change of a script took back the secrets he granted it (issue #2422).
 	Routines() *routinestore.Store
+	TellSecretsCleared(ctx context.Context, r routinestore.Routine) error
 	// Grantable*, IsMainChat and Request* serve request_connection, request_skill and request_repo (#471, #2230).
 	GrantableConnections(ctx context.Context, bot orchestration.Bot) ([]orchestration.Connection, error)
 	GrantableSkills(ctx context.Context, bot orchestration.Bot) ([]orchestration.Skill, error)

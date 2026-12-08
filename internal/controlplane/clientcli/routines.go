@@ -58,6 +58,10 @@ func routineFlags(fs *flag.FlagSet) {
 		"time, instead of to its chat, to whatsapp:<label>:<chat id>, zalo:<label>:<group id> or, from a Zalo "+
 		"channel's bot, zalo-channel:<channel>:<chat id>; repeat it or join "+
 		"several with commas for a list, which replaces the one it has; none to stop (default: keep what it has)")
+	fs.Var(&listFlag{}, "secret", "owner only: give a script routine's script the vault secret of this name as "+
+		"HYPOMNEMA_SECRET_<NAME> (one of several values as HYPOMNEMA_SECRET_<NAME>_<KEY>) at each run; repeat it "+
+		"or join several with commas for a list, which replaces the one it has; none to grant none (default: keep "+
+		"what it has). A bot's change of the script takes them back")
 	jsonFlag(fs)
 }
 
@@ -224,6 +228,9 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		case "deliver":
 			list := []string(*f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
 			set.Deliver = &list
+		case "secret":
+			list := []string(*f.Value.(*listFlag)) //nolint:forcetypeassert // routineFlags made it a listFlag.
+			set.Secrets = &list
 		}
 	})
 
@@ -527,6 +534,10 @@ func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
 				e.printf("- %s\n", deliveryLine(d))
 			}
 		}
+	}
+
+	if names := val(r.Secrets); len(names) > 0 {
+		e.printf("its script gets the secrets %s as HYPOMNEMA_SECRET_<NAME> at each run\n", strings.Join(names, ", "))
 	}
 
 	if r.CanUndo {

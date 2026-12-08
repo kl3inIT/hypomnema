@@ -155,8 +155,10 @@ func (s *Server) claudeDo(
 		return resp, nil
 	}
 
-	s.noteQuota(token, resp.Header, claudeQuotaLeft)
-	s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
+	if resp.StatusCode == http.StatusOK {
+		s.noteQuota(token, resp.Header, claudeQuotaLeft)
+		s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
+	}
 
 	return resp, nil
 }
@@ -179,6 +181,14 @@ func (s *Server) claudeRefused(
 	if label, message, ok := claudeRefusedForGood(resp.StatusCode, body, stood); !ok ||
 		!s.takeAccountOff(ctx, claudeAccountRuntime, token, label, message) {
 		s.claudeCool(ctx, token, failure, code, windowReset)
+
+		// Note the answer's headers after claudeCool so a 100% window header's reason and reset stand over
+		// the refusal's text, and a non-usage-limit refusal does not inherit a window's long reset under
+		// its own code (issue #2433).
+		if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" {
+			s.noteQuota(token, resp.Header, claudeQuotaLeft)
+			s.accounts.NoteAnswer(ctx, claudeAccountRuntime, token.AccountID, resp.Header)
+		}
 
 		// A used-up window that names no reset is read now, throttled, so the
 		// next request is not spent on an account still out (issue #1826):

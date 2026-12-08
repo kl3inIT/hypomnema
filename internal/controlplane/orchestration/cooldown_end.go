@@ -98,6 +98,19 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 			return ErrCooldownChanged
 		}
 
+		// A manually disabled account cannot serve models, so clearing its own cooldown must not clear
+		// model-wide waits or release tasks held on the gateway (issue #2433).
+		acct, err := q.GetAccount(ctx, seen.AccountRef)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading account %s: %w", seen.AccountRef, err)
+		}
+		if acct.Runtime != seen.Runtime || AccountStatus(acct.Status) != AccountActive {
+			return nil
+		}
+
 		// A Task's own wait for another time than this cooldown's is left here, and the account's freed time makes
 		// it stale in placement, which lets one Task ask (issue #1424, placement.freedSince).
 		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{

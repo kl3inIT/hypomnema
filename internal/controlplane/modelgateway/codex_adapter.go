@@ -326,8 +326,10 @@ func (s *Server) codexPost(
 		return resp, nil
 	}
 
-	s.noteQuota(token, resp.Header, codexQuotaLeft)
-	s.accounts.NoteAnswer(ctx, codexRuntime, token.AccountID, resp.Header)
+	if resp.StatusCode == http.StatusOK {
+		s.noteQuota(token, resp.Header, codexQuotaLeft)
+		s.accounts.NoteAnswer(ctx, codexRuntime, token.AccountID, resp.Header)
+	}
 
 	return resp, nil
 }
@@ -347,6 +349,14 @@ func (s *Server) codexRefused(
 
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
+
+	// Note the answer's headers after codexCool so a 100% window header's reason and reset stand over the
+	// refusal's text, and a non-usage-limit refusal does not inherit a window's long reset under its own code
+	// (issue #2433).
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" {
+		s.noteQuota(token, resp.Header, codexQuotaLeft)
+		s.accounts.NoteAnswer(ctx, codexRuntime, token.AccountID, resp.Header)
+	}
 
 	// A used-up window that names no future reset is read now, throttled, so
 	// the next request is not spent on an account still out (issues #1826,

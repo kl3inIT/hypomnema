@@ -520,6 +520,11 @@ type Routine struct {
 	// runs, or when, changed since (as a RoutineGrant).
 	Deliver         Destinations
 	DeliverApproved bool
+	// Secrets are the names of the vault secrets the owner granted the Routine's script, which it gets as
+	// environment variables at each run (issue #2422). SecretsCleared are those the change that returned the Routine
+	// took back, since someone other than the owner changed its script; the owner is told of them.
+	Secrets        []string
+	SecretsCleared []string
 	// NextRunAt is nil for a Routine that does not run.
 	NextRunAt *time.Time
 	// Failures counts the runs that failed in a row.
@@ -597,6 +602,10 @@ type RoutineSpec struct {
 	// Deliver is a new list of destinations, the owner's alone; nil keeps the one the Routine has, as a Bot's change
 	// and an undo do. It is never in an undo's record.
 	Deliver *Destinations `json:"-"`
+	// Secrets is a new list of the vault secrets the script gets, the owner's alone; nil keeps the Routine's, as a
+	// change of what else it is does, unless someone other than the owner changes its script, which clears them. It
+	// is never in an undo's record.
+	Secrets *[]string `json:"-"`
 }
 
 // RoutineAuthor is who makes or changes a Routine.
@@ -742,6 +751,7 @@ func routineFromRow(r store.Routine) Routine {
 		CreatedBy: r.CreatedBy, CanUndo: undoOf(r) != nil, ResumeRunID: r.ResumeRunID.String,
 		CreatedAt: storeutil.Millis(r.CreatedAt), UpdatedAt: storeutil.Millis(r.UpdatedAt),
 		Deliver: destinationsOf(r.Deliver), DeliverApproved: r.Deliver != "" && r.DeliverRevision == r.Revision,
+		Secrets: secretsOf(r.Secrets),
 	}
 }
 
@@ -1090,13 +1100,29 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 		// Setting a destination is the owner's standing approval of what the Routine sends there (issue #1890; OpenClaw
 		// takes delivery fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31).
 		return Routine{}, fmt.Errorf("%w: only the owner sets where a routine delivers", storeerr.ErrInvalid)
+	case by.Bot && n.Secrets != nil:
+		// A grant is the owner's approval of the script as it is (issue #2422; GitHub Actions gives a workflow only
+		// the secrets its author names).
+		return Routine{}, fmt.Errorf("%w: only the owner grants a routine secrets", storeerr.ErrInvalid)
 	case by.Bot && n.BuiltinCheck != "":
 		return Routine{}, fmt.Errorf("%w: only the owner sets a built-in pre-run check", storeerr.ErrInvalid)
 	case by.Bot && n.ChatID == "":
 		return Routine{}, fmt.Errorf("%w: a bot makes a routine from the chat it works in", storeerr.ErrInvalid)
 	}
 
-	var id string
+	if n.Secrets != nil {
+		names, err := ParseSecretNames(*n.Secrets...)
+		if err != nil {
+			return Routine{}, err
+		}
+
+		n.Secrets = &names
+	}
+
+	var (
+		id      string
+		cleared []string
+	)
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := routineRefs(ctx, q, n, by); err != nil {
@@ -1111,6 +1137,10 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 			}
 
 			if err := deliversScript(n, nil); err != nil {
+				return err
+			}
+
+			if err := grantsScript(n.Kind, secretsOfSpec(n.Secrets)); err != nil {
 				return err
 			}
 
@@ -1144,13 +1174,78 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 			return err
 		}
 
-		return updateRoutine(ctx, q, now, row, beforeTriggers, n, sched, by.Bot, s.newID)
+		cleared, err = updateRoutine(ctx, q, now, row, beforeTriggers, n, sched, by.Bot, !by.Bot, s.newID)
+
+		return err
 	})
 	if err != nil {
 		return Routine{}, fmt.Errorf("saving routine %s of bot %s: %w", n.Name, n.Bot, err)
 	}
 
-	return s.GetRoutine(ctx, id)
+	r, err := s.GetRoutine(ctx, id)
+	r.SecretsCleared = cleared
+
+	return r, err
+}
+
+// ParseSecretNames reads the names of the vault secrets granted to a Routine: each item a name or several joined
+// with commas, none alone for no secret; each named once, in the owner's order.
+func ParseSecretNames(items ...string) ([]string, error) {
+	var out []string
+
+	for _, item := range items {
+		for name := range strings.SplitSeq(item, ",") {
+			name = strings.TrimSpace(name)
+
+			switch {
+			case name == "" || name == "none":
+				continue
+			case !secretName.MatchString(name):
+				return nil, fmt.Errorf("%w: %q is not a vault secret's name", storeerr.ErrInvalid, name)
+			case slices.Contains(out, name):
+				continue
+			}
+
+			out = append(out, name)
+		}
+	}
+
+	return out, nil
+}
+
+// secretName is the vault's own rule for a secret's name (vault.namePattern), which this store may not import.
+var secretName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+func secretsOf(s string) []string {
+	if s == "" {
+		return nil
+	}
+
+	return strings.Split(s, ",")
+}
+
+func secretsOfSpec(names *[]string) []string {
+	if names == nil {
+		return nil
+	}
+
+	return *names
+}
+
+// grantsScript refuses secrets for a Routine that is not a script alone, as deliversScript refuses a destination: only
+// a script, never a model, is given a value (issue #2422).
+func grantsScript(kind RoutineKind, secrets []string) error {
+	if len(secrets) > 0 && kind != RoutineScript {
+		return fmt.Errorf("%w: only a script routine is granted secrets; set its secrets to none first",
+			storeerr.ErrInvalid)
+	}
+
+	return nil
+}
+
+// sameScript says two specs run the same script: what the owner's grant of secrets approved.
+func sameScript(a, b RoutineSpec) bool {
+	return a.Kind == b.Kind && a.Script == b.Script && a.ScriptText == b.ScriptText
 }
 
 func (s *Store) SetRoutineAccess(ctx context.Context, id, access string) (Routine, error) {
@@ -1273,7 +1368,7 @@ func insertRoutine(ctx context.Context, q *store.Queries, now int64, id string, 
 		Cron: nullString(n.Cron), Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds),
 		Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce),
 		NextRunAt: nextRun, CreatedBy: author, Undo: undo, Now: now, Access: n.Access,
-		Deliver: deliverOf(n.Deliver),
+		Deliver: deliverOf(n.Deliver), Secrets: strings.Join(secretsOfSpec(n.Secrets), ","),
 	}); err != nil {
 		return err
 	}
@@ -1290,10 +1385,11 @@ func deliverOf(d *Destinations) string {
 	return d.String()
 }
 
-// updateRoutine changes a Routine to a spec. byBot records what undoes it.
+// updateRoutine changes a Routine to a spec. byBot records what undoes it. byOwner says the change is the owner's
+// own, which keeps the secrets he granted; any other change of the script clears them, and returns their names.
 func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.Routine, beforeTriggers []EventTrigger,
-	n RoutineSpec, sched schedule, byBot bool, newID func(prefix string) string,
-) error {
+	n RoutineSpec, sched schedule, byBot, byOwner bool, newID func(prefix string) string,
+) (cleared []string, err error) {
 	before := specOfRow(row)
 	before.Triggers = beforeTriggers
 	p := store.UpdateRoutineParams{
@@ -1302,6 +1398,20 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		Cron: nullString(n.Cron), Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds),
 		Revision: row.Revision, Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce),
 		NextRunAt: row.NextRunAt, Now: now, Access: n.Access, Deliver: row.Deliver, DeliverRevision: row.DeliverRevision,
+		Secrets: row.Secrets,
+	}
+
+	// A grant is the owner's approval of the script as he left it (issue #2422; GitHub Actions withholds secrets
+	// from a workflow a fork changed): a Bot's change of it, or an undo, takes the grant back.
+	switch {
+	case n.Secrets != nil:
+		p.Secrets = strings.Join(*n.Secrets, ",")
+	case !byOwner && row.Secrets != "" && !sameScript(before, n):
+		cleared, p.Secrets = secretsOf(row.Secrets), ""
+	}
+
+	if err := grantsScript(n.Kind, secretsOf(p.Secrets)); err != nil {
+		return nil, err
 	}
 
 	if !sameSchedule(before, n) {
@@ -1326,7 +1436,7 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		if err := q.DeleteStaleRoutineGrants(ctx, store.DeleteStaleRoutineGrantsParams{
 			RoutineID: row.ID, Revision: p.Revision,
 		}); err != nil {
-			return fmt.Errorf("ending the grants of routine %s: %w", row.ID, err)
+			return nil, fmt.Errorf("ending the grants of routine %s: %w", row.ID, err)
 		}
 	}
 
@@ -1341,22 +1451,20 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 	}
 
 	if byBot {
-		var err error
-
 		if p.Undo, err = undoJSON(now, &before); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	if err := q.UpdateRoutine(ctx, p); err != nil {
-		return err
+		return nil, err
 	}
 
 	if !sameTriggers(beforeTriggers, n.Triggers) {
-		return replaceTriggersTx(ctx, q, now, row.ID, n.Triggers, newID)
+		return cleared, replaceTriggersTx(ctx, q, now, row.ID, n.Triggers, newID)
 	}
 
-	return nil
+	return cleared, nil
 }
 
 // UndoRoutine undoes a Bot's last change of a Routine: one it made is
@@ -1364,6 +1472,8 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 // not undone (OpenMausBot, server/routine-requests.ts L1099-1147). removed
 // says the Routine is gone, with the run of it that was live, if one was.
 func (s *Store) UndoRoutine(ctx context.Context, id string) (r Routine, removed bool, live *RoutineRun, err error) {
+	var cleared []string
+
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		row, err := q.GetRoutine(ctx, id)
 		if err != nil {
@@ -1401,7 +1511,9 @@ func (s *Store) UndoRoutine(ctx context.Context, id string) (r Routine, removed 
 			return err
 		}
 
-		return updateRoutine(ctx, q, now, row, currentTriggers, before, sched, false, s.newID)
+		cleared, err = updateRoutine(ctx, q, now, row, currentTriggers, before, sched, false, false, s.newID)
+
+		return err
 	})
 	if err != nil {
 		return Routine{}, false, nil, fmt.Errorf("undoing the change of routine %s: %w", id, err)
@@ -1412,6 +1524,7 @@ func (s *Store) UndoRoutine(ctx context.Context, id string) (r Routine, removed 
 	}
 
 	r, err = s.GetRoutine(ctx, id)
+	r.SecretsCleared = cleared
 
 	return r, false, nil, err
 }

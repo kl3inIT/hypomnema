@@ -181,6 +181,7 @@ func (s *Server) ListSecretReads(ctx context.Context, req openapi.ListSecretRead
 		out.Data = append(out.Data, openapi.SecretRead{
 			Id: r.ID, Secret: r.Secret, Actor: openapi.SecretReadActor(r.Actor), Tool: r.Tool, TokenId: r.TokenID,
 			Bot: r.Bot, ChatId: r.ChatID, RunId: r.RunID, DispatchId: r.DispatchID, At: r.At,
+			RoutineId: opt(r.RoutineID), RoutineRunId: opt(r.RoutineRunID),
 		})
 	}
 

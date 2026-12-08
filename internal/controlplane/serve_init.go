@@ -516,7 +516,7 @@ func initRoutines(
 	ctx context.Context, cfg Config, svc *orchestration.Service, integrations *integration.Service,
 	gatewayServer *modelgateway.Server, proxy *serviceproxy.Proxy, sup *coordinator.Supervisor,
 	runtime *channels.Channels, bots clientapi.BotFiles, larkToken func(context.Context, string) (string, error),
-	logger *slog.Logger,
+	vaultReader routines.Secrets, logger *slog.Logger,
 ) *routines.Runner {
 	// Built-in Go pre-run check for the secretary's Inbox triage Routine (issue #1814).
 	triageCheck := inbox.NewTriageCheck(inbox.TriageCheckConfig{
@@ -621,7 +621,7 @@ func initRoutines(
 	// the service proxy as whatsapp_send and zalo_send are (issue #1890).
 	return routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Secrets: vaultReader,
 		Deliver: routines.Messaging{
 			Judge: proxy, Send: integrations.Send, Bots: svc,
 			Post: func(ctx context.Context, bot, channel, chat, text, fileName string, file []byte) error {

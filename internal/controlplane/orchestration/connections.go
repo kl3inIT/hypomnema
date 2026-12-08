@@ -652,14 +652,17 @@ const (
 
 // SecretReadBy is who read a secret's value and where: the token (or "host"), the kind of actor, whether it was
 // through the agents' secret tool, and the Bot and chat, or the Dispatch, it was read in. The Run is read from the
-// Dispatch when the read is kept.
+// Dispatch when the read is kept. A read for a Routine's script is its Bot's, with the Routine and its run (issue
+// #2422).
 type SecretReadBy struct {
-	TokenID    string
-	Actor      string
-	Tool       bool
-	Bot        string
-	ChatID     string
-	DispatchID string
+	TokenID      string
+	Actor        string
+	Tool         bool
+	Bot          string
+	ChatID       string
+	DispatchID   string
+	RoutineID    string
+	RoutineRunID string
 	// VersionID is the vault's version that was read, which the masker opens again at start; empty when unknown.
 	VersionID string
 }
@@ -701,7 +704,8 @@ func (s *Service) RecordSecretRead(ctx context.Context, secret string, by Secret
 
 		return q.InsertSecretRead(ctx, store.InsertSecretReadParams{
 			Secret: secret, TokenID: by.TokenID, Actor: by.Actor, Tool: tool, Bot: by.Bot, ChatID: by.ChatID,
-			DispatchID: by.DispatchID, VersionID: by.VersionID, Now: now,
+			DispatchID: by.DispatchID, VersionID: by.VersionID, RoutineID: by.RoutineID, RoutineRunID: by.RoutineRunID,
+			Now: now,
 		})
 	})
 }
@@ -719,7 +723,7 @@ func (s *Service) SecretReads(ctx context.Context, secret string, limit int) ([]
 			ID: r.ID, Secret: r.Secret, RunID: r.RunID, At: millis(r.CreatedAt),
 			SecretReadBy: SecretReadBy{
 				TokenID: r.TokenID, Actor: r.Actor, Tool: r.Tool == 1, Bot: r.Bot, ChatID: r.ChatID,
-				DispatchID: r.DispatchID,
+				DispatchID: r.DispatchID, RoutineID: r.RoutineID, RoutineRunID: r.RoutineRunID,
 			},
 		})
 	}
