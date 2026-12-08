@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1299,13 +1300,12 @@ func TestALongAgyTurnRefreshesNodeAffinityAtCompletion(t *testing.T) {
 	t.Parallel()
 
 	clock := newTestClock()
-	advanced := false
+	var advanced atomic.Bool
 	nodes := &agyNodes{
 		nodes:  []string{"nod_b"},
 		script: answers(helloTurn...),
 		onNext: func(read int) {
-			if read == 1 && !advanced {
-				advanced = true
+			if read == 1 && advanced.CompareAndSwap(false, true) {
 				clock.Advance(6 * time.Minute)
 			}
 		},
@@ -1318,7 +1318,7 @@ func TestALongAgyTurnRefreshesNodeAffinityAtCompletion(t *testing.T) {
 
 	status, _, body := g.call(t, g.key, askFlash+`,"stream":true,"prompt_cache_key":"chat-long"}`)
 	require.Equal(t, http.StatusOK, status, body)
-	require.True(t, advanced)
+	require.True(t, advanced.Load())
 
 	nodes.mu.Lock()
 	nodes.nodes = []string{"nod_a", "nod_b"}
