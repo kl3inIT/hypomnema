@@ -122,3 +122,96 @@ func TestCodexModelCoolsOnlyWhenEveryAccountRestsUntilTheFirstIsFree(t *testing.
 	assert.Equal(t, 1, n)
 	assert.Equal(t, earlier.UnixMilli(), resetsAt, "the model is free again when the first account is")
 }
+
+// Scenario (issue #2401, the owner's point 3): one Codex account rests on its weekly limit until two days from now,
+// and the other could not be used for this one request only (its token's refresh got a 503, so it stays signed in and
+// not cooling). The request gets the gateway's 429, but the model is not cooled for every key until the resting
+// account's reset: the gateway's word for all must come from every account, never from one request's pick.
+func TestOneRequestsPickDoesNotCoolTheModelForEveryKey(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	clock, logger := platform.SystemClock{}, slog.New(slog.DiscardHandler)
+	var nextID atomic.Int64
+	newID := func(prefix string) string { return fmt.Sprintf("%s_%03d", prefix, nextID.Add(1)) }
+	orch := orchestration.New(db, clock, newID)
+	keyring, err := vault.ParseKeyring(keygen(t, "test"), "test")
+	require.NoError(t, err)
+	secrets := vault.New(db, clock, newID, keyring, nil)
+
+	ids := map[string]string{}
+	for name, expires := range map[string]time.Time{"limited": {}, "unreachable": clock.Now().Add(time.Second)} {
+		account, err := orch.SaveAccountLogin(ctx,
+			orchestration.AccountLogin{Runtime: "codex", ExternalID: name, Label: name},
+			func(string) string { return vault.Ref(name) })
+		require.NoError(t, err)
+		_, err = secrets.Create(ctx, vault.NewSecret{
+			Name: name, Kind: vault.KindOAuthTokenSet, AccessTokenExpiresAt: expires,
+			Payload: vault.Payload{vault.KeyAccessToken: name, vault.KeyRefreshToken: "renewal"},
+		})
+		require.NoError(t, err)
+		ids[name] = account.ID
+	}
+
+	var sent atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/token" || r.URL.Path == "/v1/oauth/token" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		sent.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"ok\"}}\n\n")
+	}))
+	t.Cleanup(backend.Close)
+
+	subs := subscription.New(orch, secrets, clock, logger, listedCodex{subscription.NewCodex(backend.URL, clock)})
+	gateway := modelgateway.New(db, clock, newID, gatewayProviders(orch),
+		func(context.Context, string) (string, error) { return "", nil })
+	_, key, err := gateway.AddKey(ctx, "test", []string{"*"}, nil)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	modelgateway.NewServer(gateway, logger, modelgateway.Config{
+		Subscriptions: gatewayAccounts{subs: subs}, CodexBaseURL: backend.URL,
+	}).Register(mux)
+
+	resets := clock.Now().Add(50 * time.Hour)
+	require.NoError(t, orch.CoolAccount(ctx, "codex", ids["limited"], resets, "usage_limit",
+		"The weekly usage window is used up."))
+
+	body := `{"model":"codex-subscription/` + codexRefusalModel + `","input":"hi","stream":true}`
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+key)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.NotEqual(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Zero(t, sent.Load(), "no account was sent the request")
+
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM gateway_model_cooling").Scan(&n))
+	assert.Zero(t, n, "an account that does not rest is not cooled by one request's pick")
+}
+
+// Scenario (issue #2401, the owner's point 3): a key pinned to its own Codex account (own_accounts) finds it resting.
+// Its 429 speaks for that account only: nothing is written for every key.
+func TestAPinnedKeysCodexRestIsNotEveryones(t *testing.T) {
+	t.Parallel()
+
+	w := newRoutingWorld(t)
+	_, pinned, err := w.gateway.AddRoutedKey(t.Context(), "pinned", nil, nil, modelgateway.KeyRouting{
+		Accounts: []string{w.accounts["cx-one"]},
+	})
+	require.NoError(t, err)
+
+	body := `{"model":"codex-subscription/gpt-6.1-sol","input":"hi","stream":true}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+pinned)
+	rec := httptest.NewRecorder()
+	w.mux.ServeHTTP(rec, req)
+	require.NotEqual(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Zero(t, w.coolings(), "the pinned key's 429 speaks for its own account")
+}

@@ -153,3 +153,56 @@ func TestARemovedAccountLeavesNoCooldown(t *testing.T) {
 		"WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = c.account_ref)").Scan(&orphans))
 	assert.Zero(t, orphans, "a cooldown names only an account that exists")
 }
+
+// Scenario (issue #2401, point 4): a ban comes as rate_limited with cooling code auth, from any node release. It is
+// not a rate limit: it puts no rate-limit hold on the Task and is not counted in its entry's rate-limit retries. Two
+// bans in a row on the agy entry leave the third Antigravity account to the Task, not the next entry; a Task pinned
+// to agy is not held for the ban's day while another account is free; and the account cools for auth, in words that
+// say it was refused.
+func TestAnAgyBanIsNotARateLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("two bans in a row", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyOpusWorld(t, 3)
+		task := w.tasks(NewTask{Ref: "review", Kind: "narrow", Spec: "work"})[0]
+		for i := range 2 {
+			created := w.schedule().Created
+			require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+			require.Equal(t, accounts[i].ID, w.conversation(w.dispatchOf(created[0]).ConversationID).AccountRef)
+			banned(t, w, created[0])
+			assert.Nil(t, w.task(task.ID).NotBefore, "no rate-limit hold")
+		}
+
+		next := w.schedule().Created
+		require.Len(t, next, 1, "wait: %s", w.task(task.ID).WaitingReason)
+		d := w.dispatchOf(next[0])
+		assert.Equal(t, "gemini-4-neon-high", d.Model, "the third account, on the same entry")
+		assert.Equal(t, accounts[2].ID, w.conversation(d.ConversationID).AccountRef)
+	})
+
+	t.Run("pinned to agy", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyOpusWorld(t, 2)
+		task := w.tasks(NewTask{Ref: "pinned", Runtime: "agy", Model: "ag/gemini-4-neon-high", Spec: "p"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		banned(t, w, created[0])
+		assert.Nil(t, w.task(task.ID).NotBefore, "a ban is no rate-limit hold")
+
+		listed, err := w.s.ListAccounts(t.Context())
+		require.NoError(t, err)
+		for _, a := range listed {
+			if a.ID == accounts[0].ID {
+				assert.Equal(t, CoolingAuth, a.CoolingCode)
+				assert.Contains(t, a.CoolingReason, "violation of Terms of Service", "the words say it was a ban")
+			}
+		}
+
+		next := w.schedule().Created
+		require.Len(t, next, 1, "wait: %s", w.task(task.ID).WaitingReason)
+		assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(next[0]).ConversationID).AccountRef)
+	})
+}
