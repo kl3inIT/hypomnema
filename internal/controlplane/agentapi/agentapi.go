@@ -166,6 +166,8 @@ type Server struct {
 	muse Muse
 	// listening runs listen_search (listening.go); nil: no agent gets it.
 	listening Listening
+	// treg runs optional treg_* tools (treg.go, issue #2392); nil or disabled: no agent gets them.
+	treg Treg
 	// device is the phone a node holds (issue #417); nil when the control plane gave none.
 	device Device
 	// browserTakes films the agents' tabs (issue #1189, browsertakes.go); nil when the control plane gave none.

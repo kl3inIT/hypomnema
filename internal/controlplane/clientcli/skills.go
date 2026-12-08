@@ -84,6 +84,7 @@ var releasedStubs = map[string][]string{
 var storeSkills = []string{
 	"pdf", "slides", "pages", "google-workspace", "lark", "aws", "superset", "android-device", "github", "gitlab",
 	"social-listening",
+	"treg-research",
 }
 
 // StoreSkills are the skills the control plane publishes into its skills
