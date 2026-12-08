@@ -253,10 +253,11 @@ func TestAWorkerWhoseAccountsAllCoolGetsAUsageLimit(t *testing.T) {
 func TestACodexWorkerDispatchGetsUsageLimitPastTenSeconds(t *testing.T) {
 	t.Parallel()
 
-	resets30 := time.Now().Add(30 * time.Second).Truncate(time.Second)
+	clock := fixedClock{}
+	resets30 := clock.Now().Add(30 * time.Second)
 	backend30, _ := codexBackend(t, plain(http.StatusTooManyRequests,
 		`{"error":{"type":"usage_limit_reached","message":"limit","resets_at":`+jsonInt(resets30.Unix())+`}}`))
-	g := newCodexGateway(t, backend30, &accounts{})
+	g := newCodexGatewayWithClock(t, backend30, clock, modelgateway.Config{Subscriptions: &accounts{clock: clock.Now}})
 	workerKey, err := g.svc.AddDispatchKey(t.Context(), "dsp_codex_30s", "sol")
 	require.NoError(t, err)
 
@@ -275,10 +276,10 @@ func TestACodexWorkerDispatchGetsUsageLimitPastTenSeconds(t *testing.T) {
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 
 	// Worker client with a short 5 s cooling stays rate_limit_error.
-	resets5 := time.Now().Add(5 * time.Second).Truncate(time.Second)
+	resets5 := clock.Now().Add(5 * time.Second)
 	backend5, _ := codexBackend(t, plain(http.StatusTooManyRequests,
 		`{"error":{"type":"usage_limit_reached","message":"limit","resets_at":`+jsonInt(resets5.Unix())+`}}`))
-	g5 := newCodexGateway(t, backend5, &accounts{})
+	g5 := newCodexGatewayWithClock(t, backend5, clock, modelgateway.Config{Subscriptions: &accounts{clock: clock.Now}})
 	workerKey5, err := g5.svc.AddDispatchKey(t.Context(), "dsp_codex_5s", "sol")
 	require.NoError(t, err)
 

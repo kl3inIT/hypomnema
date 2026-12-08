@@ -424,11 +424,19 @@ func newCodexGatewayWithConfig(
 ) chatGateway {
 	t.Helper()
 
+	return newCodexGatewayWithClock(t, backend, platform.SystemClock{}, cfg, fallbacks...)
+}
+
+func newCodexGatewayWithClock(
+	t *testing.T, backend *httptest.Server, clock platform.Clock, cfg modelgateway.Config, fallbacks ...*httptest.Server,
+) chatGateway {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	orch := orchestration.New(db, clock, platform.NewID)
 	model := "name: sol\ntargets:\n  - {provider: codex-subscription, model: gpt-6.1-sol}\n"
 
 	for i, p := range fallbacks {
@@ -439,7 +447,7 @@ func newCodexGatewayWithConfig(
 		model += fmt.Sprintf("  - {provider: p%d, model: up}\n", i)
 	}
 
-	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
+	svc := modelgateway.New(db, clock, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
 			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {
