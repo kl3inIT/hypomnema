@@ -204,6 +204,9 @@ type Config struct {
 	Tokens Tokens
 	// Secrets opens the secrets granted to a script; nil fails the run of a Routine that was granted any.
 	Secrets Secrets
+	// Mask hides secret values in script output; shared with the control plane's masker when set, or a runner-local
+	// one when nil.
+	Mask *secretmask.Masker
 	// Owner tells the owner of repeated failures; nil tells nobody there.
 	Owner Owner
 	// Deliver sends a script run's output to its Routine's destination outside Hypomnema; nil sends nothing, and a
@@ -249,6 +252,10 @@ func New(store Store, routines Routines, cfg Config) *Runner {
 
 	if cfg.Exec == nil {
 		cfg.Exec = run
+	}
+
+	if cfg.Mask == nil {
+		cfg.Mask = secretmask.New()
 	}
 
 	if cfg.After == nil {
@@ -710,7 +717,7 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 		defer r.cfg.Tokens.RevokeBotToken(token)
 	}
 
-	env, mask, refusal := r.secrets(record, s)
+	env, refusal := r.secrets(record, s)
 	if refusal != "" {
 		r.finish(record, s.Run.ID, routinestore.RunResult{State: routinestore.RunFailed, Error: refusal})
 
@@ -747,9 +754,11 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	printed, code, err := r.cfg.Exec(execCtx, argv, token, env)
 	// When only the end of what the script printed was kept, a value cut at its start is masked too; a whole output's
 	// first bytes are the script's own (orchestration/background.go masks a truncated output the same way).
-	output := mask.String(printed.Text)
+	var output string
 	if printed.Cut {
-		output = mask.Tail(printed.Text)
+		output = r.cfg.Mask.Tail(printed.Text)
+	} else {
+		output = r.cfg.Mask.String(printed.Text)
 	}
 	removeEventFile()
 	// The launcher gives the file the script left before it ends (Attach).
@@ -785,23 +794,22 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	r.finish(record, s.Run.ID, r.deliver(record, s, result, upload))
 }
 
-// secrets opens the vault secrets the owner granted a run's script (issue #2422), as the environment variables it
-// gets and a masker of their values for what it prints. Each read is recorded with the Routine and the run before
-// its value is given. A secret that cannot be read fails the run before its script starts, saying which: closed by
-// default.
-func (r *Runner) secrets(ctx context.Context, s routinestore.StartedRun) ([]EnvSecret, *secretmask.Masker, string) {
-	mask := secretmask.New()
+// secrets opens the vault secrets the owner granted a run's script (issue #2422), returning the environment variables
+// it gets and registering their values with the runner's masker for what it prints. Each read is recorded with the
+// Routine and the run before its value is given. A secret that cannot be read fails the run before its script starts,
+// saying which: closed by default.
+func (r *Runner) secrets(ctx context.Context, s routinestore.StartedRun) ([]EnvSecret, string) {
 	if len(s.Routine.Secrets) == 0 {
-		return nil, mask, ""
+		return nil, ""
 	}
 
 	switch {
 	case r.cfg.Secrets == nil:
-		return nil, nil, "this control plane gives a routine's script no secrets"
+		return nil, "this control plane gives a routine's script no secrets"
 	case s.Routine.Kind != routinestore.RoutineScript || s.Routine.Script != s.Run.Script ||
 		s.Routine.ScriptText != s.Run.ScriptText:
 		// The grant approved the Routine's script as it is now, not the one this run started with.
-		return nil, nil, "the routine's script changed since the run started; its secrets are given to the script " +
+		return nil, "the routine's script changed since the run started; its secrets are given to the script " +
 			"the owner granted them to"
 	}
 
@@ -813,13 +821,13 @@ func (r *Runner) secrets(ctx context.Context, s routinestore.StartedRun) ([]EnvS
 			RoutineID: s.Routine.ID, RoutineRunID: s.Run.ID,
 		})
 		if err != nil {
-			return nil, nil, fmt.Sprintf("secret %q granted to the routine could not be read, so the script did "+
+			return nil, fmt.Sprintf("secret %q granted to the routine could not be read, so the script did "+
 				"not run: %v", name, err)
 		}
 
 		for _, e := range envOfSecret(name, values) {
 			if slices.ContainsFunc(env, func(x EnvSecret) bool { return x.Name == e.Name }) {
-				return nil, nil, fmt.Sprintf("secret %q gives %s, which another secret granted to the routine "+
+				return nil, fmt.Sprintf("secret %q gives %s, which another secret granted to the routine "+
 					"gives too, so the script did not run", name, e.Name)
 			}
 
@@ -829,12 +837,12 @@ func (r *Runner) secrets(ctx context.Context, s routinestore.StartedRun) ([]EnvS
 		// A token set's scope is not secret and stays readable, as the control plane's own masker keeps it.
 		for key, v := range values {
 			if key != vault.KeyScope {
-				mask.Add(v)
+				r.cfg.Mask.Add(v)
 			}
 		}
 	}
 
-	return env, mask, ""
+	return env, ""
 }
 
 // envOfSecret names a secret's values as its script gets them: HYPOMNEMA_SECRET_ and the name upper-cased, every

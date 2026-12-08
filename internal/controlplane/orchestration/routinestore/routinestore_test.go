@@ -207,3 +207,31 @@ func TestDeliveryLinesDeduplicatesSharedError(t *testing.T) {
 	})
 	assert.Equal(t, "- "+dests[0]+": not delivered: offline", single)
 }
+
+func TestParseSecretNames(t *testing.T) {
+	t.Parallel()
+
+	got, err := routinestore.ParseSecretNames("shop-admin , google", "shop-admin", "stripe")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"shop-admin", "google", "stripe"}, got, "each name once, in the owner's order")
+
+	for _, empty := range [][]string{{"none"}, {" none "}, {}, {" "}, {" , "}} {
+		got, err = routinestore.ParseSecretNames(empty...)
+		require.NoError(t, err, empty)
+		assert.Empty(t, got, empty)
+	}
+
+	for _, bad := range [][]string{
+		{"none,shop-admin"},
+		{"shop-admin,none"},
+		{"none", "shop-admin"},
+		{"shop-admin", "none"},
+		{"none,none"},
+		{"none", "none"},
+		{"BadName"},
+		{"shop_admin"},
+	} {
+		_, err = routinestore.ParseSecretNames(bad...)
+		require.ErrorIs(t, err, orchestration.ErrInvalid, bad)
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
@@ -228,6 +229,86 @@ func TestRetiredVaultVersionsMaskUntilTheLastChatIsGone(t *testing.T) {
 			reads, err := a.svc.SecretReads(ctx, secretName, 10)
 			require.NoError(t, err)
 			assert.Len(t, reads, 2, "destroying a version keeps the audit")
+		})
+	}
+}
+
+// A deleted or refresh-pruned version read by a script Routine still masks after a restart until the Routine run is gone.
+func TestRetiredVaultVersionsMaskUntilTheLastRoutineRunIsGone(t *testing.T) {
+	t.Parallel()
+
+	for _, refresh := range []bool{false, true} {
+		name := "deleted"
+		if refresh {
+			name = "refreshed"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			a := newVaultAPI(t)
+			ctx := t.Context()
+			v := a.tokens.vault
+			const old = "synthetic-routine-retired-2444"
+			const secretName = "routine-retirement-test"
+
+			kind := vault.KindGeneric
+			payload := vault.Payload{vault.KeyValue: old}
+			if refresh {
+				kind = vault.KindOAuthTokenSet
+				payload = vault.Payload{vault.KeyAccessToken: old, vault.KeyRefreshToken: "synthetic-refresh-1"}
+			}
+
+			_, err := v.Create(ctx, vault.NewSecret{Name: secretName, Kind: kind, Payload: payload})
+			require.NoError(t, err)
+
+			routine, err := a.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+				Bot: orchestration.DefaultBotID, Name: "sync", Kind: routinestore.RoutineScript,
+				Script: "sync.sh", ScriptText: "#!/bin/sh\necho ok\n", EveryMinutes: 60,
+			}, routinestore.RoutineAuthor{})
+			require.NoError(t, err)
+
+			started, err := a.svc.RunRoutineNow(ctx, routine.ID)
+			require.NoError(t, err)
+
+			reader := agentSecrets{vault: v, svc: a.svc, mask: secretmask.New()}
+			_, err = reader.Read(ctx, secretName, orchestration.SecretReadBy{
+				TokenID: "routine " + routine.ID, Actor: orchestration.SecretReadByBot, Tool: true,
+				Bot: routine.Bot, RoutineID: routine.ID, RoutineRunID: started.Run.ID,
+			})
+			require.NoError(t, err)
+
+			if refresh {
+				for n := 1; n <= 2; n++ {
+					_, err := v.Refresh(ctx, secretName, n, func(context.Context, vault.Payload) (vault.Refreshed, error) {
+						return vault.Refreshed{Payload: vault.Payload{
+							vault.KeyAccessToken: "synthetic-access-next", vault.KeyRefreshToken: "synthetic-refresh-next",
+						}}, nil
+					})
+					require.NoError(t, err)
+				}
+			} else {
+				status, _, raw, _ := a.call(a.owner, http.MethodDelete, "/secrets/"+secretName, nil)
+				require.Equal(t, http.StatusNoContent, status, raw)
+			}
+
+			assertMask := func(want string) {
+				t.Helper()
+				restarted := secretmask.New()
+				maskReadSecrets(ctx, a.svc, v, restarted, slog.New(slog.DiscardHandler))
+				assert.Equal(t, want, restarted.String(old))
+			}
+			assertMask("***")
+
+			_, err = a.svc.Routines().DeleteRoutine(ctx, routine.ID)
+			require.NoError(t, err)
+			_, err = a.svc.Reap(ctx)
+			require.NoError(t, err)
+
+			assertMask(old)
+			reads, err := a.svc.SecretReads(ctx, secretName, 10)
+			require.NoError(t, err)
+			assert.Len(t, reads, 1, "destroying a version keeps the audit")
 		})
 	}
 }

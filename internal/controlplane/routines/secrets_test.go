@@ -13,6 +13,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 )
 
 // vault stands in for the control plane's wiring over the vault (agentSecrets): it records each read in the
@@ -207,4 +208,32 @@ func TestATokenSetsScopeIsNotMasked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sent email report with ***\n", w.ended(sync.ID, 1, routinestore.RunSucceeded).Output)
 	assert.Contains(t, w.script.secrets[0], routines.EnvSecret{Name: "HYPOMNEMA_SECRET_MAIL_SCOPE", Value: "email"})
+}
+
+// A Runner wired with the control plane's shared masker masks values already registered by other readers (even for a
+// Routine with no granted secrets) and adds newly granted Routine secrets to that shared masker.
+func TestRunnerSharesMaskerAcrossRunsAndOtherReaders(t *testing.T) {
+	t.Parallel()
+
+	w := secretsWorld(t)
+	shared := secretmask.New()
+	shared.Add("sk-bot-already-read")
+
+	w.runner = routines.New(w.svc, w.svc.Routines(), routines.Config{
+		Command: []string{"hypomnema-routine"}, Coordinator: w.pi, Owner: w.lark, Now: w.clock.Now,
+		Exec: w.script.exec, Tokens: w.tokens, Secrets: w.vault, Mask: shared,
+	})
+
+	plain := w.hourly("plain", w.chat())
+	w.script.then(exits("leaked sk-bot-already-read\n", 0))
+	_, err := w.runner.RunNow(t.Context(), plain.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "leaked ***\n", w.ended(plain.ID, 1, routinestore.RunSucceeded).Output)
+
+	granted := w.grant(w.hourly("granted", w.chat()), "shop-admin")
+	w.script.then(exits("ok sk-shop-1234\n", 0))
+	_, err = w.runner.RunNow(t.Context(), granted.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ok ***\n", w.ended(granted.ID, 1, routinestore.RunSucceeded).Output)
+	assert.Equal(t, "***", shared.String("sk-shop-1234"), "granted secret is registered on the shared masker")
 }

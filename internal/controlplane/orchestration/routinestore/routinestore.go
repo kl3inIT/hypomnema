@@ -1191,23 +1191,34 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 // ParseSecretNames reads the names of the vault secrets granted to a Routine: each item a name or several joined
 // with commas, none alone for no secret; each named once, in the owner's order.
 func ParseSecretNames(items ...string) ([]string, error) {
-	var out []string
+	var parts []string
 
 	for _, item := range items {
 		for name := range strings.SplitSeq(item, ",") {
-			name = strings.TrimSpace(name)
-
-			switch {
-			case name == "" || name == "none":
-				continue
-			case !secretName.MatchString(name):
-				return nil, fmt.Errorf("%w: %q is not a vault secret's name", storeerr.ErrInvalid, name)
-			case slices.Contains(out, name):
-				continue
+			if name = strings.TrimSpace(name); name != "" {
+				parts = append(parts, name)
 			}
-
-			out = append(out, name)
 		}
+	}
+
+	if len(parts) == 1 && parts[0] == DeliverNone {
+		return nil, nil
+	}
+
+	var out []string
+
+	for _, name := range parts {
+		switch {
+		case name == DeliverNone:
+			return nil, fmt.Errorf("%w: none stands alone: it clears the secrets granted to a routine",
+				storeerr.ErrInvalid)
+		case !secretName.MatchString(name):
+			return nil, fmt.Errorf("%w: %q is not a vault secret's name", storeerr.ErrInvalid, name)
+		case slices.Contains(out, name):
+			continue
+		}
+
+		out = append(out, name)
 	}
 
 	return out, nil

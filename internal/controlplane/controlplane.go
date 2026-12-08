@@ -574,7 +574,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	routineRunner := initRoutines(ctx, cfg, svc, integrations, gatewayServer, proxyInbox.proxy,
-		sup, runtime, bots, proxyInbox.larkToken, vaultReader, logger)
+		sup, runtime, bots, proxyInbox.larkToken, vaultReader, mask, logger)
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
 
