@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -348,6 +349,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			slog.String("event", "node.memory_limit_off"), slog.String("reason", memory.Reason))
 	}
 	ceiling := &memlimit.Ceiling{Limit: memory, Logger: logger}
+	workers := &WorkersMeter{Dir: memory.Slice, CPUs: runtime.NumCPU()}
 
 	// The node's own copies of the agent CLIs (issue #919). The folder of the bubblewrap the workers' temp
 	// isolation found, which may be a Codex package's, is never removed while the node runs.
@@ -422,8 +424,13 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 	d := daemon.New(daemon.Config{
 		URL: cfg.URL, Token: cfg.Token, WorktreeRoot: cfg.WorktreeRoot, Version: platform.Version, Runtimes: runtimes,
-		System:    DetectSystem(ctx, cfg.WorktreeRoot),
-		Stats:     func(ctx context.Context) *nodeproto.SystemStats { return MeasureSystem(ctx, cfg.WorktreeRoot) },
+		System: DetectSystem(ctx, cfg.WorktreeRoot),
+		Stats: func(ctx context.Context) *nodeproto.SystemStats {
+			st := MeasureSystem(ctx, cfg.WorktreeRoot)
+			workers.Measure(st)
+
+			return st
+		},
 		DiskFloor: cfg.Disk.FloorBytes,
 		Disk: func(ctx context.Context) nodeproto.DiskSpace {
 			sample, _ := cfg.Disk.Measure(ctx, cfg.WorktreeRoot)
@@ -473,10 +480,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	go serveCleanup(ctx, cleanupSocket(socketHome), d, kill, logger)
 
 	go func() {
-		if err := status.run(ctx); err != nil {
+		status.run(ctx, func(err error) {
 			logger.WarnContext(ctx, "the app's status is not written", slog.String("event", "node.app_status_failed"),
 				slog.String("error", err.Error()))
-		}
+		})
 	}()
 
 	// The node updates itself only where ending is a restart: under systemd

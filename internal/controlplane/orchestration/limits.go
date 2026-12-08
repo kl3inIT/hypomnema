@@ -172,6 +172,29 @@ const (
 	// memory-pressure:NoSchedule (kubelet/eviction/defaults_linux.go:22-27);
 	// 1 GiB, room for one worker CLI and its build, the owner's, 2026-11-17.
 	NodeMemoryFloor = 1 << 30
+	// LoadCPUThreshold and LoadMemoryThreshold, in percent: a node takes a new worker only while its measured load,
+	// the estimates of what was placed on it since, and the new worker's estimate stay within these shares of its
+	// allocatable CPU and memory (issue #2287 part 5). From Koordinator's LoadAware defaultUsageThresholds
+	// (pkg/scheduler/apis/config/v1/defaults.go:40-43), checked as its filterNodeUsage does
+	// (pkg/scheduler/plugins/loadaware/load_aware.go:316-344).
+	LoadCPUThreshold    = 65
+	LoadMemoryThreshold = 95
+	// EstimateCPUPercent and EstimateMemoryPercent: a worker its node has not measured yet counts at its request times
+	// these. From Koordinator's defaultEstimatedScalingFactors (defaults.go:45-48), applied to a pod's request
+	// (loadaware/estimator/default_estimator.go:86-116).
+	EstimateCPUPercent    = 85
+	EstimateMemoryPercent = 70
+	// NodeStatsExpire: a node whose last stats are this old takes no new worker, though it is connected. From
+	// Koordinator's defaultNodeMetricExpirationSeconds (defaults.go:33), refused as isNodeMetricExpired
+	// (loadaware/helper.go:35-39, load_aware.go:200-204).
+	NodeStatsExpire = 180 * time.Second
+	// StatsWindow: placement averages a node's heartbeats of this long, so one spike does not decide, and counts a
+	// worker made within this long before the node's last stats at its estimate. From koordlet, which reports a
+	// node's usage averaged over a window (statesinformer/impl/states_nodemetric.go:339-352) every 60 s
+	// (states_nodemetric.go:67), and the scheduler, which estimates a pod placed within that report interval
+	// (loadaware/pod_assign_cache.go:638-642); Trimaran reads a node's Average likewise
+	// (scheduler-plugins pkg/trimaran/targetloadpacking/targetloadpacking.go:131-160).
+	StatsWindow = 60 * time.Second
 	// UnplaceableAfter: a ready Task with no node or account for this long is
 	// escalated (inferred).
 	UnplaceableAfter = 5 * time.Minute

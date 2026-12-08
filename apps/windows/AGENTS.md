@@ -3,13 +3,19 @@
 - Native owns the Connection window (`ui/`: tabs Connection, Servers, About, after OpenClaw's Mac
   `ConnectionWindow.swift`), the saved servers and their sessions in the Windows credential store and the WebView2
   cookie, with every request to another port or scheme of the server's host refused so the cookie reaches its
-  exact origin alone (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`), the tray (update
-  notice/action, Open, Connection…, Check for Updates…, Quit), and in-app updates through the Tauri updater plugin
-  (`src/updates.rs`, `latest.json` on the fixed `windows-stable` tag, signed with `tauri signer generate`, never
-  marked latest so the node feed keeps working).
+  exact origin alone (`src/session.rs`, `src/webview2.rs`), the link policy (`src/navigation.rs`), the tray (the Node's
+  rows, update notice/action, Open, Connection…, Check for Updates…, Quit), and in-app updates through the Tauri
+  updater plugin (`src/updates.rs`, `latest.json` on the fixed `windows-stable` tag, signed with `tauri signer
+  generate`, never marked latest so the node feed keeps working).
 - Known limit: an MCP OAuth server on another port or scheme of the control plane's host opens in the default
   browser, so its return to `/api/v1/integrations/mcp/oauth/callback` needs a session in that browser too; signed in
   only in the app, the callback answers 401.
+- The app carries the Node (issue #2365): `src/node.rs` runs the bundled `hypomnema-node.exe` (`externalBin`
+  `binaries/hypomnema-node`, built by CI's `Build the Node the app carries` step; build it the same way locally into
+  `src-tauri/binaries/hypomnema-node-x86_64-pc-windows-msvc.exe` before any cargo command) in the Job Object of
+  `src/job.rs`, `src/pairing.rs` pairs the computer through the Client API, and `src/node_state.rs` holds the tray's
+  rows and the restart policy, the same states and words as the Mac app's (`apps/shared/HypomnemaKit`,
+  `NodeStatus.swift`); change both together. Home: `%LOCALAPPDATA%\Hypomnema\Node`.
 - The server's web client (`web/`) owns every product screen and setting; `ui/` holds the Connection window alone. The app
   reaches the control plane only through the Client API, as `web/` does.
 - The server's pages get no Tauri command: `capabilities/connection.json` grants the commands to the bundled page

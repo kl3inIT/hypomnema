@@ -30,7 +30,7 @@ func namedOnlyWorld(t *testing.T) (w *world, server, laptop Node) {
 
 // measureBoth has the server busy and the laptop idle, both connected now.
 func (w *world) measureBoth(server, laptop Node) {
-	w.measure(server, 16*gib, 80, 8*gib)
+	w.measure(server, 16*gib, 50, 8*gib)
 	w.measure(laptop, 16*gib, 5, 2*gib)
 }
 
@@ -84,7 +84,7 @@ func TestWorkThatNamesANodeRunsOnlyThere(t *testing.T) {
 
 	w, server, laptop := namedOnlyWorld(t)
 	w.measure(server, 16*gib, 1, 1*gib)
-	w.measure(laptop, 16*gib, 90, 12*gib)
+	w.measure(laptop, 16*gib, 50, 12*gib)
 	byName := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a", Node: "laptop"})[0]
 	assert.Equal(t, laptop.ID, byName.NodeID)
 	assert.Equal(t, map[string]string{byName.Spec: laptop.ID}, w.placed(w.schedule().Created))
@@ -269,7 +269,7 @@ func TestAHandOffOfAnUntargetedTaskLeavesANodeMadeNamedOnly(t *testing.T) {
 			id   string
 			cpu  float64
 			used int64
-		}{{server.ID, 80, 8 * gib}, {laptop.ID, 5, 2 * gib}} {
+		}{{server.ID, 50, 8 * gib}, {laptop.ID, 5, 2 * gib}} {
 			require.NoError(t, w.s.NodeHello(t.Context(), n.id, Hello{
 				WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
 				Runtimes: []RuntimeInfo{{Runtime: "claude", Path: "/bin/claude", Version: "1.0.0"},
@@ -381,7 +381,7 @@ func TestRoleBackupContinuesPastPerEntryWaitWhenLeavingNamedOnlyNode(t *testing.
 			WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
 			Runtimes: []RuntimeInfo{{Runtime: "omp", Path: "/bin/omp", Version: "1.0.0"}},
 		}))
-		require.NoError(t, w.s.NodeStats(t.Context(), server.ID, SystemStats{CPUPercent: 80, MemoryUsedBytes: 8 * gib}))
+		require.NoError(t, w.s.NodeStats(t.Context(), server.ID, SystemStats{CPUPercent: 50, MemoryUsedBytes: 8 * gib}))
 		require.NoError(t, w.s.NodeHello(t.Context(), laptop.ID, Hello{
 			WorktreeRoot: "/srv/wt", System: SystemInfo{CPUs: 8, MemoryBytes: 16 * gib},
 			Runtimes: []RuntimeInfo{

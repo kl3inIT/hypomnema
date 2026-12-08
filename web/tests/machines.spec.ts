@@ -96,6 +96,7 @@ async function fakeServer(
   diskPressure = false,
   memoryLimits = false,
   clis = false,
+  others = false,
   startsFailing = false,
 ) {
   let nodes = [
@@ -163,6 +164,23 @@ async function fakeServer(
         ],
       }),
       nodes[1],
+      nodes[2],
+    ]
+  }
+  if (others) {
+    nodes = [
+      node("nod_1", "aioffice-app", {
+        stats: {
+          cpu_percent: 68,
+          memory_used_bytes: 20 * GiB,
+          disk_used_bytes: 150 * GiB,
+          load1: 5.4,
+          others_cpu_percent: 52.4,
+          others_memory_bytes: 9 * GiB,
+          at: now,
+        },
+      }),
+      node("nod_2", "gpu-box"),
       nodes[2],
     ]
   }
@@ -296,6 +314,23 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario: a machine that measures its workers says what its other processes use under its CPU and memory, the
+// share of a CI runner or a local model that keeps new work away from it (issue #2287); one that does not measure
+// its workers says nothing of them.
+for (const theme of ["light", "dark"] as const) {
+  test(`a machine says what its other processes use in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    await fakeServer(page, false, false, false, true)
+    await page.goto("/settings/machines")
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    const shared = page.getByRole("article", { name: "aioffice-app" })
+    await expect(shared).toContainText("Others 52%")
+    await expect(shared).toContainText("Others 9.0 GiB")
+    await expect(page.getByRole("article", { name: "gpu-box" })).not.toContainText("Others")
+    await shot(page, `machines-others-${theme}`)
+  })
+}
+
 // Scenario: the owner reads the agent CLIs every machine keeps while their updates are off, and a machine that keeps
 // Codex 0.170.0 because its disk is low says so on its card (issue #919). Turning the updates on asks first, naming
 // the versions every machine will install.
@@ -342,7 +377,7 @@ for (const theme of ["light", "dark"] as const) {
 for (const theme of ["light", "dark"] as const) {
   test(`a machine whose starts fail says so and is resumed in ${theme} mode`, async ({ page }) => {
     await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
-    const calls = await fakeServer(page, false, false, false, true)
+    const calls = await fakeServer(page, false, false, false, false, true)
     await page.goto("/settings/machines")
     await expect(page.locator("html")).toHaveClass(new RegExp(theme))
     const app = page.getByRole("article", { name: "aioffice-app" })

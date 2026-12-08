@@ -154,23 +154,29 @@ func (a *appStatus) set(cli AppCLI) {
 	a.dirty = true
 }
 
-// run writes the file at once and then whenever it changed, until ctx ends.
-func (a *appStatus) run(ctx context.Context) error {
+// run writes the file at once and then whenever it changed, until ctx ends. A write that fails is said to warn once,
+// and tried again at the next turn: Windows refuses a rename over a file another process holds for a moment.
+func (a *appStatus) run(ctx context.Context, warn func(error)) {
 	if a == nil {
-		return nil
+		return
 	}
 
 	tick := time.NewTicker(appStatusEvery)
 	defer tick.Stop()
 
+	failing := false
+
 	for {
-		if err := a.write(); err != nil {
-			return err
+		err := a.write()
+		if err != nil && !failing {
+			warn(err)
 		}
+
+		failing = err != nil
 
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-tick.C:
 		}
 	}

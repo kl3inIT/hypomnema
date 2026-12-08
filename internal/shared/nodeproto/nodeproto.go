@@ -262,6 +262,12 @@ type SystemStats struct {
 	Load1 float64 `json:"load1"`
 	// GPUs are the machine's GPUs, by index; none for a machine without one.
 	GPUs []GPUStats `json:"gpus,omitempty"`
+	// WorkersCPUPercent and WorkersMemoryBytes are what the node's workers use together, read from WorkerSlice's
+	// cgroup (issue #2287 part 5): its cpu.stat usage_usec since the heartbeat before as a share of all CPUs, 0 to
+	// 100, and its non-cache memory (inactive_anon + active_anon + unevictable from memory.stat). Left out by a node
+	// whose workers do not run in the slice, and the CPU at the first heartbeat, which has nothing to compare with.
+	WorkersCPUPercent  *float64 `json:"workers_cpu_percent,omitempty"`
+	WorkersMemoryBytes *int64   `json:"workers_memory_bytes,omitempty"`
 }
 
 // GPUStats is what one GPU measured, after Beszel's GPUData.

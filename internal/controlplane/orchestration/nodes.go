@@ -114,7 +114,16 @@ type SystemStats struct {
 	Load1 float64
 	// GPUs are the machine's GPUs, by index; none for a machine without one.
 	GPUs []GPUStats
-	At   time.Time
+	// WorkersCPUPercent and WorkersMemoryBytes are what the node's own workers used, read from their slice (issue
+	// #2287 part 5): nil from a node that does not run them in one.
+	WorkersCPUPercent  *float64
+	WorkersMemoryBytes *int64
+	// OthersCPUPercent and OthersMemoryBytes are what the node's other processes use: its use less its workers', never
+	// below 0, as Koordinator's System.Used = Node.Used - Pod(All).Used
+	// (slo-controller/noderesource/plugins/batchresource/plugin.go:161-163). Only read, nil where the workers' use is.
+	OthersCPUPercent  *float64
+	OthersMemoryBytes *int64
+	At                time.Time
 }
 
 // GPUStats is what one GPU measured.
@@ -813,7 +822,8 @@ func (s *Service) NodeHeartbeat(ctx context.Context, nodeID string) error {
 // NodeStats records what a node measured, replacing its last measurement.
 func (s *Service) NodeStats(ctx context.Context, nodeID string, st SystemStats) error {
 	if st.CPUPercent < 0 || st.CPUPercent > 100 || st.MemoryUsedBytes < 0 || st.DiskUsedBytes < 0 || st.Load1 < 0 ||
-		!validGPUs(st.GPUs) {
+		!validGPUs(st.GPUs) || st.WorkersCPUPercent != nil && (*st.WorkersCPUPercent < 0 || *st.WorkersCPUPercent > 100) ||
+		st.WorkersMemoryBytes != nil && *st.WorkersMemoryBytes < 0 {
 		return fmt.Errorf("%w: a measurement out of range", ErrInvalid)
 	}
 
@@ -830,10 +840,26 @@ func (s *Service) NodeStats(ctx context.Context, nodeID string, st SystemStats) 
 	}
 
 	return s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetNode(ctx, nodeID)
+		if err != nil {
+			return notFound(err, "node", nodeID)
+		}
+
+		recent, err := json.Marshal(withSample(recentOf(row), loadSample{
+			At: now, CPUPercent: st.CPUPercent, MemoryBytes: st.MemoryUsedBytes,
+			WorkersCPUPercent: st.WorkersCPUPercent, WorkersMemoryBytes: st.WorkersMemoryBytes,
+		}))
+		if err != nil {
+			return fmt.Errorf("encoding the recent stats of node %s: %w", nodeID, err)
+		}
+
 		n, err := q.SetNodeStats(ctx, store.SetNodeStatsParams{
 			CpuPercent:      sql.NullFloat64{Float64: st.CPUPercent, Valid: true},
 			MemoryUsedBytes: validInt(st.MemoryUsedBytes), DiskUsedBytes: validInt(st.DiskUsedBytes),
 			Load1: sql.NullFloat64{Float64: st.Load1, Valid: true}, Gpus: gpus, Now: validInt(now), ID: nodeID,
+			WorkersCpuPercent:  nullFloat(st.WorkersCPUPercent),
+			WorkersMemoryBytes: nullInt(st.WorkersMemoryBytes),
+			RecentStats:        sql.NullString{String: string(recent), Valid: true},
 		})
 
 		return oneRow(n, err, "node", nodeID)

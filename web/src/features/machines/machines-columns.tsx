@@ -20,6 +20,7 @@ import { MachineActions } from "./machine-actions"
 import { Meter } from "@/components/meter"
 import {
   Amount,
+  CpuCell,
   DiskCell,
   GpuRows,
   IndicatorDot,
@@ -94,19 +95,14 @@ export const columns: Column[] = [
   {
     id: "cpu",
     name: "CPU",
-    hint: "The share of all CPUs in use since the last heartbeat.",
+    hint: "The share of all CPUs in use since the last heartbeat, and what of it other processes use.",
     Icon: Cpu,
-    cell: (node) =>
-      node.stats ? (
-        <Meter label="CPU" value={node.stats.cpu_percent} connected={node.connected} />
-      ) : (
-        none
-      ),
+    cell: (node) => <CpuCell node={node} />,
   },
   {
     id: "memory",
     name: "Memory",
-    hint: "Memory in use, of the machine's total.",
+    hint: "Memory in use, of the machine's total, and what of it other processes use.",
     Icon: MemoryStick,
     cell: (node) => <MemoryCell node={node} />,
   },

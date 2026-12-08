@@ -13,6 +13,9 @@ test("why a queued Task waits is said in one sentence", () => {
   expect(waitingText("nodes_low_memory")).toBe(
     "Waiting: every machine that can run it is low on memory",
   )
+  expect(waitingText("nodes_busy")).toBe(
+    "Waiting: every machine that can run it is under heavy load",
+  )
   expect(waitingText("no_node_reaches:git.vmaps.example")).toBe(
     "Waiting: no machine reaches git.vmaps.example",
   )

@@ -106,7 +106,8 @@ apps/macos/               Mac app (Swift, XcodeGen project.yml): Connection wind
                           hypomnema-node (`make macos-node`) and runs it as its child once the Mac is paired
 apps/shared/HypomnemaKit/ Swift package the Apple apps share: the Client API client generated from api/openapi.yaml,
                           sign-in, the session in the Keychain, the address and navigation rules
-apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray
+apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray;
+                          carries hypomnema-node.exe (externalBin) and runs it in a Job Object once paired
 orca/                     Standalone Orca plugin following /events/stream and /questions
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
 ```

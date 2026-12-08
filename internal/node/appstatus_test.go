@@ -100,5 +100,41 @@ func TestAServersNodeWritesNoAppStatus(t *testing.T) {
 		return nodeproto.ToolState{Name: "omp", Version: "1"}
 	})
 	assert.Equal(t, "1", install(t.Context(), nodeproto.Tool{Name: "omp"}).Version)
-	require.NoError(t, status.run(t.Context()))
+	status.run(t.Context(), func(error) {})
+}
+
+// Scenario (issue #2365): on Windows a rename over the status file can be refused for a moment, as while another
+// process holds it open without sharing its deletion. The node says so once and writes the file at its next turn,
+// instead of no longer writing it for as long as it runs.
+func TestTheDesktopAppsNodeWritesItsStatusAgainAfterAFailedWrite(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		home := t.TempDir()
+		file := filepath.Join(home, AppStatusFile)
+		// A folder where the file goes: the rename over it fails.
+		require.NoError(t, os.MkdirAll(filepath.Join(file, "held"), 0o700))
+
+		status := newAppStatus(home, func() int { return 0 })
+		var warned []error
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+
+		go func() {
+			status.run(ctx, func(err error) { warned = append(warned, err) })
+			close(done)
+		}()
+
+		synctest.Wait()
+		require.NoError(t, os.RemoveAll(file))
+
+		time.Sleep(appStatusEvery)
+		synctest.Wait()
+		cancel()
+		<-done
+
+		assert.Len(t, warned, 1, "the failure is said once")
+		assert.FileExists(t, file, "the next turn writes the file")
+	})
 }

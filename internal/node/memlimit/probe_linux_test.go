@@ -97,9 +97,12 @@ func TestProbeFindsTheLimitAndTheOOMPolicy(t *testing.T) {
 		return nil, nil
 	}
 
-	l := probe(t.Context(), cgroupTree(t, "cpu memory pids"), 1003, record)
+	root := cgroupTree(t, "cpu memory pids")
+	l := probe(t.Context(), root, 1003, record)
 	require.True(t, l.On(), l.Reason)
 	assert.True(t, l.OOMPolicy)
+	assert.Equal(t, filepath.Join(root, "user.slice/user-1003.slice/user@1003.service/hypomnema.slice/"+
+		"hypomnema-workers.slice"), l.Slice)
 	require.Len(t, tried, 1)
 	assert.Contains(t, tried[0], "--slice=hypomnema-workers.slice")
 	assert.Equal(t, "true", tried[0][len(tried[0])-1])

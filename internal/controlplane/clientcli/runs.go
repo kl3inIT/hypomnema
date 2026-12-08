@@ -412,6 +412,8 @@ func waitingCode(code string) string {
 		return "it asks for more CPU or memory than any node that can run it has to give"
 	case "nodes_low_memory":
 		return "every node that can run it is low on memory"
+	case "nodes_busy":
+		return "every node that can run it is under heavy load by what it measured"
 	case "nodes_low_disk":
 		return "no suitable node has enough measured free disk space"
 	case "accounts_cooling":

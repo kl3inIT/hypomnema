@@ -7964,7 +7964,8 @@ components:
             it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could
             run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor),
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
-            available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
+            available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what
+            it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
             active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node,
             no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and
             named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
@@ -10024,6 +10025,18 @@ components:
         load1:
           type: number
           description: The one-minute load average; zero where the system has none.
+        others_cpu_percent:
+          type: number
+          description: >-
+            The share of all CPUs the machine's processes other than its Hypomnema workers use, 0 to 100: the CPU in
+            use less what the workers' slice used (issue #2287). Left out for a node that does not measure its
+            workers.
+        others_memory_bytes:
+          type: integer
+          format: int64
+          description: >-
+            The memory the machine's processes other than its Hypomnema workers use: the memory in use less the
+            workers' slice's, never below 0 (issue #2287). Left out for a node that does not measure its workers.
         gpus:
           type: array
           description: The machine's GPUs, by index. Left out for a machine that has none or whose node reads none.

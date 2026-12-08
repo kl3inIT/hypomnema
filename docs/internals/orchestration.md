@@ -70,6 +70,13 @@ worker itself.
   limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
   and model take when the routing is applied and lowered to the nearest level they take when it runs
   (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **Placement by measured load (`load.go`, issue #2287 part 5).** Beside the declared-request fit and the 1 GiB
+  memory floor, a new Conversation goes to a node only while its measured load stays under 65% CPU and 95% memory of
+  its allocatable (Koordinator's LoadAware defaults): the average of its heartbeats of the last 60 s
+  (`nodes.recent_stats`), plus each unsettled Dispatch made within 60 s before its last stats at request × 0.85 CPU /
+  0.70 memory, plus the new one's estimate. Stats 180 s old refuse the node; a node that never measured is placed by
+  requests alone. A Conversation that continues keeps its node, as with the memory floor. The wait reason is
+  `nodes_busy`, which resolves by itself.
 - **A failed start moves the retry; proven ones mark the node** (issue #2261). A first Dispatch that ended
   `start_failed` with nothing in its Conversation closes it `never_started`, and for an hour the Task's retry skips
   that node while another node could run it, waiting `nodes_full` for one that is full (`pickNode`). The failure counts

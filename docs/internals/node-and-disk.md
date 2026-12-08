@@ -50,6 +50,17 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Lifecycle.** The app runs `run --home H` as its child, restarts it after an end of its own (1 s doubling to 10 s,
   five in a row, counted again after a minute's run), and stops it with SIGTERM, then SIGKILL after 30 s, when the
   owner stops it or the app quits. Workers' shims outlive it as under systemd or launchd.
+- **The Windows app (issue #2365)** pairs the same way (token name `windows-app`, the node named after `COMPUTERNAME`)
+  from its tray, carries `hypomnema-node.exe` as a Tauri `externalBin`, and keeps the home in
+  `%LOCALAPPDATA%\Hypomnema\Node`; pairing again with a node that takes any work makes it named-only (`UpdateNode`). It
+  runs every Node in one Job Object of its own that kills on close and allows no breakaway
+  (`apps/windows/src-tauri/src/job.rs`), so a shim stays in it (`startDetached` falls back): workers outlive a Node that
+  ends or that the owner stops, and the next Node takes them back; Quit, in-app update install ("Install and Restart"
+  in `apps/windows/src-tauri/src/updates.rs`, so NSIS can replace `hypomnema-node.exe`, starting the Node again if the
+  install fails), or the app's crash ends the Node and every worker. Stop ends the Node alone with `TerminateProcess`,
+  as Windows has no SIGTERM for it; the restart policy and the tray's rows are the Mac's.
+- **`app-status.json` is written again at the next turn** when a write fails (said once in the log): Windows refuses
+  a rename over a file another process holds for a moment.
 
 ## Workers' memory ceiling (`internal/node/memlimit`)
 
@@ -70,6 +81,12 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   them with the end report (`finished`, `exited`, `stopped`) and the Dispatch stores them. The peak includes the shim
   itself. A value that cannot be read (no scope, macOS, Windows, `memory.peak` before Linux 5.19) stays NULL: the
   5.15 nodes record CPU time only.
+- **What the workers use now (issue #2287 part 5).** Each heartbeat with stats adds the workers' slice's non-cache
+  memory (`memory.stat`: `inactive_anon + active_anon + unevictable`, matching Koordinator's `MemoryStatRaw.Usage` and
+  host `Total − Available`) and its `cpu.stat` `usage_usec` since the heartbeat before, as a share of all CPUs
+  (`node.WorkersMeter`, `memlimit.SliceUsage`); both exist on every cgroup v2 kernel, so the 5.15 nodes report them
+  too. A node without the slice (no systemd, macOS, Windows) leaves them out. The control plane places by them
+  ([orchestration](orchestration.md)).
 
 ## Worktrees, private temp, and disk policy (`internal/node/diskguard`)
 
@@ -133,7 +150,7 @@ as `<name>.exe` (`agenttool.CommandName`). What a Windows node does not do, each
 - **Workers end with a Job Object that allows no breakaway.** The shim leaves the node's Job when that Job allows it
   (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`), as `Setsid` takes it out of the node's session on Unix; otherwise it stays in it,
   and an app that closes a kill-on-close Job ends every worker with the node (`internal/node/shim/proc_windows.go`,
-  `startDetached`).
+  `startDetached`), as the Windows app's does on Quit.
 - **No process tree or group checks.** The shim alone is its tree and `GroupGone` is never true
   (`internal/node/shim/proc_windows.go`); the worker's Job Object ends its processes instead.
 
