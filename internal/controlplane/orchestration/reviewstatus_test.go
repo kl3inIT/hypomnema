@@ -932,3 +932,58 @@ func TestRepoReviewStatusDisableDuringReadSkipsPost(t *testing.T) {
 	assert.Equal(t, 1, reads, "the unfollowed status is not retried on the next pass")
 	assert.Empty(t, posted)
 }
+
+// Scenario (issue #2419): an outside PR has a live review on head A when a delivery for current head B arrives,
+// and both the initial head read and the reread fail (e.g. GitHub returns 503 twice). Head B still gets a pending
+// status queued (failing closed) without canceling or superseding head A's live review.
+func TestDoubleHeadReadFailureQueuesPendingStatusWithoutSuperseding(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newWorld(t)
+
+	_, err := w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", new(true))
+	require.NoError(t, err)
+
+	prReq := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 42}
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, prReq, ReviewHead{
+		Branch: "docs/faster",
+		SHA:    statusHead,
+		Current: func(context.Context) (string, error) {
+			return statusHead, nil
+		},
+	}))
+
+	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: statusHead}}
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	require.Len(t, h.posted, 1)
+	reviewA := h.posted[0].TaskID
+	require.NotEmpty(t, reviewA, "head A has a live reviewer Task")
+
+	var reads int
+	err = w.s.ObserveGitHubReviewHead(ctx, prReq, ReviewHead{
+		Branch: "docs/faster",
+		SHA:    statusNewHead,
+		Current: func(context.Context) (string, error) {
+			reads++
+
+			return "", errors.New("503 service unavailable")
+		},
+	})
+	require.ErrorIs(t, err, errNewerReview)
+	assert.Equal(t, 2, reads, "both the initial read and the reread were attempted")
+
+	// Head A's live review must not be canceled or superseded.
+	taskA, err := w.s.GetTask(ctx, reviewA)
+	require.NoError(t, err)
+	assert.NotEqual(t, TaskCanceled, taskA.Status)
+	assert.Nil(t, taskA.CancelRequestedAt)
+
+	// Head B must still receive a pending status so it cannot merge unreviewed.
+	h.state.Head = statusNewHead
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	require.Len(t, h.posted, 2, "head B gets a pending status queued even when both reads fail")
+	assert.Equal(t, statusNewHead, h.posted[1].Head)
+	assert.Equal(t, githost.StatusPending, h.posted[1].State)
+	assert.Equal(t, "waiting for review: none could start", h.posted[1].Description)
+}

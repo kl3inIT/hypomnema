@@ -533,3 +533,43 @@ func TestAFindingOutsideTheDiffKeepsTheOthersLineComments(t *testing.T) {
 	require.Len(t, summaries, 1)
 	assert.Contains(t, summaries[0].Body, "its caller never checks the error", "the finding off the diff is kept")
 }
+
+// Scenario (issue #2419): a pull request's diff exceeds maxDiff (1 MiB), so the diff reader truncates it.
+// Findings on files past the 1 MiB cut must not be dropped by the local diff filter.
+func TestADiffOverMaxDiffKeepsLineCommentsPastTheCut(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	var b strings.Builder
+	b.WriteString("diff --git a/big.txt b/big.txt\nindex 1..2 100644\n--- a/big.txt\n+++ b/big.txt\n@@ -0,0 +1,16385 @@\n")
+	padding := "+" + strings.Repeat("x", 64) + "\n"
+	for range (1<<20)/len(padding) + 10 {
+		b.WriteString(padding)
+	}
+	b.WriteString("diff --git a/tail.go b/tail.go\nindex 1..2 100644\n--- a/tail.go\n+++ b/tail.go\n" +
+		"@@ -1,1 +1,2 @@\n package tail\n+func bug() {}\n")
+
+	w.gh.SetDiff(1808, b.String())
+	w.gh.Push(outsideHead)
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	h.heads[1808] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/big", Head: outsideHead}
+	w.openPullRequest("opened", 1808, "docs/big", outsideHead, "kl3inIT/hypomnema")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	pending := h.last(t)
+	require.NotEmpty(t, pending.TaskID)
+
+	w.finishReview(pending.TaskID, "Verdict: incorrect\nHead: "+outsideHead+"\nEvidence: test-verified\n\n"+
+		"## Findings\n- P1 `tail.go:2`: bug past the 1 MiB diff cut.\n")
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	assert.Equal(t, githost.StatusFailure, h.last(t).State)
+
+	reviews := w.gh.Reviews()
+	require.Len(t, reviews, 1, "a truncated diff must not drop line comments past the cut")
+	require.Len(t, reviews[0].Comments, 1)
+	assert.Equal(t, "tail.go", reviews[0].Comments[0].Path)
+	assert.Equal(t, 2, reviews[0].Comments[0].Line)
+}

@@ -139,10 +139,17 @@ func (s *Service) ObserveGitHubReviewHead(ctx context.Context, r githost.Request
 	}
 
 	var refused refusedReviewError
-	if errors.As(err, &refused) {
+	switch {
+	case errors.As(err, &refused):
 		// Nothing of the review was kept; the head still waits pending (its repository is not registered, say).
 		if err = queue(nil); err == nil {
 			err = refused.err
+		}
+	case errors.Is(err, errNewerReview):
+		// The head could not be confirmed against a live review of another head: queue its pending status
+		// without superseding anything (issue #2419).
+		if qErr := queue(nil); qErr != nil {
+			err = qErr
 		}
 	}
 
