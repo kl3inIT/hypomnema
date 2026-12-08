@@ -91,10 +91,10 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	}
 
 	// A worker whose start the control plane may not have heard says it again before its result: an adopted one, or
-	// one whose CLI said it started but whose start report could not be queued (issue #1547). If it still cannot be,
-	// the worker ends start_failed with the reason, the one outcome a Dispatch still starting admits, rather than a
-	// result the control plane refuses while the Task waits on it.
-	unqueued := w.adopted || w.startFailure != ""
+	// one whose CLI said it started but whose start report could not be queued (issues #1547, #1721). If it still
+	// cannot be, the worker ends start_failed with the reason, which a Dispatch still starting admits (alongside
+	// needs_auth and rate_limited), rather than a result the control plane refuses while the Task waits on it.
+	unqueued := w.adopted || w.startReportFailed
 	if unqueued && !started && (finished || res.Done) {
 		w.Started(ctx, "")
 		started = w.started
@@ -139,7 +139,12 @@ func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool
 		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
-	f := nodeproto.Finished{Class: "worker_error", Exit: ex, Usage: res.Usage, Checkpoint: postCP}
+	class := "worker_error"
+	if !started && !w.started {
+		class = "start_failed"
+	}
+
+	f := nodeproto.Finished{Class: class, Exit: ex, Usage: res.Usage, Checkpoint: postCP}
 	said := res.Failure
 
 	final, finished, err := bridge.Finished(bridge.Dir(w.dir))
@@ -171,8 +176,13 @@ func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bo
 		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
+	class := "worker_error"
+	if !started && !w.started {
+		class = "start_failed"
+	}
+
 	w.Report(ctx, w.finished(ctx, nodeproto.Finished{
-		Class: "worker_error", Exit: ex, Usage: res.Usage, Checkpoint: postCP,
+		Class: class, Exit: ex, Usage: res.Usage, Checkpoint: postCP,
 		Summary: "the worker could not be moved into " + nodeproto.WorkerSlice + ": " + why,
 	}))
 }
@@ -189,8 +199,13 @@ func (s *Supervisor) endedForToolLoop(ctx context.Context, w *Worker, started bo
 		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
+	class := "worker_error"
+	if !started && !w.started {
+		class = "start_failed"
+	}
+
 	w.Report(ctx, w.finished(ctx, nodeproto.Finished{
-		Class: "worker_error", Exit: ex, Usage: res.Usage, Summary: why, Checkpoint: postCP,
+		Class: class, Exit: ex, Usage: res.Usage, Summary: why, Checkpoint: postCP,
 	}))
 }
 

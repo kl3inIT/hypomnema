@@ -195,11 +195,15 @@ type Worker struct {
 	// adopted says an earlier daemon started the worker: its shim may run outside the workers' slice and is moved
 	// into its scope (issue #1313, review round 1).
 	adopted bool
-	// started says the journal reader has durably queued the start report, or an earlier reader did; startFailure
-	// is why it could not, and stoppedUnstarted that the worker was stopped for it.
-	started          bool
-	startFailure     string
-	stoppedUnstarted bool
+	// started says the journal reader has durably queued the start report, or an earlier reader did; startSession
+	// remembers the CLI's session id so a retried start report keeps it (issue #1721); startReportFailed says a
+	// Started call failed to queue (as opposed to a shim launch failure before init); startFailure is why it could
+	// not, and stoppedUnstarted that the worker was stopped for it.
+	started           bool
+	startSession      string
+	startReportFailed bool
+	startFailure      string
+	stoppedUnstarted  bool
 	// preCheckpoint holds the best-effort hidden Git snapshot captured before the shim launched (issue #1980).
 	preCheckpoint *nodeproto.Checkpoint
 	// used is what the worker's scope used, from its shim's exit record, set as it ended for its end report (issue
@@ -279,6 +283,12 @@ func (w *Worker) Started(ctx context.Context, session string) {
 		return
 	}
 
+	if session != "" {
+		w.startSession = session
+	} else {
+		session = w.startSession
+	}
+
 	pid := w.shimPID()
 	if pid == 0 {
 		// During adoption the shim may write its PID and the CLI's first line after our initial read.
@@ -299,6 +309,7 @@ func (w *Worker) Started(ctx context.Context, session string) {
 }
 
 func (w *Worker) startFailed(ctx context.Context, err error) {
+	w.startReportFailed = true
 	w.startFailure = "the start report could not be queued: " + err.Error()
 	w.Report(ctx, err)
 }

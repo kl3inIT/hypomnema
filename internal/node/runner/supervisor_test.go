@@ -362,6 +362,7 @@ type fakeTurn struct {
 	lines   []line
 	done    bool
 	session string
+	outcome *nodeproto.Finished
 }
 
 func (t *fakeTurn) Line(ctx context.Context, w *Worker, raw []byte) {
@@ -420,6 +421,11 @@ func (t *fakeTurn) State() []byte {
 }
 
 func (t *fakeTurn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
+	if t.outcome != nil {
+		out := *t.outcome
+		out.Exit = ex
+		return out
+	}
 	return nodeproto.Finished{Class: "worker_error", Exit: ex}
 }
 
@@ -882,6 +888,7 @@ func TestAWorkerWhoseStartWasNotQueuedIsSaidStartedBeforeItsSuccess(t *testing.T
 	newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
 
 	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportFinished}, report.kinds)
+	assert.Equal(t, []string{"ses_fake"}, report.started, "the CLI's session id is kept when the start is said again")
 	require.Len(t, report.finished, 1)
 	assert.Empty(t, report.finished[0].Class, "the success is kept")
 	assert.Equal(t, "the tests pass", report.finished[0].Summary)
@@ -902,6 +909,74 @@ func TestAWorkerWhoseStartCannotBeQueuedEndsStartFailedNotSucceeded(t *testing.T
 	require.Len(t, report.finished, 1)
 	assert.Equal(t, "start_failed", report.finished[0].Class)
 	assert.Contains(t, report.finished[0].Summary, "disk I/O error")
+}
+
+// Scenario (issue #1721, item 2): if the shim fails before its first send (setting startFailure without any Started
+// call) and the CLI still emitted a pre-init result such as needs_auth, the node sends only [finished], not an extra
+// [started, finished].
+func TestShimFailureWithPreInitResultSendsNoExtraStart(t *testing.T) {
+	t.Parallel()
+
+	report := newReporter()
+	w := &Worker{
+		id: "dsp_1", dir: t.TempDir(), r: report, pid: 42,
+		startFailure: "dial unix in.sock: connect: no such file or directory",
+		turn: &fakeTurn{
+			done:    true,
+			outcome: &nodeproto.Finished{Class: "needs_auth", Summary: "sign in again"},
+		},
+		logger: slog.New(slog.DiscardHandler),
+	}
+
+	newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 1})
+
+	assert.Equal(t, []string{nodeproto.ReportFinished}, report.kinds, "no extra started report before pre-init result")
+	require.Len(t, report.finished, 1)
+	assert.Equal(t, "needs_auth", report.finished[0].Class)
+}
+
+// Scenario (issue #1721, item 3): when the start report still cannot be queued, OOM and uncontained endings report
+// start_failed rather than worker_error (which a starting Dispatch refuses).
+func TestOOMAndUncontainedEndStartFailedWhenStartCannotBeQueued(t *testing.T) {
+	t.Parallel()
+
+	t.Run("oom", func(t *testing.T) {
+		t.Parallel()
+		report := newReporter()
+		w := unqueuedStart(t, report)
+		newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 137, OOMKills: 1})
+		assert.Equal(t, []string{nodeproto.ReportFinished}, report.kinds)
+		require.Len(t, report.finished, 1)
+		assert.Equal(t, "start_failed", report.finished[0].Class)
+	})
+
+	t.Run("uncontained", func(t *testing.T) {
+		t.Parallel()
+		report := newReporter()
+		w := unqueuedStart(t, report)
+		w.uncontained = "permission denied"
+		newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 1})
+		assert.Equal(t, []string{nodeproto.ReportFinished}, report.kinds)
+		require.Len(t, report.finished, 1)
+		assert.Equal(t, "start_failed", report.finished[0].Class)
+	})
+}
+
+// Scenario (issue #1721, item 3): a freshly started worker whose start report failed transiently retries Started
+// (keeping its session id) before sending a question from the bridge.
+func TestFreshWorkerWithUnqueuedStartQueuesStartBeforeQuestion(t *testing.T) {
+	t.Parallel()
+
+	report := newReporter()
+	w := unqueuedStart(t, report)
+	_, err := bridge.Ask(bridge.Dir(w.dir), nodeproto.Ask{Text: "which port?", To: "owner"})
+	require.NoError(t, err)
+
+	report.startErr = nil
+	newTestSupervisor(t, &Supervisor{}).relay(t.Context(), w)
+
+	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportQuestion}, report.kinds)
+	assert.Equal(t, []string{"ses_fake"}, report.started)
 }
 
 // Scenario: the daemon restarts while the worker waits. A new Supervisor
