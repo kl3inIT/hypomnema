@@ -12,7 +12,7 @@ On non-docs pushes to `main` and manual dispatches, every surface runs, except `
 `Mac app` runs only when `apps/macos/**`, `apps/shared/**`, `api/openapi.yaml`, `Makefile` or `ci.yml` changes,
 on `main` too, and on manual dispatches (issue #2316);
 `Windows app` runs only when `apps/windows/**` changes, on `main` too, and on manual dispatches, with `Web build` for the web client it serves (issue #2298).
-`Node on Windows` runs only when `cmd/hypomnema-node/**`, `internal/node/**`, `internal/shared/**`, `internal/e2e/**`, `go.mod`, `go.sum` or `ci.yml` changes, on `main` too, and on manual dispatches (issue #2364); it is not part of `Required`.
+`Node on Windows` runs only when `cmd/hypomnema-node/**`, `internal/node/**`, `internal/shared/**`, `internal/e2e/**`, `go.mod`, `go.sum` or `ci.yml` changes, on `main` too, and on manual dispatches (issues #2364, #2375).
 On pushes to `main` `Changes` diffs the checked-out repository.
 `Required` is the branch protection check. It runs after every check, including
 the Unit, Race and browser matrices. It requires every job whose surface gate is active to succeed
