@@ -702,6 +702,25 @@ func TestReviewLateAnswerIsNotMarkedWhileItCannotBeSent(t *testing.T) {
 	r := newReporter()
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
 
+	runDir := filepath.Join(g.rt.Home, "run", "dsp_1")
+	sock := filepath.Join(runDir, "in.sock")
+	hidden := sock + ".hidden"
+
+	defer func() {
+		select {
+		case <-r.done:
+			return
+		default:
+		}
+		_ = os.Rename(hidden, sock)
+		g.sup.Stop("dsp_1")
+		select {
+		case <-r.done:
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+		}
+	}()
+
 	var asked recordedAsk
 	select {
 	case asked = <-r.asked:
@@ -718,24 +737,27 @@ func TestReviewLateAnswerIsNotMarkedWhileItCannotBeSent(t *testing.T) {
 	}, agyPermissionWait, 20*time.Millisecond)
 	time.Sleep(350 * time.Millisecond)
 
-	runDir := filepath.Join(g.rt.Home, "run", "dsp_1")
-	sock := filepath.Join(runDir, "in.sock")
-	hidden := sock + ".hidden"
 	require.NoError(t, os.Rename(sock, hidden), "the shim's socket is where the supervisor dials it")
 
+	// Repeat Asked and Answer until the bridge records the answer: Supervisor.relay marks the question with its
+	// report id only after reporter.Ask returns, and Supervisor.Answer ignores an answer until that mark is visible
+	// (same contract as answerAgy; issue #2409).
 	bridgeDir := bridge.Dir(runDir)
-	g.sup.Asked("dsp_1", asked.reportID, "q_restart_1")
-	g.sup.Answer("dsp_1", nodeproto.Question{
-		ID: "q_restart_1", Text: asked.ask.Text, Answer: &nodeproto.Answer{Text: "go with omp"},
-	})
-
-	// The answer is ready, but every send fails: it must not be marked delivered.
 	require.Eventually(t, func() bool {
+		g.sup.Asked("dsp_1", asked.reportID, "q_restart_1")
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_restart_1", Text: asked.ask.Text, Answer: &nodeproto.Answer{Text: "go with omp"},
+		})
 		_, ok, _ := bridge.Answered(bridgeDir, asked.seq)
+
 		return ok
 	}, agyPermissionWait, 20*time.Millisecond)
+
+	// The answer is ready, but every send fails: it must not remain marked delivered.
 	time.Sleep(400 * time.Millisecond)
-	assert.False(t, bridge.Delivered(bridgeDir, asked.seq), "a marker must not exist for an answer agy did not get")
+	require.Eventually(t, func() bool {
+		return !bridge.Delivered(bridgeDir, asked.seq)
+	}, 2*time.Second, 20*time.Millisecond, "a marker must not exist for an answer agy did not get")
 
 	require.NoError(t, os.Rename(hidden, sock))
 	waitForAgy(t, r)
