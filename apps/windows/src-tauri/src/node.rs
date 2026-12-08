@@ -69,6 +69,10 @@ pub struct Supervisor {
 
 impl Supervisor {
     pub fn new(executable: PathBuf, home: PathBuf) -> Self {
+        Self::with_policy(executable, home, RestartPolicy::default())
+    }
+
+    pub(crate) fn with_policy(executable: PathBuf, home: PathBuf, policy: RestartPolicy) -> Self {
         let paired = home.join("config.json").exists();
         Self {
             executable,
@@ -79,7 +83,7 @@ impl Supervisor {
                 child: None,
                 started_at: Instant::now(),
                 log_start: 0,
-                policy: RestartPolicy::default(),
+                policy,
                 restart_at: None,
                 status: None,
                 note: None,
@@ -300,6 +304,29 @@ impl Supervisor {
     fn last_error(&self, start: u64) -> Option<String> {
         read_tail(&self.home.join(LOG), start).and_then(|tail| node_state::last_error(&tail))
     }
+
+    #[cfg(test)]
+    pub(crate) fn phase(&self) -> Phase {
+        self.lock().phase.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pid(&self) -> Option<u32> {
+        match self.lock().phase {
+            Phase::Running { pid } => Some(pid),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn paired(&self) -> bool {
+        self.lock().paired
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn job_processes(&self) -> Option<u32> {
+        self.job.as_ref().ok().and_then(|job| job.processes().ok())
+    }
 }
 
 fn read_tail(path: &Path, start: u64) -> Option<String> {
@@ -310,4 +337,500 @@ fn read_tail(path: &Path, start: u64) -> Option<String> {
     let mut tail = Vec::new();
     file.read_to_end(&mut tail).ok()?;
     Some(String::from_utf8_lossy(&tail).into_owned())
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+    static FAKE_NODE: OnceLock<PathBuf> = OnceLock::new();
+
+    const FAKE_NODE_SRC: &str = r##"
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{self, Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+fn arg_after(args: &[String], flag: &str) -> PathBuf {
+    let pos = args
+        .iter()
+        .position(|arg| arg == flag)
+        .expect("missing flag");
+    PathBuf::from(&args[pos + 1])
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("init") => {
+            let home = arg_after(&args, "--home");
+            if let Ok(reason) = fs::read_to_string(home.join("init-fail")) {
+                let reason = reason.trim();
+                if !reason.is_empty() {
+                    eprintln!("{reason}");
+                }
+                process::exit(1);
+            }
+            fs::write(home.join("init-args"), args.join(" ")).expect("write init-args");
+            let token = env::var("HYPOMNEMA_NODE_TOKEN").unwrap_or_default();
+            fs::write(home.join("init-token"), token).expect("write init-token");
+            fs::write(home.join("config.json"), "{}").expect("write config.json");
+            println!("configuration written to {}", home.display());
+        }
+        Some("run") => {
+            let home = arg_after(&args, "--home");
+            if home.join("fail").exists() {
+                eprintln!("hypomnema-node: the node token was refused");
+                process::exit(1);
+            }
+            if home.join("spawn-child").exists() {
+                let exe = env::current_exe().expect("current_exe");
+                let child = Command::new(exe)
+                    .arg("sleep")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .expect("spawn grandchild");
+                fs::write(home.join("child-pid"), child.id().to_string()).expect("write child-pid");
+            }
+            let status = format!(
+                r#"{{"pid":{},"connected":true,"workers":1,"clis":[]}}"#,
+                process::id()
+            );
+            fs::write(home.join("app-status.json"), status).expect("write app-status.json");
+            thread::sleep(Duration::from_secs(600));
+        }
+        Some("sleep") => {
+            thread::sleep(Duration::from_secs(600));
+        }
+        other => {
+            eprintln!("unexpected subcommand: {other:?}");
+            process::exit(2);
+        }
+    }
+}
+"##;
+
+    pub(crate) struct TempDir(PathBuf);
+
+    impl TempDir {
+        pub(crate) fn new(prefix: &str) -> Self {
+            let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("hypomnema-{prefix}-{}-{id}", std::process::id()));
+            fs::create_dir_all(&path).expect("create temp dir");
+            Self(path)
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn rustc_path() -> PathBuf {
+        if let Some(rustc) = std::env::var_os("RUSTC") {
+            return PathBuf::from(rustc);
+        }
+        if let Some(cargo) = std::env::var_os("CARGO") {
+            let candidate = PathBuf::from(cargo).with_file_name(if cfg!(windows) {
+                "rustc.exe"
+            } else {
+                "rustc"
+            });
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+        PathBuf::from("rustc")
+    }
+
+    /// Compiles the stand-in `hypomnema-node` executable once per test process, matching the Mac
+    /// suite's fake node script (`apps/macos/Tests/NodeSupervisorTests.swift`).
+    pub(crate) fn fake_node_exe() -> PathBuf {
+        FAKE_NODE
+            .get_or_init(|| {
+                let dir = std::env::temp_dir()
+                    .join(format!("hypomnema-fake-node-bin-{}", std::process::id()));
+                fs::create_dir_all(&dir).expect("create fake node dir");
+                let src = dir.join("fake_node.rs");
+                let exe = dir.join(if cfg!(windows) {
+                    "hypomnema-node.exe"
+                } else {
+                    "hypomnema-node"
+                });
+                fs::write(&src, FAKE_NODE_SRC).expect("write fake node source");
+                let output = Command::new(rustc_path())
+                    .arg("--edition=2021")
+                    .arg(&src)
+                    .arg("-o")
+                    .arg(&exe)
+                    .output()
+                    .expect("run rustc for fake node");
+                assert!(
+                    output.status.success(),
+                    "rustc failed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                exe
+            })
+            .clone()
+    }
+
+    pub(crate) fn eventually(what: &str, timeout: Duration, mut check: impl FnMut() -> bool) {
+        let deadline = Instant::now() + timeout;
+        while !check() {
+            assert!(Instant::now() < deadline, "timed out waiting: {what}");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn is_process_alive(pid: u32) -> bool {
+        use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+        else {
+            return false;
+        };
+        let mut code = 0;
+        let ok = unsafe { GetExitCodeProcess(handle, &mut code) }.is_ok();
+        let _ = unsafe { CloseHandle(handle) };
+        ok && code == STILL_ACTIVE.0 as u32
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn kill_process(pid: u32) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE,
+        };
+        let handle = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) }
+            .expect("open process to kill");
+        unsafe { TerminateProcess(handle, 1) }.expect("terminate process");
+        unsafe { WaitForSingleObject(handle, 5_000) };
+        let _ = unsafe { CloseHandle(handle) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{eventually, fake_node_exe, TempDir};
+    use super::*;
+    use crate::node_state::{MACHINES_ID, PAIR_ID, START_ID};
+
+    fn fast_policy(maximum_restarts: u32, delay_ms: u64) -> RestartPolicy {
+        let mut policy = RestartPolicy::default();
+        policy.maximum_restarts = maximum_restarts;
+        policy.initial_delay = Duration::from_millis(delay_ms);
+        policy.maximum_delay = Duration::from_millis(delay_ms * 2);
+        policy
+    }
+
+    fn text_rows(rows: &[Row]) -> Vec<&str> {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Text(text) => Some(text.as_str()),
+                Row::Action { .. } => None,
+            })
+            .collect()
+    }
+
+    fn action_ids(rows: &[Row]) -> Vec<&'static str> {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Action { id, .. } => Some(*id),
+                Row::Text(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pairing_hands_token_via_env_runs_until_stopped_and_restarts_when_killed() {
+        let dir = TempDir::new("supervisor-lifecycle");
+        let home = dir.path().join("home");
+        let supervisor = Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(5, 80));
+
+        assert!(!supervisor.paired());
+        let rows = supervisor.tick();
+        assert_eq!(text_rows(&rows), vec!["Node: Not paired"]);
+        assert_eq!(action_ids(&rows), vec![PAIR_ID]);
+
+        supervisor
+            .pair("http://127.0.0.1:4180/", "hyp_node_v1_secret")
+            .expect("pair succeeds");
+        assert!(supervisor.paired());
+        assert_eq!(
+            fs::read_to_string(home.join("init-token")).expect("init-token"),
+            "hyp_node_v1_secret"
+        );
+        let init_args = fs::read_to_string(home.join("init-args")).expect("init-args");
+        assert!(
+            !init_args.contains("hyp_node_v1_secret"),
+            "token must not appear on the command line: {init_args}"
+        );
+        assert!(init_args.ends_with("--app"), "{init_args}");
+
+        eventually("connected", Duration::from_secs(10), || {
+            let rows = supervisor.tick();
+            text_rows(&rows).contains(&"Node: Connected")
+        });
+        let rows = supervisor.tick();
+        assert!(text_rows(&rows).contains(&"1 worker running"));
+        let first = supervisor.pid().expect("running pid");
+
+        // Killed externally, it restarts after the backoff delay.
+        #[cfg(windows)]
+        test_support::kill_process(first);
+        eventually("restarted with new pid", Duration::from_secs(10), || {
+            supervisor.tick();
+            supervisor.pid().is_some_and(|pid| pid != first)
+        });
+        let second = supervisor.pid().expect("restarted pid");
+        eventually("reconnected", Duration::from_secs(10), || {
+            text_rows(&supervisor.tick()).contains(&"Node: Connected")
+        });
+
+        // Stopped by the owner: ends and stays stopped, including across start_if_wanted.
+        supervisor.stop();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        #[cfg(windows)]
+        assert!(!test_support::is_process_alive(second));
+        assert!(home.join(STOPPED_BY_OWNER).exists());
+        thread::sleep(Duration::from_millis(200));
+        supervisor.tick();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        supervisor.start_if_wanted();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+
+        // Started again by the owner, then shut down with the app.
+        supervisor.start();
+        assert!(!home.join(STOPPED_BY_OWNER).exists());
+        let third = supervisor.pid().expect("started pid");
+        assert_ne!(third, second);
+
+        supervisor.shutdown();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        #[cfg(windows)]
+        assert!(!test_support::is_process_alive(third));
+        // App quit does not set stopped-by-owner, so the next launch starts the Node.
+        assert!(!home.join(STOPPED_BY_OWNER).exists());
+    }
+
+    #[test]
+    fn crashing_node_backs_off_and_gives_up_with_last_log_error() {
+        let dir = TempDir::new("supervisor-giveup");
+        let home = dir.path().join("home");
+        let supervisor = Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(2, 50));
+
+        supervisor
+            .pair("http://127.0.0.1:4180/", "hyp_node_v1_secret")
+            .expect("pair");
+        supervisor.stop();
+        fs::write(home.join("fail"), b"").expect("write fail marker");
+
+        supervisor.start();
+        eventually("gave up", Duration::from_secs(10), || {
+            supervisor.tick();
+            matches!(supervisor.phase(), Phase::GaveUp(_))
+        });
+
+        assert_eq!(
+            supervisor.phase(),
+            Phase::GaveUp("the node token was refused".into())
+        );
+        let rows = supervisor.tick();
+        assert_eq!(
+            text_rows(&rows),
+            vec!["Node: Error", "the node token was refused"]
+        );
+        assert_eq!(action_ids(&rows), vec![PAIR_ID, START_ID, MACHINES_ID]);
+
+        // Stays given up on subsequent ticks.
+        thread::sleep(Duration::from_millis(150));
+        supervisor.tick();
+        assert_eq!(
+            supervisor.phase(),
+            Phase::GaveUp("the node token was refused".into())
+        );
+        supervisor.shutdown();
+    }
+
+    #[test]
+    fn stop_and_shutdown_cancel_pending_restart() {
+        let dir = TempDir::new("supervisor-cancel-restart");
+        let home = dir.path().join("home");
+        let supervisor =
+            Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(3, 300));
+
+        supervisor
+            .pair("http://127.0.0.1:4180/", "hyp_node_v1_secret")
+            .expect("pair");
+        supervisor.stop();
+        fs::write(home.join("fail"), b"").expect("write fail marker");
+
+        // Owner stop cancels a pending restart.
+        supervisor.start();
+        eventually("restarting", Duration::from_secs(10), || {
+            supervisor.tick();
+            matches!(supervisor.phase(), Phase::Restarting(_))
+        });
+        supervisor.stop();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        thread::sleep(Duration::from_millis(450));
+        supervisor.tick();
+        assert_eq!(
+            supervisor.phase(),
+            Phase::Stopped,
+            "stop must cancel a pending restart"
+        );
+
+        // App shutdown also cancels a pending restart.
+        supervisor.start();
+        eventually("restarting again", Duration::from_secs(10), || {
+            supervisor.tick();
+            matches!(supervisor.phase(), Phase::Restarting(_))
+        });
+        supervisor.shutdown();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        thread::sleep(Duration::from_millis(450));
+        supervisor.tick();
+        assert_eq!(
+            supervisor.phase(),
+            Phase::Stopped,
+            "shutdown must cancel a pending restart"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_leaves_grandchild_alive_while_shutdown_terminates_job() {
+        let dir = TempDir::new("supervisor-job-tree");
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).expect("create home");
+        fs::write(home.join("config.json"), "{}").expect("write config");
+        fs::write(home.join("spawn-child"), b"").expect("write spawn-child");
+
+        let supervisor = Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(3, 50));
+        supervisor.start();
+        let node_pid = supervisor.pid().expect("node pid");
+
+        eventually("grandchild pid written", Duration::from_secs(10), || {
+            home.join("child-pid").exists()
+        });
+        let child_pid: u32 = fs::read_to_string(home.join("child-pid"))
+            .expect("read child-pid")
+            .trim()
+            .parse()
+            .expect("parse child-pid");
+        assert!(test_support::is_process_alive(child_pid));
+        assert!(supervisor.job_processes().unwrap_or(0) >= 2);
+
+        // Stop ends the Node alone; its worker shim stays alive for the next Node.
+        supervisor.stop();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        assert!(!test_support::is_process_alive(node_pid));
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            test_support::is_process_alive(child_pid),
+            "stop must leave grandchildren alive"
+        );
+
+        // Shutdown ends the Job Object and every process still in it.
+        supervisor.shutdown();
+        assert_eq!(supervisor.job_processes(), Some(0));
+        assert!(
+            !test_support::is_process_alive(child_pid),
+            "shutdown must terminate the Job Object"
+        );
+    }
+
+    #[test]
+    fn start_if_wanted_respects_paired_and_stopped_by_owner() {
+        let dir = TempDir::new("supervisor-start-if-wanted");
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).expect("create home");
+
+        // Unpaired: does nothing.
+        let unpaired = Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(3, 50));
+        unpaired.start_if_wanted();
+        assert_eq!(unpaired.phase(), Phase::Stopped);
+
+        // Paired but stopped-by-owner: does nothing.
+        fs::write(home.join("config.json"), "{}").expect("write config");
+        fs::write(home.join(STOPPED_BY_OWNER), b"").expect("write stopped marker");
+        let stopped = Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(3, 50));
+        stopped.start_if_wanted();
+        assert_eq!(stopped.phase(), Phase::Stopped);
+
+        // Paired and not stopped-by-owner: launches.
+        fs::remove_file(home.join(STOPPED_BY_OWNER)).expect("remove stopped marker");
+        let wanted = Supervisor::with_policy(fake_node_exe(), home.clone(), fast_policy(3, 50));
+        wanted.start_if_wanted();
+        assert!(wanted.pid().is_some());
+        wanted.shutdown();
+    }
+
+    #[test]
+    fn pairing_lock_and_init_failure_surface_error() {
+        let dir = TempDir::new("supervisor-pair-fail");
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).expect("create home");
+        fs::write(home.join("init-fail"), "invalid token\n").expect("write init-fail");
+
+        let supervisor = Supervisor::with_policy(fake_node_exe(), home, fast_policy(3, 50));
+        assert!(supervisor.begin_pairing());
+        assert!(!supervisor.begin_pairing());
+        assert!(text_rows(&supervisor.tick()).contains(&"Pairing…"));
+
+        let err = supervisor
+            .pair("http://127.0.0.1:4180/", "bad")
+            .expect_err("pair should fail");
+        assert_eq!(err, "invalid token");
+        assert!(!supervisor.paired());
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+
+        supervisor.end_pairing(Some(err));
+        assert!(text_rows(&supervisor.tick()).contains(&"Pairing failed: invalid token"));
+        assert!(supervisor.begin_pairing());
+        supervisor.end_pairing(None);
+        supervisor.shutdown();
+    }
+
+    #[test]
+    fn missing_executable_gives_up_with_error() {
+        let dir = TempDir::new("supervisor-missing-exe");
+        let home = dir.path().join("home");
+        fs::create_dir_all(&home).expect("create home");
+        fs::write(home.join("config.json"), "{}").expect("write config");
+
+        let supervisor = Supervisor::with_policy(
+            dir.path().join("does-not-exist.exe"),
+            home,
+            fast_policy(3, 50),
+        );
+        supervisor.start();
+        match supervisor.phase() {
+            Phase::GaveUp(why) => assert!(
+                why.starts_with("The node could not start:"),
+                "unexpected message: {why}"
+            ),
+            other => panic!("expected GaveUp, got {other:?}"),
+        }
+        supervisor.shutdown();
+    }
 }

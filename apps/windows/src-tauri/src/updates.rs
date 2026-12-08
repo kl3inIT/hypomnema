@@ -433,6 +433,32 @@ pub async fn download(app: &AppHandle) -> Result<UpdateStatus, String> {
     }
 }
 
+fn perform_install<F, R>(
+    supervisor: Option<&crate::node::Supervisor>,
+    install: F,
+    restart: R,
+) -> Result<(), String>
+where
+    F: FnOnce() -> Result<(), String>,
+    R: FnOnce(),
+{
+    if let Some(s) = supervisor {
+        s.shutdown();
+    }
+    match install() {
+        Ok(()) => {
+            restart();
+            Ok(())
+        }
+        Err(error) => {
+            if let Some(s) = supervisor {
+                s.start_if_wanted();
+            }
+            Err(error)
+        }
+    }
+}
+
 pub fn install(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<UpdateState>();
     if state
@@ -459,24 +485,20 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
     // Installation may block or ask the main thread for native platform work (OpenClaw updater.rs:298).
     // Stop the bundled Node before NSIS replaces its binary.
     std::thread::spawn(move || {
-        if let Some(s) = handle.try_state::<Arc<crate::node::Supervisor>>() {
-            s.shutdown();
-        }
-        match update.install(&bytes) {
-            Ok(()) => handle.restart(),
-            Err(error) => {
-                if let Some(s) = handle.try_state::<Arc<crate::node::Supervisor>>() {
-                    s.start_if_wanted();
-                }
-                let state = handle.state::<UpdateState>();
-                *state.pending.lock().expect("pending update") =
-                    Some(PendingUpdate::Ready { update, bytes });
-                state.busy.store(false, Ordering::SeqCst);
-                state.set_status(
-                    &handle,
-                    UpdateStatus::error(UpdateErrorStage::Install, error.to_string()),
-                );
-            }
+        let supervisor = handle.try_state::<Arc<crate::node::Supervisor>>();
+        if let Err(error) = perform_install(
+            supervisor.as_deref().map(Arc::as_ref),
+            || update.install(&bytes).map_err(|error| error.to_string()),
+            || handle.restart(),
+        ) {
+            let state = handle.state::<UpdateState>();
+            *state.pending.lock().expect("pending update") =
+                Some(PendingUpdate::Ready { update, bytes });
+            state.busy.store(false, Ordering::SeqCst);
+            state.set_status(
+                &handle,
+                UpdateStatus::error(UpdateErrorStage::Install, error),
+            );
         }
     });
     Ok(())
@@ -669,5 +691,112 @@ mod tests {
                 message: "Couldn't download update.".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn install_shuts_down_node_before_installing_and_restarts_app_on_success() {
+        use crate::node::test_support::{eventually, fake_node_exe, TempDir};
+        use crate::node::Supervisor;
+        use crate::node_state::{Phase, Row};
+
+        let dir = TempDir::new("updates-install-ok");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("create home");
+        std::fs::write(home.join("config.json"), "{}").expect("write config");
+
+        let supervisor = Supervisor::new(fake_node_exe(), home);
+        supervisor.start();
+        eventually("connected before install", Duration::from_secs(10), || {
+            supervisor
+                .tick()
+                .contains(&Row::Text("Node: Connected".into()))
+        });
+        let pid_before = supervisor.pid().expect("running pid");
+
+        let mut saw_stopped_during_install = false;
+        let mut restarted = false;
+        let result = perform_install(
+            Some(&supervisor),
+            || {
+                saw_stopped_during_install = supervisor.phase() == Phase::Stopped;
+                #[cfg(windows)]
+                {
+                    assert!(!crate::node::test_support::is_process_alive(pid_before));
+                    assert_eq!(supervisor.job_processes(), Some(0));
+                }
+                let _ = pid_before;
+                Ok(())
+            },
+            || {
+                restarted = true;
+            },
+        );
+
+        assert_eq!(result, Ok(()));
+        assert!(saw_stopped_during_install);
+        assert!(restarted);
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+    }
+
+    #[test]
+    fn install_failure_restarts_node_when_wanted_and_respects_owner_stop() {
+        use crate::node::test_support::{eventually, fake_node_exe, TempDir};
+        use crate::node::Supervisor;
+        use crate::node_state::{Phase, Row};
+
+        let dir = TempDir::new("updates-install-fail");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("create home");
+        std::fs::write(home.join("config.json"), "{}").expect("write config");
+
+        let supervisor = Supervisor::new(fake_node_exe(), home);
+        supervisor.start();
+        let pid_before = supervisor.pid().expect("running pid");
+
+        // When install fails, the Node was shut down during install and is started again afterwards.
+        let mut restarted = false;
+        let result = perform_install(
+            Some(&supervisor),
+            || {
+                assert_eq!(supervisor.phase(), Phase::Stopped);
+                #[cfg(windows)]
+                assert!(!crate::node::test_support::is_process_alive(pid_before));
+                Err("NSIS failed".to_string())
+            },
+            || {
+                restarted = true;
+            },
+        );
+
+        assert_eq!(result, Err("NSIS failed".to_string()));
+        assert!(!restarted);
+        let pid_after = supervisor
+            .pid()
+            .expect("node restarted after failed install");
+        assert_ne!(pid_after, pid_before);
+        eventually(
+            "reconnected after failed install",
+            Duration::from_secs(10),
+            || {
+                supervisor
+                    .tick()
+                    .contains(&Row::Text("Node: Connected".into()))
+            },
+        );
+
+        // If the owner had stopped the Node, a failed install must leave it stopped.
+        supervisor.stop();
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        let result = perform_install(
+            Some(&supervisor),
+            || Err("NSIS failed again".to_string()),
+            || {
+                restarted = true;
+            },
+        );
+        assert_eq!(result, Err("NSIS failed again".to_string()));
+        assert!(!restarted);
+        assert_eq!(supervisor.phase(), Phase::Stopped);
+        supervisor.shutdown();
     }
 }
