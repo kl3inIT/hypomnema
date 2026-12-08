@@ -168,7 +168,7 @@ func TestATempWhoseStopIsNotProvenIsKeptWithThatReason(t *testing.T) {
 	var r CleanupReport
 	err := fmt.Errorf("%w: a process of the shim's session still runs", diskguard.ErrStopUnproven)
 
-	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", "/run/dsp_1/tmp", 0, err)
+	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", 0, err)
 
 	assert.Equal(t, []ReportItem{{
 		Class: ClassDispatchTemp, ID: "dsp_1", Reason: KeepStopUnproven + ": a process of the shim's session still runs",

@@ -93,10 +93,6 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 			d.cleanRunDirs(guarded, &r, keptWorktreeDispatches)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
-				// What the last real trim found, which a heartbeat's recovery clears (issue #1517).
-				d.diskMu.Lock()
-				r.Blocked = d.diskBlocked
-				d.diskMu.Unlock()
 			} else {
 				r.Blocked = d.trimCaches(guarded, &r)
 			}
@@ -113,6 +109,11 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
 	}
 	if r.DryRun {
+		// What the last real trim found, which a heartbeat's recovery clears (issue #1517; also when
+		// requestCleanup or cleanupProtection fails, issue #1693).
+		d.diskMu.Lock()
+		r.Blocked = d.diskBlocked
+		d.diskMu.Unlock()
 		d.countLeftovers(ctx, &r)
 	}
 	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
@@ -272,7 +273,7 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		}
 		_, bytes := diskguard.TreeSize(ctx, tree.Path)
 		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
-		d.outcome(ctx, r, ClassWorktree, id, tree.Path, bytes, err)
+		d.outcome(ctx, r, ClassWorktree, id, bytes, err)
 		if err != nil || r.DryRun {
 			keepDispatches(kept, tree.Dispatches)
 			continue
@@ -398,7 +399,7 @@ func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
 			continue
 		}
 		_, bytes := diskguard.TreeSize(ctx, path)
-		d.outcome(ctx, r, ClassDispatchTemp, id, path, bytes, d.cfg.Maintenance.CleanTemp(ctx, id))
+		d.outcome(ctx, r, ClassDispatchTemp, id, bytes, d.cfg.Maintenance.CleanTemp(ctx, id))
 	}
 }
 

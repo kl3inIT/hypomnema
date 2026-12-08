@@ -31,9 +31,9 @@ func ProcessesUsing(dir string) (inUse, known bool) {
 
 // ProcessesUsingAny is ProcessesUsing for several directories in one scan of /proc, which a cleanup pass takes
 // once for all its Conversations rather than once each (issue #1517). inUse holds the directories in use.
+// ForkLock is taken per process rather than across the whole scan so forks are not blocked for the entire /proc walk
+// (issue #1693).
 func ProcessesUsingAny(dirs []string) (inUse map[string]bool, known bool) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, false
@@ -47,7 +47,9 @@ func ProcessesUsingAny(dirs []string) (inUse map[string]bool, known bool) {
 		if _, err := strconv.Atoi(entry.Name()); err != nil || entry.Name() == self {
 			continue
 		}
+		syscall.ForkLock.RLock()
 		processUses(filepath.Join("/proc", entry.Name()), dirs, inUse)
+		syscall.ForkLock.RUnlock()
 	}
 	return inUse, true
 }

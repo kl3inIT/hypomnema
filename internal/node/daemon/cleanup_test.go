@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -555,4 +557,58 @@ func TestCountLeftoversReadsFreshLiveState(t *testing.T) {
 	require.NotNil(t, r.Leftovers)
 	assert.False(t, before, "absent dispatch is not live before it is added")
 	assert.True(t, after, "dispatch added during the dry run must be seen as live")
+}
+
+// Scenario (issue #1693): node.cleanup_failed logs class, id, and reason without logging a raw filesystem path.
+func TestOutcomeCleanupFailedLogOmitsPath(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	d := &Daemon{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	var r CleanupReport
+
+	err := errors.New("remove /secret/worktree/file: permission denied")
+	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", 0, err)
+
+	require.Len(t, r.Failed, 1)
+	assert.Equal(t, ClassDispatchTemp, r.Failed[0].Class)
+	assert.Equal(t, "dsp_1", r.Failed[0].ID)
+
+	logged := buf.String()
+	assert.Contains(t, logged, "event=node.cleanup_failed")
+	assert.Contains(t, logged, "id=dsp_1")
+	assert.NotContains(t, logged, "path=")
+	assert.NotContains(t, logged, "/secret/worktree/file")
+}
+
+// Scenario (issue #1693): a dry run still reports Blocked=true from the last real trim even when requestCleanup or
+// cleanupProtection fails.
+func TestDryRunReportsBlockedWhenProtectionRequestFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	d := New(Config{Maintenance: &Maintenance{}}, db, nil, slog.New(slog.DiscardHandler))
+	d.diskMu.Lock()
+	d.diskBlocked = true
+	d.diskMu.Unlock()
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+
+	go func() {
+		msg := <-out
+		var check nodeproto.CleanupCheck
+		if json.Unmarshal(msg.Payload, &check) == nil {
+			acks <- nodeproto.CleanupAck{ID: check.ID} // Protected == nil -> cleanupProtection fails
+		}
+	}()
+
+	report := d.cleanupPass(diskguard.WithDryRun(ctx), out, acks)
+	assert.True(t, report.DryRun)
+	assert.True(t, report.Blocked, "dry run must preserve Blocked=true even when protection lookup fails")
+	assert.NotEmpty(t, report.NotLookedAt)
 }

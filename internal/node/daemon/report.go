@@ -120,9 +120,9 @@ func (r *CleanupReport) notLookedAt(class, reason string) {
 	r.NotLookedAt = append(r.NotLookedAt, ReportItem{Class: class, Reason: reason})
 }
 
-// outcome records what removing one folder came to; a failure is also logged, one line a folder, with the reason
-// and no file names, so a folder that stays is not silent (issue #1472, section 5).
-func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path string, bytes int64, err error) {
+// outcome records what removing one folder came to; a failure is also logged, one line a folder, with its class, id
+// and reason and no file names or paths, so a folder that stays is not silent (issue #1472, section 5; issue #1693).
+func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id string, bytes int64, err error) {
 	switch {
 	case err == nil:
 		r.removed(class, bytes)
@@ -137,7 +137,7 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path 
 		reason := diskguard.FailureReason(err)
 		r.Failed = append(r.Failed, ReportItem{Class: class, ID: id, Reason: reason})
 		d.logger.WarnContext(ctx, "could not remove a managed directory", slog.String("event", "node.cleanup_failed"),
-			slog.String("class", class), slog.String("path", path), slog.String("reason", reason),
+			slog.String("class", class), slog.String("id", id), slog.String("reason", reason),
 			slog.Bool("dry_run", r.DryRun))
 	}
 }
