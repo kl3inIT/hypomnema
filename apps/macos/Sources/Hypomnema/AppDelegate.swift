@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var updateItem: NSMenuItem?
     private lazy var model = makeModel()
+    private let opener = CurrentServerOpener()
     private var connection: ConnectionWindowController?
     private var main: WebWindowController?
     private lazy var node = makeNode()
@@ -55,17 +56,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Opens the current server's web client when its kept session is still taken, else the Connection window.
     private func openCurrent() {
-        guard let server = savedServer, let session = model.currentSession else {
-            showConnection()
-            return
-        }
-        Task {
-            if await SessionClient(origin: server).isValid(session) {
-                showMain(session)
-            } else {
-                showConnection()
-            }
-        }
+        opener.open(
+            current: { [weak self] in
+                guard let self, let server = self.savedServer, let session = self.model.currentSession else {
+                    return nil
+                }
+                return (server, session)
+            },
+            showMain: { [weak self] session in self?.showMain(session) },
+            showConnection: { [weak self] in self?.showConnection() })
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
@@ -206,6 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func signedIn(_ session: StoredSession) {
+        opener.cancel()
         do {
             try keychain.save(session)
         } catch {
@@ -217,6 +217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Forgets a server's session here and on the server, and closes its window when it is open.
     private func signOut(_ server: URL) {
+        if savedServer.map({ ServerAddress.sameOrigin($0, server) }) ?? true {
+            opener.cancel()
+        }
         let session = keychain.load(origin: server)
         keychain.delete(origin: server)
         if let main, ServerAddress.sameOrigin(main.server, server) { closeMain() }

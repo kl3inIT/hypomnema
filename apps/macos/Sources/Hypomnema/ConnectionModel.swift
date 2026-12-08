@@ -8,8 +8,18 @@ import Observation
 @Observable
 final class ConnectionModel {
     private static let serversKey = "servers"
+    private static let legacyServerKey = "server"
 
-    var address = ""
+    typealias StatusProbe = @Sendable (URL, StoredSession?) async -> ConnectionStatus
+
+    var address = "" {
+        didSet {
+            guard address != oldValue else { return }
+            cancelTest()
+            status = nil
+            problem = nil
+        }
+    }
     var name = ""
     /// The status of the address in the form, once tested; nil before.
     private(set) var status: ConnectionStatus?
@@ -19,14 +29,39 @@ final class ConnectionModel {
     private(set) var servers: SavedServers
 
     @ObservationIgnored private let keychain: SessionKeychain
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let probeStatus: StatusProbe
+    @ObservationIgnored private var testTask: Task<Void, Never>?
+    @ObservationIgnored private var testGeneration = 0
     @ObservationIgnored var onSignedIn: (StoredSession) -> Void = { _ in }
     @ObservationIgnored var onSignOut: (URL) -> Void = { _ in }
     @ObservationIgnored var onSwitch: (URL) -> Void = { _ in }
     @ObservationIgnored var onRemove: (URL) -> Void = { _ in }
 
-    init(keychain: SessionKeychain) {
+    init(
+        keychain: SessionKeychain,
+        defaults: UserDefaults = .standard,
+        probeStatus: @escaping StatusProbe = { origin, session in
+            await SessionClient(origin: origin).status(of: session)
+        }
+    ) {
         self.keychain = keychain
-        servers = UserDefaults.standard.data(forKey: Self.serversKey).map(SavedServers.init(data:)) ?? SavedServers()
+        self.defaults = defaults
+        self.probeStatus = probeStatus
+        if let data = defaults.data(forKey: Self.serversKey) {
+            servers = SavedServers(data: data)
+        } else if let raw = defaults.string(forKey: Self.legacyServerKey),
+            let origin = try? ServerAddress.origin(raw)
+        {
+            var migrated = SavedServers()
+            migrated.save(SavedServer(origin: origin, name: nil))
+            migrated.current = origin
+            servers = migrated
+            persist()
+            defaults.removeObject(forKey: Self.legacyServerKey)
+        } else {
+            servers = SavedServers()
+        }
     }
 
     var current: URL? { servers.current }
@@ -45,6 +80,7 @@ final class ConnectionModel {
 
     /// Fills the form with the current server and tests it.
     func showCurrent() {
+        cancelTest()
         problem = nil
         status = nil
         guard let current else { return }
@@ -54,7 +90,9 @@ final class ConnectionModel {
     }
 
     func test() {
+        cancelTest()
         problem = nil
+        status = nil
         let origin: URL
         do {
             origin = try ServerAddress.origin(address)
@@ -63,15 +101,20 @@ final class ConnectionModel {
             return
         }
         let session = keychain.load(origin: origin)
+        let generation = testGeneration
+        let probe = probeStatus
         testing = true
-        Task {
-            let status = await SessionClient(origin: origin).status(of: session)
-            self.status = status
-            testing = false
+        testTask = Task { [weak self] in
+            let result = await probe(origin, session)
+            guard let self, !Task.isCancelled, self.testGeneration == generation else { return }
+            self.status = result
+            self.testing = false
+            self.testTask = nil
         }
     }
 
     func signIn(username: String, password: String) {
+        cancelTest()
         problem = nil
         let origin: URL
         do {
@@ -86,6 +129,7 @@ final class ConnectionModel {
             do {
                 let session = try await SessionClient(origin: origin).signIn(username: username, password: password)
                 remember(SavedServer(origin: origin, name: name), current: true)
+                cancelTest()
                 status = .connected
                 onSignedIn(session)
             } catch let failure as SessionClient.Failure {
@@ -98,6 +142,7 @@ final class ConnectionModel {
 
     func signOut() {
         guard let current else { return }
+        cancelTest()
         onSignOut(current)
         status = .signedOut
     }
@@ -124,10 +169,18 @@ final class ConnectionModel {
         persist()
         onRemove(origin)
         if wasCurrent {
+            cancelTest()
             address = ""
             name = ""
             status = nil
         }
+    }
+
+    private func cancelTest() {
+        testGeneration += 1
+        testTask?.cancel()
+        testTask = nil
+        testing = false
     }
 
     private func remember(_ server: SavedServer, current: Bool) {
@@ -137,7 +190,7 @@ final class ConnectionModel {
     }
 
     private func persist() {
-        UserDefaults.standard.set(try? servers.data(), forKey: Self.serversKey)
+        defaults.set(try? servers.data(), forKey: Self.serversKey)
     }
 
     static func display(_ origin: URL) -> String {
