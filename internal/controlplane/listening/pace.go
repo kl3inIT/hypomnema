@@ -64,23 +64,30 @@ func timerSleep(ctx context.Context, d time.Duration) error {
 // Wait waits for host's turn and for gap after its last call, and gives the function that ends the turn. An empty
 // host is not paced.
 func (p *Pacer) Wait(ctx context.Context, host string, gap time.Duration) (func(), error) {
-	return p.wait(ctx, host, func(*hostTurn) time.Duration { return gap })
+	return p.wait(ctx, host, func(*hostTurn) time.Duration { return gap }, nil)
 }
 
 // Read waits for host's turn at a cadence, and gives the function that ends the turn.
 func (p *Pacer) Read(ctx context.Context, host string, c Cadence) (func(), error) {
 	return p.wait(ctx, host, func(turn *hostTurn) time.Duration {
-		turn.reads++
-		if c.Every > 0 && turn.reads > 1 && (turn.reads-1)%c.Every == 0 {
+		next := turn.reads + 1
+		if c.Every > 0 && next > 1 && (next-1)%c.Every == 0 {
 			return c.Gap + c.Cooldown
 		}
 
 		return c.Gap
+	}, func(turn *hostTurn) {
+		turn.reads++
 	})
 }
 
 // wait takes host's turn, then waits the gap gapOf gives (asked once the turn is taken) after its last call.
-func (p *Pacer) wait(ctx context.Context, host string, gapOf func(*hostTurn) time.Duration) (func(), error) {
+func (p *Pacer) wait(
+	ctx context.Context,
+	host string,
+	gapOf func(*hostTurn) time.Duration,
+	onAcquired func(*hostTurn),
+) (func(), error) {
 	if host == "" {
 		return func() {}, nil
 	}
@@ -110,6 +117,10 @@ func (p *Pacer) wait(ctx context.Context, host string, gapOf func(*hostTurn) tim
 				return nil, err
 			}
 		}
+	}
+
+	if onAcquired != nil {
+		onAcquired(turn)
 	}
 
 	var once sync.Once

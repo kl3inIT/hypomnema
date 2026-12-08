@@ -64,6 +64,17 @@ When the user has a decision to make, use the matching profile to focus both que
 | Content | Questions people keep asking and gaps in available answers. Suggest an angle to test. |
 | Product demand | Concrete friction, existing spend or workarounds and actual adoption signals. Name what would validate demand. |
 
+### Filter noise before counting (Keep vs Drop)
+
+Before counting items toward findings or quotes, drop low-signal noise (even when keyword-matched):
+
+| Signal type | Keep | Drop |
+| --- | --- | --- |
+| Complaints / pain | First-hand users describing concrete friction, workarounds or switching triggers | Vendors, agencies, consultants or affiliate promos selling a fix; generic rage without a concrete case |
+| Comments / engagement | Specific follow-up questions, comparisons, or lived experience | Author colleagues/bots, empty praise ("great post", emojis), and duplicate cross-posts |
+| Hiring / careers | Direct company roles showing team build-out, new geography or leadership | Staffing/recruiting agency reposts and evergreen always-open listings |
+| News / press | Primary announcements and dated user reactions to them | Syndicated wire copies repeating the same press release; common-word brand collisions |
+
 ## Write the report
 
 Write in the user's language and use this order.
@@ -96,6 +107,8 @@ Write in the user's language and use this order.
    out: never quote or count them as evidence; report how many there were and why they failed.
 5. **Risks and next focus.** Explain the gaps that matter to the decision and what to verify next.
    Call a single run a snapshot. Use comparable observations over time to make a trend claim.
+   For recurring monitoring (e.g. a weekly Routine), keep a baseline of seen items keyed by `(source, url)`
+   and report only newly observed deltas since the previous run instead of re-reporting old posts.
 
 Label each claim **Platform fact** for directly observed metadata or what a source visibly
 contains, **Extraction** for patterns or counts derived from the sample, or **Judgment** for

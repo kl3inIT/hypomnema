@@ -323,7 +323,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				until = s.restKeyed(id, key, f)
 			}
 
-			attempt.Result, attempt.Detail, attempt.transient, attempt.unset = string(f.Code), f.Detail, f.transient, f.unset
+			attempt.Result, attempt.Detail, attempt.transient, attempt.unset, attempt.account =
+				string(f.Code), f.Detail, f.transient, f.unset, f.account
 			if !until.IsZero() {
 				attempt.Until = until.UTC().Format(time.RFC3339)
 			}
@@ -381,7 +382,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				until = s.restKeyed(id, key, f)
 			}
 
-			attempt.Result, attempt.Detail, attempt.unset = string(f.Code), joinDetail(res.Detail, f.Detail), f.unset
+			attempt.Result, attempt.Detail, attempt.transient, attempt.unset, attempt.account =
+				string(f.Code), joinDetail(res.Detail, f.Detail), f.transient, f.unset, f.account
 			if !until.IsZero() {
 				attempt.Until = until.UTC().Format(time.RFC3339)
 			}

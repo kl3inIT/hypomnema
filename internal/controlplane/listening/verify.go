@@ -107,6 +107,12 @@ var (
 	// isoLabel is a time label that is a date: radar takes published_at from a label only when it starts so
 	// (run_facebook_opencli_capture.py:267).
 	isoLabel = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+	// verifyUserAgent is a neutral UA for non-Reddit verification fetches (Facebook/Instagram/Threads).
+	verifyUserAgent = "Mozilla/5.0 (compatible; Hypomnema/1.0; +https://github.com/kl3inIT/hypomnema)"
+	// facebookStoryTimePairs extracts adjacent post_id and creation_time pairs without per-call regex compilation.
+	facebookStoryTimePairs = regexp.MustCompile(
+		`"post_id":"(\d+)","creation_time":(\d+)\b|"creation_time":(\d+),"post_id":"(\d+)"`,
+	)
 )
 
 // blockError is a page that stops the search's reads of its site: radar ends its run on it and opens no other
@@ -328,13 +334,13 @@ func facebookStoryTimes(raw []byte, id string) []string {
 		return nil
 	}
 
-	quoted := regexp.QuoteMeta(id)
-	pattern := regexp.MustCompile(`"post_id":"` + quoted + `","creation_time":(\d+)\b|"creation_time":(\d+),"post_id":"` +
-		quoted + `"`)
-
 	var out []string
-	for _, m := range pattern.FindAllSubmatch(raw, -1) {
-		out = append(out, string(m[1])+string(m[2]))
+	for _, m := range facebookStoryTimePairs.FindAllSubmatch(raw, -1) {
+		if string(m[1]) == id {
+			out = append(out, string(m[2]))
+		} else if string(m[4]) == id {
+			out = append(out, string(m[3]))
+		}
 	}
 
 	return out
@@ -529,7 +535,7 @@ func (mr *museReader) open(ctx context.Context, r Request, address string, left 
 		return page{}, err
 	}
 
-	req.Header.Set("User-Agent", redditUserAgent)
+	req.Header.Set("User-Agent", verifyUserAgent)
 	req.Header.Set("Accept", "text/html")
 
 	resp, err := mr.client.Do(req)
@@ -543,6 +549,8 @@ func (mr *museReader) open(ctx context.Context, r Request, address string, left 
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
 		return page{}, &blockError{"a rate limit (HTTP 429)"}
+	case http.StatusForbidden:
+		return page{}, &blockError{"refused (HTTP 403)"}
 	default:
 		return page{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

@@ -562,8 +562,8 @@ func redditJSONBackend(e Endpoints, client *http.Client) Backend {
 			}
 
 			var listing struct {
-				Data struct {
-					Children []struct {
+				Data *struct {
+					Children *[]struct {
 						Data redditPost `json:"data"`
 					} `json:"children"`
 				} `json:"data"`
@@ -574,8 +574,13 @@ func redditJSONBackend(e Endpoints, client *http.Client) Backend {
 				return Result{}, err
 			}
 
-			items := make([]Item, 0, len(listing.Data.Children))
-			for _, c := range listing.Data.Children {
+			if listing.Data == nil || listing.Data.Children == nil {
+				return Result{}, Fail(CodeBroken, "Reddit's search JSON has no data.children")
+			}
+
+			children := *listing.Data.Children
+			items := make([]Item, 0, len(children))
+			for _, c := range children {
 				items = append(items, c.Data.item(r.To, false))
 			}
 

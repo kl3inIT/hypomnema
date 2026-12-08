@@ -47,6 +47,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -707,7 +708,7 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 			return Plan{}, err
 		}
 
-		if w <= 0 {
+		if math.IsNaN(w) || math.IsInf(w, 0) || w <= 0 {
 			return Plan{}, fmt.Errorf("%w: a source's weight is above 0", ErrInvalid)
 		}
 	}
@@ -751,7 +752,7 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 			return Plan{}, fmt.Errorf("%w: subquery %s has no query", ErrInvalid, sq.Label)
 		case labels[sq.Label]:
 			return Plan{}, fmt.Errorf("%w: two subqueries are labeled %s", ErrInvalid, sq.Label)
-		case sq.Weight < 0:
+		case math.IsNaN(sq.Weight) || math.IsInf(sq.Weight, 0) || sq.Weight < 0:
 			return Plan{}, fmt.Errorf("%w: subquery %s's weight is above 0", ErrInvalid, sq.Label)
 		case len(sq.Sources) == 0:
 			return Plan{}, fmt.Errorf("%w: subquery %s reads no source; the sources are %s", ErrInvalid, sq.Label,

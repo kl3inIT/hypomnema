@@ -481,7 +481,7 @@ type xAnswer struct {
 		SearchByRawQuery struct {
 			SearchTimeline struct {
 				Timeline struct {
-					Instructions []xInstruction `json:"instructions"`
+					Instructions *[]xInstruction `json:"instructions"`
 				} `json:"timeline"`
 			} `json:"search_timeline"`
 		} `json:"search_by_raw_query"`
@@ -590,7 +590,12 @@ func (x *xReader) parse(body []byte) ([]xTweet, string, error) {
 		}
 	}
 
-	for _, in := range a.Data.SearchByRawQuery.SearchTimeline.Timeline.Instructions {
+	var instructions []xInstruction
+	if a.Data.SearchByRawQuery.SearchTimeline.Timeline.Instructions != nil {
+		instructions = *a.Data.SearchByRawQuery.SearchTimeline.Timeline.Instructions
+	}
+
+	for _, in := range instructions {
 		entries := in.Entries
 		if in.Entry != nil {
 			entries = append(entries, *in.Entry)
@@ -631,6 +636,10 @@ func (x *xReader) parse(body []byte) ([]xTweet, string, error) {
 		}
 
 		return nil, "", Fail(CodeBroken, "X's search failed: %s", oneLine(strings.Join(msgs, "; ")))
+	}
+
+	if len(tweets) == 0 && a.Data.SearchByRawQuery.SearchTimeline.Timeline.Instructions == nil {
+		return nil, "", Fail(CodeBroken, "X's search answered without timeline instructions")
 	}
 
 	return tweets, cursor, nil

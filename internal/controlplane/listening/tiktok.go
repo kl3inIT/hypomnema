@@ -590,24 +590,34 @@ func tiktokCommentsOf(ctx context.Context, r Request, page Page, v Item) ([]Item
 	}
 
 	var payload struct {
-		Comments []tiktokComment `json:"comments"`
+		Comments *[]tiktokComment `json:"comments"`
+		Total    *int             `json:"total"`
 	}
 
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, Fail(CodeBroken, "TikTok's comments do not decode: %s", oneLine(err.Error()))
 	}
 
+	if payload.Comments == nil && payload.Total == nil {
+		return nil, Fail(CodeBroken, "TikTok's comments response has no comments field")
+	}
+
+	var comments []tiktokComment
+	if payload.Comments != nil {
+		comments = *payload.Comments
+	}
+
 	var items []Item
 
 	// The most liked first (last30days _normalize_comments, tiktok.py:746-751).
-	slices.SortStableFunc(payload.Comments, func(a, b tiktokComment) int {
+	slices.SortStableFunc(comments, func(a, b tiktokComment) int {
 		x, _ := countOf(a.Likes)
 		y, _ := countOf(b.Likes)
 
 		return cmp.Compare(y, x)
 	})
 
-	for _, c := range payload.Comments {
+	for _, c := range comments {
 		text := strings.TrimSpace(c.Text)
 		if c.CID == "" || strings.Trim(c.CID, "0123456789") != "" || text == "" {
 			continue

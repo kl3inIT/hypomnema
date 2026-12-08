@@ -137,8 +137,12 @@ func HTTPFailure(status int, header http.Header, now time.Time) *SourceError {
 		return Fail(CodeNeedLogin, "%s", detail)
 	case http.StatusForbidden:
 		return Fail(CodeRefused, "%s", detail)
-	case http.StatusNotFound, http.StatusGone:
+	case http.StatusNotFound:
 		return Fail(CodeNotFound, "%s", detail)
+	case http.StatusGone:
+		// 410 Gone means the endpoint itself was discontinued, not that the query has no match:
+		// classify as broken so fallback backends still run (treg application/call/route.py:305-308, #2384).
+		return Fail(CodeBroken, "%s", detail)
 	case http.StatusTooManyRequests:
 		f := Fail(CodeRateLimited, "%s", detail)
 		if wait, ok := retryAfter(header, now); ok {
