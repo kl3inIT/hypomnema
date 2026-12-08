@@ -295,11 +295,10 @@ func (s *server) publishBranch(ctx context.Context) (any, error) {
 	poll := time.NewTicker(s.poll)
 	defer poll.Stop()
 	for {
+		// A read that fails (the reply being renamed into place on Windows)
+		// is tried again on the next poll.
 		result, done, err := bridge.Published(s.dir, id)
-		if err != nil {
-			return nil, err
-		}
-		if done {
+		if err == nil && done {
 			return toolsmcp.Text(result.Message, result.Failed), nil
 		}
 		select {
