@@ -468,7 +468,7 @@ func (q *Queries) GetLiveNodeTokenByHash(ctx context.Context, tokenHash string) 
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only, unavailable_reason FROM nodes WHERE id = ?1
+SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only, unavailable_reason, workers_cpu_percent, workers_memory_bytes, recent_stats FROM nodes WHERE id = ?1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -529,6 +529,9 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.BootID,
 		&i.NamedOnly,
 		&i.UnavailableReason,
+		&i.WorkersCpuPercent,
+		&i.WorkersMemoryBytes,
+		&i.RecentStats,
 	)
 	return i, err
 }
@@ -1030,7 +1033,7 @@ func (q *Queries) ListNodeTokens(ctx context.Context, nodeID string) ([]NodeToke
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only, unavailable_reason FROM nodes WHERE status <> 'deleted' ORDER BY name
+SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only, unavailable_reason, workers_cpu_percent, workers_memory_bytes, recent_stats FROM nodes WHERE status <> 'deleted' ORDER BY name
 `
 
 // Every node that has not been removed.
@@ -1098,6 +1101,67 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.BootID,
 			&i.NamedOnly,
 			&i.UnavailableReason,
+			&i.WorkersCpuPercent,
+			&i.WorkersMemoryBytes,
+			&i.RecentStats,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentActiveDispatches = `-- name: ListRecentActiveDispatches :many
+SELECT node_id, created_at, cpu_millis, memory_bytes
+FROM dispatches WHERE created_at > ?1 AND status IN (/*SLICE:statuses*/?)
+`
+
+type ListRecentActiveDispatchesParams struct {
+	Since    int64
+	Statuses []string
+}
+
+type ListRecentActiveDispatchesRow struct {
+	NodeID      string
+	CreatedAt   int64
+	CpuMillis   int64
+	MemoryBytes int64
+}
+
+// The unsettled Dispatches made since a time, with their requests (issue #2287 part 5): placement counts each at its
+// estimate until its node has measured a whole StatsWindow after it was made.
+func (q *Queries) ListRecentActiveDispatches(ctx context.Context, arg ListRecentActiveDispatchesParams) ([]ListRecentActiveDispatchesRow, error) {
+	query := listRecentActiveDispatches
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.Statuses) > 0 {
+		for _, v := range arg.Statuses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:statuses*/?", strings.Repeat(",?", len(arg.Statuses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:statuses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentActiveDispatchesRow{}
+	for rows.Next() {
+		var i ListRecentActiveDispatchesRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.CreatedAt,
+			&i.CpuMillis,
+			&i.MemoryBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -1753,18 +1817,22 @@ func (q *Queries) SetNodeRuntimes(ctx context.Context, arg SetNodeRuntimesParams
 const setNodeStats = `-- name: SetNodeStats :execrows
 UPDATE nodes
 SET cpu_percent = ?1, memory_used_bytes = ?2, disk_used_bytes = ?3,
-    load1 = ?4, gpus = ?5, stats_at = ?6
-WHERE id = ?7 AND status <> 'deleted'
+    load1 = ?4, gpus = ?5, stats_at = ?6, workers_cpu_percent = ?7,
+    workers_memory_bytes = ?8, recent_stats = ?9
+WHERE id = ?10 AND status <> 'deleted'
 `
 
 type SetNodeStatsParams struct {
-	CpuPercent      sql.NullFloat64
-	MemoryUsedBytes sql.NullInt64
-	DiskUsedBytes   sql.NullInt64
-	Load1           sql.NullFloat64
-	Gpus            sql.NullString
-	Now             sql.NullInt64
-	ID              string
+	CpuPercent         sql.NullFloat64
+	MemoryUsedBytes    sql.NullInt64
+	DiskUsedBytes      sql.NullInt64
+	Load1              sql.NullFloat64
+	Gpus               sql.NullString
+	Now                sql.NullInt64
+	WorkersCpuPercent  sql.NullFloat64
+	WorkersMemoryBytes sql.NullInt64
+	RecentStats        sql.NullString
+	ID                 string
 }
 
 func (q *Queries) SetNodeStats(ctx context.Context, arg SetNodeStatsParams) (int64, error) {
@@ -1775,6 +1843,9 @@ func (q *Queries) SetNodeStats(ctx context.Context, arg SetNodeStatsParams) (int
 		arg.Load1,
 		arg.Gpus,
 		arg.Now,
+		arg.WorkersCpuPercent,
+		arg.WorkersMemoryBytes,
+		arg.RecentStats,
 		arg.ID,
 	)
 	if err != nil {

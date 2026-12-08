@@ -155,7 +155,7 @@ func (a *appStatus) set(cli AppCLI) {
 }
 
 // run writes the file at once and then whenever it changed, until ctx ends. A write that fails is said to warn once,
-// and tried again at the next turn: transient write or rename errors do not stop status updates.
+// and tried again at the next turn: Windows refuses a rename over a file another process holds for a moment.
 func (a *appStatus) run(ctx context.Context, warn func(error)) {
 	if a == nil {
 		return
@@ -168,7 +168,7 @@ func (a *appStatus) run(ctx context.Context, warn func(error)) {
 
 	for {
 		err := a.write()
-		if err != nil && !failing && warn != nil {
+		if err != nil && !failing {
 			warn(err)
 		}
 

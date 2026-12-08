@@ -678,7 +678,8 @@ jobs:
 
   # The Windows app (issue #2298): its unit tests, the installer, and a smoke run of the built app against the control
   # plane with its web client (web/tests/server, with Web build's dist), as OpenClaw's linux-app.yml
-  # test-windows-power job tests and packages its Tauri app.
+  # test-windows-power job tests and packages its Tauri app. The app carries the Node (issue #2365): the job builds
+  # it, and the smoke test pairs it with that control plane.
   windows:
     name: Windows app
     needs: [changes, web-build]
@@ -705,6 +706,20 @@ jobs:
             apps/windows/src-tauri/target
           key: windows-app-${{ runner.os }}-${{ hashFiles('apps/windows/src-tauri/Cargo.lock') }}
           restore-keys: windows-app-${{ runner.os }}-
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      # The Node the app carries as its externalBin (issue #2365), built as deploy/release/release-node.sh builds the
+      # release's; tauri-build needs it before any cargo command.
+      - name: Build the Node the app carries
+        working-directory: ${{ github.workspace }}
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $version = git describe --tags --always
+          go build -trimpath -ldflags "-s -w -X github.com/kl3inIT/hypomnema/internal/shared/platform.Version=$version" -o apps/windows/src-tauri/binaries/hypomnema-node-x86_64-pc-windows-msvc.exe ./cmd/hypomnema-node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Format and lint
         run: |
           cargo fmt --check
@@ -738,10 +753,6 @@ jobs:
         with:
           name: ci-web-dist
           path: web/dist
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
       - name: Build the control plane with the web client
         working-directory: ${{ github.workspace }}
         run: |

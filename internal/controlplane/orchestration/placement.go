@@ -53,6 +53,10 @@ type nodeLoad struct {
 	active int
 	// requested is the sum of the requests of its unsettled Dispatches (issue #731).
 	requested request
+	// recent are its kept heartbeats, and pending the estimates of its workers its stats do not show yet (issue #2287
+	// part 5; load.go).
+	recent  []loadSample
+	pending usage
 }
 
 // request is what a Dispatch asks of a node: CPU in thousandths of a core,
@@ -121,6 +125,14 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		return nil, err
 	}
 
+	// A worker made before this is either measured by now or on a node whose stats are stale.
+	recent, err := q.ListRecentActiveDispatches(ctx, store.ListRecentActiveDispatchesParams{
+		Statuses: activeDispatchStatuses(), Since: now - (NodeStatsExpire + StatsWindow).Milliseconds(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing recent active dispatches: %w", err)
+	}
+
 	p := &placement{failed: failed,
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
@@ -159,7 +171,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 	}
 
 	for _, row := range nodes {
-		n := &nodeLoad{row: row}
+		n := &nodeLoad{row: row, recent: recentOf(row)}
 		if err := json.Unmarshal([]byte(row.Runtimes), &n.runtimes); err != nil {
 			return nil, fmt.Errorf("decoding the runtimes of node %s: %w", row.ID, err)
 		}
@@ -191,6 +203,12 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		if n, ok := p.nodes[l.NodeID]; ok {
 			n.active = int(l.N)
 			n.requested = request{cpuMillis: l.CpuMillis, memoryBytes: l.MemoryBytes}
+		}
+	}
+
+	for _, d := range recent {
+		if n, ok := p.nodes[d.NodeID]; ok {
+			n.pend(d.CreatedAt, request{cpuMillis: d.CpuMillis, memoryBytes: d.MemoryBytes})
 		}
 	}
 
@@ -682,8 +700,8 @@ func (p *placement) accountUsable(runtime, id string) (usable, cooling bool) {
 // scores, as Kubernetes filters with NodeResourcesFit before scoring
 // (helper/resource_fit.go:136-145) and Nomad ranks only Ready() nodes
 // (structs.go:2168-2170). The filter is checkNode, the fit by requests among
-// it; a node low on memory is skipped (lowMemory). The highest-ranked node
-// wins (better).
+// it; a node low on memory (lowMemory) or busy by its measured load (busy) is
+// skipped. The highest-ranked node wins (better).
 //
 // A node where the Task's start failed lately is skipped while another node
 // could run it, even one that is full now, for which the Task then waits
@@ -697,7 +715,8 @@ func (p *placement) pickNode(runtime string, host where, avoided map[string]avoi
 
 	for _, n := range p.order {
 		if !n.chooses(host) || !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid ||
-			n.row.WorktreeRoot.String == "" || p.lowMemory(n) || (skipFailed && avoided[n.row.ID].startFailed) {
+			n.row.WorktreeRoot.String == "" || p.lowMemory(n) || p.busy(n, host.req) ||
+			(skipFailed && avoided[n.row.ID].startFailed) {
 			continue
 		}
 
@@ -819,6 +838,16 @@ func (p *placement) lowMemory(n *nodeLoad) bool {
 func (p *placement) anyLowMemory(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
 		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && p.lowMemory(n)
+	})
+}
+
+// anyBusy reports whether a node with a worktree root could take a new
+// Conversation of the runtime but for its measured load: one low on memory
+// says so instead, as it frees by nothing Hypomnema does.
+func (p *placement) anyBusy(runtime string, w where) bool {
+	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && !p.lowMemory(n) &&
+			p.busy(n, w.req)
 	})
 }
 
@@ -976,6 +1005,7 @@ func (p *placement) take(nodeID, group string, r request) {
 	if n, ok := p.nodes[nodeID]; ok {
 		n.active++
 		n.requested = n.requested.plus(r)
+		n.pend(p.now, r)
 	}
 }
 
@@ -985,7 +1015,9 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 		stats = &SystemStats{
 			CPUPercent: n.row.CpuPercent.Float64, MemoryUsedBytes: n.row.MemoryUsedBytes.Int64,
 			DiskUsedBytes: n.row.DiskUsedBytes.Int64, Load1: n.row.Load1.Float64, At: millis(n.row.StatsAt.Int64),
+			WorkersCPUPercent: ptrFloat(n.row.WorkersCpuPercent), WorkersMemoryBytes: ptrInt(n.row.WorkersMemoryBytes),
 		}
+		stats.OthersCPUPercent, stats.OthersMemoryBytes = othersOut(n.row)
 
 		// A list that does not decode is dropped: the rest of the measurement still stands.
 		if n.row.Gpus.Valid {

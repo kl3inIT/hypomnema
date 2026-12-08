@@ -978,17 +978,20 @@ func TestRevokedTokenEndsTheConnection(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status)
 }
 
-// Scenario: a heartbeat carries what the node measured. The control plane
-// shows it; a heartbeat whose measurement cannot be true is still answered,
-// and the measurement before it stays.
+// Scenario: a heartbeat carries what the node measured, with what its workers
+// use (issue #2287). The control plane shows it, and what the node's other
+// processes use; a heartbeat whose measurement cannot be true is still
+// answered, and the measurement before it stays.
 func TestHeartbeatCarriesTheNodesMeasurement(t *testing.T) {
 	t.Parallel()
 
 	p := newPlane(t)
 	conn := p.connect()
 
+	workersCPU, workersMemory := 30.0, int64(1<<30)
 	p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{Stats: &nodeproto.SystemStats{
 		CPUPercent: 42, MemoryUsedBytes: 3 << 30, DiskUsedBytes: 20 << 30, Load1: 1.5,
+		WorkersCPUPercent: &workersCPU, WorkersMemoryBytes: &workersMemory,
 	}})
 	p.next(conn, nodeproto.TypeHeartbeatAck)
 
@@ -1002,6 +1005,9 @@ func TestHeartbeatCarriesTheNodesMeasurement(t *testing.T) {
 	assert.Equal(t, int64(3<<30), n.Stats.MemoryUsedBytes)
 	assert.Equal(t, int64(20<<30), n.Stats.DiskUsedBytes)
 	assert.InDelta(t, 1.5, n.Stats.Load1, 0)
+	require.NotNil(t, n.Stats.OthersCPUPercent)
+	assert.InDelta(t, 12, *n.Stats.OthersCPUPercent, 1e-9)
+	assert.Equal(t, int64(2<<30), *n.Stats.OthersMemoryBytes)
 }
 
 // Scenario: a node still below its disk floor after trimming says so in its heartbeats (issue #1017). The owner is

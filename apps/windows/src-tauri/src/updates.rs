@@ -7,7 +7,7 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
@@ -391,14 +391,23 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
 
     let handle = app.clone();
     // Installation may block or ask the main thread for native platform work (OpenClaw updater.rs:298).
-    std::thread::spawn(move || match update.install(&bytes) {
-        Ok(()) => handle.restart(),
-        Err(error) => {
-            let state = handle.state::<UpdateState>();
-            *state.pending.lock().expect("pending update") =
-                Some(PendingUpdate::Ready { update, bytes });
-            state.busy.store(false, Ordering::SeqCst);
-            state.set_status(&handle, UpdateStatus::error(error.to_string()));
+    // Stop the bundled Node before NSIS replaces its binary.
+    std::thread::spawn(move || {
+        if let Some(s) = handle.try_state::<Arc<crate::node::Supervisor>>() {
+            s.shutdown();
+        }
+        match update.install(&bytes) {
+            Ok(()) => handle.restart(),
+            Err(error) => {
+                if let Some(s) = handle.try_state::<Arc<crate::node::Supervisor>>() {
+                    s.start_if_wanted();
+                }
+                let state = handle.state::<UpdateState>();
+                *state.pending.lock().expect("pending update") =
+                    Some(PendingUpdate::Ready { update, bytes });
+                state.busy.store(false, Ordering::SeqCst);
+                state.set_status(&handle, UpdateStatus::error(error.to_string()));
+            }
         }
     });
     Ok(())

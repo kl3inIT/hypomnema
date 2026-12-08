@@ -940,6 +940,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeStats/load1`.
             public var load1: Swift.Double
+            /// The share of all CPUs the machine's processes other than its Hypomnema workers use, 0 to 100: the CPU in use less what the workers' slice used (issue #2287). Left out for a node that does not measure its workers.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeStats/others_cpu_percent`.
+            public var othersCpuPercent: Swift.Double?
+            /// The memory the machine's processes other than its Hypomnema workers use: the memory in use less the workers' slice's, never below 0 (issue #2287). Left out for a node that does not measure its workers.
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeStats/others_memory_bytes`.
+            public var othersMemoryBytes: Swift.Int64?
             /// The machine's GPUs, by index. Left out for a machine that has none or whose node reads none.
             ///
             /// - Remark: Generated from `#/components/schemas/NodeStats/gpus`.
@@ -953,6 +961,8 @@ extension Components {
             ///   - memoryUsedBytes:
             ///   - diskUsedBytes: Of the volume that holds the worktree root.
             ///   - load1: The one-minute load average; zero where the system has none.
+            ///   - othersCpuPercent: The share of all CPUs the machine's processes other than its Hypomnema workers use, 0 to 100: the CPU in use less what the workers' slice used (issue #2287). Left out for a node that does not measure its workers.
+            ///   - othersMemoryBytes: The memory the machine's processes other than its Hypomnema workers use: the memory in use less the workers' slice's, never below 0 (issue #2287). Left out for a node that does not measure its workers.
             ///   - gpus: The machine's GPUs, by index. Left out for a machine that has none or whose node reads none.
             ///   - at:
             public init(
@@ -960,6 +970,8 @@ extension Components {
                 memoryUsedBytes: Swift.Int64,
                 diskUsedBytes: Swift.Int64,
                 load1: Swift.Double,
+                othersCpuPercent: Swift.Double? = nil,
+                othersMemoryBytes: Swift.Int64? = nil,
                 gpus: [Components.Schemas.NodeGPU]? = nil,
                 at: Foundation.Date
             ) {
@@ -967,6 +979,8 @@ extension Components {
                 self.memoryUsedBytes = memoryUsedBytes
                 self.diskUsedBytes = diskUsedBytes
                 self.load1 = load1
+                self.othersCpuPercent = othersCpuPercent
+                self.othersMemoryBytes = othersMemoryBytes
                 self.gpus = gpus
                 self.at = at
             }
@@ -975,6 +989,8 @@ extension Components {
                 case memoryUsedBytes = "memory_used_bytes"
                 case diskUsedBytes = "disk_used_bytes"
                 case load1
+                case othersCpuPercent = "others_cpu_percent"
+                case othersMemoryBytes = "others_memory_bytes"
                 case gpus
                 case at
             }

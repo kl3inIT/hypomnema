@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"sync"
+	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -11,6 +13,7 @@ import (
 	"github.com/shirou/gopsutil/v4/mem"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -65,6 +68,55 @@ func MeasureSystem(ctx context.Context, worktreeRoot string) *nodeproto.SystemSt
 	}
 
 	return &out
+}
+
+// WorkersMeter adds to each heartbeat's measurement what the node's workers use together, read from their slice's
+// cgroup (issue #2287 part 5), so the control plane tells its own workers apart from the machine's other processes,
+// as koordlet reports pods' use beside the node's. A node whose workers run outside a slice (no systemd, macOS,
+// Windows) has no Dir and says nothing of them.
+type WorkersMeter struct {
+	// Dir is the slice's cgroup directory; CPUs the machine's CPUs.
+	Dir  string
+	CPUs int
+	// Now is the clock; nil: time.Now.
+	Now func() time.Time
+
+	mu       sync.Mutex
+	lastUsec int64
+	lastAt   time.Time
+}
+
+// Measure adds the workers' memory in use and, from the second call, their CPU since the call before as a share of
+// all CPUs; nothing when the slice cannot be read.
+func (m *WorkersMeter) Measure(st *nodeproto.SystemStats) {
+	if m == nil || m.Dir == "" || st == nil || m.CPUs <= 0 {
+		return
+	}
+
+	usec, memory, err := memlimit.SliceUsage(m.Dir)
+	if err != nil {
+		return
+	}
+
+	now := time.Now
+	if m.Now != nil {
+		now = m.Now
+	}
+
+	at := now()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	st.WorkersMemoryBytes = &memory
+
+	// A slice made again starts its count at 0 again: that heartbeat says no CPU.
+	if wall := at.Sub(m.lastAt).Microseconds(); !m.lastAt.IsZero() && wall > 0 && usec >= m.lastUsec {
+		cpu := min(float64(usec-m.lastUsec)/float64(wall*int64(m.CPUs))*100, 100)
+		st.WorkersCPUPercent = &cpu
+	}
+
+	m.lastUsec, m.lastAt = usec, at
 }
 
 func clampInt64(v uint64) int64 {

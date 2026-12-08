@@ -5,9 +5,14 @@
 //! The app bundles only its connection page; the product's UI is always the server's, reached as `web/` reaches
 //! it, through the Client API and its session cookie. Laid out after OpenClaw's Tauri app
 //! (`apps/linux/src-tauri`): a remote dashboard in the main webview, a tray with Open and Quit, and a window
-//! that hides on close.
+//! that hides on close. The app carries the Node (`node.rs`), which keeps running while the window is closed.
 
+#[cfg(target_os = "windows")]
+mod job;
 mod navigation;
+mod node;
+mod node_state;
+mod pairing;
 mod server;
 mod session;
 mod tray;
@@ -19,7 +24,8 @@ use navigation::{Decision, NewWindow, Policy};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
@@ -395,6 +401,100 @@ fn show_bundled_tab(app: &AppHandle, hash: &str) {
     }
 }
 
+/// Pairs this computer as a node of the current server, signed in as the owner: no token is shown or copied (the
+/// architect's answer 2 on #2266). Without a session, the Connection window opens to sign in first.
+async fn pair_this_computer(app: AppHandle) {
+    let supervisor = app.state::<Arc<node::Supervisor>>().inner().clone();
+    if !supervisor.begin_pairing() {
+        return;
+    }
+    let saved = session::load_registry().and_then(|registry| match registry.current_server() {
+        Some(server) => session::load(&server.origin),
+        None => Ok(None),
+    });
+    let result = match saved {
+        Ok(Some(saved)) => {
+            let name = node_state::node_name(std::env::var("COMPUTERNAME").ok().as_deref());
+            match pairing::pair(&saved, &name).await {
+                Ok(paired) => {
+                    let paired_with = supervisor.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        paired_with.pair(&saved.origin, &paired.token)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+                }
+                Err(error) => Err(error),
+            }
+        }
+        Ok(None) => {
+            show_connection(&app);
+            Err("Sign in as the owner to the server this computer will work for.".to_string())
+        }
+        Err(error) => Err(error),
+    };
+    supervisor.end_pairing(result.err());
+}
+
+/// The web client's Machines page, where the node this computer was paired as is listed.
+fn open_machines(app: &AppHandle) {
+    let Some(page) = app
+        .state::<AppState>()
+        .server()
+        .and_then(|server| server.join("settings/machines").ok())
+    else {
+        show_connection(app);
+        return;
+    };
+    show_main(app);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.navigate(page);
+    }
+}
+
+/// The tray's Node actions; each that waits on the Node runs off the main thread.
+fn node_action(app: &AppHandle, id: &str) {
+    let supervisor = app.state::<Arc<node::Supervisor>>().inner().clone();
+    match id {
+        node_state::PAIR_ID => {
+            tauri::async_runtime::spawn(pair_this_computer(app.clone()));
+        }
+        node_state::STOP_ID => {
+            std::thread::spawn(move || supervisor.stop());
+        }
+        node_state::START_ID => {
+            std::thread::spawn(move || supervisor.start());
+        }
+        node_state::MACHINES_ID => open_machines(app),
+        _ => {}
+    }
+}
+
+/// Quit: the Node and what it started end before the app does, as OpenClaw's desktop node ends with its app
+/// (`desktop_node_process.rs`, `stop`).
+fn quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        app.state::<Arc<node::Supervisor>>().shutdown();
+        app.exit(0);
+    });
+}
+
+/// Follows the Node and shows its rows in the tray when they change.
+fn follow_node(app: AppHandle, supervisor: Arc<node::Supervisor>) {
+    std::thread::spawn(move || {
+        let mut shown = Vec::new();
+        loop {
+            let rows = supervisor.tick();
+            if rows != shown {
+                tray::update(&app, rows.clone());
+                shown = rows;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
 fn main() {
     tauri::Builder::default()
         // A second launch shows the running app's window instead of a second tray icon.
@@ -425,13 +525,18 @@ fn main() {
                 .center()
                 .build()?;
             guard(app.handle(), &window)?;
-            let tray_handles = tray::build(app)?;
+            let home = node::home().ok_or("LOCALAPPDATA is not set.")?;
+            let supervisor = Arc::new(node::Supervisor::new(node::executable()?, home));
+            supervisor.start_if_wanted();
+            let tray_handles = tray::build(app, &supervisor.tick())?;
             app.manage(tray_handles);
+            app.manage(supervisor.clone());
+            follow_node(app.handle().clone(), supervisor);
             updates::start_background_loop(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            // Closing the window keeps the app in the tray (OpenClaw main.rs, CloseRequested).
+            // Closing the window keeps the app in the tray, and the Node running (OpenClaw main.rs, CloseRequested).
             tauri::WindowEvent::CloseRequested { api, .. } if window.label() == MAIN => {
                 api.prevent_close();
                 let _ = window.hide();

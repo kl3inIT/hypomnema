@@ -867,6 +867,31 @@ test("a machine whose workers' memory is not limited says why", async () => {
   expect(await machine("older")).not.toHaveTextContent("Memory not limited")
 })
 
+// Scenario: a machine that measures its workers says what its other processes use beside them, the share of a CI
+// runner or a local model that keeps new work away (issue #2287); one that does not measure them says nothing of it.
+test("a machine says what its other processes use", async () => {
+  nodesServer([
+    node("shared", {
+      stats: {
+        cpu_percent: 70,
+        memory_used_bytes: 10 * 2 ** 30,
+        disk_used_bytes: 50 * 2 ** 30,
+        load1: 0.4,
+        others_cpu_percent: 52.4,
+        others_memory_bytes: 6 * 2 ** 30,
+        at: "2026-11-10T10:00:00Z",
+      },
+    }),
+    node("plain"),
+  ])
+  await open()
+
+  const shared = await machine("shared")
+  expect(shared).toHaveTextContent("Others 52%")
+  expect(shared).toHaveTextContent("Others 6.0 GiB")
+  expect(await machine("plain")).not.toHaveTextContent("Others")
+})
+
 // Scenario: one node runs its workers with their temp directory as /tmp, one cannot and says why, and one of an
 // earlier release says nothing (issue #895). Only the one that cannot says so, with its reason.
 test("a machine whose workers' temp isolation is off says why", async () => {

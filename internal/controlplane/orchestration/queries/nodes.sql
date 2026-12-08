@@ -54,7 +54,8 @@ UPDATE nodes SET tools = @tools WHERE id = @id AND status <> 'deleted';
 -- name: SetNodeStats :execrows
 UPDATE nodes
 SET cpu_percent = @cpu_percent, memory_used_bytes = @memory_used_bytes, disk_used_bytes = @disk_used_bytes,
-    load1 = @load1, gpus = @gpus, stats_at = @now
+    load1 = @load1, gpus = @gpus, stats_at = @now, workers_cpu_percent = @workers_cpu_percent,
+    workers_memory_bytes = @workers_memory_bytes, recent_stats = @recent_stats
 WHERE id = @id AND status <> 'deleted';
 
 -- name: SetNodeMaxDispatches :execrows
@@ -127,6 +128,12 @@ SELECT count(*) FROM dispatches WHERE node_id = @node_id AND status IN (sqlc.sli
 SELECT node_id, count(*) AS n, CAST(sum(cpu_millis) AS INTEGER) AS cpu_millis,
        CAST(sum(memory_bytes) AS INTEGER) AS memory_bytes
 FROM dispatches WHERE status IN (sqlc.slice(statuses)) GROUP BY node_id;
+
+-- name: ListRecentActiveDispatches :many
+-- The unsettled Dispatches made since a time, with their requests (issue #2287 part 5): placement counts each at its
+-- estimate until its node has measured a whole StatsWindow after it was made.
+SELECT node_id, created_at, cpu_millis, memory_bytes
+FROM dispatches WHERE created_at > @since AND status IN (sqlc.slice(statuses));
 
 -- name: ListAccountsInWorkers :many
 -- The accounts the unsettled Dispatches of a runtime's Conversations run under, one row per Dispatch (issue #1956): an

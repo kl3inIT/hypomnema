@@ -66,7 +66,8 @@ func probe(ctx context.Context, root string, uid int,
 			".service has: " + strings.TrimSpace(string(raw)) + ")"}
 	}
 
-	l := Limit{SystemdRun: systemdRun, Systemctl: systemctl, Busctl: busctl, OOMPolicy: true}
+	l := Limit{SystemdRun: systemdRun, Systemctl: systemctl, Busctl: busctl, OOMPolicy: true,
+		Slice: filepath.Join(manager, SlicePath(nodeproto.WorkerSlice))}
 
 	// A scope that runs true proves the whole way: the user bus, the slice and the policy.
 	scope := func(l Limit) error {

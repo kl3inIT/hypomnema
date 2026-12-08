@@ -398,6 +398,14 @@ const (
 	// is sure to free the memory, so it is escalated after UnplaceableAfter
 	// like ReasonNoNode.
 	ReasonNodesLowMemory = "nodes_low_memory"
+	// ReasonNodesBusy: a node could run the Task and would fit its request,
+	// but every such node is busy by what it measured, its own workers' and
+	// other processes' use, over LoadCPUThreshold or LoadMemoryThreshold with
+	// the Task's estimate, or its stats are NodeStatsExpire old (issue #2287
+	// part 5; Koordinator's "node(s) %s usage exceed threshold" and
+	// "nodeMetric expired", loadaware/load_aware.go:48-49). Like
+	// ReasonNodesFull it resolves by itself and is not escalated.
+	ReasonNodesBusy = "nodes_busy"
 )
 
 // Escalation is one thing the reaper or the scheduler found.

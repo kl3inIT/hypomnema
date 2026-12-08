@@ -451,7 +451,8 @@ func toNodeStats(s *orchestration.SystemStats) *openapi.NodeStats {
 
 	out := &openapi.NodeStats{
 		CpuPercent: float32(s.CPUPercent), MemoryUsedBytes: s.MemoryUsedBytes, DiskUsedBytes: s.DiskUsedBytes,
-		Load1: float32(s.Load1), At: s.At,
+		Load1: float32(s.Load1), At: s.At, OthersCpuPercent: float32Ptr(s.OthersCPUPercent),
+		OthersMemoryBytes: s.OthersMemoryBytes,
 	}
 
 	if len(s.GPUs) > 0 {

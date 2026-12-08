@@ -49,14 +49,44 @@ export function IndicatorDot({ node }: { node: Node }) {
   )
 }
 
-// MemoryCell is the memory in use of the machine's total, and, for a node whose workers run without a memory
-// ceiling, why (issue #1313).
+// othersHint says what "Others" counts: what placement takes as the machine's own load beside its workers'.
+const othersHint =
+  "Used by the machine's processes Hypomnema did not start, such as a CI runner or a local model; new work goes elsewhere when the machine is busy."
+
+// Others is what the machine's other processes use, under its meter (issue #2287), as Koordinator tells a node's
+// system usage apart from its pods'; nothing for a node that does not measure its workers.
+function Others({ children }: { children: ReactNode }) {
+  return (
+    <div className="truncate text-muted-foreground tabular-nums" title={othersHint}>
+      Others {children}
+    </div>
+  )
+}
+
+// CpuCell is the CPU in use, and what of it the machine's other processes use.
+export function CpuCell({ node }: { node: Node }) {
+  const { stats } = node
+  if (!stats) return <span className="text-muted-foreground">—</span>
+
+  return (
+    <div className="min-w-0 space-y-1 text-xs">
+      <Meter label="CPU" value={stats.cpu_percent} connected={node.connected} />
+      {stats.others_cpu_percent !== undefined && (
+        <Others>{Math.round(stats.others_cpu_percent)}%</Others>
+      )}
+    </div>
+  )
+}
+
+// MemoryCell is the memory in use of the machine's total, what of it the machine's other processes use, and, for a
+// node whose workers run without a memory ceiling, why (issue #1313).
 export function MemoryCell({ node }: { node: Node }) {
   const value = memoryPercent(node)
   const notLimited = memoryNotLimited(node)
   if (value === undefined && notLimited === undefined) {
     return <span className="text-muted-foreground">—</span>
   }
+  const others = node.stats?.others_memory_bytes
 
   return (
     <div className="min-w-0 space-y-1 text-xs">
@@ -70,6 +100,7 @@ export function MemoryCell({ node }: { node: Node }) {
           />
         </WithAmount>
       )}
+      {value !== undefined && others !== undefined && <Others>{gib(others)}</Others>}
       {notLimited !== undefined && (
         <div className="truncate text-needs-you" title={notLimited}>
           Memory not limited: {notLimited}

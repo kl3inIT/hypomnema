@@ -1195,6 +1195,9 @@ type Node struct {
 	BootID              string
 	NamedOnly           int64
 	UnavailableReason   sql.NullString
+	WorkersCpuPercent   sql.NullFloat64
+	WorkersMemoryBytes  sql.NullInt64
+	RecentStats         sql.NullString
 }
 
 type NodeToken struct {
