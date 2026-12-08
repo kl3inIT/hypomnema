@@ -11,6 +11,7 @@ mod navigation;
 mod server;
 mod session;
 mod tray;
+mod updates;
 #[cfg(target_os = "windows")]
 mod webview2;
 
@@ -215,6 +216,7 @@ struct Overview {
     status: Status,
     /// The window is on its way to the server.
     opened: bool,
+    update: updates::UpdateStatus,
 }
 
 async fn overview(app: &AppHandle, open: bool) -> Result<Overview, String> {
@@ -256,6 +258,7 @@ async fn overview(app: &AppHandle, open: bool) -> Result<Overview, String> {
         servers,
         status,
         opened,
+        update: app.state::<updates::UpdateState>().status(),
     })
 }
 
@@ -340,6 +343,26 @@ async fn remove_server(app: AppHandle, origin: String) -> Result<Overview, Strin
     overview(&app, false).await
 }
 
+/// Checks the fixed-tag `windows-stable` feed now for a newer Windows release.
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> Result<updates::UpdateStatus, String> {
+    updates::check(&app, true)
+        .await
+        .ok_or_else(|| "An update check is already running.".to_string())
+}
+
+/// Downloads the available update, emitting progress events until it is ready to install.
+#[tauri::command]
+async fn download_update(app: AppHandle) -> Result<updates::UpdateStatus, String> {
+    updates::download(&app).await
+}
+
+/// Quits the app, installs the downloaded update, and reopens on the new version.
+#[tauri::command]
+fn install_update(app: AppHandle) -> Result<(), String> {
+    updates::install(&app)
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.show();
@@ -350,14 +373,23 @@ fn show_main(app: &AppHandle) {
 
 /// The tray's Connection…: the main window shows the bundled Connection window again.
 fn show_connection(app: &AppHandle) {
+    show_bundled_tab(app, "connection");
+}
+
+/// Opens the bundled Connection window directly on the About tab (for the tray's update notice).
+fn show_about(app: &AppHandle) {
+    show_bundled_tab(app, "about");
+}
+
+fn show_bundled_tab(app: &AppHandle, hash: &str) {
     show_main(app);
     if let Some(window) = app.get_webview_window(MAIN) {
-        let page = if cfg!(target_os = "windows") {
-            "http://tauri.localhost/index.html#connection"
+        let base = if cfg!(target_os = "windows") {
+            "http://tauri.localhost/index.html"
         } else {
-            "tauri://localhost/index.html#connection"
+            "tauri://localhost/index.html"
         };
-        if let Ok(url) = Url::parse(page) {
+        if let Ok(url) = Url::parse(&format!("{base}#{hash}")) {
             let _ = window.navigate(url);
         }
     }
@@ -370,7 +402,9 @@ fn main() {
             show_main(app)
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
+        .manage(updates::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             connection,
             resume,
@@ -378,7 +412,10 @@ fn main() {
             sign_in,
             open_server,
             sign_out,
-            remove_server
+            remove_server,
+            check_for_updates,
+            download_update,
+            install_update
         ])
         .setup(|app| {
             let window = window_builder(app.handle(), MAIN, WebviewUrl::App("index.html".into()))
@@ -388,7 +425,9 @@ fn main() {
                 .center()
                 .build()?;
             guard(app.handle(), &window)?;
-            tray::build(app)?;
+            let tray_handles = tray::build(app)?;
+            app.manage(tray_handles);
+            updates::start_background_loop(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| match event {

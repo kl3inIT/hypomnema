@@ -264,6 +264,7 @@ type BotAsk struct {
 	State     string
 	CreatedAt int64
 	SettledAt sql.NullInt64
+	RowSeq    sql.NullInt64
 }
 
 type BotLookAround struct {

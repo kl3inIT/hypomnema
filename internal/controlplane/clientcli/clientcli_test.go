@@ -2515,3 +2515,50 @@ func TestAGitLabHostsActionsFromTheCLI(t *testing.T) {
 	_, err = w.cmd(t, "integrations", "actions", "set", "git.company.example:default", "github.pulls.merge", "allow")
 	require.Error(t, err, "a GitLab host has no GitHub action")
 }
+
+// Scenario: a Bot asks another Bot (issue #2250). `chat` prints the ask's row in the asking chat and the question
+// in the work chat in plain words, with its state, not the tags pi reads.
+func TestChatPrintsBotAsks(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+	ctx := t.Context()
+
+	var asker, asked openapi.Bot
+	w.jsonCmd(t, &asked, "", "bots", "set", "vmap")
+	w.jsonCmd(t, &asker, "", "bots", "set", "analyst", "--bots", asked.Id)
+
+	made, err := w.svc.CreateChat(ctx, asker.Id, "Orders")
+	require.NoError(t, err)
+	chatID := made.ID
+
+	ask, _, err := w.svc.AskBot(ctx, chatID, asked.Id, "How many orders shipped?")
+	require.NoError(t, err)
+
+	out, err := w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Asked vmap: How many orders shipped? [pending; answered in chat "+ask.WorkChat+"]")
+	assert.NotContains(t, out, "<bot_question")
+
+	out, err = w.cmd(t, "chat", "--chat", ask.WorkChat, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "analyst asks: How many orders shipped? [pending; asked in chat "+chatID+"]")
+	assert.NotContains(t, out, "<bot_question")
+
+	_, _, err = w.svc.SettleBotAsk(ctx, ask.ID, orchestration.AskAnswered, "42")
+	require.NoError(t, err)
+
+	out, err = w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "[answered; answered in chat "+ask.WorkChat+"]")
+	assert.Contains(t, out, "vmap answered: 42")
+	assert.NotContains(t, out, "<bot_answer")
+
+	_, err = w.svc.DeleteChat(ctx, ask.WorkChat)
+	require.NoError(t, err)
+
+	out, err = w.cmd(t, "chat", "--chat", chatID, "--last", "5")
+	require.NoError(t, err)
+	assert.Contains(t, out, "How many orders shipped? [answered]")
+}

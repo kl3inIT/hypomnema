@@ -136,6 +136,10 @@ func seed(ctx context.Context, path, dir string) (err error) {
 		return err
 	}
 
+	if err := seedAsks(ctx, svc); err != nil {
+		return fmt.Errorf("seeding the asks: %w", err)
+	}
+
 	for _, p := range pages {
 		from := folder
 		if p.dir != "" {
@@ -158,6 +162,45 @@ func seed(ctx context.Context, path, dir string) (err error) {
 
 		by := orchestration.ArtifactMaker{Bot: chat.Bot, Chat: chat.ID}
 		if _, _, err := svc.ShowArtifact(ctx, by, orchestration.ShowArtifact{Title: p.title, Pack: pack}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// seedAsks makes a Bot that may ask another and two chats of it with a question each (issue #2250), made as the
+// control plane makes them: one nothing answers (the control plane here has no pi, so its follower fails it), one answered, settled as the follower settles an ask, with SettleBotAsk.
+func seedAsks(ctx context.Context, svc *orchestration.Service) error {
+	asker, err := svc.PutBot(ctx, orchestration.Bot{Name: "Analyst", Peers: orchestration.PeerList{Every: true}})
+	if err != nil {
+		return err
+	}
+
+	asked, err := svc.PutBot(ctx, orchestration.Bot{Name: "Finance"})
+	if err != nil {
+		return err
+	}
+
+	for _, c := range []struct{ title, question, answer string }{
+		{"Unanswered ask", "How many invoices are overdue?", ""},
+		{"Answered ask", "What was the revenue in November?", "1.2 billion VND"},
+	} {
+		chat, err := svc.CreateChat(ctx, asker.ID, c.title)
+		if err != nil {
+			return err
+		}
+
+		ask, _, err := svc.AskBot(ctx, chat.ID, asked.ID, c.question)
+		if err != nil {
+			return err
+		}
+
+		if c.answer == "" {
+			continue
+		}
+
+		if _, _, err := svc.SettleBotAsk(ctx, ask.ID, orchestration.AskAnswered, c.answer); err != nil {
 			return err
 		}
 	}

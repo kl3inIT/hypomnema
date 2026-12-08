@@ -11,6 +11,11 @@
     "allow-sign-in",
     "allow-open-server",
     "allow-sign-out",
-    "allow-remove-server"
+    "allow-remove-server",
+    "allow-check-for-updates",
+    "allow-download-update",
+    "allow-install-update",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

@@ -7,12 +7,12 @@ and filters jobs by surface (`go`, `web`, and `web_server`, issue #2209):
 Go jobs (`Static`, `Unit`, `Race`) run on Go/shared/migration/OpenAPI/tooling/CI changes;
 web client jobs (`Web checks`, `Web e2e`) run on `web/**`, `api/openapi.yaml`, `Makefile`, or `.github/**` changes;
 `Web e2e (server)` runs on `web/**`, `api/**`, `internal/controlplane/**`, `internal/shared/**`, `go.mod`, `go.sum`, `Makefile`, or `.github/**` changes;
-and `Web build` runs whenever `web`, `web_server` or `windows` is active.
+and `Web build` runs whenever `web`, `web_server`, `macos` or `windows` is active.
 On non-docs pushes to `main` and manual dispatches, every surface runs, except `macos` and `windows`:
 `Mac app` runs only when `apps/macos/**`, `apps/shared/**`, `api/openapi.yaml`, `Makefile` or `ci.yml` changes,
 on `main` too, and on manual dispatches (issue #2316);
 `Windows app` runs only when `apps/windows/**` changes, on `main` too, and on manual dispatches, with `Web build` for the web client it serves (issue #2298).
-`Node on Windows` runs only when `cmd/hypomnema-node/**`, `internal/node/**`, `internal/shared/**`, `internal/e2e/**`, `go.mod`, `go.sum` or `ci.yml` changes, on `main` too, and on manual dispatches (issue #2364); it is not part of `Required`.
+`Node on Windows` runs only when `cmd/hypomnema-node/**`, `internal/node/**`, `internal/shared/**`, `internal/e2e/**`, `go.mod`, `go.sum` or `ci.yml` changes, on `main` too, and on manual dispatches (issues #2364, #2375).
 On pushes to `main` `Changes` diffs the checked-out repository.
 `Required` is the branch protection check. It runs after every check, including
 the Unit, Race and browser matrices. It requires every job whose surface gate is active to succeed

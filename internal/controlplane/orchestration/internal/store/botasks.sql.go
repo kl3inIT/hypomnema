@@ -54,8 +54,18 @@ func (q *Queries) CountPendingBotAsksOfChat(ctx context.Context, fromChat string
 	return count, err
 }
 
+const detachBotAsksOfWorkChat = `-- name: DetachBotAsksOfWorkChat :exec
+UPDATE bot_asks SET work_chat = '' WHERE work_chat = ?1
+`
+
+// A deleted work chat leaves its asks, with no chat (issue #2250): the asking chat's row keeps its state.
+func (q *Queries) DetachBotAsksOfWorkChat(ctx context.Context, workChat string) error {
+	_, err := q.db.ExecContext(ctx, detachBotAsksOfWorkChat, workChat)
+	return err
+}
+
 const getBotAsk = `-- name: GetBotAsk :one
-SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at FROM bot_asks WHERE id = ?1
+SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at, row_seq FROM bot_asks WHERE id = ?1
 `
 
 func (q *Queries) GetBotAsk(ctx context.Context, id string) (BotAsk, error) {
@@ -75,12 +85,13 @@ func (q *Queries) GetBotAsk(ctx context.Context, id string) (BotAsk, error) {
 		&i.State,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.RowSeq,
 	)
 	return i, err
 }
 
 const getPendingBotAskOfPair = `-- name: GetPendingBotAskOfPair :one
-SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at FROM bot_asks WHERE from_chat = ?1 AND to_bot = ?2 AND state = 'pending'
+SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at, row_seq FROM bot_asks WHERE from_chat = ?1 AND to_bot = ?2 AND state = 'pending'
 `
 
 type GetPendingBotAskOfPairParams struct {
@@ -105,12 +116,13 @@ func (q *Queries) GetPendingBotAskOfPair(ctx context.Context, arg GetPendingBotA
 		&i.State,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.RowSeq,
 	)
 	return i, err
 }
 
 const getPendingBotAskOfWorkChat = `-- name: GetPendingBotAskOfWorkChat :one
-SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at FROM bot_asks WHERE work_chat = ?1 AND state = 'pending'
+SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at, row_seq FROM bot_asks WHERE work_chat = ?1 AND state = 'pending'
 `
 
 func (q *Queries) GetPendingBotAskOfWorkChat(ctx context.Context, workChat string) (BotAsk, error) {
@@ -130,6 +142,7 @@ func (q *Queries) GetPendingBotAskOfWorkChat(ctx context.Context, workChat strin
 		&i.State,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.RowSeq,
 	)
 	return i, err
 }
@@ -194,6 +207,33 @@ func (q *Queries) InsertBotAskLine(ctx context.Context, arg InsertBotAskLinePara
 	return seq, err
 }
 
+const insertBotAskRow = `-- name: InsertBotAskRow :one
+INSERT INTO chat_messages (chat_id, role, kind, text, display_text, to_coordinator, created_at)
+VALUES (?1, 'system', 'wake', ?2, ?3, 0, ?4)
+RETURNING seq
+`
+
+type InsertBotAskRowParams struct {
+	ChatID      string
+	Text        string
+	DisplayText sql.NullString
+	Now         int64
+}
+
+// The row of an ask in the asking chat (issue #2250, part 3): a line pi is never given (to_coordinator = 0) that the web
+// shows as the ask, with its state as it is now (ListChatMessages joins bot_asks on row_seq).
+func (q *Queries) InsertBotAskRow(ctx context.Context, arg InsertBotAskRowParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, insertBotAskRow,
+		arg.ChatID,
+		arg.Text,
+		arg.DisplayText,
+		arg.Now,
+	)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
 const isConsultChat = `-- name: IsConsultChat :one
 SELECT consult FROM chats WHERE id = ?1
 `
@@ -206,7 +246,7 @@ func (q *Queries) IsConsultChat(ctx context.Context, id string) (int64, error) {
 }
 
 const latestBotAskOfWorkChat = `-- name: LatestBotAskOfWorkChat :one
-SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at FROM bot_asks WHERE work_chat = ?1 ORDER BY created_at DESC, id DESC LIMIT 1
+SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at, row_seq FROM bot_asks WHERE work_chat = ?1 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
 // The latest ask a work chat answered, settled or not (issue #2250): who asked, for the text of a cut.
@@ -227,6 +267,7 @@ func (q *Queries) LatestBotAskOfWorkChat(ctx context.Context, workChat string) (
 		&i.State,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.RowSeq,
 	)
 	return i, err
 }
@@ -250,34 +291,88 @@ func (q *Queries) LatestChainInput(ctx context.Context, chatID string) (int64, e
 	return seq, err
 }
 
-const listBotAsksOfChat = `-- name: ListBotAsksOfChat :many
-SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at FROM bot_asks WHERE from_chat = ?1 OR work_chat = ?1 ORDER BY created_at, id
+const listChatBotAskLines = `-- name: ListChatBotAskLines :many
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+       bot_asks.id         AS ask_id,
+       bot_asks.from_bot   AS ask_from_bot,
+       bot_asks.from_chat  AS ask_from_chat,
+       bot_asks.to_bot     AS ask_to_bot,
+       bot_asks.work_chat  AS ask_work_chat,
+       bot_asks.state      AS ask_state,
+       bot_asks.question   AS ask_question,
+       bot_asks.settled_at AS ask_settled_at
+FROM bot_asks
+JOIN chat_messages ON chat_messages.chat_id = bot_asks.from_chat AND chat_messages.seq = bot_asks.row_seq
+WHERE bot_asks.from_chat = ?1
+UNION ALL
+SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messages.text, chat_messages.parts, chat_messages.event_seq, chat_messages.delivered_at, chat_messages.created_at, chat_messages.to_coordinator, chat_messages.attachments, chat_messages.approval_id, chat_messages.sender_id, chat_messages.sender_name, chat_messages.read_run, chat_messages.recall, chat_messages.wake_by, chat_messages.wake_todo, chat_messages.via, chat_messages.kind, chat_messages.display_text,
+       bot_asks.id         AS ask_id,
+       bot_asks.from_bot   AS ask_from_bot,
+       bot_asks.from_chat  AS ask_from_chat,
+       bot_asks.to_bot     AS ask_to_bot,
+       bot_asks.work_chat  AS ask_work_chat,
+       bot_asks.state      AS ask_state,
+       bot_asks.question   AS ask_question,
+       bot_asks.settled_at AS ask_settled_at
+FROM bot_asks
+JOIN chat_messages ON chat_messages.chat_id = bot_asks.work_chat AND chat_messages.seq = bot_asks.asked_seq
+WHERE bot_asks.work_chat = ?1
+ORDER BY 1
 `
 
-// The asks made from a chat, or answered in it as the work chat, oldest first.
-func (q *Queries) ListBotAsksOfChat(ctx context.Context, chatID string) ([]BotAsk, error) {
-	rows, err := q.db.QueryContext(ctx, listBotAsksOfChat, chatID)
+type ListChatBotAskLinesRow struct {
+	ChatMessage  ChatMessage
+	AskID        string
+	AskFromBot   string
+	AskFromChat  string
+	AskToBot     string
+	AskWorkChat  string
+	AskState     string
+	AskQuestion  string
+	AskSettledAt sql.NullInt64
+}
+
+// The lines of a chat that show an ask, each with the ask as it stands now (issue #2250): the rows of the asks made from
+// the chat and the question lines of the asks it answers. The stream sends them again when an ask changes. Each half
+// starts from bot_asks by its own index, so a long chat is not read.
+func (q *Queries) ListChatBotAskLines(ctx context.Context, chatID string) ([]ListChatBotAskLinesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatBotAskLines, chatID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []BotAsk{}
+	items := []ListChatBotAskLinesRow{}
 	for rows.Next() {
-		var i BotAsk
+		var i ListChatBotAskLinesRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.FromBot,
-			&i.FromChat,
-			&i.ToBot,
-			&i.WorkChat,
-			&i.Question,
-			&i.AskedSeq,
-			&i.ChainSeq,
-			&i.Answer,
-			&i.AnswerSeq,
-			&i.State,
-			&i.CreatedAt,
-			&i.SettledAt,
+			&i.ChatMessage.Seq,
+			&i.ChatMessage.ChatID,
+			&i.ChatMessage.Role,
+			&i.ChatMessage.Text,
+			&i.ChatMessage.Parts,
+			&i.ChatMessage.EventSeq,
+			&i.ChatMessage.DeliveredAt,
+			&i.ChatMessage.CreatedAt,
+			&i.ChatMessage.ToCoordinator,
+			&i.ChatMessage.Attachments,
+			&i.ChatMessage.ApprovalID,
+			&i.ChatMessage.SenderID,
+			&i.ChatMessage.SenderName,
+			&i.ChatMessage.ReadRun,
+			&i.ChatMessage.Recall,
+			&i.ChatMessage.WakeBy,
+			&i.ChatMessage.WakeTodo,
+			&i.ChatMessage.Via,
+			&i.ChatMessage.Kind,
+			&i.ChatMessage.DisplayText,
+			&i.AskID,
+			&i.AskFromBot,
+			&i.AskFromChat,
+			&i.AskToBot,
+			&i.AskWorkChat,
+			&i.AskState,
+			&i.AskQuestion,
+			&i.AskSettledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -341,7 +436,7 @@ func (q *Queries) ListLinesAfter(ctx context.Context, arg ListLinesAfterParams) 
 }
 
 const listPendingBotAsks = `-- name: ListPendingBotAsks :many
-SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at FROM bot_asks WHERE state = 'pending' ORDER BY created_at, id
+SELECT id, from_bot, from_chat, to_bot, work_chat, question, asked_seq, chain_seq, answer, answer_seq, state, created_at, settled_at, row_seq FROM bot_asks WHERE state = 'pending' ORDER BY created_at, id
 `
 
 func (q *Queries) ListPendingBotAsks(ctx context.Context) ([]BotAsk, error) {
@@ -367,6 +462,7 @@ func (q *Queries) ListPendingBotAsks(ctx context.Context) ([]BotAsk, error) {
 			&i.State,
 			&i.CreatedAt,
 			&i.SettledAt,
+			&i.RowSeq,
 		); err != nil {
 			return nil, err
 		}
@@ -411,6 +507,20 @@ func (q *Queries) SetBotAskAnswerSeq(ctx context.Context, arg SetBotAskAnswerSeq
 	return err
 }
 
+const setBotAskRowSeq = `-- name: SetBotAskRowSeq :exec
+UPDATE bot_asks SET row_seq = ?1 WHERE id = ?2
+`
+
+type SetBotAskRowSeqParams struct {
+	RowSeq sql.NullInt64
+	ID     string
+}
+
+func (q *Queries) SetBotAskRowSeq(ctx context.Context, arg SetBotAskRowSeqParams) error {
+	_, err := q.db.ExecContext(ctx, setBotAskRowSeq, arg.RowSeq, arg.ID)
+	return err
+}
+
 const setChatConsult = `-- name: SetChatConsult :exec
 UPDATE chats SET consult = 1 WHERE id = ?1
 `
@@ -448,7 +558,7 @@ func (q *Queries) SettleBotAsk(ctx context.Context, arg SettleBotAskParams) (int
 }
 
 const workChatOfPair = `-- name: WorkChatOfPair :one
-SELECT work_chat FROM bot_asks WHERE from_chat = ?1 AND to_bot = ?2
+SELECT work_chat FROM bot_asks WHERE from_chat = ?1 AND to_bot = ?2 AND work_chat <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 

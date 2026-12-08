@@ -15527,11 +15527,35 @@ components:
         approval:
           $ref: "#/components/schemas/ChatApproval"
           description: What an approval row's Approval asked and how the owner answered; absent for other messages.
+        bot_ask:
+          $ref: "#/components/schemas/ChatBotAsk"
+          description: >-
+            The Bot's question a row shows, as it stands now: the row of the asking chat, or the question line of the
+            work chat (issue #2250); absent for other messages.
         delivered_at:
           type: string
           format: date-time
           description: When the coordinator got an owner message or a wake-up.
         created_at: { type: string, format: date-time }
+    ChatBotAsk:
+      type: object
+      description: >-
+        A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or
+        stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+      required: [id, from_bot, from_chat, to_bot, work_chat, state, question]
+      properties:
+        id: { type: string }
+        from_bot: { type: string, description: The id of the Bot that asked. }
+        from_chat: { type: string, description: The chat the question was asked in. }
+        to_bot: { type: string, description: The id of the Bot asked. }
+        work_chat:
+          type: string
+          description: The chat the asked Bot answers in; empty once that chat was deleted.
+        state:
+          type: string
+          enum: [pending, answered, failed, stopped]
+        question: { type: string }
+        settled_at: { type: string, format: date-time }
     ChatApproval:
       type: object
       description: >-

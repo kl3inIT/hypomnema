@@ -49,12 +49,15 @@ func Path() string { return WorkerPath(os.Getenv("HOME"), os.Getenv("PATH")) }
 // HostEnv is what a worker's clean environment takes from the node's: its
 // PATH, as Path makes it, and who and where the user is (durable-harness
 // env.ts). Keep the user's XDG_RUNTIME_DIR so pnpm can coordinate access to
-// the shared store there instead of falling back to /tmp (issue #895).
+// the shared store there instead of falling back to /tmp (issue #895), and
+// Windows' USERPROFILE, APPDATA and LOCALAPPDATA so tools that read them
+// instead of HOME find the user's profile and app data (issue #2375).
 func HostEnv() []string {
 	var out []string
 
 	for _, name := range []string{
-		"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "SystemRoot", "TEMP", "TMP", "XDG_RUNTIME_DIR",
+		"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "SystemRoot", "TEMP", "TMP",
+		"USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_RUNTIME_DIR",
 	} {
 		v, ok := os.LookupEnv(name)
 		if name == "PATH" {

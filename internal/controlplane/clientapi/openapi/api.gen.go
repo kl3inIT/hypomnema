@@ -618,6 +618,30 @@ func (e ChatApprovalScope) Valid() bool {
 	}
 }
 
+// Defines values for ChatBotAskState.
+const (
+	ChatBotAskStateAnswered ChatBotAskState = "answered"
+	ChatBotAskStateFailed   ChatBotAskState = "failed"
+	ChatBotAskStatePending  ChatBotAskState = "pending"
+	ChatBotAskStateStopped  ChatBotAskState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ChatBotAskState enum.
+func (e ChatBotAskState) Valid() bool {
+	switch e {
+	case ChatBotAskStateAnswered:
+		return true
+	case ChatBotAskStateFailed:
+		return true
+	case ChatBotAskStatePending:
+		return true
+	case ChatBotAskStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ChatDeltaKind.
 const (
 	ChatDeltaKindText     ChatDeltaKind = "text"
@@ -5536,6 +5560,28 @@ type ChatBackground struct {
 	Id string `json:"id"`
 }
 
+// ChatBotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+type ChatBotAsk struct {
+	// FromBot The id of the Bot that asked.
+	FromBot string `json:"from_bot"`
+
+	// FromChat The chat the question was asked in.
+	FromChat  string          `json:"from_chat"`
+	Id        string          `json:"id"`
+	Question  string          `json:"question"`
+	SettledAt *time.Time      `json:"settled_at,omitempty"`
+	State     ChatBotAskState `json:"state"`
+
+	// ToBot The id of the Bot asked.
+	ToBot string `json:"to_bot"`
+
+	// WorkChat The chat the asked Bot answers in; empty once that chat was deleted.
+	WorkChat string `json:"work_chat"`
+}
+
+// ChatBotAskState defines model for ChatBotAsk.State.
+type ChatBotAskState string
+
 // ChatChange A change of the model and effort a chat runs with; a field left out stays as it is.
 type ChatChange struct {
 	// Effort The effort, one of none, minimal, low, medium, high, xhigh and max; empty for its Bot's.
@@ -5603,8 +5649,11 @@ type ChatMessage struct {
 
 	// Attachments The files of an owner message; absent for other messages.
 	Attachments *[]ChatAttachment `json:"attachments,omitempty"`
-	ChatId      string            `json:"chat_id"`
-	CreatedAt   time.Time         `json:"created_at"`
+
+	// BotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+	BotAsk    *ChatBotAsk `json:"bot_ask,omitempty"`
+	ChatId    string      `json:"chat_id"`
+	CreatedAt time.Time   `json:"created_at"`
 
 	// DeliveredAt When the coordinator got an owner message or a wake-up.
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`

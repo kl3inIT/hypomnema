@@ -9,8 +9,9 @@ Usage: python3 stub-server.py PORT USERNAME PASSWORD
 
 import json
 import sys
-from urllib.parse import parse_qs, urlparse
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 PORT, USERNAME, PASSWORD = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 SECRET = "stub-session-secret"
@@ -89,4 +90,12 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("stub: " + format % args + "\n")
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+class Server(ThreadingHTTPServer):
+    # HTTPServer.server_bind resolves the host's name, which makes macOS ask whether Python may find devices on
+    # the local network and covers the screen in the CI pictures.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
+
+Server(("127.0.0.1", PORT), Handler).serve_forever()

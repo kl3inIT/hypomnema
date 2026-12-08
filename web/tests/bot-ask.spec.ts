@@ -1,0 +1,285 @@
+import { expect, test, type Page } from "@playwright/test"
+
+import { shot } from "./shot.js"
+
+// A Bot's question to another Bot (issue #2250, part 3), against a fake client API: the asking chat shows a row for
+// each ask (waiting, answered, failed) that opens the chat the asked Bot answers in; that chat shows the question
+// with a link back. On a phone and a desktop.
+
+const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()
+
+const bot = (id: string, position: number) => ({
+  id,
+  main: id === "coordinator",
+  name: id === "analyst" ? "Analyst" : id === "finance" ? "Finance" : id,
+  position,
+  main_chat: `cht_${id}`,
+  instructions: "",
+  memory: "",
+  memory_limit: 2200,
+  skills: [],
+  skills_off: [],
+  tools: [],
+  tools_off: [],
+  connections: { limited: false, names: [] },
+  workers: { limited: false, names: [] },
+  bots: { limited: id !== "analyst", names: [] },
+  scopes: {},
+  created_at: ago(86400),
+  updated_at: ago(86400),
+})
+
+const chat = (id: string, botId: string, title: string, more: object = {}) => ({
+  id,
+  title,
+  bot: botId,
+  working: false,
+  coordinator: true,
+  created_at: ago(3600),
+  updated_at: ago(600),
+  ...more,
+})
+
+type Ask = { id: string; state: "pending" | "answered" | "failed"; question: string }
+
+const askCard = (a: Ask, work: string) => ({
+  id: a.id,
+  from_bot: "analyst",
+  from_chat: "cht_analyst",
+  to_bot: "finance",
+  work_chat: work,
+  state: a.state,
+  question: a.question,
+  ...(a.state === "pending" ? {} : { settled_at: ago(30) }),
+})
+
+const asks: Ask[] = [
+  { id: "ask_1", state: "answered", question: "What was the revenue in November?" },
+  { id: "ask_2", state: "failed", question: "Who approved the refund?" },
+  { id: "ask_3", state: "pending", question: "How many invoices are overdue?" },
+]
+
+const analystLines = [
+  {
+    seq: 1,
+    chat_id: "cht_analyst",
+    role: "owner",
+    text: "Prepare the monthly summary",
+    created_at: ago(900),
+  },
+  {
+    seq: 2,
+    chat_id: "cht_analyst",
+    role: "system",
+    kind: "wake",
+    text: "Asked Finance: What was the revenue in November?",
+    display_text: "Asked Finance: What was the revenue in November?",
+    bot_ask: askCard(asks[0]!, "cht_work_1"),
+    created_at: ago(800),
+  },
+  {
+    seq: 3,
+    chat_id: "cht_analyst",
+    role: "system",
+    kind: "wake",
+    text: "<bot_answer>",
+    display_text: "Finance answered: 1.2 billion VND",
+    created_at: ago(700),
+  },
+  {
+    seq: 4,
+    chat_id: "cht_analyst",
+    role: "system",
+    kind: "wake",
+    text: "Asked Finance: Who approved the refund?",
+    display_text: "Asked Finance: Who approved the refund?",
+    bot_ask: askCard(asks[1]!, "cht_work_2"),
+    created_at: ago(600),
+  },
+  {
+    seq: 5,
+    chat_id: "cht_analyst",
+    role: "system",
+    kind: "wake",
+    text: "<bot_answer>",
+    display_text: "Finance could not answer: no answer",
+    created_at: ago(500),
+  },
+  {
+    seq: 6,
+    chat_id: "cht_analyst",
+    role: "system",
+    kind: "wake",
+    text: "Asked Finance: How many invoices are overdue?",
+    display_text: "Asked Finance: How many invoices are overdue?",
+    bot_ask: askCard(asks[2]!, "cht_work_3"),
+    created_at: ago(60),
+  },
+]
+
+const workLines = [
+  {
+    seq: 1,
+    chat_id: "cht_work_3",
+    role: "system",
+    kind: "wake",
+    text: "<bot_question>",
+    display_text: "Analyst asks: How many invoices are overdue?",
+    bot_ask: askCard(asks[2]!, "cht_work_3"),
+    created_at: ago(60),
+  },
+]
+
+async function fakeServer(page: Page) {
+  const bots = [bot("coordinator", 0), bot("analyst", 1), bot("finance", 2)]
+  const chats = [
+    chat("cht_coordinator", "coordinator", "Plans"),
+    chat("cht_analyst", "analyst", "Monthly summary"),
+    chat("cht_finance", "finance", "Ledger"),
+    chat("cht_work_3", "finance", "Asked by Analyst: How many invoices are overdue?", {
+      work: true,
+    }),
+  ]
+  const linesOf: Record<string, object[]> = { cht_analyst: analystLines, cht_work_3: workLines }
+
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+
+    const open = chats.find((c) => path.startsWith(`/chats/${c.id}`))
+    if (open && path.endsWith("/stream")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream",
+        body: (linesOf[open.id] ?? [])
+          .map(
+            (m) =>
+              `id: ${(m as { seq: number }).seq}\nevent: message\ndata: ${JSON.stringify(m)}\n\n`,
+          )
+          .join(""),
+      })
+    }
+    if (open && path.endsWith("/messages"))
+      return json({ data: [], next_after: 0, has_more: false })
+    if (open && path === `/chats/${open.id}`) return json(open)
+
+    switch (path) {
+      case "/me":
+        return json({ id: "usr_1", name: "admin", kind: "owner" })
+      case "/push/subscriptions":
+        return json({ public_key: "BKey", data: [] })
+      case "/chats":
+        return json({ data: chats })
+      case "/bots":
+        return json({ data: bots })
+      case "/events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
+      case "/tasks":
+        return json({ data: [], runs: [], after: 0 })
+      default:
+        return json({ data: [] })
+    }
+  })
+}
+
+// Scenario: the asking chat has a row for each ask with how it stands, and the answer or the failure as a notice
+// after it; the waiting row opens the chat the asked Bot answers in, which shows the question and a link back.
+test("a Bot's asks show in the asking chat and open their work chat", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/chats/cht_analyst")
+
+  await expect(page.getByRole("note", { name: "Asked Finance: answered" })).toContainText(
+    "What was the revenue in November?",
+  )
+  await expect(page.getByRole("note", { name: "Asked Finance: failed" })).toContainText(
+    "Who approved the refund?",
+  )
+  const waiting = page.getByRole("note", { name: "Asked Finance: waiting" })
+  await expect(waiting).toContainText("How many invoices are overdue?")
+  await expect(page.getByRole("note", { name: "Update from the control plane" })).toHaveText([
+    /Finance answered.*1\.2 billion VND/,
+    /Finance could not answer.*no answer/,
+  ])
+  await waiting.scrollIntoViewIfNeeded()
+  await shot(page, "bot-ask-rows")
+
+  await waiting.getByRole("link", { name: "Open the chat Finance answers in" }).click()
+  await expect(page).toHaveURL(/\/chats\/cht_work_3$/)
+  const question = page.getByRole("note", { name: "Analyst asks: waiting" })
+  await expect(question).toContainText("How many invoices are overdue?")
+  await shot(page, "bot-ask-work-chat")
+
+  await question.getByRole("link", { name: "Back to Analyst's chat" }).click()
+  await expect(page).toHaveURL(/\/chats\/cht_analyst$/)
+})
+
+// Scenario: the owner has the asking chat open while the asked Bot answers. The stream sends the row again with its
+// new state, so the row that said waiting says answered, with the answer after it, without a reload.
+test("a waiting ask turns to answered in the open chat", async ({ page }) => {
+  let settled = false
+  const row = (state: "pending" | "answered") => ({
+    ...analystLines[5],
+    bot_ask: askCard({ ...asks[2]!, state }, "cht_work_3"),
+  })
+  const frame = (m: object, id?: number) =>
+    `${id === undefined ? "" : `id: ${id}\n`}event: message\ndata: ${JSON.stringify(m)}\n\n`
+
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
+    const json = (body: unknown) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) })
+
+    if (path === "/chats/cht_analyst/stream") {
+      const body = settled
+        ? frame(row("answered")) +
+          frame(
+            {
+              seq: 7,
+              chat_id: "cht_analyst",
+              role: "system",
+              kind: "wake",
+              text: "<bot_answer>",
+              display_text: "Finance answered: 31 invoices",
+              created_at: ago(5),
+            },
+            7,
+          )
+        : frame(analystLines[0]!, 1) + frame(row("pending"), 6)
+
+      return route.fulfill({ status: 200, contentType: "text/event-stream", body })
+    }
+    if (path === "/chats/cht_analyst/messages")
+      return json({ data: [], next_after: 0, has_more: false })
+    if (path === "/chats/cht_analyst")
+      return json(chat("cht_analyst", "analyst", "Monthly summary"))
+    switch (path) {
+      case "/me":
+        return json({ id: "usr_1", name: "admin", kind: "owner" })
+      case "/push/subscriptions":
+        return json({ public_key: "BKey", data: [] })
+      case "/chats":
+        return json({ data: [chat("cht_analyst", "analyst", "Monthly summary")] })
+      case "/bots":
+        return json({ data: [bot("analyst", 0), bot("finance", 1)] })
+      case "/events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
+      case "/tasks":
+        return json({ data: [], runs: [], after: 0 })
+      default:
+        return json({ data: [] })
+    }
+  })
+
+  await page.goto("/chats/cht_analyst")
+  await expect(page.getByRole("note", { name: "Asked Finance: waiting" })).toBeVisible()
+  await shot(page, "bot-ask-waiting-live")
+
+  settled = true
+  await expect(page.getByRole("note", { name: "Asked Finance: answered" })).toBeVisible({
+    timeout: 20_000,
+  })
+  await expect(page.getByRole("note", { name: "Asked Finance: waiting" })).toHaveCount(0)
+  await expect(page.getByText("31 invoices")).toBeVisible()
+  await shot(page, "bot-ask-answered-live")
+})

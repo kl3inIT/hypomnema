@@ -7226,11 +7226,38 @@ export type ChatMessage = {
    */
   approval_id?: string;
   approval?: ChatApproval;
+  bot_ask?: ChatBotAsk;
   /**
    * When the coordinator got an owner message or a wake-up.
    */
   delivered_at?: string;
   created_at: string;
+};
+
+/**
+ * A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+ */
+export type ChatBotAsk = {
+  id: string;
+  /**
+   * The id of the Bot that asked.
+   */
+  from_bot: string;
+  /**
+   * The chat the question was asked in.
+   */
+  from_chat: string;
+  /**
+   * The id of the Bot asked.
+   */
+  to_bot: string;
+  /**
+   * The chat the asked Bot answers in; empty once that chat was deleted.
+   */
+  work_chat: string;
+  state: 'pending' | 'answered' | 'failed' | 'stopped';
+  question: string;
+  settled_at?: string;
 };
 
 /**

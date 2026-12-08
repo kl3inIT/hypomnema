@@ -564,21 +564,88 @@ jobs:
             -d '{"username":"owner","password":"browser tests"}' http://127.0.0.1:4180/api/v1/session
           curl -fsS -b "$jar" http://127.0.0.1:4180/api/v1/nodes | tee "$RUNNER_TEMP/nodes.json" \
             | jq -e '.data | length == 1 and .[0].named_only == true'
+      - name: Sparkle in-app update test (N -> N+1)
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sparkle-update"
+          tools="$RUNNER_TEMP/sparkle-tools"
+          mkdir -p "$work" "$tools"
+          curl --fail --location --no-progress-meter --retry 3 --output "$tools/sparkle.tar.xz" \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+          tar -xf "$tools/sparkle.tar.xz" -C "$tools"
+          # Generate a throwaway Ed25519 key pair inside the test (never committed).
+          swift - "$work/test.key" "$work/test.pub" <<'SWIFT'
+          import CryptoKit
+          import Foundation
+          let key = Curve25519.Signing.PrivateKey()
+          try key.rawRepresentation.base64EncodedString().write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
+          try key.publicKey.rawRepresentation.base64EncodedString().write(toFile: CommandLine.arguments[2], atomically: true, encoding: .utf8)
+          SWIFT
+          pubkey="$(cat "$work/test.pub")"
+          arch="$(uname -m)"
+          plist="apps/macos/Sources/Hypomnema/Info.plist"
+          cleanup() {
+            kill "${server_pid:-}" 2>/dev/null || true
+            git checkout -- "$plist" || true
+          }
+          trap cleanup EXIT
+          /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $pubkey" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://127.0.0.1:8766/appcast.xml" "$plist"
+          # Build N+1 (0.2.0, build 2), zip & sign it, then delete its .app so LaunchServices never picks it for N.
+          xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
+            -destination "platform=macOS,arch=$arch" -derivedDataPath "$work/build-v2" \
+            MARKETING_VERSION=0.2.0 CURRENT_PROJECT_VERSION=2
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$work/build-v2/Build/Products/Release/Hypomnema.app" "$work/Hypomnema-0.2.0.zip"
+          rm -rf "${work:?}/build-v2"
+          sig="$("$tools/bin/sign_update" --ed-key-file "$work/test.key" -p "$work/Hypomnema-0.2.0.zip")"
+          python3 apps/macos/UITests/sparkle-test-server.py 8766 "$work/Hypomnema-0.2.0.zip" 0.2.0 2 "$sig" \
+            2> "$work/sparkle-server.log" &
+          server_pid=$!
+          # Build and test N (0.1.0, build 1) in the same derivedDataPath so only one Hypomnema.app exists on disk.
+          defaults delete io.github.kl3init.hypomnema 2>/dev/null || true
+          app="$RUNNER_TEMP/test-build/Build/Products/Debug/Hypomnema.app"
+          rc=0
+          TEST_RUNNER_HYPOMNEMA_APPCAST_URL="http://127.0.0.1:8766/appcast.xml" \
+          xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
+            -destination platform=macOS \
+            -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
+            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
+            || rc=$?
+          echo "=== Installed version and Info.plist after Sparkle update ==="
+          installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          echo "CFBundleShortVersionString=$installed_ver"
+          echo "SUPublicEDKey=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")"
+          echo "SUFeedURL=$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")"
+          echo "=== Quarantine attributes (xattr -lr) ==="
+          xattr -lr "$app" || true
+          echo "=== Gatekeeper check (spctl -a -vvv) ==="
+          spctl -a -vvv "$app" || true
+          echo "=== Sparkle server log ==="
+          cat "$work/sparkle-server.log" || true
+          echo "=== Sparkle unified log (last 5m) ==="
+          log show --last 5m --style compact --predicate 'category == "Sparkle" OR eventMessage CONTAINS "Hypomnema Sparkle" OR eventMessage CONTAINS "Sparkle"' | tail -n 100 || true
+          echo "=== Crash reports ==="
+          ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null || true
+          test "$rc" -eq 0
+          test "$installed_ver" = "0.2.0"
       # The sandboxed UI test runner may not write to the runner's temp directory, so the screenshots are the test's
-      # attachments, exported from its result bundle and named as the test named them.
+      # attachments, exported from its result bundles and named as the test named them.
       - name: Export the screenshots
         if: always()
         run: |
           out="$RUNNER_TEMP/macos-screenshots"
-          raw="$RUNNER_TEMP/xcresult-attachments"
-          mkdir -p "$out" "$raw"
-          test -d "$RUNNER_TEMP/ui-tests.xcresult" || exit 0
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" --output-path "$raw"
-          jq -r '.[].attachments[] | select(.suggestedHumanReadableName | test("^[0-9]+-.*[.]png$"))
-            | [.exportedFileName, (.suggestedHumanReadableName | sub("_[0-9]+_[0-9A-F-]+[.]png$"; ".png"))] | @tsv' \
-            "$raw/manifest.json" | while IFS=$'\t' read -r file name; do cp "$raw/$file" "$out/$name"; done
-          # Should the manifest's layout change, keep the PNGs under their exported names rather than none.
-          ls "$out"/*.png > /dev/null 2>&1 || cp "$raw"/*.png "$out"/ || true
+          mkdir -p "$out"
+          for bundle in "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/sparkle-ui-tests.xcresult"; do
+            test -d "$bundle" || continue
+            raw="$RUNNER_TEMP/xcresult-attachments-$(basename "$bundle" .xcresult)"
+            mkdir -p "$raw"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw"
+            jq -r '.[].attachments[] | select(.suggestedHumanReadableName | test("^[0-9]+-.*[.]png$"))
+              | [.exportedFileName, (.suggestedHumanReadableName | sub("_[0-9]+_[0-9A-F-]+[.]png$"; ".png"))] | @tsv' \
+              "$raw/manifest.json" | while IFS=$'\t' read -r file name; do cp "$raw/$file" "$out/$name"; done
+            ls "$out"/*.png > /dev/null 2>&1 || cp "$raw"/*.png "$out"/ || true
+          done
           ls -la "$out"
           cat "$RUNNER_TEMP/stub-server.log" || true
           tail -n 100 "$RUNNER_TEMP/controlplane.log" || true
@@ -645,8 +712,28 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: Unit tests
         run: cargo test --locked
-      - name: Build the installer
-        run: npx --yes @tauri-apps/cli@2.13.0 build --ci
+      - name: Build the installers (N and N+1 with throwaway signing key)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'windows-app-smoke'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          npx --yes @tauri-apps/cli@2.13.0 signer generate -w "$work\test.key" --ci --force
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content -Raw "$work\test.key")
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+          $pubkey = (Get-Content -Raw "$work\test.key.pub").Trim()
+          $v1Cfg = (@{ plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 -Compress)
+          $v2Cfg = (@{ version = '0.2.0'; plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 -Compress)
+          # Build N (0.1.0)
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $v1Cfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "target\release\bundle\nsis\Hypomnema_0.1.0_x64-setup.exe" "$work\v1-setup.exe"
+          # Build N+1 (0.2.0) signed with the same throwaway test key for the in-app updater smoke test.
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $v2Cfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe" "$work\v2-setup.exe"
+          Copy-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe.sig" "$work\v2-setup.exe.sig"
+          Remove-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe*" -Force
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ci-web-dist
@@ -683,7 +770,11 @@ jobs:
           New-ItemProperty -Force -Path $policy -Name hypomnema.exe -Value '--remote-debugging-port=9222 --proxy-server=http://127.0.0.1:8446' | Out-Null
           npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node ../tests/smoke.mjs target/release/hypomnema.exe "$work\server.pfx" smoke $env:SCREENSHOTS $work "$work\controlplane.exe" "$env:GITHUB_WORKSPACE\web"
+          # Install build N (0.1.0) silently so the in-app updater (0.1.0 -> 0.2.0) updates and relaunches the real installed app.
+          Start-Process -FilePath "$work\v1-setup.exe" -ArgumentList '/S' -Wait
+          $installedExe = Join-Path $env:LOCALAPPDATA 'Hypomnema\hypomnema.exe'
+          if (-not (Test-Path $installedExe)) { throw "installed app not found at $installedExe" }
+          node ../tests/smoke.mjs $installedExe "$work\server.pfx" smoke $env:SCREENSHOTS $work "$work\controlplane.exe" "$env:GITHUB_WORKSPACE\web" "$work\v2-setup.exe" "$work\v2-setup.exe.sig" "$work\test.key.pub"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -738,7 +829,7 @@ jobs:
 
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, macos, windows]
+    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, macos, windows, windows-node]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -761,9 +852,11 @@ jobs:
           MACOS_APP: ${{ needs.macos.result }}
           WINDOWS: ${{ needs.changes.outputs.windows }}
           WINDOWS_APP: ${{ needs.windows.result }}
+          WINDOWS_NODE: ${{ needs.changes.outputs.windows_node }}
+          WINDOWS_NODE_RESULT: ${{ needs.windows-node.result }}
         run: |
-          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, macos: $MACOS, windows: $WINDOWS"
-          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER macos=$MACOS_APP windows=$WINDOWS_APP"
+          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT"
           test "$CHANGES" = success
           check() {
             name="$1"
@@ -776,7 +869,7 @@ jobs:
             fi
           }
           web_build_expected=false
-          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ] || [ "$WINDOWS" = true ]; then
+          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ] || [ "$WINDOWS" = true ] || [ "$MACOS" = true ]; then
             web_build_expected=true
           fi
           check static "$GO" "$STATIC"
@@ -788,3 +881,4 @@ jobs:
           check web-e2e-server "$WEB_SERVER" "$WEB_E2E_SERVER"
           check macos "$MACOS" "$MACOS_APP"
           check windows "$WINDOWS" "$WINDOWS_APP"
+          check windows-node "$WINDOWS_NODE" "$WINDOWS_NODE_RESULT"

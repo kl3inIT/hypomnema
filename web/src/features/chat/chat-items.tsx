@@ -31,6 +31,7 @@ import { RunCard, SetUpCard } from "@/features/routines/chat-cards"
 import { cn } from "@/lib/utils"
 
 import { ApprovalRow } from "./approval-row"
+import { BotAskRow } from "./bot-ask-row"
 import { failed, type ChatItem, type Step } from "./chat-state"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
@@ -87,6 +88,8 @@ export function ChatItemView({
       return <ArtifactCard card={item.artifact} />
     case "approval":
       return <ApprovalRow approval={item.approval} />
+    case "bot-ask":
+      return <BotAskRow ask={item.ask} chat={item.chat} />
     case "reply":
       return (
         <Reply

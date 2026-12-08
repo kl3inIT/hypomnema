@@ -80,6 +80,14 @@
         <h2>Hypomnema</h2>
         <p id="version" class="version"></p>
         <p>Your Hypomnema server's web client, in a window of its own.</p>
+        <div class="update-box">
+          <p id="update-status" class="update-status" role="status" hidden></p>
+          <progress id="update-progress" max="100" value="0" hidden></progress>
+          <div class="update-actions">
+            <button id="check-updates" type="button" class="secondary">Check for updates</button>
+            <button id="install-update" type="button" hidden>Install</button>
+          </div>
+        </div>
       </section>
     </main>
   </body>

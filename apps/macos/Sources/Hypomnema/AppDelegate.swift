@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.mainMenu = MainMenu.make(target: self)
         installStatusItem()
         updates.onChange = { [weak self] in self?.showAvailableUpdate() }
-        updates.check(force: false)
+        updates.start()
         NSApp.activate(ignoringOtherApps: true)
 
         node.startIfWanted()
@@ -106,16 +106,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showConnection(.about)
     }
 
-    @objc func checkForUpdates(_: Any?) {
-        updates.check(force: true) { outcome in
-            let alert = NSAlert()
-            alert.messageText = outcome
-            alert.runModal()
-        }
+    @objc func checkForUpdates(_ sender: Any?) {
+        updates.checkForUpdates(sender)
     }
 
-    @objc func openRelease(_: Any?) {
-        if let release = updates.available { NSWorkspace.shared.open(release.htmlURL) }
+    @objc func openRelease(_ sender: Any?) {
+        updates.checkForUpdates(sender)
     }
 
     @objc func reload(_: Any?) {
@@ -256,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addNodeItems(to: menu)
         let update = NSMenuItem(title: "", action: #selector(openRelease(_:)), keyEquivalent: "")
         update.target = self
+        update.identifier = NSUserInterfaceItemIdentifier("status-update")
         update.isHidden = true
         menu.addItem(update)
         // Identifiers tell these apart from the main menu's own Quit in UI tests.
@@ -321,11 +318,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showAvailableUpdate() {
-        guard let release = updates.available else {
+        switch updates.state {
+        case .idle:
             updateItem?.isHidden = true
-            return
+        case .available(let version):
+            updateItem?.title = "Update to Hypomnema \(version)…"
+            updateItem?.isHidden = false
+        case .readyToInstall(let version):
+            updateItem?.title = "Install and Relaunch Hypomnema \(version)…"
+            updateItem?.isHidden = false
         }
-        updateItem?.title = "Hypomnema \(release.version) is available…"
-        updateItem?.isHidden = false
     }
 }

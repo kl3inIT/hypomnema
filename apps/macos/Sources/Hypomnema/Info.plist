@@ -30,6 +30,16 @@
     <string>Hypomnema</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <!-- Sparkle 2 in-app updates (issue #2366): fixed-tag appcast feed (never /releases/latest) and EdDSA public key
+         from `generate_keys -p`. Replace the placeholder with the owner's public key before shipping. -->
+    <key>SUFeedURL</key>
+    <string>https://github.com/kl3inIT/hypomnema/releases/download/mac-stable/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>REPLACE_WITH_SPARKLE_ED_PUBLIC_KEY</string>
+    <key>SUScheduledCheckInterval</key>
+    <integer>43200</integer>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
     <!-- The app's own address check (HypomnemaKit ServerAddress) refuses plain HTTP to public hosts; ATS has no
          exception for the private ranges it allows (10/8, 100.64/10, .ts.net), so ATS is left to that check. -->
     <key>NSAppTransportSecurity</key>

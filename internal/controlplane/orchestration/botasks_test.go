@@ -322,6 +322,12 @@ func TestDeletingChatsOfAnAsk(t *testing.T) {
 	assert.True(t, strings.HasPrefix(last[len(last)-1].Text, `<bot_answer from="Asked" state="failed">`),
 		last[len(last)-1].Text)
 
+	// The ask stays, with no work chat, so the asking chat's row keeps its state.
+	row := lines(t, s, chat.ID)[0].BotAsk
+	require.NotNil(t, row)
+	assert.Equal(t, AskFailed, row.State)
+	assert.Empty(t, row.WorkChat)
+
 	pending, err := s.PendingBotAsks(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
@@ -498,4 +504,46 @@ func TestOnlyTheOwnersInputsResetAChain(t *testing.T) {
 
 	_, _, err := s.AskBot(ctx, chat.ID, asked.ID, "More?")
 	require.ErrorIs(t, err, ErrConflict, "a notice of the control plane is no new input")
+}
+
+// Scenario (issue #2250, part 3): the asking chat shows a row for the ask and the work chat shows the question, each
+// with the ask as it stands; neither is given to pi but the question; the row follows the ask when it settles.
+func TestBotAskRowsShowTheAsk(t *testing.T) {
+	t.Parallel()
+
+	s, asker, asked, chat := asks(t)
+	ctx := t.Context()
+
+	ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "What is the revenue?")
+	require.NoError(t, err)
+
+	rows := lines(t, s, chat.ID)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].BotAsk)
+	assert.Equal(t, BotAskCard{
+		ID: ask.ID, FromBot: asker.ID, FromChat: chat.ID, ToBot: asked.ID, WorkChat: ask.WorkChat,
+		State: AskPending, Question: "What is the revenue?",
+	}, *rows[0].BotAsk)
+	assert.Equal(t, "Asked Asked: What is the revenue?", rows[0].DisplayText)
+
+	waiting, err := s.Undelivered(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.Empty(t, waiting, "pi is never given the row")
+
+	question := lines(t, s, ask.WorkChat)
+	require.Len(t, question, 1)
+	require.NotNil(t, question[0].BotAsk)
+	assert.Equal(t, ask.ID, question[0].BotAsk.ID)
+	assert.Equal(t, chat.ID, question[0].BotAsk.FromChat, "the link back")
+
+	_, settled, err := s.SettleBotAsk(ctx, ask.ID, AskAnswered, "42")
+	require.NoError(t, err)
+	require.True(t, settled)
+
+	rows = lines(t, s, chat.ID)
+	require.Len(t, rows, 2, "the row, then the answer")
+	assert.Equal(t, AskAnswered, rows[0].BotAsk.State)
+	assert.NotNil(t, rows[0].BotAsk.SettledAt)
+	assert.Nil(t, rows[1].BotAsk, "the answer is a notice, not a row")
+	assert.Equal(t, "Asked answered: 42", rows[1].DisplayText)
 }

@@ -1,0 +1,174 @@
+name: Desktop Release
+
+# Publishes signed update archives and fixed-tag feeds for the Mac (mac-v* -> mac-stable/appcast.xml) and
+# Windows (windows-v* -> windows-stable/latest.json) desktop apps (issue #2366). Desktop releases are never
+# marked latest, so the node installer and updater (releases/latest/download/<os>-<arch>.txt) keep working.
+on:
+  push:
+    tags:
+      - "mac-v*"
+      - "windows-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: Mac app release (Sparkle 2)
+    if: startsWith(github.ref, 'refs/tags/mac-v')
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build the Node the app carries
+        run: make macos-node
+      - name: Generate Xcode project
+        run: |
+          work="$RUNNER_TEMP/xcodegen"
+          mkdir -p "$work"
+          curl --fail --location --no-progress-meter --retry 3 --output "$work/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $work/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$work/xcodegen.zip" -d "$work"
+          "$work/xcodegen/bin/xcodegen" generate --spec apps/macos/project.yml
+      - name: Build and sign archive
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SPARKLE_ED_PRIVATE_KEY" || { echo "::error::SPARKLE_ED_PRIVATE_KEY secret is not set"; exit 1; }
+          version="${GITHUB_REF_NAME#mac-v}"
+          build_num="${GITHUB_RUN_NUMBER}"
+          xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/release-build" \
+            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build_num"
+          app="$RUNNER_TEMP/release-build/Build/Products/Release/Hypomnema.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p "$RUNNER_TEMP/dist" "$RUNNER_TEMP/sparkle-tools"
+          archive="$RUNNER_TEMP/dist/Hypomnema-${version}-macOS.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          curl --fail --location --no-progress-meter --retry 3 --output "$RUNNER_TEMP/sparkle-tools/sparkle.tar.xz" \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+          tar -xf "$RUNNER_TEMP/sparkle-tools/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle-tools"
+          sig="$(printf '%s' "$SPARKLE_ED_PRIVATE_KEY" | "$RUNNER_TEMP/sparkle-tools/bin/sign_update" --ed-key-file - -p "$archive")"
+          size="$(stat -f%z "$archive")"
+          pub_date="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+          download_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Hypomnema-${version}-macOS.zip"
+          cat > "$RUNNER_TEMP/dist/appcast.xml" <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+            <channel>
+              <title>Hypomnema Updates</title>
+              <item>
+                <title>Version ${version}</title>
+                <pubDate>${pub_date}</pubDate>
+                <sparkle:version>${build_num}</sparkle:version>
+                <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
+                <enclosure
+                  url="${download_url}"
+                  length="${size}"
+                  type="application/octet-stream"
+                  sparkle:edSignature="${sig}" />
+              </item>
+            </channel>
+          </rss>
+          XML
+      - name: Publish Mac release and update mac-stable appcast
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#mac-v}"
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/dist/Hypomnema-${version}-macOS.zip" \
+            --title "Hypomnema Mac ${version}" --generate-notes --latest=false --verify-tag
+          if gh release view mac-stable >/dev/null 2>&1; then
+            gh release upload mac-stable "$RUNNER_TEMP/dist/appcast.xml" --clobber
+          else
+            gh release create mac-stable "$RUNNER_TEMP/dist/appcast.xml" \
+              --title "Hypomnema Mac Update Feed" \
+              --notes "Fixed-tag Sparkle appcast feed for the Mac app." \
+              --latest=false
+          fi
+
+  windows:
+    name: Windows app release (Tauri updater)
+    if: startsWith(github.ref, 'refs/tags/windows-v')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/windows/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build signed installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Error 'TAURI_SIGNING_PRIVATE_KEY secret is not set'
+            exit 1
+          }
+          $version = $env:GITHUB_REF_NAME -replace '^windows-v', ''
+          $cfg = (@{ version = $version } | ConvertTo-Json -Compress)
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $cfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item "target\release\bundle\nsis\Hypomnema_${version}_x64-setup.exe"
+          $sig = (Get-Content -Raw "$($exe.FullName).sig").Trim()
+          $url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$($env:GITHUB_REF_NAME)/$($exe.Name)"
+          $manifest = [ordered]@{
+            version = $version
+            notes = "Hypomnema $version"
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = $sig
+                url = $url
+              }
+            }
+          }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\dist" | Out-Null
+          Copy-Item $exe.FullName "$env:RUNNER_TEMP\dist\$($exe.Name)"
+          Copy-Item "$($exe.FullName).sig" "$env:RUNNER_TEMP\dist\$($exe.Name).sig"
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\dist\latest.json"
+      - name: Publish Windows release and update windows-stable feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GITHUB_REF_NAME -replace '^windows-v', ''
+          $assets = Get-ChildItem "$env:RUNNER_TEMP\dist\Hypomnema_${version}_x64-setup.exe*" | ForEach-Object { $_.FullName }
+          gh release create $env:GITHUB_REF_NAME @assets `
+            --title "Hypomnema Windows $version" --generate-notes --latest=false --verify-tag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release view windows-stable 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload windows-stable "$env:RUNNER_TEMP\dist\latest.json" --clobber
+          } else {
+            gh release create windows-stable "$env:RUNNER_TEMP\dist\latest.json" `
+              --title "Hypomnema Windows Update Feed" `
+              --notes "Fixed-tag Tauri updater feed for the Windows app." `
+              --latest=false
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

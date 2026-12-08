@@ -10,6 +10,9 @@ fn main() {
             "open_server",
             "sign_out",
             "remove_server",
+            "check_for_updates",
+            "download_update",
+            "install_update",
         ]),
     ))
     .expect("Tauri build configuration should be valid");

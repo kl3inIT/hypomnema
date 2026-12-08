@@ -22,6 +22,9 @@ settings:
 packages:
   HypomnemaKit:
     path: ../shared/HypomnemaKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 schemes:
   Hypomnema:
     shared: true
@@ -42,6 +45,7 @@ targets:
       - path: Sources/Hypomnema
     dependencies:
       - package: HypomnemaKit
+      - package: Sparkle
     # The Node the app carries (issue #2363): `make macos-node` builds it as one universal binary, which goes into
     # Contents/MacOS beside the app, signed as the app is, before Xcode seals the bundle (OpenClaw bundles its runtime
     # the same way, docs/platforms/mac/bundled-gateway.md, NodeMode/BundledRuntime.swift).

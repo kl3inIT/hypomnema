@@ -302,6 +302,9 @@ type ChatMessage struct {
 	ApprovalID string
 	// Approval is that Approval as it was answered, read with the message; nil where the message is read for pi.
 	Approval *ChatApprovalAnswer
+	// BotAsk is the ask a row of the asking chat, or the question line of a work chat, shows (issue #2250), as it
+	// stands now; nil for other messages.
+	BotAsk *BotAskCard
 	// Sender is who wrote a person's message when it was not the owner (issue #468); nil for the owner's and for
 	// every message that is not a person's.
 	Sender *ChatSender
@@ -311,6 +314,21 @@ type ChatMessage struct {
 	// DeliveredAt is when pi got an owner message or a wake-up.
 	DeliveredAt *time.Time
 	CreatedAt   time.Time
+}
+
+// BotAskCard is what a Bot's question shows the owner: who asked whom, in which chat the answer is made, and how it
+// stands (issue #2250).
+type BotAskCard struct {
+	ID       string
+	FromBot  string
+	FromChat string
+	ToBot    string
+	// WorkChat is the chat the asked Bot answers in.
+	WorkChat string
+	State    BotAskState
+	Question string
+	// SettledAt is when the ask ended; nil while it is pending.
+	SettledAt *time.Time
 }
 
 // ChatSender is a person other than the owner who wrote a chat message (issue #468): a person of a Channel, by
@@ -1065,6 +1083,14 @@ func listChatMessages(ctx context.Context, q *store.Queries, chatID string, afte
 
 		if r.McpAppID != "" {
 			m.MCPApp = &MCPAppCard{ID: r.McpAppID, Label: r.McpAppLabel, Tool: r.McpAppTool, Title: r.McpAppTitle}
+		}
+
+		if r.BotAskID != "" {
+			m.BotAsk = &BotAskCard{
+				ID: r.BotAskID, FromBot: r.BotAskFromBot, FromChat: r.BotAskFromChat, ToBot: r.BotAskToBot,
+				WorkChat: r.BotAskWorkChat, State: BotAskState(r.BotAskState), Question: r.BotAskQuestion,
+				SettledAt: optionalTime(r.BotAskSettledAt),
+			}
 		}
 
 		out = append(out, m)

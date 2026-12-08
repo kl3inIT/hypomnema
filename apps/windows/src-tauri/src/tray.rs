@@ -1,22 +1,35 @@
-//! The tray icon: open the window, the Connection window, quit (OpenClaw `apps/linux/src-tauri/src/tray.rs:227-258`,
-//! cut to Open, Connection Settings and Quit).
+//! The tray icon: update notice/action, open the window, the Connection window, check for
+//! updates, quit (OpenClaw `apps/linux/src-tauri/src/tray.rs:21-23,168-183,227-258`).
 
-use tauri::menu::MenuBuilder;
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::App;
+use crate::updates::UpdateStatus;
+use tauri::menu::{MenuBuilder, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::{App, AppHandle, Manager};
 
+const UPDATE_NOTICE_ID: &str = "update-notice";
 const OPEN_ID: &str = "open";
 const CONNECTION_ID: &str = "connection";
+const CHECK_UPDATES_ID: &str = "check-for-updates";
 const QUIT_ID: &str = "quit";
 
-pub fn build(app: &App) -> tauri::Result<()> {
+pub struct TrayHandles {
+    tray: TrayIcon<tauri::Wry>,
+    update_notice: MenuItem<tauri::Wry>,
+}
+
+pub fn build(app: &App) -> tauri::Result<TrayHandles> {
+    let update_notice =
+        MenuItem::with_id(app, UPDATE_NOTICE_ID, "Up to date", false, None::<&str>)?;
     let menu = MenuBuilder::new(app)
+        .item(&update_notice)
+        .separator()
         .text(OPEN_ID, "Open Hypomnema")
         .text(CONNECTION_ID, "Connection…")
+        .text(CHECK_UPDATES_ID, "Check for Updates…")
         .separator()
         .text(QUIT_ID, "Quit Hypomnema")
         .build()?;
-    TrayIconBuilder::with_id("hypomnema")
+    let tray = TrayIconBuilder::with_id("hypomnema")
         .icon(tauri::image::Image::from_bytes(include_bytes!(
             "../icons/32x32.png"
         ))?)
@@ -24,8 +37,10 @@ pub fn build(app: &App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            UPDATE_NOTICE_ID => handle_update_action(app),
             OPEN_ID => crate::show_main(app),
             CONNECTION_ID => crate::show_connection(app),
+            CHECK_UPDATES_ID => crate::updates::spawn_check(app.clone(), true),
             QUIT_ID => app.exit(0),
             _ => {}
         })
@@ -42,5 +57,75 @@ pub fn build(app: &App) -> tauri::Result<()> {
             }
         })
         .build(app)?;
-    Ok(())
+    Ok(TrayHandles {
+        tray,
+        update_notice,
+    })
+}
+
+fn handle_update_action(app: &AppHandle) {
+    match app.state::<crate::updates::UpdateState>().status() {
+        UpdateStatus::ReadyToInstall { .. } => {
+            if let Err(error) = crate::updates::install(app) {
+                eprintln!("Could not install update: {error}");
+            }
+        }
+        UpdateStatus::Available { .. } => crate::show_about(app),
+        _ => {}
+    }
+}
+
+pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
+    let (label, enabled, tooltip) = match status {
+        UpdateStatus::Idle => ("Up to date".to_string(), false, "Hypomnema".to_string()),
+        UpdateStatus::Checking { .. } => (
+            "Checking for updates…".to_string(),
+            false,
+            "Hypomnema".to_string(),
+        ),
+        UpdateStatus::UpToDate { current, .. } => (
+            format!("Hypomnema {current} is up to date"),
+            false,
+            "Hypomnema".to_string(),
+        ),
+        UpdateStatus::Available { version, .. } => (
+            format!("Update to Hypomnema {version}…"),
+            true,
+            format!("Hypomnema — {version} available"),
+        ),
+        UpdateStatus::Downloading {
+            version, percent, ..
+        } => {
+            let text = match percent {
+                Some(pct) => format!("Downloading {version} ({pct}%)…"),
+                None => format!("Downloading {version}…"),
+            };
+            (text, false, "Hypomnema".to_string())
+        }
+        UpdateStatus::ReadyToInstall { version, .. } => (
+            format!("Install and Restart ({version})"),
+            true,
+            format!("Hypomnema — {version} ready to install"),
+        ),
+        UpdateStatus::Installing { version, .. } => (
+            format!("Installing {version}…"),
+            false,
+            "Hypomnema".to_string(),
+        ),
+        UpdateStatus::Error { .. } => (
+            "Couldn't check for updates".to_string(),
+            false,
+            "Hypomnema".to_string(),
+        ),
+    };
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.try_state::<TrayHandles>() {
+            let _ = tray.update_notice.set_text(label);
+            let _ = tray.update_notice.set_enabled(enabled);
+            let _ = tray.tray.set_tooltip(Some(tooltip));
+        }
+    }) {
+        eprintln!("Could not refresh tray update notice: {error}");
+    }
 }

@@ -144,6 +144,80 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "Quit did not end the app")
     }
 
+    /// Drives an unsigned (ad-hoc) build N through a real Sparkle 2 update to N+1 from a local appcast with a
+    /// throwaway EdDSA key, capturing available, downloading, ready-to-install and reopened-on-N+1 screenshots.
+    @MainActor
+    func testSparkleInAppUpdate() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let appcastURL = environment["HYPOMNEMA_APPCAST_URL"] else {
+            throw XCTSkip("HYPOMNEMA_APPCAST_URL is set only by the Sparkle CI step")
+        }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["HYPOMNEMA_APPCAST_URL"] = appcastURL
+        app.launch()
+
+        let connection = app.windows["connection-window"]
+        XCTAssertTrue(connection.waitForExistence(timeout: 20), "build N did not open")
+
+        // 1. Update available: the launch check finds it and announces it in the menu bar item, whose item opens
+        // Sparkle's update alert with "Install Update".
+        let updateItem = app.menuItems["status-update"]
+        let deadline1 = Date().addingTimeInterval(45)
+        while !updateItem.exists, Date() < deadline1 {
+            statusItem(of: app).click()
+            if updateItem.waitForExistence(timeout: 3) { break }
+            app.typeKey(.escape, modifierFlags: [])
+        }
+        XCTAssertTrue(updateItem.exists, "the menu bar item never announced the update")
+        // The item may have appeared while the menu was open; reopen the menu so the click is not on a menu that
+        // changed under the pointer.
+        app.typeKey(.escape, modifierFlags: [])
+        statusItem(of: app).click()
+        XCTAssertTrue(updateItem.waitForExistence(timeout: 10), "the update item is gone from the reopened menu")
+        screenshot("19-mac-update-announced", of: nil)
+        updateItem.click()
+        let installButton = app.buttons["Install Update"].firstMatch
+        if !installButton.waitForExistence(timeout: 30) {
+            screenshot("99-mac-debug-failure", of: nil)
+            XCTFail("Sparkle update-available window did not appear")
+        }
+        screenshot("20-mac-update-available", of: updateWindow(app, button: "Install Update"))
+        installButton.click()
+
+        // 2. Downloading: Sparkle's progress window while the local server streams the zip.
+        let progress = app.progressIndicators.firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 15), "Sparkle download progress did not appear")
+        screenshot("21-mac-update-downloading", of: updateWindow(app, button: nil))
+
+        // 3. Ready to install: Sparkle's "Install and Relaunch" button.
+        let relaunchButton = app.buttons["Install and Relaunch"].firstMatch
+        XCTAssertTrue(relaunchButton.waitForExistence(timeout: 45), "Sparkle ready-to-install button did not appear")
+        screenshot("22-mac-update-ready-to-install", of: updateWindow(app, button: "Install and Relaunch"))
+        relaunchButton.click()
+
+        // 4. Reopened on build N+1 (0.2.0, build 2): wait for Sparkle to quit, replace and relaunch.
+        let relaunched = XCUIApplication(bundleIdentifier: "io.github.kl3init.hypomnema")
+        let deadline = Date().addingTimeInterval(60)
+        var verified = false
+        while Date() < deadline {
+            if relaunched.state == .runningForeground || relaunched.state == .runningBackground {
+                let win = relaunched.windows["connection-window"]
+                if win.waitForExistence(timeout: 5) {
+                    pane("About", of: win).click()
+                    if win.staticTexts["Version 0.2.0 (2)"].waitForExistence(timeout: 5) {
+                        screenshot("23-mac-reopened-new-version", of: win)
+                        verified = true
+                        break
+                    }
+                }
+            }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        XCTAssertTrue(verified, "reopened app did not report Version 0.2.0 (2)")
+        relaunched.terminate()
+    }
+
     /// Pairs this Mac with a control plane the job started for the test (`web/tests/server`, with the web client) and
     /// runs the Node the app carries (issue #2363): not paired, paired and connected, its node on the Machines page as
     /// taking only named work, still running with the window closed, stopped and started from the menu, and ended by
@@ -235,6 +309,16 @@ final class HypomnemaUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 10), "no Connection item in the menu bar item's menu")
         item.click()
         XCTAssertTrue(app.windows["connection-window"].waitForExistence(timeout: 10))
+    }
+
+    /// Sparkle's own window, so a system prompt over the screen does not hide it in the picture.
+    @MainActor
+    private func updateWindow(_ app: XCUIApplication, button label: String?) -> XCUIElement? {
+        let windows =
+            label.map { app.windows.containing(NSPredicate(format: "label == %@", $0)) }
+            ?? app.windows.containing(.progressIndicator, identifier: nil)
+        let window = windows.firstMatch
+        return window.exists ? window : nil
     }
 
     @MainActor

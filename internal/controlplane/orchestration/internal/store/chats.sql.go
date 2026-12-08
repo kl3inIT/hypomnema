@@ -1045,7 +1045,15 @@ SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messag
        CAST(coalesce(mcp_apps.id, '') AS TEXT)           AS mcp_app_id,
        CAST(coalesce(mcp_apps.label, '') AS TEXT)        AS mcp_app_label,
        CAST(coalesce(mcp_apps.tool, '') AS TEXT)         AS mcp_app_tool,
-       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title
+       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title,
+       CAST(coalesce(bot_asks.id, '') AS TEXT)           AS bot_ask_id,
+       CAST(coalesce(bot_asks.from_bot, '') AS TEXT)     AS bot_ask_from_bot,
+       CAST(coalesce(bot_asks.from_chat, '') AS TEXT)    AS bot_ask_from_chat,
+       CAST(coalesce(bot_asks.to_bot, '') AS TEXT)       AS bot_ask_to_bot,
+       CAST(coalesce(bot_asks.work_chat, '') AS TEXT)    AS bot_ask_work_chat,
+       CAST(coalesce(bot_asks.state, '') AS TEXT)        AS bot_ask_state,
+       CAST(coalesce(bot_asks.question, '') AS TEXT)     AS bot_ask_question,
+       bot_asks.settled_at                               AS bot_ask_settled_at
 FROM chat_messages
 LEFT JOIN events ON chat_messages.kind = 'wake' AND events.seq = chat_messages.event_seq
 LEFT JOIN artifacts ON chat_messages.kind = 'artifact' AND artifacts.message_seq = chat_messages.seq
@@ -1053,6 +1061,9 @@ LEFT JOIN artifact_revisions ON artifact_revisions.artifact_id = artifacts.id
     AND artifact_revisions.revision = artifacts.revision
 LEFT JOIN approvals ON chat_messages.kind = 'approval' AND approvals.id = chat_messages.approval_id
 LEFT JOIN mcp_apps ON chat_messages.kind = 'mcp_app' AND mcp_apps.message_seq = chat_messages.seq
+LEFT JOIN bot_asks ON chat_messages.kind = 'wake' AND chat_messages.role = 'system' AND chat_messages.event_seq IS NULL
+    AND ((bot_asks.from_chat = chat_messages.chat_id AND bot_asks.row_seq = chat_messages.seq)
+      OR (bot_asks.work_chat = chat_messages.chat_id AND bot_asks.asked_seq = chat_messages.seq))
 WHERE chat_messages.chat_id = ?1 AND chat_messages.seq > ?2 AND chat_messages.seq < ?3
 ORDER BY chat_messages.seq
 LIMIT ?4
@@ -1087,12 +1098,20 @@ type ListChatMessagesRow struct {
 	McpAppLabel        string
 	McpAppTool         string
 	McpAppTitle        string
+	BotAskID           string
+	BotAskFromBot      string
+	BotAskFromChat     string
+	BotAskToBot        string
+	BotAskWorkChat     string
+	BotAskState        string
+	BotAskQuestion     string
+	BotAskSettledAt    sql.NullInt64
 }
 
 // Each wake-up with the event it reports (issue #303): the event never changes, so it is read here rather than kept
 // on the row. Other rows have empty event columns. An answered Approval's row is read with its Approval, which no
 // longer changes once answered (issue #465). A page of older history is the rows between ChatPageStart and @before
-// (issue #502).
+// (issue #502). A Bot's question and its row in the asking chat come with their ask (issue #2250).
 func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesParams) ([]ListChatMessagesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listChatMessages,
 		arg.ChatID,
@@ -1148,6 +1167,14 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 			&i.McpAppLabel,
 			&i.McpAppTool,
 			&i.McpAppTitle,
+			&i.BotAskID,
+			&i.BotAskFromBot,
+			&i.BotAskFromChat,
+			&i.BotAskToBot,
+			&i.BotAskWorkChat,
+			&i.BotAskState,
+			&i.BotAskQuestion,
+			&i.BotAskSettledAt,
 		); err != nil {
 			return nil, err
 		}

@@ -339,3 +339,42 @@ li span {
   color: var(--muted);
   margin: 0;
 }
+
+.update-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.update-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.update-status[data-kind="up_to_date"] {
+  color: var(--ok);
+}
+
+.update-status[data-kind="available"],
+.update-status[data-kind="ready_to_install"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.update-status[data-kind="error"] {
+  color: var(--bad);
+}
+
+#update-progress {
+  width: 240px;
+  height: 8px;
+}
+
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -53,3 +53,18 @@ func TestAWorkersEnvironmentKeepsTheUserRuntimeDir(t *testing.T) {
 
 	assert.Contains(t, env, "XDG_RUNTIME_DIR="+runtimeDir)
 }
+
+func TestAWorkersEnvironmentKeepsWindowsProfileDirs(t *testing.T) {
+	profile := t.TempDir()
+	appData := filepath.Join(profile, "AppData", "Roaming")
+	localAppData := filepath.Join(profile, "AppData", "Local")
+	t.Setenv("USERPROFILE", profile)
+	t.Setenv("APPDATA", appData)
+	t.Setenv("LOCALAPPDATA", localAppData)
+
+	env := tempEnv(HostEnv(), t.TempDir())
+
+	assert.Contains(t, env, "USERPROFILE="+profile)
+	assert.Contains(t, env, "APPDATA="+appData)
+	assert.Contains(t, env, "LOCALAPPDATA="+localAppData)
+}

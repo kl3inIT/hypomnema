@@ -217,12 +217,27 @@ func (s *Service) askBotTx(ctx context.Context, q *store.Queries, now int64, fro
 		return BotAsk{}, false, fmt.Errorf("writing the question: %w", err)
 	}
 
+	// The row the asking chat shows for the ask; pi is never given it.
+	rowSeq, err := q.InsertBotAskRow(ctx, store.InsertBotAskRowParams{
+		ChatID: fromChat, Text: "Asked " + asked.Name + ": " + question,
+		DisplayText: nullString("Asked " + asked.Name + ": " + question), Now: now,
+	})
+	if err != nil {
+		return BotAsk{}, false, fmt.Errorf("writing the ask's row: %w", err)
+	}
+
 	id := s.newID("ask")
 	if err := q.InsertBotAsk(ctx, store.InsertBotAskParams{
 		ID: id, FromBot: asker.ID, FromChat: fromChat, ToBot: toBot, WorkChat: work, Question: question,
 		AskedSeq: seq, ChainSeq: chain, Now: now,
 	}); err != nil {
 		return BotAsk{}, false, fmt.Errorf("keeping the ask: %w", err)
+	}
+
+	if err := q.SetBotAskRowSeq(ctx, store.SetBotAskRowSeqParams{
+		ID: id, RowSeq: sql.NullInt64{Int64: rowSeq, Valid: true},
+	}); err != nil {
+		return BotAsk{}, false, err
 	}
 
 	if err := q.TouchChat(ctx, store.TouchChatParams{ID: work, Now: now}); err != nil {
@@ -342,20 +357,22 @@ func settleAskTx(ctx context.Context, q *store.Queries, now int64, id string, st
 	return botAskFromRow(row), true, err
 }
 
-// failAskOfDeletedChat fails the open ask a work chat answers when the chat is deleted, and tells the asking chat.
+// failAskOfDeletedChat fails the open ask a work chat answers when the chat is deleted, telling the asking chat, and
+// lets go of the chat: the ask stays with no work chat, so the asking chat's row keeps its state.
 func failAskOfDeletedChat(ctx context.Context, q *store.Queries, id string, now int64) error {
 	ask, err := q.GetPendingBotAskOfWorkChat(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
 
-	if err != nil {
+	switch {
+	case err == nil:
+		if _, _, err := settleAskTx(ctx, q, now, ask.ID, AskFailed,
+			"The chat the question was answered in was deleted."); err != nil {
+			return err
+		}
+	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
 
-	_, _, err = settleAskTx(ctx, q, now, ask.ID, AskFailed, "The chat the question was answered in was deleted.")
-
-	return err
+	return q.DetachBotAsksOfWorkChat(ctx, id)
 }
 
 // refuseWhileAsked refuses the owner's input to a work chat while its ask is open: the asked Bot answers the asking
@@ -393,6 +410,29 @@ func cutTextOf(ctx context.Context, q *store.Queries, chatID string) (string, er
 	}
 
 	return "A restart cut this answer; " + asker + " was told.", nil
+}
+
+// ListChatBotAskMessages returns the lines of a chat that show an ask, each with the ask as it stands now: the rows of
+// the asks made from it and the question lines of the asks it answers (issue #2250). The stream sends them again when
+// an ask changes, as their seqs are behind its cursor.
+func (s *Service) ListChatBotAskMessages(ctx context.Context, chatID string) ([]ChatMessage, error) {
+	rows, err := s.read().ListChatBotAskLines(ctx, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("listing the ask lines of chat %s: %w", chatID, err)
+	}
+
+	out := make([]ChatMessage, 0, len(rows))
+
+	for _, r := range rows {
+		m := chatMessage(r.ChatMessage)
+		m.BotAsk = &BotAskCard{
+			ID: r.AskID, FromBot: r.AskFromBot, FromChat: r.AskFromChat, ToBot: r.AskToBot, WorkChat: r.AskWorkChat,
+			State: BotAskState(r.AskState), Question: r.AskQuestion, SettledAt: optionalTime(r.AskSettledAt),
+		}
+		out = append(out, m)
+	}
+
+	return out, nil
 }
 
 // IsConsultChat says whether a chat answers another Bot's question.
