@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
@@ -25,21 +26,134 @@ const (
 	statusPreview = 60
 )
 
+// relayFor returns the relay for chat, recording waitID (when non-empty) as
+// waiting for a reply before releasing cn.mu, and says whether a newly started
+// retired relay must be retired once deliver finishes. A concurrent message
+// that resolved an earlier chat before a Bot change or /new cannot swap the
+// active relay back to the old chat; instead it reuses any retired relay still
+// draining that chat, or starts a retired one that exits once its own turn
+// finishes (issue #2429).
+func (cn *conn) relayFor(ctx context.Context, chat channelstore.ChannelChat, waitID string) (*relay, bool) {
+	for {
+		cn.mu.Lock()
+		r, running := cn.relays[chat.ExternalChatID]
+		if !running {
+			r = cn.relayLocked(ctx, chat)
+			if waitID != "" {
+				r.awaits(waitID)
+			}
+			cn.mu.Unlock()
+
+			return r, false
+		}
+
+		if r.chat.ChatID == chat.ChatID {
+			if waitID != "" {
+				r.awaits(waitID)
+			}
+			cn.mu.Unlock()
+
+			return r, false
+		}
+		cn.mu.Unlock()
+
+		current, ok := cn.currentChatID(ctx, chat.ExternalChatID)
+
+		var staleSent int64
+		if ok && current != chat.ChatID {
+			staleSent = cn.latestSeq(ctx, chat)
+		}
+
+		cn.mu.Lock()
+		if cur, still := cn.relays[chat.ExternalChatID]; still && cur != r {
+			cn.mu.Unlock()
+
+			continue
+		}
+
+		if ok && current != chat.ChatID {
+			if existing := cn.retired[chat.ChatID]; existing != nil {
+				if waitID != "" {
+					existing.awaits(waitID)
+				}
+				cn.mu.Unlock()
+
+				return existing, false
+			}
+
+			stale := &relay{
+				all: cn.all, cn: cn, conn: cn.conn, chat: chat, sent: staleSent,
+				retireCh: make(chan struct{}),
+			}
+			stale.retired.Store(true)
+			if waitID != "" {
+				stale.awaits(waitID)
+			}
+
+			cn.retired[chat.ChatID] = stale
+			cn.mu.Unlock()
+
+			go stale.run(ctx)
+
+			return stale, true
+		}
+
+		next := cn.relayLocked(ctx, chat)
+		if waitID != "" {
+			next.awaits(waitID)
+		}
+		cn.mu.Unlock()
+
+		return next, false
+	}
+}
+
+func (cn *conn) latestSeq(ctx context.Context, chat channelstore.ChannelChat) int64 {
+	sent := chat.SentSeq
+	for {
+		msgs, err := cn.all.store.ListChatMessages(ctx, chat.ChatID, sent, orchestration.ChatPageDefault)
+		if err != nil || len(msgs) == 0 {
+			return sent
+		}
+
+		sent = msgs[len(msgs)-1].Seq
+	}
+}
+
+func (cn *conn) currentChatID(ctx context.Context, externalChatID string) (string, bool) {
+	chats, err := cn.all.store.ChannelChats(ctx, cn.name)
+	if err != nil {
+		return "", false
+	}
+
+	for _, c := range chats {
+		if c.ExternalChatID == externalChatID {
+			return c.ChatID, true
+		}
+	}
+
+	return "", false
+}
+
 // relayLocked starts sending a chat's replies to its chat at the service,
-// once per chat, replacing any relay watching an earlier chat (e.g. after a
-// Channel's Bot changed, issue #2423), and returns what sends them.
+// once per chat, retiring any relay watching an earlier chat (e.g. after a
+// Channel's Bot changed or /new, issues #2423 and #2429), and returns what
+// sends them.
 func (cn *conn) relayLocked(ctx context.Context, chat channelstore.ChannelChat) *relay {
 	if r, running := cn.relays[chat.ExternalChatID]; running {
 		if r.chat.ChatID == chat.ChatID {
 			return r
 		}
 
-		r.stop()
+		r.retire()
 		delete(cn.relays, chat.ExternalChatID)
+		cn.retired[r.chat.ChatID] = r
 	}
 
-	ctx, stop := context.WithCancel(ctx)
-	r := &relay{all: cn.all, cn: cn, conn: cn.conn, chat: chat, sent: chat.SentSeq, stop: stop}
+	r := &relay{
+		all: cn.all, cn: cn, conn: cn.conn, chat: chat, sent: chat.SentSeq,
+		retireCh: make(chan struct{}),
+	}
 	cn.relays[chat.ExternalChatID] = r
 
 	go r.run(ctx)
@@ -56,7 +170,12 @@ type relay struct {
 	cn   *conn
 	conn Conn
 	chat channelstore.ChannelChat
-	stop context.CancelFunc
+	// retireCh is closed when a newer chat replaced this relay; an idle relay
+	// exits at once, while one mid-turn finishes its in-flight reply and
+	// settles its marks first, without updating the Channel's current mapping.
+	retireCh   chan struct{}
+	retireOnce sync.Once
+	retired    atomic.Bool
 	// sent is the last kept message that was sent.
 	sent int64
 	// frames is the Bot's live frames of the chat.
@@ -92,22 +211,54 @@ func (r *relay) stopped(ctx context.Context, text string) {
 	r.finish(ctx, text)
 }
 
+// retire tells a replaced relay to exit once any in-flight reply has closed
+// and its working marks have been settled (issue #2429).
+func (r *relay) retire() {
+	r.retireOnce.Do(func() {
+		r.retired.Store(true)
+		close(r.retireCh)
+	})
+}
+
+// inFlight reports whether this relay still has an open reply, buffered live
+// text, an unanswered message with its working mark, or a running turn.
+func (r *relay) inFlight() bool {
+	if r.reply != nil || strings.TrimSpace(r.text.String()) != "" {
+		return true
+	}
+
+	r.mu.Lock()
+	waiting := len(r.waiting) > 0
+	r.mu.Unlock()
+
+	return waiting || r.all.coord.Working(r.chat.ChatID)
+}
+
 func (r *relay) run(ctx context.Context) {
 	frames, stop := r.all.coord.Watch(r.chat.ChatID)
 	defer stop()
+	defer r.untrackRetired()
 
 	r.frames = frames
 
 	wake := r.all.store.Subscribe(ctx)
+	retire := r.retireCh
 
 	var closing <-chan time.Time
 
 	r.kept(ctx)
 
 	for {
+		if retire == nil && r.tryExitRetired() {
+			return
+		}
+
 		select {
 		case <-ctx.Done():
 			return
+		case <-retire:
+			retire = nil
+			r.kept(ctx)
 		case f := <-frames:
 			if r.frame(ctx, f) {
 				closing = time.After(closeAfter)
@@ -120,8 +271,35 @@ func (r *relay) run(ctx context.Context) {
 			// The Bot stopped and kept no reply: what was written stays, and nothing waits any more.
 			r.finish(ctx, r.text.String())
 			r.settle(ctx, false)
+
+			if retire == nil {
+				return
+			}
 		}
 	}
+}
+
+func (r *relay) tryExitRetired() bool {
+	r.cn.mu.Lock()
+	defer r.cn.mu.Unlock()
+
+	if r.inFlight() {
+		return false
+	}
+
+	if r.cn.retired[r.chat.ChatID] == r {
+		delete(r.cn.retired, r.chat.ChatID)
+	}
+
+	return true
+}
+
+func (r *relay) untrackRetired() {
+	r.cn.mu.Lock()
+	if r.cn.retired[r.chat.ChatID] == r {
+		delete(r.cn.retired, r.chat.ChatID)
+	}
+	r.cn.mu.Unlock()
 }
 
 // frame handles one live frame and says whether the Bot stopped, so
@@ -281,10 +459,12 @@ func (r *relay) kept(ctx context.Context) {
 		sent := r.sent
 		r.send(ctx, slices.DeleteFunc(msgs, func(m orchestration.ChatMessage) bool { return m.Seq <= sent }), false)
 
-		if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, r.sent); err != nil {
-			r.failed(ctx, "recording what was sent", err)
+		if !r.retired.Load() {
+			if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, r.sent); err != nil {
+				r.failed(ctx, "recording what was sent", err)
 
-			return
+				return
+			}
 		}
 	}
 }
@@ -300,8 +480,10 @@ func (r *relay) keep(ctx context.Context) {
 
 	r.send(ctx, msgs, true)
 
-	if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, r.sent); err != nil {
-		r.failed(ctx, "recording what was sent", err)
+	if !r.retired.Load() {
+		if err := r.all.store.MarkChannelSent(ctx, r.chat.ExternalChatID, r.sent); err != nil {
+			r.failed(ctx, "recording what was sent", err)
+		}
 	}
 }
 

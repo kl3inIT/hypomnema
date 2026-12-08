@@ -239,7 +239,7 @@ func (r *relay) line(ctx context.Context, text string) {
 // from then on.
 func (r *relay) named(ctx context.Context, sentTo string) {
 	old := r.chat.ExternalChatID
-	if r.chat.Group || old != r.chat.PersonID || sentTo == "" || sentTo == old {
+	if r.chat.Group || old != r.chat.PersonID || sentTo == "" || sentTo == old || r.retired.Load() {
 		return
 	}
 

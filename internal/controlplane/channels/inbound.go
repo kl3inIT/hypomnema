@@ -203,16 +203,18 @@ func (cn *conn) deliver(ctx context.Context, out *said, m Message, chat channels
 ) error {
 	store := cn.all.store
 
-	cn.mu.Lock()
-	r := cn.relayLocked(ctx, chat)
-	cn.mu.Unlock()
+	// A press of the menu has no message to quote or mark as being worked on.
+	waitID := ""
+	if !m.Menu {
+		waitID = m.ID
+	}
+
+	r, stale := cn.relayFor(ctx, chat, waitID)
+	if stale {
+		defer r.retire()
+	}
 
 	busy := cn.all.coord.Working(chat.ChatID)
-
-	// A press of the menu has no message to quote or mark as being worked on.
-	if !m.Menu {
-		r.awaits(m.ID)
-	}
 
 	// A message written while pi works waits in the chat's queue until the turn settles (issue #497).
 	if _, _, err := store.SendOwnerMessage(ctx, chat.ChatID,
@@ -287,11 +289,6 @@ func (cn *conn) restart(ctx context.Context, externalChatID, title string, from 
 	}
 
 	cn.mu.Lock()
-	if old := cn.relays[externalChatID]; old != nil {
-		old.stop()
-		delete(cn.relays, externalChatID)
-	}
-
 	cn.relayLocked(ctx, chat)
 	cn.mu.Unlock()
 

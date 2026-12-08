@@ -187,8 +187,9 @@ type conn struct {
 	// caps are what the Channel's kind can do.
 	caps Capabilities
 
-	mu     sync.Mutex
-	relays map[string]*relay
+	mu      sync.Mutex
+	relays  map[string]*relay
+	retired map[string]*relay
 	// selfID is the account's own id, read once it is first needed.
 	selfID string
 	// turns let one message of each group at a time choose its chat.
@@ -407,8 +408,8 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	ctx, stop := context.WithCancel(ctx)
 	cn := &conn{
 		all: c, name: ch.Name, appID: ch.AppID, cancel: stop, relays: map[string]*relay{},
-		turns: map[string]*sync.Mutex{}, handling: map[string]bool{}, keepFailed: map[string]bool{},
-		sem: make(chan struct{}, maxHandling), history: map[string][]contextLine{},
+		retired: map[string]*relay{}, turns: map[string]*sync.Mutex{}, handling: map[string]bool{},
+		keepFailed: map[string]bool{}, sem: make(chan struct{}, maxHandling), history: map[string][]contextLine{},
 	}
 
 	caps, err := c.Capabilities(ch.Kind)
@@ -467,6 +468,15 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	c.logger.InfoContext(ctx, "a channel is connected", slog.String("event", "channels.connected"),
 		slog.String("channel", ch.Name), slog.String("kind", string(ch.Kind)), slog.String("app_id", ch.AppID))
 
+	if cur, err := c.store.Channel(ctx, ch.Name); err == nil {
+		ch = cur
+	}
+
+	bot := ch.Bot
+	if bot == "" {
+		bot = orchestration.DefaultBotID
+	}
+
 	chats, err := c.store.ChannelChats(ctx, ch.Name)
 	if err != nil {
 		c.logger.WarnContext(ctx, "a channel's chats were not read", slog.String("event", "channels.chats_failed"),
@@ -475,6 +485,12 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 
 	cn.mu.Lock()
 	for _, chat := range chats {
+		// Skip chats of an earlier Bot (issue #2429) and any chat a message
+		// arriving during connect already started a relay for.
+		if chat.Bot != bot || cn.relays[chat.ExternalChatID] != nil {
+			continue
+		}
+
 		cn.relayLocked(ctx, chat)
 	}
 	cn.mu.Unlock()
