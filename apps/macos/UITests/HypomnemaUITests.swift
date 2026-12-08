@@ -197,6 +197,7 @@ final class HypomnemaUITests: XCTestCase {
         relaunchButton.click()
 
         // 4. Reopened on build N+1 (0.2.0, build 2): wait for Sparkle to quit, replace and relaunch.
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 30), "build N did not quit for Sparkle relaunch")
         let relaunched = XCUIApplication(bundleIdentifier: "io.github.kl3init.hypomnema")
         let deadline = Date().addingTimeInterval(60)
         var verified = false
