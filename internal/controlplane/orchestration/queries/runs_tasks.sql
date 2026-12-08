@@ -70,13 +70,15 @@ VALUES (@id, @run_id, @position, @profile, @spec, @runtime, @model, @effort, @st
         @now, @now, @kind, @author_vendor, @continues, @push_branch, @start_from, @pr_base, @node_id, @push_repo);
 
 -- name: UnfinishedTaskPushingTo :one
--- An unfinished Task, other than the one named, whose publish_branch pushes to branch: its own hyp/<id>, or the
--- branch it continues (issue #690).
-SELECT id FROM tasks
-WHERE id <> @except
-  AND status NOT IN ('succeeded', 'failed', 'canceled')
-  AND (push_branch = CAST(@branch AS TEXT) OR (push_branch IS NULL AND 'hyp/' || id = CAST(@branch AS TEXT)))
-ORDER BY created_at, id
+-- An unfinished Task, other than the one named, whose publish_branch pushes to branch on (repo_host, repo): its own
+-- hyp/<id>, or the branch it continues (issues #690, #2376).
+SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+WHERE t.id <> @except
+  AND t.status NOT IN ('succeeded', 'failed', 'canceled')
+  AND lower(COALESCE(r.repo_host, '')) = lower(CAST(@repo_host AS TEXT))
+  AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(@repo AS TEXT))
+  AND (t.push_branch = CAST(@branch AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(@branch AS TEXT)))
+ORDER BY t.created_at, t.id
 LIMIT 1;
 
 -- name: InsertTaskDep :exec

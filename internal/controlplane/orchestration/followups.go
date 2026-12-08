@@ -120,7 +120,8 @@ func (s *Service) followUpIn(ctx context.Context, q *store.Queries, now int64, i
 			ErrConflict, id, id)
 	}
 
-	if err := branchFree(ctx, q, pushBranchOf(task), id); err != nil {
+	if err := branchFree(ctx, q, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String),
+		pushBranchOf(task), id); err != nil {
 		return err
 	}
 

@@ -105,7 +105,7 @@ func continuedBranches(ctx context.Context, q *store.Queries, run store.Run, nt 
 		pushRepo = ""
 	}
 
-	if err := branchFree(ctx, q, push, ""); err != nil {
+	if err := branchFree(ctx, q, run.RepoHost.String, or(pushRepo, run.Repo.String), push, ""); err != nil {
 		return taskBranches{}, err
 	}
 
@@ -157,11 +157,13 @@ func repoTask(ctx context.Context, q *store.Queries, run store.Run, id string) (
 	return t, r, nil
 }
 
-// branchFree fails when an unfinished Task other than except pushes to branch: two workers pushing to one branch
-// would race, as t3code refuses a second worktree on an existing branch (ThreadLaunchService.ts:443-448). The
-// node's push is never forced, so a push on a branch that moved is refused anyway.
-func branchFree(ctx context.Context, q *store.Queries, branch, except string) error {
-	other, err := q.UnfinishedTaskPushingTo(ctx, store.UnfinishedTaskPushingToParams{Except: except, Branch: branch})
+// branchFree fails when an unfinished Task other than except pushes to branch on (host, repo): two workers pushing to
+// one branch would race, as t3code refuses a second worktree on an existing branch (ThreadLaunchService.ts:443-448).
+// The node's push is never forced, so a push on a branch that moved is refused anyway.
+func branchFree(ctx context.Context, q *store.Queries, host, repo, branch, except string) error {
+	other, err := q.UnfinishedTaskPushingTo(ctx, store.UnfinishedTaskPushingToParams{
+		Except: except, RepoHost: host, Repo: repo, Branch: branch,
+	})
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

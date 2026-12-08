@@ -988,7 +988,8 @@ func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error
 				ErrConflict, id, task.Status)
 		}
 
-		if err := branchFree(ctx, q, pushBranchOf(task), id); err != nil {
+		if err := branchFree(ctx, q, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String),
+			pushBranchOf(task), id); err != nil {
 			return err
 		}
 
