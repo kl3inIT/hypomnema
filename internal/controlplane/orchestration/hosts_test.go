@@ -504,3 +504,87 @@ func TestGitLabConnectionWithoutVerifiedRepoAccessIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid, "unverified GitLab Connection must not be assumed to hold every project")
 	assert.Contains(t, err.Error(), gitlabHost)
 }
+
+// Scenario (issue #2356): a Bot with a --github-repos scope when the owner has
+// no github.com Connection must be refused consistently (bare path, explicit
+// URL, and registered alias) with an explanation of why and how to fix it
+// (add a github.com Connection or drop the scope).
+func TestBotGitHubScopeWithoutGitHubConnectionRefusesWithGuidance(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, err := w.s.SetConnection(ctx, githost.GitHubHost, DefaultConnection, "octocat", "secret-github", nil)
+	require.NoError(t, err)
+
+	bot, err := w.s.PutBot(ctx, Bot{
+		Name: "Scoped",
+		Scopes: map[string]ConnectionScope{
+			Use(githost.GitHubHost, DefaultConnection): {Repositories: []string{"o/allowed"}},
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.RemoveConnection(ctx, githost.GitHubHost, DefaultConnection)
+	require.NoError(t, err)
+
+	_, err = w.s.AddRepo(ctx, "allowed", "https://github.com/o/allowed", "", "", "", "", nil)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		repo string
+	}{
+		{name: "bare in scope", repo: "o/allowed"},
+		{name: "explicit url in scope", repo: "https://github.com/o/allowed"},
+		{name: "explicit url outside scope", repo: "https://github.com/o/outside"},
+		{name: "registered alias", repo: "allowed"},
+	} {
+		_, err = w.s.CreateRun(ctx, NewRun{
+			Objective: tc.name, CreatedBy: "pi", Repo: tc.repo, Bot: bot.ID,
+		})
+		require.ErrorIs(t, err, ErrInvalid, tc.name)
+		assert.Contains(t, err.Error(), "github.com repository scope (default)", tc.name)
+		assert.Contains(t, err.Error(), "no github.com connection", tc.name)
+		assert.Contains(t, err.Error(), "hypomnema bots set Scoped --github-repos default=all", tc.name)
+	}
+
+	// With another git host connected, repos on that host still work while an
+	// unmatched bare path explains both the connected host and the missing
+	// github.com connection for the scope.
+	const gitlabHost = "gitlab.company.example"
+
+	w.s.WithRepoAccess(repoAccessFunc(func(_ context.Context, _ githost.Kind, conn Connection, path string) (bool, error) {
+		return conn.Integration == gitlabHost && path == "team/proj", nil
+	}))
+	_, err = w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, gitlabHost, "work", "gl-bot", "secret-gitlab", nil)
+	require.NoError(t, err)
+
+	glRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "gitlab repo still works", CreatedBy: "pi", Repo: "team/proj", Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, gitlabHost, glRun.RepoHost)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "unmatched bare with gitlab present", CreatedBy: "pi", Repo: "o/allowed", Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+	assert.Contains(t, err.Error(), "github.com repository scope (default)")
+	assert.Contains(t, err.Error(), "hypomnema bots set Scoped --github-repos default=all")
+
+	// Dropping the scope restores access once the stale github.com scope is gone.
+	bot.Scopes = nil
+	_, err = w.s.PutBot(ctx, bot)
+	require.NoError(t, err)
+
+	urlRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "after dropping scope", CreatedBy: "pi", Repo: "https://github.com/o/allowed", Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, urlRun.RepoHost)
+}

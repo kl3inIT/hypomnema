@@ -662,7 +662,7 @@ func (s *Service) resolveRunRepo(ctx context.Context, q *store.Queries, given st
 		return repo, "", nil
 	case 0:
 		if (bot != nil && (bot.Connections.Limited || hasGitHubScope(bot))) || len(allHosts) > 0 {
-			return githost.Repo{}, "", noMatchingHostError(given, bot, allHosts, checked)
+			return githost.Repo{}, "", noMatchingHostError(given, bot, allHosts, conns, checked)
 		}
 
 		// No git host Connections are configured at all and the Bot is unlimited: keep github.com default.
@@ -883,6 +883,11 @@ func checkBotRepoReachable(ctx context.Context, q *store.Queries, bot *Bot, repo
 func ensureBotCanReach(bot *Bot, repo githost.Repo, allHosts, matchingHosts []string, conns []store.Connection,
 	checked *repoAccessCheck,
 ) error {
+	if bot != nil && repo.Host == githost.GitHubHost && hasGitHubScope(bot) &&
+		!hasConnectionOnHost(conns, githost.GitHubHost) {
+		return githubScopeWithoutConnectionError(bot, repo.String(), allHosts)
+	}
+
 	if bot != nil && bot.Connections.Limited {
 		if slices.Contains(matchingHosts, repo.Host) {
 			return nil
@@ -919,20 +924,64 @@ func hasConnectionOnHost(conns []store.Connection, host string) bool {
 }
 
 func hasGitHubScope(bot *Bot) bool {
+	return len(githubScopeLabels(bot)) > 0
+}
+
+func githubScopeLabels(bot *Bot) []string {
 	if bot == nil {
-		return false
+		return nil
 	}
 
+	var labels []string
+
 	for use := range bot.Scopes {
-		if integration, _, ok := SplitUse(use); ok && integration == githost.GitHubHost {
-			return true
+		if integration, label, ok := SplitUse(use); ok && integration == githost.GitHubHost {
+			labels = append(labels, label)
 		}
 	}
 
-	return false
+	slices.Sort(labels)
+
+	return labels
 }
 
-func noMatchingHostError(given string, bot *Bot, allHosts []string, checked *repoAccessCheck) error {
+func dropGitHubScopeHint(bot *Bot, labels []string) string {
+	label := "<label>"
+	if len(labels) == 1 {
+		label = labels[0]
+	}
+
+	return fmt.Sprintf("`hypomnema bots set %s --github-repos %s=all`", bot.Name, label)
+}
+
+func githubScopeWithoutConnectionError(bot *Bot, target string, allHosts []string) error {
+	labels := githubScopeLabels(bot)
+
+	return fmt.Errorf(
+		"%w: bot %s cannot reach %s (hosts: %s): it has a github.com repository scope (%s) "+
+			"but no github.com connection is configured; add a github.com connection or drop the scope with %s",
+		ErrInvalid, bot.Name, target, formatHosts(allHosts), strings.Join(labels, ", "),
+		dropGitHubScopeHint(bot, labels))
+}
+
+func noMatchingHostError(given string, bot *Bot, allHosts []string, conns []store.Connection,
+	checked *repoAccessCheck,
+) error {
+	if bot != nil && hasGitHubScope(bot) && !hasConnectionOnHost(conns, githost.GitHubHost) {
+		if len(allHosts) == 0 {
+			return githubScopeWithoutConnectionError(bot, fmt.Sprintf("%q", given), allHosts)
+		}
+
+		labels := githubScopeLabels(bot)
+
+		return fmt.Errorf(
+			"%w: repository %q has no host and no git host connection of bot %s holds it (hosts: %s)%s; "+
+				"it also has a github.com repository scope (%s) but no github.com connection is configured "+
+				"(add a github.com connection, drop the scope with %s, or pass its URL)",
+			ErrInvalid, given, bot.Name, formatHosts(allHosts), repoCheckReason(checked, ""),
+			strings.Join(labels, ", "), dropGitHubScopeHint(bot, labels))
+	}
+
 	hosts := formatHosts(allHosts)
 	reason := repoCheckReason(checked, "")
 

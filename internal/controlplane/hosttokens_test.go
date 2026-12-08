@@ -502,3 +502,74 @@ func TestGitHubAppRespectsBotRepositoryScope(t *testing.T) {
 	assert.Equal(t, githost.GitHubHost, allowedRun.RepoHost)
 	assert.Equal(t, allowedRepo, allowedRun.Repo)
 }
+
+// Scenario (issue #2356): a Bot with a --github-repos scope when the owner has
+// only the GitHub App and no github.com Connection is refused with clear
+// guidance (add a github.com Connection or drop the scope) without creating a
+// Run or minting an App token. Dropping the scope lets the App fallback run.
+func TestGitHubScopeWithoutConnectionRefusesEvenWithAppInstalled(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newAppWorld(t)
+
+	const (
+		allowedRepo = "o/allowed"
+		outsideRepo = "o/outside"
+	)
+
+	w.gh.Repositories = append(w.gh.Repositories, allowedRepo, outsideRepo)
+	resp, body := w.register()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode, body)
+	w.install()
+
+	tokens := connections{
+		svc:   w.svc,
+		vault: w.vault,
+		app:   w.app,
+	}
+
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, orchestration.DefaultConnection, "github_pat_temp", nil))
+	w.svc.WithRepoAccess(tokens)
+
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name: "Scoped",
+		Scopes: map[string]orchestration.ConnectionScope{
+			orchestration.Use(githost.GitHubHost, orchestration.DefaultConnection): {
+				Repositories: []string{allowedRepo},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	// Remove the github.com Connection, leaving only the GitHub App and the Bot's scope.
+	require.NoError(t, tokens.Disconnect(ctx, githost.GitHubHost, orchestration.DefaultConnection))
+
+	tokensBefore := len(w.gh.TokenBodies())
+
+	for _, repo := range []string{allowedRepo, "https://github.com/" + allowedRepo, "https://github.com/" + outsideRepo} {
+		_, err = w.svc.CreateRun(ctx, orchestration.NewRun{
+			Objective: "refused without connection", CreatedBy: "pi", Repo: repo, Bot: bot.ID,
+		})
+		require.ErrorIs(t, err, orchestration.ErrInvalid, repo)
+		assert.Contains(t, err.Error(), "no github.com connection", repo)
+		assert.Contains(t, err.Error(), "hypomnema bots set Scoped --github-repos default=all", repo)
+	}
+
+	runs, err := w.svc.ListRuns(ctx, orchestration.RunFilter{}, nil, 10)
+	require.NoError(t, err)
+	assert.Empty(t, runs.Runs)
+	assert.Len(t, w.gh.TokenBodies(), tokensBefore, "no GitHub App token may be minted while the scope has no connection")
+
+	// Dropping the scope allows the GitHub App fallback to serve in-App repos again.
+	bot.Scopes = nil
+	_, err = w.svc.PutBot(ctx, bot)
+	require.NoError(t, err)
+
+	run, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "app fallback after dropping scope", CreatedBy: "pi", Repo: allowedRepo, Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, run.RepoHost)
+	assert.Equal(t, allowedRepo, run.Repo)
+}
