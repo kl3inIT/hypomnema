@@ -418,8 +418,14 @@ func TestYoungPassKeepsAnEntryUsedInTheLastTwoHoursWhoseMtimeIsOlder(t *testing.
 	t.Setenv("GOLANGCI_LINT_CACHE", "")
 	usedRecently := writeCacheEntry(t, build, 0, 2*time.Hour+15*time.Minute)
 	unused := writeCacheEntry(t, build, 1, 3*time.Hour+time.Minute)
+	const floor, threshold, target = 50, 100, 200
+	free := int64(75)
 	caches := Caches{
-		Policy: Policy{FloorBytes: 1<<63 - 1}, WorktreeRoot: home, UserHome: home, Logger: slog.New(slog.DiscardHandler),
+		WorktreeRoot: home, UserHome: home, Logger: slog.New(slog.DiscardHandler),
+		measure: func(context.Context) (nodeproto.DiskSpace, int64) {
+			measured := free
+			return nodeproto.DiskSpace{FreeBytes: &measured, FloorBytes: floor, TrimBytes: threshold}, target
+		},
 	}
 	caches.Trim(t.Context(), func(func()) {})
 	assert.FileExists(t, usedRecently)
