@@ -1,7 +1,7 @@
 //! The tray icon: update notice/action, open the window, the Connection window, check for
 //! updates, quit (OpenClaw `apps/linux/src-tauri/src/tray.rs:21-23,168-183,227-258`).
 
-use crate::updates::UpdateStatus;
+use crate::updates::{UpdateErrorStage, UpdateStatus};
 use tauri::menu::{MenuBuilder, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager};
@@ -75,8 +75,8 @@ fn handle_update_action(app: &AppHandle) {
     }
 }
 
-pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
-    let (label, enabled, tooltip) = match status {
+fn update_presentation(status: &UpdateStatus) -> (String, bool, String) {
+    match status {
         UpdateStatus::Idle => ("Up to date".to_string(), false, "Hypomnema".to_string()),
         UpdateStatus::Checking { .. } => (
             "Checking for updates…".to_string(),
@@ -112,12 +112,19 @@ pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
             false,
             "Hypomnema".to_string(),
         ),
-        UpdateStatus::Error { .. } => (
-            "Couldn't check for updates".to_string(),
-            false,
-            "Hypomnema".to_string(),
-        ),
-    };
+        UpdateStatus::Error { stage, .. } => {
+            let label = match stage {
+                UpdateErrorStage::Check => "Couldn't check for updates",
+                UpdateErrorStage::Download => "Couldn't download update",
+                UpdateErrorStage::Install => "Couldn't install update",
+            };
+            (label.to_string(), false, "Hypomnema".to_string())
+        }
+    }
+}
+
+pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
+    let (label, enabled, tooltip) = update_presentation(status);
     let handle = app.clone();
     if let Err(error) = app.run_on_main_thread(move || {
         if let Some(tray) = handle.try_state::<TrayHandles>() {
@@ -127,5 +134,26 @@ pub fn refresh_update(app: &AppHandle, status: &UpdateStatus) {
         }
     }) {
         eprintln!("Could not refresh tray update notice: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_error_labels_match_failure_stage() {
+        assert_eq!(
+            update_presentation(&UpdateStatus::error(UpdateErrorStage::Check, "offline")).0,
+            "Couldn't check for updates"
+        );
+        assert_eq!(
+            update_presentation(&UpdateStatus::error(UpdateErrorStage::Download, "timeout")).0,
+            "Couldn't download update"
+        );
+        assert_eq!(
+            update_presentation(&UpdateStatus::error(UpdateErrorStage::Install, "denied")).0,
+            "Couldn't install update"
+        );
     }
 }

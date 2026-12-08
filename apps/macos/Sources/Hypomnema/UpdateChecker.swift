@@ -87,30 +87,39 @@ final class UpdateChecker: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDe
         return override
     }
 
-    func updater(_: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        state = .available(version: item.displayVersionString)
+    func handleFoundUpdate(version: String) {
+        state = .available(version: version)
         onChange?()
+    }
+
+    func handleDownloadedUpdate(version: String) {
+        state = .readyToInstall(version: version)
+        onChange?()
+    }
+
+    func handleUpdateCycleFinished() {
+        guard state != .idle else { return }
+        state = .idle
+        onChange?()
+    }
+
+    func updater(_: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        handleFoundUpdate(version: item.displayVersionString)
     }
 
     func updater(_: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
-        state = .readyToInstall(version: item.displayVersionString)
-        onChange?()
+        handleDownloadedUpdate(version: item.displayVersionString)
     }
 
     func updater(_: SPUUpdater, failedToDownloadUpdate _: SUAppcastItem, error _: any Error) {
-        state = .idle
-        onChange?()
+        handleUpdateCycleFinished()
     }
 
     func updaterDidNotFindUpdate(_: SPUUpdater, error _: any Error) {
-        state = .idle
-        onChange?()
+        handleUpdateCycleFinished()
     }
 
-    func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) {
-        if error != nil {
-            state = .idle
-            onChange?()
-        }
+    func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error _: (any Error)?) {
+        handleUpdateCycleFinished()
     }
 }

@@ -19,10 +19,22 @@ function icon(kind) {
   return `<svg viewBox="0 0 24 24">${ICONS[kind] ?? ICONS.loading}</svg>`;
 }
 
+const TABS = ["connection", "servers", "about"];
+
 function selectTab(name) {
-  for (const tab of ["connection", "servers", "about"]) {
+  for (const tab of TABS) {
     $(`tab-${tab}`).setAttribute("aria-selected", String(tab === name));
     $(tab).hidden = tab !== name;
+  }
+  if (location.hash !== `#${name}`) {
+    history.replaceState(null, "", `#${name}`);
+  }
+}
+
+function selectTabFromHash() {
+  const hash = location.hash.slice(1);
+  if (TABS.includes(hash)) {
+    selectTab(hash);
   }
 }
 
@@ -305,6 +317,7 @@ $("check-updates").addEventListener("click", async () => {
 });
 
 $("install-update").addEventListener("click", async () => {
+  const action = updateKind === "ready_to_install" ? "install" : "download";
   try {
     if (updateKind === "ready_to_install") {
       await invoke("install_update");
@@ -312,13 +325,15 @@ $("install-update").addEventListener("click", async () => {
       renderUpdate(await invoke("download_update"));
     }
   } catch (problem) {
-    renderUpdate({ kind: "error", message: `Couldn't install update: ${problem}` });
+    renderUpdate({ kind: "error", message: `Couldn't ${action} update: ${problem}` });
   }
 });
 
 if (window.__TAURI__.event?.listen) {
   window.__TAURI__.event.listen("update-status", (event) => renderUpdate(event.payload));
 }
+
+window.addEventListener("hashchange", selectTabFromHash);
 
 // The tray's Connection… opens #connection, and an update notice opens #about.
 if (location.hash === "#about") {

@@ -17,6 +17,14 @@ pub const UPDATE_STATUS_EVENT: &str = "update-status";
 pub const CHECK_INTERVAL_SECS: u64 = 12 * 60 * 60;
 const PLACEHOLDER_PUBKEY: &str = "REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateErrorStage {
+    Check,
+    Download,
+    Install,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UpdateStatus {
@@ -50,6 +58,7 @@ pub enum UpdateStatus {
         message: String,
     },
     Error {
+        stage: UpdateErrorStage,
         detail: String,
         message: String,
     },
@@ -112,20 +121,49 @@ impl UpdateStatus {
         Self::Installing { version, message }
     }
 
-    pub fn error(detail: impl Into<String>) -> Self {
+    pub fn error(stage: UpdateErrorStage, detail: impl Into<String>) -> Self {
         let detail = detail.into();
-        let message = if detail.is_empty() {
-            "Couldn't check for updates.".to_string()
-        } else {
-            format!("Couldn't check for updates: {detail}")
+        let prefix = match stage {
+            UpdateErrorStage::Check => "Couldn't check for updates",
+            UpdateErrorStage::Download => "Couldn't download update",
+            UpdateErrorStage::Install => "Couldn't install update",
         };
-        Self::Error { detail, message }
+        let message = if detail.is_empty() {
+            format!("{prefix}.")
+        } else {
+            format!("{prefix}: {detail}")
+        };
+        Self::Error {
+            stage,
+            detail,
+            message,
+        }
     }
 }
 
-enum PendingUpdate {
-    Available(Update),
-    Ready { update: Update, bytes: Vec<u8> },
+enum PendingSlot<U> {
+    Available(U),
+    Ready { update: U, bytes: Vec<u8> },
+}
+
+type PendingUpdate = PendingSlot<Update>;
+
+fn apply_check_found<U>(
+    pending: &mut Option<PendingSlot<U>>,
+    current: String,
+    found: U,
+    version_of: impl Fn(&U) -> &str,
+    notes_of: impl Fn(&U) -> Option<String>,
+) -> UpdateStatus {
+    let found_version = version_of(&found).to_string();
+    if let Some(PendingSlot::Ready { update, .. }) = pending.as_ref() {
+        if version_of(update) == found_version {
+            return UpdateStatus::ready_to_install(found_version);
+        }
+    }
+    let notes = notes_of(&found);
+    *pending = Some(PendingSlot::Available(found));
+    UpdateStatus::available(current, found_version, notes)
 }
 
 pub struct UpdateState {
@@ -177,6 +215,20 @@ pub fn should_check(last_check_epoch: Option<u64>, now_epoch: u64, force: bool) 
     match last_check_epoch {
         Some(last) if last > 0 => now_epoch.saturating_sub(last) >= CHECK_INTERVAL_SECS,
         _ => true,
+    }
+}
+
+pub fn next_check_delay(last_check_epoch: Option<u64>, now_epoch: u64) -> Duration {
+    match last_check_epoch {
+        Some(last) if last > 0 => {
+            let elapsed = now_epoch.saturating_sub(last);
+            if elapsed >= CHECK_INTERVAL_SECS {
+                Duration::from_secs(CHECK_INTERVAL_SECS)
+            } else {
+                Duration::from_secs(CHECK_INTERVAL_SECS - elapsed)
+            }
+        }
+        _ => Duration::from_secs(CHECK_INTERVAL_SECS),
     }
 }
 
@@ -267,7 +319,7 @@ pub async fn check(app: &AppHandle, force: bool) -> Option<UpdateStatus> {
         Ok(updater) => updater,
         Err(detail) => {
             if force {
-                let status = UpdateStatus::error(detail);
+                let status = UpdateStatus::error(UpdateErrorStage::Check, detail);
                 state.set_status(app, status.clone());
                 return Some(status);
             }
@@ -285,10 +337,14 @@ pub async fn check(app: &AppHandle, force: bool) -> Option<UpdateStatus> {
             if let Some(path) = path.as_deref() {
                 write_last_check(path, now_epoch());
             }
-            let version = update.version.clone();
-            let notes = update.body.clone();
-            *state.pending.lock().expect("pending update") = Some(PendingUpdate::Available(update));
-            UpdateStatus::available(current, version, notes)
+            let mut pending = state.pending.lock().expect("pending update");
+            apply_check_found(
+                &mut pending,
+                current,
+                update,
+                |u| &u.version,
+                |u| u.body.clone(),
+            )
         }
         Ok(None) => {
             if let Some(path) = path.as_deref() {
@@ -297,7 +353,17 @@ pub async fn check(app: &AppHandle, force: bool) -> Option<UpdateStatus> {
             *state.pending.lock().expect("pending update") = None;
             UpdateStatus::up_to_date(current)
         }
-        Err(error) => UpdateStatus::error(error.to_string()),
+        Err(error) => {
+            if !force
+                && matches!(
+                    state.pending.lock().expect("pending update").as_ref(),
+                    Some(PendingSlot::Ready { .. })
+                )
+            {
+                return None;
+            }
+            UpdateStatus::error(UpdateErrorStage::Check, error.to_string())
+        }
     };
 
     state.set_status(app, status.clone());
@@ -360,7 +426,7 @@ pub async fn download(app: &AppHandle) -> Result<UpdateStatus, String> {
         Err(error) => {
             let detail = error.to_string();
             *state.pending.lock().expect("pending update") = Some(PendingUpdate::Available(update));
-            let status = UpdateStatus::error(detail.clone());
+            let status = UpdateStatus::error(UpdateErrorStage::Download, detail.clone());
             state.set_status(app, status);
             Err(detail)
         }
@@ -398,7 +464,10 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
             *state.pending.lock().expect("pending update") =
                 Some(PendingUpdate::Ready { update, bytes });
             state.busy.store(false, Ordering::SeqCst);
-            state.set_status(&handle, UpdateStatus::error(error.to_string()));
+            state.set_status(
+                &handle,
+                UpdateStatus::error(UpdateErrorStage::Install, error.to_string()),
+            );
         }
     });
     Ok(())
@@ -411,12 +480,10 @@ pub fn spawn_check(app: AppHandle, force: bool) {
 }
 
 pub fn start_background_loop(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let _ = check(&app, false).await;
-        loop {
-            std::thread::sleep(Duration::from_secs(CHECK_INTERVAL_SECS));
-            let _ = check(&app, false).await;
-        }
+    std::thread::spawn(move || loop {
+        let _ = tauri::async_runtime::block_on(check(&app, false));
+        let last = last_check_path(&app).as_deref().and_then(read_last_check);
+        std::thread::sleep(next_check_delay(last, now_epoch()));
     });
 }
 
@@ -479,5 +546,119 @@ mod tests {
             serde_json::to_value(UpdateStatus::ready_to_install("0.2.0")).expect("serialize");
         assert_eq!(ready["kind"], "ready_to_install");
         assert_eq!(ready["message"], "Hypomnema 0.2.0 is ready to install.");
+    }
+
+    #[test]
+    fn next_check_delay_computes_remaining_time_and_avoids_busy_loop() {
+        let full = Duration::from_secs(CHECK_INTERVAL_SECS);
+        assert_eq!(next_check_delay(None, 1_000), full);
+        assert_eq!(next_check_delay(Some(0), 1_000), full);
+        // 11 hours elapsed -> wait the remaining 1 hour.
+        let eleven_hours = 11 * 60 * 60;
+        assert_eq!(
+            next_check_delay(Some(1_000), 1_000 + eleven_hours),
+            Duration::from_secs(60 * 60)
+        );
+        // Already due (e.g. failed check) -> full interval instead of busy-looping.
+        assert_eq!(
+            next_check_delay(Some(1_000), 1_000 + CHECK_INTERVAL_SECS),
+            full
+        );
+        // Clock jumped backward -> full interval without underflow.
+        assert_eq!(next_check_delay(Some(2_000), 1_000), full);
+    }
+
+    #[test]
+    fn recheck_keeps_downloaded_update_when_version_matches_and_replaces_when_newer() {
+        #[derive(Debug, PartialEq, Eq)]
+        struct FakeUpdate {
+            version: &'static str,
+            notes: Option<&'static str>,
+        }
+
+        let mut pending = Some(PendingSlot::Ready {
+            update: FakeUpdate {
+                version: "0.2.0",
+                notes: Some("initial"),
+            },
+            bytes: vec![1, 2, 3, 4],
+        });
+
+        let same = apply_check_found(
+            &mut pending,
+            "0.1.0".to_string(),
+            FakeUpdate {
+                version: "0.2.0",
+                notes: Some("refetched"),
+            },
+            |u| u.version,
+            |u| u.notes.map(str::to_string),
+        );
+        assert_eq!(same, UpdateStatus::ready_to_install("0.2.0"));
+        match pending.as_ref() {
+            Some(PendingSlot::Ready { update, bytes }) => {
+                assert_eq!(update.version, "0.2.0");
+                assert_eq!(bytes, &vec![1, 2, 3, 4]);
+            }
+            _ => panic!("expected downloaded update bytes to be preserved"),
+        }
+
+        let newer = apply_check_found(
+            &mut pending,
+            "0.1.0".to_string(),
+            FakeUpdate {
+                version: "0.3.0",
+                notes: Some("newer release"),
+            },
+            |u| u.version,
+            |u| u.notes.map(str::to_string),
+        );
+        assert_eq!(
+            newer,
+            UpdateStatus::available("0.1.0", "0.3.0", Some("newer release".to_string()))
+        );
+        assert!(matches!(
+            pending.as_ref(),
+            Some(PendingSlot::Available(FakeUpdate {
+                version: "0.3.0",
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn error_status_uses_stage_specific_wording() {
+        assert_eq!(
+            UpdateStatus::error(UpdateErrorStage::Check, "offline"),
+            UpdateStatus::Error {
+                stage: UpdateErrorStage::Check,
+                detail: "offline".to_string(),
+                message: "Couldn't check for updates: offline".to_string(),
+            }
+        );
+        assert_eq!(
+            UpdateStatus::error(UpdateErrorStage::Download, "timeout"),
+            UpdateStatus::Error {
+                stage: UpdateErrorStage::Download,
+                detail: "timeout".to_string(),
+                message: "Couldn't download update: timeout".to_string(),
+            }
+        );
+        assert_eq!(
+            UpdateStatus::error(UpdateErrorStage::Install, "denied"),
+            UpdateStatus::Error {
+                stage: UpdateErrorStage::Install,
+                detail: "denied".to_string(),
+                message: "Couldn't install update: denied".to_string(),
+            }
+        );
+        assert_eq!(
+            UpdateStatus::error(UpdateErrorStage::Download, ""),
+            UpdateStatus::Error {
+                stage: UpdateErrorStage::Download,
+                detail: String::new(),
+                message: "Couldn't download update.".to_string(),
+            }
+        );
     }
 }
