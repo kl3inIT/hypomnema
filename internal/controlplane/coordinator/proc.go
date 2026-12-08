@@ -87,9 +87,12 @@ type gatewayKey struct {
 // pi's stdout and stderr are copied by os/exec, and the command is waited for
 // from its start: once it exits, what it wrote is read to the end, and pipes
 // that something it left behind still holds, such as a child of an owner's
-// own launcher, are given up after WaitDelay (os/exec Cmd.WaitDelay, as
-// routines.go runs a Routine's script; issue #1570). The default launcher's
-// box ends with it (deploy/coordinator/hypomnema-pi --die-with-parent).
+// own launcher, are closed after WaitDelay (os/exec Cmd.WaitDelay, as
+// routines.go runs a Routine's script; issue #1570). If the stdout handler
+// stalls past WaitDelay at exit, WaitDelay closes the OS pipe (dropping unread
+// buffered bytes) and cmd.Wait finishes once the in-flight io.Pipe write
+// returns (issue #1703). The default launcher's box ends with it
+// (deploy/coordinator/hypomnema-pi --die-with-parent).
 func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string, key gatewayKey) (*proc, error) {
 	argv := append(append(append([]string{}, s.cfg.Command...), chatID), modelArgs...)
 	//nolint:gosec // the owner's configured command
@@ -501,8 +504,9 @@ func (p *proc) exited() bool {
 }
 
 // stop closes pi's stdin, which asks it to finish and exit (rpc.md), and
-// kills it after stopTimeout. It returns once pi's output was read: at most
-// WaitDelay after pi exited, when something left behind holds it (start).
+// kills it after stopTimeout. It returns once pi's output was read; when a
+// leftover child holds the pipe and the stdout handler is not stalled,
+// WaitDelay bounds that wait after pi exits (start, issue #1703).
 func (p *proc) stop() {
 	_ = p.stdin.Close()
 
