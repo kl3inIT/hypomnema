@@ -81,11 +81,13 @@ func itemText(it Item) string {
 	return it.Title + " " + it.Text + " " + it.Author + " " + it.Container
 }
 
-// merge folds a later copy into the one kept: the larger of each count, what the kept copy lacks, the subqueries of
-// both, and the copy's source when another source found it (last30days merge_source_items, lib/fusion.py:314-422).
-// Of two copies of the same post (same: one native id or address), the text, the text kept for the full read and the
-// label all come from the copy read better (betterRead), so the label describes the text shown; a near-duplicate,
-// which may be another post, never gives the kept item its words or its label (issue #1610).
+// merge folds a later copy into the one kept: the larger of each count, the subqueries of both, and the copy's
+// source when another source found it (last30days merge_source_items, lib/fusion.py:314-422). Of two copies of the
+// same post (same: one native id or address), the kept copy fills any empty Title, Author, Container or PublishedAt
+// (with DateConfidence) from later, and the text, the text kept for the full read and the label all come from the
+// copy read better (betterRead), so the label describes the text shown. A near-duplicate (same: false), which may be
+// another post, never gives the kept item its words, its label or its fields (last30days dedupe.py:170-235,
+// trend-opportunity-radar _common.py:410-415; issues #1610, #1615).
 func merge(kept, later Item, same bool) Item {
 	if later.Source != "" && later.Source != kept.Source {
 		if len(kept.copies) == 0 && kept.Source != "" {
@@ -127,30 +129,32 @@ func merge(kept, later Item, same bool) Item {
 		kept.Engagement = eng
 	}
 
-	if same && betterRead(later, kept) {
-		kept.Text, kept.body, kept.Evidence = later.Text, later.body, later.Evidence
-	}
-
 	// A Reddit thread's engagement is pending only while every Reddit copy of it is (last30days
 	// rerank._engagement_pending, lib/rerank.py:1228-1232).
 	if kept.Source == SourceReddit && later.Source == SourceReddit {
 		kept.scorePending = kept.scorePending && later.scorePending
 	}
 
-	if kept.Title == "" {
-		kept.Title = later.Title
-	}
+	if same {
+		if betterRead(later, kept) {
+			kept.Text, kept.body, kept.Evidence = later.Text, later.body, later.Evidence
+		}
 
-	if kept.Author == "" {
-		kept.Author = later.Author
-	}
+		if kept.Title == "" {
+			kept.Title = later.Title
+		}
 
-	if kept.Container == "" {
-		kept.Container = later.Container
-	}
+		if kept.Author == "" {
+			kept.Author = later.Author
+		}
 
-	if kept.PublishedAt == nil && later.PublishedAt != nil {
-		kept.PublishedAt, kept.DateConfidence = later.PublishedAt, later.DateConfidence
+		if kept.Container == "" {
+			kept.Container = later.Container
+		}
+
+		if kept.PublishedAt == nil && later.PublishedAt != nil {
+			kept.PublishedAt, kept.DateConfidence = later.PublishedAt, later.DateConfidence
+		}
 	}
 
 	return kept
