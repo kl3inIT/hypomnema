@@ -277,7 +277,7 @@ func TestAPrimaryRestingUntilItsResetServesAtTheReset(t *testing.T) {
 	moved := c.ask(t)
 	assert.Equal(t, "backup1", moved.Model)
 	assert.Equal(t, modelgateway.CoolingUsageLimit, moved.CoolingCode)
-	assert.Contains(t, moved.MovedOnReason, "HTTP 429", "the primary's status is kept with its text")
+	assert.Contains(t, moved.MovedOnReason, "HTTP 429 (usage_limit)", "the primary's status and classified code are kept")
 	assert.Contains(t, moved.MovedOnReason, "exceed your account's rate limit")
 	assert.Equal(t, 1, claudeCalls.calls())
 	usedUp.Store(false)
@@ -364,11 +364,53 @@ func TestAnOlderRestDoesNotPinALiveServerError(t *testing.T) {
 
 	moved := c.ask(t)
 	assert.Equal(t, "backup1", moved.Model)
-	assert.Contains(t, moved.MovedOnReason, "HTTP 503")
+	assert.Equal(t, modelgateway.CoolingOverloaded, moved.CoolingCode,
+		"cooling_code matches this request's 503, not acc_1's older 429")
+	assert.Contains(t, moved.MovedOnReason, "HTTP 503 (overloaded)")
 	assert.Contains(t, moved.MovedOnReason, "busy")
 	assert.Equal(t, 1, claudeCalls.calls())
 
 	c.clock.advance(time.Second)
 	assert.Equal(t, "primary", c.ask(t).Model, "a live 503 makes no pin, whatever rested before")
 	assert.Equal(t, 2, claudeCalls.calls())
+}
+
+// Scenario (issue #2307): of two Claude accounts, acc_1 rests on an earlier 503 (ending sooner) and acc_2 hits its
+// unified 5-hour usage limit on this request (429 with Anthropic-Ratelimit-Unified-Status: rejected). Both
+// cooling_code and moved_on_reason name acc_2's usage_limit refusal, not acc_1's earlier overload or a generic
+// rate_limit.
+func TestTwoAccountUsedUpRefusalKeepsUsageLimitInBothFields(t *testing.T) {
+	t.Parallel()
+
+	var resetAt time.Time
+	claude, claudeCalls := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer acc_2-access-0" {
+			reset := strconv.FormatInt(resetAt.Unix(), 10)
+			w.Header().Set("Anthropic-Ratelimit-Unified-Status", "rejected")
+			w.Header().Set("Anthropic-Ratelimit-Unified-Reset", reset)
+			w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "1")
+			w.Header().Set("Anthropic-Ratelimit-Unified-5h-Reset", reset)
+			plain(http.StatusTooManyRequests, claudeUsedUp)(w, r)
+
+			return
+		}
+		stream(claudeHello...)(w, r)
+	})
+	backup1, _ := provider(t, plain(http.StatusOK, answer))
+	backup2, _ := provider(t, plain(http.StatusOK, answer))
+	subs := &accounts{ids: []string{"acc_1", "acc_2"}}
+	c := newPinnedChat(t, modelgateway.Config{Subscriptions: subs, ClaudeBaseURL: claude.URL},
+		"name: primary\ntargets: [{provider: claude-subscription, model: claude-sonnet-5-5}]\n",
+		claude, backup1, backup2)
+	subs.clock = c.clock.Now
+	resetAt = c.clock.Now().Add(time.Hour)
+	require.NoError(t, subs.CoolDown(t.Context(), "claude", "acc_1", c.clock.Now().Add(time.Second),
+		modelgateway.CoolingOverloaded, "busy earlier"))
+
+	moved := c.ask(t)
+	assert.Equal(t, "backup1", moved.Model)
+	assert.Equal(t, modelgateway.CoolingUsageLimit, moved.CoolingCode)
+	assert.Contains(t, moved.MovedOnReason, "HTTP 429 (usage_limit)")
+	assert.Contains(t, moved.MovedOnReason, "exceed your account's rate limit")
+	assert.Equal(t, 1, claudeCalls.calls())
 }

@@ -172,6 +172,7 @@ func (s *Server) claudeRefused(
 
 	failure := claude.ParseFailure(resp.StatusCode, body)
 	code := claudeCode(failure, resp.Header)
+	noteRefusalCode(ctx, code)
 	var windowReset bool
 	failure.ResetsAt, windowReset = claudeResetsAt(resp, body, failure, s.svc.clock.Now(), code)
 
@@ -278,6 +279,7 @@ func (s *Server) claudeAnswer(
 
 			if rest {
 				code := claudeCode(failure, nil)
+				noteRefusalCode(ctx, code)
 				s.claudeCool(ctx, token, failure, code, false)
 				if code == CoolingUsageLimit {
 					s.refreshLimits(ctx, token.AccountID)

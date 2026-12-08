@@ -292,7 +292,7 @@ func (s *Server) tryAccounts(
 		// A refusal of the request's content (it reads unknown on these statuses) is the request's, not the
 		// account's: another account would refuse it the same (review round 2 of PR #1342; Bifrost rotates no key
 		// on a caller_fault, docs/features/retries-and-fallbacks.mdx).
-		code, moves := targetMovesOn(resp)
+		code, moves := targetMovesOn(ctx, resp)
 		if code == CoolingUnknown {
 			return resp, true, nil
 		}
@@ -378,6 +378,8 @@ func (s *Server) tryAccounts(
 	}
 
 	if refusal != nil {
+		noteRefusalCode(ctx, refusalCause)
+
 		return refusal, nil
 	}
 

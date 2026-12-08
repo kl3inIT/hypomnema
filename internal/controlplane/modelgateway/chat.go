@@ -322,13 +322,17 @@ func codeMovesOn(code CoolingCode) bool {
 }
 
 // targetMovesOn reads a target's answer: why it refused, and whether that sends the request on (codeMovesOn); an
-// answer of 2xx is passed on unread.
-func targetMovesOn(resp *http.Response) (CoolingCode, bool) {
+// answer of 2xx is passed on unread. When the attempt's adapter already classified the refusal on ctx (for instance
+// from response headers stripped before returning), that code wins over re-classifying the body alone (issue #2307).
+func targetMovesOn(ctx context.Context, resp *http.Response) (CoolingCode, bool) {
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		return "", false
 	}
 
-	code := refusalCode(resp)
+	code := refusalCodeOf(ctx)
+	if code == "" {
+		code = refusalCode(resp)
+	}
 
 	return code, codeMovesOn(code)
 }
@@ -765,8 +769,8 @@ func (s *Server) tryChat(
 				exhausted = true
 				var rest *CoolingError
 				if errors.As(err, &rest) {
-					if rest.Code != "" {
-						code = rest.Code
+					if c := restCode(err); c != "" {
+						code = c
 					}
 					live = rest.refusedCode
 					record.failure = restFailure(model.Name, rest)
@@ -803,7 +807,7 @@ func (s *Server) tryChat(
 		cooling.other = true
 
 		var moves bool
-		code, moves = targetMovesOn(resp)
+		code, moves = targetMovesOn(ctx, resp)
 		s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, resp, code, nil)
 		if moves {
 			live = code
@@ -874,11 +878,16 @@ func (u *Usage) movedOn(code CoolingCode) {
 // movedOnSeparator joins the failures a request moved on from, in attempt order (Usage.MovedOnReason).
 const movedOnSeparator = "; "
 
-// restCode is the code a target's resting accounts give (modelCooling.add): why the account free first rests, or
-// none for a target no account can serve.
+// restCode is the code a target's resting accounts give for moving on: the code of the refusal made to this request
+// when an account refused it (so CoolingCode and MovedOnReason describe the same refusal, issue #2307), else why the
+// account free first rests, or none for a target no account can serve.
 func restCode(err error) CoolingCode {
 	var cooling *CoolingError
 	if errors.As(err, &cooling) {
+		if cooling.refusedCode != "" {
+			return cooling.refusedCode
+		}
+
 		return cooling.Code
 	}
 

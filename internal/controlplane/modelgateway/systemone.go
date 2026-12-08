@@ -450,7 +450,7 @@ func decisionMovesOn(ctx context.Context, try *decisionTry) (CoolingCode, bool) 
 		// A refusal for the provider's safety policy is the request's, on any status: it moves nowhere (issue #1413).
 		return CoolingUnknown, false
 	case try.err == nil:
-		code, moves := targetMovesOn(try.resp)
+		code, moves := targetMovesOn(ctx, try.resp)
 		if !moves && try.resp.StatusCode == http.StatusNotFound {
 			// The provider has no endpoint for the model now ("No endpoints found", the design's live check): the
 			// next model may serve the request. A refusal for the provider's safety policy is the request's and

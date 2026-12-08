@@ -352,7 +352,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		}
 
 		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
-		code, moves := targetMovesOn(resp)
+		code, moves := targetMovesOn(ctx, resp)
 		s.noteBreakerOutcome(a.upstream.Provider, a.upstream.Model, probe, resp, code, nil)
 		if moves && !last {
 			record.movedOn(code)

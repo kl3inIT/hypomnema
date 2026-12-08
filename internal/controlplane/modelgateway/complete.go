@@ -149,7 +149,7 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 		cooling.other = true
 
 		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
-		if code, moves := targetMovesOn(resp); moves && !last {
+		if code, moves := targetMovesOn(ctx, resp); moves && !last {
 			record.movedOn(code)
 			drain(resp)
 
