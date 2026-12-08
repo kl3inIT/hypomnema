@@ -31,11 +31,11 @@
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <!-- Sparkle 2 in-app updates (issue #2366): fixed-tag appcast feed (never /releases/latest) and EdDSA public key
-         from `generate_keys -p`. Replace the placeholder with the owner's public key before shipping. -->
+         from the owner's key; its private half is the SPARKLE_ED_PRIVATE_KEY Actions secret. -->
     <key>SUFeedURL</key>
     <string>https://github.com/kl3inIT/hypomnema/releases/download/mac-stable/appcast.xml</string>
     <key>SUPublicEDKey</key>
-    <string>REPLACE_WITH_SPARKLE_ED_PUBLIC_KEY</string>
+    <string>JpX9Wy4zOFzIk+mHoRllx8vzUbN37w7gyz09GsnyXmE=</string>
     <key>SUScheduledCheckInterval</key>
     <integer>43200</integer>
     <key>SUEnableAutomaticChecks</key>
