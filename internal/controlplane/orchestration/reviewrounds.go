@@ -95,7 +95,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
-	if stale, err := staleRead(ctx, q, f, author, st.Branch, head); err != nil || stale {
+	if stale, err := staleRead(ctx, q, f, author, st.HeadRepo, st.Branch, head); err != nil || stale {
 		return plan, err
 	}
 
@@ -128,7 +128,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, err
 	}
 
-	if pushing, err := anotherTaskPushes(ctx, q, author, st.Branch); err != nil || pushing {
+	if pushing, err := anotherTaskPushes(ctx, q, f, author, st.HeadRepo, st.Branch); err != nil || pushing {
 		return plan, err
 	}
 
@@ -163,7 +163,8 @@ func verdictOfHead(verdicts []store.ReviewVerdict, head string) *store.ReviewVer
 
 // staleRead says whether a newer read of the host, or a push a node reported after the read, saw another head of
 // f's pull request: what was read is not its head then (reviewstart.go's rule).
-func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task, prBranch, head string,
+func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch, head string,
 ) (bool, error) {
 	seen, err := q.ObservedHeadOfRequest(ctx, f.URL)
 
@@ -175,7 +176,7 @@ func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author 
 		return true, nil
 	}
 
-	return pushedSinceRead(ctx, q, author, prBranch, f.readAt, head)
+	return pushedSinceRead(ctx, q, f, author, prRepo, prBranch, f.readAt, head)
 }
 
 // reviewOfRequestUnderway says whether a reviewer Task of an open Run reviews pr and has not ended, such as a review

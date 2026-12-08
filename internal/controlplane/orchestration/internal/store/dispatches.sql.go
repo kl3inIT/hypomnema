@@ -18,7 +18,7 @@ SET updated_at = ?1, status = 'starting', epoch = epoch + 1, accepted_at = ?1,
 WHERE dispatches.id = ?3 AND dispatches.status = 'queued' AND dispatches.node_id = ?4
   AND dispatches.created_at > ?5
   AND EXISTS (SELECT 1 FROM tasks t JOIN nodes n ON n.id = dispatches.node_id WHERE t.id = dispatches.task_id
-    AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL)))
+    AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL AND t.push_repo IS NULL)))
 `
 
 type AcceptDispatchParams struct {
@@ -1475,21 +1475,35 @@ func (q *Queries) ProtectedWorktrees(ctx context.Context, nodeID string) ([]stri
 }
 
 const pushedOtherHeadSince = `-- name: PushedOtherHeadSince :one
-SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
-WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(?1 AS TEXT)
-  AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(?2 AS TEXT) AND created_at > ?3
+SELECT CAST(count(*) AS INTEGER) AS n
+FROM dispatch_effects de
+JOIN dispatches d ON d.id = de.dispatch_id
+JOIN tasks t ON t.id = d.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE de.kind = 'git_push' AND de.phase = 'done' AND de.ref = CAST(?1 AS TEXT)
+  AND lower(COALESCE(r.repo_host, '')) = lower(CAST(?2 AS TEXT))
+  AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(?3 AS TEXT))
+  AND de.payload IS NOT NULL AND lower(CAST(de.payload AS TEXT)) <> CAST(?4 AS TEXT) AND de.created_at > ?5
 `
 
 type PushedOtherHeadSinceParams struct {
-	Branch string
-	Sha    string
-	Since  int64
+	Branch   string
+	RepoHost string
+	Repo     string
+	Sha      string
+	Since    int64
 }
 
-// Whether a node reported pushing branch to a commit other than sha after since: what a read of its pull request
-// found before then is no longer its head (issue #1801).
+// Whether a node reported pushing branch on (repo_host, repo) to a commit other than sha after since: what a read of
+// its pull request found before then is no longer its head (issues #1801, #2376).
 func (q *Queries) PushedOtherHeadSince(ctx context.Context, arg PushedOtherHeadSinceParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, pushedOtherHeadSince, arg.Branch, arg.Sha, arg.Since)
+	row := q.db.QueryRowContext(ctx, pushedOtherHeadSince,
+		arg.Branch,
+		arg.RepoHost,
+		arg.Repo,
+		arg.Sha,
+		arg.Since,
+	)
 	var n int64
 	err := row.Scan(&n)
 	return n, err

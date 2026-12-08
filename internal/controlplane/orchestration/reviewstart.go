@@ -120,13 +120,13 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 
 	due := reviewDue(st, s.clock.Now())
 
-	plan, err := s.reviewPlan(ctx, s.read(), f, head, st.Branch, due)
+	plan, err := s.reviewPlan(ctx, s.read(), f, head, st.HeadRepo, st.Branch, due)
 	if err != nil || (len(plan.supersede) == 0 && !plan.create && !plan.observe && plan.outcome != reviewHeld) {
 		return plan.outcome, err
 	}
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		if plan, err = s.reviewPlan(ctx, q, f, head, st.Branch, due); err != nil {
+		if plan, err = s.reviewPlan(ctx, q, f, head, st.HeadRepo, st.Branch, due); err != nil {
 			return err
 		}
 
@@ -155,7 +155,7 @@ type reviewSuperseded struct {
 	head string
 }
 
-func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head, prBranch string,
+func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head, prRepo, prBranch string,
 	due reviewStart,
 ) (reviewPlanned, error) {
 	plan := reviewPlanned{outcome: reviewNotDue}
@@ -203,7 +203,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	}
 
 	// A node reported pushing another head after the read: the read is stale too.
-	if pushed, err := pushedSinceRead(ctx, q, plan.author, prBranch, f.readAt, head); err != nil || pushed {
+	if pushed, err := pushedSinceRead(ctx, q, f, plan.author, prRepo, prBranch, f.readAt, head); err != nil || pushed {
 		return reviewPlanned{outcome: reviewNotDue}, err
 	}
 
@@ -280,7 +280,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		plan.outcome = due
 	default:
 		// Another Task pushes to the branch, or pushed to it after the author: its own read starts the review.
-		pushing, err := anotherTaskPushes(ctx, q, plan.author, prBranch)
+		pushing, err := anotherTaskPushes(ctx, q, f, plan.author, prRepo, prBranch)
 		if err != nil || pushing {
 			return plan, err
 		}
@@ -302,34 +302,56 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	return plan, nil
 }
 
-// authorBranches are the branch names to check for pushes and other pushers of author's pull request: author's own
-// push branch, plus the pull request's real head branch when an author without continues pushed elsewhere (issue #2278).
-func authorBranches(author store.Task, prBranch string) []string {
-	own := pushBranchOf(author)
-	prBranch = strings.TrimSpace(prBranch)
-	if prBranch == "" || prBranch == own {
-		return []string{own}
-	}
-
-	return []string{own, prBranch}
+// branchTarget keys a branch by its repository path and branch name so identically named branches on different
+// repositories (or upstream vs fork) never collide (issue #2376).
+type branchTarget struct {
+	repo   string
+	branch string
 }
 
-// pushedSinceRead says whether a node reported pushing author's branch (or the pull request's real head branch) to a
-// commit other than head after readAt: what was read is not its head then, and neither starts nor cancels a review
-// (issue #1801, review round 2; issue #2278, case 4).
-func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, prBranch string, readAt int64,
-	head string,
+// authorBranches are the (repo, branch) targets to check for pushes and other pushers of author's pull request:
+// author's own push branch, plus the pull request's real head branch when an author without continues pushed elsewhere
+// (issues #2278, #2376).
+func authorBranches(author store.Task, runRepo, prRepo, prBranch string) []branchTarget {
+	ownRepo := strings.TrimSpace(author.PushRepo.String)
+	if ownRepo == "" {
+		ownRepo = strings.TrimSpace(runRepo)
+	}
+	own := branchTarget{repo: ownRepo, branch: pushBranchOf(author)}
+
+	prBranch = strings.TrimSpace(prBranch)
+	if prBranch == "" {
+		return []branchTarget{own}
+	}
+
+	prRepo = strings.TrimSpace(prRepo)
+	if prRepo == "" {
+		prRepo = strings.TrimSpace(runRepo)
+	}
+	pr := branchTarget{repo: prRepo, branch: prBranch}
+	if pr.branch == own.branch && strings.EqualFold(pr.repo, own.repo) {
+		return []branchTarget{own}
+	}
+
+	return []branchTarget{own, pr}
+}
+
+// pushedSinceRead says whether a node reported pushing author's branch (or the pull request's real head branch) on its
+// repository to a commit other than head after readAt: what was read is not its head then, and neither starts nor
+// cancels a review (issue #1801, review round 2; issue #2278, case 4; issue #2376).
+func pushedSinceRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch string, readAt int64, head string,
 ) (bool, error) {
 	if readAt == 0 {
 		return false, nil
 	}
 
-	for _, branch := range authorBranches(author, prBranch) {
+	for _, target := range authorBranches(author, f.Repo.Path, prRepo, prBranch) {
 		pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
-			Branch: branch, Sha: head, Since: readAt,
+			Branch: target.branch, RepoHost: f.Repo.Host, Repo: target.repo, Sha: head, Since: readAt,
 		})
 		if err != nil {
-			return false, fmt.Errorf("reading the pushes of %s: %w", branch, err)
+			return false, fmt.Errorf("reading the pushes of %s (%s): %w", target.branch, target.repo, err)
 		}
 
 		if pushed > 0 {
@@ -350,13 +372,17 @@ func readOnlyProfile(profile string) bool {
 }
 
 // anotherTaskPushes says whether another Task of an open Run pushes to author's branch (or the pull request's real
-// head branch): it has not ended, or it succeeded after author did (its own read then starts the review of the head
-// it pushed).
-func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task, prBranch string) (bool, error) {
-	for _, branch := range authorBranches(author, prBranch) {
-		pushers, err := q.TasksPushingToOfOpenRuns(ctx, branch)
+// head branch) on its repository: it has not ended, or it succeeded after author did (its own read then starts the
+// review of the head it pushed).
+func anotherTaskPushes(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch string,
+) (bool, error) {
+	for _, target := range authorBranches(author, f.Repo.Path, prRepo, prBranch) {
+		pushers, err := q.TasksPushingToOfOpenRuns(ctx, store.TasksPushingToOfOpenRunsParams{
+			RepoHost: f.Repo.Host, Repo: target.repo, Branch: target.branch,
+		})
 		if err != nil {
-			return false, fmt.Errorf("reading the tasks that push to %s: %w", branch, err)
+			return false, fmt.Errorf("reading the tasks that push to %s (%s): %w", target.branch, target.repo, err)
 		}
 
 		for _, t := range pushers {

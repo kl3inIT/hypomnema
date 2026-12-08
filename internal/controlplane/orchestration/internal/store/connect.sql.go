@@ -89,7 +89,7 @@ func (q *Queries) ListLiveDispatchesOfNode(ctx context.Context, nodeID string) (
 const listQueuedDispatchesOfNode = `-- name: ListQueuedDispatchesOfNode :many
 SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed, d.memory_peak_bytes, d.cpu_usec, d.cpu_user_usec, d.cpu_system_usec FROM dispatches d JOIN tasks t ON t.id = d.task_id JOIN nodes n ON n.id = d.node_id
 WHERE d.node_id = ?1 AND d.status = 'queued'
-  AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL))
+  AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL AND t.push_repo IS NULL))
 ORDER BY d.created_at, d.id
 `
 

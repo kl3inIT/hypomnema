@@ -15,6 +15,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp/githubapptest"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/ciwait"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -86,4 +87,78 @@ func TestWithNoEventTheWaitReadsTheChecksOnceInFiveMinutesAndStillFinishes(t *te
 		assert.Contains(t, out.String(), pr+"\tpending")
 		assert.Contains(t, out.String(), pr+"\tpassed")
 	})
+}
+
+// Scenario (issue #2376): a fork fix round carries PushRepo pointing to the contributor's fork. When the GitHub App
+// is installed on the fork, TokenOfDispatch mints an installation token scoped to the fork repository rather than
+// the upstream repository.
+func TestTokenOfDispatchUsesForkPushRepo(t *testing.T) {
+	t.Parallel()
+
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	entry, err := vault.GenerateKey("k1")
+	require.NoError(t, err)
+	keys, err := vault.ParseKeyring(entry, "k1")
+	require.NoError(t, err)
+
+	gh := githubapptest.New(t)
+	gh.Repositories = []string{"kl3inIT/hypomnema", "nhuxuanviet/hypomnema"}
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, keys, svc.Profiles().ProvidersUsingKeyRef)
+	app := githubapp.New(svc, secrets, "https://hypomnema.example", gh.Client(), slog.New(slog.DiscardHandler))
+
+	registration, _, err := app.StartRegistration()
+	require.NoError(t, err)
+
+	u, err := url.Parse(registration)
+	require.NoError(t, err)
+	require.NoError(t, app.CompleteRegistration(t.Context(), u.Query().Get("state"), "the-manifest-code"))
+	require.NoError(t, app.SyncInstallations(t.Context()))
+
+	node, _, err := svc.AddNode(t.Context(), "node-1", 2)
+	require.NoError(t, err)
+	require.NoError(t, svc.NodeHello(t.Context(), node.ID, orchestration.Hello{
+		TaskBranches: true, WorktreeRoot: "/srv/wt",
+		Runtimes: []orchestration.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"}},
+	}))
+
+	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
+		"name: model-gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
+	require.NoError(t, err)
+	_, _, err = svc.Profiles().ApplyProfile(t.Context(), "",
+		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\n")
+	require.NoError(t, err)
+
+	run, err := svc.CreateRun(t.Context(), orchestration.NewRun{
+		Objective: "Fix fork PR #2251", CreatedBy: "owner", Repo: "kl3inIT/hypomnema", Base: "main",
+	})
+	require.NoError(t, err)
+
+	tasks, err := svc.CreateTasks(t.Context(), run.ID, []orchestration.NewTask{
+		{Ref: "fork", Profile: "implementer", Kind: "narrow", Spec: "Fix on fork."},
+	})
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(t.Context(), `UPDATE tasks SET push_repo = ? WHERE id = ?`,
+		"nhuxuanviet/hypomnema", tasks[0].ID)
+	require.NoError(t, err)
+
+	d, err := svc.CreateDispatch(t.Context(), tasks[0].ID, orchestration.DispatchSpec{
+		NodeID: node.ID, Worktree: "/srv/wt/" + tasks[0].ID, Runtime: "claude",
+		AccountRef: profilestore.GatewayAccountRef,
+	})
+	require.NoError(t, err)
+
+	tok, ok, err := app.TokenOfDispatch(t.Context(), d.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.NotEmpty(t, tok.Token)
+	require.NotEmpty(t, gh.Scopes())
+	assert.Equal(t, []int64{gh.RepositoryID("nhuxuanviet/hypomnema")}, gh.Scopes()[len(gh.Scopes())-1],
+		"fork dispatch token must be scoped to the fork repository, not upstream")
 }

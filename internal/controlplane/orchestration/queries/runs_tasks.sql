@@ -202,9 +202,11 @@ WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) =
 ORDER BY t.created_at, t.id;
 
 -- name: TasksPushingToOfOpenRuns :many
--- The Tasks of the open Runs whose publish_branch pushes to branch: its own hyp/<id>, or the branch it continues
--- (issue #1801).
+-- The Tasks of the open Runs whose publish_branch pushes to branch on (repo_host, repo): its own hyp/<id>, or the
+-- branch it continues (issues #1801, #2376).
 SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open'
+  AND lower(COALESCE(r.repo_host, '')) = lower(CAST(@repo_host AS TEXT))
+  AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(@repo AS TEXT))
   AND (t.push_branch = CAST(@branch AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(@branch AS TEXT)))
 ORDER BY t.created_at, t.id;

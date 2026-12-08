@@ -656,3 +656,36 @@ func TestPromptCarriesSafeDeleteRuleForAllWorkers(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #2376): a fork fix round merges the upstream base (not the fork's stale origin/<base>), and GitLab
+// forks pass --target-project to glab mr create and -R to glab mr list.
+func TestPromptForkUpstreamBaseAndGitLabCommands(t *testing.T) {
+	t.Parallel()
+
+	ghFork := offered()
+	ghFork.Offer.RepoKind, ghFork.Offer.RepoHost = "github", "github.com"
+	ghFork.Offer.Repo, ghFork.Offer.Base = "kl3inIT/hypomnema", "main"
+	ghFork.Offer.PushRepo = "nhuxuanviet/hypomnema"
+	ghFork.Offer.StartFrom, ghFork.Offer.PushBranch = "hyp/tsk_fork", "hyp/tsk_fork"
+
+	ghPrompt := Prompt(ghFork)
+	assert.Contains(t, ghPrompt, "git fetch https://github.com/kl3inIT/hypomnema.git main && git merge FETCH_HEAD",
+		"GitHub fork conflict step fetches and merges the upstream base")
+	assert.Contains(t, ghPrompt, "not `origin/main`, which is the fork's")
+	assert.Contains(t, ghPrompt, "gh pr list -R kl3inIT/hypomnema --head hyp/tsk_fork --state open")
+	assert.Contains(t, ghPrompt, "gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_fork")
+
+	glFork := offered()
+	glFork.Offer.RepoKind, glFork.Offer.RepoHost = "gitlab", "gitlab.company.example"
+	glFork.Offer.Repo, glFork.Offer.Base = "team/platform/api", "develop"
+	glFork.Offer.PushRepo = "contrib/api"
+	glFork.Offer.StartFrom, glFork.Offer.PushBranch = "fix/mr-12", "fix/mr-12"
+
+	glPrompt := Prompt(glFork)
+	assert.Contains(t, glPrompt,
+		"git fetch https://gitlab.company.example/team/platform/api.git develop && git merge FETCH_HEAD",
+		"GitLab fork conflict step fetches and merges the upstream base")
+	assert.Contains(t, glPrompt, "glab mr list -R gitlab.company.example/team/platform/api --source-branch fix/mr-12")
+	assert.Contains(t, glPrompt,
+		"glab mr create --target-project team/platform/api --target-branch develop --source-branch fix/mr-12 --yes")
+}

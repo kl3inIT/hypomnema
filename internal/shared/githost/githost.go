@@ -185,6 +185,12 @@ type Adapter interface {
 	// OpenCommand is the command a worker runs to open the pull request of
 	// branch into base, without its title and body.
 	OpenCommand(base, branch string) string
+	// OpenForkCommand is the command a worker in a fork worktree runs to open a
+	// pull request from forkPath's branch into upstream's base (issue #2376).
+	OpenForkCommand(upstream Repo, forkPath, base, branch string) string
+	// ListCommand is the command a worker runs to list open pull requests of
+	// branch; when fork is true, it targets upstream instead of the fork origin.
+	ListCommand(upstream Repo, fork bool, branch string) string
 	// RequestURL is the page of the repository's pull request number n.
 	RequestURL(r Repo, n int) string
 	// AutoMerge is how a worker has the host merge the pull request of
@@ -263,6 +269,33 @@ func (github) CloneURL(r Repo) string { return "https://" + r.Host + "/" + r.Pat
 // --head names it (found with the first real Task, issue #79).
 func (github) OpenCommand(base, branch string) string {
 	return "gh pr create --base " + shellWord(base) + " --head " + shellWord(branch)
+}
+
+func (github) OpenForkCommand(upstream Repo, forkPath, base, branch string) string {
+	head := branch
+	if owner, _, ok := strings.Cut(forkPath, "/"); ok && owner != "" {
+		head = owner + ":" + branch
+	}
+
+	return "gh pr create -R " + shellWord(ghRepoSpec(upstream)) +
+		" --base " + shellWord(base) + " --head " + shellWord(head)
+}
+
+func (github) ListCommand(upstream Repo, fork bool, branch string) string {
+	if fork && upstream.Path != "" {
+		return "gh pr list -R " + shellWord(ghRepoSpec(upstream)) +
+			" --head " + shellWord(branch) + " --state open"
+	}
+
+	return "gh pr list --head " + shellWord(branch) + " --state open"
+}
+
+func ghRepoSpec(r Repo) string {
+	if r.Host != "" && !strings.EqualFold(r.Host, GitHubHost) {
+		return r.Host + "/" + r.Path
+	}
+
+	return r.Path
 }
 
 var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./:-]+$`)
@@ -347,6 +380,28 @@ func (gitlab) CloneURL(r Repo) string { return "https://" + r.Host + "/" + r.Pat
 
 func (gitlab) OpenCommand(base, branch string) string {
 	return "glab mr create --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
+}
+
+func (gitlab) OpenForkCommand(upstream Repo, _, base, branch string) string {
+	return "glab mr create --target-project " + shellWord(upstream.Path) +
+		" --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
+}
+
+func (gitlab) ListCommand(upstream Repo, fork bool, branch string) string {
+	if fork && upstream.Path != "" {
+		return "glab mr list -R " + shellWord(glabRepoSpec(upstream)) +
+			" --source-branch " + shellWord(branch)
+	}
+
+	return "glab mr list --source-branch " + shellWord(branch)
+}
+
+func glabRepoSpec(r Repo) string {
+	if r.Host != "" && !strings.EqualFold(r.Host, GitLabHost) {
+		return r.Host + "/" + r.Path
+	}
+
+	return r.Path
 }
 
 func (gitlab) RequestURL(r Repo, n int) string {

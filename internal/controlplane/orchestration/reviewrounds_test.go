@@ -576,4 +576,51 @@ func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
 		assert.Equal(t, ownBranch, fixes[0].PushBranch)
 		assert.Empty(t, fixes[0].PushRepo)
 	})
+
+	t.Run("same branch name on another repo does not block or mark stale", func(t *testing.T) {
+		t.Parallel()
+
+		const sharedBranch = "fix/shared-branch"
+
+		w := newReviewWorld(t)
+		w.branchHello(w.node.ID, true)
+
+		// Author in the main repo (kl3inIT/hypomnema) opened a PR from sharedBranch.
+		author := w.author("narrow", "Fix in main repo.")
+		w.verdict(firstHead, fixFinding)
+
+		// Another open Run on a different repository has an active Task pushing to the exact same branch name.
+		otherRun, err := w.s.CreateRun(t.Context(), NewRun{
+			Objective: "Work in other repo", CreatedBy: "owner", Repo: "other/repo", Base: "main",
+		})
+		require.NoError(t, err)
+		otherTasks, err := w.s.CreateTasks(t.Context(), otherRun.ID, []NewTask{
+			{Ref: "other", Profile: "implementer", Kind: "narrow", Spec: "Work in other repo."},
+		})
+		require.NoError(t, err)
+		_, err = w.db.ExecContext(t.Context(), `UPDATE tasks SET push_branch = ? WHERE id = ?`,
+			sharedBranch, otherTasks[0].ID)
+		require.NoError(t, err)
+
+		// The other repo's Task is actively running and even pushes to sharedBranch after author's read begins.
+		_, otherCall := w.start(otherTasks[0].ID)
+
+		w.pr = green(firstHead, "")
+		w.pr.Branch = sharedBranch
+		w.pr.HeadRepo = "kl3inIT/hypomnema"
+
+		readAndPushOther := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+			w.advance(time.Minute)
+			pushCall := otherCall
+			pushCall.RequestID = "req_push_other_repo"
+			require.NoError(t, w.s.RecordPublishedHead(ctx, pushCall, PublishedHead{Branch: sharedBranch, SHA: secondHead}))
+
+			return *f.Hint, w.pr, nil
+		}
+		require.NoError(t, w.s.FollowPullRequests(t.Context(), readAndPushOther, true))
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1, "active task and push on another repo with the same branch name must not block fix round")
+		assert.Equal(t, sharedBranch, fixes[0].PushBranch)
+	})
 }

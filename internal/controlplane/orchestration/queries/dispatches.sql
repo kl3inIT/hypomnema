@@ -95,7 +95,7 @@ SET updated_at = @now, status = 'starting', epoch = epoch + 1, accepted_at = @no
 WHERE dispatches.id = @id AND dispatches.status = 'queued' AND dispatches.node_id = @node_id
   AND dispatches.created_at > @queued_after
   AND EXISTS (SELECT 1 FROM tasks t JOIN nodes n ON n.id = dispatches.node_id WHERE t.id = dispatches.task_id
-    AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL)));
+    AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL AND t.push_repo IS NULL)));
 
 -- name: RenewLease :execrows
 -- A lease that has run out is never renewed. The first heartbeat after a stop request acknowledges it. A stop that was
@@ -349,11 +349,17 @@ UPDATE tasks SET not_before = NULL, updated_at = @now WHERE id = @id AND not_bef
 DELETE FROM account_cooldowns WHERE until <= @now;
 
 -- name: PushedOtherHeadSince :one
--- Whether a node reported pushing branch to a commit other than sha after since: what a read of its pull request
--- found before then is no longer its head (issue #1801).
-SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
-WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(@branch AS TEXT)
-  AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(@sha AS TEXT) AND created_at > @since;
+-- Whether a node reported pushing branch on (repo_host, repo) to a commit other than sha after since: what a read of
+-- its pull request found before then is no longer its head (issues #1801, #2376).
+SELECT CAST(count(*) AS INTEGER) AS n
+FROM dispatch_effects de
+JOIN dispatches d ON d.id = de.dispatch_id
+JOIN tasks t ON t.id = d.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE de.kind = 'git_push' AND de.phase = 'done' AND de.ref = CAST(@branch AS TEXT)
+  AND lower(COALESCE(r.repo_host, '')) = lower(CAST(@repo_host AS TEXT))
+  AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(@repo AS TEXT))
+  AND de.payload IS NOT NULL AND lower(CAST(de.payload AS TEXT)) <> CAST(@sha AS TEXT) AND de.created_at > @since;
 
 -- name: ListRecentWorkerErrorEntries :many
 -- The chain entries of role-routed Dispatches that ended worker_error since a moment, with the role and kind of their

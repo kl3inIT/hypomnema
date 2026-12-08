@@ -52,6 +52,8 @@ type plane struct {
 	// githubApp is what the node says at hello: it gives its workers fresh tokens of the owner's GitHub App (issue
 	// #1262).
 	githubApp bool
+	// taskBranches is what the node says at hello: it supports per-task branches and fork push repos.
+	taskBranches bool
 	// memoryLimit is what the node says at hello of its workers' memory ceiling, and cpus and memoryBytes its size
 	// (issue #1313).
 	memoryLimit *nodeproto.MemoryLimit
@@ -120,7 +122,7 @@ func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.H
 		Runtimes: runtimes,
 		System:   nodeproto.SystemInfo{OS: "linux", Arch: "arm64", CPUs: p.cpus, MemoryBytes: p.memoryBytes},
 		Claims:   claims, TempIsolation: p.tempIsolation, QuestionParts: p.questionParts, GitHubApp: p.githubApp,
-		MemoryLimit: p.memoryLimit, ManagedCLIs: p.managedCLIs,
+		TaskBranches: p.taskBranches, MemoryLimit: p.memoryLimit, ManagedCLIs: p.managedCLIs,
 	})
 	require.NoError(p.t, err)
 
@@ -1928,4 +1930,75 @@ func TestReportsApplyWhateverValuesAreMasked(t *testing.T) {
 
 	again := p.report(conn, ask)
 	assert.Equal(t, first, again, "the report sent again gets its receipt")
+}
+
+// Scenario (issue #2376): for a fork fix round (PushRepo != Repo) when the GitHub App is not installed on the fork,
+// nodeapi prefers a host Connection scoped to PushRepo and falls back to Repo's Connection when none exists for the fork.
+func TestForkOfferPrefersForkHostTokenThenFallsBackToUpstream(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		forkToken string
+		wantToken string
+		wantAsk   []string
+	}{
+		{
+			name:      "fork Connection present",
+			forkToken: "fork-conn-value",
+			wantToken: "fork-conn-value",
+			wantAsk:   []string{"github.com nhuxuanviet/second-bite"},
+		},
+		{ //nolint:gosec // test token
+			name:      "no fork Connection falls back to upstream",
+			forkToken: "",
+			wantToken: "upstream-conn-value",
+			wantAsk:   []string{"github.com nhuxuanviet/second-bite", "github.com kl3inIT/second-bite"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := newPlane(t)
+			p.githubApp = true
+			p.taskBranches = true
+
+			var asked []string
+			p.api.WithHostTokens(func(_ context.Context, host, path string) (HostCredential, bool) {
+				asked = append(asked, host+" "+path)
+				if path == "nhuxuanviet/second-bite" && tc.forkToken != "" {
+					return HostCredential{Token: tc.forkToken}, true
+				}
+				if path == "kl3inIT/second-bite" {
+					return HostCredential{Token: "upstream-conn-value"}, true //nolint:gosec // test token
+				}
+
+				return HostCredential{}, false
+			}).WithGitHubApp(func(_ context.Context, host, path string) (githost.Identity, githost.Identity) {
+				// App installed on upstream only, not on the fork.
+				if host == "github.com" && path == "kl3inIT/second-bite" {
+					return githost.Identity{Name: "hyp[bot]", Email: "1+hyp[bot]@users.noreply.github.com"},
+						githost.Identity{Name: "octo", Email: "2+octo@users.noreply.github.com"}
+				}
+
+				return githost.Identity{}, githost.Identity{}
+			})
+
+			code, _ := p.hello(p.token)
+			require.Equal(t, http.StatusOK, code)
+
+			task := p.task()
+			p.exec("UPDATE tasks SET push_repo = 'nhuxuanviet/second-bite' WHERE id = '" + task.ID + "'")
+
+			conn := p.connect()
+
+			var offer nodeproto.Offer
+			require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+
+			assert.Equal(t, "nhuxuanviet/second-bite", offer.PushRepo)
+			assert.False(t, offer.GitHubApp, "App is not installed on the fork")
+			assert.Equal(t, tc.wantToken, offer.RepoToken)
+			assert.Equal(t, tc.wantAsk, asked)
+		})
+	}
 }

@@ -848,30 +848,49 @@ func stateOf(link string, ci githubstore.CI) ciwait.State {
 	return ciwait.State{PullRequest: link, Head: ci.Head, State: string(ci.State), Failed: ci.Failed}
 }
 
-// runOfDispatch resolves the repository from the worker's Dispatch, as it does for the App token (issue #1262).
-func (a *App) runOfDispatch(ctx context.Context, dispatchID string) (orchestration.Run, error) {
+// taskAndRunOfDispatch resolves the Task and Run from the worker's Dispatch, as it does for the App token (issue #1262).
+func (a *App) taskAndRunOfDispatch(
+	ctx context.Context, dispatchID string,
+) (orchestration.Task, orchestration.Run, error) {
 	d, err := a.svc.GetDispatch(ctx, dispatchID)
 	if err != nil {
-		return orchestration.Run{}, err
+		return orchestration.Task{}, orchestration.Run{}, err
 	}
 
 	task, err := a.svc.GetTask(ctx, d.TaskID)
 	if err != nil {
-		return orchestration.Run{}, err
+		return orchestration.Task{}, orchestration.Run{}, err
 	}
 
-	return a.svc.GetRun(ctx, task.RunID)
+	run, err := a.svc.GetRun(ctx, task.RunID)
+	if err != nil {
+		return orchestration.Task{}, orchestration.Run{}, err
+	}
+
+	return task, run, nil
 }
 
-// TokenOfDispatch is a token of the App's installation on a Dispatch's repository, for its worker's gh and git, and
-// false when the App does not cover it.
+// runOfDispatch resolves the repository from the worker's Dispatch, as it does for the App token (issue #1262).
+func (a *App) runOfDispatch(ctx context.Context, dispatchID string) (orchestration.Run, error) {
+	_, run, err := a.taskAndRunOfDispatch(ctx, dispatchID)
+
+	return run, err
+}
+
+// TokenOfDispatch is a token of the App's installation on a Dispatch's push repository (the fork when PushRepo is set,
+// else the Run's repository), for its worker's gh and git, and false when the App does not cover it (issues #1262, #2376).
 func (a *App) TokenOfDispatch(ctx context.Context, dispatchID string) (agenttool.GitHubToken, bool, error) {
-	run, err := a.runOfDispatch(ctx, dispatchID)
+	task, run, err := a.taskAndRunOfDispatch(ctx, dispatchID)
 	if err != nil {
 		return agenttool.GitHubToken{}, false, err
 	}
 
-	token, ok, err := a.TokenFor(ctx, run.RepoHost, run.Repo)
+	repo := run.Repo
+	if task.PushRepo != "" {
+		repo = task.PushRepo
+	}
+
+	token, ok, err := a.TokenFor(ctx, run.RepoHost, repo)
 	if err != nil || !ok {
 		return agenttool.GitHubToken{}, false, err
 	}
