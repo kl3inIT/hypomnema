@@ -119,7 +119,7 @@ export function Conversation({
               />
             ))
           )}
-          {view.working && <WorkingFor />}
+          {view.working && <WorkingFor since={view.workingSince} />}
         </StickToBottom.Content>
         <FollowViewportResize />
         <ScrollDown />
@@ -389,10 +389,15 @@ function History({
   )
 }
 
-// WorkingFor counts the seconds since pi started this turn, as seen from this page.
-function WorkingFor() {
-  const [started] = useState(() => Date.now())
-  const [now, setNow] = useState(started)
+// WorkingFor counts the seconds since pi started this turn: from the server's start of the turn when it sent one, so
+// that a reload or another tab goes on counting (issue #2452), else from when this page saw pi start working. As
+// t3code's working timer, which counts from the run's start and falls back to the client's own time only while no
+// start is known (deriveActiveWorkStartedAt, apps/web/src/session-logic.ts).
+function WorkingFor({ since }: { since?: string }) {
+  const [mounted] = useState(() => Date.now())
+  const [now, setNow] = useState(mounted)
+  const parsed = since ? Date.parse(since) : Number.NaN
+  const started = Number.isFinite(parsed) ? parsed : mounted
 
   // A clock outside React: one tick a second while pi works.
   useEffect(() => {
@@ -401,7 +406,8 @@ function WorkingFor() {
     return () => clearInterval(timer)
   }, [])
 
-  const seconds = Math.floor((now - started) / 1000)
+  // Never below 0, should the server's clock run ahead of this one (as elapsed in lib/time.ts).
+  const seconds = Math.max(0, Math.floor((now - started) / 1000))
   const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 
   return (

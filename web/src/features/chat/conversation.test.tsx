@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeAll, describe, expect, test, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest"
 
 import type { ChatMessage } from "@/api/generated/types.gen"
 
@@ -81,5 +81,64 @@ describe("Conversation", () => {
     const loadEarlierBtn = screen.getByRole("button", { name: "Load earlier messages" })
     await user.click(loadEarlierBtn)
     expect(onLoadEarlier).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Scenario (issue #2452): the owner reloads a chat's page while its Bot has worked for 35 seconds. The line counts
+// from the turn's start the server sent, not from the reload, and goes on counting; a server that sends no start
+// leaves it counting from when the page saw pi working.
+describe("Working for", () => {
+  const now = Date.parse("2026-12-09T10:16:05Z")
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  test("counts from the start of the turn the server sent", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now })
+
+    render(
+      <Conversation
+        view={makeView(2, { working: true, workingSince: "2026-12-09T10:15:30Z" })}
+        botName="Builder"
+        empty={<div>Empty</div>}
+      />,
+    )
+
+    expect(screen.getByText("for 35s")).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(30_000)
+    })
+
+    expect(screen.getByText("for 1m 5s")).toBeInTheDocument()
+  })
+
+  test("counts from when the page saw pi working when the server sent no start", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now })
+
+    render(
+      <Conversation
+        view={makeView(2, { working: true })}
+        botName="Builder"
+        empty={<div>Empty</div>}
+      />,
+    )
+
+    expect(screen.getByText("for 0s")).toBeInTheDocument()
+  })
+
+  test("never counts below 0 when the server's clock runs ahead", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now })
+
+    render(
+      <Conversation
+        view={makeView(2, { working: true, workingSince: "2026-12-09T10:16:09Z" })}
+        botName="Builder"
+        empty={<div>Empty</div>}
+      />,
+    )
+
+    expect(screen.getByText("for 0s")).toBeInTheDocument()
   })
 })

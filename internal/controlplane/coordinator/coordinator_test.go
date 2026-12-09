@@ -1044,10 +1044,15 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 	frames, stop := sup.Watch(chat.ID)
 	defer stop()
 
+	sent := time.Now()
+
 	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hello")
 	require.NoError(t, err)
 
 	var got []string
+
+	// The start each state frame carries, by its working (issue #2452).
+	starts := map[bool]any{}
 
 	timeout := time.After(10 * time.Second)
 
@@ -1063,6 +1068,7 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 			switch f.Event {
 			case FrameState:
 				got = append(got, fmt.Sprintf("state:%v", m["working"]))
+				starts[m["working"] == true] = m["started_at"]
 			case FrameDelta:
 				got = append(got, fmt.Sprintf("%s:%s", m["kind"], m["delta"]))
 			case FrameTool:
@@ -1079,6 +1085,18 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 		"state:true", "reset", "thinking:check the runs", "tool:start", "tool:end", "reset", "text:echo: hello",
 		"state:false",
 	}, got)
+
+	// The frame of a turn that starts says when, by this clock; the frame of one that ends says no start.
+	started, ok := starts[true].(string)
+	require.True(t, ok, "working:true carries started_at: %v", starts)
+	at, err := time.Parse(time.RFC3339Nano, started)
+	require.NoError(t, err)
+	assert.False(t, at.Before(sent) || at.After(time.Now()),
+		"the turn started after the message was sent and before now: %s", started)
+	assert.Nil(t, starts[false], "working:false carries no start")
+
+	_, working := sup.WorkingSince(chat.ID)
+	assert.False(t, working, "an idle pi has no turn")
 
 	require.NoError(t, sup.Abort(ctx, chat.ID), "stopping an idle pi does nothing")
 }

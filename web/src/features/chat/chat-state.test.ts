@@ -444,3 +444,26 @@ describe("a Bot's question row", () => {
     expect(rows[0]?.kind === "bot-ask" && rows[0].ask.state).toBe("answered")
   })
 })
+
+// Scenario (issue #2452): the stream says when pi's turn started, so that "Working for" counts from it after a
+// reload. A later state frame without the start keeps the one known; the turn's end forgets it.
+describe("the start of the turn pi works on", () => {
+  const since = "2026-12-09T10:15:30Z"
+
+  test("is kept from the state frame that brings it", () => {
+    expect(run({ type: "state", working: true, since }).workingSince).toBe(since)
+  })
+
+  test("stays while pi works, as a frame without one does not know it", () => {
+    const view = run({ type: "state", working: true, since }, { type: "state", working: true })
+
+    expect(view.workingSince).toBe(since)
+  })
+
+  test("is forgotten once pi stops working", () => {
+    const view = run({ type: "state", working: true, since }, { type: "state", working: false })
+
+    expect(view.working).toBe(false)
+    expect(view.workingSince).toBeUndefined()
+  })
+})

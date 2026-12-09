@@ -130,7 +130,9 @@ const asked = {
 const kept = (seq: number, m: object) =>
   `id: ${seq}\nevent: message\ndata: ${JSON.stringify(message(seq, m))}\n\n`
 
-const state = (working: boolean) => `event: state\ndata: ${JSON.stringify({ working })}\n\n`
+// started_at is when the turn pi works on started, which the server sends while it works (issue #2452).
+const state = (working: boolean, started_at?: string) =>
+  `event: state\ndata: ${JSON.stringify({ working, started_at })}\n\n`
 
 type Streams = { push: (text: string) => void; end: () => void }[]
 
@@ -466,6 +468,25 @@ test("a turn the owner stopped says Stopped", async ({ page }) => {
   await expect(log.getByRole("note", { name: "Stopped" })).toBeVisible()
   await expect(log.getByRole("note", { name: "Notice" })).toHaveCount(0)
   await shot(page, "chat-stopped")
+})
+
+// Scenario (issue #2452): the Bot has worked for 40 seconds when the owner reloads the page. The stream says when the
+// turn started, so the line goes on from about 40s, before and after the reload, rather than from 0s.
+test("Working for counts from the turn's start, also after a reload", async ({ page }) => {
+  await fakeServer(page, (text) => ({ status: 201, body: message(2, { role: "owner", text }) }))
+  const started = new Date(Date.now() - 40_000).toISOString()
+  const working = page.getByText(/^for 4\ds$/)
+
+  await open(page)
+  await write(page, state(true, started) + kept(1, { role: "owner", text: "refactor everything" }))
+  await expect(working).toBeVisible()
+
+  await page.reload()
+  await expect.poll(() => streams(page)).toBe(1)
+  await write(page, state(true, started) + kept(1, { role: "owner", text: "refactor everything" }))
+  await expect(working).toBeVisible()
+  await expect(page.getByText(/^for \ds$/)).toHaveCount(0)
+  await shot(page, "chat-working-for-after-reload")
 })
 
 // Scenario: the server restarts and the chat's stream ends. The chat says it is reconnecting until the stream is

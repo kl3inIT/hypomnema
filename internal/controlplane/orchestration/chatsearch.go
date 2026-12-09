@@ -171,8 +171,10 @@ func (sc searchScope) ids() (string, error) {
 }
 
 // scopeOf is what chatID's Bot searches from it: its chats with the owner and chatID itself, or only chatID when it
-// is a Lark chat. lark says it is one, and routine that it is a Routine's.
-func scopeOf(ctx context.Context, q *store.Queries, chatID string) (sc searchScope, routine, lark bool, err error) {
+// is a Lark chat. lark says it is one, and routine that it is a Routine's. With consults, the main chat also
+// searches the work chats that answer other Bots' questions to its Bot (issue #2454); a recall never does.
+func scopeOf(ctx context.Context, q *store.Queries, chatID string, consults bool,
+) (sc searchScope, routine, lark bool, err error) {
 	chat, err := q.GetChat(ctx, chatID)
 	if err != nil {
 		return nil, false, false, notFound(err, "chat", chatID)
@@ -193,8 +195,12 @@ func scopeOf(ctx context.Context, q *store.Queries, chatID string) (sc searchSco
 		return nil, false, false, fmt.Errorf("listing the chats of bot %s: %w", chat.BotID, err)
 	}
 
+	isMain := false
+
 	for _, r := range rows {
 		if r.ID == chatID {
+			isMain = r.Main != 0
+
 			continue
 		}
 
@@ -205,6 +211,17 @@ func scopeOf(ctx context.Context, q *store.Queries, chatID string) (sc searchSco
 			sc[r.ID] = fmt.Sprintf("chat %q", r.Title)
 		default:
 			sc[r.ID] = "an earlier chat"
+		}
+	}
+
+	if consults && isMain {
+		work, err := q.ListConsultChatsOfBot(ctx, chat.BotID)
+		if err != nil {
+			return nil, false, false, fmt.Errorf("listing the work chats of bot %s: %w", chat.BotID, err)
+		}
+
+		for _, w := range work {
+			sc[w.ID] = "a chat that answered another Bot's question"
 		}
 	}
 
@@ -225,7 +242,7 @@ func (s *Service) SearchChats(ctx context.Context, chatID, query string, limit i
 
 	q := s.read()
 
-	sc, _, _, err := scopeOf(ctx, q, chatID)
+	sc, _, _, err := scopeOf(ctx, q, chatID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +291,7 @@ func (s *Service) ChatAround(ctx context.Context, chatID, chat string, around in
 	window = min(window, ChatWindowMax)
 	q := s.read()
 
-	sc, _, _, err := scopeOf(ctx, q, chatID)
+	sc, _, _, err := scopeOf(ctx, q, chatID, true)
 	if err != nil {
 		return ChatWindow{}, err
 	}
@@ -345,7 +362,7 @@ func (s *Service) Recall(ctx context.Context, chatID, message string) (string, e
 
 	q := s.read()
 
-	sc, routine, lark, err := scopeOf(ctx, q, chatID)
+	sc, routine, lark, err := scopeOf(ctx, q, chatID, false)
 	if err != nil || routine || lark {
 		return "", err
 	}
