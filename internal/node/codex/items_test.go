@@ -114,3 +114,19 @@ func TestWhatGoesWrongInACodexJournalShows(t *testing.T) {
 		Kind: nodeproto.ItemToolResult, CallID: "i7", Text: "not signed in", Failed: true,
 	}, got[11])
 }
+
+// Scenario (issue #2485): `codex exec --dangerously-bypass-hook-trust` emits two startup error items on every
+// read-only fork-review turn. The decoder drops those expected notices while keeping real error items.
+func TestHookTrustBypassNoticesAreDropped(t *testing.T) {
+	t.Parallel()
+
+	got := items(t,
+		`{"type":"thread.started","thread_id":"01a25b28-72e2-7973-a5c0-0a959b040f1d"}`,
+		`{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`+"`--dangerously-bypass-hook-trust`"+` is enabled. Enabled hooks may run without review for this invocation."}}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"error","message":"`+"`--dangerously-bypass-hook-trust`"+` is enabled. Enabled hooks may run without review for this invocation."}}`,
+		`{"type":"item.completed","item":{"id":"item_2","type":"error","message":"a hook failed"}}`,
+	)
+
+	require.Len(t, got, 1)
+	assert.Equal(t, nodeproto.Item{Kind: nodeproto.ItemNotice, Text: "a hook failed"}, got[0])
+}

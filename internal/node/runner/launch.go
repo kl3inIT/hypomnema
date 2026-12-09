@@ -82,30 +82,15 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		hostEnv = src.WorkerEnv()
 
 		// With the App, no token goes into the worker's environment, nor into its spec, which keeps it: its gh and
-		// git ask for a fresh one at each call instead (issue #1262, review round 1).
-		// Exception (issue #2477, rows 3 and 6): a fork's review (public or private) receives the read-only App token
-		// as GH_TOKEN in its process environment so gh pr view, gh pr checks and gh api work directly.
+		// git ask for a fresh one at each call instead (issue #1262, review round 1; issue #2485 for fork reviews,
+		// which otherwise kept the launch-time token in GH_TOKEN and never refreshed it).
 		if o.GitHubApp {
 			app, err := githubapp.Prepare(dir, s.Exe, s.URL, o.AgentKey, Path())
 			if err != nil {
 				return err
 			}
 
-			var ghToken string
-			if o.ForkReview || o.ReadOnly {
-				for _, kv := range hostEnv {
-					if strings.HasPrefix(kv, "GH_TOKEN=") {
-						ghToken = kv
-
-						break
-					}
-				}
-			}
-
 			hostEnv, appCLI = append(githubapp.WithoutHostToken(hostEnv), app...), true
-			if ghToken != "" {
-				hostEnv = append(hostEnv, ghToken)
-			}
 		}
 
 		maker := s.Worktrees

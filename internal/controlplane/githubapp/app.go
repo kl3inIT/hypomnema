@@ -886,7 +886,7 @@ func (a *App) TokenOfDispatch(ctx context.Context, dispatchID string) (agenttool
 		return agenttool.GitHubToken{}, false, err
 	}
 
-	if !orchestration.Reviewer(task.Profile) && !task.ReadOnly {
+	if !orchestration.Reviewer(task.Profile) && !task.ReadOnly && !task.ForkReview {
 		repo := run.Repo
 		if task.PushRepo != "" {
 			repo = task.PushRepo
@@ -931,8 +931,8 @@ func (a *App) PRCreateTokenOfDispatch(ctx context.Context, dispatchID string) (a
 		return agenttool.GitHubToken{}, false, err
 	}
 
-	// A reviewer opens no pull request, and gets no token that writes (issue #2262).
-	if orchestration.Reviewer(task.Profile) || task.ReadOnly {
+	// A reviewer opens no pull request, and gets no token that writes (issues #2262, #2485).
+	if orchestration.Reviewer(task.Profile) || task.ReadOnly || task.ForkReview {
 		return agenttool.GitHubToken{}, false, nil
 	}
 
