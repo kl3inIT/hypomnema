@@ -651,6 +651,7 @@ func TestPromptCarriesSafeDeleteRuleForAllWorkers(t *testing.T) {
 
 			p := Prompt(d)
 			assert.Contains(t, p, want)
+			assert.Equal(t, 1, strings.Count(p, want), "safe-delete rule appears exactly once")
 			assert.Less(t, strings.Index(p, want), strings.Index(p, "Task ("+tc.profile+"):"),
 				"safe-delete rule comes before the task, for the prompt cache")
 		})
