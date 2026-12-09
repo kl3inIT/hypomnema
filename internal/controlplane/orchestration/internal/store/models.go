@@ -832,6 +832,14 @@ type GatewayUsageDaily struct {
 	PolicyRefusals        int64
 }
 
+type GatewayVideoProvider struct {
+	Provider  string
+	Off       int64
+	Position  sql.NullInt64
+	Model     string
+	UpdatedAt int64
+}
+
 type GitHost struct {
 	Host      string
 	Kind      string
@@ -1812,6 +1820,33 @@ type Video struct {
 	MadeBy     string
 	MadeByName string
 	CreatedAt  int64
+}
+
+type VideoGeneration struct {
+	ID               string
+	State            string
+	Provider         string
+	Model            string
+	Prompt           string
+	Params           string
+	TaskID           string
+	KeyName          string
+	RequestedBy      string
+	ChatID           string
+	GatewayKeyID     string
+	PollFailures     int64
+	ExpiresAt        int64
+	Error            string
+	Seed             sql.NullInt64
+	CompletionTokens int64
+	DurationS        int64
+	Resolution       string
+	Ratio            string
+	FileBytes        int64
+	Thumbnail        int64
+	CreatedAt        int64
+	UpdatedAt        int64
+	FinishedAt       sql.NullInt64
 }
 
 type VideoMusic struct {

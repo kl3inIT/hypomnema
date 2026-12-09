@@ -3813,6 +3813,51 @@ func (e VideoChrome) Valid() bool {
 	}
 }
 
+// Defines values for VideoGenerationState.
+const (
+	VideoGenerationStateFailed    VideoGenerationState = "failed"
+	VideoGenerationStateQueued    VideoGenerationState = "queued"
+	VideoGenerationStateRunning   VideoGenerationState = "running"
+	VideoGenerationStateSucceeded VideoGenerationState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the VideoGenerationState enum.
+func (e VideoGenerationState) Valid() bool {
+	switch e {
+	case VideoGenerationStateFailed:
+		return true
+	case VideoGenerationStateQueued:
+		return true
+	case VideoGenerationStateRunning:
+		return true
+	case VideoGenerationStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoImageRole.
+const (
+	FirstFrame     VideoImageRole = "first_frame"
+	LastFrame      VideoImageRole = "last_frame"
+	ReferenceImage VideoImageRole = "reference_image"
+)
+
+// Valid indicates whether the value is a known member of the VideoImageRole enum.
+func (e VideoImageRole) Valid() bool {
+	switch e {
+	case FirstFrame:
+		return true
+	case LastFrame:
+		return true
+	case ReferenceImage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VideoPreviewCard.
 const (
 	VideoPreviewCardEnd   VideoPreviewCard = "end"
@@ -3825,6 +3870,96 @@ func (e VideoPreviewCard) Valid() bool {
 	case VideoPreviewCardEnd:
 		return true
 	case VideoPreviewCardTitle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoProvider.
+const (
+	Seedance VideoProvider = "seedance"
+)
+
+// Valid indicates whether the value is a known member of the VideoProvider enum.
+func (e VideoProvider) Valid() bool {
+	switch e {
+	case Seedance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoProviderLinkState.
+const (
+	VideoProviderLinkStateNotSetUp VideoProviderLinkState = "not_set_up"
+	VideoProviderLinkStateOff      VideoProviderLinkState = "off"
+	VideoProviderLinkStateReady    VideoProviderLinkState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the VideoProviderLinkState enum.
+func (e VideoProviderLinkState) Valid() bool {
+	switch e {
+	case VideoProviderLinkStateNotSetUp:
+		return true
+	case VideoProviderLinkStateOff:
+		return true
+	case VideoProviderLinkStateReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoRatio.
+const (
+	Adaptive VideoRatio = "adaptive"
+	N11      VideoRatio = "1:1"
+	N169     VideoRatio = "16:9"
+	N219     VideoRatio = "21:9"
+	N34      VideoRatio = "3:4"
+	N43      VideoRatio = "4:3"
+	N916     VideoRatio = "9:16"
+)
+
+// Valid indicates whether the value is a known member of the VideoRatio enum.
+func (e VideoRatio) Valid() bool {
+	switch e {
+	case Adaptive:
+		return true
+	case N11:
+		return true
+	case N169:
+		return true
+	case N219:
+		return true
+	case N34:
+		return true
+	case N43:
+		return true
+	case N916:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoResolution.
+const (
+	N1080p VideoResolution = "1080p"
+	N480p  VideoResolution = "480p"
+	N720p  VideoResolution = "720p"
+)
+
+// Valid indicates whether the value is a known member of the VideoResolution enum.
+func (e VideoResolution) Valid() bool {
+	switch e {
+	case N1080p:
+		return true
+	case N480p:
+		return true
+	case N720p:
 		return true
 	default:
 		return false
@@ -11370,6 +11505,120 @@ type VideoFrameInput struct {
 	Shadow *bool `json:"shadow,omitempty"`
 }
 
+// VideoGeneration defines model for VideoGeneration.
+type VideoGeneration struct {
+	Audio *bool `json:"audio,omitempty"`
+
+	// ChatId The chat that asked.
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// CompletionTokens What the provider billed.
+	CompletionTokens int64     `json:"completion_tokens"`
+	CreatedAt        time.Time `json:"created_at"`
+
+	// Duration The seconds asked for.
+	Duration *int `json:"duration,omitempty"`
+
+	// Error Why it failed; while it is open, why the last poll failed.
+	Error *string `json:"error,omitempty"`
+
+	// ExpiresAt When the provider gives it up.
+	ExpiresAt  time.Time  `json:"expires_at"`
+	FileBytes  int64      `json:"file_bytes"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Id         string     `json:"id"`
+
+	// Images The reference images sent, without their bytes.
+	Images []VideoGenerationImage `json:"images"`
+
+	// Model The model asked
+	Model string `json:"model"`
+
+	// PollFailures The polls that failed in a row; at 20 it fails.
+	PollFailures int           `json:"poll_failures"`
+	Prompt       string        `json:"prompt"`
+	Provider     VideoProvider `json:"provider"`
+
+	// Ratio The ratio asked for.
+	Ratio *string `json:"ratio,omitempty"`
+
+	// RequestedBy The owner
+	RequestedBy string `json:"requested_by"`
+
+	// Resolution The resolution asked for.
+	Resolution *string              `json:"resolution,omitempty"`
+	Seed       *int64               `json:"seed,omitempty"`
+	State      VideoGenerationState `json:"state"`
+
+	// TaskId The provider's task.
+	TaskId string `json:"task_id"`
+
+	// Thumbnail Whether it has a thumbnail.
+	Thumbnail       bool      `json:"thumbnail"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	VideoRatio      *string   `json:"video_ratio,omitempty"`
+	VideoResolution *string   `json:"video_resolution,omitempty"`
+
+	// VideoSeconds The video's length
+	VideoSeconds *int `json:"video_seconds,omitempty"`
+}
+
+// VideoGenerationState defines model for VideoGeneration.State.
+type VideoGenerationState string
+
+// VideoGenerationImage defines model for VideoGenerationImage.
+type VideoGenerationImage struct {
+	Bytes    int    `json:"bytes"`
+	MimeType string `json:"mime_type"`
+
+	// Role first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+	Role VideoImageRole `json:"role"`
+}
+
+// VideoGenerationRequest defines model for VideoGenerationRequest.
+type VideoGenerationRequest struct {
+	// Audio Whether it has a sound track; the model's default when left out.
+	Audio *bool `json:"audio,omitempty"`
+
+	// Duration The seconds asked for; the model's default when left out.
+	Duration   *int               `json:"duration,omitempty"`
+	Images     *[]VideoImageInput `json:"images,omitempty"`
+	Prompt     string             `json:"prompt"`
+	Provider   *VideoProvider     `json:"provider,omitempty"`
+	Ratio      *VideoRatio        `json:"ratio,omitempty"`
+	Resolution *VideoResolution   `json:"resolution,omitempty"`
+}
+
+// VideoImageInput defines model for VideoImageInput.
+type VideoImageInput struct {
+	// Data The image's bytes, base64, at most 10 MB.
+	Data []byte `json:"data"`
+
+	// MimeType Read from the bytes when left out.
+	MimeType *string `json:"mime_type,omitempty"`
+
+	// Role first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+	Role VideoImageRole `json:"role"`
+}
+
+// VideoImageRole first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+type VideoImageRole string
+
+// VideoKey defines model for VideoKey.
+type VideoKey struct {
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// Name The vault secret that holds the key.
+	Name string `json:"name"`
+}
+
+// VideoKeyAdded defines model for VideoKeyAdded.
+type VideoKeyAdded struct {
+	// Name The vault secret the key is kept under.
+	Name  string         `json:"name"`
+	Video VideoProviders `json:"video"`
+}
+
 // VideoList defines model for VideoList.
 type VideoList struct {
 	Data []Video `json:"data"`
@@ -11447,6 +11696,11 @@ type VideoMake struct {
 	Voice *string `json:"voice,omitempty"`
 }
 
+// VideoModelChoice defines model for VideoModelChoice.
+type VideoModelChoice struct {
+	Model string `json:"model"`
+}
+
 // VideoMusic The music a revision is made with, as a snapshot of the track when it was chosen; absent: none. A track taken from the default or another revision that was deleted is none, with fell_back_from.
 type VideoMusic struct {
 	// FellBackFrom A track a look named.
@@ -11503,6 +11757,16 @@ type VideoMusicTrack struct {
 	Name    string `json:"name"`
 }
 
+// VideoNewKey defines model for VideoNewKey.
+type VideoNewKey struct {
+	Key *string `json:"key,omitempty"`
+}
+
+// VideoOrder defines model for VideoOrder.
+type VideoOrder struct {
+	Providers []VideoProvider `json:"providers"`
+}
+
 // VideoPreset defines model for VideoPreset.
 type VideoPreset struct {
 	Id string `json:"id"`
@@ -11541,6 +11805,48 @@ type VideoProgress struct {
 	ScenesDone  int `json:"scenes_done"`
 	ScenesTotal int `json:"scenes_total"`
 }
+
+// VideoProvider defines model for VideoProvider.
+type VideoProvider string
+
+// VideoProviderChange defines model for VideoProviderChange.
+type VideoProviderChange struct {
+	On bool `json:"on"`
+}
+
+// VideoProviderLink defines model for VideoProviderLink.
+type VideoProviderLink struct {
+	// DefaultModel The model it is asked with when the owner set none.
+	DefaultModel string `json:"default_model"`
+
+	// Keys Its keys, in the order a request asks them now.
+	Keys []VideoKey `json:"keys"`
+
+	// Model The model it is asked with, a model's name or an Ark endpoint id (ep-…): the owner's choice, else the default.
+	Model string `json:"model"`
+
+	// On The owner's switch for the provider.
+	On       bool          `json:"on"`
+	Provider VideoProvider `json:"provider"`
+
+	// State ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+	State VideoProviderLinkState `json:"state"`
+}
+
+// VideoProviderLinkState ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+type VideoProviderLinkState string
+
+// VideoProviders defines model for VideoProviders.
+type VideoProviders struct {
+	// Providers The video providers, in the order a request that names none asks them.
+	Providers []VideoProviderLink `json:"providers"`
+}
+
+// VideoRatio defines model for VideoRatio.
+type VideoRatio string
+
+// VideoResolution defines model for VideoResolution.
+type VideoResolution string
 
 // VideoRevision One make of the video, never changed once made: queued, then voicing, composing and captioning (skipped without captions) as the runner makes it, then review; approved or changes_requested by the owner; failed at a stage with its cause, interrupted when the control plane stopped while it was made.
 type VideoRevision struct {
@@ -12251,6 +12557,9 @@ type ConnectionLabel = string
 
 // DepartmentID defines model for DepartmentID.
 type DepartmentID = string
+
+// GenerationID defines model for GenerationID.
+type GenerationID = string
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
@@ -12991,6 +13300,11 @@ type GetTaskDiffParams struct {
 	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
 }
 
+// ReadVideoGenerationFileParams defines parameters for ReadVideoGenerationFile.
+type ReadVideoGenerationFileParams struct {
+	Range *string `json:"Range,omitempty"`
+}
+
 // MakeVideoParams defines parameters for MakeVideo.
 type MakeVideoParams struct {
 	// IdempotencyKey Makes the request safe to repeat: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
@@ -13247,6 +13561,18 @@ type CheckMuseSignInJSONRequestBody = MuseSignInCheck
 // SetMuseToolsJSONRequestBody defines body for SetMuseTools for application/json ContentType.
 type SetMuseToolsJSONRequestBody = MuseSwitch
 
+// SetVideoOrderJSONRequestBody defines body for SetVideoOrder for application/json ContentType.
+type SetVideoOrderJSONRequestBody = VideoOrder
+
+// SetVideoProviderJSONRequestBody defines body for SetVideoProvider for application/json ContentType.
+type SetVideoProviderJSONRequestBody = VideoProviderChange
+
+// AddVideoKeyJSONRequestBody defines body for AddVideoKey for application/json ContentType.
+type AddVideoKeyJSONRequestBody = VideoNewKey
+
+// SetVideoModelJSONRequestBody defines body for SetVideoModel for application/json ContentType.
+type SetVideoModelJSONRequestBody = VideoModelChoice
+
 // SetWebSearchOrderJSONRequestBody defines body for SetWebSearchOrder for application/json ContentType.
 type SetWebSearchOrderJSONRequestBody = WebSearchOrder
 
@@ -13468,6 +13794,9 @@ type SendTaskMessageJSONRequestBody = SendTaskMessageRequest
 
 // RewindTaskJSONRequestBody defines body for RewindTask for application/json ContentType.
 type RewindTaskJSONRequestBody = RewindTaskRequest
+
+// GenerateVideoJSONRequestBody defines body for GenerateVideo for application/json ContentType.
+type GenerateVideoJSONRequestBody = VideoGenerationRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -15639,6 +15968,88 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 	ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+	//
+	// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+	//
+	// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+	GetVideoProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoOrderWithBody Set the order a request asks the video providers in; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoOrder Set the order a request asks the video providers in; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrder(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoProviderWithBody Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProviderWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoProvider Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProvider(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddVideoKeyWithBody Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKeyWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKey(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+	//
+	// A key that is not there is removed already. A video it is making is then read with no key and fails.
+	//
+	// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+	RemoveVideoKey(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoModelWithBody Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModelWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoModel Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModel(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
 	// The keyed providers in the owner's order (by default Exa, Firecrawl, Parallel, Tavily, TinyFish), each with its keys in the vault, least recently used first; then the keyless ones (Exa, Parallel, Firecrawl, Tavily, You.com), which a search takes in turn from a moving start; then the Codex, Claude and Antigravity subscriptions, each listed whether it can be asked or not. A subscription can be asked while an account of it is logged in on the control plane and in use; its account is added on the Models page. A key's value is never in this answer.
@@ -17626,6 +18037,41 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /tools (the `ListTools` operationId).
 	ListTools(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateVideoWithBody Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideoWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideo(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVideoGeneration A generated video's state and what the provider answered
+	//
+	// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+	GetVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+	//
+	// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+	ReadVideoGenerationThumbnail(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadVideoGenerationFile A generated video's MP4, to play or download
+	//
+	// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+	//
+	// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+	ReadVideoGenerationFile(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListVideos The videos made of takes, the newest first, each with its revisions (owner only; issue
 	//
@@ -22174,6 +22620,188 @@ func (c *Client) ListGatewayRequests(ctx context.Context, params *ListGatewayReq
 // Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 func (c *Client) ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayUsageTasksRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+//
+// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+//
+// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+func (c *Client) GetVideoProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVideoProvidersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoOrderWithBody Set the order a request asks the video providers in; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *Client) SetVideoOrderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoOrderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoOrder Set the order a request asks the video providers in; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *Client) SetVideoOrder(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoOrderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoProviderWithBody Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *Client) SetVideoProviderWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoProviderRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoProvider Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *Client) SetVideoProvider(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoProviderRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddVideoKeyWithBody Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *Client) AddVideoKeyWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddVideoKeyRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *Client) AddVideoKey(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddVideoKeyRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+//
+// A key that is not there is removed already. A video it is making is then read with no key and fails.
+//
+// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+func (c *Client) RemoveVideoKey(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveVideoKeyRequest(c.Server, provider, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoModelWithBody Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *Client) SetVideoModelWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoModelRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoModel Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *Client) SetVideoModel(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoModelRequest(c.Server, provider, body)
 	if err != nil {
 		return nil, err
 	}
@@ -26862,6 +27490,91 @@ func (c *Client) RewindTask(ctx context.Context, taskId TaskID, body RewindTaskJ
 // Corresponds with GET /tools (the `ListTools` operationId).
 func (c *Client) ListTools(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListToolsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GenerateVideoWithBody Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *Client) GenerateVideoWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateVideoRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *Client) GenerateVideo(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateVideoRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVideoGeneration A generated video's state and what the provider answered
+//
+// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+func (c *Client) GetVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVideoGenerationRequest(c.Server, generationId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+//
+// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+func (c *Client) ReadVideoGenerationThumbnail(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadVideoGenerationThumbnailRequest(c.Server, generationId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadVideoGenerationFile A generated video's MP4, to play or download
+//
+// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+//
+// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+func (c *Client) ReadVideoGenerationFile(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadVideoGenerationFileRequest(c.Server, generationId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -35399,6 +36112,255 @@ func NewListGatewayUsageTasksRequest(server string, params *ListGatewayUsageTask
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetVideoProvidersRequest constructs an http.Request for the GetVideoProviders method
+func NewGetVideoProvidersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetVideoOrderRequest calls the generic SetVideoOrder builder with application/json body
+func NewSetVideoOrderRequest(server string, body SetVideoOrderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetVideoOrderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetVideoOrderRequestWithBody constructs an http.Request for the SetVideoOrder method, with any body, and a specified content type
+func NewSetVideoOrderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/order")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetVideoProviderRequest calls the generic SetVideoProvider builder with application/json body
+func NewSetVideoProviderRequest(server string, provider VideoProvider, body SetVideoProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetVideoProviderRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetVideoProviderRequestWithBody constructs an http.Request for the SetVideoProvider method, with any body, and a specified content type
+func NewSetVideoProviderRequestWithBody(server string, provider VideoProvider, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAddVideoKeyRequest calls the generic AddVideoKey builder with application/json body
+func NewAddVideoKeyRequest(server string, provider VideoProvider, body AddVideoKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddVideoKeyRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewAddVideoKeyRequestWithBody constructs an http.Request for the AddVideoKey method, with any body, and a specified content type
+func NewAddVideoKeyRequestWithBody(server string, provider VideoProvider, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s/keys", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveVideoKeyRequest constructs an http.Request for the RemoveVideoKey method
+func NewRemoveVideoKeyRequest(server string, provider VideoProvider, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s/keys/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetVideoModelRequest calls the generic SetVideoModel builder with application/json body
+func NewSetVideoModelRequest(server string, provider VideoProvider, body SetVideoModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetVideoModelRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetVideoModelRequestWithBody constructs an http.Request for the SetVideoModel method, with any body, and a specified content type
+func NewSetVideoModelRequestWithBody(server string, provider VideoProvider, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s/model", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -44463,6 +45425,163 @@ func NewListToolsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGenerateVideoRequest calls the generic GenerateVideo builder with application/json body
+func NewGenerateVideoRequest(server string, body GenerateVideoJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGenerateVideoRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewGenerateVideoRequestWithBody constructs an http.Request for the GenerateVideo method, with any body, and a specified content type
+func NewGenerateVideoRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetVideoGenerationRequest constructs an http.Request for the GetVideoGeneration method
+func NewGetVideoGenerationRequest(server string, generationId GenerationID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewReadVideoGenerationThumbnailRequest constructs an http.Request for the ReadVideoGenerationThumbnail method
+func NewReadVideoGenerationThumbnailRequest(server string, generationId GenerationID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/thumbnail.jpg", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewReadVideoGenerationFileRequest constructs an http.Request for the ReadVideoGenerationFile method
+func NewReadVideoGenerationFileRequest(server string, generationId GenerationID, params *ReadVideoGenerationFileParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/video.mp4", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.Range != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Range", *params.Range, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Range", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListVideosRequest constructs an http.Request for the ListVideos method
 func NewListVideosRequest(server string) (*http.Request, error) {
 	var err error
@@ -47341,6 +48460,92 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 	ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error)
 
+	// GetVideoProvidersWithResponse The video providers in the order a request asks them, each with its switch, model and keys
+	//
+	// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+	GetVideoProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVideoProvidersResponse, error)
+
+	// SetVideoOrderWithBodyWithResponse Set the order a request asks the video providers in; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error)
+
+	// SetVideoOrderWithResponse Set the order a request asks the video providers in; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrderWithResponse(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error)
+
+	// SetVideoProviderWithBodyWithResponse Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProviderWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error)
+
+	// SetVideoProviderWithResponse Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProviderWithResponse(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error)
+
+	// AddVideoKeyWithBodyWithResponse Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKeyWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error)
+
+	// AddVideoKeyWithResponse Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKeyWithResponse(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error)
+
+	// RemoveVideoKeyWithResponse Remove one of a video provider's keys from the vault; only the owner
+	//
+	// A key that is not there is removed already. A video it is making is then read with no key and fails.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+	RemoveVideoKeyWithResponse(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*RemoveVideoKeyResponse, error)
+
+	// SetVideoModelWithBodyWithResponse Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModelWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error)
+
+	// SetVideoModelWithResponse Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModelWithResponse(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error)
+
 	// GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
 	// The keyed providers in the owner's order (by default Exa, Firecrawl, Parallel, Tavily, TinyFish), each with its keys in the vault, least recently used first; then the keyless ones (Exa, Parallel, Firecrawl, Tavily, You.com), which a search takes in turn from a moving start; then the Codex, Claude and Antigravity subscriptions, each listed whether it can be asked or not. A subscription can be asked while an account of it is logged in on the control plane and in use; its account is added on the Models page. A key's value is never in this answer.
@@ -49568,6 +50773,47 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /tools (the `ListTools` operationId).
 	ListToolsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListToolsResponse, error)
+
+	// GenerateVideoWithBodyWithResponse Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideoWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error)
+
+	// GenerateVideoWithResponse Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideoWithResponse(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error)
+
+	// GetVideoGenerationWithResponse A generated video's state and what the provider answered
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+	GetVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*GetVideoGenerationResponse, error)
+
+	// ReadVideoGenerationThumbnailWithResponse A generated video's first frame, as a JPEG, when ffmpeg made one
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+	ReadVideoGenerationThumbnailWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*ReadVideoGenerationThumbnailResponse, error)
+
+	// ReadVideoGenerationFileWithResponse A generated video's MP4, to play or download
+	//
+	// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+	ReadVideoGenerationFileWithResponse(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*ReadVideoGenerationFileResponse, error)
 
 	// ListVideosWithResponse The videos made of takes, the newest first, each with its revisions (owner only; issue
 	//
@@ -58075,6 +59321,294 @@ func (r ListGatewayUsageTasksResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayUsageTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetVideoProvidersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVideoProvidersResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetVideoProvidersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetVideoProvidersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVideoProvidersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVideoProvidersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetVideoProvidersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetVideoOrderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetVideoOrderResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetVideoOrderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetVideoOrderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetVideoOrderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetVideoOrderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetVideoOrderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetVideoProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetVideoProviderResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetVideoProviderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetVideoProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetVideoProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetVideoProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetVideoProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddVideoKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *VideoKeyAdded
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddVideoKeyResponse) GetJSON201() *VideoKeyAdded {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddVideoKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddVideoKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddVideoKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddVideoKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddVideoKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveVideoKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveVideoKeyResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveVideoKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveVideoKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveVideoKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveVideoKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveVideoKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetVideoModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetVideoModelResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetVideoModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetVideoModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetVideoModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetVideoModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetVideoModelResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -67362,6 +68896,184 @@ func (r ListToolsResponse) ContentType() string {
 	return ""
 }
 
+type GenerateVideoResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *VideoGeneration
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r GenerateVideoResponse) GetJSON201() *VideoGeneration {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GenerateVideoResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GenerateVideoResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GenerateVideoResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GenerateVideoResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GenerateVideoResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetVideoGenerationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoGeneration
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVideoGenerationResponse) GetJSON200() *VideoGeneration {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetVideoGenerationResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetVideoGenerationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVideoGenerationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVideoGenerationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetVideoGenerationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReadVideoGenerationThumbnailResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReadVideoGenerationThumbnailResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReadVideoGenerationThumbnailResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReadVideoGenerationThumbnailResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReadVideoGenerationThumbnailResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReadVideoGenerationThumbnailResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReadVideoGenerationFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReadVideoGenerationFileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReadVideoGenerationFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReadVideoGenerationFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReadVideoGenerationFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReadVideoGenerationFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListVideosResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -71756,6 +73468,152 @@ func (c *ClientWithResponses) ListGatewayUsageTasksWithResponse(ctx context.Cont
 	return ParseListGatewayUsageTasksResponse(rsp)
 }
 
+// GetVideoProvidersWithResponse The video providers in the order a request asks them, each with its switch, model and keys
+//
+// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+func (c *ClientWithResponses) GetVideoProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVideoProvidersResponse, error) {
+	rsp, err := c.GetVideoProviders(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVideoProvidersResponse(rsp)
+}
+
+// SetVideoOrderWithBodyWithResponse Set the order a request asks the video providers in; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *ClientWithResponses) SetVideoOrderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error) {
+	rsp, err := c.SetVideoOrderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoOrderResponse(rsp)
+}
+
+// SetVideoOrderWithResponse Set the order a request asks the video providers in; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *ClientWithResponses) SetVideoOrderWithResponse(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error) {
+	rsp, err := c.SetVideoOrder(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoOrderResponse(rsp)
+}
+
+// SetVideoProviderWithBodyWithResponse Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *ClientWithResponses) SetVideoProviderWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error) {
+	rsp, err := c.SetVideoProviderWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoProviderResponse(rsp)
+}
+
+// SetVideoProviderWithResponse Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *ClientWithResponses) SetVideoProviderWithResponse(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error) {
+	rsp, err := c.SetVideoProvider(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoProviderResponse(rsp)
+}
+
+// AddVideoKeyWithBodyWithResponse Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *ClientWithResponses) AddVideoKeyWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error) {
+	rsp, err := c.AddVideoKeyWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddVideoKeyResponse(rsp)
+}
+
+// AddVideoKeyWithResponse Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *ClientWithResponses) AddVideoKeyWithResponse(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error) {
+	rsp, err := c.AddVideoKey(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddVideoKeyResponse(rsp)
+}
+
+// RemoveVideoKeyWithResponse Remove one of a video provider's keys from the vault; only the owner
+//
+// A key that is not there is removed already. A video it is making is then read with no key and fails.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+func (c *ClientWithResponses) RemoveVideoKeyWithResponse(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*RemoveVideoKeyResponse, error) {
+	rsp, err := c.RemoveVideoKey(ctx, provider, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveVideoKeyResponse(rsp)
+}
+
+// SetVideoModelWithBodyWithResponse Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *ClientWithResponses) SetVideoModelWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error) {
+	rsp, err := c.SetVideoModelWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoModelResponse(rsp)
+}
+
+// SetVideoModelWithResponse Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *ClientWithResponses) SetVideoModelWithResponse(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error) {
+	rsp, err := c.SetVideoModel(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoModelResponse(rsp)
+}
+
 // GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 //
 // The keyed providers in the owner's order (by default Exa, Firecrawl, Parallel, Tavily, TinyFish), each with its keys in the vault, least recently used first; then the keyless ones (Exa, Parallel, Firecrawl, Tavily, You.com), which a search takes in turn from a moving start; then the Codex, Claude and Antigravity subscriptions, each listed whether it can be asked or not. A subscription can be asked while an account of it is logged in on the control plane and in use; its account is added on the Models page. A key's value is never in this answer.
@@ -75602,6 +77460,77 @@ func (c *ClientWithResponses) ListToolsWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseListToolsResponse(rsp)
+}
+
+// GenerateVideoWithBodyWithResponse Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *ClientWithResponses) GenerateVideoWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error) {
+	rsp, err := c.GenerateVideoWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGenerateVideoResponse(rsp)
+}
+
+// GenerateVideoWithResponse Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *ClientWithResponses) GenerateVideoWithResponse(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error) {
+	rsp, err := c.GenerateVideo(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGenerateVideoResponse(rsp)
+}
+
+// GetVideoGenerationWithResponse A generated video's state and what the provider answered
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+func (c *ClientWithResponses) GetVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*GetVideoGenerationResponse, error) {
+	rsp, err := c.GetVideoGeneration(ctx, generationId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVideoGenerationResponse(rsp)
+}
+
+// ReadVideoGenerationThumbnailWithResponse A generated video's first frame, as a JPEG, when ffmpeg made one
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+func (c *ClientWithResponses) ReadVideoGenerationThumbnailWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*ReadVideoGenerationThumbnailResponse, error) {
+	rsp, err := c.ReadVideoGenerationThumbnail(ctx, generationId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReadVideoGenerationThumbnailResponse(rsp)
+}
+
+// ReadVideoGenerationFileWithResponse A generated video's MP4, to play or download
+//
+// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+func (c *ClientWithResponses) ReadVideoGenerationFileWithResponse(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*ReadVideoGenerationFileResponse, error) {
+	rsp, err := c.ReadVideoGenerationFile(ctx, generationId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReadVideoGenerationFileResponse(rsp)
 }
 
 // ListVideosWithResponse The videos made of takes, the newest first, each with its revisions (owner only; issue
@@ -81680,6 +83609,204 @@ func ParseListGatewayUsageTasksResponse(rsp *http.Response) (*ListGatewayUsageTa
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest GatewayTaskUsageList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetVideoProvidersResponse parses an HTTP response from a GetVideoProvidersWithResponse call
+func ParseGetVideoProvidersResponse(rsp *http.Response) (*GetVideoProvidersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVideoProvidersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetVideoOrderResponse parses an HTTP response from a SetVideoOrderWithResponse call
+func ParseSetVideoOrderResponse(rsp *http.Response) (*SetVideoOrderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetVideoOrderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetVideoProviderResponse parses an HTTP response from a SetVideoProviderWithResponse call
+func ParseSetVideoProviderResponse(rsp *http.Response) (*SetVideoProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetVideoProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddVideoKeyResponse parses an HTTP response from a AddVideoKeyWithResponse call
+func ParseAddVideoKeyResponse(rsp *http.Response) (*AddVideoKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddVideoKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VideoKeyAdded
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveVideoKeyResponse parses an HTTP response from a RemoveVideoKeyWithResponse call
+func ParseRemoveVideoKeyResponse(rsp *http.Response) (*RemoveVideoKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveVideoKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetVideoModelResponse parses an HTTP response from a SetVideoModelWithResponse call
+func ParseSetVideoModelResponse(rsp *http.Response) (*SetVideoModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetVideoModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -88116,6 +90243,124 @@ func ParseListToolsResponse(rsp *http.Response) (*ListToolsResponse, error) {
 	return response, nil
 }
 
+// ParseGenerateVideoResponse parses an HTTP response from a GenerateVideoWithResponse call
+func ParseGenerateVideoResponse(rsp *http.Response) (*GenerateVideoResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GenerateVideoResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VideoGeneration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetVideoGenerationResponse parses an HTTP response from a GetVideoGenerationWithResponse call
+func ParseGetVideoGenerationResponse(rsp *http.Response) (*GetVideoGenerationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVideoGenerationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoGeneration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReadVideoGenerationThumbnailResponse parses an HTTP response from a ReadVideoGenerationThumbnailWithResponse call
+func ParseReadVideoGenerationThumbnailResponse(rsp *http.Response) (*ReadVideoGenerationThumbnailResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReadVideoGenerationThumbnailResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReadVideoGenerationFileResponse parses an HTTP response from a ReadVideoGenerationFileWithResponse call
+func ParseReadVideoGenerationFileResponse(rsp *http.Response) (*ReadVideoGenerationFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReadVideoGenerationFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListVideosResponse parses an HTTP response from a ListVideosWithResponse call
 func ParseListVideosResponse(rsp *http.Response) (*ListVideosResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -89204,6 +91449,24 @@ type ServerInterface interface {
 	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
 	// (GET /gateway/usage/tasks)
 	ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams)
+	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+	// (GET /gateway/video)
+	GetVideoProviders(w http.ResponseWriter, r *http.Request)
+	// SetVideoOrder Set the order a request asks the video providers in; only the owner
+	// (PUT /gateway/video/order)
+	SetVideoOrder(w http.ResponseWriter, r *http.Request)
+	// SetVideoProvider Switch a video provider on or off; only the owner
+	// (PUT /gateway/video/providers/{provider})
+	SetVideoProvider(w http.ResponseWriter, r *http.Request, provider VideoProvider)
+	// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+	// (POST /gateway/video/providers/{provider}/keys)
+	AddVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider)
+	// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+	// (DELETE /gateway/video/providers/{provider}/keys/{name})
+	RemoveVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider, name string)
+	// SetVideoModel Set the model a video provider is asked with; only the owner
+	// (PUT /gateway/video/providers/{provider}/model)
+	SetVideoModel(w http.ResponseWriter, r *http.Request, provider VideoProvider)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(w http.ResponseWriter, r *http.Request)
@@ -89792,6 +92055,18 @@ type ServerInterface interface {
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(w http.ResponseWriter, r *http.Request)
+	// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+	// (POST /video/generations)
+	GenerateVideo(w http.ResponseWriter, r *http.Request)
+	// GetVideoGeneration A generated video's state and what the provider answered
+	// (GET /video/generations/{generation_id})
+	GetVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+	// (GET /video/generations/{generation_id}/thumbnail.jpg)
+	ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// ReadVideoGenerationFile A generated video's MP4, to play or download
+	// (GET /video/generations/{generation_id}/video.mp4)
+	ReadVideoGenerationFile(w http.ResponseWriter, r *http.Request, generationId GenerationID, params ReadVideoGenerationFileParams)
 	// ListVideos The videos made of takes, the newest first, each with its revisions (owner only; issue
 	// (GET /videos)
 	ListVideos(w http.ResponseWriter, r *http.Request)
@@ -95145,6 +97420,147 @@ func (siw *ServerInterfaceWrapper) ListGatewayUsageTasks(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGatewayUsageTasks(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVideoProviders operation middleware
+func (siw *ServerInterfaceWrapper) GetVideoProviders(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVideoProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetVideoOrder operation middleware
+func (siw *ServerInterfaceWrapper) SetVideoOrder(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetVideoOrder(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetVideoProvider operation middleware
+func (siw *ServerInterfaceWrapper) SetVideoProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetVideoProvider(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddVideoKey operation middleware
+func (siw *ServerInterfaceWrapper) AddVideoKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddVideoKey(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveVideoKey operation middleware
+func (siw *ServerInterfaceWrapper) RemoveVideoKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveVideoKey(w, r, provider, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetVideoModel operation middleware
+func (siw *ServerInterfaceWrapper) SetVideoModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetVideoModel(w, r, provider)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -101319,6 +103735,122 @@ func (siw *ServerInterfaceWrapper) ListTools(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GenerateVideo operation middleware
+func (siw *ServerInterfaceWrapper) GenerateVideo(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GenerateVideo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVideoGeneration operation middleware
+func (siw *ServerInterfaceWrapper) GetVideoGeneration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVideoGeneration(w, r, generationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadVideoGenerationThumbnail operation middleware
+func (siw *ServerInterfaceWrapper) ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadVideoGenerationThumbnail(w, r, generationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadVideoGenerationFile operation middleware
+func (siw *ServerInterfaceWrapper) ReadVideoGenerationFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadVideoGenerationFileParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
+		var Range string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Range", valueList[0], &Range, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Range", Err: err})
+			return
+		}
+
+		params.Range = &Range
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadVideoGenerationFile(w, r, generationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListVideos operation middleware
 func (siw *ServerInterfaceWrapper) ListVideos(w http.ResponseWriter, r *http.Request) {
 
@@ -102238,6 +104770,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/audio/models", wrapper.ListAudioModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/audio/voices", wrapper.ListAudioVoices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/audio/order/{kind}", wrapper.SetAudioOrder)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/video", wrapper.GetVideoProviders)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/video/providers/{provider}", wrapper.SetVideoProvider)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/video/providers/{provider}/model", wrapper.SetVideoModel)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/video/providers/{provider}/keys", wrapper.AddVideoKey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/video/providers/{provider}/keys/{name}", wrapper.RemoveVideoKey)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/video/order", wrapper.SetVideoOrder)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots", wrapper.ListBots)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots", wrapper.CreateBot)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/bots/order", wrapper.ReorderBots)
@@ -102334,6 +104872,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/web/fetch", wrapper.FetchWeb)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/images/generations", wrapper.GenerateImages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/audio/transcriptions", wrapper.TranscribeAudio)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/video/generations", wrapper.GenerateVideo)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}", wrapper.GetVideoGeneration)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/video.mp4", wrapper.ReadVideoGenerationFile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/thumbnail.jpg", wrapper.ReadVideoGenerationThumbnail)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/audio/speech", wrapper.SpeakAudio)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meetings", wrapper.ListMeetings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings", wrapper.UploadMeeting)
@@ -109315,6 +111857,243 @@ type ListGatewayUsageTasksdefaultJSONResponse struct {
 }
 
 func (response ListGatewayUsageTasksdefaultJSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoProvidersRequestObject struct {
+}
+
+type GetVideoProvidersResponseObject interface {
+	VisitGetVideoProvidersResponse(w http.ResponseWriter) error
+}
+
+type GetVideoProviders200JSONResponse VideoProviders
+
+func (response GetVideoProviders200JSONResponse) VisitGetVideoProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoProvidersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetVideoProvidersdefaultJSONResponse) VisitGetVideoProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoOrderRequestObject struct {
+	Body *SetVideoOrderJSONRequestBody
+}
+
+type SetVideoOrderResponseObject interface {
+	VisitSetVideoOrderResponse(w http.ResponseWriter) error
+}
+
+type SetVideoOrder200JSONResponse VideoProviders
+
+func (response SetVideoOrder200JSONResponse) VisitSetVideoOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoOrderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetVideoOrderdefaultJSONResponse) VisitSetVideoOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoProviderRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Body     *SetVideoProviderJSONRequestBody
+}
+
+type SetVideoProviderResponseObject interface {
+	VisitSetVideoProviderResponse(w http.ResponseWriter) error
+}
+
+type SetVideoProvider200JSONResponse VideoProviders
+
+func (response SetVideoProvider200JSONResponse) VisitSetVideoProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoProviderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetVideoProviderdefaultJSONResponse) VisitSetVideoProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVideoKeyRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Body     *AddVideoKeyJSONRequestBody
+}
+
+type AddVideoKeyResponseObject interface {
+	VisitAddVideoKeyResponse(w http.ResponseWriter) error
+}
+
+type AddVideoKey201JSONResponse VideoKeyAdded
+
+func (response AddVideoKey201JSONResponse) VisitAddVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVideoKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AddVideoKeydefaultJSONResponse) VisitAddVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVideoKeyRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Name     string        `json:"name"`
+}
+
+type RemoveVideoKeyResponseObject interface {
+	VisitRemoveVideoKeyResponse(w http.ResponseWriter) error
+}
+
+type RemoveVideoKey200JSONResponse VideoProviders
+
+func (response RemoveVideoKey200JSONResponse) VisitRemoveVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVideoKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RemoveVideoKeydefaultJSONResponse) VisitRemoveVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoModelRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Body     *SetVideoModelJSONRequestBody
+}
+
+type SetVideoModelResponseObject interface {
+	VisitSetVideoModelResponse(w http.ResponseWriter) error
+}
+
+type SetVideoModel200JSONResponse VideoProviders
+
+func (response SetVideoModel200JSONResponse) VisitSetVideoModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetVideoModeldefaultJSONResponse) VisitSetVideoModelResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -117097,6 +119876,195 @@ func (response ListToolsdefaultJSONResponse) VisitListToolsResponse(w http.Respo
 	return err
 }
 
+type GenerateVideoRequestObject struct {
+	Body *GenerateVideoJSONRequestBody
+}
+
+type GenerateVideoResponseObject interface {
+	VisitGenerateVideoResponse(w http.ResponseWriter) error
+}
+
+type GenerateVideo201JSONResponse VideoGeneration
+
+func (response GenerateVideo201JSONResponse) VisitGenerateVideoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GenerateVideodefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GenerateVideodefaultJSONResponse) VisitGenerateVideoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoGenerationRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+}
+
+type GetVideoGenerationResponseObject interface {
+	VisitGetVideoGenerationResponse(w http.ResponseWriter) error
+}
+
+type GetVideoGeneration200JSONResponse VideoGeneration
+
+func (response GetVideoGeneration200JSONResponse) VisitGetVideoGenerationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoGenerationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetVideoGenerationdefaultJSONResponse) VisitGetVideoGenerationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadVideoGenerationThumbnailRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+}
+
+type ReadVideoGenerationThumbnailResponseObject interface {
+	VisitReadVideoGenerationThumbnailResponse(w http.ResponseWriter) error
+}
+
+type ReadVideoGenerationThumbnail200ImagejpegResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationThumbnail200ImagejpegResponse) VisitReadVideoGenerationThumbnailResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "image/jpeg")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationThumbnaildefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ReadVideoGenerationThumbnaildefaultJSONResponse) VisitReadVideoGenerationThumbnailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadVideoGenerationFileRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+	Params       ReadVideoGenerationFileParams
+}
+
+type ReadVideoGenerationFileResponseObject interface {
+	VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error
+}
+
+type ReadVideoGenerationFile200Videomp4Response struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationFile200Videomp4Response) VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "video/mp4")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationFile206Videomp4Response struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationFile206Videomp4Response) VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "video/mp4")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(206)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationFiledefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ReadVideoGenerationFiledefaultJSONResponse) VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListVideosRequestObject struct {
 }
 
@@ -118393,6 +121361,24 @@ type StrictServerInterface interface {
 	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
 	// (GET /gateway/usage/tasks)
 	ListGatewayUsageTasks(ctx context.Context, request ListGatewayUsageTasksRequestObject) (ListGatewayUsageTasksResponseObject, error)
+	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+	// (GET /gateway/video)
+	GetVideoProviders(ctx context.Context, request GetVideoProvidersRequestObject) (GetVideoProvidersResponseObject, error)
+	// SetVideoOrder Set the order a request asks the video providers in; only the owner
+	// (PUT /gateway/video/order)
+	SetVideoOrder(ctx context.Context, request SetVideoOrderRequestObject) (SetVideoOrderResponseObject, error)
+	// SetVideoProvider Switch a video provider on or off; only the owner
+	// (PUT /gateway/video/providers/{provider})
+	SetVideoProvider(ctx context.Context, request SetVideoProviderRequestObject) (SetVideoProviderResponseObject, error)
+	// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+	// (POST /gateway/video/providers/{provider}/keys)
+	AddVideoKey(ctx context.Context, request AddVideoKeyRequestObject) (AddVideoKeyResponseObject, error)
+	// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+	// (DELETE /gateway/video/providers/{provider}/keys/{name})
+	RemoveVideoKey(ctx context.Context, request RemoveVideoKeyRequestObject) (RemoveVideoKeyResponseObject, error)
+	// SetVideoModel Set the model a video provider is asked with; only the owner
+	// (PUT /gateway/video/providers/{provider}/model)
+	SetVideoModel(ctx context.Context, request SetVideoModelRequestObject) (SetVideoModelResponseObject, error)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(ctx context.Context, request GetWebSearchRequestObject) (GetWebSearchResponseObject, error)
@@ -118981,6 +121967,18 @@ type StrictServerInterface interface {
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(ctx context.Context, request ListToolsRequestObject) (ListToolsResponseObject, error)
+	// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+	// (POST /video/generations)
+	GenerateVideo(ctx context.Context, request GenerateVideoRequestObject) (GenerateVideoResponseObject, error)
+	// GetVideoGeneration A generated video's state and what the provider answered
+	// (GET /video/generations/{generation_id})
+	GetVideoGeneration(ctx context.Context, request GetVideoGenerationRequestObject) (GetVideoGenerationResponseObject, error)
+	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+	// (GET /video/generations/{generation_id}/thumbnail.jpg)
+	ReadVideoGenerationThumbnail(ctx context.Context, request ReadVideoGenerationThumbnailRequestObject) (ReadVideoGenerationThumbnailResponseObject, error)
+	// ReadVideoGenerationFile A generated video's MP4, to play or download
+	// (GET /video/generations/{generation_id}/video.mp4)
+	ReadVideoGenerationFile(ctx context.Context, request ReadVideoGenerationFileRequestObject) (ReadVideoGenerationFileResponseObject, error)
 	// ListVideos The videos made of takes, the newest first, each with its revisions (owner only; issue
 	// (GET /videos)
 	ListVideos(ctx context.Context, request ListVideosRequestObject) (ListVideosResponseObject, error)
@@ -124133,6 +127131,187 @@ func (sh *strictHandler) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayUsageTasksResponseObject); ok {
 		if err := validResponse.VisitListGatewayUsageTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVideoProviders operation middleware
+func (sh *strictHandler) GetVideoProviders(w http.ResponseWriter, r *http.Request) {
+	var request GetVideoProvidersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVideoProviders(ctx, request.(GetVideoProvidersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVideoProviders")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVideoProvidersResponseObject); ok {
+		if err := validResponse.VisitGetVideoProvidersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetVideoOrder operation middleware
+func (sh *strictHandler) SetVideoOrder(w http.ResponseWriter, r *http.Request) {
+	var request SetVideoOrderRequestObject
+
+	var body SetVideoOrderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetVideoOrder(ctx, request.(SetVideoOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetVideoOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetVideoOrderResponseObject); ok {
+		if err := validResponse.VisitSetVideoOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetVideoProvider operation middleware
+func (sh *strictHandler) SetVideoProvider(w http.ResponseWriter, r *http.Request, provider VideoProvider) {
+	var request SetVideoProviderRequestObject
+
+	request.Provider = provider
+
+	var body SetVideoProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetVideoProvider(ctx, request.(SetVideoProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetVideoProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetVideoProviderResponseObject); ok {
+		if err := validResponse.VisitSetVideoProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddVideoKey operation middleware
+func (sh *strictHandler) AddVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider) {
+	var request AddVideoKeyRequestObject
+
+	request.Provider = provider
+
+	var body AddVideoKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddVideoKey(ctx, request.(AddVideoKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddVideoKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddVideoKeyResponseObject); ok {
+		if err := validResponse.VisitAddVideoKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveVideoKey operation middleware
+func (sh *strictHandler) RemoveVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider, name string) {
+	var request RemoveVideoKeyRequestObject
+
+	request.Provider = provider
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveVideoKey(ctx, request.(RemoveVideoKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveVideoKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveVideoKeyResponseObject); ok {
+		if err := validResponse.VisitRemoveVideoKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetVideoModel operation middleware
+func (sh *strictHandler) SetVideoModel(w http.ResponseWriter, r *http.Request, provider VideoProvider) {
+	var request SetVideoModelRequestObject
+
+	request.Provider = provider
+
+	var body SetVideoModelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetVideoModel(ctx, request.(SetVideoModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetVideoModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetVideoModelResponseObject); ok {
+		if err := validResponse.VisitSetVideoModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -129719,6 +132898,116 @@ func (sh *strictHandler) ListTools(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListToolsResponseObject); ok {
 		if err := validResponse.VisitListToolsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GenerateVideo operation middleware
+func (sh *strictHandler) GenerateVideo(w http.ResponseWriter, r *http.Request) {
+	var request GenerateVideoRequestObject
+
+	var body GenerateVideoJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GenerateVideo(ctx, request.(GenerateVideoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GenerateVideo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GenerateVideoResponseObject); ok {
+		if err := validResponse.VisitGenerateVideoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVideoGeneration operation middleware
+func (sh *strictHandler) GetVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID) {
+	var request GetVideoGenerationRequestObject
+
+	request.GenerationId = generationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVideoGeneration(ctx, request.(GetVideoGenerationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVideoGeneration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVideoGenerationResponseObject); ok {
+		if err := validResponse.VisitGetVideoGenerationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadVideoGenerationThumbnail operation middleware
+func (sh *strictHandler) ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request, generationId GenerationID) {
+	var request ReadVideoGenerationThumbnailRequestObject
+
+	request.GenerationId = generationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadVideoGenerationThumbnail(ctx, request.(ReadVideoGenerationThumbnailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadVideoGenerationThumbnail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadVideoGenerationThumbnailResponseObject); ok {
+		if err := validResponse.VisitReadVideoGenerationThumbnailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadVideoGenerationFile operation middleware
+func (sh *strictHandler) ReadVideoGenerationFile(w http.ResponseWriter, r *http.Request, generationId GenerationID, params ReadVideoGenerationFileParams) {
+	var request ReadVideoGenerationFileRequestObject
+
+	request.GenerationId = generationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadVideoGenerationFile(ctx, request.(ReadVideoGenerationFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadVideoGenerationFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadVideoGenerationFileResponseObject); ok {
+		if err := validResponse.VisitReadVideoGenerationFileResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

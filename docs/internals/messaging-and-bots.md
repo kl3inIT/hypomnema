@@ -184,5 +184,12 @@ Routines, Inbox workflows, and media/meeting pipelines.
   multi-track audio mixing, transcription (`internal/controlplane/speech`), speaker suggestions, and note generation.
 - **Videos (`internal/controlplane/videos`).** Composes narrated/captioned demo videos (`compose`, `captions`) using a
   pinned `ffmpeg`/`ffprobe` binary (`videos/ffmpeg`) and voice cache.
+- **Generated videos (`internal/controlplane/videogen`).** Asks a video provider (Seedance on Volcengine Ark) for a
+  video from a prompt, keeps each request as a `video_generations` row, and polls the provider every 10 s from the
+  control plane; 20 failed polls in a row, Ark's `execution_expires_after` deadline, or an unknown status fail it. A
+  video that succeeds is downloaded at once (Ark's link lasts 24 h) to `generated-videos/<id>/video.mp4` beside the
+  database. Keys are vault secrets `video-seedance`, `video-seedance-<n>`; the switch, order and model (a name or an
+  `ep-…` endpoint id) are the gateway's `gateway_video_providers`; each request ends in an unpriced `video/<model>`
+  usage row on the asking chat's key.
 - **Muse (`internal/controlplane/muse`).** Drives `muse.ai` accounts inside control-plane-owned browser contexts
   (`browser`) with its own `muse.db` and media directory, isolated from agent browser sessions.
