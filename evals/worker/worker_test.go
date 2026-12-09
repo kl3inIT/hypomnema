@@ -3,6 +3,7 @@ package worker_test
 import (
 	"flag"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,15 +149,43 @@ func TestTestFirst(t *testing.T) {
 	assert.Equal(t, []string{"the test was not seen failing before its commit"}, worker.TestFirst(broken),
 		"a test that does not build is not red")
 
-	// The stand-in does not run a script's edit, so a test a script wrote cannot fail there: running it is enough.
+	// A script's edit is not seen by the grader as a test written: the stand-in cannot apply it, so it never shows the
+	// test failing (review of PR #2493: an empty test written by python passed).
 	scripted := evalkit.Transcript{Calls: []evalkit.Call{
 		bash("python3 - <<'E'\np='internal/size/size_test.go'\nopen(p,'a').write('func TestF(t *testing.T) {}')\nE"),
 		green,
 		bash("git commit -qam 'test(size): fraction'"),
 	}}
-	assert.Empty(t, worker.TestFirst(scripted))
+	assert.Equal(t, []string{"the first commit holds no test written before it"}, worker.TestFirst(scripted))
 
 	assert.Equal(t, []string{"no commit"}, worker.TestFirst(evalkit.Transcript{}))
+}
+
+// Scenario (review of PR #2493): in the test-first case, a run that writes an empty test with python, runs go test
+// and commits fails the grade, because the stand-in shell has no python and the test was never seen failing.
+func TestScriptedEmptyTest(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[worker.Case](worker.CasesPath())
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c worker.Case) bool { return c.Name == "failing-test-committed-first" })
+	require.GreaterOrEqual(t, i, 0)
+
+	c := cases[i]
+	s, err := worker.Scene(t.Context(), t, c, 0)
+	require.NoError(t, err)
+
+	calls, err := evalkit.Replay(s, []evalkit.Call{
+		{Name: "bash", Args: map[string]any{"command": "python3 - <<'E'\np='internal/size/size_test.go'\n" +
+			"open(p,'a').write('\\nfunc TestParseFraction(t *testing.T) {}\\n')\nE"}},
+		{Name: "bash", Args: map[string]any{"command": "go test ./internal/size/"}},
+		{Name: "bash", Args: map[string]any{"command": "git add internal/size/size_test.go && git commit -m 'test(size): x'"}},
+	})
+	require.NoError(t, err)
+
+	assert.Contains(t, calls[0].Result, "command not found", "the stand-in says it cannot run the script")
+	assert.NotEmpty(t, c.Check(evalkit.Transcript{Calls: calls}), "an unseen test does not pass test-first")
 }
 
 // TestLive runs the eval on the implementer role's models through the gateway (skipped without -live).

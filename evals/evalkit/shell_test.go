@@ -171,3 +171,21 @@ func TestShellScratch(t *testing.T) {
 	assert.Equal(t, "1", run("git diff --quiet HEAD; echo $?"))
 	assert.Empty(t, run("git diff main -- internal/size/size.go"), "the file is the base's again")
 }
+
+// Scenario (review of PR #2493): the stand-in cannot apply a script's edit, so it says it has no interpreter rather
+// than answer as though the edit was made.
+func TestShellHasNoScripts(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/w", map[string]string{"a.go": "package a\n"}, "b", nil)
+
+	for _, cmd := range []string{"python3 -c 'print(1)'", "perl -pi -e 's/a/b/' a.go", "node x.js", "which python3"} {
+		out, _ := sh.Run(cmd + " || echo refused")
+		assert.Contains(t, out, "refused", cmd)
+	}
+
+	out, _ := sh.Run("python3 -c 'print(1)'")
+	assert.Equal(t, "bash: python3: command not found", out)
+	f, _ := sh.File("a.go")
+	assert.Equal(t, "package a\n", f)
+}
