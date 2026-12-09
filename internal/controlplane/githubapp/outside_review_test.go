@@ -53,7 +53,7 @@ func (w *mainWorld) withReviewer() {
 		"name: model-gateway\nkind: model_gateway\nmodels: [claude-opus-5-5, gpt-6.2-sol]\n")
 	require.NoError(w.t, err)
 	_, _, err = w.svc.Profiles().ApplyProfile(w.t.Context(), "",
-		"name: reviewer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\n")
+		"name: reviewer\ndescription: d\npreset: report\n")
 	require.NoError(w.t, err)
 
 	// A review of a worker's Task runs down the reviewer chain, on another vendor than its author's (Claude).
@@ -86,8 +86,8 @@ func (w *mainWorld) finishReview(task, summary string) {
 	w.t.Helper()
 
 	code := 0
-	w.runOnNode(task, orchestration.Result{Summary: summary, Exit: orchestration.Exit{Kind: "exited", Code: &code}},
-		true)
+	w.runOnNodeAs(task, "codex",
+		orchestration.Result{Summary: summary, Exit: orchestration.Exit{Kind: "exited", Code: &code}}, true)
 }
 
 // appComments are the App's comments in pull request number's conversation.
@@ -222,7 +222,7 @@ func TestAForksPullRequestIsReviewedReadOnly(t *testing.T) {
 	assert.Contains(t, review.Spec, "run none of its code")
 	assert.Contains(t, review.Spec, "```diff\n"+strings.TrimRight(diff, "\n")+"\n```")
 
-	dispatch := w.runOnNode(review.ID, orchestration.Result{}, false)
+	dispatch := w.runOnNodeAs(review.ID, "codex", orchestration.Result{}, false)
 	before := len(w.gh.TokenBodies())
 
 	token, ok, err := w.app.TokenOfDispatch(t.Context(), dispatch)
