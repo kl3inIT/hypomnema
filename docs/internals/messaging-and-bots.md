@@ -136,8 +136,10 @@ Routines, Inbox workflows, and media/meeting pipelines.
   asked Bot's main chat (`bot_asks.notice_seq`, same insert as the row: `to_coordinator = 0`, so pi is never given it and
   the Bot is not woken, the consult chat stays read-only and there is still one hop). It is joined and re-sent like the
   row (`ListChatBotAskLines` and `ListChatMessages` reach it through the index `bot_asks (to_bot, notice_seq)`).
-  `chat_search`'s scroll (`ChatMessagesBefore`/`ChatMessagesFrom`) leaves these owner-only lines, the row and the
-  notice, out, so another Bot's words never reach a chat with every tool. No line when the Bot has no main chat (it is not
+  `chat_search`'s scroll (`ChatMessagesBefore`/`ChatMessagesFrom`) leaves out every control-plane line pi is never given
+  (`role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0`): the ask's row and notice, and
+  the run-transfer lines of `run_custody.go`. The shape is the filter, not a join on `bot_asks`, so a notice whose ask
+  was deleted stays hidden and another Bot's words never reach a chat with every tool. No line when the Bot has no main chat (it is not
   made for the ask); the same pending question returns the open ask before any write, so there is no second line. The
   web draws it as `bot-ask-row.tsx` with a link to the work chat and "Forward to the main chat", which puts the
   question and, once answered, the answer in the composer through `ComposerPutContext`; sending it is the owner's

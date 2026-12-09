@@ -45,8 +45,9 @@ function forwardText(from: string, to: string, ask: ChatBotAsk) {
 export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   const nameOf = useBotNames()
   const put = useComposerPut()
-  const [forwarded, setForwarded] = useState(false)
+  const [forwardedState, setForwardedState] = useState<ChatBotAsk["state"] | null>(null)
   const isMain = useBots().data?.find((b) => b.id === ask.to_bot)?.main_chat === chat
+  const forwarded = forwardedState === ask.state
   const asking = chat === ask.from_chat
   // A line in neither chat of the ask is its notice in the asked Bot's main chat (issue #2454).
   const notice = !asking && chat !== ask.work_chat
@@ -62,6 +63,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   // forward: the link goes on to the work chat; otherwise it goes back to the asking chat.
   const forward = asking || notice
   const LinkIcon = forward ? ArrowRight : ArrowLeft
+  const canForward = notice && put && isMain
   const [open, setOpen] = useState(false)
   const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
@@ -98,7 +100,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             </span>
           }
         >
-          {(linkTo || overflows || open || (notice && put)) && (
+          {(linkTo || overflows || open || canForward) && (
             <div className="ms-7.5 flex flex-wrap items-center gap-1 pb-1">
               {(overflows || open) && (
                 <button
@@ -124,7 +126,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   {forward && <LinkIcon aria-hidden className="size-3.25" />}
                 </Link>
               )}
-              {notice && put && isMain && (
+              {canForward && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -132,7 +134,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   disabled={forwarded}
                   onClick={() => {
                     put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask))
-                    setForwarded(true)
+                    setForwardedState(ask.state)
                   }}
                 >
                   <Forward aria-hidden className="size-3.25" />
