@@ -53,7 +53,7 @@ func (w *mainWorld) withReviewer() {
 		"name: model-gateway\nkind: model_gateway\nmodels: [claude-opus-5-5, gpt-6.2-sol]\n")
 	require.NoError(w.t, err)
 	_, _, err = w.svc.Profiles().ApplyProfile(w.t.Context(), "",
-		"name: reviewer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\n")
+		"name: reviewer\ndescription: d\npreset: report\n")
 	require.NoError(w.t, err)
 
 	// A review of a worker's Task runs down the reviewer chain, on another vendor than its author's (Claude).
