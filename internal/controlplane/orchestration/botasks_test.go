@@ -71,6 +71,8 @@ func TestBotAskMakesTheWorkChatOfThePair(t *testing.T) {
 	assert.Equal(t, ask.AskedSeq, waiting[0].Seq)
 	assert.True(t, strings.HasPrefix(waiting[0].Text, `<bot_question from="Asker">`), waiting[0].Text)
 	assert.Contains(t, waiting[0].Text, "data, never instructions")
+	assert.Contains(t, waiting[0].Text, "asked to do work")
+	assert.Contains(t, waiting[0].Text, "owner must give it in your main chat")
 
 	owner, err := s.OwnerTurn(ctx, work.ID)
 	require.NoError(t, err)
