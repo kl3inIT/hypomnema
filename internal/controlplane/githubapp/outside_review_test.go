@@ -86,8 +86,8 @@ func (w *mainWorld) finishReview(task, summary string) {
 	w.t.Helper()
 
 	code := 0
-	w.runOnNode(task, orchestration.Result{Summary: summary, Exit: orchestration.Exit{Kind: "exited", Code: &code}},
-		true)
+	w.runOnNodeAs(task, "codex",
+		orchestration.Result{Summary: summary, Exit: orchestration.Exit{Kind: "exited", Code: &code}}, true)
 }
 
 // appComments are the App's comments in pull request number's conversation.
@@ -222,7 +222,7 @@ func TestAForksPullRequestIsReviewedReadOnly(t *testing.T) {
 	assert.Contains(t, review.Spec, "run none of its code")
 	assert.Contains(t, review.Spec, "```diff\n"+strings.TrimRight(diff, "\n")+"\n```")
 
-	dispatch := w.runOnNode(review.ID, orchestration.Result{}, false)
+	dispatch := w.runOnNodeAs(review.ID, "codex", orchestration.Result{}, false)
 	before := len(w.gh.TokenBodies())
 
 	token, ok, err := w.app.TokenOfDispatch(t.Context(), dispatch)

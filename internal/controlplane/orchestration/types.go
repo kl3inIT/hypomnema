@@ -135,11 +135,12 @@ type NewTask struct {
 	// into, so that Task's pull request takes its commits (issue #690). StartFrom is a branch the worktree starts
 	// from instead of the Run's base; PRBase, PRBaseStartFrom (the default with StartFrom) or PRBaseRunBase, is the
 	// base of the pull request it opens.
-	Continues  string `json:",omitempty"`
-	StartFrom  string `json:",omitempty"`
-	PRBase     string `json:",omitempty"`
-	pushBranch string // internal override for fix rounds whose author pushed to another branch (issue #2278)
-	pushRepo   string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
+	Continues     string `json:",omitempty"`
+	StartFrom     string `json:",omitempty"`
+	PRBase        string `json:",omitempty"`
+	pushBranch    string // internal override for fix rounds whose author pushed to another branch (issue #2278)
+	pushRepo      string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
+	outsideReview bool   // internal marker for a pull request no worker made, which has no review_of (issue #2468)
 	// Node is the node, by its id or name, that the Task runs on and nowhere else (issue #2297); empty for any node
 	// that is not NamedOnly.
 	Node string `json:",omitempty"`

@@ -208,6 +208,7 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 
 	ids, err := s.insertTasks(ctx, q, now, runID, []NewTask{{
 		Ref: "review", Profile: "reviewer", Kind: "narrow", Spec: outsideReviewSpec(pr, head, h, o),
+		outsideReview: true,
 	}})
 	if err != nil {
 		return err
