@@ -778,12 +778,12 @@ jobs:
           # honours the machine policy (learn.microsoft.com/microsoft-edge/webview2/concepts/security).
           $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
           New-Item -Force $policy | Out-Null
-          New-ItemProperty -Force -Path $policy -Name hypomnema.exe -Value '--remote-debugging-port=9222 --proxy-server=http://127.0.0.1:8446' | Out-Null
+          New-ItemProperty -Force -Path $policy -Name hypomnema-desktop.exe -Value '--remote-debugging-port=9222 --proxy-server=http://127.0.0.1:8446' | Out-Null
           npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Install build N (0.1.0) silently so the in-app updater (0.1.0 -> 0.2.0) updates and relaunches the real installed app.
           Start-Process -FilePath "$work\v1-setup.exe" -ArgumentList '/S' -Wait
-          $installedExe = Join-Path $env:LOCALAPPDATA 'Hypomnema\hypomnema.exe'
+          $installedExe = Join-Path $env:LOCALAPPDATA 'Hypomnema\hypomnema-desktop.exe'
           if (-not (Test-Path $installedExe)) { throw "installed app not found at $installedExe" }
           node ../tests/smoke.mjs $installedExe "$work\server.pfx" smoke $env:SCREENSHOTS $work "$work\controlplane.exe" "$env:GITHUB_WORKSPACE\web" "$work\v2-setup.exe" "$work\v2-setup.exe.sig" "$work\test.key.pub"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

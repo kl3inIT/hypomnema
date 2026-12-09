@@ -45,12 +45,6 @@ func botModel(b openapi.Bot) string {
 	return model
 }
 
-// botInstructions are a Bot's instructions; from a control plane of the release before 2026-11-28, which gave them
-// only as persona, its persona (issue #1336).
-func botInstructions(b openapi.Bot) string {
-	return cmp.Or(b.Instructions, val(b.Persona))
-}
-
 func memoryEntries(b openapi.Bot) []string {
 	if b.Memory == "" {
 		return nil
@@ -111,7 +105,7 @@ func printBot(ctx context.Context, e *env, b *openapi.Bot) {
 		e.printf("repositories: %s\n", strings.Join(repos, ", "))
 	}
 
-	if instructions := botInstructions(*b); instructions != "" {
+	if instructions := b.Instructions; instructions != "" {
 		e.printf("\n%s\n", instructions)
 	}
 
@@ -449,7 +443,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	switch {
 	case err == nil:
 		set = openapi.BotSettings{
-			Provider: had.Provider, Model: had.Model, Effort: had.Effort, Instructions: new(botInstructions(*had)),
+			Provider: had.Provider, Model: had.Model, Effort: had.Effort, Instructions: new(had.Instructions),
 		}
 	case !errors.Is(err, errNoBot):
 		return err
@@ -542,7 +536,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		case "guarantee":
 			n, _ := strconv.Atoi(v) // the flag set parsed it as a number
 			set.GuaranteedDispatches = &n
-		case "instructions-file", "persona-file":
+		case "instructions-file":
 			instructions, err := e.read(v)
 			if err != nil {
 				failed = err
@@ -865,7 +859,7 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		e.printf("%s", FormatBotPrompt(BotPromptInput{
 			Tools:        tools.JSON200.Data,
 			Group:        true,
-			Instructions: botInstructions(*b),
+			Instructions: b.Instructions,
 			GitHubRepos:  botGitHubRepos(*b),
 		}))
 
@@ -1071,7 +1065,7 @@ func botPromptInput(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo, t
 		ID:                 b.Id,
 		Name:               b.Name,
 		Main:               b.Main,
-		Instructions:       botInstructions(b),
+		Instructions:       b.Instructions,
 		Memory:             b.Memory,
 		MemoryEntries:      datedLines(b.Memory, b.MemoryEntries),
 		MemoryLimit:        b.MemoryLimit,
@@ -1218,7 +1212,6 @@ func botsCommands() []command {
 					"Bot's model is out of capacity, limited, refused or out of credits; empty clears them")
 				fs.String("effort", "", "the reasoning effort: low, medium, high, xhigh or max")
 				fs.String("instructions-file", "", "a file with what the bot is and how it behaves, or - for standard input")
-				fs.String("persona-file", "", "--instructions-file under its name until 2026-11-28, kept for one release")
 				fs.String("skills", "", "the skills the bot gets beside those for everyone, separated by commas; \"\" for none")
 				fs.String("skills-off", "", "the skills for everyone the bot does not get, separated by commas; \"\" for none")
 				fs.String("preset", "", "tool family preset: full (default) or report")

@@ -78,11 +78,10 @@ func memoryOp(c openapi.MemoryChange) memorystore.Op {
 	return memorystore.Op{Kind: string(c.Kind), Text: val(c.Text), Match: val(c.Match)}
 }
 
-// toMemory is a profile's memory, or the one about the owner. It names the profile as profile and, for one release,
-// as agent, its name until 2026-11-28 (issue #1336).
+// toMemory is a profile's memory, or the one about the owner.
 func toMemory(m memorystore.Memory) openapi.Memory {
 	out := openapi.Memory{
-		Profile: ptr(m.Agent), Agent: ptr(m.Agent), Memory: m.Text, Entries: toMemoryEntries(m.Entries),
+		Profile: ptr(m.Agent), Memory: m.Text, Entries: toMemoryEntries(m.Entries),
 		MemoryLimit: m.Limit,
 	}
 

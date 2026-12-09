@@ -5711,12 +5711,6 @@ export type BotOwn = {
    */
   main_chat?: string;
   /**
-   * The Bot's instructions under their name until 2026-11-28 (issue
-   *
-   * @deprecated
-   */
-  persona?: string;
-  /**
    * What the Bot keeps across chats, one entry per line.
    */
   memory: string;
@@ -6362,15 +6356,9 @@ export type BotSettings = {
   fallbacks?: Array<string>;
   effort?: string;
   /**
-   * What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
+   * What the Bot is and how it behaves; left out, it is cleared.
    */
   instructions?: string;
-  /**
-   * The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions is left out.
-   *
-   * @deprecated
-   */
-  persona?: string;
   /**
    * The skills the Bot adds; left out, the Bot keeps those it has.
    */
@@ -6417,12 +6405,6 @@ export type Memory = {
    * The profile whose memory it is.
    */
   profile?: string;
-  /**
-   * The profile under its name until 2026-11-28 (issue
-   *
-   * @deprecated
-   */
-  agent?: string;
   /**
    * The entries, one per line.
    */
@@ -6517,12 +6499,6 @@ export type ProfileOwn = {
   version_id: string;
   version: number;
   runtime: string;
-  /**
-   * The profile's instructions under their name until 2026-11-28 (issue
-   *
-   * @deprecated
-   */
-  instruction?: string;
   /**
    * What a worker of the profile asks of a node's CPU, in thousandths of a core, from its YAML's requests.cpu (issue #731); left out, the default for building work, 1000.
    */
@@ -8696,13 +8672,6 @@ export type MemoryOfBot = string;
  * A profile's memory, by its name; give this or bot.
  */
 export type MemoryOfProfile = string;
-
-/**
- * The profile under its name until 2026-11-28 (issue
- *
- * @deprecated
- */
-export type MemoryOfAgent = string;
 
 export type SkillName = string;
 
@@ -17214,12 +17183,6 @@ export type ListMemoryNotesData = {
      * A profile's memory, by its name; give this or bot.
      */
     profile?: string;
-    /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
   };
   url: '/memory-notes';
 };
@@ -17254,12 +17217,6 @@ export type DeleteMemoryNoteData = {
      * A profile's memory, by its name; give this or bot.
      */
     profile?: string;
-    /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
     /**
      * The note's path, under /memories.
      */
@@ -17299,12 +17256,6 @@ export type GetMemoryNoteData = {
      */
     profile?: string;
     /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
-    /**
      * The note's path, under /memories.
      */
     path: string;
@@ -17342,12 +17293,6 @@ export type PutMemoryNoteData = {
      * A profile's memory, by its name; give this or bot.
      */
     profile?: string;
-    /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
     /**
      * The note's path, under /memories.
      */

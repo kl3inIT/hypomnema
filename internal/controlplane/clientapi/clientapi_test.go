@@ -1051,7 +1051,7 @@ func TestOnlyTheOwnerChangesProfiles(t *testing.T) {
 
 	body := openapi.Source{Source: "name: reviewer\ndescription: d\nruntime: claude\n" +
 		"model: {provider: claude-subscription, name: claude-opus-5-5, effort: max}\n" +
-		"fallbacks: [claude-subscription/claude-sonnet-5-5]\ninstruction: Review the change.\n"}
+		"fallbacks: [claude-subscription/claude-sonnet-5-5]\ninstructions: Review the change.\n"}
 
 	refused, err := laptop.ApplyProfileWithResponse(ctx, "reviewer", body)
 	require.NoError(t, err)
@@ -1063,8 +1063,7 @@ func TestOnlyTheOwnerChangesProfiles(t *testing.T) {
 	assert.Equal(t, 8, created.JSON201.Version)
 	assert.Equal(t, []string{"claude-subscription/claude-sonnet-5-5"}, created.JSON201.Fallbacks,
 		"a profile's fallbacks are models, as a Bot's (issue #1336)")
-	assert.Equal(t, "Review the change.", created.JSON201.Instructions, "instruction, its name until 2026-11-28, is read")
-	assert.Equal(t, "Review the change.", val(created.JSON201.Instruction), "and given for one release")
+	assert.Equal(t, "Review the change.", created.JSON201.Instructions)
 
 	same, err := owner.ApplyProfileWithResponse(ctx, "reviewer", body)
 	require.NoError(t, err)
