@@ -12,8 +12,6 @@ GOOSE_OFFLINE_BUILD_TAGS := no_clickhouse,no_libsql,no_mssql,no_mysql,no_postgre
 GOOSE = GOFLAGS='-tags=$(GOOSE_OFFLINE_BUILD_TAGS)' $(GO) tool -modfile=$(GOOSE_TOOL_MOD) github.com/pressly/goose/v3/cmd/goose
 OPENAPI_GEN := internal/controlplane/clientapi/openapi
 MIGRATIONS := internal/controlplane/orchestration/migrations
-SQLC_OUT := internal/controlplane/orchestration/internal/store internal/controlplane/vault/internal/store \
-	internal/controlplane/modelgateway/internal/store internal/controlplane/videos/internal/store
 MODULE := github.com/kl3inIT/hypomnema
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X $(MODULE)/internal/shared/platform.Version=$(VERSION)
@@ -83,8 +81,11 @@ sqlc-generate: ## Regenerate the typed queries from the migrations and queries
 
 sqlc-check: ## Fail when the generated queries are not what sqlc would generate
 	$(SQLC) generate
-	@git diff --exit-code -- $(SQLC_OUT)
-	@test -z "$$(git status --porcelain -- $(SQLC_OUT))" || \
+	@set -e; \
+	out="$$(awk '/^[[:space:]]*out:[[:space:]]*/ { sub(/^[[:space:]]*out:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$$/, ""); gsub(/^["'\'']|["'\'']$$/, ""); if (length) print }' sqlc.yaml)"; \
+	test -n "$$out" || { echo 'no sqlc outputs found in sqlc.yaml'; exit 1; }; \
+	git diff --exit-code -- $$out; \
+	test -z "$$(git status --porcelain -- $$out)" || \
 		{ echo 'sqlc generated files that are not committed'; exit 1; }
 
 openapi-generate: ## Regenerate the client API's types, server and client from api/openapi.yaml
