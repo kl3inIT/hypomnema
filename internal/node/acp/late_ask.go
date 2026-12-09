@@ -259,6 +259,7 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 	session, turnID := t.session, t.turnID
 	reqID := t.nextPromptIDLocked()
 	t.startLatePromptLocked()
+	t.promptSent = false
 	t.mu.Unlock()
 
 	w.Logger().InfoContext(ctx, "delivering late ask result in the next session/prompt",
@@ -286,6 +287,10 @@ func (t *turn) sendLateAskPrompt(ctx context.Context, w *runner.Worker, late lat
 
 		return
 	}
+	t.mu.Lock()
+	t.promptSent = true
+	t.notifySteerSlotLocked()
+	t.mu.Unlock()
 	t.lateAskStep(ctx, "sent")
 }
 
@@ -305,7 +310,9 @@ func (t *turn) startLatePromptLocked() {
 func (t *turn) reparkLateAsk(ctx context.Context, w *runner.Worker, err error) {
 	t.mu.Lock()
 	t.promptIdle = true
+	t.promptSent = false
 	t.lateAskBy = time.Now().Add(cmp.Or(t.lateAskDeadline, agyLateAskDeadline))
+	t.notifySteerSlotLocked()
 	t.mu.Unlock()
 	w.Report(ctx, err)
 }
@@ -364,7 +371,11 @@ func (t *turn) catchUpLateDelivery(ctx context.Context, w *runner.Worker) bool {
 	}
 
 	t.promptID = newest
+	if newest > t.lastPromptID {
+		t.lastPromptID = newest
+	}
 	t.startLatePromptLocked()
+	t.promptSent = true
 	t.mu.Unlock()
 
 	if late, ok := readyLateAsk(bridgeDir, newestSeq); ok {

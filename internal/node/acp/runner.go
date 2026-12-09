@@ -33,6 +33,7 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -197,7 +198,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 	session := runner.Session(d)
 	t := &turn{
 		rt: rt, cwd: o.Worktree, resume: session, resuming: session != "",
-		prompt: runner.Prompt(d), signsIn: a.signsIn, model: modelToSet(a, o.Model),
+		prompt: runner.Prompt(d), signsIn: a.signsIn, promptSteers: a.promptSteers, model: modelToSet(a, o.Model),
 	}
 	if a.signsIn {
 		// A random id for the turn's late ask markers, as omp names each parked call (antigravity-cli/host.ts:704).
@@ -227,11 +228,18 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.noticeLineDead = s.NoticeLineDead
 		t.fault = s.Fault
 		t.steeringSupported = s.SteeringSupported
+		t.promptSteers = s.PromptSteers || s.SignsIn
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.notFoundContinues, t.turnWorked = s.Nudges, s.NotFoundContinues, s.TurnWorked
 		t.interrupted = s.Interrupted
-		t.promptID, t.promptIdle, t.lateAskBy, t.turnID = s.PromptID, s.PromptIdle, s.LateAskBy, s.TurnID
+		t.promptID, t.lastPromptID = s.PromptID, s.LastPromptID
+		t.promptIdle, t.lateAskBy, t.turnID = s.PromptIdle, s.LateAskBy, s.TurnID
+		t.promptSent = s.PromptSent || (s.Session != "" && s.StartupStep == "" && !s.PromptIdle)
+		t.steerPromptID, t.steerPromptAt = s.SteerPromptID, s.SteerPromptAt
+		if len(s.SteerSettledResult) > 0 {
+			t.steerSettled = &steerOutcome{result: slices.Clone(s.SteerSettledResult)}
+		}
 		t.cancelBy, t.cancelFailure = s.CancelBy, s.CancelFailure
 		t.executeCalls = maps.Clone(s.ExecuteCalls)
 		if t.signsIn {
@@ -265,6 +273,7 @@ type saved struct {
 	NoticeLineDead     bool                `json:"notice_line_dead,omitempty"`
 	Fault              *nodeproto.AgyError `json:"fault,omitempty"`
 	SteeringSupported  bool                `json:"steering_supported,omitempty"`
+	PromptSteers       bool                `json:"prompt_steers,omitempty"`
 	StartupStep        string              `json:"startup_step,omitempty"`
 	StartupBy          time.Time           `json:"startup_by,omitzero"`
 	StartupFailure     string              `json:"startup_failure,omitempty"`
@@ -274,7 +283,12 @@ type saved struct {
 	Interrupted        bool                `json:"interrupted,omitempty"`
 	TurnWorked         bool                `json:"turn_worked,omitempty"`
 	PromptID           int                 `json:"prompt_id,omitempty"`
+	LastPromptID       int                 `json:"last_prompt_id,omitempty"`
+	PromptSent         bool                `json:"prompt_sent,omitempty"`
 	PromptIdle         bool                `json:"prompt_idle,omitempty"`
+	SteerPromptID      int                 `json:"steer_prompt_id,omitempty"`
+	SteerPromptAt      time.Time           `json:"steer_prompt_at,omitzero"`
+	SteerSettledResult json.RawMessage     `json:"steer_settled_result,omitempty"`
 	LateAskBy          time.Time           `json:"late_ask_by,omitzero"`
 	CancelBy           time.Time           `json:"cancel_by,omitzero"`
 	CancelFailure      string              `json:"cancel_failure,omitempty"`
@@ -368,6 +382,9 @@ type turn struct {
 	cwd, resume, prompt, model string
 	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
 	signsIn bool
+	// promptSteers says a concurrent session/prompt steers an active turn in place without session/cancel
+	// (issue #2023, gap 12; Orca acp-dialect.ts:227-229, antigravity-dialect.ts:319-320).
+	promptSteers bool
 	// resuming says this turn resumed an existing CLI session (persisted in saved.Resuming across daemon restarts).
 	resuming bool
 	// startupDeadline is the per-step handshake bound for native agy turns (issue #2023, gap 3).
@@ -424,8 +441,18 @@ type turn struct {
 	interrupted       bool
 	turnWorked        bool
 	promptID          int
+	lastPromptID      int
+	promptSent        bool
+	promptSendFailed  string
 	promptIdle        bool
-	lateAskBy         time.Time
+	// steerPromptID is the JSON-RPC request id of the at-most-one overlapping steer session/prompt on the wire
+	// (issue #2023, gap 12; Orca acp-structured-turn-flight.ts:35-38). steerSettled buffers its reply if it
+	// arrives before the active prompt yields (:192-195). steerSlot broadcasts when the slot opens or the turn ends.
+	steerPromptID int
+	steerPromptAt time.Time
+	steerSettled  *steerOutcome
+	steerSlot     chan struct{}
+	lateAskBy     time.Time
 	// lateAskDeadline overrides agyLateAskDeadline in tests.
 	lateAskDeadline time.Duration
 	// turnID names a native agy turn in the late ask markers it writes; adopted says a restarted daemon adopted the
@@ -442,6 +469,10 @@ type turn struct {
 type steerReply struct {
 	ok     bool
 	reason string
+}
+
+type steerOutcome struct {
+	result json.RawMessage
 }
 
 var (
@@ -475,6 +506,12 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		t.update(ctx, w, m.Params)
 	case m.Method != "":
 		// Another request or notification of the agent's: the client offered nothing it could call.
+	case t.isSteerPromptID(id):
+		if m.Error != nil {
+			t.steerPromptRefused(ctx, w, id, m.Error.Message+" "+string(m.Error.Data))
+		} else {
+			t.steerPromptSettled(id, m.Result)
+		}
 	case id >= idSteerBase:
 		t.steerAnswered(id, m)
 	case id == idSetModel && m.Error != nil && m.Error.Code == jsonRPCMethodNotFound:
@@ -519,17 +556,57 @@ func (t *turn) activePromptIDLocked() int {
 	return idNudgeBase + t.nudges - 1
 }
 
-func (t *turn) nextPromptIDLocked() int {
-	t.promptAt = t.rt.now()
-
-	cur := t.activePromptIDLocked()
-	if cur < idNudgeBase {
-		t.promptID = idNudgeBase
-	} else {
-		t.promptID = cur + 1
+func (t *turn) isSteerPromptID(id int) bool {
+	if id == 0 {
+		return false
 	}
 
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.steerPromptID == id
+}
+
+func (t *turn) now() time.Time {
+	if t.rt != nil {
+		return t.rt.now()
+	}
+
+	return time.Now()
+}
+
+func (t *turn) allocPromptIDLocked() int {
+	cur := max(t.activePromptIDLocked(), t.steerPromptID, t.lastPromptID)
+	if cur < idNudgeBase {
+		cur = idNudgeBase
+	} else {
+		cur++
+	}
+	t.lastPromptID = cur
+
+	return cur
+}
+
+func (t *turn) nextPromptIDLocked() int {
+	t.promptAt = t.now()
+	t.promptID = t.allocPromptIDLocked()
+
 	return t.promptID
+}
+
+func (t *turn) steerSlotChLocked() <-chan struct{} {
+	if t.steerSlot == nil {
+		t.steerSlot = make(chan struct{})
+	}
+
+	return t.steerSlot
+}
+
+func (t *turn) notifySteerSlotLocked() {
+	if t.steerSlot != nil {
+		close(t.steerSlot)
+		t.steerSlot = nil
+	}
 }
 
 // Interrupt cancels the turn.
@@ -537,6 +614,7 @@ func (t *turn) Interrupt() []byte {
 	t.mu.Lock()
 	session := t.session
 	t.interrupted = true
+	t.notifySteerSlotLocked()
 	t.mu.Unlock()
 
 	//nolint:errchkjson // A map of strings.
@@ -550,10 +628,17 @@ func (t *turn) Interrupt() []byte {
 // Steer sends an ACP `_session/steering` request when the agent advertised
 // `_meta.steering.supported: true` in `initialize` (omp acp-agent.ts:157,1112-1114;
 // opencode cli/src/acp/agent.ts:120-127, turn.ts:447-466) and waits for its JSON-RPC
-// reply. Returns (false, reason) to trigger a steered restart fallback when unsupported,
-// when the turn already ended, or when the agent returns promptRequired/error (issue #688).
+// reply. For agents with promptSteers (agy, issue #2023 gap 12; Orca acp-dialect.ts:227-229,
+// antigravity-dialect.ts:319-320), it steers in place with a concurrent `session/prompt`
+// without sending `session/cancel`. Returns (false, reason) to trigger a steered restart
+// fallback when unsupported, when the turn already ended, or when steering fails (issue #688).
 func (t *turn) Steer(ctx context.Context, w *runner.Worker, m nodeproto.SteerMessage) (bool, string) {
 	t.mu.Lock()
+	if !t.steeringSupported && t.promptSteers {
+		t.mu.Unlock()
+
+		return t.steerWithPrompt(ctx, w, m)
+	}
 	if !t.steeringSupported {
 		t.mu.Unlock()
 		return false, "acp agent does not advertise _session/steering"
@@ -637,6 +722,156 @@ func (t *turn) steerAnswered(id int, m message) {
 	ch <- steerReply{ok: true}
 }
 
+// steerWithPrompt steers an active prompt-steering ACP turn (agy, issue #2023 gap 12; Orca acp-dialect.ts:227-229,
+// antigravity-dialect.ts:319-320, acp-structured-turn-flight.ts:35-63,102-106) by sending a concurrent
+// `session/prompt` without `session/cancel`. At most one overlapping steer is placed on the wire at a time; a
+// second steer waits until the active prompt yields and promotes the first, or until the turn/worker/context ends.
+func (t *turn) steerWithPrompt(ctx context.Context, w *runner.Worker, m nodeproto.SteerMessage) (bool, string) {
+	var done <-chan struct{}
+	if w != nil {
+		done = w.Done()
+	}
+
+	for {
+		t.mu.Lock()
+		if t.promptSendFailed != "" {
+			reason := t.promptSendFailed
+			t.mu.Unlock()
+
+			return false, reason
+		}
+		if t.done || t.session == "" || t.startupStep != "" || t.interrupted || t.failure != "" || !t.cancelBy.IsZero() {
+			t.mu.Unlock()
+
+			return false, "acp turn is not active"
+		}
+
+		// When parked idle waiting for a late ask answer (issue #2058), no prompt is running on the wire,
+		// so the steer starts the next active prompt directly.
+		if t.promptIdle {
+			reqID := t.nextPromptIDLocked()
+			session := t.session
+			prevLateAskBy := t.lateAskBy
+			t.startLatePromptLocked()
+			t.promptSent = false
+			t.mu.Unlock()
+
+			req := request(reqID, "session/prompt", map[string]any{
+				"sessionId": session,
+				"prompt":    []any{map[string]any{"type": "text", "text": m.Body}},
+			})
+			if err := w.Send(ctx, req); err != nil {
+				t.mu.Lock()
+				t.promptIdle = true
+				t.lateAskBy = prevLateAskBy
+				t.notifySteerSlotLocked()
+				t.mu.Unlock()
+
+				return false, err.Error()
+			}
+
+			t.mu.Lock()
+			t.promptSent = true
+			t.notifySteerSlotLocked()
+			t.mu.Unlock()
+
+			return true, ""
+		}
+
+		// Wait until the active prompt is on the wire (Orca acp-structured-turn-settlement.ts:13-14) and
+		// any earlier overlapping steer has promoted or cleared (Orca acp-structured-turn-flight.ts:55-57).
+		if !t.promptSent || t.steerPromptID != 0 {
+			wait := t.steerSlotChLocked()
+			t.mu.Unlock()
+
+			select {
+			case <-wait:
+				continue
+			case <-done:
+				return false, "acp turn ended"
+			case <-ctx.Done():
+				return false, ctx.Err().Error()
+			}
+		}
+
+		reqID := t.allocPromptIDLocked()
+		t.steerPromptID = reqID
+		t.steerPromptAt = t.now()
+		t.steerSettled = nil
+		session := t.session
+		t.mu.Unlock()
+
+		req := request(reqID, "session/prompt", map[string]any{
+			"sessionId": session,
+			"prompt":    []any{map[string]any{"type": "text", "text": m.Body}},
+		})
+		if err := w.Send(ctx, req); err != nil {
+			t.mu.Lock()
+			if t.steerPromptID == reqID {
+				t.steerPromptID = 0
+				t.steerPromptAt = time.Time{}
+				t.steerSettled = nil
+				t.notifySteerSlotLocked()
+			}
+			t.mu.Unlock()
+
+			return false, err.Error()
+		}
+
+		return true, ""
+	}
+}
+
+// steerPromptSettled buffers an out-of-order reply to an overlapping steer prompt until the active prompt yields
+// (Orca acp-structured-turn-flight.ts:192-195).
+func (t *turn) steerPromptSettled(id int, result json.RawMessage) {
+	t.mu.Lock()
+	if t.steerPromptID == id {
+		t.steerSettled = &steerOutcome{result: slices.Clone(result)}
+	}
+	t.mu.Unlock()
+}
+
+// steerPromptRefused handles a JSON-RPC error on an overlapping steer prompt before the active prompt yields
+// (Orca acp-structured-turn-flight.ts:232-235,250-270): non-fatal refusals clear the steer slot without disrupting
+// the active prompt, while session-loss, context-overflow, or account/quota errors end the turn cleanly.
+func (t *turn) steerPromptRefused(ctx context.Context, w *runner.Worker, id int, text string) {
+	t.mu.Lock()
+	if t.steerPromptID != id {
+		t.mu.Unlock()
+
+		return
+	}
+	t.steerPromptID = 0
+	t.steerPromptAt = time.Time{}
+	t.steerSettled = nil
+	t.notifySteerSlotLocked()
+	signsIn := t.signsIn
+	t.mu.Unlock()
+
+	if signsIn && isFatalAgySteerError(text) {
+		t.refused(ctx, w, id, text)
+
+		return
+	}
+
+	if w != nil {
+		w.Logger().WarnContext(ctx, "concurrent steer prompt was refused; active turn continues",
+			slog.String("event", "node.agy_steer_refused"), slog.String("dispatch_id", w.ID()),
+			slog.String("error", strings.TrimSpace(text)))
+	}
+}
+
+func isFatalAgySteerError(text string) bool {
+	if agy.IsSessionLostError(text) || contextwindow.Exceeded(text) {
+		return true
+	}
+
+	fault := agy.WorkerFailure(text, "")
+
+	return fault != nil && fault.Kind != nodeproto.AgyErrFailed
+}
+
 func (t *turn) Result() runner.Result {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -648,18 +883,24 @@ func (t *turn) State() []byte {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	var steerSettledResult json.RawMessage
+	if t.steerSettled != nil {
+		steerSettledResult = slices.Clone(t.steerSettled.result)
+	}
+
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
 		Turns: t.turns, PromptAt: t.promptAt,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
 		ReplyNotice: t.replyNotice, NoticeLine: t.noticeLine, NoticeLineDead: t.noticeLineDead,
-		Fault: t.fault, SteeringSupported: t.steeringSupported,
+		Fault: t.fault, SteeringSupported: t.steeringSupported, PromptSteers: t.promptSteers,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges,
 		NotFoundContinues: t.notFoundContinues, Interrupted: t.interrupted, TurnWorked: t.turnWorked,
-		PromptID: t.promptID, PromptIdle: t.promptIdle, LateAskBy: t.lateAskBy,
-		CancelBy: t.cancelBy, CancelFailure: t.cancelFailure,
+		PromptID: t.promptID, LastPromptID: t.lastPromptID, PromptSent: t.promptSent, PromptIdle: t.promptIdle,
+		SteerPromptID: t.steerPromptID, SteerPromptAt: t.steerPromptAt, SteerSettledResult: steerSettledResult,
+		LateAskBy: t.lateAskBy, CancelBy: t.cancelBy, CancelFailure: t.cancelFailure,
 		ExecuteCalls: maps.Clone(t.executeCalls), TurnID: t.turnID,
 	})
 
@@ -855,16 +1096,28 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.resetNoticeStateLocked()
 	t.turnWorked = false
 	t.promptID = idPrompt
+	t.promptSent = false
+	t.promptSendFailed = ""
 	t.promptIdle = false
 	t.executeCalls = nil
-	t.promptAt = t.rt.now()
+	t.promptAt = t.now()
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
 
-	w.Report(ctx, w.Send(ctx, request(idPrompt, "session/prompt", map[string]any{
+	err := w.Send(ctx, request(idPrompt, "session/prompt", map[string]any{
 		"sessionId": session, "prompt": []any{map[string]any{"type": "text", "text": t.prompt}},
-	})))
+	}))
+	t.mu.Lock()
+	if err == nil {
+		t.promptSent = true
+	} else {
+		t.promptSendFailed = err.Error()
+	}
+	t.notifySteerSlotLocked()
+	t.mu.Unlock()
+
+	w.Report(ctx, err)
 }
 
 // turnEnded records how the turn ended and closes the agent's input, which ends it.
@@ -888,11 +1141,6 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 
 	_ = json.Unmarshal(result, &ended)
 
-	// agy answered session/prompt: a deadline armed by a cancel is met (issue #2042).
-	t.mu.Lock()
-	t.cancelBy = time.Time{}
-	t.mu.Unlock()
-
 	// Each session/prompt is a turn that reports what it consumed as it ends, a nudge's or a late answer's too,
 	// before any of them decides whether the Dispatch goes on (issue #2118; omp attaches a turn's usage at its end,
 	// step-writer.ts:92-108): the control plane records it as a usage row, and the Dispatch's usage is the sum, never
@@ -906,6 +1154,10 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	t.withdrawPendingPermissions(w)
+
+	if t.promoteSteerOnYield(ctx, w) {
+		return
+	}
 
 	finalText := ""
 	if t.signsIn {
@@ -943,6 +1195,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 			reqID := t.nextPromptIDLocked()
 			session := t.session
 			t.promptIdle = false
+			t.promptSent = false
 			t.text.Reset()
 			t.fault = nil
 			t.replyNotice = ""
@@ -954,10 +1207,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				w.Logger().InfoContext(ctx, "agy returned NOT_FOUND (code 404); auto-continuing once on the same session",
 					slog.String("event", "node.agy_not_found_continue"), slog.String("dispatch_id", w.ID()),
 					slog.String("session", session), slog.Int("attempt", attempt))
-				w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
-					"sessionId": session,
-					"prompt":    []any{map[string]any{"type": "text", "text": agy.NotFoundContinuePrompt}},
-				})))
+				t.sendFollowUpPrompt(ctx, w, reqID, session, agy.NotFoundContinuePrompt)
 			}
 
 			return
@@ -974,6 +1224,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				reqID := t.nextPromptIDLocked()
 				session := t.session
 				t.promptIdle = false
+				t.promptSent = false
 				t.text.Reset()
 				t.resetNoticeStateLocked()
 				t.turnWorked = false
@@ -983,10 +1234,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				w.Logger().InfoContext(ctx, "agy returned only a deferred status; nudging on the same session",
 					slog.String("event", "node.agy_deferred_status_nudge"), slog.String("dispatch_id", w.ID()),
 					slog.String("session", session), slog.Int("nudge", nudge))
-				w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
-					"sessionId": session,
-					"prompt":    []any{map[string]any{"type": "text", "text": agy.DeferredStatusNudgePrompt}},
-				})))
+				t.sendFollowUpPrompt(ctx, w, reqID, session, agy.DeferredStatusNudgePrompt)
 
 				return
 			}
@@ -1024,12 +1272,113 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 }
 
+// promoteSteerOnYield promotes an overlapping concurrent steer prompt to active when the active prompt yields
+// (issue #2023, gap 12; Orca acp-structured-turn-flight.ts:152-185,272-296). Running executeCalls are preserved
+// across promotion because agy yields without canceling background work (Orca antigravity-dialect.ts:319-320).
+func (t *turn) promoteSteerOnYield(ctx context.Context, w *runner.Worker) bool {
+	t.mu.Lock()
+	if t.steerPromptID == 0 {
+		// agy answered session/prompt: a deadline armed by a cancel is met (issue #2042).
+		t.cancelBy = time.Time{}
+		t.mu.Unlock()
+
+		return false
+	}
+
+	if !t.cancelBy.IsZero() {
+		if t.steerSettled == nil {
+			t.promptID = t.steerPromptID
+			t.steerPromptID = 0
+			t.steerPromptAt = time.Time{}
+			t.promptSent = true
+			t.notifySteerSlotLocked()
+			t.mu.Unlock()
+
+			// Re-issue session/cancel in case the first cancel landed before agy picked up the steer prompt
+			// (Orca acp-structured-turn-flight.ts:175-180).
+			if w != nil {
+				w.Report(ctx, w.Send(ctx, t.Interrupt()))
+			}
+
+			return true
+		}
+
+		t.steerPromptID = 0
+		t.steerPromptAt = time.Time{}
+		t.steerSettled = nil
+		t.cancelBy = time.Time{}
+		t.notifySteerSlotLocked()
+		t.mu.Unlock()
+
+		return false
+	}
+
+	fatalFault := (t.fault != nil && t.fault.Kind != nodeproto.AgyErrFailed) ||
+		agy.IsSessionLostNotice(t.replyNotice) || agy.IsContextOverflowNotice(t.replyNotice)
+	if t.interrupted || t.failure != "" || fatalFault || ctx.Err() != nil {
+		t.steerPromptID = 0
+		t.steerPromptAt = time.Time{}
+		t.steerSettled = nil
+		t.cancelBy = time.Time{}
+		t.notifySteerSlotLocked()
+		t.mu.Unlock()
+
+		return false
+	}
+
+	settled := t.steerSettled
+	t.promptID = t.steerPromptID
+	t.promptSent = true
+	t.promptIdle = false
+	t.lateAskBy = time.Time{}
+	t.cancelBy = time.Time{}
+	if settled != nil && !t.steerPromptAt.IsZero() {
+		t.promptAt = t.steerPromptAt
+	} else {
+		t.promptAt = t.now()
+	}
+	t.steerPromptID = 0
+	t.steerPromptAt = time.Time{}
+	t.steerSettled = nil
+	t.text.Reset()
+	t.resetNoticeStateLocked()
+	t.fault = nil
+	t.turnWorked = false
+	t.nudges = 0
+	t.notFoundContinues = 0
+	t.notifySteerSlotLocked()
+	t.mu.Unlock()
+
+	if settled != nil {
+		t.turnEnded(ctx, w, settled.result)
+	}
+
+	return true
+}
+
+func (t *turn) sendFollowUpPrompt(ctx context.Context, w *runner.Worker, reqID int, session, text string) {
+	err := w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+		"sessionId": session,
+		"prompt":    []any{map[string]any{"type": "text", "text": text}},
+	}))
+	t.mu.Lock()
+	if err == nil {
+		t.promptSent = true
+	} else {
+		t.promptSendFailed = err.Error()
+	}
+	t.notifySteerSlotLocked()
+	t.mu.Unlock()
+
+	w.Report(ctx, err)
+}
+
 // addTurn adds an ended session/prompt's usage as the Dispatch's next turn, and to its sum, and returns the turn.
 func (t *turn) addTurn(u nodeproto.Usage) nodeproto.TurnUsage {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	now := t.rt.now()
+	now := t.now()
 
 	var took int64
 	if !t.promptAt.IsZero() {
@@ -1061,6 +1410,10 @@ func (t *turn) failSteerWaitersLocked(reason string) {
 		}
 		delete(t.steerWaiters, id)
 	}
+	t.steerPromptID = 0
+	t.steerPromptAt = time.Time{}
+	t.steerSettled = nil
+	t.notifySteerSlotLocked()
 }
 
 // refused handles an error answer. For omp and opencode, a session that cannot be resumed is opened anew

@@ -277,6 +277,15 @@ func (w *Worker) Dir() string { return w.dir }
 // Logger is the node's logger.
 func (w *Worker) Logger() *slog.Logger { return w.logger }
 
+// Done is closed when the worker's tail goroutine exits (normal end, crash, stop, or release).
+func (w *Worker) Done() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+
+	return w.done
+}
+
 // Started reports the worker started with the CLI's session, once.
 func (w *Worker) Started(ctx context.Context, session string) {
 	if w.started {
