@@ -1,6 +1,7 @@
 import {
   Brain,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   Code,
@@ -254,19 +255,25 @@ function Notice({ message }: { message: ChatMessage }) {
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
         {detail && (
-          <button
-            type="button"
-            disabled={!overflows && !open}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
+          <span
+            ref={ref}
             className={cn(
-              "min-w-0 text-start text-faint-foreground enabled:cursor-pointer enabled:hover:text-foreground",
-              open ? "max-w-full break-words whitespace-pre-wrap" : "max-w-80",
+              "min-w-0 text-faint-foreground",
+              open ? "max-w-full break-words whitespace-pre-wrap" : "max-w-80 truncate",
             )}
           >
-            <span ref={ref} className={cn("block", !open && "truncate")}>
-              ·&nbsp;{detail}
-            </span>
+            ·&nbsp;{detail}
+          </span>
+        )}
+        {(overflows || open) && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? "Show less of the notice" : "Show the whole notice"}
+            onClick={() => setOpen(!open)}
+            className="-my-1 shrink-0 rounded-full p-1 hover:bg-accent hover:text-foreground"
+          >
+            <ChevronDown aria-hidden="true" className={cn("size-3", open && "rotate-180")} />
           </button>
         )}
       </span>

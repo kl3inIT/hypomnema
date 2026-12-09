@@ -37,14 +37,16 @@ export function BotChats({ bot }: { bot: Bot }) {
   const others = listed.filter((c) => !c.work)
 
   return (
-    <section aria-labelledby="bot-chats" className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <MessagesSquare className="size-4 text-primary" aria-hidden />
-        <h3 id="bot-chats" className="min-w-0 flex-1 text-sm font-medium">
-          Other chats
-        </h3>
-        <span className="text-xs text-muted-foreground tabular-nums">{others.length}</span>
-      </div>
+    <section aria-label={`Chats of ${bot.name}`} className="flex flex-col gap-3">
+      {(others.length > 0 || consult.length === 0) && (
+        <div className="flex items-center gap-2">
+          <MessagesSquare className="size-4 text-primary" aria-hidden />
+          <h3 id="bot-chats" className="min-w-0 flex-1 text-sm font-medium">
+            Other chats
+          </h3>
+          <span className="text-xs text-muted-foreground tabular-nums">{others.length}</span>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         {bot.main_chat && (
           <Link

@@ -52,8 +52,6 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
       >
         <WorkLogRow
           wrapLabel
-          expanded={open}
-          onToggle={overflows || open ? () => setOpen(!open) : undefined}
           icon={
             <MessageCircleQuestion
               aria-hidden="true"
@@ -63,7 +61,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
           label={
             <span
               ref={ref}
-              className={cn("break-words", !open && "line-clamp-2")}
+              className={cn("break-words select-text", !open && "line-clamp-2")}
               title={open ? undefined : ask.question}
             >
               <span className="font-medium">{label}:</span>
@@ -77,20 +75,32 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             </span>
           }
         >
-          {linkTo && (
-            <div className="ms-7.5 pb-1">
-              <Link
-                to="/chats/$chatId"
-                params={{ chatId: linkTo }}
-                aria-label={
-                  asking ? `Open the chat ${other} answers in` : `Back to ${other}'s chat`
-                }
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                {!asking && <LinkIcon aria-hidden className="size-3.25" />}
-                {asking ? "Open the answer chat" : `Back to ${other}'s chat`}
-                {asking && <LinkIcon aria-hidden className="size-3.25" />}
-              </Link>
+          {(linkTo || overflows || open) && (
+            <div className="ms-7.5 flex flex-wrap items-center gap-1 pb-1">
+              {(overflows || open) && (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpen(!open)}
+                  className="rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {open ? "Show less" : "Show more"}
+                </button>
+              )}
+              {linkTo && (
+                <Link
+                  to="/chats/$chatId"
+                  params={{ chatId: linkTo }}
+                  aria-label={
+                    asking ? `Open the chat ${other} answers in` : `Back to ${other}'s chat`
+                  }
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {!asking && <LinkIcon aria-hidden className="size-3.25" />}
+                  {asking ? "Open the answer chat" : `Back to ${other}'s chat`}
+                  {asking && <LinkIcon aria-hidden className="size-3.25" />}
+                </Link>
+              )}
             </div>
           )}
         </WorkLogRow>

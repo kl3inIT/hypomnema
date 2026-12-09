@@ -107,15 +107,14 @@ describe("expanding what is cut", () => {
   test("a question that overflows its two lines opens in full on click and closes again", async () => {
     measured(80, 40)
     drawn(line("cht_a", "pending"))
-    const toggle = screen.getByRole("button", { expanded: false })
     const question = screen.getByTitle("How many orders shipped?")
     expect(question).toHaveClass("line-clamp-2")
+    expect(question.closest("button")).toBeNull()
 
-    await userEvent.click(toggle)
-    expect(screen.getByRole("button", { expanded: true })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Show more", expanded: false }))
     expect(question).not.toHaveClass("line-clamp-2")
 
-    await userEvent.click(screen.getByRole("button", { expanded: true }))
+    await userEvent.click(screen.getByRole("button", { name: "Show less", expanded: true }))
     expect(question).toHaveClass("line-clamp-2")
   })
 
@@ -125,33 +124,32 @@ describe("expanding what is cut", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument()
   })
 
+  const failedLine = (detail: string): ChatMessage => ({
+    seq: 4,
+    chat_id: "cht_a",
+    role: "system",
+    kind: "failed",
+    text: `Model call failed: ${detail}`,
+    created_at: "2026-12-06T09:30:00Z",
+  })
+
   test("a long notice line, such as a failed model call, opens in full on click", async () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(900)
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320)
     const detail = "x".repeat(300)
-    drawn({
-      seq: 4,
-      chat_id: "cht_a",
-      role: "system",
-      kind: "failed",
-      text: `Model call failed: ${detail}`,
-      created_at: "2026-12-06T09:30:00Z",
-    })
-    const toggle = screen.getByRole("button", { expanded: false })
-    expect(toggle).toHaveClass("max-w-80")
-    await userEvent.click(toggle)
-    expect(screen.getByRole("button", { expanded: true })).not.toHaveClass("max-w-80")
+    drawn(failedLine(detail))
+    const text = screen.getByText(new RegExp(detail))
+    expect(text).toHaveClass("truncate")
+    expect(text.closest("button")).toBeNull()
+
+    await userEvent.click(screen.getByRole("button", { name: "Show the whole notice" }))
+    expect(text).not.toHaveClass("truncate")
+    await userEvent.click(screen.getByRole("button", { name: "Show less of the notice" }))
+    expect(text).toHaveClass("truncate")
   })
 
-  test("a short notice line has a disabled toggle", () => {
-    drawn({
-      seq: 4,
-      chat_id: "cht_a",
-      role: "system",
-      kind: "failed",
-      text: "Model call failed: timeout",
-      created_at: "2026-12-06T09:30:00Z",
-    })
-    expect(screen.getByRole("button")).toBeDisabled()
+  test("a short notice line has no toggle", () => {
+    drawn(failedLine("timeout"))
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
   })
 })

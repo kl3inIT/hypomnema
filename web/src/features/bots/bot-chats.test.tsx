@@ -65,3 +65,11 @@ test("shows no Consult group when the Bot has no work chat", async () => {
   await screen.findByRole("list", { name: "Other chats of Ann" })
   expect(screen.queryByRole("heading", { name: "Consult" })).not.toBeInTheDocument()
 })
+
+test("hides the empty Other chats heading when only consult chats exist", async () => {
+  listed.chats = [chat("cht_main"), chat("cht_work", { work: true, title: "Asked by Bao" })]
+  shown()
+
+  await screen.findByRole("list", { name: "Consult" })
+  expect(screen.queryByRole("heading", { name: "Other chats" })).not.toBeInTheDocument()
+})
