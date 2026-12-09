@@ -547,3 +547,52 @@ func TestBotAskRowsShowTheAsk(t *testing.T) {
 	assert.Nil(t, rows[1].BotAsk, "the answer is a notice, not a row")
 	assert.Equal(t, "Asked answered: 42", rows[1].DisplayText)
 }
+
+// Scenario (issue #2454, item 5): a Bot's main chat searches the work chats that answer other Bots' questions to it;
+// its other chats, and a work chat looking at another work chat, do not, and the recall never reads them.
+func TestOnlyTheMainChatSearchesTheWorkChatsOfItsBot(t *testing.T) {
+	t.Parallel()
+
+	s, _, asked, chat := asks(t)
+	ctx := t.Context()
+
+	main, err := s.CreateChat(ctx, asked.ID, "")
+	require.NoError(t, err)
+	_, err = s.SetMainChat(ctx, asked.ID, main.ID)
+	require.NoError(t, err)
+
+	other, err := s.CreateChat(ctx, asked.ID, "")
+	require.NoError(t, err)
+
+	second, err := s.PutBot(ctx, Bot{Name: "Second", Peers: PeerList{Every: true}})
+	require.NoError(t, err)
+	secondChat, err := s.CreateChat(ctx, second.ID, "")
+	require.NoError(t, err)
+
+	first, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Q1?")
+	require.NoError(t, err)
+	_, err = s.AddChatMessage(ctx, first.WorkChat, ChatCoordinator, "The zebrafish cohort rose.")
+	require.NoError(t, err)
+
+	other2, _, err := s.AskBot(ctx, secondChat.ID, asked.ID, "Q2?")
+	require.NoError(t, err)
+	_, err = s.AddChatMessage(ctx, other2.WorkChat, ChatCoordinator, "The zebrafish panel fell.")
+	require.NoError(t, err)
+
+	assert.Len(t, searched(t, s, main.ID, "zebrafish"), 2, "main chat reads its Bot's work chats")
+	assert.Empty(t, searched(t, s, other.ID, "zebrafish"), "another chat of the Bot does not")
+	assert.Equal(t, []string{"The zebrafish cohort rose."}, searched(t, s, first.WorkChat, "zebrafish"),
+		"a work chat reads only itself")
+
+	hits, err := s.SearchChats(ctx, main.ID, "zebrafish", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, hits)
+
+	win, err := s.ChatAround(ctx, main.ID, hits[0].Chat, hits[0].Seq, 0)
+	require.NoError(t, err, "a hit can be scrolled")
+	assert.NotEmpty(t, win.Lines)
+
+	recalled, err := s.Recall(ctx, main.ID, "tell me about the zebrafish cohort")
+	require.NoError(t, err)
+	assert.NotContains(t, recalled, "zebrafish")
+}
