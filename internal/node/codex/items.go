@@ -174,12 +174,19 @@ func itemsOf(e execEvent) []nodeproto.Item {
 
 		return []nodeproto.Item{toolResult(it.ID, text, false)}
 	case "error":
-		if done {
+		if done && !isHookTrustBypassNotice(it.Message) {
 			return []nodeproto.Item{{Kind: nodeproto.ItemNotice, Text: it.Message}}
 		}
 	}
 
 	return nil
+}
+
+// isHookTrustBypassNotice reports whether msg is the startup warning `codex exec` emits twice per turn when
+// Hypomnema passes `--dangerously-bypass-hook-trust` for a read-only fork review's own PreToolUse hook (issue #2485).
+func isHookTrustBypassNotice(msg string) bool {
+	return strings.Contains(msg, "--dangerously-bypass-hook-trust") &&
+		strings.Contains(msg, "Enabled hooks may run without review")
 }
 
 func toolCall(id, tool string, input any) nodeproto.Item {
