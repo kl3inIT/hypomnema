@@ -584,7 +584,7 @@ func TestOnlyTheMainChatSearchesTheWorkChatsOfItsBot(t *testing.T) {
 	assert.Len(t, searched(t, s, main.ID, "zebrafish"), 2, "main chat reads its Bot's work chats")
 	assert.Empty(t, searched(t, s, other.ID, "zebrafish"), "another chat of the Bot does not")
 	assert.Equal(t, []string{"The zebrafish cohort rose."}, searched(t, s, first.WorkChat, "zebrafish"),
-		"a work chat reads only itself")
+		"a work chat reads itself, as before")
 
 	hits, err := s.SearchChats(ctx, main.ID, "zebrafish", 0)
 	require.NoError(t, err)
@@ -597,4 +597,53 @@ func TestOnlyTheMainChatSearchesTheWorkChatsOfItsBot(t *testing.T) {
 	recalled, err := s.Recall(ctx, main.ID, "tell me about the zebrafish cohort")
 	require.NoError(t, err)
 	assert.NotContains(t, recalled, "zebrafish")
+}
+
+// Scenario (issue #2454): scrolling a work chat is for its Bot's main chat alone, and the question line there is
+// labelled by the Bot that asked, never the control plane.
+func TestAWorkChatScrollsFromTheMainChatAndNamesTheAskingBot(t *testing.T) {
+	t.Parallel()
+
+	s, asker, asked, chat := asks(t)
+	ctx := t.Context()
+
+	main, err := s.CreateChat(ctx, asked.ID, "")
+	require.NoError(t, err)
+	_, err = s.SetMainChat(ctx, asked.ID, main.ID)
+	require.NoError(t, err)
+
+	other, err := s.CreateChat(ctx, asked.ID, "")
+	require.NoError(t, err)
+
+	askerMain, err := s.SetMainChat(ctx, asker.ID, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, chat.ID, askerMain.MainChat)
+
+	ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Q?")
+	require.NoError(t, err)
+	answer, err := s.AddChatMessage(ctx, ask.WorkChat, ChatCoordinator, "The marmot answer.")
+	require.NoError(t, err)
+
+	win, err := s.ChatAround(ctx, main.ID, ask.WorkChat, answer.Seq, 10)
+	require.NoError(t, err)
+
+	var asked1 bool
+
+	for _, l := range win.Lines {
+		if strings.Contains(l.Text, "<bot_question") {
+			asked1 = true
+
+			assert.Equal(t, "the Bot "+asker.Name+" that asked", l.Speaker)
+		}
+	}
+
+	assert.True(t, asked1, "the question is read around the answer")
+
+	_, err = s.ChatAround(ctx, other.ID, ask.WorkChat, answer.Seq, 10)
+	require.ErrorIs(t, err, ErrNotFound, "not from another chat of the Bot")
+
+	_, err = s.ChatAround(ctx, chat.ID, ask.WorkChat, answer.Seq, 10)
+	require.ErrorIs(t, err, ErrNotFound, "not from the asking Bot's main chat")
+
+	assert.Empty(t, searched(t, s, chat.ID, "marmot"), "the asking Bot's main chat does not find it")
 }
