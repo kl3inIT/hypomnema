@@ -124,6 +124,9 @@ type Server struct {
 	// audio hears and makes speech, audioSettings is the Audio page (issue #694); nil when the control plane wired none.
 	audio         Audio
 	audioSettings AudioSettings
+	// videoGen makes videos from a prompt (issue #2474); videoGenSettings changes its providers.
+	videoGen         VideoGenerator
+	videoGenSettings VideoProviderSettings
 	// botTools are the tools a Bot's pi gets in any chat (issue #723, agentapi.Server.BotTools); nil gives none.
 	botTools           func(ctx context.Context, bot orchestration.Bot) []string
 	toolUnavailability func(context.Context, string) map[string]string
@@ -490,6 +493,10 @@ func bodyLimit(r *http.Request) int64 {
 
 	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/audio/transcriptions" {
 		return maxTranscribeBody
+	}
+
+	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/video/generations" {
+		return maxVideoGenerationBody
 	}
 
 	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/meetings" {

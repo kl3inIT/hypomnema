@@ -1350,6 +1350,187 @@ export type DecisionUsage = {
   cost?: number;
 };
 
+export type VideoProvider = 'seedance';
+
+export type VideoProviders = {
+  /**
+   * The video providers, in the order a request that names none asks them.
+   */
+  providers: Array<VideoProviderLink>;
+};
+
+export type VideoProviderLink = {
+  provider: VideoProvider;
+  /**
+   * The owner's switch for the provider.
+   */
+  on: boolean;
+  /**
+   * ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+   */
+  state: 'ready' | 'not_set_up' | 'off';
+  /**
+   * The model it is asked with, a model's name or an Ark endpoint id (ep-…): the owner's choice, else the default.
+   */
+  model: string;
+  /**
+   * The model it is asked with when the owner set none.
+   */
+  default_model: string;
+  /**
+   * Its keys, in the order a request asks them now.
+   */
+  keys: Array<VideoKey>;
+};
+
+export type VideoKey = {
+  /**
+   * The vault secret that holds the key.
+   */
+  name: string;
+  last_used_at?: string;
+};
+
+export type VideoProviderChange = {
+  on: boolean;
+};
+
+export type VideoModelChoice = {
+  model: string;
+};
+
+export type VideoNewKey = {
+  key: string;
+};
+
+export type VideoKeyAdded = {
+  /**
+   * The vault secret the key is kept under.
+   */
+  name: string;
+  video: VideoProviders;
+};
+
+export type VideoOrder = {
+  providers: [
+    VideoProvider
+  ];
+};
+
+/**
+ * first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+ */
+export type VideoImageRole = 'first_frame' | 'last_frame' | 'reference_image';
+
+export type VideoImageInput = {
+  /**
+   * The image's bytes, base64, at most 10 MB.
+   */
+  data: string;
+  /**
+   * Read from the bytes when left out.
+   */
+  mime_type?: string;
+  role: VideoImageRole;
+};
+
+export type VideoResolution = '480p' | '720p' | '1080p';
+
+export type VideoRatio = '16:9' | '9:16' | '4:3' | '3:4' | '1:1' | '21:9' | 'adaptive';
+
+export type VideoGenerationRequest = {
+  prompt: string;
+  provider?: VideoProvider;
+  /**
+   * The seconds asked for; the model's default when left out.
+   */
+  duration?: number;
+  resolution?: VideoResolution;
+  ratio?: VideoRatio;
+  /**
+   * Whether it has a sound track; the model's default when left out.
+   */
+  audio?: boolean;
+  images?: Array<VideoImageInput>;
+};
+
+export type VideoGenerationImage = {
+  role: VideoImageRole;
+  mime_type: string;
+  bytes: number;
+};
+
+export type VideoGeneration = {
+  id: string;
+  state: 'queued' | 'running' | 'succeeded' | 'failed';
+  provider: VideoProvider;
+  /**
+   * The model asked
+   */
+  model: string;
+  prompt: string;
+  /**
+   * The seconds asked for.
+   */
+  duration?: number;
+  /**
+   * The resolution asked for.
+   */
+  resolution?: string;
+  /**
+   * The ratio asked for.
+   */
+  ratio?: string;
+  audio?: boolean;
+  /**
+   * The reference images sent, without their bytes.
+   */
+  images: Array<VideoGenerationImage>;
+  /**
+   * The provider's task.
+   */
+  task_id: string;
+  /**
+   * The owner
+   */
+  requested_by: string;
+  /**
+   * The chat that asked.
+   */
+  chat_id?: string;
+  /**
+   * Why it failed; while it is open, why the last poll failed.
+   */
+  error?: string;
+  /**
+   * The polls that failed in a row; at 20 it fails.
+   */
+  poll_failures: number;
+  /**
+   * When the provider gives it up.
+   */
+  expires_at: string;
+  seed?: number;
+  /**
+   * What the provider billed.
+   */
+  completion_tokens: number;
+  /**
+   * The video's length
+   */
+  video_seconds?: number;
+  video_resolution?: string;
+  video_ratio?: string;
+  file_bytes: number;
+  /**
+   * Whether it has a thumbnail.
+   */
+  thumbnail: boolean;
+  created_at: string;
+  updated_at: string;
+  finished_at?: string;
+};
+
 export type ImageProvider = 'codex' | 'antigravity';
 
 export type Images = {
@@ -8527,6 +8708,8 @@ export type SkillName = string;
 
 export type TakeId = string;
 
+export type GenerationId = string;
+
 export type VideoId = string;
 
 export type MusicId = string;
@@ -14778,6 +14961,168 @@ export type SetAudioOrderResponses = {
 
 export type SetAudioOrderResponse = SetAudioOrderResponses[keyof SetAudioOrderResponses];
 
+export type GetVideoProvidersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/video';
+};
+
+export type GetVideoProvidersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetVideoProvidersError = GetVideoProvidersErrors[keyof GetVideoProvidersErrors];
+
+export type GetVideoProvidersResponses = {
+  /**
+   * The providers.
+   */
+  200: VideoProviders;
+};
+
+export type GetVideoProvidersResponse = GetVideoProvidersResponses[keyof GetVideoProvidersResponses];
+
+export type SetVideoProviderData = {
+  body: VideoProviderChange;
+  path: {
+    provider: VideoProvider;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}';
+};
+
+export type SetVideoProviderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetVideoProviderError = SetVideoProviderErrors[keyof SetVideoProviderErrors];
+
+export type SetVideoProviderResponses = {
+  /**
+   * The providers after the change.
+   */
+  200: VideoProviders;
+};
+
+export type SetVideoProviderResponse = SetVideoProviderResponses[keyof SetVideoProviderResponses];
+
+export type SetVideoModelData = {
+  body: VideoModelChoice;
+  path: {
+    provider: VideoProvider;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}/model';
+};
+
+export type SetVideoModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetVideoModelError = SetVideoModelErrors[keyof SetVideoModelErrors];
+
+export type SetVideoModelResponses = {
+  /**
+   * The providers after the change.
+   */
+  200: VideoProviders;
+};
+
+export type SetVideoModelResponse = SetVideoModelResponses[keyof SetVideoModelResponses];
+
+export type AddVideoKeyData = {
+  body: VideoNewKey;
+  path: {
+    provider: VideoProvider;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}/keys';
+};
+
+export type AddVideoKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AddVideoKeyError = AddVideoKeyErrors[keyof AddVideoKeyErrors];
+
+export type AddVideoKeyResponses = {
+  /**
+   * The name the key is kept under, and the providers with it.
+   */
+  201: VideoKeyAdded;
+};
+
+export type AddVideoKeyResponse = AddVideoKeyResponses[keyof AddVideoKeyResponses];
+
+export type RemoveVideoKeyData = {
+  body?: never;
+  path: {
+    provider: VideoProvider;
+    /**
+     * The key's secret name, such as video-seedance-2.
+     */
+    name: string;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}/keys/{name}';
+};
+
+export type RemoveVideoKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RemoveVideoKeyError = RemoveVideoKeyErrors[keyof RemoveVideoKeyErrors];
+
+export type RemoveVideoKeyResponses = {
+  /**
+   * The providers without the key.
+   */
+  200: VideoProviders;
+};
+
+export type RemoveVideoKeyResponse = RemoveVideoKeyResponses[keyof RemoveVideoKeyResponses];
+
+export type SetVideoOrderData = {
+  body: VideoOrder;
+  path?: never;
+  query?: never;
+  url: '/gateway/video/order';
+};
+
+export type SetVideoOrderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetVideoOrderError = SetVideoOrderErrors[keyof SetVideoOrderErrors];
+
+export type SetVideoOrderResponses = {
+  /**
+   * The providers in their new order.
+   */
+  200: VideoProviders;
+};
+
+export type SetVideoOrderResponse = SetVideoOrderResponses[keyof SetVideoOrderResponses];
+
 export type ListBotsData = {
   body?: never;
   path?: never;
@@ -17528,6 +17873,119 @@ export type TranscribeAudioResponses = {
 };
 
 export type TranscribeAudioResponse = TranscribeAudioResponses[keyof TranscribeAudioResponses];
+
+export type GenerateVideoData = {
+  body: VideoGenerationRequest;
+  path?: never;
+  query?: never;
+  url: '/video/generations';
+};
+
+export type GenerateVideoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GenerateVideoError = GenerateVideoErrors[keyof GenerateVideoErrors];
+
+export type GenerateVideoResponses = {
+  /**
+   * The generation, queued.
+   */
+  201: VideoGeneration;
+};
+
+export type GenerateVideoResponse = GenerateVideoResponses[keyof GenerateVideoResponses];
+
+export type GetVideoGenerationData = {
+  body?: never;
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}';
+};
+
+export type GetVideoGenerationErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetVideoGenerationError = GetVideoGenerationErrors[keyof GetVideoGenerationErrors];
+
+export type GetVideoGenerationResponses = {
+  /**
+   * The generation.
+   */
+  200: VideoGeneration;
+};
+
+export type GetVideoGenerationResponse = GetVideoGenerationResponses[keyof GetVideoGenerationResponses];
+
+export type ReadVideoGenerationFileData = {
+  body?: never;
+  headers?: {
+    Range?: string;
+  };
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/video.mp4';
+};
+
+export type ReadVideoGenerationFileErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReadVideoGenerationFileError = ReadVideoGenerationFileErrors[keyof ReadVideoGenerationFileErrors];
+
+export type ReadVideoGenerationFileResponses = {
+  /**
+   * The video.
+   */
+  200: Blob | File;
+  /**
+   * The part of the video asked for.
+   */
+  206: Blob | File;
+};
+
+export type ReadVideoGenerationFileResponse = ReadVideoGenerationFileResponses[keyof ReadVideoGenerationFileResponses];
+
+export type ReadVideoGenerationThumbnailData = {
+  body?: never;
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/thumbnail.jpg';
+};
+
+export type ReadVideoGenerationThumbnailErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReadVideoGenerationThumbnailError = ReadVideoGenerationThumbnailErrors[keyof ReadVideoGenerationThumbnailErrors];
+
+export type ReadVideoGenerationThumbnailResponses = {
+  /**
+   * The picture.
+   */
+  200: Blob | File;
+};
+
+export type ReadVideoGenerationThumbnailResponse = ReadVideoGenerationThumbnailResponses[keyof ReadVideoGenerationThumbnailResponses];
 
 export type SpeakAudioData = {
   body: SpeakRequest;

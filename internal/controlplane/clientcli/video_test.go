@@ -218,7 +218,8 @@ func TestTheVideoCommands(t *testing.T) {
 	content, _ := ark.body["content"].([]any)
 	require.Len(t, content, 2)
 	assert.Equal(t, map[string]any{"type": "text", "text": "a cat surfing"}, content[0])
-	assert.Equal(t, "first_frame", content[1].(map[string]any)["role"])
+	img, _ := content[1].(map[string]any)
+	assert.Equal(t, "first_frame", img["role"])
 
 	job, err := gen.Get(t.Context(), id)
 	require.NoError(t, err)
@@ -238,7 +239,7 @@ func TestTheVideoCommands(t *testing.T) {
 	assert.Equal(t, saved+"\nMade by seedance with ep-20261026142005-2gr72: 5 s 720p 16:9, 3 B ("+id+
 		", 108900 tokens).\n", out)
 
-	raw, err := os.ReadFile(saved)
+	raw, err := os.ReadFile(saved) //nolint:gosec // The test's own folder.
 	require.NoError(t, err)
 	assert.Equal(t, "mp4", string(raw))
 

@@ -1708,6 +1708,40 @@ func (q *Queries) ListGatewayUsageDaily(ctx context.Context, since int64) ([]Gat
 	return items, nil
 }
 
+const listGatewayVideoProviders = `-- name: ListGatewayVideoProviders :many
+SELECT provider, off, position, model, updated_at FROM gateway_video_providers ORDER BY provider
+`
+
+// What the owner set for each video provider (issue #2474, row 1).
+func (q *Queries) ListGatewayVideoProviders(ctx context.Context) ([]GatewayVideoProvider, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayVideoProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GatewayVideoProvider{}
+	for rows.Next() {
+		var i GatewayVideoProvider
+		if err := rows.Scan(
+			&i.Provider,
+			&i.Off,
+			&i.Position,
+			&i.Model,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPerformanceSamples = `-- name: ListPerformanceSamples :many
 SELECT provider, upstream_model, account_id, outcome, duration_ms, ttft_ms, completion_tokens, estimated, cost_micros
 FROM gateway_usage
@@ -2599,6 +2633,54 @@ type SetGatewaySearchPositionParams struct {
 
 func (q *Queries) SetGatewaySearchPosition(ctx context.Context, arg SetGatewaySearchPositionParams) error {
 	_, err := q.db.ExecContext(ctx, setGatewaySearchPosition, arg.Provider, arg.Position, arg.Now)
+	return err
+}
+
+const setGatewayVideoModel = `-- name: SetGatewayVideoModel :exec
+INSERT INTO gateway_video_providers (provider, model, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET model = excluded.model, updated_at = excluded.updated_at
+`
+
+type SetGatewayVideoModelParams struct {
+	Provider string
+	Model    string
+	Now      int64
+}
+
+func (q *Queries) SetGatewayVideoModel(ctx context.Context, arg SetGatewayVideoModelParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayVideoModel, arg.Provider, arg.Model, arg.Now)
+	return err
+}
+
+const setGatewayVideoOff = `-- name: SetGatewayVideoOff :exec
+INSERT INTO gateway_video_providers (provider, off, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at
+`
+
+type SetGatewayVideoOffParams struct {
+	Provider string
+	Off      int64
+	Now      int64
+}
+
+func (q *Queries) SetGatewayVideoOff(ctx context.Context, arg SetGatewayVideoOffParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayVideoOff, arg.Provider, arg.Off, arg.Now)
+	return err
+}
+
+const setGatewayVideoPosition = `-- name: SetGatewayVideoPosition :exec
+INSERT INTO gateway_video_providers (provider, position, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at
+`
+
+type SetGatewayVideoPositionParams struct {
+	Provider string
+	Position sql.NullInt64
+	Now      int64
+}
+
+func (q *Queries) SetGatewayVideoPosition(ctx context.Context, arg SetGatewayVideoPositionParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayVideoPosition, arg.Provider, arg.Position, arg.Now)
 	return err
 }
 

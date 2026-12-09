@@ -4291,6 +4291,129 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Audio" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/video:
+    get:
+      operationId: GetVideoProviders
+      summary: The video providers in the order a request asks them, each with its switch, model and keys
+      description: >-
+        Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least
+        recently used first. A request asks the first provider in the owner's order that is on; it can be asked while
+        it has a key. A key's value is never in this answer.
+      responses:
+        "200":
+          description: The providers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+    put:
+      operationId: SetVideoProvider
+      summary: Switch a video provider on or off; only the owner
+      description: A provider that is off is neither asked nor may be named, from the next request on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoProviderChange" }
+      responses:
+        "200":
+          description: The providers after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}/model:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+    put:
+      operationId: SetVideoModel
+      summary: Set the model a video provider is asked with; only the owner
+      description: >-
+        A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty
+        sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoModelChoice" }
+      responses:
+        "200":
+          description: The providers after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}/keys:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+    post:
+      operationId: AddVideoKey
+      summary: Keep one more API key of a video provider in the vault; only the owner
+      description: >-
+        The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with
+        the lowest free number, and never returned. A request uses it from the next one on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoNewKey" }
+      responses:
+        "201":
+          description: The name the key is kept under, and the providers with it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoKeyAdded" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}/keys/{name}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+      - name: name
+        in: path
+        required: true
+        description: The key's secret name, such as video-seedance-2.
+        schema: { type: string, maxLength: 200 }
+    delete:
+      operationId: RemoveVideoKey
+      summary: Remove one of a video provider's keys from the vault; only the owner
+      description: A key that is not there is removed already. A video it is making is then read with no key and fails.
+      responses:
+        "200":
+          description: The providers without the key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/order:
+    put:
+      operationId: SetVideoOrder
+      summary: Set the order a request asks the video providers in; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoOrder" }
+      responses:
+        "200":
+          description: The providers in their new order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
   /bots:
     get:
       operationId: ListBots
@@ -5975,6 +6098,78 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AudioTranscript" }
         default: { $ref: "#/components/responses/Error" }
+  /video/generations:
+    post:
+      operationId: GenerateVideo
+      summary: Ask for a video made from a prompt; any token, a Bot's included
+      description: >-
+        The request is sent at once to the first video provider in the owner's order that is on, with its keys least
+        recently used first, and answered as a queued generation; the control plane asks the provider for it every
+        10 seconds until it ends, and downloads the video when it succeeds. Read it with GET
+        /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The
+        call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoGenerationRequest" }
+      responses:
+        "201":
+          description: The generation, queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoGeneration" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    get:
+      operationId: GetVideoGeneration
+      summary: A generated video's state and what the provider answered
+      responses:
+        "200":
+          description: The generation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoGeneration" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/video.mp4:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    get:
+      operationId: ReadVideoGenerationFile
+      summary: A generated video's MP4, to play or download
+      description: Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The video.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "206":
+          description: The part of the video asked for.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/thumbnail.jpg:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    get:
+      operationId: ReadVideoGenerationThumbnail
+      summary: A generated video's first frame, as a JPEG, when ffmpeg made one
+      responses:
+        "200":
+          description: The picture.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
   /audio/speech:
     post:
       operationId: SpeakAudio
@@ -7583,6 +7778,11 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: "^tk_[0-9a-f]{16}$" }
+    GenerationID:
+      name: generation_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^vgen_[a-z2-7]{26}$" }
     VideoID:
       name: video_id
       in: path
@@ -9276,6 +9476,164 @@ components:
           type: number
           format: double
           description: What the answer cost in dollars, as the provider said.
+    VideoProvider:
+      type: string
+      enum: [seedance]
+    VideoProviders:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          description: The video providers, in the order a request that names none asks them.
+          items: { $ref: "#/components/schemas/VideoProviderLink" }
+    VideoProviderLink:
+      type: object
+      required: [provider, "on", state, model, default_model, keys]
+      properties:
+        provider: { $ref: "#/components/schemas/VideoProvider" }
+        "on":
+          type: boolean
+          description: The owner's switch for the provider.
+        state:
+          type: string
+          enum: [ready, not_set_up, "off"]
+          description: >-
+            ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+        model:
+          type: string
+          description: >-
+            The model it is asked with, a model's name or an Ark endpoint id (ep-…): the owner's choice, else the
+            default.
+        default_model: { type: string, description: The model it is asked with when the owner set none. }
+        keys:
+          type: array
+          description: Its keys, in the order a request asks them now.
+          items: { $ref: "#/components/schemas/VideoKey" }
+    VideoKey:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: The vault secret that holds the key. }
+        last_used_at: { type: string, format: date-time }
+    VideoProviderChange:
+      type: object
+      additionalProperties: false
+      required: ["on"]
+      properties:
+        "on": { type: boolean }
+    VideoModelChoice:
+      type: object
+      additionalProperties: false
+      required: [model]
+      properties:
+        model: { type: string, maxLength: 100 }
+    VideoNewKey:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
+    VideoKeyAdded:
+      type: object
+      required: [name, video]
+      properties:
+        name: { type: string, description: The vault secret the key is kept under. }
+        video: { $ref: "#/components/schemas/VideoProviders" }
+    VideoOrder:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items: { $ref: "#/components/schemas/VideoProvider" }
+    VideoImageRole:
+      type: string
+      enum: [first_frame, last_frame, reference_image]
+      description: >-
+        first_frame and last_frame start and end the video on the image; reference_image is a look the video
+        follows, and is not mixed with frames.
+    VideoImageInput:
+      type: object
+      additionalProperties: false
+      required: [data, role]
+      properties:
+        data: { type: string, format: byte, description: "The image's bytes, base64, at most 10 MB." }
+        mime_type: { type: string, maxLength: 100, description: Read from the bytes when left out. }
+        role: { $ref: "#/components/schemas/VideoImageRole" }
+    VideoResolution:
+      type: string
+      enum: [480p, 720p, 1080p]
+    VideoRatio:
+      type: string
+      enum: ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", adaptive]
+    VideoGenerationRequest:
+      type: object
+      additionalProperties: false
+      required: [prompt]
+      properties:
+        prompt: { type: string, minLength: 1, maxLength: 4000 }
+        provider: { $ref: "#/components/schemas/VideoProvider" }
+        duration:
+          type: integer
+          minimum: 2
+          maximum: 12
+          description: The seconds asked for; the model's default when left out.
+        resolution: { $ref: "#/components/schemas/VideoResolution" }
+        ratio: { $ref: "#/components/schemas/VideoRatio" }
+        audio: { type: boolean, description: Whether it has a sound track; the model's default when left out. }
+        images:
+          type: array
+          maxItems: 9
+          items: { $ref: "#/components/schemas/VideoImageInput" }
+    VideoGenerationImage:
+      type: object
+      required: [role, mime_type, bytes]
+      properties:
+        role: { $ref: "#/components/schemas/VideoImageRole" }
+        mime_type: { type: string }
+        bytes: { type: integer }
+    VideoGeneration:
+      type: object
+      required: [id, state, provider, model, prompt, images, task_id, requested_by, poll_failures, expires_at,
+        completion_tokens, file_bytes, thumbnail, created_at, updated_at]
+      properties:
+        id: { type: string }
+        state:
+          type: string
+          enum: [queued, running, succeeded, failed]
+        provider: { $ref: "#/components/schemas/VideoProvider" }
+        model: { type: string, description: The model asked, a model's name or an Ark endpoint id. }
+        prompt: { type: string }
+        duration: { type: integer, description: The seconds asked for. }
+        resolution: { type: string, description: The resolution asked for. }
+        ratio: { type: string, description: The ratio asked for. }
+        audio: { type: boolean }
+        images:
+          type: array
+          description: The reference images sent, without their bytes.
+          items: { $ref: "#/components/schemas/VideoGenerationImage" }
+        task_id: { type: string, description: The provider's task. }
+        requested_by: { type: string, description: The owner, or the Bot that asked. }
+        chat_id: { type: string, description: The chat that asked. }
+        error:
+          type: string
+          description: Why it failed; while it is open, why the last poll failed.
+        poll_failures: { type: integer, description: The polls that failed in a row; at 20 it fails. }
+        expires_at: { type: string, format: date-time, description: When the provider gives it up. }
+        seed: { type: integer, format: int64 }
+        completion_tokens: { type: integer, format: int64, description: What the provider billed. }
+        video_seconds: { type: integer, description: The video's length, as the provider made it. }
+        video_resolution: { type: string }
+        video_ratio: { type: string }
+        file_bytes: { type: integer, format: int64 }
+        thumbnail: { type: boolean, description: Whether it has a thumbnail. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
     ImageProvider:
       type: string
       enum: [codex, antigravity]

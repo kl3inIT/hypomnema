@@ -57,6 +57,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
@@ -194,14 +195,17 @@ func initGateway(
 }
 
 type mediaStack struct {
-	shared       *browser.Engine
-	musePool     *muse.Service
-	searchRules  egress.Rules
-	webSearch    *websearch.Service
-	metered      modelgateway.MeteredWeb
-	voice        *speech.Service
-	phoneTakes   *takes.Store
-	videoSvc     *videos.Service
+	shared      *browser.Engine
+	musePool    *muse.Service
+	searchRules egress.Rules
+	webSearch   *websearch.Service
+	metered     modelgateway.MeteredWeb
+	voice       *speech.Service
+	phoneTakes  *takes.Store
+	videoSvc    *videos.Service
+	// ffmpegTools gives the installed ffmpeg; videoGen makes videos from a prompt, opened once the coordinator is.
+	ffmpegTools  func(context.Context) (ffmpeg.Tools, error)
+	videoGen     *videogen.Service
 	sharedPhone  *phone.Phone
 	browserTakes *browsertake.Recorder
 }
@@ -339,6 +343,7 @@ func initMedia(
 		voice:        voice,
 		phoneTakes:   phoneTakes,
 		videoSvc:     videoSvc,
+		ffmpegTools:  ffmpegTools,
 		sharedPhone:  sharedPhone,
 		browserTakes: browserTakes,
 	}, closeFn, nil
@@ -711,6 +716,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithAudio(
 			modelgateway.BotAudio{Speech: d.media.voice, Gateway: d.gw.gateway, Chats: d.sup, Logger: d.logger},
 			audioSettings{Service: d.gw.gateway, speech: d.media.voice}).
+		WithVideoGeneration(d.media.videoGen, d.gw.gateway).
 		WithBotTools(d.agents.BotTools).WithToolUnavailability(d.agents.ToolUnavailability)
 	if d.cfg.VaultKeys != nil {
 		api.WithTokenAccounts(accountTokens{
@@ -805,6 +811,8 @@ func startBackgroundLoops(
 	// The scheduler runs while the server does; if it fails, the server stops.
 	bg.GoFatal(ctx, "scheduler", d.svc.Loop)
 	bg.Go(ctx, "videos", d.media.videoSvc.Run)
+	// The videos asked of a provider are followed until they end (issue #2474).
+	bg.Go(ctx, "video_generations", d.media.videoGen.Run)
 	bg.Go(ctx, "machines", d.machineMgr.Loop)
 	// A Dispatch's gateway key stops working when the Dispatch settles.
 	bg.Go(ctx, "worker_keys", d.gw.workerKeys.Loop)

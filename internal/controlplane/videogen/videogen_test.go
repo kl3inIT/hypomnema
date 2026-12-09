@@ -3,6 +3,7 @@ package videogen_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -79,10 +80,10 @@ func (a *fakeArk) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id := "cgt-" + string(rune('a'+len(a.creates)))
+	id := fmt.Sprintf("cgt-%d", len(a.creates))
 	a.tasks[id] = map[string]any{"id": id, "model": "doubao-seedance-2-5-260628", "status": "queued",
 		"created_at": time.Now().Unix(), "execution_expires_after": 172800}
-	_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+	_, _ = fmt.Fprintf(w, `{"id":%q}`, id)
 }
 
 func (a *fakeArk) get(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +106,14 @@ func (a *fakeArk) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = json.NewEncoder(w).Encode(task)
+	raw, err := json.Marshal(task)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		return
+	}
+
+	_, _ = w.Write(raw)
 }
 
 func (a *fakeArk) file(w http.ResponseWriter, _ *http.Request) {
@@ -261,7 +269,7 @@ func TestThePollerMapsEveryArkStatusAndFailsOnAnUnknownOne(t *testing.T) {
 		{"running", videogen.Running, ""},
 		{"succeeded", videogen.Succeeded, ""},
 		{"failed", videogen.Failed, "OutputVideoSensitiveContentDetected: the video may contain sensitive content"},
-		{"cancelled", videogen.Failed, "the task cancelled"},
+		{"cancelled", videogen.Failed, "the task cancelled"}, //nolint:misspell // Ark's status
 		{"expired", videogen.Failed, "the task expired"},
 		{"paused", videogen.Failed, `unknown task status "paused"`},
 	} {
@@ -423,7 +431,7 @@ func TestASucceededJobDownloadsTheFileBeforeItIsMarkedDone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, video, path)
 
-	raw, err := os.ReadFile(video)
+	raw, err := os.ReadFile(video) //nolint:gosec // The test's own folder.
 	require.NoError(t, err)
 	assert.Equal(t, "an mp4 file", string(raw))
 	assert.FileExists(t, filepath.Join(w.dir, j.ID, "thumbnail.jpg"))
@@ -492,7 +500,9 @@ func TestKeyNames(t *testing.T) {
 		assert.Equal(t, want, n)
 	}
 
-	for _, name := range []string{"seedance-ark-test", "video-seedance-1", "video-seedance-02", "video-runway", "speech-soniox"} {
+	for _, name := range []string{
+		"seedance-ark-test", "video-seedance-1", "video-seedance-02", "video-runway", "speech-soniox",
+	} {
 		_, _, ok := videogen.ParseKeyName(name)
 		assert.False(t, ok, name)
 	}
@@ -526,9 +536,12 @@ func TestTheModelSettingTakesAnEndpointID(t *testing.T) {
 	require.Len(t, w2.ledger.recorded(), 1)
 	assert.Equal(t, "doubao-seedance-2-5-260628", w2.ledger.recorded()[0].Model)
 
-	img := w2.ark.creates[0].Body["content"].([]any)[1].(map[string]any)
-	assert.Equal(t, "first_frame", img["role"])
-	assert.Equal(t, "data:image/png;base64,cG5n", img["image_url"].(map[string]any)["url"])
+	assert.Equal(t, []any{
+		map[string]any{"type": "text", "text": "x"},
+		map[string]any{
+			"type": "image_url", "role": "first_frame", "image_url": map[string]any{"url": "data:image/png;base64,cG5n"},
+		},
+	}, w2.ark.creates[0].Body["content"])
 }
 
 // Scenario: issue #2474, row 1: a provider switched off is not asked, and one with no key says how to add one.
