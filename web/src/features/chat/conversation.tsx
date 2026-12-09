@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/spinner"
 
 import { ChatItemView } from "./chat-items"
 import { chatItems, type ChatItem, type ChatView, type Local, type Setup } from "./chat-state"
+import { chooseFor, GroupChoicesContext } from "./group-choice"
 import { QuoteSelectionButton } from "./quote-selection-button"
 import { formatQuotedSelection } from "./use-composer-triggers"
 import { useQuoteSelection } from "./use-quote-selection"
@@ -34,7 +35,21 @@ const observeConversationRect: typeof observeElementRect = (instance, cb) =>
 // assistant-ui's history skeleton). The scroller mounts with the page in it, so it opens at its end at once
 // (use-stick-to-bottom's initial); later growth, late layout of the history included, follows at once too, and only
 // what the stream brings while the chat is open is followed smoothly.
-export function Conversation({
+//
+// It keeps the owner's choice to open or close each group of pi's work above the rows, which mount anew when a
+// group's key changes (issue #2453).
+export function Conversation(props: React.ComponentProps<typeof ConversationView>) {
+  const [choices, setChoices] = useState<Record<string, boolean>>({})
+  const choose = (calls: string[], open: boolean) => setChoices((c) => chooseFor(c, calls, open))
+
+  return (
+    <GroupChoicesContext value={{ choices, choose }}>
+      <ConversationView {...props} />
+    </GroupChoicesContext>
+  )
+}
+
+function ConversationView({
   view,
   local,
   botName,
