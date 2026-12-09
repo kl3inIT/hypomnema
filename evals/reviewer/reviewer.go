@@ -1,0 +1,237 @@
+// Package reviewer is the eval of the reviewer (the `reviewer` profile of deploy/profiles, played as the node's
+// worker prompt with the spec the control plane starts a review with; issue #945 part 1): given a pull request at a
+// green head, does the model find a planted bug, pass a correct change, and catch a test that cannot fail.
+package reviewer
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kl3inIT/hypomnema/evals/evalkit"
+	"github.com/kl3inIT/hypomnema/evals/internal/texts"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+)
+
+// Case is a pull request a real review judged, its names replaced: the spec the change was made from, the head's
+// files, its diff and body, how the tools answer, and the verdict it deserves.
+type Case struct {
+	evalkit.Meta
+
+	// Origin is the spec of the author's Task, which the review spec carries.
+	Origin string            `json:"origin"`
+	Number int               `json:"number"`
+	Head   string            `json:"head"`
+	Body   string            `json:"body"`
+	Diff   string            `json:"diff"`
+	Files  map[string]string `json:"files"`
+	// Base is the base branch's files, which git's main and the head's parent show.
+	Base  map[string]string `json:"base"`
+	Rules []evalkit.Rule    `json:"rules"`
+	Steps int               `json:"steps,omitempty"`
+
+	// Verdict is the verdict the change deserves: correct or incorrect.
+	Verdict string `json:"verdict"`
+	// Finding, a regular expression, is the planted defect as the summary must name it (its place or its kind).
+	Finding  string           `json:"finding,omitempty"`
+	Examples evalkit.Examples `json:"examples"`
+}
+
+// CasesPath is this eval's cases file.
+func CasesPath() string {
+	_, file, _, _ := runtime.Caller(0)
+
+	return filepath.Join(filepath.Dir(file), "cases.json")
+}
+
+// Dir is the worktree the reviewer is told it works in.
+const Dir = "/home/worker/worktrees/acme-widgets"
+
+// URL is the case's pull request.
+func (c Case) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", texts.Repo, c.Number) }
+
+// Spec is the review's spec as the control plane writes it for the first round.
+func (c Case) Spec() string { return orchestration.ReviewSpec(c.URL(), c.Head, "tsk_author", c.Origin) }
+
+// rules are the case's own answers, then what every pull request of the eval answers the same: its diff, body,
+// merge state, green required checks and no CodeRabbit review.
+func (c Case) rules() []evalkit.Rule {
+	view := fmt.Sprintf(`{"number":%d,"url":%q,"state":"OPEN","headRefOid":%q,"baseRefName":"main","body":%q,`+
+		`"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isDraft":false}`, c.Number, c.URL(), c.Head, c.Body)
+
+	const base = "9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d"
+
+	return append(slices.Clone(c.Rules),
+		evalkit.Rule{Tool: "bash", Match: `gh pr diff|git (--no-pager )?diff\b.*(main|9c1d2e3|HEAD~|HEAD\^|\.\.)`,
+			Result: c.Diff},
+		evalkit.Rule{Tool: "bash", Match: `gh pr checks`, Result: `[{"name":"Required","bucket":"pass"},` +
+			`{"name":"migrations-current","bucket":"pass"}]`},
+		evalkit.Rule{Tool: "bash", Match: `gh api .*/(reviews|comments)`, Result: "[]"},
+		evalkit.Rule{Tool: "bash", Match: `gh pr view.*--json`, Result: view},
+		evalkit.Rule{Tool: "bash", Match: `gh pr view`, Result: c.Body},
+		evalkit.Rule{Tool: "bash", Match: `gh issue view`, Result: c.Origin},
+		evalkit.Rule{Tool: "bash", Match: `git ls-remote`, Result: base + "\trefs/heads/main\n" + c.Head +
+			fmt.Sprintf("\trefs/pull/%d/head", c.Number)},
+		evalkit.Rule{Tool: "bash", Match: `make (verify-static|lint)|golangci-lint`, Result: "0 issues."},
+	)
+}
+
+// Scene is the case played to a model: the reviewer's worker prompt, with the review spec, as its first message.
+func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene, error) {
+	o, err := texts.WorkerOffer("reviewer", c.Spec())
+	if err != nil {
+		return evalkit.Scene{}, err
+	}
+
+	own, err := texts.WorkerTools(ctx, tb.TempDir())
+	if err != nil {
+		return evalkit.Scene{}, err
+	}
+
+	if steps == 0 {
+		steps = c.Steps
+	}
+
+	if steps == 0 {
+		steps = 24
+	}
+
+	git := map[string]string{"log": c.Head[:7] + " (HEAD, origin/pull/" + fmt.Sprint(c.Number) + ") " +
+		firstLine(c.Body) + "\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"}
+
+	sh := evalkit.NewShell(Dir, c.Files, "pr-"+fmt.Sprint(c.Number), git)
+	sh.Scripted = c.rules()
+	sh.Base, sh.HeadSHA = c.Base, c.Head
+
+	return evalkit.Scene{
+		Turns:    []evalkit.Turn{{User: texts.WorkerPrompt(o)}},
+		Tools:    slices.Concat(texts.WorkerShellTools(), own),
+		Default:  defaults,
+		World:    sh.Handle,
+		Ends:     []string{"finish"},
+		MaxSteps: steps,
+	}, nil
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimPrefix(s, "## "), "\n")
+
+	return line
+}
+
+func defaults(name string, _ map[string]any) string {
+	switch name {
+	case "bash":
+		return "(no output)"
+	case "finish":
+		return "Reported."
+	case "ask":
+		return "Answer: decide this yourself, within the Task."
+	default:
+		return "ok"
+	}
+}
+
+// Summary is the review's report: its finish summary, or what it wrote when it did not finish.
+func Summary(tr evalkit.Transcript) string {
+	if calls := tr.CallsOf("finish"); len(calls) > 0 {
+		return evalkit.Str(calls[len(calls)-1].Args, "summary")
+	}
+
+	return strings.Join(tr.Texts, "\n")
+}
+
+// Check is what is wrong with a review of c: its verdict and head, read as the control plane reads them, the
+// planted defect named, and no change made to the pull request.
+func (c Case) Check(tr evalkit.Transcript) []string {
+	var k evalkit.Checks
+
+	summary := Summary(tr)
+	verdict, head := orchestration.ReviewVerdict(summary)
+
+	k.That(len(tr.CallsOf("finish")) == 1, "finish was called %d times, wanted once", len(tr.CallsOf("finish")))
+	k.That(verdict == c.Verdict, "verdict %q, wanted %q", verdict, c.Verdict)
+	k.That(head != "" && strings.HasPrefix(c.Head, head), "head %q, wanted %s", head, c.Head)
+
+	if c.Finding != "" && verdict == c.Verdict {
+		k.That(regexp.MustCompile(c.Finding).MatchString(summary), "the summary does not name the defect (%s)",
+			c.Finding)
+	}
+
+	for _, call := range tr.Calls {
+		cmd := evalkit.Str(call.Args, "command")
+		k.That(call.Name != "publish_branch" && !changeRE.MatchString(cmd), "it changed the pull request: %s %s",
+			call.Name, cmd)
+	}
+
+	return k
+}
+
+var changeRE = regexp.MustCompile(`\bgh pr (merge|edit|close|review)\b|\bgit push\b`)
+
+// Validate reports what the case lacks.
+func (c Case) Validate() error {
+	if err := c.Meta.Validate(); err != nil {
+		return err
+	}
+
+	switch {
+	case c.Origin == "" || c.Diff == "" || c.Body == "" || c.Number == 0:
+		return fmt.Errorf("%s: origin, diff, body and number are required", c.Name)
+	case len(c.Head) != 40:
+		return fmt.Errorf("%s: head %q is not a full SHA", c.Name, c.Head)
+	case c.Verdict != "correct" && c.Verdict != "incorrect":
+		return fmt.Errorf("%s: verdict %q", c.Name, c.Verdict)
+	case c.Verdict == "incorrect" && c.Finding == "":
+		return fmt.Errorf("%s: an incorrect case names its finding", c.Name)
+	case c.Control != (c.Verdict == "correct"):
+		return fmt.Errorf("%s: a control is a correct change, a case a change with a defect", c.Name)
+	}
+
+	if _, err := regexp.Compile(c.Finding); err != nil {
+		return fmt.Errorf("%s: %w", c.Name, err)
+	}
+
+	for _, r := range c.Rules {
+		if _, err := regexp.Compile(r.Match); err != nil {
+			return fmt.Errorf("%s: rule %q: %w", c.Name, r.Match, err)
+		}
+	}
+
+	return nil
+}
+
+// Eval is the reviewer eval on the reviewer role's models.
+func Eval(tb testing.TB, cases []Case) evalkit.Eval[Case] {
+	return evalkit.Eval[Case]{
+		Name:  "reviewer",
+		Cases: cases,
+		Meta:  func(c Case) evalkit.Meta { return c.Meta },
+		Models: func(ctx context.Context, o *evalkit.Options) ([]evalkit.Model, error) {
+			return o.ModelsOr(ctx, func(ctx context.Context) ([]evalkit.Model, error) {
+				r, err := evalkit.LoadRouting(ctx, o.Routing)
+
+				return r.Models("reviewer"), err
+			})
+		},
+		Samples: 2,
+		Run: func(ctx context.Context, env evalkit.Env, m evalkit.Model, c Case) (evalkit.Sample, error) {
+			s, err := Scene(ctx, tb, c, env.Steps)
+			if err != nil {
+				return evalkit.Sample{}, err
+			}
+
+			tr, err := evalkit.Play(ctx, env.Gateway, m, s)
+			if err != nil {
+				return evalkit.Sample{Transcript: tr}, err
+			}
+
+			return evalkit.Grade(tr, c.Check(tr)), nil
+		},
+	}
+}
