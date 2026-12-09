@@ -49,6 +49,14 @@ func TestAModelRefusesWhatItDoesNotTake(t *testing.T) {
 		{"doubao-seedance-2-0-fast-260128", videogen.Request{Resolution: "1080p"}, "makes 480p, 720p, not 1080p"},
 		{"doubao-seedance-2-5-260628", videogen.Request{Duration: 3}, "makes 4 to 12 seconds, not 3"},
 		{"doubao-seedance-1-0-pro-250528", videogen.Request{Audio: &yes}, "makes no sound"},
+		// Ark's Seedance 2.5 keeps a first or last frame's ratio and takes only adaptive with one (docs/seedance-2-5,
+		// 2.5_compatibility).
+		{"doubao-seedance-2-5-260628", videogen.Request{Ratio: "16:9", Images: []videogen.Image{
+			{Role: videogen.RoleFirstFrame, MIME: "image/png", Data: []byte("png")},
+		}}, "keeps the first frame's ratio: ask adaptive, not 16:9"},
+		{"doubao-seedance-2-5-260628", videogen.Request{Ratio: "1:1", Images: []videogen.Image{
+			{Role: videogen.RoleLastFrame, MIME: "image/png", Data: []byte("png")},
+		}}, "keeps the first frame's ratio: ask adaptive, not 1:1"},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			w := newWorld(t, oneKey(), videogen.Settings{Models: map[string]string{"seedance": tc.model}})
@@ -59,6 +67,19 @@ func TestAModelRefusesWhatItDoesNotTake(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.why)
 			assert.Empty(t, w.ark.creates, "Ark is not asked")
 		})
+	}
+
+	// The same model takes a first frame at adaptive, or with the ratio left to Ark, and any ratio without a frame.
+	for _, req := range []videogen.Request{
+		{Ratio: "adaptive", Images: []videogen.Image{{Role: videogen.RoleFirstFrame, MIME: "image/png", Data: []byte("a")}}},
+		{Images: []videogen.Image{{Role: videogen.RoleFirstFrame, MIME: "image/png", Data: []byte("b")}}},
+		{Ratio: "16:9", Images: []videogen.Image{{Role: videogen.RoleReference, MIME: "image/png", Data: []byte("c")}}},
+		{Ratio: "21:9"},
+	} {
+		w := newWorld(t, oneKey(), videogen.Settings{})
+		req.Prompt, req.By = "a cat surfing", "owner"
+		_, err := w.svc.Generate(t.Context(), req)
+		require.NoError(t, err, req.Ratio)
 	}
 
 	w := newWorld(t, oneKey(), videogen.Settings{Models: map[string]string{"seedance": "ep-20261026142005-2gr72"}})

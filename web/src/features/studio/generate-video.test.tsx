@@ -24,6 +24,7 @@ const seedance25: VideoModelCapabilities = {
   known: true,
   resolutions: ["480p", "720p", "1080p"],
   ratios: ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"],
+  frame_ratios: ["adaptive"],
   min_duration: 4,
   max_duration: 12,
   audio: true,
@@ -133,6 +134,9 @@ test("the form shows only what the model takes and estimates the cost", async ()
   expect(screen.getByTestId("estimate")).toHaveTextContent("About 108,000 tokens · $1.08")
   await user.click(choice("480p"))
   expect(screen.getByTestId("estimate")).toHaveTextContent("About 48,038 tokens · $0.48")
+  // Ark's size of the ratio: 21:9 at 480p is 992 × 432, not 16:9's 854 × 480.
+  await user.click(choice("21:9"))
+  expect(screen.getByTestId("estimate")).toHaveTextContent("About 50,220 tokens · $0.50")
 
   expect(generate()).toBeDisabled()
   await user.type(screen.getByRole("textbox", { name: "Prompt" }), "A kite")
@@ -191,6 +195,61 @@ test("an input the model does not take is refused with its reason, never dropped
 
   await user.click(screen.getByRole("button", { name: "Remove the image" }))
   expect(generate()).toBeEnabled()
+
+  // Seedance 2.5 keeps a first frame's ratio and takes only Adaptive with one (Ark's Seedance 2.5 guide): the form's
+  // 16:9 is refused until Adaptive is chosen.
+  vi.stubGlobal("createImageBitmap", async () => ({
+    width: 512,
+    height: 512,
+    close: () => undefined,
+  }))
+  const frame = new File([new Uint8Array([137, 80, 78, 71])], "frame.png", { type: "image/png" })
+  await user.upload(screen.getByLabelText("First frame (optional)"), frame)
+  expect(
+    await screen.findByText(
+      "Seedance 2.5 keeps the first frame's ratio; choose Adaptive, not 16:9.",
+    ),
+  ).toBeVisible()
+  expect(generate()).toBeDisabled()
+  await user.click(choice("Adaptive"))
+  expect(generate()).toBeEnabled()
+})
+
+test("Generate waits for the first frame being read, and never sends without it", async () => {
+  const user = userEvent.setup()
+  const posted = serve(link("doubao-seedance-2-5-260628"))
+  const onMade = open()
+
+  let decoded: (size: { width: number; height: number; close: () => void }) => void = () =>
+    undefined
+  vi.stubGlobal(
+    "createImageBitmap",
+    () =>
+      new Promise((resolve) => {
+        decoded = resolve
+      }),
+  )
+  await user.type(await screen.findByRole("textbox", { name: "Prompt" }), "A kite")
+  await user.click(choice("Adaptive"))
+  const png = new File([new Uint8Array([137, 80, 78, 71])], "big.png", { type: "image/png" })
+  await user.upload(screen.getByLabelText("First frame (optional)"), png)
+
+  expect(generate()).toBeDisabled()
+  expect(screen.getByText("Reading the image…")).toBeVisible()
+  screen.getByRole("textbox", { name: "Prompt" }).closest("form")!.requestSubmit()
+  await new Promise((r) => setTimeout(r, 0))
+  expect(posted).toEqual([])
+
+  decoded({ width: 512, height: 512, close: () => undefined })
+  await vi.waitFor(() => expect(generate()).toBeEnabled())
+  await user.click(generate())
+
+  await vi.waitFor(() => expect(onMade).toHaveBeenCalledOnce())
+  expect(posted).toHaveLength(1)
+  expect(posted[0]).toMatchObject({
+    ratio: "adaptive",
+    images: [{ role: "first_frame", mime_type: "image/png" }],
+  })
 })
 
 test("Make again keeps the settings, and refuses one the model no longer takes", async () => {
@@ -222,6 +281,15 @@ test("Make again keeps the settings, and refuses one the model no longer takes",
   expect(screen.getByText(/first frame of the video made before is not kept/)).toBeVisible()
   expect(screen.getByText("Seedance 2.0 Fast makes 480p, 720p, not 1080p.")).toBeVisible()
   expect(generate()).toBeDisabled()
+})
+
+test("Make again keeps the ratio and length Ark chose when none was asked", async () => {
+  serve(link("doubao-seedance-2-5-260628"))
+  open(made({ state: "succeeded", video_seconds: 8, video_ratio: "9:16" }))
+
+  await screen.findByRole("textbox", { name: "Prompt" })
+  expect(choice("Adaptive")).toHaveAttribute("aria-pressed", "true")
+  expect(screen.getByRole("spinbutton", { name: "Seconds" })).toHaveValue(8)
 })
 
 test("Generate sends what was asked and the video is made", async () => {
