@@ -34,6 +34,8 @@ type fakeArk struct {
 	creates []arkCreate
 	// refuse answers a create asked with that key with that status.
 	refuse map[string]int
+	// createDelay holds each create that long before it is taken.
+	createDelay time.Duration
 	// tasks are each task's answer, by id; getStatus, when set, answers every poll with it.
 	tasks     map[string]map[string]any
 	getStatus int
@@ -64,6 +66,8 @@ func newFakeArk(t *testing.T) *fakeArk {
 }
 
 func (a *fakeArk) create(w http.ResponseWriter, r *http.Request) {
+	time.Sleep(a.createDelay)
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 

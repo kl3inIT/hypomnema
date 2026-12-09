@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -166,4 +167,36 @@ func jobIDIn(t *testing.T, text string) string {
 	require.Failf(t, "no job's id", "%s", text)
 
 	return ""
+}
+
+// slowVideos takes a request after a while, as Ark's create may take longer than the server's write timeout.
+type slowVideos struct{ after time.Duration }
+
+func (s slowVideos) Generate(_ context.Context, req videogen.Request) (videogen.Job, error) {
+	time.Sleep(s.after)
+
+	return videogen.Job{ID: "vgen_slow", State: videogen.Queued, ChatID: req.ChatID, By: req.By}, nil
+}
+
+// Scenario (review of PR #2487): Ark takes longer to take a video than the server's write timeout. The Bot still
+// gets the job's id, as an image or a search that outlasts it does.
+func TestAVideoAskedLongerThanTheWriteTimeoutStillAnswers(t *testing.T) {
+	t.Parallel()
+
+	w := newWorldWith(t, 100*time.Millisecond, func(s *agentapi.Server) {
+		s.WithVideoGeneration(slowVideos{after: 400 * time.Millisecond})
+	})
+	ctx := t.Context()
+
+	_, _, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	status, text, isError := w.use(pi, agenttool.ToolGenerateVideo, `{"prompt":"a cat surfing"}`)
+	require.Equal(t, http.StatusOK, status, text)
+	assert.False(t, isError, text)
+	assert.Contains(t, text, "vgen_slow")
 }
