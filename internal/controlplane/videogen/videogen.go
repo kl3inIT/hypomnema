@@ -293,6 +293,14 @@ type Service struct {
 	mu sync.Mutex
 	// lastUsed is when each key was last asked, by its name, for least recently used first.
 	lastUsed map[string]time.Time
+	// asking holds a chat's request from its lookup to its row, so that the same request at once asks Ark once.
+	asking map[string]*requestLock
+}
+
+type requestLock struct {
+	sync.Mutex
+
+	holders int
 }
 
 // New returns a Service.
@@ -334,7 +342,8 @@ func New(cfg Config) (*Service, error) {
 		return nil, fmt.Errorf("making the generated videos' folder: %w", err)
 	}
 
-	return &Service{cfg: cfg, db: cfg.DB, wake: make(chan struct{}, 1), lastUsed: map[string]time.Time{}}, nil
+	return &Service{cfg: cfg, db: cfg.DB, wake: make(chan struct{}, 1), lastUsed: map[string]time.Time{},
+		asking: map[string]*requestLock{}}, nil
 }
 
 func (s *Service) settings(ctx context.Context) (Settings, error) {
@@ -399,6 +408,10 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 	}
 
 	hash := requestHash(req)
+
+	if req.ChatID != "" {
+		defer s.hold(req.ChatID + "\x00" + hash)()
+	}
 
 	if open, ok, err := s.openRequest(ctx, req.ChatID, hash); err != nil || ok {
 		return open, err
@@ -500,6 +513,33 @@ func requestHash(req Request) string {
 	}
 
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// hold takes the lock of a chat's request and returns its release.
+func (s *Service) hold(key string) func() {
+	s.mu.Lock()
+
+	l := s.asking[key]
+	if l == nil {
+		l = &requestLock{}
+		s.asking[key] = l
+	}
+
+	l.holders++
+	s.mu.Unlock()
+
+	l.Lock()
+
+	return func() {
+		l.Unlock()
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		if l.holders--; l.holders == 0 {
+			delete(s.asking, key)
+		}
+	}
 }
 
 // openRequest is the open job of a chat that asks for the same request (issue #2474, row 4), as OpenClaw's duplicate

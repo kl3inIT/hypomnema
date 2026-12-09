@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -64,6 +65,9 @@ func videoTool() agenttool.BrowserTool {
 // videoGenerateCall asks for the video and answers with its job. What the request got wrong and why no provider took it are
 // the tool's error, for the agent to read; anything else is the control plane's failure.
 func (s *Server) videoGenerateCall(w http.ResponseWriter, r *http.Request, a agent, call agenttool.BrowserCall) {
+	// Ark's create may take longer than the server's write timeout, as an image does (images.go).
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+
 	var in agenttool.VideoCall
 	if json.Unmarshal(orEmpty(call.Arguments), &in) != nil {
 		refuse(w, http.StatusBadRequest,

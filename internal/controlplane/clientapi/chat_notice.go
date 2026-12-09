@@ -28,6 +28,10 @@ var (
 	connGrantedRe    = regexp.MustCompile(`^Connection granted: the owner gave you ([^,]+), always for this Bot\.`)
 	connDeclinedRe   = regexp.MustCompile(`^Connection declined: the owner did not give you ([^.]+)\.`)
 	connNotGrantedRe = regexp.MustCompile(`^Connection not granted: (\S+) was not given, since ([^.]+)\.`)
+
+	// A generated video's end (videogen.DoneText).
+	videoDoneRe   = regexp.MustCompile(`^The video vgen_[a-z0-9]+ asked for in this chat is done( \([^)]*\))?\.`)
+	videoFailedRe = regexp.MustCompile(`(?s)^The video vgen_[a-z0-9]+ asked for in this chat failed: (.*)\. Tell the owner why\.$`)
 )
 
 // shownChatMessage prepares a stored chat message for human-facing clients (ListChatMessages and StreamChat).
@@ -105,6 +109,14 @@ func humanizeSystemWakeNotice(text string) string {
 
 	if assignedRunRe.MatchString(text) {
 		return "Run assigned to this chat"
+	}
+
+	if m := videoDoneRe.FindStringSubmatch(text); m != nil {
+		return "Video ready" + m[1]
+	}
+
+	if m := videoFailedRe.FindStringSubmatch(text); m != nil {
+		return "Video failed: " + m[1]
 	}
 
 	if m := connGrantedRe.FindStringSubmatch(text); m != nil {

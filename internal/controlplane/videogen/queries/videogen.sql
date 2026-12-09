@@ -13,6 +13,7 @@ SELECT * FROM video_generations WHERE id = @id;
 -- name: OpenGenerationOfRequest :one
 SELECT * FROM video_generations
 WHERE chat_id = @chat_id AND request_hash = @request_hash AND state IN ('queued', 'running')
+  AND chat_id <> '' AND request_hash <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1;
 
 -- name: ListOpenGenerations :many

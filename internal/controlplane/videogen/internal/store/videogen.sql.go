@@ -193,6 +193,7 @@ func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, e
 const openGenerationOfRequest = `-- name: OpenGenerationOfRequest :one
 SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations
 WHERE chat_id = ?1 AND request_hash = ?2 AND state IN ('queued', 'running')
+  AND chat_id <> '' AND request_hash <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
 
