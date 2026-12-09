@@ -33,6 +33,7 @@ const providers = {
         known: true,
         resolutions: ["480p", "720p", "1080p"],
         ratios: ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"],
+        frame_ratios: ["adaptive"],
         min_duration: 4,
         max_duration: 12,
         audio: true,
@@ -94,7 +95,8 @@ function generation(p: Provider) {
           cost_usd: 1.089,
           video_seconds: 5,
           video_resolution: "720p",
-          video_ratio: "16:9",
+          // Adaptive keeps the square first frame's ratio.
+          video_ratio: asked.ratio === "adaptive" && asked.images ? "1:1" : (asked.ratio ?? "16:9"),
           finished_at: at,
         }
       : {}),
@@ -113,7 +115,19 @@ async function fakeServer(page: Page, p: Provider) {
 
     if (path === "/gateway/video") return json(providers)
     if (path === "/video/generations" && request.method() === "POST") {
-      p.asked = request.postDataJSON() as Record<string, unknown>
+      const asked = request.postDataJSON() as Record<string, unknown>
+      // As the control plane does, the fake refuses what Ark refuses after the task is paid for: Seedance 2.5 with a
+      // first frame takes only adaptive (Ark's Seedance 2.5 guide, 2.5_compatibility).
+      if (asked.images && asked.ratio !== undefined && asked.ratio !== "adaptive") {
+        return json(
+          {
+            code: "invalid",
+            message: `invalid video request: Seedance 2.5 (${model}) keeps the first frame's ratio: ask adaptive, not ${String(asked.ratio)}`,
+          },
+          400,
+        )
+      }
+      p.asked = asked
       await p.answer
 
       return json(generation(p), 201)
@@ -180,7 +194,7 @@ async function chooseGenerated(page: Page) {
 
 // Scenario: the owner opens the Studio's kind Generated, empty, and makes a 5 s video from the form: the model's
 // inputs and the estimate show; a first frame too small is refused with the reason and Generate waits; with a
-// frame it takes, Generate asks; the video is in the list at once as queued, then running, then ready with its
+// frame it takes, 16:9 is refused, as Seedance 2.5 keeps the frame's ratio, until Adaptive is chosen; Generate asks; the video is in the list at once as queued, then running, then ready with its
 // tokens, and plays on its page.
 test("the owner makes a 5 s video and sees it queued, running, then playing", async ({ page }) => {
   let release = () => {}
@@ -210,6 +224,11 @@ test("the owner makes a 5 s video and sees it queued, running, then playing", as
 
   await dialog.getByLabel("First frame (optional)").setInputFiles(frame)
   await expect(dialog.getByText("icon-512x512.png · 512×512")).toBeVisible()
+  await expect(
+    dialog.getByText("Seedance 2.5 keeps the first frame's ratio; choose Adaptive, not 16:9."),
+  ).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Generate" })).toBeDisabled()
+  await dialog.getByRole("button", { name: "Adaptive" }).click()
   await expect(dialog.getByRole("alert")).toHaveCount(0)
   await expect(dialog.getByTestId("estimate")).toContainText("About 108,000 tokens · $1.08")
   await shot(page, "form-filled")
@@ -224,7 +243,7 @@ test("the owner makes a 5 s video and sees it queued, running, then playing", as
     prompt,
     provider: "seedance",
     resolution: "720p",
-    ratio: "16:9",
+    ratio: "adaptive",
     duration: 5,
     audio: true,
     seed: 42,

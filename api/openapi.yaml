@@ -9515,7 +9515,8 @@ components:
       description: >-
         What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model
         the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
-      required: [name, known, resolutions, ratios, min_duration, max_duration, audio, seed, first_frame, prices]
+      required: [name, known, resolutions, ratios, frame_ratios, min_duration, max_duration, audio, seed, first_frame,
+        prices]
       properties:
         name: { type: string, description: "The model's name for people, such as Seedance 2.5; the model when unknown." }
         known: { type: boolean }
@@ -9524,6 +9525,12 @@ components:
           items: { $ref: "#/components/schemas/VideoResolution" }
         ratios:
           type: array
+          items: { $ref: "#/components/schemas/VideoRatio" }
+        frame_ratios:
+          type: array
+          description: >-
+            The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only
+            adaptive.
           items: { $ref: "#/components/schemas/VideoRatio" }
         min_duration: { type: integer }
         max_duration: { type: integer }

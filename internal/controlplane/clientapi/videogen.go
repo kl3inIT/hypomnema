@@ -404,6 +404,7 @@ func videoCapabilities(model string) openapi.VideoModelCapabilities {
 		Name: c.Name, Known: c.Known, MinDuration: c.MinDuration, MaxDuration: c.MaxDuration, Audio: c.Audio,
 		Seed: c.Seed, FirstFrame: c.FirstFrame, Resolutions: make([]openapi.VideoResolution, 0, len(c.Resolutions)),
 		Ratios: make([]openapi.VideoRatio, 0, len(c.Ratios)), Prices: []openapi.VideoPrice{},
+		FrameRatios: make([]openapi.VideoRatio, 0, len(c.FrameRatios)),
 	}
 
 	for _, r := range c.Resolutions {
@@ -418,6 +419,10 @@ func videoCapabilities(model string) openapi.VideoModelCapabilities {
 
 	for _, r := range c.Ratios {
 		out.Ratios = append(out.Ratios, openapi.VideoRatio(r))
+	}
+
+	for _, r := range c.FrameRatios {
+		out.FrameRatios = append(out.FrameRatios, openapi.VideoRatio(r))
 	}
 
 	return out

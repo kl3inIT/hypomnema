@@ -50,7 +50,8 @@ export function defaults(link: VideoProviderLink): VideoForm {
 }
 
 // again is the form of "Make again" (row 5): the settings a generated video was asked with. Its first frame is not
-// kept, so it is chosen again.
+// kept, so it is chosen again. A ratio a Bot or the CLI left to the model stays Adaptive, Ark's own default (its
+// create-task reference, ratio), and a length left to it is the one Ark made.
 export function again(g: VideoGeneration, link: VideoProviderLink): VideoForm {
   const base = defaults(link)
 
@@ -58,12 +59,15 @@ export function again(g: VideoGeneration, link: VideoProviderLink): VideoForm {
     ...base,
     prompt: g.prompt,
     resolution: (g.resolution as VideoResolution | undefined) || base.resolution,
-    ratio: (g.ratio as VideoRatio | undefined) || base.ratio,
-    duration: g.duration === undefined ? base.duration : String(g.duration),
+    ratio: (g.ratio as VideoRatio | undefined) || leftToModel(link) || base.ratio,
+    duration: String(g.duration ?? g.video_seconds ?? base.duration),
     seed: g.requested_seed === undefined ? "" : String(g.requested_seed),
     audio: g.audio ?? base.audio,
   }
 }
+
+const leftToModel = (link: VideoProviderLink): VideoRatio | undefined =>
+  link.capabilities.ratios.includes("adaptive") ? "adaptive" : undefined
 
 export type Field = "prompt" | "resolution" | "ratio" | "duration" | "seed" | "audio" | "frame"
 
@@ -72,6 +76,8 @@ export type Field = "prompt" | "resolution" | "ratio" | "duration" | "seed" | "a
 export type Refusal = { field: Field; reason: string }
 
 const list = (xs: readonly string[]) => xs.join(", ")
+
+export const ratioName = (r: VideoRatio) => (r === "adaptive" ? "Adaptive" : r)
 
 function wholeNumber(text: string): number | undefined {
   return /^\d+$/.test(text.trim()) ? Number(text.trim()) : undefined
@@ -92,6 +98,11 @@ export function refusals(form: VideoForm, c: VideoModelCapabilities, frame?: Fra
 
   if (!c.ratios.includes(form.ratio)) {
     refuse("ratio", `${c.name} makes ${list(c.ratios)}, not ${form.ratio}.`)
+  } else if (frame && !c.frame_ratios.includes(form.ratio)) {
+    refuse(
+      "ratio",
+      `${c.name} keeps the first frame's ratio; choose ${list(c.frame_ratios.map(ratioName))}, not ${form.ratio}.`,
+    )
   }
 
   const seconds = wholeNumber(form.duration)
@@ -141,15 +152,38 @@ export function refusals(form: VideoForm, c: VideoModelCapabilities, frame?: Fra
 
 const megabytes = (bytes: number) => `${(bytes / (1 << 20)).toFixed(1)} MB`
 
-// tokensPerSecond is Ark's formula, width × height × 24 frames / 1024, at the resolution's 16:9 size (new-api
-// plugins/tasks/doubao/plugin.js:455-464; videogen.TokensPerSecond).
-const tokensPerSecond: Record<VideoResolution, number> = {
-  "480p": (854 * 480 * 24) / 1024,
-  "720p": (1280 * 720 * 24) / 1024,
-  "1080p": (1920 * 1080 * 24) / 1024,
+// sizes are Ark's width × height of each resolution and ratio for Seedance 2.5 (its create-task reference, "不同宽高比
+// 对应的宽高像素值"); Seedance 2.0 differs only at 480p 16:9 and 9:16 by a few pixels. Adaptive is sized at 16:9, as
+// Ark picks it only when the video is made.
+const sizes: Record<VideoResolution, Record<Exclude<VideoRatio, "adaptive">, [number, number]>> = {
+  "480p": {
+    "16:9": [854, 480],
+    "4:3": [752, 560],
+    "1:1": [640, 640],
+    "3:4": [560, 752],
+    "9:16": [480, 854],
+    "21:9": [992, 432],
+  },
+  "720p": {
+    "16:9": [1280, 720],
+    "4:3": [1112, 834],
+    "1:1": [960, 960],
+    "3:4": [834, 1112],
+    "9:16": [720, 1280],
+    "21:9": [1470, 630],
+  },
+  "1080p": {
+    "16:9": [1920, 1080],
+    "4:3": [1664, 1248],
+    "1:1": [1440, 1440],
+    "3:4": [1248, 1664],
+    "9:16": [1080, 1920],
+    "21:9": [2206, 946],
+  },
 }
 
-// Estimate is what a video will cost before it is asked (row 3): its tokens, and its dollars where the model's price
+// Estimate is what a video will cost before it is asked (row 3): its tokens by Ark's formula, width × height × 24
+// frames × seconds / 1024 (new-api plugins/tasks/doubao/plugin.js:455-464), and its dollars where the model's price
 // is known.
 export type Estimate = { tokens: number; usd?: number }
 
@@ -157,7 +191,8 @@ export function estimate(form: VideoForm, c: VideoModelCapabilities): Estimate |
   const seconds = wholeNumber(form.duration)
   if (seconds === undefined || seconds === 0) return undefined
 
-  const tokens = Math.round(tokensPerSecond[form.resolution] * seconds)
+  const [width, height] = sizes[form.resolution][form.ratio === "adaptive" ? "16:9" : form.ratio]
+  const tokens = Math.round((width * height * 24 * seconds) / 1024)
   const price = c.prices.find((p) => p.resolution === form.resolution)
 
   return price ? { tokens, usd: (price.usd_per_million_tokens * tokens) / 1e6 } : { tokens }

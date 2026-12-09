@@ -22,6 +22,10 @@ type Capabilities struct {
 	Known       bool
 	Resolutions []string
 	Ratios      []string
+	// FrameRatios are the ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes
+	// only adaptive (Ark's Seedance 2.5 guide, 2.5_compatibility: InvalidParameter.TaskTypeConstraint after the task
+	// is made, so after it is paid for). Ratios when it takes them all.
+	FrameRatios []string
 	MinDuration int
 	MaxDuration int
 	// Audio says it makes a sound track (generate_audio); Seed that it takes a seed; FirstFrame that it starts from
@@ -96,7 +100,7 @@ var models = map[string]Capabilities{
 	},
 	"doubao-seedance-2-5-260628": {
 		Name: "Seedance 2.5", Resolutions: Resolutions, MinDuration: 4, MaxDuration: MaxDuration, Audio: true,
-		USDPerMillion: seedance25Prices,
+		USDPerMillion: seedance25Prices, FrameRatios: []string{"adaptive"},
 	},
 }
 
@@ -105,12 +109,15 @@ func CapabilitiesOf(model string) Capabilities {
 	c, ok := models[model]
 	if !ok {
 		return Capabilities{
-			Name: model, Resolutions: Resolutions, Ratios: Ratios, MinDuration: MinDuration, MaxDuration: MaxDuration,
-			Audio: true, Seed: true, FirstFrame: true,
+			Name: model, Resolutions: Resolutions, Ratios: Ratios, FrameRatios: Ratios, MinDuration: MinDuration,
+			MaxDuration: MaxDuration, Audio: true, Seed: true, FirstFrame: true,
 		}
 	}
 
 	c.Known, c.Ratios, c.Seed, c.FirstFrame = true, Ratios, true, true
+	if c.FrameRatios == nil {
+		c.FrameRatios = Ratios
+	}
 
 	return c
 }
@@ -132,9 +139,13 @@ func (c Capabilities) refuse(model string, req Request) error {
 		why = "takes no seed"
 	case !c.FirstFrame && slices.ContainsFunc(req.Images, func(i Image) bool { return i.Role == RoleFirstFrame }):
 		why = "does not start from an image"
+	case req.Ratio != "" && !slices.Contains(c.FrameRatios, req.Ratio) && slices.ContainsFunc(req.Images, framed):
+		why = fmt.Sprintf("keeps the first frame's ratio: ask %s, not %s", strings.Join(c.FrameRatios, ", "), req.Ratio)
 	default:
 		return nil
 	}
 
 	return fmt.Errorf("%w: %s (%s) %s", ErrInvalid, c.Name, model, why)
 }
+
+func framed(i Image) bool { return i.Role == RoleFirstFrame || i.Role == RoleLastFrame }

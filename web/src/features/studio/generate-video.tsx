@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Sparkles } from "lucide-react"
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
 
 import "@/api/client"
 import {
@@ -53,6 +53,7 @@ import {
   refusals,
   request,
   tokenCount,
+  ratioName,
   type Field as FormField,
   type Frame,
   type VideoForm,
@@ -120,16 +121,6 @@ export function GenerateVideo({
   )
 }
 
-const ratioNames: Record<VideoRatio, string> = {
-  "16:9": "16:9",
-  "9:16": "9:16",
-  "4:3": "4:3",
-  "3:4": "3:4",
-  "1:1": "1:1",
-  "21:9": "21:9",
-  adaptive: "Adaptive",
-}
-
 // firstReady is the provider a form starts on: the one asked, else the first that is ready, else the first.
 function firstReady(links: VideoProviderLink[], asked?: string) {
   return (
@@ -176,21 +167,51 @@ function Form({
   const set = <K extends keyof VideoForm>(key: K, value: VideoForm[K]) =>
     setForm((f) => ({ ...f, [key]: value }))
 
+  // An image being read is not yet the frame: Generate waits for it rather than send without it, and only the last
+  // image chosen becomes the frame.
+  const [reading, setReading] = useState(false)
+  const chosen = useRef(0)
+  const [sending, setSending] = useState(false)
+  const blocked =
+    reading ||
+    sending ||
+    generate.isPending ||
+    form.prompt.trim() === "" ||
+    refused.length > 0 ||
+    unreadable !== undefined ||
+    notReady !== undefined
+
   async function choose(file: File) {
+    const turn = ++chosen.current
     setUnreadable(undefined)
+    setFrame(undefined)
+    setReading(true)
     try {
       const bitmap = await createImageBitmap(file)
-      setFrame({ file, width: bitmap.width, height: bitmap.height })
+      if (turn === chosen.current) setFrame({ file, width: bitmap.width, height: bitmap.height })
       bitmap.close()
     } catch {
-      setFrame(undefined)
-      setUnreadable(`${file.name} could not be read as an image.`)
+      if (turn === chosen.current) setUnreadable(`${file.name} could not be read as an image.`)
+    } finally {
+      if (turn === chosen.current) setReading(false)
     }
   }
 
+  function remove() {
+    chosen.current++
+    setReading(false)
+    setFrame(undefined)
+  }
+
   async function submit() {
-    const image = frame ? { mime: frame.file.type, base64: await base64(frame.file) } : undefined
-    generate.mutate({ body: request(form, c, image) })
+    if (blocked) return
+    setSending(true)
+    try {
+      const image = frame ? { mime: frame.file.type, base64: await base64(frame.file) } : undefined
+      generate.mutate({ body: request(form, c, image) })
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -241,12 +262,13 @@ function Form({
                   The first frame of the video made before is not kept; choose it again.
                 </FieldDescription>
               )}
+              {reading && <FieldDescription>Reading the image…</FieldDescription>}
               <FieldError>{reason("frame") ?? unreadable}</FieldError>
             </Field>
           )}
           {c.first_frame && frame && (
             <div className="-mt-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => setFrame(undefined)}>
+              <Button type="button" variant="ghost" size="sm" onClick={remove}>
                 Remove the image
               </Button>
             </div>
@@ -308,7 +330,7 @@ function Form({
             >
               {c.ratios.map((r) => (
                 <ToggleGroupItem key={r} value={r}>
-                  {ratioNames[r]}
+                  {ratioName(r)}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
@@ -390,17 +412,11 @@ function Form({
         <Button
           type="submit"
           form={formId}
-          focusableWhenDisabled={generate.isPending}
-          disabled={
-            generate.isPending ||
-            form.prompt.trim() === "" ||
-            refused.length > 0 ||
-            unreadable !== undefined ||
-            notReady !== undefined
-          }
+          focusableWhenDisabled={generate.isPending || sending}
+          disabled={blocked}
         >
-          {generate.isPending ? <Spinner data-icon="inline-start" /> : <Sparkles />}
-          {generate.isPending ? "Asking…" : "Generate"}
+          {generate.isPending || sending ? <Spinner data-icon="inline-start" /> : <Sparkles />}
+          {generate.isPending || sending ? "Asking…" : "Generate"}
         </Button>
       </DialogFooter>
     </>

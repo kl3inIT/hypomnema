@@ -1395,6 +1395,10 @@ export type VideoModelCapabilities = {
   known: boolean;
   resolutions: Array<VideoResolution>;
   ratios: Array<VideoRatio>;
+  /**
+   * The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
+   */
+  frame_ratios: Array<VideoRatio>;
   min_duration: number;
   max_duration: number;
   /**

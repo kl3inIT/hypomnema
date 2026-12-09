@@ -11733,10 +11733,13 @@ type VideoModelCapabilities struct {
 	Audio bool `json:"audio"`
 
 	// FirstFrame Whether it starts from an image.
-	FirstFrame  bool `json:"first_frame"`
-	Known       bool `json:"known"`
-	MaxDuration int  `json:"max_duration"`
-	MinDuration int  `json:"min_duration"`
+	FirstFrame bool `json:"first_frame"`
+
+	// FrameRatios The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
+	FrameRatios []VideoRatio `json:"frame_ratios"`
+	Known       bool         `json:"known"`
+	MaxDuration int          `json:"max_duration"`
+	MinDuration int          `json:"min_duration"`
 
 	// Name The model's name for people, such as Seedance 2.5; the model when unknown.
 	Name string `json:"name"`
