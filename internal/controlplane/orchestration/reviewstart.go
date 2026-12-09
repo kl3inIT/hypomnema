@@ -559,6 +559,18 @@ func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int
 	}
 }
 
+// ReviewSpec is the first round's spec of the review the control plane starts for pull request pr at head: the spec
+// of Task origin, which the change was made from. The reviewer eval (evals/reviewer) plays it as written here.
+func ReviewSpec(pr, head, origin, spec string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Review pull request: %s\nHead: %s\n\n", pr, head)
+	b.WriteString("The control plane started this review: the pull request's checks are green at this head.\n\n")
+	fmt.Fprintf(&b, "## The spec the change was made from (Task %s)\n\n%s\n", origin, strings.TrimSpace(spec))
+
+	return b.String()
+}
+
 // reviewTask is the reviewer Task of author's pull request pr at head, with the spec the `review` reference has the
 // coordinator write (steps 3 and 7). Its last verdict on another head, if any, makes it a later round.
 func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, head string,
@@ -568,9 +580,7 @@ func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, he
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "Review pull request: %s\nHead: %s\n\n", pr, head)
-	b.WriteString("The control plane started this review: the pull request's checks are green at this head.\n\n")
-	fmt.Fprintf(&b, "## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
+	b.WriteString(ReviewSpec(pr, head, origin.ID, origin.Spec))
 
 	kind := author.Kind
 	if kind == "quick" {
