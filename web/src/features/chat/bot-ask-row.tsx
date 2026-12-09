@@ -45,9 +45,10 @@ function forwardText(from: string, to: string, ask: ChatBotAsk) {
 export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   const nameOf = useBotNames()
   const put = useComposerPut()
-  const [forwardedState, setForwardedState] = useState<ChatBotAsk["state"] | null>(null)
+  const [forwardedText, setForwardedText] = useState<string | null>(null)
   const isMain = useBots().data?.find((b) => b.id === ask.to_bot)?.main_chat === chat
-  const forwarded = forwardedState === ask.state
+  const text = forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask)
+  const forwarded = forwardedText === text
   const asking = chat === ask.from_chat
   // A line in neither chat of the ask is its notice in the asked Bot's main chat (issue #2454).
   const notice = !asking && chat !== ask.work_chat
@@ -133,8 +134,8 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   size="xs"
                   disabled={forwarded}
                   onClick={() => {
-                    put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask))
-                    setForwardedState(ask.state)
+                    put(text)
+                    setForwardedText(text)
                   }}
                 >
                   <Forward aria-hidden className="size-3.25" />

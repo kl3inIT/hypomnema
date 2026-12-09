@@ -20,8 +20,8 @@ type ChatMessagesBeforeParams struct {
 	Lim    int64
 }
 
-// A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll). The control-plane
-// lines pi is never given are left out (the ask's row and notice, issue #2454, and run_custody.go's run-transfer
+// A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll). The control-plane wake-ups
+// pi is never given are left out (the ask's row and notice, issue #2454, and run_custody.go's run-transfer
 // lines): they share one shape, kept as the filter so a notice whose ask was deleted stays hidden.
 func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBeforeParams) ([]ChatMessage, error) {
 	rows, err := q.db.QueryContext(ctx, chatMessagesBefore, arg.ChatID, arg.Seq, arg.Lim)
