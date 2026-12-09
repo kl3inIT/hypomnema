@@ -44,7 +44,7 @@ test("a host's SSH keys page is its product's", () => {
 test("the SSH address and host key are asked for only over SSH", () => {
   const https = { ...formOf(), repo: "owner/app", name: "app", sshUrl: "typed then left" }
   expect(repoSchema.safeParse(https).success).toBe(true)
-  expect(bodyOf(https)).toEqual({ repo: "owner/app" })
+  expect(bodyOf(https)).toEqual({ repo: "owner/app", merge_outside_on_correct: false })
 
   const ssh = { ...https, over: "ssh" as const, sshUrl: "https://host/x.git" }
   const errors = repoSchema.safeParse(ssh).error?.issues.map((issue) => issue.path[0])
@@ -63,6 +63,7 @@ test("the SSH address and host key are asked for only over SSH", () => {
     connection: "work",
     ssh_url: "git@host:team/app.git",
     ssh_host_key: hostKey,
+    merge_outside_on_correct: false,
   })
 })
 
@@ -75,6 +76,7 @@ test("a registered repository is named again as the server took it", () => {
       host: "git.company.example",
       path: "team/app",
       review_status: false,
+      merge_outside_on_correct: false,
       created_at,
     }),
   ).toEqual({
@@ -85,6 +87,7 @@ test("a registered repository is named again as the server took it", () => {
     sshUrl: "",
     sshHostKey: "",
     reviewStatus: "off",
+    mergeOutside: "off",
   })
   expect(
     bodyOf(
@@ -93,11 +96,13 @@ test("a registered repository is named again as the server took it", () => {
         host: "git.company.example",
         path: "team/app",
         review_status: true,
+        merge_outside_on_correct: true,
         created_at,
       }),
     ),
   ).toEqual({
     repo: "https://git.company.example/team/app",
     review_status: true,
+    merge_outside_on_correct: true,
   })
 })

@@ -63,6 +63,9 @@ type ReviewStatusHost struct {
 	// Review posts a verdict's summary and line comments on a GitHub pull request (issue #2262), with the GitHub
 	// App's token; ErrCannotFollow when the App does not cover its repository. Nil posts none.
 	Review func(ctx context.Context, c ReviewComments) error
+	// AutoMerge turns the host's auto-merge on or off for a pull request no worker made (issue #2510), with the
+	// GitHub App's token on GitHub; ErrCannotFollow when it holds none. Nil turns none on.
+	AutoMerge func(ctx context.Context, a AutoMergeChange) (githost.AutoMergeResult, error)
 }
 
 // fullSHA is a whole commit SHA, lowercase hex, as a host names a head.
@@ -451,8 +454,14 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		return statusUnfollowed, nil
 	}
 
+	// Auto-merge goes before the status: a status that passes the head may let the host merge it at once.
+	merge, err := s.outsideAutoMerge(ctx, q, host, kind, request, row, st, task)
+	if err != nil {
+		return "", err
+	}
+
 	// The comments go first: a status posted is not posted again, and comments that failed are tried on the next pass.
-	if err := postReviewComments(ctx, host, kind, row, request, head, task); err != nil {
+	if err := postReviewComments(ctx, host, kind, row, request, head, task, merge); err != nil {
 		return "", err
 	}
 	state, description := reviewStatusOf(kind, row.Reason, task)
@@ -499,10 +508,10 @@ func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.
 	return state, reason + ": " + finding
 }
 
-// postReviewComments posts a verdict's comments on a GitHub pull request; a repository the GitHub App does not cover
-// gets none.
+// postReviewComments posts a verdict's comments on a GitHub pull request, with merge, what was done of its auto-merge,
+// in its summary; a repository the GitHub App does not cover gets none.
 func postReviewComments(ctx context.Context, host ReviewStatusHost, kind githost.Kind, row store.ReviewStatus,
-	request githost.Request, head string, task store.Task,
+	request githost.Request, head string, task store.Task, merge string,
 ) error {
 	switch {
 	case host.Review == nil || kind != githost.GitHub || !reviewerProfile(task.Profile):
@@ -511,7 +520,10 @@ func postReviewComments(ctx context.Context, host ReviewStatusHost, kind githost
 		return nil
 	}
 
-	err := host.Review(ctx, reviewCommentsOf(row.PullRequest, request, head, row.Reason, task))
+	c := reviewCommentsOf(row.PullRequest, request, head, row.Reason, task)
+	c.Summary = withAutoMerge(c.Summary, merge)
+
+	err := host.Review(ctx, c)
 	if errors.Is(err, ErrCannotFollow) {
 		return nil
 	}

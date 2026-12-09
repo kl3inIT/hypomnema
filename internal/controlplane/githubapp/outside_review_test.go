@@ -18,22 +18,35 @@ import (
 
 // reviewHost is the follower's status host over the fake GitHub (issue #2262): it reads each pull request's head as
 // heads says, records the statuses posted, and posts a review's comments with the App, as the control plane wires it.
+// When gh is set, a read says auto-merge is armed as gh has it, and armed records, for each status posted, the head
+// auto-merge was armed for then (issue #2510).
 type reviewHost struct {
 	heads  map[int]githost.RequestState
 	posted []orchestration.ReviewStatus
+	gh     *githubapptest.GitHub
+	armed  []string
 }
 
 func (h *reviewHost) host(app *githubapp.App) orchestration.ReviewStatusHost {
 	return orchestration.ReviewStatusHost{
 		Read: func(_ context.Context, _ githost.Kind, r githost.Request) (githost.RequestState, error) {
-			return h.heads[r.Number], nil
+			st := h.heads[r.Number]
+			if h.gh != nil {
+				st.AutoMerge = h.gh.AutoMerge() != ""
+			}
+
+			return st, nil
 		},
 		Post: func(_ context.Context, s orchestration.ReviewStatus) error {
 			h.posted = append(h.posted, s)
+			if h.gh != nil {
+				h.armed = append(h.armed, h.gh.AutoMerge())
+			}
 
 			return nil
 		},
-		Review: app.PostReview,
+		Review:    app.PostReview,
+		AutoMerge: app.AutoMerge,
 	}
 }
 

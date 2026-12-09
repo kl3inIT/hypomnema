@@ -11916,7 +11916,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, review_status, created_at]
+      required: [name, host, path, review_status, merge_outside_on_correct, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -11943,6 +11943,12 @@ components:
             Whether the control plane posts its review commit status on pull or merge requests of this repository
             (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their
             verdicts.
+        merge_outside_on_correct:
+          type: boolean
+          description: >-
+            Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
+            of its current head is correct (issue #2510), when the repository requires checks and the pull request is
+            not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
         bot:
           type: string
           description: >-
@@ -12040,6 +12046,12 @@ components:
           description: >-
             Whether the control plane posts its review commit status on pull or merge requests of this repository
             (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing
+            repository on the same host keeps its setting.
+        merge_outside_on_correct:
+          type: boolean
+          description: >-
+            Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
+            of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing
             repository on the same host keeps its setting.
     NodeList:
       type: object

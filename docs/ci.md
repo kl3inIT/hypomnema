@@ -95,6 +95,21 @@ pipeline stage; when enabled on GitLab it posts `review`). When off, reviews of 
 and record their verdicts for the Run and coordinator Bot, while no pending, success, or failed status
 is posted; a head no worker made is not reviewed and gets no comment.
 
+A pull request no worker made can be merged by its host once its current head is reviewed `correct`
+(`hypomnema repos set <name> --merge-outside-on-correct on|off`, API `merge_outside_on_correct`, the web
+Repositories form; issue #2510; off by default, and it needs the review status on). Before posting the
+passing status, the control plane turns the host's auto-merge on for that head (GitHub with the owner's
+App, pinned with `expectedHeadOid`; GitLab "merge when the pipeline succeeds" with the Connection's
+token); the host then merges it once its required checks pass, and the control plane never merges it.
+It does so only when the repository allows auto-merge and requires checks (a ruleset's
+`required_status_checks` or the branch protection's required checks on the base; on GitLab "Pipelines
+must succeed" and a pipeline on the merge request), and never for a draft; otherwise the review summary
+says why it was not turned on. GitHub refuses auto-merge on a pull request whose checks passed already
+("clean status"), so it works best with `hypomnema/review` required on the base. Any other status of
+the pull request (a new head waiting for its review, a verdict other than `correct`) turns auto-merge
+off. Once on, the review's Run waits for the pull request and gets its merged or closed event, as a
+worker's Run does.
+
 Each verdict also goes on the GitHub pull request, posted by the control plane with the App's token from
 the reviewer Task's result, for every reviewed pull request: one summary comment, found by its `<!--
 hypomnema-review -->` marker and edited in place on each new review, and one review holding a line

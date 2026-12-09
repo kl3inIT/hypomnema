@@ -65,6 +65,17 @@ func reviewCommentsOf(pr string, r githost.Request, head, verdict string, task s
 	}
 }
 
+// withAutoMerge puts what was done of a pull request's auto-merge (issue #2510) right under a summary's heading line.
+func withAutoMerge(summary, merge string) string {
+	if merge == "" {
+		return summary
+	}
+
+	heading, rest, _ := strings.Cut(summary, "\n\n")
+
+	return heading + "\n\n" + merge + "\n\n" + rest
+}
+
 // cutText is s cut to at most n bytes, at a rune's edge, saying so.
 func cutText(s string, n int) string {
 	if len(s) <= n {

@@ -3784,6 +3784,10 @@ export type Repo = {
    */
   review_status: boolean;
   /**
+   * Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
+   */
+  merge_outside_on_correct: boolean;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
@@ -3861,6 +3865,10 @@ export type NewRepo = {
    * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
    */
   review_status?: boolean;
+  /**
+   * Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+   */
+  merge_outside_on_correct?: boolean;
 };
 
 export type NodeList = {

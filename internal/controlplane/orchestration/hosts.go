@@ -55,6 +55,9 @@ type Repo struct {
 	// ReviewStatus reports whether the control plane posts its review commit
 	// status on pull or merge requests of this repository (issue #2265).
 	ReviewStatus bool
+	// MergeOutsideOnCorrect reports whether the control plane turns the host's auto-merge on for a pull request no
+	// worker made once its current head is reviewed correct (issue #2510).
+	MergeOutsideOnCorrect bool
 	// Bot is the id of the Bot that owns its work (issue #1334; botrepos.go), empty for none: a Run on it goes to that
 	// Bot's chat. Filled by ListRepos.
 	Bot       string
@@ -225,9 +228,10 @@ func (s *Service) KindOfHost(ctx context.Context, host string) (githost.Kind, bo
 // work on it uses; sshURL, when given, is where the node clones it from over
 // SSH instead of HTTPS (issue #625), and sshHostKey the host's public keys,
 // as ssh-keyscan prints them, which it must then be given: the node trusts
-// the host under them alone, never on first use.
+// the host under them alone, never on first use. reviewStatus and
+// mergeOutside, when nil, keep what a name registered on the same host had.
 func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, sshURL, sshHostKey string,
-	reviewStatus *bool,
+	reviewStatus, mergeOutside *bool,
 ) (Repo, error) {
 	if !repoNamePattern.MatchString(name) {
 		return Repo{}, fmt.Errorf("%w: a repository's name is lower-case letters, digits, dots and dashes", ErrInvalid)
@@ -273,19 +277,25 @@ func (s *Service) AddRepo(ctx context.Context, name, repo, base, connection, ssh
 			}
 		}
 
-		enabled := host.Kind != githost.GitLab
-		if reviewStatus != nil {
-			enabled = *reviewStatus
-		} else if existing, err := q.GetRepo(ctx, name); err == nil && existing.Host == parsed.Host {
-			enabled = existing.ReviewStatus != 0
+		enabled, merge := host.Kind != githost.GitLab, false
+		if existing, err := q.GetRepo(ctx, name); err == nil && existing.Host == parsed.Host {
+			enabled, merge = existing.ReviewStatus != 0, existing.MergeOutsideOnCorrect != 0
 		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("reading repository %s: %w", name, err)
+		}
+
+		if reviewStatus != nil {
+			enabled = *reviewStatus
+		}
+
+		if mergeOutside != nil {
+			merge = *mergeOutside
 		}
 
 		return q.UpsertRepo(ctx, store.UpsertRepoParams{
 			Name: name, Host: parsed.Host, Path: parsed.Path, Base: nullString(base),
 			Connection: nullString(connection), SshUrl: nullString(sshURL), SshHostKey: nullString(sshHostKey),
-			ReviewStatus: boolInt(enabled), Now: now,
+			ReviewStatus: boolInt(enabled), MergeOutsideOnCorrect: boolInt(merge), Now: now,
 		})
 	})
 	if err != nil {
@@ -351,7 +361,7 @@ func repoFromRow(r store.Repo) Repo {
 	return Repo{
 		Name: r.Name, Host: r.Host, Path: r.Path, Base: r.Base.String, Connection: r.Connection.String,
 		SSHURL: r.SshUrl.String, SSHHostKey: r.SshHostKey.String, ReviewStatus: r.ReviewStatus != 0,
-		CreatedAt: millis(r.CreatedAt),
+		MergeOutsideOnCorrect: r.MergeOutsideOnCorrect != 0, CreatedAt: millis(r.CreatedAt),
 	}
 }
 

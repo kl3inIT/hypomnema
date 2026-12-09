@@ -8805,6 +8805,9 @@ type NewRepo struct {
 	// Connection The label of a Connection of the repository's host.
 	Connection *string `json:"connection,omitempty"`
 
+	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+	MergeOutsideOnCorrect *bool `json:"merge_outside_on_correct,omitempty"`
+
 	// Repo owner/name on GitHub, or the URL of a repository on a known host.
 	Repo string `json:"repo"`
 
@@ -9512,8 +9515,11 @@ type Repo struct {
 	Connection *string   `json:"connection,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Host       string    `json:"host"`
-	Name       string    `json:"name"`
-	Path       string    `json:"path"`
+
+	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
+	MergeOutsideOnCorrect bool   `json:"merge_outside_on_correct"`
+	Name                  string `json:"name"`
+	Path                  string `json:"path"`
 
 	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
 	ReviewStatus bool `json:"review_status"`
