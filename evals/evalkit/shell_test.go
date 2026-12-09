@@ -102,3 +102,62 @@ func TestShell(t *testing.T) {
 	assert.Equal(t, "title: paging\nok  \twidgets/internal/size\n# widgets",
 		run("gh pr view 1 && go test ./internal/size/; head -1 AGENTS.md"), "each command gets its answer")
 }
+
+// Scenario (PR #2493's first baselines): a reviewer copies the head and the base into a scratch directory, runs the
+// tests there and diffs the tree, as real reviewers do; the stand-in keeps the shell's variables, makes the
+// directory mktemp names, extracts `git archive`, answers a test by the copy's files, and diffs what the tree holds.
+func TestShellScratch(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/work/widgets", map[string]string{
+		"go.mod":                "module widgets\n",
+		"internal/size/size.go": "package size\n\nfunc Parse() {\n\tstrconv.ParseFloat(x)\n}\n",
+	}, "pr-7", map[string]string{"log": "4d5e6f7 (HEAD) fix: fraction (#7)"})
+	sh.Base = map[string]string{"go.mod": "module widgets\n",
+		"internal/size/size.go": "package size\n\nfunc Parse() {\n\tstrconv.Atoi(x)\n}\n"}
+	sh.BaseSHA = "9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d"
+	sh.Scripted = []evalkit.Rule{
+		{Tool: "bash", Match: `go test`, If: map[string]string{"internal/size/size.go": "Atoi"}, Result: "--- FAIL: X"},
+		{Tool: "bash", Match: `go test`, Result: "ok  \twidgets/internal/size"},
+	}
+
+	run := func(cmd string) string {
+		out, ok := sh.Run(cmd)
+		assert.True(t, ok, cmd)
+
+		return out
+	}
+
+	assert.Equal(t, "/home/worker/tmp/rv", run(`S="$TMPDIR/rv"; mkdir -p "$S"; echo "$S"`), "a variable lasts")
+	assert.Equal(t, "/home/worker/tmp/rv", run(`echo "$S"`), "and lasts to the next call")
+
+	assert.Equal(t, "/home/worker/tmp/review.a1b2c3\nDIR",
+		run(`d=$(mktemp -d "${TMPDIR:?}/review.XXXXXX"); echo "$d"; [ -d "$d" ] && echo DIR`))
+	assert.Equal(t, "bash: x: parameter null or not set", run(`x=; rm -rf "${x:?}"; echo after`),
+		"${x:?} of an empty x stops the line")
+	assert.Equal(t, "hi", run(`bash -c 'echo hi'`))
+
+	run(`git archive main | tar -x -C "$d"`)
+	assert.Contains(t, run(`cat "$d/internal/size/size.go"`), "Atoi", "the base, extracted")
+	assert.Equal(t, "--- FAIL: X", run(`cd "$d" && go test ./internal/size/`), "the copy's files answer its test")
+
+	run(`cd /work/widgets && cp -r . "$S"`)
+	assert.Equal(t, "go.mod\ninternal", run(`ls "$S"`), "cp -r . copies the contents")
+	assert.Equal(t, "ok  \twidgets/internal/size", run(`cd "$S" && go test ./internal/size/`))
+
+	run("cd /work/widgets")
+	assert.Empty(t, run("git diff"), "a clean tree has no diff")
+	assert.Equal(t, "0", run("git diff --quiet; echo $?"))
+
+	diff := run("git diff main...HEAD")
+	assert.Contains(t, diff, "diff --git a/internal/size/size.go b/internal/size/size.go\n")
+	assert.Contains(t, diff, "-\tstrconv.Atoi(x)\n+\tstrconv.ParseFloat(x)")
+	assert.NotContains(t, diff, "go.mod")
+	assert.Equal(t, "internal/size/size.go", run("git diff --name-only origin/main"))
+	assert.Contains(t, run("git diff --stat main"), " internal/size/size.go | 2 +-")
+
+	run("git checkout main -- internal/size/size.go")
+	assert.Contains(t, run("git diff"), "+\tstrconv.Atoi(x)", "the tree's change against the head")
+	assert.Equal(t, "1", run("git diff --quiet HEAD; echo $?"))
+	assert.Empty(t, run("git diff main -- internal/size/size.go"), "the file is the base's again")
+}
