@@ -109,6 +109,30 @@ func TestTheCoordinatorAnswersAReferenceBackedOptionItself(t *testing.T) {
 		"pstack skills/principle-never-block-on-the-human/SKILL.md:9-15")
 }
 
+// Scenario (issue #2516): when a worker or Bot gets something wrong, the fix starts as a case in the matching eval
+// built from the real Run with names replaced, and a prompt-surface change is kept only when that case and the rest
+// pass on every routed model. The coordinator skill says it once, and docs/role-routing.md names its sources.
+func TestTheCoordinatorTurnsAFailureIntoAnEvalCase(t *testing.T) {
+	t.Parallel()
+
+	all := strings.Join(slices.Collect(maps.Values(coordinatorText(t))), "\n")
+
+	for _, once := range []string{
+		"When a worker or Bot gets something wrong, start the fix as a case in the matching eval",
+		"keep a prompt-surface change only when that case and the rest pass on every routed model.",
+	} {
+		assert.Equal(t, 1, strings.Count(all, once), once)
+	}
+
+	raw, err := os.ReadFile("../../../docs/role-routing.md")
+	require.NoError(t, err)
+
+	row := sourceRow(string(raw), `"When a worker or Bot gets something wrong …"`)
+	assert.Contains(t, row, "prompt-audit.md:146")
+	assert.Contains(t, row, "evals/*.eval.ts")
+	assert.Contains(t, row, "t3code")
+}
+
 func sourceRow(doc, rule string) string {
 	for line := range strings.SplitSeq(doc, "\n") {
 		if strings.Contains(line, rule) {
