@@ -155,9 +155,17 @@ const financeLines = [
 
 async function fakeServer(
   page: Page,
-  extra: { lines?: Record<string, object[]>; chats?: { id: string; bot: string }[] } = {},
+  extra: {
+    lines?: Record<string, object[]>
+    chats?: { id: string; bot: string }[]
+    botsDelay?: number
+    names?: Record<string, string>
+  } = {},
 ) {
-  const bots = [bot("coordinator", 0), bot("analyst", 1), bot("finance", 2)]
+  const bots = [bot("coordinator", 0), bot("analyst", 1), bot("finance", 2)].map((b) => ({
+    ...b,
+    name: extra.names?.[b.id] ?? b.name,
+  }))
   const chats = [
     chat("cht_coordinator", "coordinator", "Plans"),
     chat("cht_analyst", "analyst", "Monthly summary"),
@@ -227,6 +235,8 @@ async function fakeServer(
         return json({ data: of ? chats.filter((c) => c.bot === of) : chats })
       }
       case "/bots":
+        if (extra.botsDelay) await new Promise((r) => setTimeout(r, extra.botsDelay))
+
         return json({ data: bots })
       case "/tools":
         return json({ data: toolFamilies })
@@ -533,4 +543,41 @@ test("the asked Bot's main chat shows the ask and forwards it to the composer", 
     "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
   )
   await shot(page, "bot-ask-forwarded")
+})
+
+// Scenario (issue #2454): the Bots are read after the chat's lines, so the row first names a Bot by its id and later by
+// its long name; the question then runs past two lines and gets its toggle.
+test("a question that grows when the Bot names arrive gets its Show more", async ({ page }) => {
+  const longName = `Finance ${"desk ".repeat(50)}`.trim()
+  // Two lines with the id, so the clamped box keeps its height when the long name pushes the text past them.
+  const wide = (page.viewportSize()?.width ?? 0) > 600
+  const question = wide
+    ? "What was the revenue in November, by region, against the revised Q4 forecast, and which invoices are still open?"
+    : "What was the November revenue, by region, against the plan?"
+  await fakeServer(page, {
+    botsDelay: 4000,
+    names: { finance: longName },
+    lines: {
+      cht_analyst: [
+        {
+          seq: 2,
+          chat_id: "cht_analyst",
+          role: "system",
+          kind: "wake",
+          text: `Asked finance: ${question}`,
+          display_text: `Asked finance: ${question}`,
+          bot_ask: askCard({ id: "ask_late", state: "pending", question }, "cht_work_3"),
+          created_at: ago(30),
+        },
+      ],
+    },
+  })
+  await page.goto("/chats/cht_analyst")
+
+  const row = page.getByRole("note", { name: /^Asked .*: waiting$/ })
+  await expect(row).toContainText(question)
+  await expect(row).not.toContainText("desk")
+  await expect(row.getByRole("button", { name: "Show more" })).toHaveCount(0)
+  await expect(row).toContainText("desk", { timeout: 15_000 })
+  await expect(row.getByRole("button", { name: "Show more" })).toBeVisible()
 })

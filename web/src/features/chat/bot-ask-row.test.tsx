@@ -9,9 +9,12 @@ import { ComposerPutContext } from "./composer-put-context"
 import { chatItems, chatReducer, emptyChat } from "./chat-state"
 
 const mainChat = vi.hoisted(() => ({ current: "cht_main" }))
+const names = vi.hoisted(() => ({
+  current: { bot_a: "Ann", bot_b: "Bao" } as Record<string, string>,
+}))
 
 vi.mock("@/features/bots/use-bots", () => ({
-  useBotNames: () => (id: string) => ({ bot_a: "Ann", bot_b: "Bao" })[id] ?? id,
+  useBotNames: () => (id: string) => names.current[id] ?? id,
   useBots: () => ({ data: [{ id: "bot_b", main_chat: mainChat.current }] }),
 }))
 vi.mock("@tanstack/react-router", () => ({
@@ -150,6 +153,34 @@ describe("expanding what is cut", () => {
     expect(text).not.toHaveClass("truncate")
     await userEvent.click(screen.getByRole("button", { name: "Show less of the notice" }))
     expect(text).toHaveClass("truncate")
+  })
+
+  test("a question that grows past two lines when the Bot names arrive gets the toggle", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return (this.textContent ?? "").length > 60 ? 80 : 40
+    })
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(40)
+    names.current = {}
+    const m = line("cht_a", "pending")
+    const view = () => (
+      <ChatItemView
+        item={chatItems(chatReducer(emptyChat, { type: "message", message: m }))[0]!}
+        working={false}
+        botName="Ann"
+      />
+    )
+    const { rerender } = render(view())
+    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument()
+
+    try {
+      names.current = { bot_b: "Bao, who keeps the books of the whole company" }
+      rerender(view())
+      expect(await screen.findByRole("button", { name: "Show more" })).toBeInTheDocument()
+    } finally {
+      names.current = { bot_a: "Ann", bot_b: "Bao" }
+    }
   })
 
   test("a short notice line has no toggle", () => {
