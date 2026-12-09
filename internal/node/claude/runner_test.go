@@ -564,10 +564,11 @@ func TestWorkerRunsToSuccess(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "the spec with the token is gone once the worker runs")
 }
 
-// Scenario (issue #2262, acceptance 4): a fork's review runs none of the pull request's code. Its Claude Code worker
-// has no shell and no tool that edits, on top of what every worker is denied; it still reads with Read, Grep and
-// Glob.
-func TestAReadOnlyReviewHasNoShell(t *testing.T) {
+// Scenario (issue #2477, rows 1, 2 and 6): a fork's review on a public repository keeps its shell (Bash is not
+// denied wholesale) so gh works, denies every code-running command from claude-code-action's untrusted-pr.ts plus
+// git push via --disallowedTools, and keeps edit/write tools off. A non-read-only reviewer (worker's own PR review or
+// private-repo fork review) keeps the full tools.
+func TestAReadOnlyReviewHasShellWithDenyList(t *testing.T) {
 	t.Parallel()
 
 	g := newRig(t, "success")
@@ -577,8 +578,49 @@ func TestAReadOnlyReviewHasNoShell(t *testing.T) {
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
 	r.wait(t)
 
-	assert.Contains(t, g.file("argv.txt"), "--disallowedTools AskUserQuestion,Task,Agent,WebSearch,WebFetch,"+
-		"Bash,BashOutput,KillShell,Edit,MultiEdit,Write,NotebookEdit")
+	argv := g.file("argv.txt")
+	_, after, ok := strings.Cut(argv, "--disallowedTools ")
+	require.True(t, ok, "expected --disallowedTools in argv: %s", argv)
+	rawDenied, _, _ := strings.Cut(after, " ")
+	denied := strings.Split(rawDenied, ",")
+
+	assert.NotContains(t, denied, "Bash", "a fork's review keeps its shell")
+	assert.NotContains(t, denied, "BashOutput", "a fork's review keeps its shell")
+	assert.NotContains(t, denied, "KillShell", "a fork's review keeps its shell")
+
+	for _, tool := range []string{"Edit", "MultiEdit", "Write", "NotebookEdit"} {
+		assert.Contains(t, denied, tool, "edit tool %s must stay off", tool)
+	}
+
+	wantCommands := []string{
+		"bun", "bunx", "deno", "jest", "node", "npm", "npx", "pnpm", "ts-node", "tsx", "vitest", "yarn",
+		"hatch", "nox", "pip", "pip3", "pipenv", "poetry", "pytest", "python", "python3", "tox", "uv", "uvx",
+		"bundle", "cargo", "cmake", "composer", "docker", "dotnet", "go", "gradle", "./gradlew", "java", "just",
+		"make", "mvn", "./mvnw", "perl", "php", "rake", "rspec", "ruby", "task",
+		"bash", "dash", "sh", "zsh",
+		"git config", "git -c", "git push",
+	}
+	for _, cmd := range wantCommands {
+		assert.Contains(t, denied, "Bash("+cmd+":*)", "expected Bash(%s:*) in --disallowedTools", cmd)
+	}
+}
+
+// Scenario (issue #2477, row 6): a reviewer whose offer is not read-only (a worker's own PR review, or a fork's
+// review on a private repository) gets full tools with no untrusted-PR deny list and no edit tools turned off.
+func TestANonReadOnlyReviewerHasFullTools(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "success")
+	r := newReporter("dsp_1")
+	d := g.dispatch("dsp_1")
+	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", false
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	argv := g.file("argv.txt")
+	assert.Contains(t, argv, "--disallowedTools AskUserQuestion,Task,Agent,WebSearch,WebFetch ")
+	assert.NotContains(t, argv, "Bash(go:*)")
+	assert.NotContains(t, argv, ",Edit,")
 }
 
 // Scenario: the turn fails. It is a worker error with the result's text.

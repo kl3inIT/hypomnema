@@ -295,9 +295,10 @@ func (g *rig) file(name string) string {
 	return string(raw)
 }
 
-// Scenario (issue #2262, acceptance 4): a fork's review runs in Codex's read-only sandbox, which writes nothing and
-// reaches no network, as ClawSweeper's review does; it is never given the bypass every other worker runs with.
-func TestAReadOnlyReviewRunsInCodexsReadOnlySandbox(t *testing.T) {
+// Scenario (issue #2477, rows 1, 2 and 6): a fork's review on a public repository runs without Codex's read-only
+// sandbox (so gh reaches GitHub), denies every code-running command from claude-code-action's untrusted-pr.ts plus
+// git push and apply_patch via CODEX_HOME/rules/default.rules, and blocks edit tools via CODEX_HOME/hooks.json.
+func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
 	t.Parallel()
 
 	g := newRig(t, "success")
@@ -308,8 +309,58 @@ func TestAReadOnlyReviewRunsInCodexsReadOnlySandbox(t *testing.T) {
 	r.wait(t)
 
 	argv := g.file("argv.txt")
-	assert.Contains(t, argv, "exec\n--json\n--skip-git-repo-check\n--ignore-user-config\n--sandbox\nread-only\n")
-	assert.NotContains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
+	assert.Contains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
+	assert.Contains(t, argv, "--dangerously-bypass-hook-trust")
+	assert.NotContains(t, argv, "--sandbox\nread-only")
+
+	codexHome := filepath.Join(g.rt.Home, "conversations", d.Offer.ConversationID, "codex")
+	rulesBytes, err := os.ReadFile(filepath.Join(codexHome, "rules", "default.rules"))
+	require.NoError(t, err, "expected CODEX_HOME/rules/default.rules for read-only review")
+	rules := string(rulesBytes)
+
+	wantPatterns := []string{
+		`["bun"]`, `["bunx"]`, `["deno"]`, `["jest"]`, `["node"]`, `["npm"]`, `["npx"]`, `["pnpm"]`,
+		`["ts-node"]`, `["tsx"]`, `["vitest"]`, `["yarn"]`,
+		`["hatch"]`, `["nox"]`, `["pip"]`, `["pip3"]`, `["pipenv"]`, `["poetry"]`, `["pytest"]`,
+		`["python"]`, `["python3"]`, `["tox"]`, `["uv"]`, `["uvx"]`,
+		`["bundle"]`, `["cargo"]`, `["cmake"]`, `["composer"]`, `["docker"]`, `["dotnet"]`, `["go"]`,
+		`["gradle"]`, `["./gradlew"]`, `["java"]`, `["just"]`, `["make"]`, `["mvn"]`, `["./mvnw"]`,
+		`["perl"]`, `["php"]`, `["rake"]`, `["rspec"]`, `["ruby"]`, `["task"]`,
+		`["bash"]`, `["dash"]`, `["sh"]`, `["zsh"]`,
+		`["git", "config"]`, `["git", "-c"]`, `["git", "push"]`, `["apply_patch"]`,
+	}
+	for _, pat := range wantPatterns {
+		assert.Contains(t, rules, `prefix_rule(pattern = `+pat+`, decision = "forbidden")`,
+			"expected forbidden rule for %s", pat)
+	}
+
+	hooksBytes, err := os.ReadFile(filepath.Join(codexHome, "hooks.json"))
+	require.NoError(t, err, "expected CODEX_HOME/hooks.json blocking edit tools")
+	assert.Contains(t, string(hooksBytes), "PreToolUse")
+	assert.Contains(t, string(hooksBytes), "apply_patch")
+}
+
+// Scenario (issue #2477, row 6): a reviewer whose offer is not read-only (a worker's own PR review, or a fork's
+// review on a private repository) gets no deny rules and no edit-blocking hooks.
+func TestANonReadOnlyReviewerHasNoDenyRules(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "success")
+	r := newReporter()
+	d := g.dispatch("")
+	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", false
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	argv := g.file("argv.txt")
+	assert.Contains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
+	assert.NotContains(t, argv, "--dangerously-bypass-hook-trust")
+
+	codexHome := filepath.Join(g.rt.Home, "conversations", d.Offer.ConversationID, "codex")
+	_, err := os.Stat(filepath.Join(codexHome, "rules", "default.rules"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(filepath.Join(codexHome, "hooks.json"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 // Scenario: a Codex worker's turn that succeeds. The CLI is pointed at the
