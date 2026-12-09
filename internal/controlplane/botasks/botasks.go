@@ -10,6 +10,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +33,28 @@ const (
 	disabledText  = "nothing answers chats on this control plane."
 	stoppedPrefix = "the answer was stopped"
 )
+
+var (
+	status429 = regexp.MustCompile(`\b429\b`)
+	// resetsAt is the gateway's 429 body (modelgateway.accountCoolingResponse): "resets_at" in Unix seconds.
+	resetsAt = regexp.MustCompile(`"resets_at"\s*:\s*(\d+)`)
+)
+
+// limitedText says when a failed line of a 429 that names its reset ends; false when it names none.
+func limitedText(failed string) (string, bool) {
+	m := resetsAt.FindStringSubmatch(failed)
+	if m == nil || !status429.MatchString(failed) {
+		return "", false
+	}
+
+	secs, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil || secs <= 0 {
+		return "", false
+	}
+
+	return "the model is limited until " + time.Unix(secs, 0).UTC().Format("2006-01-02 15:04") + " UTC; ask again after it.",
+		true
+}
 
 // Store is what the follower keeps of the asks and their chats (orchestration.Service).
 type Store interface {
@@ -212,6 +236,9 @@ func outcome(lines []orchestration.BotAskLine) (orchestration.BotAskState, strin
 			state, text = orchestration.AskStopped, stoppedPrefix+"."
 		case l.Kind == orchestration.ChatFailed:
 			state, text = orchestration.AskFailed, l.Text
+			if limited, ok := limitedText(l.Text); ok {
+				text = limited
+			}
 		case l.Kind == orchestration.ChatCut:
 			state, text = orchestration.AskFailed, cutText
 		case l.Role == orchestration.ChatCoordinator && strings.TrimSpace(l.Text) != "":
