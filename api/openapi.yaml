@@ -15522,8 +15522,8 @@ components:
         bot_ask:
           $ref: "#/components/schemas/ChatBotAsk"
           description: >-
-            The Bot's question a row shows, as it stands now: the row of the asking chat, or the question line of the
-            work chat (issue #2250); absent for other messages.
+            The Bot's question a row shows, as it stands now: the row of the asking chat, the question line of the
+            work chat (issue #2250), or the notice in the asked Bot's main chat (issue #2454); absent for other messages.
         delivered_at:
           type: string
           format: date-time
@@ -15547,6 +15547,9 @@ components:
           type: string
           enum: [pending, answered, failed, stopped]
         question: { type: string }
+        answer:
+          type: string
+          description: The answer once answered, else the reason it failed or stopped; absent while pending.
         settled_at: { type: string, format: date-time }
     ChatApproval:
       type: object

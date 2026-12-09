@@ -11,29 +11,69 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Scenario (issue #1780): the CI of a commit of main is read as a pull request's head is, without isRequired: every
-// check is judged. A workflow run still going is pending; a check suite of an App with no run of its own, QUEUED for
-// ever, is not; a canceled check is told apart from a failed one; each workflow run comes with its id and page.
+// commitHost answers GraphQL commit queries and REST check-runs?filter=all pages, recording both.
+type commitHost struct {
+	graphql   []string
+	checkRuns []string
+	askedGQL  []map[string]any
+	askedREST []string
+}
+
+func (h *commitHost) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body string
+
+	if strings.HasSuffix(r.URL.Path, "/check-runs") {
+		h.askedREST = append(h.askedREST, r.URL.String())
+		body = `{"total_count":0,"check_runs":[]}`
+
+		if len(h.checkRuns) > 0 {
+			body = h.checkRuns[0]
+			h.checkRuns = h.checkRuns[1:]
+		}
+	} else {
+		var sent struct {
+			Variables map[string]any `json:"variables"`
+		}
+
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		h.askedGQL = append(h.askedGQL, sent.Variables)
+
+		body = h.graphql[0]
+		h.graphql = h.graphql[1:]
+	}
+
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r,
+	}, nil
+}
+
+// Scenario (issue #1780, #1788): the CI of a commit of main is read via GraphQL (status contexts and check suites) and
+// REST commits/{sha}/check-runs?filter=all (check runs), without isRequired: every check is judged. A workflow run
+// still going is pending; a check suite of an App with no run of its own, QUEUED for ever, is not; a canceled check
+// is told apart from a failed one; each workflow run comes with its id and page.
 func TestReadCommit(t *testing.T) {
 	t.Parallel()
 
 	//nolint:misspell // GitHub's value
-	host := &answering{body: `{"data":{"repository":{"object":{
-		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
-		{"__typename":"CheckRun","name":"Unit","status":"COMPLETED","conclusion":"FAILURE",
-		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:20:00Z",
-		 "checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
-		{"__typename":"CheckRun","name":"Race","status":"COMPLETED","conclusion":"CANCELLED",
-		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:18:00Z",
-		 "checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
-		{"__typename":"StatusContext","context":"migrations-current","state":"SUCCESS",
-		 "createdAt":"2026-12-03T06:16:00Z"}]}},
-		"checkSuites":{"nodes":[
-		{"status":"QUEUED","conclusion":null,"workflowRun":null},
-		{"status":"COMPLETED","conclusion":"FAILURE","workflowRun":{"databaseId":47048733681,
-		 "url":"https://github.com/kl3inIT/hypomnema/actions/runs/47048733681","workflow":{"name":"CI"}}},
-		{"status":"IN_PROGRESS","conclusion":null,"workflowRun":{"databaseId":47048733690,
-		 "url":"https://github.com/kl3inIT/hypomnema/actions/runs/47048733690","workflow":{"name":"Docs"}}}]}}}}}`}
+	host := &commitHost{
+		graphql: []string{`{"data":{"repository":{"object":{
+			"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+			{"__typename":"StatusContext","context":"migrations-current","state":"SUCCESS",
+			 "createdAt":"2026-12-03T06:16:00Z"}]}},
+			"checkSuites":{"nodes":[
+			{"databaseId":10,"status":"QUEUED","conclusion":null,"workflowRun":null},
+			{"databaseId":11,"status":"COMPLETED","conclusion":"FAILURE","workflowRun":{"databaseId":47048733681,
+			 "event":"push","url":"https://github.com/kl3inIT/hypomnema/actions/runs/47048733681",
+			 "workflow":{"name":"CI"}}},
+			{"databaseId":12,"status":"IN_PROGRESS","conclusion":null,"workflowRun":{"databaseId":47048733690,
+			 "event":"push","url":"https://github.com/kl3inIT/hypomnema/actions/runs/47048733690",
+			 "workflow":{"name":"Docs"}}}]}}}}}`},
+		checkRuns: []string{`{"total_count":2,"check_runs":[
+			{"id":101,"name":"Unit","status":"completed","conclusion":"failure",
+			 "started_at":"2026-12-03T06:16:03Z","completed_at":"2026-12-03T06:20:00Z","check_suite":{"id":11}},
+			{"id":102,"name":"Race","status":"completed","conclusion":"cancelled",
+			 "started_at":"2026-12-03T06:16:03Z","completed_at":"2026-12-03T06:18:00Z","check_suite":{"id":11}}]}`},
+	}
 	repo := Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}
 
 	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, repo, "c124f205", "the-token")
@@ -47,10 +87,13 @@ func TestReadCommit(t *testing.T) {
 			{Name: "Docs", ID: 47048733690, URL: "https://github.com/kl3inIT/hypomnema/actions/runs/47048733690"},
 		},
 	}, got)
-	assert.Equal(t, "https://api.github.com/graphql", host.asked.URL.String())
+	require.Len(t, host.askedREST, 1)
+	assert.Equal(t,
+		"https://api.github.com/repos/kl3inIT/hypomnema/commits/c124f205/check-runs?filter=all&page=1&per_page=100",
+		host.askedREST[0])
 
-	host = &answering{body: `{"data":{"repository":{"object":null}},"errors":[{"message":"not found"}]}`}
-	_, err = ReadCommit(t.Context(), &http.Client{Transport: host}, repo, "c124f205", "the-token")
+	errHost := &answering{body: `{"data":{"repository":{"object":null}},"errors":[{"message":"not found"}]}`}
+	_, err = ReadCommit(t.Context(), &http.Client{Transport: errHost}, repo, "c124f205", "the-token")
 	require.ErrorContains(t, err, "no commit")
 }
 
@@ -87,15 +130,20 @@ func TestReviewCanceledCheckDoesNotMaskFailureWithSameName(t *testing.T) {
 	t.Parallel()
 
 	//nolint:misspell // GitHub's value
-	host := &answering{body: `{"data":{"repository":{"object":{
-		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
-		{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"FAILURE",
-		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:20:00Z",
-		 "checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
-		{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"CANCELLED",
-		 "startedAt":"2026-12-03T06:30:00Z","completedAt":"2026-12-03T06:31:00Z",
-		 "checkSuite":{"workflowRun":{"event":"workflow_dispatch","workflow":{"name":"CI"}}}}]}},
-		"checkSuites":{"nodes":[]}}}}}`}
+	host := &commitHost{
+		graphql: []string{`{"data":{"repository":{"object":{
+			"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[]}},
+			"checkSuites":{"nodes":[
+			{"databaseId":21,"status":"COMPLETED","conclusion":"FAILURE","workflowRun":{"databaseId":1,
+			 "event":"push","url":"u1","workflow":{"name":"CI"}}},
+			{"databaseId":22,"status":"COMPLETED","conclusion":"CANCELLED","workflowRun":{"databaseId":2,
+			 "event":"workflow_dispatch","url":"u2","workflow":{"name":"CI"}}}]}}}}}`},
+		checkRuns: []string{`{"total_count":2,"check_runs":[
+			{"id":201,"name":"Required","status":"completed","conclusion":"failure",
+			 "started_at":"2026-12-03T06:16:03Z","completed_at":"2026-12-03T06:20:00Z","check_suite":{"id":21}},
+			{"id":202,"name":"Required","status":"completed","conclusion":"cancelled",
+			 "started_at":"2026-12-03T06:30:00Z","completed_at":"2026-12-03T06:31:00Z","check_suite":{"id":22}}]}`},
+	}
 
 	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"},
 		"c124f205", "the-token")
@@ -103,25 +151,42 @@ func TestReviewCanceledCheckDoesNotMaskFailureWithSameName(t *testing.T) {
 	assert.Equal(t, []string{"Required"}, got.Failing)
 }
 
-// pages answers each GraphQL request with the next body, and keeps the variables each request sent.
-type pages struct {
-	bodies []string
-	asked  []map[string]any
-}
+// Scenario (issue #1788): when a re-run on the same head is canceled, GraphQL statusCheckRollup hides the earlier
+// attempt, but REST commits/{sha}/check-runs?filter=all returns both attempts so ReadCommit recovers the earlier
+// failing or passing result.
+func TestReadCommitRecoversEarlierAttemptWhenNewerAttemptIsCanceled(t *testing.T) {
+	t.Parallel()
 
-func (p *pages) RoundTrip(r *http.Request) (*http.Response, error) {
-	var sent struct {
-		Variables map[string]any `json:"variables"`
+	//nolint:misspell // GitHub's value
+	host := &commitHost{
+		graphql: []string{`{"data":{"repository":{"object":{
+			"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+			{"__typename":"CheckRun"}]}},
+			"checkSuites":{"nodes":[
+			{"databaseId":31,"status":"COMPLETED","conclusion":"CANCELLED","workflowRun":{"databaseId":45808209536,
+			 "event":"push","url":"https://github.com/kl3inIT/hypomnema/actions/runs/45808209536",
+			 "workflow":{"name":"CI"}}}]}}}}}`},
+		checkRuns: []string{`{"total_count":4,"check_runs":[
+			{"id":301,"name":"Required","status":"completed","conclusion":"failure",
+			 "started_at":"2026-12-03T06:16:03Z","completed_at":"2026-12-03T06:20:00Z","check_suite":{"id":31}},
+			{"id":302,"name":"Required","status":"completed","conclusion":"cancelled",
+			 "started_at":"2026-12-03T06:30:00Z","completed_at":"2026-12-03T06:31:00Z","check_suite":{"id":31}},
+			{"id":303,"name":"Lint","status":"completed","conclusion":"success",
+			 "started_at":"2026-12-03T06:16:03Z","completed_at":"2026-12-03T06:17:00Z","check_suite":{"id":31}},
+			{"id":304,"name":"Lint","status":"completed","conclusion":"cancelled",
+			 "started_at":"2026-12-03T06:30:00Z","completed_at":"2026-12-03T06:31:00Z","check_suite":{"id":31}}]}`},
 	}
 
-	_ = json.NewDecoder(r.Body).Decode(&sent)
-	p.asked = append(p.asked, sent.Variables)
-
-	body := p.bodies[0]
-	p.bodies = p.bodies[1:]
-
-	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)),
-		Request: r}, nil
+	repo := Repo{Host: "github.company.example", Path: "team/api"}
+	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, repo, "c124f205", "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Required"}, got.Failing, "earlier failure recovered when rerun was canceled")
+	assert.Equal(t, []string{"Lint"}, got.Passed, "earlier pass recovered when rerun was canceled")
+	assert.Empty(t, got.Canceled)
+	require.Len(t, host.askedREST, 1)
+	assert.Equal(t,
+		"https://github.company.example/api/v3/repos/team/api/commits/c124f205/check-runs?filter=all&page=1&per_page=100",
+		host.askedREST[0])
 }
 
 // Scenario (review round 1 of PR #1783): a commit has more than 100 check suites, and its checks fit one page. The
@@ -131,23 +196,27 @@ func (p *pages) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestReadCommitPagesTheSuitesAndJudgesEachRun(t *testing.T) {
 	t.Parallel()
 
-	//nolint:misspell // GitHub's value
 	first := `{"data":{"repository":{"object":{
-		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"c1"},"nodes":[
-		{"__typename":"CheckRun","name":"Unit","status":"COMPLETED","conclusion":"SUCCESS",
-		 "startedAt":"2026-12-03T06:16:03Z","checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
-		{"__typename":"CheckRun","name":"Unit","status":"COMPLETED","conclusion":"CANCELLED",
-		 "startedAt":"2026-12-03T06:40:00Z","checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}}]}},
+		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"c1"},"nodes":[]}},
 		"checkSuites":{"pageInfo":{"hasNextPage":true,"endCursor":"s1"},"nodes":[
-		{"status":"COMPLETED","conclusion":"SUCCESS","workflowRun":{"databaseId":1,"url":"u1","workflow":{"name":"CI"}}},
-		{"status":"COMPLETED","conclusion":"STARTUP_FAILURE","workflowRun":{"databaseId":2,"url":"u2",
-		 "workflow":{"name":"Deploy"}}}]}}}}}`
+		{"databaseId":41,"status":"COMPLETED","conclusion":"SUCCESS","workflowRun":{"databaseId":1,"event":"push",
+		 "url":"u1","workflow":{"name":"CI"}}},
+		{"databaseId":42,"status":"COMPLETED","conclusion":"STARTUP_FAILURE","workflowRun":{"databaseId":2,"event":"push",
+		 "url":"u2","workflow":{"name":"Deploy"}}}]}}}}}`
 	second := `{"data":{"repository":{"object":{
 		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}},
 		"checkSuites":{"pageInfo":{"hasNextPage":false,"endCursor":"s2"},"nodes":[
-		{"status":"IN_PROGRESS","conclusion":null,"workflowRun":{"databaseId":3,"url":"u3","workflow":{"name":"Docs"}}}
-		]}}}}}`
-	host := &pages{bodies: []string{first, second}}
+		{"databaseId":43,"status":"IN_PROGRESS","conclusion":null,"workflowRun":{"databaseId":3,"event":"push",
+		 "url":"u3","workflow":{"name":"Docs"}}}]}}}}}`
+	//nolint:misspell // GitHub's value
+	host := &commitHost{
+		graphql: []string{first, second},
+		checkRuns: []string{`{"total_count":2,"check_runs":[
+			{"id":401,"name":"Unit","status":"completed","conclusion":"success",
+			 "started_at":"2026-12-03T06:16:03Z","check_suite":{"id":41}},
+			{"id":402,"name":"Unit","status":"completed","conclusion":"cancelled",
+			 "started_at":"2026-12-03T06:40:00Z","check_suite":{"id":41}}]}`},
+	}
 
 	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"},
 		"c124f205", "the-token")
@@ -158,9 +227,9 @@ func TestReadCommitPagesTheSuitesAndJudgesEachRun(t *testing.T) {
 	assert.Empty(t, got.Canceled)
 	assert.Len(t, got.Runs, 3)
 
-	require.Len(t, host.asked, 2)
-	assert.Equal(t, "s1", host.asked[1]["suitesAfter"])
-	assert.Nil(t, host.asked[0]["suitesAfter"])
+	require.Len(t, host.askedGQL, 2)
+	assert.Equal(t, "s1", host.askedGQL[1]["suitesAfter"])
+	assert.Nil(t, host.askedGQL[0]["suitesAfter"])
 }
 
 // Scenario (review round 2 of PR #1783): the commit a branch is at is GitHub's answer for the branch; an answer

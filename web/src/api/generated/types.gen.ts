@@ -7259,6 +7259,10 @@ export type ChatBotAsk = {
   work_chat: string;
   state: 'pending' | 'answered' | 'failed' | 'stopped';
   question: string;
+  /**
+   * The answer once answered, else the reason it failed or stopped; absent while pending.
+   */
+  answer?: string;
   settled_at?: string;
 };
 

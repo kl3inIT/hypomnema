@@ -75,8 +75,9 @@ SELECT * FROM bot_asks WHERE work_chat = @work_chat ORDER BY created_at DESC, id
 SELECT consult FROM chats WHERE id = @id;
 
 -- name: InsertBotAskRow :one
--- The row of an ask in the asking chat (issue #2250, part 3): a line pi is never given (to_coordinator = 0) that the web
--- shows as the ask, with its state as it is now (ListChatMessages joins bot_asks on row_seq).
+-- The row of an ask in the asking chat (issue #2250, part 3), and its notice in the asked Bot's main chat (issue #2454):
+-- a line pi is never given (to_coordinator = 0) that the web shows as the ask, with its state as it is now
+-- (ListChatMessages joins bot_asks on row_seq and notice_seq).
 INSERT INTO chat_messages (chat_id, role, kind, text, display_text, to_coordinator, created_at)
 VALUES (@chat_id, 'system', 'wake', @text, @display_text, 0, @now)
 RETURNING seq;
@@ -84,13 +85,16 @@ RETURNING seq;
 -- name: SetBotAskRowSeq :exec
 UPDATE bot_asks SET row_seq = @row_seq WHERE id = @id;
 
+-- name: SetBotAskNoticeSeq :exec
+UPDATE bot_asks SET notice_seq = @notice_seq WHERE id = @id;
+
 -- name: DetachBotAsksOfWorkChat :exec
 -- A deleted work chat leaves its asks, with no chat (issue #2250): the asking chat's row keeps its state.
 UPDATE bot_asks SET work_chat = '' WHERE work_chat = @work_chat;
 
 -- name: ListChatBotAskLines :many
 -- The lines of a chat that show an ask, each with the ask as it stands now (issue #2250): the rows of the asks made from
--- the chat and the question lines of the asks it answers. The stream sends them again when an ask changes. Each half
+-- the chat, the question lines of the asks it answers and the notices of the asks to its Bot. The stream sends them again when an ask changes. Each half
 -- starts from bot_asks by its own index, so a long chat is not read.
 SELECT sqlc.embed(chat_messages),
        bot_asks.id         AS ask_id,
@@ -100,6 +104,7 @@ SELECT sqlc.embed(chat_messages),
        bot_asks.work_chat  AS ask_work_chat,
        bot_asks.state      AS ask_state,
        bot_asks.question   AS ask_question,
+       bot_asks.answer     AS ask_answer,
        bot_asks.settled_at AS ask_settled_at
 FROM bot_asks
 JOIN chat_messages ON chat_messages.chat_id = bot_asks.from_chat AND chat_messages.seq = bot_asks.row_seq
@@ -113,8 +118,23 @@ SELECT sqlc.embed(chat_messages),
        bot_asks.work_chat  AS ask_work_chat,
        bot_asks.state      AS ask_state,
        bot_asks.question   AS ask_question,
+       bot_asks.answer     AS ask_answer,
        bot_asks.settled_at AS ask_settled_at
 FROM bot_asks
 JOIN chat_messages ON chat_messages.chat_id = bot_asks.work_chat AND chat_messages.seq = bot_asks.asked_seq
 WHERE bot_asks.work_chat = @chat_id
+UNION ALL
+SELECT sqlc.embed(chat_messages),
+       bot_asks.id         AS ask_id,
+       bot_asks.from_bot   AS ask_from_bot,
+       bot_asks.from_chat  AS ask_from_chat,
+       bot_asks.to_bot     AS ask_to_bot,
+       bot_asks.work_chat  AS ask_work_chat,
+       bot_asks.state      AS ask_state,
+       bot_asks.question   AS ask_question,
+       bot_asks.answer     AS ask_answer,
+       bot_asks.settled_at AS ask_settled_at
+FROM bot_asks
+JOIN chat_messages ON chat_messages.chat_id = @chat_id AND chat_messages.seq = bot_asks.notice_seq
+WHERE bot_asks.to_bot = (SELECT chats.bot_id FROM chats WHERE chats.id = @chat_id)
 ORDER BY 1;

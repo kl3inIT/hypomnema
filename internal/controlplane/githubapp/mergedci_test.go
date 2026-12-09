@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -708,4 +709,94 @@ func TestMergeRecordedCatchUpKeepsBaseBranchesSeparate(t *testing.T) {
 	releaseGot := w.wakes(releaseChat)
 	require.Len(t, releaseGot, 1, "release gets only the merge wake, not a CI wake from main")
 	assert.Contains(t, releaseGot[0], "merged into release at "+mergeSHA[:12])
+}
+
+// Scenario (issue #1788, Item 2): a check on the merge commit failed in an earlier attempt and its rerun on the same
+// head was canceled. GraphQL reports only the canceled latest state, while REST commits/{sha}/check-runs?filter=all
+// returns both attempts, so merged-CI wake-up still recovers the earlier failure and wakes the Run.
+func TestMergedCIRecoversEarlierCheckAttemptWhenRerunCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainWorld(t)
+
+	// GraphQL check suite shows the canceled rerun; REST check-runs?filter=all exposes both attempts.
+	//nolint:misspell // GitHub's value
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 45808209536, Conclusion: "CANCELLED"})
+	//nolint:misspell // GitHub's value
+	w.gh.MainCheckRuns(mergeSHA,
+		githubapptest.CheckRun{
+			ID: 1, Name: "Required", Conclusion: "FAILURE", StartedAt: "2026-12-03T06:16:03Z", SuiteID: 45808209536,
+		},
+		githubapptest.CheckRun{
+			ID: 2, Name: "Required", Conclusion: "CANCELLED",
+			StartedAt: "2026-12-03T06:30:00Z", SuiteID: 45808209536,
+		},
+	)
+
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-rerun-canceled",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 45808209536, "cancelled"))) //nolint:misspell // GitHub's
+
+	got := w.wakes(w.chat)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "CI on main failed at "+mergeSHA[:12])
+	assert.Contains(t, got[0], "Failed: Required.")
+
+	waits, err := w.svc.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, waits)
+}
+
+// Scenario (issue #1788, Item 3): CI was still running when the merge was recorded and GitHub never delivers the final
+// workflow_run/check_suite webhook. ReadMergedCI skips the wait until the periodic re-read interval (5m) elapses, then
+// re-reads GitHub, settles the wait, and wakes the Run once without further reads afterward.
+func TestPeriodicReReadSettlesRunningMergedCIWhenWebhookDropped(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainApp(t)
+
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	w.app.SetNow(func() time.Time { return now })
+
+	w.chat, w.run, w.task = w.succeededTask(1777)
+
+	// CI is running when the merge webhook arrives.
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 70001})
+	w.merge(1777)
+	assert.Empty(t, w.merged, "CI is still running")
+
+	readsBefore, _ := w.gh.CommitReads()
+	assert.Equal(t, 1, readsBefore)
+
+	// Before the re-read interval elapses, ReadMergedCI does not re-poll GitHub.
+	now = now.Add(4*time.Minute + 59*time.Second)
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	readsMid, _ := w.gh.CommitReads()
+	assert.Equal(t, readsBefore, readsMid, "not due before 5m")
+	assert.Empty(t, w.wakes(w.chat))
+
+	// CI completes on GitHub, but its final webhook is dropped.
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 70001, Conclusion: "SUCCESS"})
+
+	// Once the 5m re-read interval elapses, ReadMergedCI re-reads and settles the wait.
+	now = now.Add(time.Second)
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+
+	got := w.wakes(w.chat)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "CI on main passed at "+mergeSHA[:12]+", the merge of pull request "+
+		"https://github.com/kl3inIT/hypomnema/pull/1777 of task "+w.task)
+
+	waits, err := w.svc.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, waits, "wait settled by periodic re-read")
+
+	// Subsequent passes do not read GitHub again.
+	readsAfter, _ := w.gh.CommitReads()
+	assert.Equal(t, 2, readsAfter)
+	now = now.Add(10 * time.Minute)
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	readsLater, _ := w.gh.CommitReads()
+	assert.Equal(t, readsAfter, readsLater)
 }
