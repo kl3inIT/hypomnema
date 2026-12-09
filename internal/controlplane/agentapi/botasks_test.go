@@ -83,6 +83,8 @@ func TestAskBotIsListedWithAListAndReturnsAtOnce(t *testing.T) {
 	require.NotEmpty(t, tool.Name, "listed with a Bot on the list")
 	assert.Contains(t, tool.Description, asked.ID+" is Finance")
 	assert.NotContains(t, tool.Description, "Secretive")
+	assert.Contains(t, tool.Description, "only asks")
+	assert.Contains(t, tool.Description, "tell the owner")
 	assert.Contains(t, string(tool.InputSchema), asked.ID)
 	assert.NotContains(t, string(tool.InputSchema), hidden.ID)
 
