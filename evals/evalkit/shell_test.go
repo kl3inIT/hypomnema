@@ -128,8 +128,17 @@ func TestShellScratch(t *testing.T) {
 		return out
 	}
 
-	assert.Equal(t, "/home/worker/tmp/rv", run(`S="$TMPDIR/rv"; mkdir -p "$S"; echo "$S"`), "a variable lasts")
-	assert.Equal(t, "/home/worker/tmp/rv", run(`echo "$S"`), "and lasts to the next call")
+	call := func(cmd string) string {
+		out, ok := sh.Handle("bash", map[string]any{"command": cmd})
+		assert.True(t, ok, cmd)
+
+		return out
+	}
+
+	assert.Equal(t, "/home/worker/tmp/rv", call(`S="$TMPDIR/rv"; mkdir -p "$S"; echo "$S"`), "a variable lasts the line")
+	assert.Empty(t, call(`echo "$S"`), "each call of the bash tool is a new shell")
+	assert.Equal(t, "/usr/bin/mktemp", run("command -v mktemp"))
+	run(`S="$TMPDIR/rv"`)
 
 	assert.Equal(t, "/home/worker/tmp/review.a1b2c3\nDIR",
 		run(`d=$(mktemp -d "${TMPDIR:?}/review.XXXXXX"); echo "$d"; [ -d "$d" ] && echo DIR`))
