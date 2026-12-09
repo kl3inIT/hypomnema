@@ -908,12 +908,25 @@ func send(ctx context.Context, dir string, identity os.FileInfo, lines ...[]byte
 	}
 
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetWriteDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
 	}
 
 	for _, l := range lines {
 		if _, err := conn.Write(append(append([]byte(nil), l...), '\n')); err != nil {
 			return fmt.Errorf("writing to the shim: %w", err)
+		}
+	}
+
+	// Half-close and wait for the shim to close its end after writing every line to the child's stdin,
+	// so sequential Send calls reach the child strictly in FIFO order (issue #2499).
+	if uc, ok := conn.(*net.UnixConn); ok {
+		if err := uc.CloseWrite(); err != nil {
+			return fmt.Errorf("flushing write to the shim: %w", err)
+		}
+
+		var buf [1]byte
+		if _, err := conn.Read(buf[:]); err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("waiting for shim delivery: %w", err)
 		}
 	}
 
