@@ -31,16 +31,16 @@ are in `.tmp/2505-refs/` (git-ignored); four are kept below.
 | Last frame, reference images, videos, audio | Replicate, Dreamina ("Tham khảo toàn diện"), LobeChat | no | Out of the issue's scope |
 | Model picker with name and logo | Dreamina, LobeChat (`ModelSwitchPanel`), ComfyUI combo, fal's endpoint combo | yes | Row 1: the providers' models with their name for people (ComfyUI's, LobeChat's) and ByteDance's mark |
 | Resolution | all | yes, only the model's | Row 2. Segmented, as LobeChat's tabs and Dreamina's popover |
-| Ratio | Replicate, fal ("More"), Dreamina (shapes), LobeChat | yes | Segmented, with the words of the ratio; Dreamina's shape icons left out |
+| Ratio | Replicate, fal ("More"), Dreamina (shapes), LobeChat | yes | Segmented, with the words of the ratio; Dreamina's shape icons left out. With a first or last frame, Seedance 2.5 takes only Adaptive (Ark's [Seedance 2.5 guide](https://ark.volcengine.com/region:cn-beijing/docs/seedance-2-5#2.5_compatibility), `InvalidParameter.TaskTypeConstraint` after the task is paid for): another ratio is refused with that reason, in the form and by the control plane |
 | Duration | all | yes, the model's range | A number with its range under it; Replicate and LobeChat add a slider, left out |
 | Seed | Replicate, LobeChat, ComfyUI; fal in its schema only | yes, empty is random | Row 1. LobeChat's dice button left out: empty already asks for a random one |
 | Sound | fal, Replicate, ComfyUI, LobeChat | yes, where the model has it | Row 1 |
-| Cost estimate | Dreamina (credits on the button), fal (price and token formula under the result), ComfyUI (price badge), Replicate (price table below the page) | yes, beside Generate | Row 3: tokens and dollars before Generate; the card and the page show the billed tokens after |
+| Cost estimate | Dreamina (credits on the button), fal (price and token formula under the result), ComfyUI (price badge), Replicate (price table below the page) | yes, beside Generate | Row 3: tokens and dollars before Generate, at Ark's width × height of the resolution and ratio (its create-task reference; Adaptive at 16:9); the card and the page show the billed tokens after |
 | Examples / try a sample | Dreamina ("Dùng thử" cards), Replicate (Examples), fal (Examples tab) | no | No curated prompt library in scope |
 | History of results | LobeChat (feed), Replicate (predictions), Dreamina (sessions) | already there | The Studio's list (issue #2474) |
 | Status while made | fal ("Idle"), Replicate ("Generated in"), LobeChat (loading item) | already there | Queued, Generating, Ready chips |
 | Error in plain words, raw below | ComfyUI (plain words), LobeChat (`VideoErrorItem`, copy), new-api (`fail_reason`, details dialog) | yes | Row 6 |
-| Make again / reuse settings | LobeChat ("reuse settings"), Replicate ("Tweak it") | yes | Row 5 |
+| Make again / reuse settings | LobeChat ("reuse settings"), Replicate ("Tweak it") | yes | Row 5; a ratio a Bot or the CLI left to the model comes back as Adaptive, a length as the one Ark made |
 | Download | fal, Replicate | already there | The page's Download |
 | Reset to defaults | fal, Replicate | no | The form opens with the defaults each time |
 | JSON / API / code tabs | fal, Replicate | no | The owner writes a prompt; the API is the OpenAPI contract and the CLI |
