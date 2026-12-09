@@ -59,3 +59,35 @@ func TestTextsComeFromTheRepository(t *testing.T) {
 	assert.Subset(t, names(botTools), []string{"web_fetch", "web_search", "zalo_send", "whatsapp_send", "inbox_add",
 		"inbox_done", "memory"})
 }
+
+// Scenario (review of PR #2493): a live run plays the main Bot's own prompt, what `hypomnema bots prompt` prints for
+// it (its instructions and memory), not the stand-in persona; only the tools still come from the in-process control
+// plane.
+func TestMainBotWithItsOwnPrompt(t *testing.T) {
+	t.Parallel()
+
+	own := "You are Hypo. Notes: the owner's real memory."
+
+	prompt, tools, err := texts.MainBot(t, texts.Persona{Prompt: own})
+	require.NoError(t, err)
+
+	rules, err := texts.BotRules()
+	require.NoError(t, err)
+	assert.Equal(t, rules+"\n\n"+own, prompt)
+	assert.NotContains(t, prompt, texts.Hypo.Instructions)
+	assert.Contains(t, names(tools), "web_fetch")
+}
+
+// Scenario (review of PR #2493): the reviewer reads the coordinator's review reference with its review spec, so a
+// change to references/review.md is a change to the reviewer eval's input.
+func TestReviewReference(t *testing.T) {
+	t.Parallel()
+
+	ref, err := texts.ReviewReference(t.Context(), t)
+	require.NoError(t, err)
+
+	want, err := texts.Skill(t.Context(), t, "hypomnema-coordinator", "--reference", "review")
+	require.NoError(t, err)
+	assert.Contains(t, ref, want)
+	assert.Contains(t, ref, "Copy an owner's acceptance condition into the spec word for word")
+}

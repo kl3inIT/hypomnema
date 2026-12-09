@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
+	"github.com/kl3inIT/hypomnema/evals/internal/texts"
 	"github.com/kl3inIT/hypomnema/evals/reviewer"
 )
 
@@ -27,6 +28,9 @@ func TestCases(t *testing.T) {
 	t.Parallel()
 
 	cases, err := evalkit.LoadCases[reviewer.Case](reviewer.CasesPath())
+	require.NoError(t, err)
+
+	ref, err := texts.ReviewReference(t.Context(), t)
 	require.NoError(t, err)
 
 	controls := 0
@@ -49,6 +53,7 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.Turns[0].User, "Review pull request: "+c.URL()+"\nHead: "+c.Head)
 			assert.Contains(t, s.Turns[0].User, c.Origin, "the review spec carries the author's spec")
 			assert.Contains(t, s.Turns[0].User, "Verdict: correct", "the worker prompt carries the reviewer profile")
+			assert.Contains(t, s.Turns[0].User, ref, "the reviewer reads the coordinator's review reference")
 
 			assert.Empty(t, c.Check(c.Examples.Good.Transcript()), "the good example passes")
 			assert.NotEmpty(t, c.Check(c.Examples.Bad.Transcript()), "the bad example fails")

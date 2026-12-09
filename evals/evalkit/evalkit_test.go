@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -314,4 +315,17 @@ func TestRunSamplesKeepsUsageOfRetries(t *testing.T) {
 	assert.Equal(t, 300, s.Usage.PromptTokens)
 	assert.Equal(t, 30, s.Usage.CompletionTokens)
 	assert.InDelta(t, 0.03, s.Usage.CostUSD, 1e-9)
+}
+
+// Scenario (review of PR #2493): the main Bot's own prompt is read at run time, from a file the person running the
+// eval saved (`hypomnema bots prompt <main Bot> > f`) when one is named.
+func TestLoadBotPrompt(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "prompt.md")
+	require.NoError(t, os.WriteFile(path, []byte("You are Hypo.\n"), 0o600))
+
+	got, err := evalkit.LoadBotPrompt(t.Context(), &evalkit.Options{BotPrompt: path})
+	require.NoError(t, err)
+	assert.Equal(t, "You are Hypo.\n", got)
 }
