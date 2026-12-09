@@ -484,6 +484,11 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	})
 	agents.WithBackground(sup)
 
+	// Videos made from a prompt (issue #2474), each written to the usage of the asking chat's key.
+	if media.videoGen, err = openVideoGen(cfg, pool, secrets, gw.gateway, sup, media.ffmpegTools, logger); err != nil {
+		return err
+	}
+
 	// Every worker's and every Bot's pi's web tools, generate_image and speech tools (issues #354, #492, #723), each
 	// call recorded on its Dispatch's key or on the key of the chat's running pi; before anything is served.
 	agentsWeb := agentWeb{
