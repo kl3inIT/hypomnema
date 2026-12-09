@@ -5753,7 +5753,9 @@ type ChatRole string
 
 // ChatState defines model for ChatState.
 type ChatState struct {
-	Working bool `json:"working"`
+	// StartedAt When the turn the coordinator works on started, by the control plane's clock; present while working is true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	Working   bool       `json:"working"`
 }
 
 // ChatToolActivity A tool started (with its name and arguments) or ended.

@@ -530,8 +530,18 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 	asks := map[string]string{}
 	checkAsks := after > 0
 
-	working := s.coordinator != nil && s.coordinator.Working(chatID)
-	if !writeSSE(w, "", openapi.ChatState{Working: working}, "state") {
+	// The stream opens with whether pi works and, while it does, when its turn started (issue #2452).
+	state := openapi.ChatState{}
+	if s.coordinator != nil {
+		if since, working := s.coordinator.WorkingSince(chatID); working {
+			state.Working = true
+			if !since.IsZero() {
+				state.StartedAt = &since
+			}
+		}
+	}
+
+	if !writeSSE(w, "", state, "state") {
 		return nil
 	}
 

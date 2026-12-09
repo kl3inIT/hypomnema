@@ -15260,6 +15260,12 @@ components:
       required: [working]
       properties:
         working: { type: boolean }
+        started_at:
+          type: string
+          format: date-time
+          description: >-
+            When the turn the coordinator works on started, by the control plane's clock; present while working is
+            true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
     QueuedChatMessage:
       type: object
       description: An owner message that waits for the coordinator's turn to settle (issue #497).

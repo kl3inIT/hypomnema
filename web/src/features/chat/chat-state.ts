@@ -30,6 +30,9 @@ export type ChatView = {
   live: Record<number, LiveBlock>
   running: RunningTool[]
   working: boolean
+  // workingSince is when the turn pi works on started, by the server's clock (ChatState.started_at), so that
+  // "Working for" counts from it after a reload too (issue #2452); absent from a server that does not send it.
+  workingSince?: string
   // reconnecting is true while the stream is down and being opened again (Omnigent's ConnectionIndicator).
   reconnecting: boolean
   // queue is what the owner wrote while pi worked, which waits for the turn to settle (issue #497).
@@ -52,7 +55,7 @@ export type ChatAction =
   | { type: "reset" }
   | { type: "delta"; delta: ChatDelta }
   | { type: "tool"; activity: ChatToolActivity }
-  | { type: "state"; working: boolean }
+  | { type: "state"; working: boolean; since?: string }
   | { type: "connection"; reconnecting: boolean }
   | { type: "queue"; items: QueuedChatMessage[] }
   // A page of history read from the end (issue #502): the newest when the chat opens, then each older one.
@@ -139,8 +142,8 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     }
     case "state":
       return action.working
-        ? { ...view, working: true }
-        : { ...view, working: false, live: {}, running: [] }
+        ? { ...view, working: true, workingSince: action.since ?? view.workingSince }
+        : { ...view, working: false, workingSince: undefined, live: {}, running: [] }
     case "connection":
       return view.reconnecting === action.reconnecting
         ? view

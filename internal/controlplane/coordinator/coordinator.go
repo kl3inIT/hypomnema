@@ -197,6 +197,20 @@ func (s *Supervisor) Working(chatID string) bool {
 	return p != nil && p.isWorking()
 }
 
+// WorkingSince reports whether pi is working on a turn of the chat and, when it is, when that turn started by this
+// control plane's clock (issue #2452).
+func (s *Supervisor) WorkingSince(chatID string) (time.Time, bool) {
+	s.mu.Lock()
+	p := s.procs[chatID]
+	s.mu.Unlock()
+
+	if p == nil {
+		return time.Time{}, false
+	}
+
+	return p.workingStart()
+}
+
 // WorkingChats lists the chats whose pi works on a turn or starts, sorted, for `hypomnema update` to wait for (issue
 // #716): a start in progress ends at its install once the update has begun (procFor).
 func (s *Supervisor) WorkingChats() []string {

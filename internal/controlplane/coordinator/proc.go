@@ -37,6 +37,9 @@ type proc struct {
 	// model is the model and effort pi was started or last set with.
 	model   orchestration.ChatModel
 	working bool
+	// workingSince is when working last turned true, zero while pi does not work: the start of the turn the web
+	// counts "Working for" from (issue #2452).
+	workingSince time.Time
 	// leftWorking says pi exited while it worked on a turn (issue #2250).
 	leftWorking bool
 	lastActive  time.Time
@@ -427,15 +430,35 @@ func (p *proc) stderrTail() string {
 	return strings.Join(p.stderr, " | ")
 }
 
+// setWorking records whether pi works on a turn and, when that changed, tells the chat's watchers; a turn that
+// starts carries its start, so that a page opened later counts from it too (issue #2452).
 func (p *proc) setWorking(w bool) {
+	now := time.Now()
+
 	p.mu.Lock()
 	changed := p.working != w
-	p.working, p.lastActive = w, time.Now()
-	p.mu.Unlock()
+	p.working, p.lastActive = w, now
 
 	if changed {
-		p.s.publish(p.chatID, Frame{Event: FrameState, Data: map[string]any{"working": w}})
+		p.workingSince = time.Time{}
+		if w {
+			p.workingSince = now.UTC()
+		}
 	}
+
+	since := p.workingSince
+	p.mu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	data := map[string]any{"working": w}
+	if w {
+		data["started_at"] = since
+	}
+
+	p.s.publish(p.chatID, Frame{Event: FrameState, Data: data})
 }
 
 // askStop marks the turn that runs as stopped by the owner and says whether
@@ -500,6 +523,14 @@ func (p *proc) isWorking() bool {
 	defer p.mu.Unlock()
 
 	return p.working
+}
+
+// workingStart returns when the turn pi works on started, and false while pi does not work.
+func (p *proc) workingStart() (time.Time, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.workingSince, p.working
 }
 
 func (p *proc) idleFor() time.Duration {
