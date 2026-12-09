@@ -272,6 +272,19 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
 - Node and control plane share a resilience contract: dropped connections, restarts mid-Dispatch and duplicated
   messages are tested with a fault proxy.
 
+## Prompts and evals
+
+A change to a text a model reads (a prompt, a guide, a skill, a profile, a tool description) runs the
+[evals](../evals/README.md) that read it, on the routed models, before and after the change, and puts both in the
+pull request (issue #945; t3code `evals/README.md`: compared with a baseline on the same model, not run in CI).
+
+| Rule | From |
+|---|---|
+| **Run the evals the text touches**: the worker prompt → `worker`; the reviewer profile or review spec → `reviewer`; the coordinator skill → `coordinator`; the Bot rules, `hypomnema bots prompt` or a Bot tool description → `bot` (and `coordinator`); the triage prompt → `triage`. | t3code `evals/README.md` (an eval per text it ships) |
+| **Compare with a baseline of the same model**: a run on `main` and a run on the branch, with `-baseline`; the pull request's Verification gives the eval × model table of score, tokens and cost and names the cases that changed. Never an absolute score. | t3code `evals/README.md` (baseline rule) |
+| **A text changed for a failure gets its case**: the Run or chat where the model went wrong becomes a case that fails on the old text and passes on the new, with its source and names replaced. | t3code "Rules for cases" |
+| **Live runs go through Hypomnema's gateway**, never CI; CI runs only the graders' and cases' tests (`go test ./evals/...`). | t3code (paid runs are not in CI); issue #945 design row 4 |
+
 ## Pull requests
 
 A pull request's body follows [the template](../.github/pull_request_template.md): Why, What changed,
