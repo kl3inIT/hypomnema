@@ -65,12 +65,23 @@ function Others({ children }: { children: ReactNode }) {
 
 // CpuCell is the CPU in use, and what of it the machine's other processes use.
 export function CpuCell({ node }: { node: Node }) {
+  const onCard = useContext(OnCard)
   const { stats } = node
   if (!stats) return <span className="text-muted-foreground">—</span>
 
   return (
     <div className="min-w-0 space-y-1 text-xs">
-      <Meter label="CPU" value={stats.cpu_percent} connected={node.connected} />
+      {onCard ? (
+        // An empty slot of the Amount's width, so CPU's bar ends where Memory's and Disk's do.
+        <span className={rowWithAmount}>
+          <span className="min-w-22 flex-1">
+            <Meter label="CPU" value={stats.cpu_percent} connected={node.connected} />
+          </span>
+          <span className="w-[6.5rem] shrink-0" aria-hidden />
+        </span>
+      ) : (
+        <Meter label="CPU" value={stats.cpu_percent} connected={node.connected} />
+      )}
       {stats.others_cpu_percent !== undefined && (
         <Others>{Math.round(stats.others_cpu_percent)}%</Others>
       )}
