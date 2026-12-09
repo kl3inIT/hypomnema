@@ -1356,6 +1356,16 @@ func TestTheOwnerChoosesAChatsModel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
 
+	// A title with a model the server refuses changes neither.
+	partly := "Partly applied"
+	refused, err = owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &partly, Effort: &huge})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
+
+	same, err := owner.GetChatWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "Book the flights", same.JSON200.Title, "a refused change leaves the title")
+
 	forbidden, err = pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
