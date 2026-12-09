@@ -25,7 +25,7 @@ func TestAChangedProfileIsANewVersion(t *testing.T) {
 	first := w.dispatchOf(w.schedule().Created[0])
 
 	source := "name: implementer\ndescription: d\nruntime: claude\nmodel:\n  provider: model-gateway\n" +
-		"  name: claude-sonnet-5-5\n  effort: high\ninstruction: Run the tests before finishing.\n"
+		"  name: claude-sonnet-5-5\n  effort: high\ninstructions: Run the tests before finishing.\n"
 
 	v2, created, err := w.s.Profiles().ApplyProfile(ctx, "", source)
 	require.NoError(t, err)

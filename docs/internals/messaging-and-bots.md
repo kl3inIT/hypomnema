@@ -109,7 +109,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
   Channel, Routine run, read run or work chat) and only with the Bots on its list (`bots.peers`: empty by default,
   NULL for every Bot; only the owner changes it).
 - **The work chat.** One per (asking chat × asked Bot), marked `chats.consult = 1` for good, never the asked Bot's main
-  chat, hidden from the sidebar and `chat_search` (`Chat.work`). The asked Bot only reads there
+  chat, hidden from the sidebar and from `chat_search`, except that the asked Bot's main chat searches its own
+  work chats (issue #2454; `ListConsultChatsOfBot`, `scopeOf`): not its other chats, not a work chat looking at another,
+  and never the recall. Another Bot's words reach the main chat as search results, marked as data (`Chat.work`). The asked Bot only reads there
   (`agenttool.ConsultAllows`, checked at listing, at call and in pi's `--consult` flags). While the ask is open the
   owner's input is refused (`SendOwnerMessage`); Stop and compaction still work.
 - **The ask's end.** `botasks.Follower` settles a pending ask on events and once a minute, from the store: question
@@ -130,6 +132,16 @@ Routines, Inbox workflows, and media/meeting pipelines.
   or as failed) and its open stream is sent it without a link. `hypomnema chat` prints them as `· Asked B: … [state;
   answered in chat <work chat>]` (in the work chat, `asked in chat <asking chat>`), and prints `display_text` for any
   system line that has one.
+- **The asked Bot's main chat (issue #2454).** A new ask also writes one line, "A asked B: <question clipped>", in the
+  asked Bot's main chat (`bot_asks.notice_seq`, same insert as the row: `to_coordinator = 0`, so pi is never given it and
+  the Bot is not woken, the consult chat stays read-only and there is still one hop). It is joined and re-sent like the
+  row (`ListChatBotAskLines` and `ListChatMessages` reach it through the index `bot_asks (to_bot, notice_seq)`).
+  `chat_search`'s scroll (`ChatMessagesBefore`/`ChatMessagesFrom`) leaves these owner-only lines, the row and the
+  notice, out, so another Bot's words never reach a chat with every tool. No line when the Bot has no main chat (it is not
+  made for the ask); the same pending question returns the open ask before any write, so there is no second line. The
+  web draws it as `bot-ask-row.tsx` with a link to the work chat and "Forward to the main chat", which puts the
+  question and, once answered, the answer in the composer through `ComposerPutContext`; sending it is the owner's
+  approval. `ChatBotAsk.answer` carries the answer or the reason of a failed ask.
 - **Limits.** One turn per ask; one open ask per (asking chat × asked Bot), the same question returns it; 4 open asks
   per chat; 24 per chain (the asks since the chat's last input that is not an answer).
 
@@ -172,5 +184,17 @@ Routines, Inbox workflows, and media/meeting pipelines.
   multi-track audio mixing, transcription (`internal/controlplane/speech`), speaker suggestions, and note generation.
 - **Videos (`internal/controlplane/videos`).** Composes narrated/captioned demo videos (`compose`, `captions`) using a
   pinned `ffmpeg`/`ffprobe` binary (`videos/ffmpeg`) and voice cache.
+- **Generated videos (`internal/controlplane/videogen`).** Asks a video provider (Seedance on Volcengine Ark) for a
+  video from a prompt, keeps each request as a `video_generations` row, and polls the provider every 10 s from the
+  control plane; 20 failed polls in a row, Ark's `execution_expires_after` deadline, or an unknown status fail it. A
+  video that succeeds is downloaded at once (Ark's link lasts 24 h) to `generated-videos/<id>/video.mp4` beside the
+  database. Keys are vault secrets `video-seedance`, `video-seedance-<n>`; the switch, order and model (a name or an
+  `ep-…` endpoint id) are the gateway's `gateway_video_providers`; each request ends in an unpriced `video/<model>`
+  usage row on the asking chat's key, kept out of the text models' speed. A Bot's pi asks with `generate_video`,
+  which returns the job at once; the same request from the same chat while its job is open gets that job
+  (`request_hash`). When a job ends, `OnDone` wakes the asking chat with one line (`orchestration.WakeChat`); a done
+  video's line carries `MEDIA:generated-videos/<id>/video.mp4`, which the Channels send for the Bot that asked
+  (`channels.Videos`), within the same 30 MB envelope as a folder's file. The web chat does not resolve that
+  reference.
 - **Muse (`internal/controlplane/muse`).** Drives `muse.ai` accounts inside control-plane-owned browser contexts
   (`browser`) with its own `muse.db` and media directory, isolated from agent browser sessions.

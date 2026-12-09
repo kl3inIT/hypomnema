@@ -77,7 +77,7 @@ func (g *gatewayAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if call.Tool == agenttool.ToolRoutines {
+		if call.Tool == agenttool.ToolRoutines || call.Tool == agenttool.ToolGenerateVideo {
 			// The arguments as the server sent them, for the test to read.
 			text, err := json.Marshal(string(call.Arguments))
 			if err != nil {
@@ -247,6 +247,50 @@ func TestABotsPiSetsARoutineWithAScriptOfItsFolder(t *testing.T) {
 	}
 
 	assert.Equal(t, 1, calls, "a script that cannot be read is not sent")
+}
+
+// Scenario: issue #2474, row 4: a Bot's pi asks for a video from a frame in its folder. The tools server reads the
+// image there and sends it whole, with its role and type, beside what was asked; an image that is not there is the
+// tool's error, and nothing is sent.
+func TestABotsGenerateVideoSendsItsImages(t *testing.T) {
+	api := &gatewayAPI{}
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+
+	m, work := startMCP(t, srv.URL)
+	m.initialize()
+
+	frame := []byte("\x89PNG\r\n\x1a\nframe")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "frame.png"), frame, 0o600))
+
+	var sent agenttool.VideoCall
+	require.NoError(t, json.Unmarshal([]byte(m.text(2, agenttool.ToolGenerateVideo, map[string]any{
+		"prompt": "a cat surfing", "duration": 5, "ratio": "9:16", "audio": false,
+		"images": []map[string]any{{"path": "frame.png", "role": "last_frame"}},
+	})), &sent))
+
+	no := false
+	assert.Equal(t, agenttool.VideoCall{
+		Prompt: "a cat surfing", Duration: 5, Ratio: "9:16", Audio: &no,
+		Images: []agenttool.VideoImage{{Role: "last_frame", MIME: "image/png", Data: frame}},
+	}, sent)
+
+	assert.Contains(t, m.text(3, agenttool.ToolGenerateVideo, map[string]any{
+		"prompt": "x", "images": []map[string]any{{"path": "missing.png"}},
+	}), "file not found: missing.png")
+
+	api.mu.Lock()
+	defer api.mu.Unlock()
+
+	calls := 0
+
+	for _, asked := range api.asked {
+		if strings.HasPrefix(asked, "POST "+agenttool.PathToolsCall) {
+			calls++
+		}
+	}
+
+	assert.Equal(t, 1, calls, "an image that cannot be read sends nothing")
 }
 
 // Scenario: pi starts `hypomnema mcp` in a Bot's box (issue #492). It lists

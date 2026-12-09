@@ -34,6 +34,14 @@ type Files interface {
 	Root(bot string) string
 }
 
+// Videos reads the videos the control plane made for a Bot (issue #2474, row 6), which a MEDIA line names by their
+// place beside the database (videogen.MediaRef), not in the Bot's folder.
+type Videos interface {
+	// Video reads the video a MEDIA line names, up to limit bytes, or says why it is not sent. ok is false when the
+	// line names no generated video, so that it names a file of the Bot's folder.
+	Video(ctx context.Context, bot, asked string, limit int64) (a Attachment, refusal string, ok bool)
+}
+
 // noticeNotSent is the line a file that was not sent gets: its name and why.
 const noticeNotSent = "%s was not sent: %s."
 
@@ -104,8 +112,15 @@ func cleanPath(raw string) string {
 // inside it. It is read through the helper, which refuses a path that climbs
 // out of the folder or whose links lead out; an empty file, one over 30 MB
 // and one that is not there are refused too (OpenClaw media.ts,
-// assertFeishuUploadWithinEnvelope).
+// assertFeishuUploadWithinEnvelope). A video the control plane made for the Bot is read from its own place, within
+// the same envelope.
 func (c *Channels) attachment(ctx context.Context, bot, asked string) (Attachment, string) {
+	if c.videos != nil {
+		if a, refusal, ok := c.videos.Video(ctx, bot, asked, workspacefs.MaxSend); ok {
+			return a, refusal
+		}
+	}
+
 	if c.files == nil {
 		return Attachment{}, "files cannot be sent from this control plane (its Bots' folders are not set up)"
 	}

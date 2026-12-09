@@ -693,6 +693,38 @@ func TestAWrappedSafetyRefusalNeverMovesOn(t *testing.T) {
 	}
 }
 
+// Scenario (issue #1717, Item 3): a safety word in raw JSON metadata (such as metadata.diagnostic_label:
+// "content_filter") on a 404 is not a safety refusal and must not block fallback to the next model (Bifrost
+// core/failureclass.go:243-263; CLIProxyAPI internal/clienterror/client_error.go:18-33,122-130).
+func TestSafetyWordInMetadataDoesNotBlockFallback(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{
+		"404 with message and metadata diagnostic_label": `{"error":{"code":404,` +
+			`"message":"No endpoints found for perplexity/pplx-decider-v1.3:free.",` +
+			`"metadata":{"diagnostic_label":"content_filter"}}}`,
+		"404 without message and metadata diagnostic_label": `{"error":{"code":404,` +
+			`"metadata":{"diagnostic_label":"content_filter"}}}`,
+		"404 with non-string detail and metadata diagnostic_label": `{"error":{"code":404,` +
+			`"metadata":{"diagnostic_label":"content_filter"}},"detail":[{"msg":"not found"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+				"perplexity/pplx-decider-v1.3:free": plain(http.StatusNotFound, body),
+				"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+			})
+			g := newDecisionGateway(t, upstream, &accounts{})
+
+			status, _, got := g.decide(t, g.key, decisionAsk(""))
+			require.Equal(t, http.StatusOK, status, got)
+			assert.JSONEq(t, jevAnswer, got)
+			assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked())
+		})
+	}
+}
+
 // freeJevAnswer is OpenCode's answer for jev-1.13-free, as the design's live check saw it: no key, billed free.
 const freeJevAnswer = `{"model":"jev-1.13-free","answers":{"status":{"choice":"needs_reply",` +
 	`"probabilities":{"needs_reply":0.99,"done":0.01},"confidence":0.99}},` +

@@ -130,7 +130,9 @@ const asked = {
 const kept = (seq: number, m: object) =>
   `id: ${seq}\nevent: message\ndata: ${JSON.stringify(message(seq, m))}\n\n`
 
-const state = (working: boolean) => `event: state\ndata: ${JSON.stringify({ working })}\n\n`
+// started_at is when the turn pi works on started, which the server sends while it works (issue #2452).
+const state = (working: boolean, started_at?: string) =>
+  `event: state\ndata: ${JSON.stringify({ working, started_at })}\n\n`
 
 type Streams = { push: (text: string) => void; end: () => void }[]
 
@@ -466,6 +468,25 @@ test("a turn the owner stopped says Stopped", async ({ page }) => {
   await expect(log.getByRole("note", { name: "Stopped" })).toBeVisible()
   await expect(log.getByRole("note", { name: "Notice" })).toHaveCount(0)
   await shot(page, "chat-stopped")
+})
+
+// Scenario (issue #2452): the Bot has worked for 40 seconds when the owner reloads the page. The stream says when the
+// turn started, so the line goes on from about 40s, before and after the reload, rather than from 0s.
+test("Working for counts from the turn's start, also after a reload", async ({ page }) => {
+  await fakeServer(page, (text) => ({ status: 201, body: message(2, { role: "owner", text }) }))
+  const started = new Date(Date.now() - 40_000).toISOString()
+  const working = page.getByText(/^for 4\ds$/)
+
+  await open(page)
+  await write(page, state(true, started) + kept(1, { role: "owner", text: "refactor everything" }))
+  await expect(working).toBeVisible()
+
+  await page.reload()
+  await expect.poll(() => streams(page)).toBe(1)
+  await write(page, state(true, started) + kept(1, { role: "owner", text: "refactor everything" }))
+  await expect(working).toBeVisible()
+  await expect(page.getByText(/^for \ds$/)).toHaveCount(0)
+  await shot(page, "chat-working-for-after-reload")
 })
 
 // Scenario: the server restarts and the chat's stream ends. The chat says it is reconnecting until the stream is
@@ -1594,6 +1615,85 @@ test("tool calls in full group, open to their command and output, and show all o
 
   await log.getByRole("button", { name: /Show all/ }).click()
   await expect(log.getByLabel("Output")).toContainText("END OF REPORT")
+})
+
+// Scenario: the Bot is still working after three calls (issue #2453). The group it works in is open by itself; a
+// click on its header closes it while "Working for" still counts, and a second click opens it again.
+test("the group the Bot works in closes on a click while it works", async ({ page }) => {
+  await fakeServer(page, (text) => ({ status: 201, body: message(9, { role: "owner", text }) }))
+  await open(page)
+  await write(
+    page,
+    state(true) +
+      kept(1, { role: "owner", text: "send the report" }) +
+      fullCalls.map((c, i) => kept(i + 2, c)).join(""),
+  )
+  const log = page.getByRole("log")
+  const group = log.getByRole("button", { name: /Ran 3 tools/ })
+  const row = log.getByRole("button", { name: /Read\s*report\.sql/ })
+
+  await expect(log).toContainText(/Working\s*for \d+s/)
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await expect(row).toBeVisible()
+  await shot(page, "chat-tools-live-open")
+
+  await group.click()
+  await expect(group).toHaveAttribute("aria-expanded", "false")
+  await expect(row).toHaveCount(0)
+  await expect(log).toContainText(/Working\s*for \d+s/)
+  await shot(page, "chat-tools-live-closed")
+
+  await group.click()
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await expect(row).toBeVisible()
+})
+
+// Scenario: pi runs two tools in parallel and neither has finished, so the group has no kept step yet (issue #2453,
+// review of #2460). The owner closes it; the first result then arrives, which turns the group's key from `live`
+// into the kept message's seq. The group stays closed while the Bot works on.
+test("the group the owner closed stays closed when its first tool finishes", async ({ page }) => {
+  const started = (id: string, command: string) =>
+    `event: tool\ndata: ${JSON.stringify({ phase: "start", id, name: "bash", args: { command } })}\n\n`
+  await fakeServer(page, (text) => ({ status: 201, body: message(9, { role: "owner", text }) }))
+  await open(page)
+  await write(
+    page,
+    state(true) +
+      kept(1, { role: "owner", text: "send the report" }) +
+      started("t1", "superset export --dashboard 12") +
+      started("t2", "lark send report.xlsx"),
+  )
+  const log = page.getByRole("log")
+  const group = log.getByRole("button", { name: /Ran 2 tools/ })
+
+  await expect(group).toHaveAttribute("aria-expanded", "true")
+  await group.click()
+  await expect(group).toHaveAttribute("aria-expanded", "false")
+
+  await write(
+    page,
+    kept(2, {
+      role: "tool",
+      text: "pi ran bash: lark send",
+      parts: [
+        {
+          type: "tool_result",
+          id: "t2",
+          name: "bash",
+          args: { command: "lark send report.xlsx" },
+          output: "sent",
+          duration_ms: 900,
+        },
+      ],
+    }),
+  )
+  await expect(log.getByRole("button", { name: /Ran 2 tools/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  )
+  await expect(log.getByRole("button", { name: /Ran\s*lark send report\.xlsx/ })).toHaveCount(0)
+  await expect(log).toContainText(/Working\s*for \d+s/)
+  await shot(page, "chat-tools-live-first-result-closed")
 })
 
 // Scenario: the Bot shows its calls on: the rows name each tool, without a command, and do not open.

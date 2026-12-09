@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/spinner"
 
 import { ChatItemView } from "./chat-items"
 import { chatItems, type ChatItem, type ChatView, type Local, type Setup } from "./chat-state"
+import { chooseFor, GroupChoicesContext } from "./group-choice"
 import { QuoteSelectionButton } from "./quote-selection-button"
 import { formatQuotedSelection } from "./use-composer-triggers"
 import { useQuoteSelection } from "./use-quote-selection"
@@ -34,7 +35,21 @@ const observeConversationRect: typeof observeElementRect = (instance, cb) =>
 // assistant-ui's history skeleton). The scroller mounts with the page in it, so it opens at its end at once
 // (use-stick-to-bottom's initial); later growth, late layout of the history included, follows at once too, and only
 // what the stream brings while the chat is open is followed smoothly.
-export function Conversation({
+//
+// It keeps the owner's choice to open or close each group of pi's work above the rows, which mount anew when a
+// group's key changes (issue #2453).
+export function Conversation(props: React.ComponentProps<typeof ConversationView>) {
+  const [choices, setChoices] = useState<Record<string, boolean>>({})
+  const choose = (calls: string[], open: boolean) => setChoices((c) => chooseFor(c, calls, open))
+
+  return (
+    <GroupChoicesContext value={{ choices, choose }}>
+      <ConversationView {...props} />
+    </GroupChoicesContext>
+  )
+}
+
+function ConversationView({
   view,
   local,
   botName,
@@ -119,7 +134,7 @@ export function Conversation({
               />
             ))
           )}
-          {view.working && <WorkingFor />}
+          {view.working && <WorkingFor since={view.workingSince} />}
         </StickToBottom.Content>
         <FollowViewportResize />
         <ScrollDown />
@@ -389,10 +404,15 @@ function History({
   )
 }
 
-// WorkingFor counts the seconds since pi started this turn, as seen from this page.
-function WorkingFor() {
-  const [started] = useState(() => Date.now())
-  const [now, setNow] = useState(started)
+// WorkingFor counts the seconds since pi started this turn: from the server's start of the turn when it sent one, so
+// that a reload or another tab goes on counting (issue #2452), else from when this page saw pi start working. As
+// t3code's working timer, which counts from the run's start and falls back to the client's own time only while no
+// start is known (deriveActiveWorkStartedAt, apps/web/src/session-logic.ts).
+function WorkingFor({ since }: { since?: string }) {
+  const [mounted] = useState(() => Date.now())
+  const [now, setNow] = useState(mounted)
+  const parsed = since ? Date.parse(since) : Number.NaN
+  const started = Number.isFinite(parsed) ? parsed : mounted
 
   // A clock outside React: one tick a second while pi works.
   useEffect(() => {
@@ -401,7 +421,8 @@ function WorkingFor() {
     return () => clearInterval(timer)
   }, [])
 
-  const seconds = Math.floor((now - started) / 1000)
+  // Never below 0, should the server's clock run ahead of this one (as elapsed in lib/time.ts).
+  const seconds = Math.max(0, Math.floor((now - started) / 1000))
   const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 
   return (

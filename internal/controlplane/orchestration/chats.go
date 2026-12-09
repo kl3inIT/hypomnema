@@ -395,6 +395,8 @@ type BotAskCard struct {
 	WorkChat string
 	State    BotAskState
 	Question string
+	// Answer is the answer once the ask is answered, else the reason it failed or stopped; empty while pending.
+	Answer string
 	// SettledAt is when the ask ended; nil while it is pending.
 	SettledAt *time.Time
 }
@@ -1157,6 +1159,7 @@ func listChatMessages(ctx context.Context, q *store.Queries, chatID string, afte
 			m.BotAsk = &BotAskCard{
 				ID: r.BotAskID, FromBot: r.BotAskFromBot, FromChat: r.BotAskFromChat, ToBot: r.BotAskToBot,
 				WorkChat: r.BotAskWorkChat, State: BotAskState(r.BotAskState), Question: r.BotAskQuestion,
+				Answer:    r.BotAskAnswer,
 				SettledAt: optionalTime(r.BotAskSettledAt),
 			}
 		}
