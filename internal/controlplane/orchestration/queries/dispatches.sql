@@ -382,9 +382,10 @@ SET memory_peak_bytes = @memory_peak_bytes, cpu_usec = @cpu_usec, cpu_user_usec 
 WHERE id = @id;
 
 -- name: ListRecentDispatchResourceSamples :many
--- Finished Dispatches within the VPA history window (issue #2287), with their profile, repository,
--- recorded memory peak and CPU time, running duration, requested memory, and whether the worker was OOM-killed.
-SELECT t.profile,
+-- Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
+-- repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed.
+SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
+       CAST(COALESCE(r.repo_host, '') AS TEXT) AS repo_host,
        CAST(COALESCE(NULLIF(t.push_repo, ''), r.repo, '') AS TEXT) AS repo,
        d.started_at,
        d.settled_at,
@@ -396,6 +397,7 @@ SELECT t.profile,
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
+LEFT JOIN profile_versions v ON v.id = d.profile_version_id
 WHERE d.settled_at IS NOT NULL
   AND d.settled_at >= CAST(@since AS INTEGER)
   AND d.declined_low_disk = 0

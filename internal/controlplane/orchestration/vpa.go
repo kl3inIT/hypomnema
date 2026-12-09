@@ -61,7 +61,7 @@ func newVPARecommender(now int64, rows []store.ListRecentDispatchResourceSamples
 		}
 
 		weight := vpaDecayWeight(now, row.SettledAt.Int64)
-		repo := normalizeVPARepo(row.Repo)
+		repo := normalizeVPARepo(row.RepoHost, row.Repo)
 
 		if cpuMillis, ok := dispatchAvgCPUMillis(row); ok {
 			r.addCPU(row.Profile, repo, weightedSample{value: cpuMillis, weight: weight})
@@ -110,11 +110,12 @@ func (r *vpaRecommender) addMemory(profile, repo string, s weightedSample) {
 	}
 }
 
-// recommend returns the VPA Initial request for (profile, repo), clamped to [minAllowed, maxAllowed]
+// recommend returns the VPA Initial request for (profile, host, repo), clamped to [minAllowed, maxAllowed]
 // (and to memoryLimit when > 0).
-func (r *vpaRecommender) recommend(profile, repo string, memoryLimit int64) request {
-	cpuP90 := r.cpuPercentile(profile, normalizeVPARepo(repo))
-	memP90 := r.memoryPercentile(profile, normalizeVPARepo(repo))
+func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64) request {
+	repoKey := normalizeVPARepo(host, repo)
+	cpuP90 := r.cpuPercentile(profile, repoKey)
+	memP90 := r.memoryPercentile(profile, repoKey)
 
 	cpuMillis := clampInt64(
 		int64(math.Ceil(cpuP90*(1+VPASafetyMarginFraction))),
@@ -251,6 +252,14 @@ func clampInt64(v, lo, hi int64) int64 {
 	return min(max(v, lo), hi)
 }
 
-func normalizeVPARepo(repo string) string {
-	return strings.ToLower(strings.TrimSpace(repo))
+func normalizeVPARepo(host, repo string) string {
+	repo = strings.ToLower(strings.TrimSpace(repo))
+	if repo == "" {
+		return ""
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host != "" {
+		return host + "/" + repo
+	}
+	return repo
 }

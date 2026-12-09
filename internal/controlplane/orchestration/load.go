@@ -138,11 +138,24 @@ func (p *placement) busy(n *nodeLoad, r request) bool {
 
 	others := usage{cpuMillis: max(host.cpuMillis-workers.cpuMillis, 0),
 		memoryBytes: max(host.memoryBytes-workers.memoryBytes, 0)}
-	used := others.plus(workers).plus(n.pending).plus(estimate(r))
+	est := estimate(r)
+	used := others.plus(workers).plus(n.pending).plus(est)
 	alloc := n.allocatable()
 
-	return over(used.cpuMillis, alloc.cpuMillis, LoadCPUThreshold) ||
-		over(used.memoryBytes, alloc.memoryBytes, LoadMemoryThreshold)
+	// An idle node running no workers whose host load is under threshold must not deadlock a single
+	// worker that fits its allocatable simply because that worker's own VPA estimate exceeds the
+	// threshold (issue #2287, e.g. 3450m * 85% > 65% of a 4-CPU node).
+	cpuBusy := over(used.cpuMillis, alloc.cpuMillis, LoadCPUThreshold)
+	if cpuBusy && n.active == 0 && over(est.cpuMillis, alloc.cpuMillis, LoadCPUThreshold) {
+		cpuBusy = over(host.cpuMillis, alloc.cpuMillis, LoadCPUThreshold)
+	}
+
+	memBusy := over(used.memoryBytes, alloc.memoryBytes, LoadMemoryThreshold)
+	if memBusy && n.active == 0 && over(est.memoryBytes, alloc.memoryBytes, LoadMemoryThreshold) {
+		memBusy = over(host.memoryBytes, alloc.memoryBytes, LoadMemoryThreshold)
+	}
+
+	return cpuBusy || memBusy
 }
 
 // over reports whether used is over threshold percent of total, rounded to a whole percent as Koordinator's

@@ -14,7 +14,7 @@ import (
 
 const mib = int64(1) << 20
 
-func vpaSampleRow(profile, repo string, startedAt, settledAt, waitedMs, reqMem, peakMem, cpuUsec int64, oom bool,
+func vpaSampleRow(profile, host, repo string, startedAt, settledAt, waitedMs, reqMem, peakMem, cpuUsec int64, oom bool,
 ) store.ListRecentDispatchResourceSamplesRow {
 	var oomInt int64
 	if oom {
@@ -22,6 +22,7 @@ func vpaSampleRow(profile, repo string, startedAt, settledAt, waitedMs, reqMem, 
 	}
 	return store.ListRecentDispatchResourceSamplesRow{
 		Profile:         profile,
+		RepoHost:        host,
 		Repo:            repo,
 		StartedAt:       sql.NullInt64{Int64: startedAt, Valid: startedAt > 0},
 		SettledAt:       sql.NullInt64{Int64: settledAt, Valid: settledAt > 0},
@@ -41,17 +42,18 @@ func TestVPARecommenderColdStartAndSingleSample(t *testing.T) {
 	// 0 samples: VPA Percentile(0.9) is 0, floored at PodMinCPUMillicores (25m) / PodMinMemoryMb (250 MiB).
 	empty := newVPARecommender(now, nil)
 	assert.Equal(t, request{cpuMillis: VPAMinCPUMillis, memoryBytes: VPAMinMemoryBytes},
-		empty.recommend("implementer", "kl3inIT/hypomnema", 0))
+		empty.recommend("implementer", "github.com", "kl3inIT/hypomnema", 0))
 
 	// >= 1 finished Dispatch applies p90 * 1.15 immediately (no 1 CPU / 3 GiB fallback).
 	// 10s wall time, 10s CPU time => 1000m; 1 GiB peak => ceil(1 GiB * 1.15).
 	one := newVPARecommender(now, []store.ListRecentDispatchResourceSamplesRow{
-		vpaSampleRow("implementer", "kl3inIT/hypomnema", now-10_000, now, 0, VPAMinMemoryBytes, 1*gib, 10_000_000, false),
+		vpaSampleRow("implementer", "github.com", "kl3inIT/hypomnema",
+			now-10_000, now, 0, VPAMinMemoryBytes, 1*gib, 10_000_000, false),
 	})
 	assert.Equal(t, request{
 		cpuMillis:   int64(math.Ceil(1000 * (1 + VPASafetyMarginFraction))),
 		memoryBytes: int64(math.Ceil(float64(1*gib) * (1 + VPASafetyMarginFraction))),
-	}, one.recommend("implementer", "kl3inIT/hypomnema", 0))
+	}, one.recommend("implementer", "github.com", "kl3inIT/hypomnema", 0))
 }
 
 func TestVPARecommenderKnownSeriesP90TimesSafetyMargin(t *testing.T) {
@@ -64,10 +66,11 @@ func TestVPARecommenderKnownSeriesP90TimesSafetyMargin(t *testing.T) {
 	rows := make([]store.ListRecentDispatchResourceSamplesRow, 0, 10)
 	for i := int64(1); i <= 10; i++ {
 		cpuUsec := i * 100 * 10_000 // over 10_000ms => i*100 millicores
-		rows = append(rows, vpaSampleRow("implementer", "org/app", now-10_000, now, 0, 512*mib, i*500*mib, cpuUsec, false))
+		rows = append(rows, vpaSampleRow("implementer", "github.com", "org/app",
+			now-10_000, now, 0, 512*mib, i*500*mib, cpuUsec, false))
 	}
 
-	rec := newVPARecommender(now, rows).recommend("implementer", "org/app", 0)
+	rec := newVPARecommender(now, rows).recommend("implementer", "github.com", "org/app", 0)
 	assert.Equal(t, int64(math.Ceil(900*1.15)), rec.cpuMillis)
 	assert.Equal(t, int64(math.Ceil(float64(4500*mib)*1.15)), rec.memoryBytes)
 }
@@ -83,8 +86,8 @@ func TestVPARecommenderDecayAndWindow(t *testing.T) {
 
 		old := now - 8*dayMs - 1
 		rec := newVPARecommender(now, []store.ListRecentDispatchResourceSamplesRow{
-			vpaSampleRow("implementer", "org/app", old-10_000, old, 0, 512*mib, 4*gib, 40_000_000, false),
-		}).recommend("implementer", "org/app", 0)
+			vpaSampleRow("implementer", "github.com", "org/app", old-10_000, old, 0, 512*mib, 4*gib, 40_000_000, false),
+		}).recommend("implementer", "github.com", "org/app", 0)
 		assert.Equal(t, request{cpuMillis: VPAMinCPUMillis, memoryBytes: VPAMinMemoryBytes}, rec)
 	})
 
@@ -96,10 +99,11 @@ func TestVPARecommenderDecayAndWindow(t *testing.T) {
 		// Total weight = 1.0625, threshold 0.9 * 1.0625 = 0.95625 <= 1.0 => p90 is 1 GiB!
 		fourDaysAgo := now - 4*dayMs
 		rows := []store.ListRecentDispatchResourceSamplesRow{
-			vpaSampleRow("implementer", "org/app", fourDaysAgo-10_000, fourDaysAgo, 0, 512*mib, 4*gib, 40_000_000, false),
-			vpaSampleRow("implementer", "org/app", now-10_000, now, 0, 512*mib, 1*gib, 5_000_000, false),
+			vpaSampleRow("implementer", "github.com", "org/app",
+				fourDaysAgo-10_000, fourDaysAgo, 0, 512*mib, 4*gib, 40_000_000, false),
+			vpaSampleRow("implementer", "github.com", "org/app", now-10_000, now, 0, 512*mib, 1*gib, 5_000_000, false),
 		}
-		rec := newVPARecommender(now, rows).recommend("implementer", "org/app", 0)
+		rec := newVPARecommender(now, rows).recommend("implementer", "github.com", "org/app", 0)
 		assert.Equal(t, int64(math.Ceil(500*1.15)), rec.cpuMillis)
 		assert.Equal(t, int64(math.Ceil(float64(1*gib)*1.15)), rec.memoryBytes)
 	})
@@ -115,9 +119,9 @@ func TestVPARecommenderOOMBump(t *testing.T) {
 
 		// 300 MiB * 1.2 = 360 MiB < 300 MiB + 100 MiB = 400 MiB -> bumped sample is 400 MiB.
 		rows := []store.ListRecentDispatchResourceSamplesRow{
-			vpaSampleRow("implementer", "org/small", now-10_000, now, 0, 300*mib, 280*mib, 5_000_000, true),
+			vpaSampleRow("implementer", "github.com", "org/small", now-10_000, now, 0, 300*mib, 280*mib, 5_000_000, true),
 		}
-		rec := newVPARecommender(now, rows).recommend("implementer", "org/small", 0)
+		rec := newVPARecommender(now, rows).recommend("implementer", "github.com", "org/small", 0)
 		assert.Equal(t, int64(math.Ceil(float64(400*mib)*1.15)), rec.memoryBytes)
 	})
 
@@ -126,9 +130,9 @@ func TestVPARecommenderOOMBump(t *testing.T) {
 
 		// Peak 2 GiB > requested 1 GiB -> used = 2 GiB; 2 GiB * 1.2 = 2.4 GiB > 2 GiB + 100 MiB.
 		rows := []store.ListRecentDispatchResourceSamplesRow{
-			vpaSampleRow("implementer", "org/big", now-10_000, now, 0, 1*gib, 2*gib, 5_000_000, true),
+			vpaSampleRow("implementer", "github.com", "org/big", now-10_000, now, 0, 1*gib, 2*gib, 5_000_000, true),
 		}
-		rec := newVPARecommender(now, rows).recommend("implementer", "org/big", 0)
+		rec := newVPARecommender(now, rows).recommend("implementer", "github.com", "org/big", 0)
 		want := int64(math.Ceil(float64(2*gib) * VPAOOMBumpUpRatio * (1 + VPASafetyMarginFraction)))
 		assert.Equal(t, want, rec.memoryBytes)
 	})
@@ -139,30 +143,30 @@ func TestVPARecommenderHierarchyAndClamping(t *testing.T) {
 
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).UnixMilli()
 
-	t.Run("fallback (profile, repo) -> profile -> cold-start floor", func(t *testing.T) {
+	t.Run("fallback (profile, host, repo) -> profile -> cold-start floor", func(t *testing.T) {
 		t.Parallel()
 
 		rows := []store.ListRecentDispatchResourceSamplesRow{
-			vpaSampleRow("implementer", "org/heavy", now-10_000, now, 0, 512*mib, 2*gib, 20_000_000, false),
-			vpaSampleRow("implementer", "org/light", now-10_000, now, 0, 512*mib, 400*mib, 2_000_000, false),
+			vpaSampleRow("implementer", "github.com", "org/heavy", now-10_000, now, 0, 512*mib, 2*gib, 20_000_000, false),
+			vpaSampleRow("implementer", "gitlab.com", "org/heavy", now-10_000, now, 0, 512*mib, 400*mib, 2_000_000, false),
 		}
 		vpa := newVPARecommender(now, rows)
 
-		// Exact (profile, repo) match (case-insensitive).
-		heavy := vpa.recommend("implementer", "ORG/HEAVY", 0)
-		assert.Equal(t, int64(math.Ceil(2000*1.15)), heavy.cpuMillis)
-		assert.Equal(t, int64(math.Ceil(float64(2*gib)*1.15)), heavy.memoryBytes)
+		// Exact (profile, host, repo) match (case-insensitive) separates identical repo paths across Git hosts.
+		ghHeavy := vpa.recommend("implementer", "GITHUB.COM", "ORG/HEAVY", 0)
+		assert.Equal(t, int64(math.Ceil(2000*1.15)), ghHeavy.cpuMillis)
+		assert.Equal(t, int64(math.Ceil(float64(2*gib)*1.15)), ghHeavy.memoryBytes)
 
-		light := vpa.recommend("implementer", "org/light", 0)
-		assert.Equal(t, int64(math.Ceil(200*1.15)), light.cpuMillis)
-		assert.Equal(t, int64(math.Ceil(float64(400*mib)*1.15)), light.memoryBytes)
+		glLight := vpa.recommend("implementer", "gitlab.com", "org/heavy", 0)
+		assert.Equal(t, int64(math.Ceil(200*1.15)), glLight.cpuMillis)
+		assert.Equal(t, int64(math.Ceil(float64(400*mib)*1.15)), glLight.memoryBytes)
 
 		// Unseen repo under same profile falls back to profile-wide samples (p90 of {light, heavy} = heavy).
-		unseen := vpa.recommend("implementer", "org/new-repo", 0)
-		assert.Equal(t, heavy, unseen)
+		unseen := vpa.recommend("implementer", "github.com", "org/new-repo", 0)
+		assert.Equal(t, ghHeavy, unseen)
 
 		// Unseen profile falls back to VPA cold-start floor.
-		unknown := vpa.recommend("brand-new-profile", "org/heavy", 0)
+		unknown := vpa.recommend("brand-new-profile", "github.com", "org/heavy", 0)
 		assert.Equal(t, request{cpuMillis: VPAMinCPUMillis, memoryBytes: VPAMinMemoryBytes}, unknown)
 	})
 
@@ -170,18 +174,18 @@ func TestVPARecommenderHierarchyAndClamping(t *testing.T) {
 		t.Parallel()
 
 		rows := []store.ListRecentDispatchResourceSamplesRow{
-			vpaSampleRow("tiny", "org/t", now-10_000, now, 0, 250*mib, 50*mib, 50_000, false),
-			vpaSampleRow("huge", "org/h", now-10_000, now, 0, 1*gib, 32*gib, 200_000_000, false),
+			vpaSampleRow("tiny", "github.com", "org/t", now-10_000, now, 0, 250*mib, 50*mib, 50_000, false),
+			vpaSampleRow("huge", "github.com", "org/h", now-10_000, now, 0, 1*gib, 32*gib, 200_000_000, false),
 		}
 		vpa := newVPARecommender(now, rows)
 
 		assert.Equal(t, request{cpuMillis: VPAMinCPUMillis, memoryBytes: VPAMinMemoryBytes},
-			vpa.recommend("tiny", "org/t", 0))
+			vpa.recommend("tiny", "github.com", "org/t", 0))
 		assert.Equal(t, request{cpuMillis: VPAMaxCPUMillis, memoryBytes: VPAMaxMemoryBytes},
-			vpa.recommend("huge", "org/h", 0))
+			vpa.recommend("huge", "github.com", "org/h", 0))
 		// Profile limits.memory caps VPA memory recommendation below VPAMaxMemoryBytes.
 		assert.Equal(t, request{cpuMillis: VPAMaxCPUMillis, memoryBytes: 4 * gib},
-			vpa.recommend("huge", "org/h", 4*gib))
+			vpa.recommend("huge", "github.com", "org/h", 4*gib))
 	})
 }
 
@@ -325,6 +329,104 @@ func TestVPAInitialPlacementIntegration(t *testing.T) {
 	oomUsed := max(oomFirstReq.memoryBytes, oomPeak)
 	wantOOMMem := int64(math.Ceil(float64(oomUsed) * VPAOOMBumpUpRatio * (1 + VPASafetyMarginFraction)))
 	assert.Equal(t, wantOOMMem, nextOOM.memoryBytes, "OOM bump 1.2x * 1.15 safety margin")
+}
+
+func TestVPAWithLiveHeartbeatsDoesNotDeadlockIdleNode(t *testing.T) {
+	t.Parallel()
+
+	w := newScoreWorld(t)
+	ctx := t.Context()
+	// 4-CPU, 16 GiB node: allocatable = 4000m CPU, 15 GiB memory.
+	n := w.sized("node_4cpu", 4, 16*gib)
+	w.stats(n, SystemStats{CPUPercent: 0, MemoryUsedBytes: 1 * gib})
+
+	// Finish one Dispatch averaging 3 CPU cores over 10s -> VPA learns 3450m CPU.
+	// 85% * 3450m = 2932.5m / 4000m = 73.3% > LoadCPUThreshold (65%), yet fits allocatable (3450m <= 4000m).
+	run1, err := w.s.CreateRun(ctx, NewRun{Objective: "heavy-cpu", Repo: "org/cpu", CreatedBy: "owner"})
+	require.NoError(t, err)
+	_, err = w.s.CreateTasks(ctx, run1.ID, []NewTask{{Ref: "t1", Profile: "implementer", Spec: "cpu-1"}})
+	require.NoError(t, err)
+
+	created1 := w.schedule().Created
+	require.Len(t, created1, 1)
+	call1 := w.begin(created1[0])
+	w.advance(10 * time.Second)
+	w.stats(n, SystemStats{CPUPercent: 0, MemoryUsedBytes: 1 * gib})
+	peak, cpuUsec := 1*gib, int64(30_000_000)
+	call1.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpuUsec}
+	require.NoError(t, w.finish(call1, success("done")))
+
+	// Next Task on the same idle node (0% CPU) MUST place instead of deadlocking with nodes_busy.
+	run2, err := w.s.CreateRun(ctx, NewRun{Objective: "heavy-cpu-2", Repo: "org/cpu", CreatedBy: "owner"})
+	require.NoError(t, err)
+	_, err = w.s.CreateTasks(ctx, run2.ID, []NewTask{{Ref: "t2", Profile: "implementer", Spec: "cpu-2"}})
+	require.NoError(t, err)
+
+	created2 := w.schedule().Created
+	require.Len(t, created2, 1, "idle 4-CPU node must not deadlock on a 3450m learned VPA request")
+	row2, err := store.New(w.db).GetDispatch(ctx, created2[0])
+	require.NoError(t, err)
+	assert.Equal(t, int64(3450), row2.CpuMillis)
+
+	// Finish run2, then make the host genuinely busy (70% CPU from other processes): must wait nodes_busy.
+	call2 := w.begin(created2[0])
+	w.advance(10 * time.Second)
+	require.NoError(t, w.finish(call2, success("done")))
+	w.advance(StatsWindow)
+	w.stats(n, SystemStats{CPUPercent: 70, MemoryUsedBytes: 1 * gib})
+
+	run3, err := w.s.CreateRun(ctx, NewRun{Objective: "heavy-cpu-3", Repo: "org/cpu", CreatedBy: "owner"})
+	require.NoError(t, err)
+	tasks3, err := w.s.CreateTasks(ctx, run3.ID, []NewTask{{Ref: "t3", Profile: "implementer", Spec: "cpu-3"}})
+	require.NoError(t, err)
+	assert.Empty(t, w.schedule().Created, "genuinely busy node at 70% CPU still rejects")
+	assert.Equal(t, ReasonNodesBusy, w.task(tasks3[0].ID).WaitingReason)
+}
+
+func TestVPASamplesMatchResolvedProfileVersion(t *testing.T) {
+	t.Parallel()
+
+	w := newScoreWorld(t)
+	ctx := t.Context()
+	n := w.sized("node_fb", 16, 32*gib)
+
+	// Create a backup profile without explicit requests.
+	backupProf, _, err := w.s.Profiles().ApplyProfile(ctx, "", "name: backup-worker\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway}\n")
+	require.NoError(t, err)
+
+	// Run an implementer Task, then point its settled Dispatch's profile_version_id at backup-worker
+	// (as a fallback Dispatch stores the executed profile version while tasks.profile stays the original).
+	run, err := w.s.CreateRun(ctx, NewRun{Objective: "fb", Repo: "org/fb", CreatedBy: "owner"})
+	require.NoError(t, err)
+	_, err = w.s.CreateTasks(ctx, run.ID, []NewTask{{Ref: "t", Profile: "implementer", Spec: "work"}})
+	require.NoError(t, err)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	call := w.begin(created[0])
+	w.advance(10 * time.Second)
+	w.alive(n)
+	peak, cpuUsec := 2*gib, int64(20_000_000)
+	call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpuUsec}
+	require.NoError(t, w.finish(call, success("done")))
+
+	_, err = w.db.ExecContext(ctx, "UPDATE dispatches SET profile_version_id = ? WHERE id = ?",
+		backupProf.VersionID, created[0])
+	require.NoError(t, err)
+
+	// A new Task under backup-worker inherits the learned 2 GiB * 1.15 / 2000m * 1.15 request.
+	run2, err := w.s.CreateRun(ctx, NewRun{Objective: "fb2", Repo: "org/fb", CreatedBy: "owner"})
+	require.NoError(t, err)
+	_, err = w.s.CreateTasks(ctx, run2.ID, []NewTask{{Ref: "t2", Profile: "backup-worker", Spec: "work2"}})
+	require.NoError(t, err)
+
+	created2 := w.schedule().Created
+	require.Len(t, created2, 1)
+	row2, err := store.New(w.db).GetDispatch(ctx, created2[0])
+	require.NoError(t, err)
+	assert.Equal(t, int64(math.Ceil(2000*1.15)), row2.CpuMillis)
+	assert.Equal(t, int64(math.Ceil(float64(2*gib)*1.15)), row2.MemoryBytes)
 }
 
 func TestListRecentDispatchResourceSamplesUsesSettledIndex(t *testing.T) {

@@ -92,14 +92,14 @@ func requestOf(v store.ProfileVersion) request {
 	return r
 }
 
-// sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, repo) when the
+// sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
 // profile's YAML did not explicitly declare that resource (issue #2287).
-func (p *placement) sized(r resolved, repo string) resolved {
+func (p *placement) sized(r resolved, host, repo string) resolved {
 	if p == nil || p.vpa == nil {
 		return r
 	}
 
-	rec := p.vpa.recommend(r.profile, repo, r.memoryLimit)
+	rec := p.vpa.recommend(r.profile, host, repo, r.memoryLimit)
 	if !r.explicitCPU {
 		r.req.cpuMillis = rec.cpuMillis
 	}

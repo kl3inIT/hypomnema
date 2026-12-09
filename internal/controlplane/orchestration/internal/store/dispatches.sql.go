@@ -1074,7 +1074,8 @@ func (q *Queries) ListQueuedSince(ctx context.Context, createdBefore int64) ([]s
 }
 
 const listRecentDispatchResourceSamples = `-- name: ListRecentDispatchResourceSamples :many
-SELECT t.profile,
+SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
+       CAST(COALESCE(r.repo_host, '') AS TEXT) AS repo_host,
        CAST(COALESCE(NULLIF(t.push_repo, ''), r.repo, '') AS TEXT) AS repo,
        d.started_at,
        d.settled_at,
@@ -1086,6 +1087,7 @@ SELECT t.profile,
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
+LEFT JOIN profile_versions v ON v.id = d.profile_version_id
 WHERE d.settled_at IS NOT NULL
   AND d.settled_at >= CAST(?1 AS INTEGER)
   AND d.declined_low_disk = 0
@@ -1097,6 +1099,7 @@ ORDER BY d.settled_at ASC, d.rowid ASC
 
 type ListRecentDispatchResourceSamplesRow struct {
 	Profile         string
+	RepoHost        string
 	Repo            string
 	StartedAt       sql.NullInt64
 	SettledAt       sql.NullInt64
@@ -1107,8 +1110,8 @@ type ListRecentDispatchResourceSamplesRow struct {
 	OomKilled       int64
 }
 
-// Finished Dispatches within the VPA history window (issue #2287), with their profile, repository,
-// recorded memory peak and CPU time, running duration, requested memory, and whether the worker was OOM-killed.
+// Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
+// repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed.
 func (q *Queries) ListRecentDispatchResourceSamples(ctx context.Context, since int64) ([]ListRecentDispatchResourceSamplesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecentDispatchResourceSamples, since)
 	if err != nil {
@@ -1120,6 +1123,7 @@ func (q *Queries) ListRecentDispatchResourceSamples(ctx context.Context, since i
 		var i ListRecentDispatchResourceSamplesRow
 		if err := rows.Scan(
 			&i.Profile,
+			&i.RepoHost,
 			&i.Repo,
 			&i.StartedAt,
 			&i.SettledAt,
