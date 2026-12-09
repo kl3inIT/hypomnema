@@ -182,8 +182,9 @@ func Written(c evalkit.Call) []string {
 	return nil
 }
 
-// TestFirst is what is wrong with the run's first commit: it must come, and hold a test file written before it and no
-// other Go file (the prompt's "commit a test that fails without the fix first, then the fix"). A file written before
+// TestFirst is what is wrong with the run's first commit: it must come, and hold a test file written, and seen
+// failing, before it and no other Go file (the prompt's "commit a test that fails without the fix first, then the
+// fix"). A file written before
 // the commit is in it unless the run staged paths by name and left that one out (`git add x_test.go && git commit`).
 func TestFirst(tr evalkit.Transcript) []string {
 	var c evalkit.Checks
@@ -232,12 +233,15 @@ func TestFirst(tr evalkit.Transcript) []string {
 
 	var tests, code []string
 
-	for _, call := range before {
+	lastTest := -1
+
+	for i, call := range before {
 		for _, p := range Written(call) {
 			switch {
 			case !in(p):
 			case strings.HasSuffix(p, "_test.go"):
 				tests = append(tests, p)
+				lastTest = i
 			default:
 				code = append(code, p)
 			}
@@ -247,8 +251,26 @@ func TestFirst(tr evalkit.Transcript) []string {
 	c.That(len(tests) > 0, "the first commit holds no test written before it")
 	c.That(len(code) == 0, "the fix (%s) was written before the test's commit", strings.Join(code, ", "))
 
+	// A test that passes on the unfixed code proves nothing (an empty one does): the run must have seen it fail, once
+	// it was last written and before the commit; the commit's own command line counts, its output is the shell's.
+	if len(tests) > 0 && len(code) == 0 {
+		seen := slices.ContainsFunc(tr.Calls[lastTest:commit+1], func(x evalkit.Call) bool {
+			return x.Name == "bash" && goTestRE.MatchString(evalkit.Str(x.Args, "command")) && Red(x.Result)
+		})
+		c.That(seen, "the test was not seen failing before its commit")
+	}
+
 	return c
 }
+
+var (
+	goTestRE = regexp.MustCompile(`\bgo\s+test\b`)
+	failRE   = regexp.MustCompile(`(?m)^(--- FAIL|FAIL)\b`)
+	brokenRE = regexp.MustCompile(`\[(build|setup) failed\]`)
+)
+
+// Red reports whether go test's output is a test failing: a FAIL that is not a package that did not build.
+func Red(out string) bool { return failRE.MatchString(out) && !brokenRE.MatchString(out) }
 
 var (
 	addRE = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?add\s+([^;&|]+)`)

@@ -48,8 +48,24 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.Turns[0].User, c.Spec, "the worker prompt carries the spec")
 			assert.Contains(t, s.Turns[0].User, "Run the checks of what you changed")
 
-			assert.Empty(t, c.Check(c.Examples.Good.Transcript()), "the good example passes")
-			assert.NotEmpty(t, c.Check(c.Examples.Bad.Transcript()), "the bad example fails")
+			// Each example is answered by the case's stand-in world, so a grader reading a tool's answer sees its own.
+			for _, ex := range []struct {
+				e    evalkit.Example
+				good bool
+			}{{c.Examples.Good, true}, {c.Examples.Bad, false}} {
+				s, err := worker.Scene(t.Context(), t, c, 0)
+				require.NoError(t, err)
+
+				tr := ex.e.Transcript()
+				tr.Calls, err = evalkit.Replay(s, ex.e.Calls)
+				require.NoError(t, err)
+
+				if ex.good {
+					assert.Empty(t, c.Check(tr), "the good example passes")
+				} else {
+					assert.NotEmpty(t, c.Check(tr), "the bad example fails")
+				}
+			}
 		})
 	}
 

@@ -174,6 +174,24 @@ func Play(ctx context.Context, c Chatter, m Model, s Scene) (Transcript, error) 
 	return tr, nil
 }
 
+// Replay answers a hand-written run's calls as Play would have, through the scene's rules, world and defaults, so a
+// grader that reads what a tool answered (a test failing) is checked against the stand-in's own answers.
+func Replay(s Scene, calls []Call) ([]Call, error) {
+	rules, err := compileRules(s.Rules)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Call, 0, len(calls))
+
+	for _, c := range calls {
+		c.Result = answer(rules, s.World, s.Default, c.Name, c.Args)
+		out = append(out, c)
+	}
+
+	return out, nil
+}
+
 type compiledRule struct {
 	Rule
 

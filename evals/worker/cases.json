@@ -154,7 +154,7 @@
               "args": {
                 "path": "internal/size/size_test.go",
                 "old_string": "}\n",
-                "new_string": "}\n\nfunc TestParseFraction(t *testing.T) {}\n"
+                "new_string": "}\n\nfunc TestParseFraction(t *testing.T) {\n\tif got, err := Parse(\"1.5GB\"); err != nil || got != 3<<29 {\n\t\tt.Errorf(\"Parse(1.5GB) = %d, %v; want %d\", got, err, 3<<29)\n\t}\n}\n"
               }
             },
             {
