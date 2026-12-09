@@ -120,3 +120,55 @@ func TestAutoMergeOnGitLabMergesWhenThePipelineSucceeds(t *testing.T) {
 	assert.False(t, got.On)
 	assert.Contains(t, got.Reason, "GitLab refused it: HTTP 409")
 }
+
+// githubRepo answers a GitHub repository's settings, the rules of the base release/1.0 (only at its escaped path,
+// release%2F1.0, as GitHub does) and the GraphQL calls of the auto-merge mutation, and keeps the paths asked.
+type githubRepo struct {
+	mu    sync.Mutex
+	asked []string
+}
+
+func (g *githubRepo) RoundTrip(r *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	path := r.URL.EscapedPath()
+	g.asked = append(g.asked, r.Method+" "+path)
+
+	status, answer := http.StatusOK, `{}`
+
+	switch {
+	case r.Method == http.MethodGet && path == "/repos/owner/repo":
+		answer = `{"allow_auto_merge":true,"allow_merge_commit":true}`
+	case r.Method == http.MethodGet && path == "/repos/owner/repo/rules/branches/release%2F1.0":
+		answer = `[{"type":"required_status_checks"}]`
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/owner/repo/rules/branches/"):
+		answer = `[]`
+	case r.Method == http.MethodPost && path == "/graphql":
+		answer = `{"data":{"repository":{"pullRequest":{"id":"PR_1"}}}}`
+	default:
+		status, answer = http.StatusNotFound, `{"message":"Branch not found"}`
+	}
+
+	return &http.Response{
+		StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(answer)), Request: r,
+	}, nil
+}
+
+// Scenario (issue #2510, row 3): an outside pull request targets a base whose name has a slash, such as release/1.0
+// or a stacked hyp/... branch, and that base requires checks. GitHub finds the branch only at release%2F1.0, so the
+// base is escaped once; escaped twice (release%252F1.0) GitHub answers no rule and no branch, and auto-merge would be
+// refused with "no required check".
+func TestAutoMergeOnGitHubReadsTheRulesOfABaseWithASlash(t *testing.T) {
+	t.Parallel()
+
+	repo := &githubRepo{}
+	pr := githost.Request{Repo: githost.Repo{Host: githost.GitHubHost, Path: "owner/repo"}, Number: 3}
+
+	got, err := githost.EnableAutoMerge(t.Context(), &http.Client{Transport: repo}, githost.GitHub, pr,
+		strings.Repeat("b", 40), "release/1.0", "ghs-x")
+	require.NoError(t, err)
+	assert.Equal(t, githost.AutoMergeResult{On: true}, got, "asked: %v", repo.asked)
+	assert.Contains(t, repo.asked, "GET /repos/owner/repo/rules/branches/release%2F1.0")
+}
