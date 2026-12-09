@@ -81,3 +81,32 @@ print("\nconversations: %d; with a prune: %d; with a compaction: %d; with a pref
       % (len(convs), sum(1 for c in convs if c[2]), sum(1 for c in convs if c[3]), sum(1 for c in convs if c[5])))
 print("conv\tassistant_turns\tprunes\tcompactions\tprompt_changes\tfirst_break_turn")
 for c in sorted(convs, key=lambda c: -c[1])[:60]: print("\t".join(str(x) for x in c))
+
+# Exposure: for each compaction and each prompt change (a system message after the first) in the window, how many
+# thinking blocks sat in the history the next request replayed after the edit point (the kept tail for a compaction,
+# everything before for a prompt change), and whether the next assistant message carries diagnostics. An edit with no
+# exposed thinking cannot drop any.
+print("\nconv\tevent\tdate\tthinking_exposed\tnext_has_diagnostics\tnext_model")
+for dp, _, fs in os.walk(root):
+    for f in fs:
+        if not f.endswith(".jsonl"): continue
+        path = os.path.join(dp, f)
+        try: es = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
+        except (OSError, ValueError): continue
+        idx = {e.get("id"): i for i, e in enumerate(es)}
+        def thinks(e):
+            m = e.get("message") or {}
+            return e.get("type") == "message" and m.get("role") == "assistant" and \
+                any(b.get("type") == "thinking" for b in m.get("content") or [])
+        systems = 0
+        for i, e in enumerate(es):
+            kind = None
+            if e.get("type") == "compaction": kind, lo = "compaction", idx.get(e.get("firstKeptEntryId"), i)
+            elif e.get("type") == "message" and (e.get("message") or {}).get("role") == "system":
+                systems += 1
+                if systems > 1: kind, lo = "prompt_change", 0
+            if not kind or ts(e) < since: continue
+            nxt = next((x for x in es[i + 1:] if x.get("type") == "message" and (x.get("message") or {}).get("role") == "assistant"), None)
+            nm = (nxt or {}).get("message") or {}
+            print("%s\t%s\t%s\t%d\t%s\t%s" % (hashlib.sha256(path.encode()).hexdigest()[:8], kind, str(e.get("timestamp"))[:10],
+                  sum(1 for x in es[lo:i] if thinks(x)), bool(nm.get("diagnostics")), nm.get("model", "-")))
