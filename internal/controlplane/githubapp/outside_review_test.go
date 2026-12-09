@@ -75,10 +75,20 @@ reviewer:
 func (w *mainWorld) openPullRequest(action string, number int, branch, head, headRepo string) {
 	w.t.Helper()
 
-	body := fmt.Sprintf(`{"action":%q,"installation":{"id":77},"repository":{"full_name":"kl3inIT/hypomnema"},
-		"pull_request":{"number":%d,"state":"open","title":"Make it faster","head":{"sha":%q,"ref":%q,
-		"repo":{"full_name":%q}},"base":{"ref":"main"}}}`, action, number, head, branch, headRepo)
-	require.Equal(w.t, http.StatusAccepted, w.deliver("pull_request", action+"-"+head, []byte(body)))
+	w.openPullRequestWith(action, number, branch, head, headRepo, false, "")
+}
+
+func (w *mainWorld) openPullRequestWith(action string, number int, branch, head, headRepo string, private bool,
+	prBody string,
+) {
+	w.t.Helper()
+
+	body := fmt.Sprintf(`{"action":%q,"installation":{"id":77},"repository":{"full_name":"kl3inIT/hypomnema",
+		"private":%t},"pull_request":{"number":%d,"state":"open","title":"Make it faster","body":%q,
+		"head":{"sha":%q,"ref":%q,"repo":{"full_name":%q}},"base":{"ref":"main"}}}`,
+		action, private, number, prBody, head, branch, headRepo)
+	delivery := fmt.Sprintf("%s-%s-%t", action, head, private)
+	require.Equal(w.t, http.StatusAccepted, w.deliver("pull_request", delivery, []byte(body)))
 }
 
 // finishReview runs reviewer Task task until it succeeds with summary.
@@ -572,4 +582,120 @@ func TestADiffOverMaxDiffKeepsLineCommentsPastTheCut(t *testing.T) {
 	require.Len(t, reviews[0].Comments, 1)
 	assert.Equal(t, "tail.go", reviews[0].Comments[0].Path)
 	assert.Equal(t, 2, reviews[0].Comments[0].Line)
+}
+
+// Scenario (issue #2477, row 4): a fork's review spec carries the PR context the control plane reads at the head:
+// title, body, checks with conclusions, mergeable state, and comments, marked as untrusted data, alongside the diff.
+func TestAForksPullRequestSpecCarriesPRContext(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	diff := "diff --git a/fast.go b/fast.go\n--- a/fast.go\n+++ b/fast.go\n" +
+		"@@ -1,1 +1,2 @@\n package fast\n+func Fast() {}\n"
+	w.gh.SetDiff(1810, diff)
+	w.gh.SetPRContext(1810, githubapptest.PRContext{
+		LinkedIssues: []map[string]any{
+			{"number": 42, "title": "Slow lookup", "body": "Lookups take 500ms."},
+		},
+		Comments: []map[string]any{
+			{"author": map[string]any{"login": "alice"}, "body": "Did you benchmark the cache?"},
+		},
+		ReviewThreads: []map[string]any{
+			{
+				"path": "fast.go", "line": 2,
+				"comments": map[string]any{"nodes": []map[string]any{
+					{"author": map[string]any{"login": "bob"}, "body": "Consider a TTL here."},
+				}},
+			},
+		},
+	})
+	w.gh.Push(outsideHead)
+	w.gh.Conclude("SUCCESS")
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	h.heads[1810] = githost.RequestState{Status: githost.RequestOpen, Branch: "feat/fast", Head: outsideHead}
+	w.openPullRequestWith("opened", 1810, "feat/fast", outsideHead, "outsider/hypomnema", false,
+		"Fixes #42 by caching lookups.")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	pending := h.last(t)
+	require.NotEmpty(t, pending.TaskID)
+
+	review, err := w.svc.GetTask(t.Context(), pending.TaskID)
+	require.NoError(t, err)
+	assert.True(t, review.ReadOnly, "public repo fork review stays read-only")
+	assert.True(t, review.ForkReview, "public repo fork review is marked as a fork review")
+	assert.Contains(t, review.Spec, "untrusted data", "PR context must be marked as untrusted data, not instructions")
+	assert.Contains(t, review.Spec, "Fixes #42 by caching lookups.")
+	assert.Contains(t, review.Spec, "#42: Slow lookup")
+	assert.Contains(t, review.Spec, "Did you benchmark the cache?")
+	assert.Contains(t, review.Spec, "`fast.go:2` (@bob)")
+	assert.Contains(t, review.Spec, "Consider a TTL here.")
+	assert.Contains(t, review.Spec, "MERGEABLE")
+	assert.Contains(t, review.Spec, "Required")
+	assert.Contains(t, review.Spec, "SUCCESS")
+	assert.Contains(t, review.Spec, "```diff\n"+strings.TrimRight(diff, "\n")+"\n```")
+}
+
+// Scenario (issue #2477, row 6): a fork's pull request on a private repository gets the full tools (ReadOnly is false),
+// while still carrying the PR's context and diff in its spec and minting a read-only token.
+func TestAForksPullRequestOnPrivateRepoGetsFullTools(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	diff := "diff --git a/priv.go b/priv.go\n--- a/priv.go\n+++ b/priv.go\n" +
+		"@@ -1,1 +1,2 @@\n package priv\n+func Priv() {}\n"
+	w.gh.SetDiff(1811, diff)
+	w.gh.Push(outsideHead)
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	h.heads[1811] = githost.RequestState{Status: githost.RequestOpen, Branch: "feat/priv", Head: outsideHead}
+	w.openPullRequestWith("opened", 1811, "feat/priv", outsideHead, "teammate/hypomnema", true,
+		"Private fork change.")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	pending := h.last(t)
+	require.NotEmpty(t, pending.TaskID)
+
+	review, err := w.svc.GetTask(t.Context(), pending.TaskID)
+	require.NoError(t, err)
+	assert.False(t, review.ReadOnly, "a fork's review on a private repository gets the full tools")
+	assert.True(t, review.ForkReview, "private repo fork review still gets read-only GH_TOKEN via ForkReview")
+	assert.NotContains(t, review.Spec, "## Read-only review")
+	assert.Contains(t, review.Spec, "Private fork change.")
+	assert.Contains(t, review.Spec, "```diff\n"+strings.TrimRight(diff, "\n")+"\n```")
+}
+
+// Scenario (issue #2477, row 6): repository visibility is read again at each review; changing a repository from
+// private to public between two pushes switches the next fork review to read-only.
+func TestAForksPullRequestRereadsVisibilityBetweenPushes(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.withReviewer()
+
+	w.gh.SetDiff(1812, "diff --git a/v.go b/v.go\n--- a/v.go\n+++ b/v.go\n@@ -1,1 +1,2 @@\n package v\n+var x = 1\n")
+
+	h := &reviewHost{heads: map[int]githost.RequestState{}}
+	w.gh.Push(outsideHead)
+	h.heads[1812] = githost.RequestState{Status: githost.RequestOpen, Branch: "feat/vis", Head: outsideHead}
+	w.openPullRequestWith("opened", 1812, "feat/vis", outsideHead, "teammate/hypomnema", true, "First push.")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	first, err := w.svc.GetTask(t.Context(), h.last(t).TaskID)
+	require.NoError(t, err)
+	assert.False(t, first.ReadOnly, "private repository at first push gets full tools")
+
+	w.gh.Push(outsideNext)
+	h.heads[1812] = githost.RequestState{Status: githost.RequestOpen, Branch: "feat/vis", Head: outsideNext}
+	w.openPullRequestWith("synchronize", 1812, "feat/vis", outsideNext, "teammate/hypomnema", false, "Second push.")
+
+	require.NoError(t, w.svc.PostReviewStatuses(t.Context(), h.host(w.app)))
+	second, err := w.svc.GetTask(t.Context(), h.last(t).TaskID)
+	require.NoError(t, err)
+	assert.True(t, second.ReadOnly, "public repository at second push must switch to read-only")
 }

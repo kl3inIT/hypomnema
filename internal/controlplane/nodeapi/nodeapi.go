@@ -882,9 +882,10 @@ func (c *session) push(ctx context.Context) error {
 			}
 		}
 
-		// A fork's review never gets a Connection's token, which writes (issue #2262); where the App covers the
-		// repository, the node asks for the App's, read-only for a reviewer (githubapp.App.TokenOfDispatch).
-		if o.ReadOnly {
+		// A fork's review (public or private) never gets a Connection's token, which writes (issues #2262, #2477);
+		// where the App covers the repository, the node asks for the App's, read-only for a reviewer
+		// (githubapp.App.TokenOfDispatch).
+		if o.ReadOnly || o.ForkReview {
 			o.RepoToken = ""
 		}
 

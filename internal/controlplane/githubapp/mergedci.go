@@ -73,7 +73,11 @@ func (a *App) mergedCIEnded(ctx context.Context, ev Event, suite *Suite) error {
 	}
 
 	if len(waiting) > 0 {
-		_, err := a.tellMergedCI(ctx, at, sha, token.Value, waiting)
+		told, err := a.tellMergedCI(ctx, at, sha, token.Value, waiting)
+		if err == nil && told != ciEnded {
+			a.noteMergeReads(waiting)
+		}
+
 		errs = append(errs, err)
 	}
 
@@ -136,11 +140,13 @@ func (a *App) mergeRecorded(ctx context.Context, repo, mergeCommit string) error
 	return errors.Join(errs...)
 }
 
-// ReadMergedCI reads once the CI after each merge an open Run waits on that was not read for its Task since the
-// control plane started (catchUp), for a merge the minute's pass of the followed pull requests recorded rather than an
-// event of the App's (mergeRecorded). It is kept by the waiting Task, not by the commit: a Task that continues another
-// on the same branch and pull request (issue #690) waits on the same merge commit on its own (review round 2 of PR
-// #1783). A repository the App does not cover is left. What is no longer waited on is forgotten.
+// ReadMergedCI reads the CI after each merge an open Run waits on when it has not been read yet for its Task since
+// the control plane started, or when at least ciReadEvery has passed since its last read while still open (issue
+// #1788; bors-ng lib/worker/batcher.ex:13-15,81-84,230-237): the first covers a merge recorded by the minute's pass
+// rather than an event of the App's (mergeRecorded), and the periodic re-read settles a wait whose final webhook was
+// dropped. It is kept by the waiting Task, not by the commit: a Task that continues another on the same branch and
+// pull request (issue #690) waits on the same merge commit on its own (review round 2 of PR #1783). A repository the
+// App does not cover is left. What is no longer waited on is forgotten.
 func (a *App) ReadMergedCI(ctx context.Context) error {
 	if a == nil {
 		return nil
@@ -153,7 +159,7 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 
 	a.keepMergeReads(all)
 
-	// The waits not read yet, by repository, merge commit, and base branch, each read once (issue #1788).
+	// The waits due for a read, by repository, merge commit, and base branch, each read once per pass (issue #1788).
 	type mergeKey struct {
 		repo        string
 		mergeCommit string
@@ -166,7 +172,7 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 
 	for _, w := range all {
 		repo, ok := RepositoryName(w.Repo.Path)
-		if !ok || !strings.EqualFold(w.Repo.Host, Host) || a.mergeRead(w) {
+		if !ok || !strings.EqualFold(w.Repo.Host, Host) || !a.mergeReadDue(w) {
 			continue
 		}
 
@@ -313,20 +319,24 @@ func mergedCIOf(sha string, ci githost.CommitCI) (orchestration.MergedCI, bool) 
 // mergeReadKey keys the read memory by the waiting Task and its merge commit.
 func mergeReadKey(w orchestration.MergedCIWait) string { return w.TaskID + "@" + w.MergeCommit }
 
-// mergeRead says the CI after w's merge was read once for its Task since the control plane started.
-func (a *App) mergeRead(w orchestration.MergedCIWait) bool {
+// mergeReadDue says w has not been read yet for its Task since the control plane started, or was last read at least
+// ciReadEvery ago while still open (issue #1788; bors-ng lib/worker/batcher.ex:13-15,81-84,230-237).
+func (a *App) mergeReadDue(w orchestration.MergedCIWait) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	return a.mergeReads[mergeReadKey(w)]
+	last, ok := a.mergeReads[mergeReadKey(w)]
+
+	return !ok || a.now().Sub(last) >= ciReadEvery
 }
 
 func (a *App) noteMergeReads(waits []orchestration.MergedCIWait) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	now := a.now()
 	for _, w := range waits {
-		a.mergeReads[mergeReadKey(w)] = true
+		a.mergeReads[mergeReadKey(w)] = now
 	}
 }
 

@@ -64,6 +64,7 @@ type Event struct {
 	} `json:"installation"`
 	Repository struct {
 		FullName string `json:"full_name"`
+		Private  bool   `json:"private"`
 	} `json:"repository"`
 	CheckSuite  *Suite       `json:"check_suite"`
 	WorkflowRun *Suite       `json:"workflow_run"`

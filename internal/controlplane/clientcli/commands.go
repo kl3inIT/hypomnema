@@ -50,6 +50,7 @@ var commands = slices.Concat(
 	nodesCommands(),
 	webCommands(),
 	imageCommands(),
+	videoCommands(),
 	decisionsCommands(),
 	accountImportCommands(),
 	museCommands(),

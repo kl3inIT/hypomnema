@@ -7,12 +7,15 @@ import {
   Hourglass,
   MessageCircleQuestion,
   Check,
+  Forward,
 } from "lucide-react"
 
 import type { ChatBotAsk } from "@/api/generated/types.gen"
-import { useBotNames } from "@/features/bots/use-bots"
+import { useBots, useBotNames } from "@/features/bots/use-bots"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
+import { useComposerPut } from "./composer-put-context"
 import { useOverflow } from "./use-overflow"
 import { WorkLogBlock, WorkLogRow } from "./work-log"
 
@@ -30,15 +33,35 @@ const states: Record<ChatBotAsk["state"], { words: string; icon: typeof Check; t
   stopped: { words: "stopped", icon: CircleAlert, tone: "text-muted-foreground" },
 }
 
+// What "Forward to the main chat" puts in the composer: the question and, once answered, the answer.
+function forwardText(from: string, to: string, ask: ChatBotAsk) {
+  const asked = `${from} asked ${to}: ${ask.question}`
+
+  return ask.state === "answered" && ask.answer
+    ? `${asked}\n\n${to}'s answer: ${ask.answer}`
+    : asked
+}
+
 export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   const nameOf = useBotNames()
+  const put = useComposerPut()
+  const [forwarded, setForwarded] = useState(false)
+  const isMain = useBots().data?.find((b) => b.id === ask.to_bot)?.main_chat === chat
   const asking = chat === ask.from_chat
+  // A line in neither chat of the ask is its notice in the asked Bot's main chat (issue #2454).
+  const notice = !asking && chat !== ask.work_chat
   const state = states[ask.state]
   const StateIcon = state.icon
-  const other = nameOf(asking ? ask.to_bot : ask.from_bot)
-  const label = asking ? `Asked ${other}` : `${other} asks`
-  const linkTo = asking ? ask.work_chat : ask.from_chat
-  const LinkIcon = asking ? ArrowRight : ArrowLeft
+  const other = nameOf(asking || notice ? ask.to_bot : ask.from_bot)
+  const label = notice
+    ? `${nameOf(ask.from_bot)} asked ${nameOf(ask.to_bot)}`
+    : asking
+      ? `Asked ${other}`
+      : `${other} asks`
+  const linkTo = asking || notice ? ask.work_chat : ask.from_chat
+  // forward: the link goes on to the work chat; otherwise it goes back to the asking chat.
+  const forward = asking || notice
+  const LinkIcon = forward ? ArrowRight : ArrowLeft
   const [open, setOpen] = useState(false)
   const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
@@ -75,7 +98,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             </span>
           }
         >
-          {(linkTo || overflows || open) && (
+          {(linkTo || overflows || open || (notice && put)) && (
             <div className="ms-7.5 flex flex-wrap items-center gap-1 pb-1">
               {(overflows || open) && (
                 <button
@@ -92,14 +115,29 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   to="/chats/$chatId"
                   params={{ chatId: linkTo }}
                   aria-label={
-                    asking ? `Open the chat ${other} answers in` : `Back to ${other}'s chat`
+                    forward ? `Open the chat ${other} answers in` : `Back to ${other}'s chat`
                   }
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  {!asking && <LinkIcon aria-hidden className="size-3.25" />}
-                  {asking ? "Open the answer chat" : `Back to ${other}'s chat`}
-                  {asking && <LinkIcon aria-hidden className="size-3.25" />}
+                  {!forward && <LinkIcon aria-hidden className="size-3.25" />}
+                  {forward ? "Open the answer chat" : `Back to ${other}'s chat`}
+                  {forward && <LinkIcon aria-hidden className="size-3.25" />}
                 </Link>
+              )}
+              {notice && put && isMain && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={forwarded}
+                  onClick={() => {
+                    put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask))
+                    setForwarded(true)
+                  }}
+                >
+                  <Forward aria-hidden className="size-3.25" />
+                  {forwarded ? "Forwarded" : "Forward to the main chat"}
+                </Button>
               )}
             </div>
           )}

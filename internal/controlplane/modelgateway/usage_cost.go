@@ -50,6 +50,9 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 		s.priceUnits(u, prices.UnitCharacter, u.Provider+"/"+u.UpstreamModel, u.Characters*1000)
 
 		return
+	case strings.HasPrefix(u.Model, ModelVideoPrefix):
+		// Unpriced until the owner gives the prices (issue #2474, row 8): a video's tokens are not a chat's.
+		return
 	}
 
 	if u.Tokens.Prompt == 0 && u.Tokens.Completion == 0 {

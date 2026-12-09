@@ -11,8 +11,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 )
 
-// Scenario (issue #1336): a Bot's instructions are named as a profile's. The API returns instructions, and persona
-// beside them for one release; a client that still sends persona is read. A Bot's memory comes in the shape a
+// Scenario (issue #1336): a Bot's instructions are named as a profile's, and its memory comes in the shape a
 // profile's does, under its own path.
 func TestABotsInstructionsAndMemoryHaveTheProfilesNames(t *testing.T) {
 	t.Parallel()
@@ -21,21 +20,20 @@ func TestABotsInstructionsAndMemoryHaveTheProfilesNames(t *testing.T) {
 	owner, _ := w.token("web", bearertoken.Owner)
 	ctx := t.Context()
 
-	old := "You answer about maps."
+	initial := "You answer about maps."
 	made, err := owner.CreateBotWithResponse(ctx, openapi.NewBot{
-		Name: "maps", Settings: &openapi.BotSettings{Persona: &old},
+		Name: "maps", Settings: &openapi.BotSettings{Instructions: &initial},
 	})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, made.StatusCode(), string(made.Body))
-	assert.Equal(t, old, made.JSON201.Instructions, "persona, the old name, is read")
-	assert.Equal(t, old, val(made.JSON201.Persona), "and given for one release")
+	assert.Equal(t, initial, made.JSON201.Instructions)
 
 	id := made.JSON201.Id
 	now := "You answer about roads."
-	put, err := owner.PutBotWithResponse(ctx, id, openapi.BotSettings{Instructions: &now, Persona: &old})
+	put, err := owner.PutBotWithResponse(ctx, id, openapi.BotSettings{Instructions: &now})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, put.StatusCode(), string(put.Body))
-	assert.Equal(t, now, put.JSON200.Instructions, "instructions win over persona")
+	assert.Equal(t, now, put.JSON200.Instructions)
 
 	set, err := owner.SetBotMemoryWithResponse(ctx, id, openapi.MemoryText{Memory: "The team meets on Monday."})
 	require.NoError(t, err)
@@ -59,13 +57,12 @@ func TestABotsInstructionsAndMemoryHaveTheProfilesNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, profile.StatusCode(), string(profile.Body))
 	assert.Equal(t, "reviewer", val(profile.JSON200.Profile))
-	assert.Equal(t, "reviewer", val(profile.JSON200.Agent), "agent, the old name, for one release")
 
 	got, err := owner.GetProfileMemoryWithResponse(ctx, "reviewer")
 	require.NoError(t, err)
 	assert.Equal(t, "Run make verify.", got.JSON200.Memory)
 
-	// A memory's notes are named by profile, or by agent for one release.
+	// A memory's notes are named by profile.
 	text := "A note."
 	path := "/memories/x.md"
 	note, err := owner.PutMemoryNoteWithResponse(ctx,
@@ -73,17 +70,9 @@ func TestABotsInstructionsAndMemoryHaveTheProfilesNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, note.StatusCode(), string(note.Body))
 
-	for _, params := range []openapi.GetMemoryNoteParams{
-		{Profile: new("reviewer"), Path: path}, {Agent: new("reviewer"), Path: path},
-	} {
-		got, err := owner.GetMemoryNoteWithResponse(ctx, &params)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusOK, got.StatusCode(), string(got.Body))
-		assert.Equal(t, text, got.JSON200.Text)
-	}
-
-	both, err := owner.GetMemoryNoteWithResponse(ctx,
-		&openapi.GetMemoryNoteParams{Profile: new("reviewer"), Agent: new("explorer"), Path: path})
+	gotNote, err := owner.GetMemoryNoteWithResponse(ctx,
+		&openapi.GetMemoryNoteParams{Profile: new("reviewer"), Path: path})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusBadRequest, both.StatusCode(), "two profiles named")
+	require.Equal(t, http.StatusOK, gotNote.StatusCode(), string(gotNote.Body))
+	assert.Equal(t, text, gotNote.JSON200.Text)
 }
