@@ -104,15 +104,14 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 
 	args, _ := json.Marshal([]string{"mcp", "--dir", bridge.Dir(dir)}) //nolint:errchkjson // Strings always encode.
 
-	// A fork's review runs in Codex's read-only sandbox, which writes nothing and reaches no network (issue #2262),
-	// as ClawSweeper's review runs `codex exec --sandbox read-only` (src/clawsweeper-review-core.ts).
-	sandbox := []string{"--dangerously-bypass-approvals-and-sandbox"}
+	// No filesystem or network sandbox: a fork's review on a public repository uses execpolicy deny rules
+	// ($CODEX_HOME/rules/default.rules) and a PreToolUse hook ($CODEX_HOME/hooks.json) instead of --sandbox read-only,
+	// so gh can reach GitHub (issue #2477, rows 1 and 2).
+	argv := []string{codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
+		"--dangerously-bypass-approvals-and-sandbox"}
 	if o.ReadOnly {
-		sandbox = []string{"--sandbox", "read-only"}
+		argv = append(argv, "--dangerously-bypass-hook-trust")
 	}
-
-	argv := []string{codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config"}
-	argv = append(argv, sandbox...)
 	argv = append(argv,
 		"-c", "model_provider="+quote(providerID),
 		"-c", provider+".name="+quote("Hypomnema"),
@@ -212,6 +211,10 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 		return runner.Launch{}, err
 	}
 
+	if err := syncReadOnlyPolicy(codexHome, o.ReadOnly); err != nil {
+		return runner.Launch{}, err
+	}
+
 	write := func(dir string, hostEnv []string) (shim.Spec, error) {
 		toolEnv, err := agenttool.ForDispatch(rt.Home, rt.Exe, rt.URL, o.Uses, o.AgentKey, runner.PathOf(hostEnv))
 		if err != nil {
@@ -229,6 +232,37 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 		Format: Format, Write: write, First: [][]byte{[]byte(runner.Prompt(d)), []byte(shim.CloseLine)},
 		Turn: &turn{resuming: runner.Session(d) != ""},
 	}, nil
+}
+
+// syncReadOnlyPolicy writes CODEX_HOME/rules/default.rules and CODEX_HOME/hooks.json for a read-only fork review
+// (issue #2477, rows 1 and 2), and removes them when the offer is not read-only.
+func syncReadOnlyPolicy(codexHome string, readOnly bool) error {
+	rulesPath := filepath.Join(codexHome, "rules", "default.rules")
+	hooksPath := filepath.Join(codexHome, "hooks.json")
+
+	if !readOnly {
+		for _, path := range []string{rulesPath, hooksPath} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("removing stale read-only policy %s: %w", filepath.Base(path), err)
+			}
+		}
+
+		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(rulesPath), 0o700); err != nil {
+		return fmt.Errorf("making CODEX_HOME/rules: %w", err)
+	}
+
+	if err := os.WriteFile(rulesPath, []byte(runner.CodexReadOnlyRules()), 0o600); err != nil {
+		return fmt.Errorf("writing CODEX_HOME/rules/default.rules: %w", err)
+	}
+
+	if err := os.WriteFile(hooksPath, []byte(runner.CodexReadOnlyHooks()), 0o600); err != nil {
+		return fmt.Errorf("writing CODEX_HOME/hooks.json: %w", err)
+	}
+
+	return nil
 }
 
 // Adopted is a turn read on from where an earlier daemon left it, with what

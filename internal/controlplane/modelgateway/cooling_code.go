@@ -120,12 +120,13 @@ var (
 		// OpenRouter's typed refusal, a safety policy block: error_type "refusal" (in error.metadata, or in
 		// error.error_type on its Messages skin) with the provider's code, OpenAI's bio_policy or cyber_policy, in
 		// error.metadata.provider_code (openrouter.ai/docs/cookbook/evaluate-and-optimize/model-migrations/gpt-6,
-		// "Safety Policy Blocks"; review round 2 of PR #1342).
-		"refusal": true, "bio_policy": true, "cyber_policy": true,
+		// "Safety Policy Blocks"; review round 2 of PR #1342), and OpenRouter's moderation 403 carrying a non-empty
+		// error.metadata.flagged_input (issue #1717).
+		"refusal": true, "bio_policy": true, "cyber_policy": true, "flagged_input": true,
 	}
 	contentText = regexp.MustCompile(`(?i)content[-_\s]?polic(?:y|ies)[-_\s]?violation|responsibleaipolicyviolation|` +
 		`content[-_\s]?filter|content (?:management|filtering) policy|result of (?:our|the) safety system|` +
-		`violating our usage polic|input was flagged|"flagged_input"`)
+		`violating our usage polic|input was flagged`)
 )
 
 // hasCode reports whether any of codes, lowercased, is in set.
@@ -151,6 +152,78 @@ func usageWords(text string) bool {
 	return false
 }
 
+// isSafetyRefusal reports whether structured error codes or message text indicate a provider safety/content policy
+// refusal (Bifrost core/failureclass.go:243-263 classifies only parsed code/type/message fields, never raw metadata;
+// CLIProxyAPI internal/clienterror/client_error.go:18-33,122-130).
+func isSafetyRefusal(codes []string, message string) bool {
+	return hasCode(codes, contentCodes) ||
+		policyrefusal.OfCodes(codes...) != policyrefusal.None ||
+		contentText.MatchString(message) ||
+		policyrefusal.OfWords(message) != policyrefusal.None
+}
+
+// structuredErrorText extracts the parsed message field from a JSON error body so failure classification matches only
+// structured error text and never raw JSON metadata such as metadata.diagnostic_label (issue #1717; Bifrost
+// core/failureclass.go:243-263; CLIProxyAPI internal/clienterror/client_error.go:18-33,122-130). For a JSON object
+// without a string message field it returns ""; for a JSON string it returns the unquoted string; for non-JSON text
+// it returns the trimmed text unchanged.
+func structuredErrorText(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+
+	if trimmed[0] == '"' {
+		var whole string
+		if json.Unmarshal([]byte(trimmed), &whole) == nil {
+			return strings.TrimSpace(whole)
+		}
+
+		return trimmed
+	}
+
+	if trimmed[0] != '{' {
+		return trimmed
+	}
+
+	var answer struct {
+		Error   json.RawMessage `json:"error"`
+		Message json.RawMessage `json:"message"`
+		Detail  json.RawMessage `json:"detail"`
+	}
+
+	if json.Unmarshal([]byte(trimmed), &answer) != nil {
+		return trimmed
+	}
+
+	jsonString := func(raw json.RawMessage) string {
+		var s string
+		if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+			return ""
+		}
+
+		return strings.TrimSpace(s)
+	}
+
+	var inner struct {
+		Message json.RawMessage `json:"message"`
+	}
+
+	if len(answer.Error) > 0 && json.Unmarshal(answer.Error, &inner) == nil {
+		if msg := jsonString(inner.Message); msg != "" {
+			return msg
+		}
+	}
+
+	for _, candidate := range []json.RawMessage{answer.Error, answer.Message, answer.Detail} {
+		if msg := jsonString(candidate); msg != "" {
+			return msg
+		}
+	}
+
+	return ""
+}
+
 // classifyFailure says why a provider's refusal rests an account, the one reading every adapter uses (row 2 of
 // #1305), in the order the issue approved: the provider's structured code first, then the status, then the words.
 // A 402 is always billing, and a spent balance's or a used-up plan's words are trusted only on a 429. The code sets
@@ -159,7 +232,11 @@ func usageWords(text string) bool {
 // too_many_requests) is read after a 429's words, because Anthropic- and OpenAI-shaped endpoints put it on every 429,
 // a used-up plan's included (claude.ParseFailure, typeOf); and a server code decides only when no 4xx contradicts it,
 // as Google's RESOURCE_EXHAUSTED rides on a 429. status is zero for a failure that carries none (a stream's event).
+// When text is a JSON error body, only its parsed message field is matched, never raw metadata (issue #1717; Bifrost
+// core/failureclass.go:243-263; CLIProxyAPI internal/clienterror/client_error.go:18-33,122-130).
 func classifyFailure(status int, codes []string, text string) CoolingCode {
+	text = structuredErrorText(text)
+
 	lowered := make([]string, 0, len(codes))
 	for _, c := range codes {
 		if c = strings.ToLower(strings.TrimSpace(c)); c != "" {
@@ -193,7 +270,7 @@ func classifyFailure(status int, codes []string, text string) CoolingCode {
 	throttleCode := contains("rate_limit") || has(map[string]bool{"too_many_requests": true, "throttlingexception": true})
 
 	switch {
-	case has(contentCodes) || contentText.MatchString(text) || policyrefusal.OfWords(text) != policyrefusal.None:
+	case isSafetyRefusal(lowered, text):
 		// A refusal for the provider's safety policy reads unknown whatever its status, by its words alone too, so it
 		// moves on to no other account, target or Bot fallback (issue #1413).
 		return CoolingUnknown
@@ -283,6 +360,9 @@ func providerCodes(body []byte) []string {
 		if metadata, ok := inner["metadata"].(map[string]any); ok {
 			str(metadata["error_type"])
 			str(metadata["provider_code"])
+			if flagged, ok := metadata["flagged_input"].(string); ok && strings.TrimSpace(flagged) != "" {
+				codes = append(codes, "flagged_input")
+			}
 		}
 	}
 

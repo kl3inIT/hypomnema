@@ -265,6 +265,7 @@ type BotAsk struct {
 	CreatedAt int64
 	SettledAt sql.NullInt64
 	RowSeq    sql.NullInt64
+	NoticeSeq sql.NullInt64
 }
 
 type BotLookAround struct {
@@ -283,18 +284,6 @@ type BotRepo struct {
 	Path      string
 	BotID     string
 	CreatedAt int64
-}
-
-type BotVersion struct {
-	ID           string
-	BotID        string
-	Version      int64
-	Settings     string
-	Source       string
-	SavedBy      sql.NullString
-	ChatID       sql.NullString
-	RestoredFrom sql.NullString
-	CreatedAt    int64
 }
 
 type BuiltinRoutineReceipt struct {
@@ -841,6 +830,14 @@ type GatewayUsageDaily struct {
 	MeasuredCachedTokens  int64
 	NoAccount             int64
 	PolicyRefusals        int64
+}
+
+type GatewayVideoProvider struct {
+	Provider  string
+	Off       int64
+	Position  sql.NullInt64
+	Model     string
+	UpdatedAt int64
 }
 
 type GitHost struct {
@@ -1663,6 +1660,7 @@ type Task struct {
 	NodeID            sql.NullString
 	PushRepo          sql.NullString
 	ReadOnly          int64
+	ForkReview        int64
 }
 
 type TaskDep struct {
@@ -1823,6 +1821,33 @@ type Video struct {
 	MadeBy     string
 	MadeByName string
 	CreatedAt  int64
+}
+
+type VideoGeneration struct {
+	ID               string
+	State            string
+	Provider         string
+	Model            string
+	Prompt           string
+	Params           string
+	TaskID           string
+	KeyName          string
+	RequestedBy      string
+	ChatID           string
+	GatewayKeyID     string
+	PollFailures     int64
+	ExpiresAt        int64
+	Error            string
+	Seed             sql.NullInt64
+	CompletionTokens int64
+	DurationS        int64
+	Resolution       string
+	Ratio            string
+	FileBytes        int64
+	Thumbnail        int64
+	CreatedAt        int64
+	UpdatedAt        int64
+	FinishedAt       sql.NullInt64
 }
 
 type VideoMusic struct {

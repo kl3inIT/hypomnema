@@ -566,38 +566,6 @@ func TestBotPeersAreTheOwnersAndEmptyByDefault(t *testing.T) {
 	assert.Equal(t, PeerList{}, after.Peers, "a list the removal empties stays empty, not every Bot")
 }
 
-// Scenario: review of #2251. The owner has set a Bot's list; the main Bot restores an older version of that Bot from
-// its chat. The restore works and keeps the list the owner set, as it keeps his accounts setting.
-func TestARestoreFromAChatKeepsTheBotsABotMayAsk(t *testing.T) {
-	t.Parallel()
-
-	w := newWorld(t)
-	ctx := t.Context()
-
-	maps, err := w.s.PutBot(ctx, Bot{Name: "Maps", AgentSpec: AgentSpec{Instructions: "one"}})
-	require.NoError(t, err)
-	other, err := w.s.PutBot(ctx, Bot{Name: "Other"})
-	require.NoError(t, err)
-
-	two := maps
-	two.Instructions = "two"
-	two.Peers = PeerList{Names: []string{other.ID}}
-	_, err = w.s.PutBot(ctx, two)
-	require.NoError(t, err)
-
-	versions, err := w.s.ListBotVersions(ctx, maps.ID)
-	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(versions), 2)
-
-	chat, err := w.s.CreateChat(ctx, "", "")
-	require.NoError(t, err)
-
-	restored, err := w.s.RestoreBotVersionFromChat(ctx, chat.ID, maps.ID, versions[len(versions)-1].ID)
-	require.NoError(t, err)
-	assert.Equal(t, "one", restored.Instructions)
-	assert.Equal(t, []string{other.ID}, restored.Peers.Names, "the owner's list stays")
-}
-
 // Scenario: review of #2251. Undoing the main Bot's making of a Bot removes it from every list; undoing the removal of
 // a Bot puts back its list without the Bots deleted since.
 func TestUndoingABotChangeKeepsTheListsWhole(t *testing.T) {

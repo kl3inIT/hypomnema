@@ -59,7 +59,8 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 		return nil, err
 	}
 	chain = slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
-		return task.Profile == "reviewer" && profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor ||
+		return task.Profile == "reviewer" && task.AuthorVendor != "" &&
+			profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor ||
 			task.Runtime.Valid && entry.Runtime != task.Runtime.String ||
 			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
 	})
@@ -83,8 +84,9 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	return []profilestore.RoleEntry{{Runtime: runtime, Provider: provider, Model: model}}, nil
 }
 
-// readOnlyRuntime says whether a runtime's node can hold a worker to reading, as a fork's review needs (issue #2262;
-// nodeproto.Offer.ReadOnly): Claude Code without its shell and edit tools, Codex in its read-only sandbox.
+// readOnlyRuntime says whether a runtime's node can enforce the untrusted-PR deny list and keep edit tools off, as a
+// fork's review on a public repository needs (issues #2262, #2477; nodeproto.Offer.ReadOnly): Claude Code via
+// --disallowedTools, Codex via CODEX_HOME/rules/default.rules and hooks.json.
 func readOnlyRuntime(runtime string) bool { return runtime == "claude" || runtime == "codex" }
 
 var routingKinds = []string{"broad", "narrow", "quick"}

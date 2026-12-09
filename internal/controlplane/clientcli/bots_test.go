@@ -38,7 +38,7 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 	require.Len(t, bots.Data, 1)
 	assert.Equal(t, "coordinator", bots.Data[0].Name)
 
-	out, err := w.cmdIn(t, "You answer questions about VMAP.\n", "bots", "set", "vmap", "--persona-file", "-")
+	out, err := w.cmdIn(t, "You answer questions about VMAP.\n", "bots", "set", "vmap", "--instructions-file", "-")
 	require.NoError(t, err)
 	assert.Contains(t, out, "vmap\tpi's default model\tmemory 0/2200")
 
@@ -311,7 +311,7 @@ func TestABotsPromptOpensWithItsToolGuidance(t *testing.T) {
 		{"quiet", "You say little.", ""},
 	}
 	for _, bot := range bots {
-		_, err := w.cmdIn(t, bot.persona+"\n", "bots", "set", bot.name, "--persona-file", "-")
+		_, err := w.cmdIn(t, bot.persona+"\n", "bots", "set", bot.name, "--instructions-file", "-")
 		require.NoError(t, err)
 	}
 

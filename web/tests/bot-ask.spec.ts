@@ -130,6 +130,23 @@ const workLines = [
   },
 ]
 
+// The notice the asked Bot's own main chat keeps of an ask (issue #2454).
+const financeLines = [
+  {
+    seq: 11,
+    chat_id: "cht_finance",
+    role: "system",
+    kind: "wake",
+    text: "Analyst asked Finance: What was the revenue in November?",
+    display_text: "Analyst asked Finance: What was the revenue in November?",
+    bot_ask: {
+      ...askCard(asks[0]!, "cht_work_1"),
+      answer: "1.2 billion VND",
+    },
+    created_at: ago(800),
+  },
+]
+
 async function fakeServer(page: Page) {
   const bots = [bot("coordinator", 0), bot("analyst", 1), bot("finance", 2)]
   const chats = [
@@ -140,7 +157,11 @@ async function fakeServer(page: Page) {
       work: true,
     }),
   ]
-  const linesOf: Record<string, object[]> = { cht_analyst: analystLines, cht_work_3: workLines }
+  const linesOf: Record<string, object[]> = {
+    cht_analyst: analystLines,
+    cht_work_3: workLines,
+    cht_finance: financeLines,
+  }
 
   await page.route("**/api/v1/**", async (route) => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "")
@@ -354,4 +375,28 @@ test("a long question is clamped in the ask row", async ({ page }) => {
   }))
   expect(overflow.scrollHeight).toBeGreaterThan(overflow.clientHeight)
   await shot(page, "bot-ask-long-question")
+})
+
+// Scenario (issue #2454): the asked Bot's main chat shows who asked it what, links the chat it answers in, and
+// "Forward to the main chat" puts the question and the answer in the composer, unsent, for the owner to send.
+test("the asked Bot's main chat shows the ask and forwards it to the composer", async ({
+  page,
+}) => {
+  await fakeServer(page)
+  await page.goto("/chats/cht_finance")
+
+  const notice = page.getByRole("note", { name: "Analyst asked Finance: answered" })
+  await expect(notice).toContainText("What was the revenue in November?")
+  await expect(notice.getByRole("link", { name: "Open the chat Finance answers in" })).toBeVisible()
+  await shot(page, "bot-ask-notice")
+
+  await notice.getByRole("button", { name: "Forward to the main chat" }).click()
+  await expect(page.getByRole("textbox").last()).toHaveValue(
+    "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
+  )
+  await notice.getByRole("button", { name: "Forwarded" }).click({ force: true })
+  await expect(page.getByRole("textbox").last()).toHaveValue(
+    "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
+  )
+  await shot(page, "bot-ask-forwarded")
 })

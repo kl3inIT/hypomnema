@@ -31,11 +31,19 @@ func TestAContentPolicyRefusalEndsTheTurn(t *testing.T) {
 		moves bool
 		code  modelgateway.CoolingCode
 	}{
-		"moderation":      {moderated, false, ""},
+		"moderation": {moderated, false, ""},
+		"moderation flagged_input only": {
+			`{"error":{"code":403,"message":"Request rejected","metadata":{"flagged_input":"how do I..."}}}`,
+			false, "",
+		},
 		"azure filter":    {`{"error":{"code":"content_filter","message":"The response was filtered"}}`, false, ""},
 		"policy code":     {`{"error":{"code":"content_policy_violation","message":"rejected"}}`, false, ""},
 		"a refused key":   {`{"error":{"code":403,"message":"Key is disabled"}}`, true, modelgateway.CoolingAuth},
 		"a guarded model": {`{"error":{"message":"permission denied for this model"}}`, true, modelgateway.CoolingAuth},
+		"a refused key with metadata content_filter": {
+			`{"error":{"code":403,"message":"Key is disabled","metadata":{"diagnostic_label":"content_filter"}}}`,
+			true, modelgateway.CoolingAuth,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

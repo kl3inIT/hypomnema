@@ -109,8 +109,10 @@ type Task struct {
 	// NodeID is the node the Task names, empty for none: a Task that names a node runs only there, and one that
 	// names none never runs on a NamedOnly node (issue #2297).
 	NodeID string
-	// ReadOnly says it reviews a fork's pull request and runs none of its code (issue #2262).
+	// ReadOnly says it reviews a fork's pull request on a public repository and runs none of its code (issues #2262, #2477).
 	ReadOnly bool
+	// ForkReview says it reviews a fork's pull request on either a public or private repository (issue #2477).
+	ForkReview bool
 }
 
 // Reviewer says whether a Task of the profile is a reviewer, whose worker gets a token that writes nothing (issue
@@ -135,11 +137,12 @@ type NewTask struct {
 	// into, so that Task's pull request takes its commits (issue #690). StartFrom is a branch the worktree starts
 	// from instead of the Run's base; PRBase, PRBaseStartFrom (the default with StartFrom) or PRBaseRunBase, is the
 	// base of the pull request it opens.
-	Continues  string `json:",omitempty"`
-	StartFrom  string `json:",omitempty"`
-	PRBase     string `json:",omitempty"`
-	pushBranch string // internal override for fix rounds whose author pushed to another branch (issue #2278)
-	pushRepo   string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
+	Continues     string `json:",omitempty"`
+	StartFrom     string `json:",omitempty"`
+	PRBase        string `json:",omitempty"`
+	pushBranch    string // internal override for fix rounds whose author pushed to another branch (issue #2278)
+	pushRepo      string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
+	outsideReview bool   // internal marker for a pull request no worker made, which has no review_of (issue #2468)
 	// Node is the node, by its id or name, that the Task runs on and nowhere else (issue #2297); empty for any node
 	// that is not NamedOnly.
 	Node string `json:",omitempty"`

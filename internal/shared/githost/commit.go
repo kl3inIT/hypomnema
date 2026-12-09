@@ -2,12 +2,14 @@ package githost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -48,30 +50,35 @@ const githubCommitGraphQL = `query($owner: String!, $name: String!, $oid: GitObj
             nodes {
               __typename
               ... on StatusContext { context state createdAt }
-              ... on CheckRun {
-                name status conclusion startedAt completedAt
-                checkSuite { workflowRun { event workflow { name } } }
-              }
             }
           }
         }
         checkSuites(first: 100, after: $suitesAfter) {
           pageInfo { hasNextPage endCursor }
-          nodes { status conclusion workflowRun { databaseId url workflow { name } } }
+          nodes { databaseId status conclusion workflowRun { databaseId event url workflow { name } } }
         }
       }
     }
   }
 }`
 
-// ReadCommit reads the CI of commit sha of repo on GitHub with token: the status check rollup of the commit and its
-// check suites, every page of each, 100 a page, as ReadRequest reads a pull request's head (gh's buckets,
-// aggregate.go:38-120), without isRequired, which only a pull request has, so every check is judged. A workflow run
-// not completed is pending, as `gh run watch` waits for it (pkg/cmd/run/watch/watch.go:162); a suite with no workflow
-// run is another App's, which GitHub leaves QUEUED for ever when the App runs nothing, and is not waited for.
+// checkRunsPageSize is the page size for REST GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all.
+const checkRunsPageSize = 100
+
+// ReadCommit reads the CI of commit sha of repo on GitHub with token: the status contexts and check suites via
+// GraphQL (100 a page, as ReadRequest reads a pull request's head, without isRequired so every check is judged), and
+// every check-run attempt via REST GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all (issue #1788;
+// t3code packages/source-control-github/src/server/gitHubConditionalChecks.ts:147) so an earlier passing or failing
+// attempt is not hidden when a newer attempt on the same head is canceled. A workflow run not completed is pending, as
+// `gh run watch` waits for it (pkg/cmd/run/watch/watch.go:162); a suite with no workflow run is another App's, which
+// GitHub leaves QUEUED for ever when the App runs nothing, and is not waited for.
 func ReadCommit(ctx context.Context, client *http.Client, repo Repo, sha, token string) (CommitCI, error) {
 	if token == "" {
 		return CommitCI{}, fmt.Errorf("reading %s: there is no token", repo.Host)
+	}
+
+	if !commitID(sha) {
+		return CommitCI{}, fmt.Errorf("%q is not a commit", sha)
 	}
 
 	var (
@@ -99,7 +106,13 @@ func ReadCommit(ctx context.Context, client *http.Client, repo Repo, sha, token 
 		}
 
 		if !checksDone {
-			checks = append(checks, page.checks...)
+			// Only StatusContext nodes carry a context; CheckRun attempts come from REST check-runs?filter=all.
+			for _, c := range page.checks {
+				if c.Context != "" {
+					checks = append(checks, c)
+				}
+			}
+
 			after, checksDone = page.checksNext, page.checksNext == ""
 		}
 
@@ -109,7 +122,104 @@ func ReadCommit(ctx context.Context, client *http.Client, repo Repo, sha, token 
 		}
 	}
 
+	suiteByID := make(map[int64]githubCheckSuite, len(suites))
+	for _, s := range suites {
+		if s.DatabaseID != 0 {
+			suiteByID[s.DatabaseID] = s
+		}
+	}
+
+	runs, err := readCommitCheckRuns(ctx, client, repo, sha, token, suiteByID)
+	if err != nil {
+		return CommitCI{}, err
+	}
+
+	checks = append(checks, runs...)
+
 	return commitCIOf(checks, suites), nil
+}
+
+// readCommitCheckRuns reads every check-run attempt on commit sha via REST
+// GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all&per_page=100, enriching each run with its check
+// suite's workflow name and event when known from GraphQL checkSuites (issue #1788; t3code
+// packages/source-control-github/src/server/gitHubConditionalChecks.ts:147).
+func readCommitCheckRuns(ctx context.Context, client *http.Client, repo Repo, sha, token string,
+	suites map[int64]githubCheckSuite,
+) ([]githubCheck, error) {
+	base := &url.URL{
+		Scheme: "https", Host: "api.github.com",
+		Path: "/repos/" + repo.Path + "/commits/" + sha + "/check-runs",
+	}
+	if repo.Host != GitHubHost {
+		base = &url.URL{
+			Scheme: "https", Host: repo.Host,
+			Path: "/api/v3/repos/" + repo.Path + "/commits/" + sha + "/check-runs",
+		}
+	}
+
+	var out []githubCheck
+
+	for page := 1; ; page++ {
+		u := *base
+		u.RawQuery = url.Values{
+			"filter":   {"all"},
+			"per_page": {strconv.Itoa(checkRunsPageSize)},
+			"page":     {strconv.Itoa(page)},
+		}.Encode()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, fmt.Errorf("asking %s for a commit's check runs: %w", repo.Host, err)
+		}
+
+		body, err := ask(client, req, token, repo.Host)
+		if err != nil {
+			return nil, err
+		}
+
+		var got struct {
+			TotalCount int `json:"total_count"`
+			CheckRuns  []struct {
+				ID          int64  `json:"id"`
+				Name        string `json:"name"`
+				Status      string `json:"status"`
+				Conclusion  string `json:"conclusion"`
+				StartedAt   string `json:"started_at"`
+				CompletedAt string `json:"completed_at"`
+				CheckSuite  struct {
+					ID int64 `json:"id"`
+				} `json:"check_suite"`
+			} `json:"check_runs"`
+		}
+
+		if err := json.Unmarshal(body, &got); err != nil {
+			return nil, fmt.Errorf("reading %s's check runs: %w", repo.Host, err)
+		}
+
+		for _, r := range got.CheckRuns {
+			c := githubCheck{
+				id:          r.ID,
+				Name:        r.Name,
+				Status:      strings.ToUpper(r.Status),
+				Conclusion:  strings.ToUpper(r.Conclusion),
+				StartedAt:   r.StartedAt,
+				CompletedAt: r.CompletedAt,
+			}
+
+			if s, ok := suites[r.CheckSuite.ID]; ok && s.WorkflowRun != nil {
+				c.CheckSuite.WorkflowRun.Event = s.WorkflowRun.Event
+				c.CheckSuite.WorkflowRun.Workflow.Name = s.WorkflowRun.Workflow.Name
+			}
+
+			out = append(out, c)
+		}
+
+		if len(got.CheckRuns) < checkRunsPageSize || (got.TotalCount > 0 && len(out) >= got.TotalCount) {
+			break
+		}
+	}
+
+	return out, nil
 }
 
 // failed says a check's state or conclusion is in gh's fail bucket, a cancel aside (aggregate.go:70-84), or a
@@ -130,8 +240,14 @@ func commitCIOf(checks []githubCheck, suites []githubCheckSuite) CommitCI {
 	started := func(c githubCheck) string { return cmpOr(c.StartedAt, c.CreatedAt) }
 
 	sorted := slices.Clone(checks)
-	// RFC 3339 times in UTC, as GitHub gives them, sort as strings: newest first.
-	slices.SortStableFunc(sorted, func(a, b githubCheck) int { return strings.Compare(started(b), started(a)) })
+	// RFC 3339 times in UTC, as GitHub gives them, sort as strings: newest first, tie-breaking by check-run id.
+	slices.SortStableFunc(sorted, func(a, b githubCheck) int {
+		if d := strings.Compare(started(b), started(a)); d != 0 {
+			return d
+		}
+
+		return cmp.Compare(b.id, a.id)
+	})
 
 	runs := map[string][]githubCheck{}
 
@@ -155,7 +271,7 @@ func commitCIOf(checks []githubCheck, suites []githubCheckSuite) CommitCI {
 		of := runs[k]
 		name, workflow := checkName(of[0]), of[0].CheckSuite.WorkflowRun.Workflow.Name
 
-		if checkPending(of[0]) {
+		if slices.ContainsFunc(of, checkPending) {
 			ci.Pending = append(ci.Pending, name)
 
 			continue

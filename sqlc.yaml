@@ -61,3 +61,13 @@ sql:
         emit_empty_slices: true
         emit_result_struct_pointers: false
         omit_unused_structs: true
+  - engine: sqlite
+    schema: internal/controlplane/orchestration/migrations
+    queries: internal/controlplane/videogen/queries
+    gen:
+      go:
+        package: store
+        out: internal/controlplane/videogen/internal/store
+        emit_empty_slices: true
+        emit_result_struct_pointers: false
+        omit_unused_structs: true

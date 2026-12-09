@@ -34,7 +34,7 @@ func TestTheOwnerSwitchesABotsTools(t *testing.T) {
 
 	persona := "You read pages."
 	made, err := owner.CreateBotWithResponse(ctx, openapi.NewBot{
-		Name: "reader", Settings: &openapi.BotSettings{Persona: &persona},
+		Name: "reader", Settings: &openapi.BotSettings{Instructions: &persona},
 	})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, made.StatusCode())
@@ -56,18 +56,19 @@ func TestTheOwnerSwitchesABotsTools(t *testing.T) {
 	}
 
 	off := []string{patterns["browser"]}
-	set, err := owner.PutBotWithResponse(ctx, made.JSON201.Id, openapi.BotSettings{Persona: &persona, ToolsOff: &off})
+	set, err := owner.PutBotWithResponse(ctx, made.JSON201.Id, openapi.BotSettings{Instructions: &persona, ToolsOff: &off})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, set.StatusCode())
 	assert.Equal(t, off, set.JSON200.ToolsOff)
 
-	kept, err := owner.PutBotWithResponse(ctx, made.JSON201.Id, openapi.BotSettings{Persona: &persona})
+	kept, err := owner.PutBotWithResponse(ctx, made.JSON201.Id, openapi.BotSettings{Instructions: &persona})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, kept.StatusCode())
 	assert.Equal(t, off, kept.JSON200.ToolsOff, "a change that leaves them out keeps them")
 
 	unknown := []string{"not-a-tool"}
-	bad, err := owner.PutBotWithResponse(ctx, made.JSON201.Id, openapi.BotSettings{Persona: &persona, Tools: &unknown})
+	bad, err := owner.PutBotWithResponse(ctx, made.JSON201.Id,
+		openapi.BotSettings{Instructions: &persona, Tools: &unknown})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, bad.StatusCode())
 }

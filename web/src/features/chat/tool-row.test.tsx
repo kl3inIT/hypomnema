@@ -216,3 +216,70 @@ describe("a tool row", () => {
     expect(screen.queryByRole("button", { name: /WhatsApp messages/ })).not.toBeInTheDocument()
   })
 })
+
+describe("a work group while the Bot works (issue #2453)", () => {
+  const bash = (command: string, id: string) =>
+    tool(
+      "bash",
+      { command },
+      { type: "tool_result", id, name: "bash", output: "ok", duration_ms: 10 },
+      id,
+    )
+  const group = (steps: Step[], working: boolean) => (
+    <ChatItemView
+      item={{ kind: "activity", key: "a1", steps, open: true }}
+      working={working}
+      botName="reporter"
+    />
+  )
+
+  // Scenario: the Bot is running its third tool of a burst. The group is open by itself; the owner closes it, it
+  // stays closed as the Bot runs more, opens again on a second click, and stays as the owner left it after the turn.
+  test("opens and closes on its header while the Bot works, and keeps the owner's choice", async () => {
+    const user = userEvent.setup()
+    const steps = [bash("ls", "t1"), bash("pwd", "t2"), bash("date", "t3")]
+    const { rerender } = render(group(steps, true))
+
+    const header = screen.getByRole("button", { name: /Ran 3 tools/ })
+    expect(header).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByRole("button", { name: /Ran ls/ })).toBeInTheDocument()
+
+    await user.click(header)
+    expect(header).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("button", { name: /Ran ls/ })).not.toBeInTheDocument()
+
+    rerender(group([...steps, bash("whoami", "t4")], true))
+    expect(screen.getByRole("button", { name: /Ran 4 tools/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    )
+    expect(screen.queryByRole("button", { name: /Ran ls/ })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /Ran 4 tools/ }))
+    expect(screen.getByRole("button", { name: /Ran ls/ })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /Ran 4 tools/ }))
+    rerender(group([...steps, bash("whoami", "t4")], false))
+    expect(screen.getByRole("button", { name: /Ran 4 tools/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    )
+  })
+
+  // Scenario: the owner leaves the group alone. It is open while the Bot works in it and closes when the turn ends.
+  test("closes by itself when the turn ends if the owner left it alone", () => {
+    const steps = [bash("ls", "t1"), bash("pwd", "t2")]
+    const { rerender } = render(group(steps, true))
+    expect(screen.getByRole("button", { name: /Ran 2 tools/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
+
+    rerender(group(steps, false))
+    expect(screen.getByRole("button", { name: /Ran 2 tools/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    )
+    expect(screen.queryByRole("button", { name: /Ran ls/ })).not.toBeInTheDocument()
+  })
+})
