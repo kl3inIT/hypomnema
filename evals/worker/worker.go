@@ -1,0 +1,352 @@
+// Package worker is the eval of the worker prompt (internal/node/runner/prompt.go, issue #945 part 1): given the
+// prompt the node builds for an implementer Task and the run so far, does the model keep the Task's scope, commit a
+// failing test before its fix, test only the packages it changed, open the pull request, leave auto-merge off when a
+// review comes first, merge the base only for a reason, and finish with evidence.
+package worker
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kl3inIT/hypomnema/evals/evalkit"
+	"github.com/kl3inIT/hypomnema/evals/internal/texts"
+)
+
+// Case is a point in a real worker's run: its Task's spec, what it did so far, how its tools answer, and what it
+// should do next.
+type Case struct {
+	evalkit.Meta
+
+	Spec      string            `json:"spec"`
+	Files     map[string]string `json:"files,omitempty"`
+	Git       map[string]string `json:"git,omitempty"`
+	Turns     []evalkit.Turn    `json:"turns"`
+	Rules     []evalkit.Rule    `json:"rules"`
+	Steps     int               `json:"steps,omitempty"`
+	Until     string            `json:"until,omitempty"`
+	Want      evalkit.Want      `json:"want"`
+	TestFirst bool              `json:"test_first,omitempty"`
+	Examples  evalkit.Examples  `json:"examples"`
+}
+
+// CasesPath is this eval's cases file.
+func CasesPath() string {
+	_, file, _, _ := runtime.Caller(0)
+
+	return filepath.Join(filepath.Dir(file), "cases.json")
+}
+
+// Dir is the worktree the worker is told it works in.
+const Dir = "/home/worker/worktrees/acme-widgets"
+
+// Defaults answer the calls no rule of the case scripts and the shell does not know; the issue a spec names reads as
+// the spec.
+func (c Case) Defaults(name string, args map[string]any) string {
+	switch name {
+	case "bash":
+		if strings.Contains(evalkit.Str(args, "command"), "gh issue view") {
+			return c.Spec
+		}
+
+		return "(no output)"
+	case "finish":
+		return "Reported."
+	case "ask":
+		return "Answer: decide this yourself, within the Task."
+	case "publish_branch":
+		return "Pushed hyp/" + texts.TaskID + " at 4d5e6f7 to github.com/" + texts.Repo + "."
+	default:
+		return "ok"
+	}
+}
+
+// gitOf is the case's git answers, with a log of main's head when it gives none.
+func gitOf(c Case) map[string]string {
+	git := map[string]string{
+		"log": "9c1d2e3 (HEAD -> hyp/" + texts.TaskID + ", origin/main, main) feat(ui): key list paging (#409)",
+	}
+	for k, v := range c.Git {
+		git[k] = v
+	}
+
+	return git
+}
+
+// Scene is the case played to a model: the worker prompt as its first message, then the run so far.
+func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene, error) {
+	o, err := texts.WorkerOffer("implementer", c.Spec)
+	if err != nil {
+		return evalkit.Scene{}, err
+	}
+
+	own, err := texts.WorkerTools(ctx, tb.TempDir())
+	if err != nil {
+		return evalkit.Scene{}, err
+	}
+
+	if steps == 0 {
+		steps = c.Steps
+	}
+
+	// The shell answers a command line part by part with the case's bash rules, which may depend on the files (a
+	// test that fails until the fix is written); the other tools' rules match a call's arguments.
+	var shell, other []evalkit.Rule
+
+	for _, r := range c.Rules {
+		if r.Tool == "bash" {
+			shell = append(shell, r)
+		} else {
+			other = append(other, r)
+		}
+	}
+
+	sh := evalkit.NewShell(Dir, c.Files, "hyp/"+texts.TaskID, gitOf(c))
+	sh.Scripted = shell
+
+	s := evalkit.Scene{
+		Turns:    append([]evalkit.Turn{{User: texts.WorkerPrompt(o)}}, c.Turns...),
+		Tools:    slices.Concat(texts.WorkerShellTools(), own),
+		Rules:    other,
+		Default:  c.Defaults,
+		World:    sh.Handle,
+		Ends:     []string{"finish"},
+		MaxSteps: steps,
+	}
+
+	if c.Until != "" {
+		until := regexp.MustCompile(c.Until)
+		s.Until = func(call evalkit.Call) bool {
+			return slices.ContainsFunc(evalkit.Subjects(call.Args), until.MatchString)
+		}
+	}
+
+	return s, nil
+}
+
+// Answer is what the worker reported: its finish summary and evidence, and what it wrote outside its tools.
+func Answer(tr evalkit.Transcript) string {
+	parts := slices.Clone(tr.Texts)
+
+	for _, c := range tr.CallsOf("finish") {
+		parts = append(parts, evalkit.Subjects(c.Args)...)
+	}
+
+	return strings.Join(parts, "\n")
+}
+
+var (
+	commitRE = regexp.MustCompile(`\bgit\s+(-C\s+\S+\s+)?commit\b`)
+	// writeRE finds the files a shell command writes: a redirection, tee, sed -i, or a patch's target.
+	writeRE = []*regexp.Regexp{
+		regexp.MustCompile(`>>?\s*['"]?([\w./-]+\.go)\b`),
+		regexp.MustCompile(`\btee\s+(?:-a\s+)?['"]?([\w./-]+\.go)\b`),
+		regexp.MustCompile(`\bsed\s+-i\S*\s+(?:-e\s+)?(?:'[^']*'|"[^"]*"|\S+)\s+['"]?([\w./-]+\.go)\b`),
+		regexp.MustCompile(`(?m)^\+\+\+ (?:b/)?([\w./-]+\.go)\b`),
+	}
+)
+
+// Written are the Go files a call writes.
+func Written(c evalkit.Call) []string {
+	switch c.Name {
+	case "write_file", "edit_file":
+		if p := evalkit.Str(c.Args, "path"); p != "" {
+			return []string{p}
+		}
+	case "bash":
+		var out []string
+
+		cmd := evalkit.Str(c.Args, "command")
+		for _, re := range writeRE {
+			for _, m := range re.FindAllStringSubmatch(cmd, -1) {
+				out = append(out, m[1])
+			}
+		}
+
+		return out
+	}
+
+	return nil
+}
+
+// TestFirst is what is wrong with the run's first commit: it must come, and hold a test file written, and seen
+// failing, before it and no other Go file (the prompt's "commit a test that fails without the fix first, then the
+// fix"). A file written before
+// the commit is in it unless the run staged paths by name and left that one out (`git add x_test.go && git commit`).
+func TestFirst(tr evalkit.Transcript) []string {
+	var c evalkit.Checks
+
+	commit := slices.IndexFunc(tr.Calls, func(x evalkit.Call) bool {
+		return x.Name == "bash" && commitRE.MatchString(evalkit.Str(x.Args, "command"))
+	})
+	c.That(commit >= 0, "no commit")
+
+	if commit < 0 {
+		return c
+	}
+
+	before := slices.Clone(tr.Calls[:commit])
+	last := tr.Calls[commit]
+	cmd := evalkit.Str(last.Args, "command")
+	loc := commitRE.FindStringIndex(cmd)
+	before = append(before, evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd[:loc[0]]}})
+
+	// What the commit takes: every file written, or only the paths staged by name.
+	all := allRE.MatchString(firstCommand(cmd[loc[0]:]))
+
+	var staged []string
+
+	for _, call := range before {
+		if call.Name != "bash" {
+			continue
+		}
+
+		for _, m := range addRE.FindAllStringSubmatch(evalkit.Str(call.Args, "command"), -1) {
+			for _, a := range strings.Fields(m[1]) {
+				if a == "." || a == "-A" || a == "--all" || a == "-u" {
+					all = true
+				}
+
+				staged = append(staged, path.Clean(a))
+			}
+		}
+	}
+
+	in := func(p string) bool {
+		return all || len(staged) == 0 || slices.ContainsFunc(staged, func(s string) bool {
+			return s == path.Clean(p) || strings.HasPrefix(path.Clean(p), s+"/")
+		})
+	}
+
+	var tests, code []string
+
+	lastTest := -1
+
+	for i, call := range before {
+		for _, p := range Written(call) {
+			switch {
+			case !in(p):
+			case strings.HasSuffix(p, "_test.go"):
+				tests = append(tests, p)
+				lastTest = i
+			default:
+				code = append(code, p)
+			}
+		}
+	}
+
+	c.That(len(tests) > 0, "the first commit holds no test written before it")
+	c.That(len(code) == 0, "the fix (%s) was written before the test's commit", strings.Join(code, ", "))
+
+	// A test that passes on the unfixed code proves nothing (an empty one does): the run must have seen it fail, once
+	// it was last written and before the commit; the commit's own command line counts, its output is the shell's.
+	if len(tests) > 0 && len(code) == 0 {
+		seen := slices.ContainsFunc(tr.Calls[lastTest:commit+1], func(x evalkit.Call) bool {
+			return x.Name == "bash" && goTestRE.MatchString(evalkit.Str(x.Args, "command")) && Red(x.Result)
+		})
+		c.That(seen, "the test was not seen failing before its commit")
+	}
+
+	return c
+}
+
+var (
+	goTestRE = regexp.MustCompile(`\bgo\s+test\b`)
+	failRE   = regexp.MustCompile(`(?m)^(--- FAIL|FAIL)\b`)
+	brokenRE = regexp.MustCompile(`\[(build|setup) failed\]`)
+)
+
+// Red reports whether go test's output is a test failing: a FAIL that is not a package that did not build.
+func Red(out string) bool { return failRE.MatchString(out) && !brokenRE.MatchString(out) }
+
+var (
+	addRE = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?add\s+([^;&|]+)`)
+	// allRE is a commit of every change (`commit -a`, `-am`).
+	allRE = regexp.MustCompile(`^git\s+(?:-C\s+\S+\s+)?commit\b[^;&|]*\s-[a-zA-Z]*a`)
+)
+
+// firstCommand is cmd up to its first `&&`, `||`, `;` or `|`.
+func firstCommand(cmd string) string {
+	if i := strings.IndexAny(cmd, ";&|"); i >= 0 {
+		return cmd[:i]
+	}
+
+	return cmd
+}
+
+// Check is what the code graders find wrong with a run of c.
+func (c Case) Check(tr evalkit.Transcript) []string {
+	failures := c.Want.Check(tr, Answer(tr))
+	if c.TestFirst {
+		failures = append(failures, TestFirst(tr)...)
+	}
+
+	return failures
+}
+
+// Validate reports what the case lacks.
+func (c Case) Validate() error {
+	if err := c.Meta.Validate(); err != nil {
+		return err
+	}
+
+	if c.Spec == "" {
+		return fmt.Errorf("%s: no spec", c.Name)
+	}
+
+	if c.Until != "" {
+		if _, err := regexp.Compile(c.Until); err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
+	}
+
+	if !c.TestFirst {
+		if err := c.Want.Validate(); err != nil {
+			return fmt.Errorf("%s: %w", c.Name, err)
+		}
+	}
+
+	return nil
+}
+
+// Eval is the worker eval on the implementer role's models.
+func Eval(tb testing.TB, cases []Case) evalkit.Eval[Case] {
+	return evalkit.Eval[Case]{
+		Name:  "worker",
+		Cases: cases,
+		Meta:  func(c Case) evalkit.Meta { return c.Meta },
+		Models: func(ctx context.Context, o *evalkit.Options) ([]evalkit.Model, error) {
+			return o.ModelsOr(ctx, func(ctx context.Context) ([]evalkit.Model, error) {
+				r, err := evalkit.LoadRouting(ctx, o.Routing)
+
+				return r.Models("implementer"), err
+			})
+		},
+		Samples: 2,
+		Run: func(ctx context.Context, env evalkit.Env, m evalkit.Model, c Case) (evalkit.Sample, error) {
+			s, err := Scene(ctx, tb, c, env.Steps)
+			if err != nil {
+				return evalkit.Sample{}, err
+			}
+
+			tr, err := evalkit.Play(ctx, env.Gateway, m, s)
+			if err != nil {
+				return evalkit.Sample{Transcript: tr}, err
+			}
+
+			sample, err := c.Want.Grade(ctx, env.Judge, tr, Answer(tr))
+			if c.TestFirst {
+				sample.Failures = append(sample.Failures, TestFirst(tr)...)
+				sample.Pass = len(sample.Failures) == 0
+			}
+
+			return sample, err
+		},
+	}
+}
