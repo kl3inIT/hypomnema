@@ -76,4 +76,14 @@ func TestTheVideoSettingsAndLedger(t *testing.T) {
 	refused := byModel["video/ep-20261026142005-2gr72"]
 	assert.Equal(t, modelgateway.OutcomeUpstreamError, refused.Outcome)
 	assert.Equal(t, "HTTP 403 AccessDenied", refused.Error)
+
+	// Review of PR #2478 (P2): a video takes minutes, so its rows stay out of the text models' speed, from the
+	// requests (24h) and from the daily ledger (90d), as image rows do; they still count as usage.
+	for _, period := range []string{"24h", "90d"} {
+		report, err := g.svc.Usage(ctx, period, 0)
+		require.NoError(t, err)
+		assert.Empty(t, report.ByProvider, period)
+		assert.Empty(t, report.SpeedByAccount, period)
+		assert.Equal(t, int64(2), report.Totals.Requests, period)
+	}
 }

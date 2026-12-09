@@ -19,6 +19,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
 )
@@ -37,6 +38,13 @@ func (b *fullBrowser) Tools(context.Context) ([]browser.Tool, error) {
 	return out, nil
 }
 
+// fakeVideoGeneration takes every request as a new queued job.
+type fakeVideoGeneration struct{}
+
+func (fakeVideoGeneration) Generate(_ context.Context, req videogen.Request) (videogen.Job, error) {
+	return videogen.Job{ID: "vgen_1", State: videogen.Queued, ChatID: req.ChatID, By: req.By}, nil
+}
+
 // The tools each agent kind is offered with every engine wired, in the order each is listed: the control plane's
 // own, then the phone's on its own route. A tool missing from a list, or one listed that is not here, fails.
 var (
@@ -44,8 +52,8 @@ var (
 		"memory", "show_artifact", "routines", "chat_search", "inbox_list", "inbox_get", "inbox_add", "inbox_update",
 		"inbox_start", "inbox_release", "inbox_done", "inbox_comment", "inbox_drop", "inbox_chats", "meeting_list",
 		"meeting_get",
-		"web_search", "web_fetch", "generate_image", "audio_transcribe", "audio_speak", "muse_ask", "muse_chats",
-		"muse_messages", "listen_search", "whatsapp_chats", "whatsapp_messages", "whatsapp_media", "whatsapp_history", "whatsapp_send",
+		"web_search", "web_fetch", "generate_image", "generate_video", "audio_transcribe", "audio_speak", "muse_ask",
+		"muse_chats", "muse_messages", "listen_search", "whatsapp_chats", "whatsapp_messages", "whatsapp_media", "whatsapp_history", "whatsapp_send",
 		"zalo_chats", "zalo_messages", "zalo_media", "zalo_history", "zalo_send", "node_exec", "node_process",
 		"node_process_kill", "browser_video_start", "browser_video_say", "browser_video_stop",
 	}, agenttool.BrowserTools)
@@ -74,7 +82,7 @@ func TestEveryListedToolIsReachedOnTheCurrentRoutes(t *testing.T) {
 	w := newWorldWith(t, 0, func(s *agentapi.Server) {
 		s.WithBrowser(engine).WithAudio(&fakeAudio{}).WithWeb(&fakeWeb{}).WithImages(&fakeImages{}).
 			WithDevice(phone).WithMuse(&fakeMuse{on: true}).WithListening(newFakeListening()).
-			WithBrowserTakes(&filmingBrowser{}).
+			WithBrowserTakes(&filmingBrowser{}).WithVideoGeneration(fakeVideoGeneration{}).
 			WithMeetings(recordedMeetings{}).
 			WithNodeExec(&machines{}, &machines{}, func(context.Context, orchestration.Node) (string, error) {
 				return "", nil
