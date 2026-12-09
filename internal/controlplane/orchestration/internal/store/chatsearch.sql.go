@@ -120,6 +120,44 @@ func (q *Queries) ChatMessagesFrom(ctx context.Context, arg ChatMessagesFromPara
 	return items, nil
 }
 
+const listConsultChatsOfBot = `-- name: ListConsultChatsOfBot :many
+SELECT c.id, c.title
+FROM chats c
+WHERE c.bot_id = ?1
+  AND c.consult = 1
+ORDER BY c.id
+`
+
+type ListConsultChatsOfBotRow struct {
+	ID    string
+	Title string
+}
+
+// The work chats that answer other Bots' questions to a Bot (chats.consult, issue #2250), which its main chat's
+// search reads and no other chat's does (issue #2454).
+func (q *Queries) ListConsultChatsOfBot(ctx context.Context, bot string) ([]ListConsultChatsOfBotRow, error) {
+	rows, err := q.db.QueryContext(ctx, listConsultChatsOfBot, bot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConsultChatsOfBotRow{}
+	for rows.Next() {
+		var i ListConsultChatsOfBotRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwnerChatsOfBot = `-- name: ListOwnerChatsOfBot :many
 SELECT c.id, c.title,
        CAST(coalesce((SELECT b.main_chat FROM bots b WHERE b.id = c.bot_id), '') = c.id AS INTEGER) AS main
