@@ -43,6 +43,9 @@ jobs:
       # The node's tests on Windows run only when the node, what it shares or its end-to-end scenarios change, on main
       # too (issue #2364): a Windows runner is slow, and the cross-build in Static covers the rest.
       windows_node: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows_node == 'true') && 'true' || 'false' }}
+      # Prompt-surface PRs must carry an eval result in Verification, even when only Markdown prompt files change
+      # (issue #2517, #945 piece 2).
+      prompt_eval: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.prompt_surface == 'true') && 'true' || 'false' }}
     steps:
       # On pull requests dorny/paths-filter reads changed files from the GitHub API and needs no checkout;
       # push events diff the checked-out repository.
@@ -124,6 +127,18 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - '.github/workflows/ci.yml'
+            prompt_surface:
+              - 'internal/node/runner/prompt.go'
+              - 'deploy/profiles/**'
+              - 'deploy/coordinator/AGENTS.md'
+              - 'internal/controlplane/clientcli/skills/hypomnema-coordinator/**'
+              - 'internal/shared/agenttool/catalog.go'
+              - 'internal/shared/agenttool/guide.go'
+              - 'internal/shared/agenttool/serverguide.go'
+              - 'internal/shared/agenttool/switches.go'
+              - 'internal/shared/agenttool/memory.go'
+              - 'internal/controlplane/agentapi/*.go'
+              - 'internal/controlplane/clientcli/bots.go'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
   static:
@@ -838,9 +853,34 @@ jobs:
             grep -q -- "--- PASS: $t " "$RUNNER_TEMP/scenarios.log" || { echo "$t did not run"; exit 1; }
           done
 
+  # A pull request that changes the prompt surface must carry an eval result in its Verification section (issue #2517,
+  # #945 piece 2). Comment-only diffs and edits to bots.go outside FormatBotPrompt are exempt.
+  prompt-eval-check:
+    name: prompt-eval-check
+    needs: changes
+    if: needs.changes.outputs.prompt_eval == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          build-cache-scope: prompt-eval-check
+          save-build-cache: false
+      - name: Fetch PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+      - name: Check prompt eval evidence
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./evals/promptcheck -base "$BASE_SHA" -head HEAD -body-env PR_BODY
+
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, macos, windows, windows-node]
+    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, macos, windows, windows-node, prompt-eval-check]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -865,9 +905,11 @@ jobs:
           WINDOWS_APP: ${{ needs.windows.result }}
           WINDOWS_NODE: ${{ needs.changes.outputs.windows_node }}
           WINDOWS_NODE_RESULT: ${{ needs.windows-node.result }}
+          PROMPT_EVAL: ${{ needs.changes.outputs.prompt_eval }}
+          PROMPT_EVAL_CHECK: ${{ needs.prompt-eval-check.result }}
         run: |
-          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE"
-          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT"
+          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE, prompt_eval: $PROMPT_EVAL"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT prompt-eval-check=$PROMPT_EVAL_CHECK"
           test "$CHANGES" = success
           check() {
             name="$1"
@@ -893,3 +935,4 @@ jobs:
           check macos "$MACOS" "$MACOS_APP"
           check windows "$WINDOWS" "$WINDOWS_APP"
           check windows-node "$WINDOWS_NODE" "$WINDOWS_NODE_RESULT"
+          check prompt-eval-check "$PROMPT_EVAL" "$PROMPT_EVAL_CHECK"
