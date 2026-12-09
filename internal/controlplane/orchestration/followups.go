@@ -125,6 +125,19 @@ func (s *Service) followUpIn(ctx context.Context, q *store.Queries, now int64, i
 		return err
 	}
 
+	// A review asked again, as the review reference's step 6 does for an unchanged head, gives a status to its
+	// pull request's open findings as a new review Task does (issue #2503, row 2).
+	if pr := specReviewTarget(task.Spec, registeredKind(ctx, q)); reviewerProfile(task.Profile) && pr != "" {
+		ledger, err := openFindings(ctx, q, pr)
+		if err != nil {
+			return err
+		}
+
+		var open strings.Builder
+		writeOpenFindings(&open, ledger)
+		note += open.String()
+	}
+
 	if err := q.InsertFollowUp(ctx, store.InsertFollowUpParams{
 		ID: fid, TaskID: id, Note: note, AskedBy: string(by), Now: now,
 	}); err != nil {

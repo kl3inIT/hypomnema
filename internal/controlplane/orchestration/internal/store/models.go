@@ -1359,6 +1359,23 @@ type RestartBoot struct {
 	At int64
 }
 
+type ReviewFinding struct {
+	PullRequest string
+	ID          string
+	TaskID      string
+	HeadSha     string
+	Priority    string
+	Path        string
+	Line        int64
+	Body        string
+	CreatedAt   int64
+	State       string
+	ClosedBy    sql.NullString
+	ClosedHead  string
+	Reason      string
+	ClosedAt    sql.NullInt64
+}
+
 type ReviewHead struct {
 	PullRequest string
 	Head        string

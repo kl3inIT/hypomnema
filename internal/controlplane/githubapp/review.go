@@ -26,15 +26,16 @@ var ReviewPermissions = map[string]string{
 // maxDiff bounds what is read of a pull request's diff; orchestration gives a fork's review less.
 const maxDiff = 1 << 20
 
-// findingsMarker marks the review that holds a reviewer Task's line comments, by which it is not made twice.
-func findingsMarker(taskID string) string {
-	return "<!-- hypomnema-review-findings " + taskID + " -->"
+// findingsMarker marks the review that holds the line comments of a reviewer Task's verdict, named by its first
+// finding, by which it is not made twice: a follow-up's verdict on the same Task has new findings of its own.
+func findingsMarker(taskID, first string) string {
+	return "<!-- hypomnema-review-findings " + taskID + " " + first + " -->"
 }
 
 // PostReview posts a reviewer Task's verdict on its pull request with the installation's token (issue #2262): it
 // edits the App's one summary comment, found by orchestration.ReviewSummaryMarker, or makes it; then makes one review
-// holding a line comment for each finding, once for the Task. orchestration.ErrCannotFollow when the App does not
-// cover the repository.
+// holding a line comment for each new finding, once for each verdict of the Task. orchestration.ErrCannotFollow when
+// the App does not cover the repository.
 func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) error {
 	token, cred, ok, err := a.tokenFor(ctx, c.Request.Repo.Host, c.Request.Repo.Path)
 	if err != nil {
@@ -57,7 +58,7 @@ func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) er
 		return nil
 	}
 
-	marker := findingsMarker(c.TaskID)
+	marker := findingsMarker(c.TaskID, c.Findings[0].ID)
 
 	made, err := a.client.reviewMade(ctx, token.Value, repo, number, bot, marker)
 	if err != nil || made {

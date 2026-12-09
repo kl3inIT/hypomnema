@@ -37,10 +37,9 @@ type ReviewComments struct {
 	Verdict     string
 	// Summary is the body of the pull request's one summary comment, starting with ReviewSummaryMarker.
 	Summary string
-	// Findings are this review's new findings that name a place in the pull request's files, each a line comment
-	// carrying FindingMarker. A P3 is not among them: it stays in the summary (issue #2503, row 5), as reviewdog
-	// moves what it does not post as a line comment into the review's body (service/github/github.go
-	// remainingCommentsSummary) and CodeRabbit's review profiles hold nitpicks back.
+	// Findings are the new findings of this review's latest verdict that name a place in the pull request's files,
+	// each a line comment carrying FindingMarker. A P3 is one too: issue #2503's row 5, a P3 in the summary only,
+	// was dropped, as the replay of #2492 showed its text lost once the summary is edited by the next round.
 	Findings []ReviewFinding
 	// Closed are the earlier findings the pull request's reviews said were fixed or withdrawn, up to this one: each
 	// thread the App started and only the App wrote in is replied to and resolved, once.
@@ -75,7 +74,7 @@ func reviewCommentsOf(pr string, r githost.Request, head, verdict string, task s
 	var findings []ReviewFinding
 
 	for _, f := range l.findings {
-		if f.task == task.ID && f.Priority != "P3" {
+		if l.newOf(f, task.ID) {
 			findings = append(findings, f.ReviewFinding)
 		}
 	}

@@ -595,13 +595,6 @@ func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, he
 				strings.TrimSpace(author.Result.String))
 		}
 
-		ledger, err := ledgerOf(ctx, q, verdicts, "")
-		if err != nil {
-			return NewTask{}, err
-		}
-
-		writeOpenFindings(&b, ledger)
-
 		// From round 2 the reviewer checks the earlier findings and the diff since, at medium effort (step 7).
 		nt.Effort = "medium"
 	}

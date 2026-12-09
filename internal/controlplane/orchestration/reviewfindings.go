@@ -3,10 +3,11 @@ package orchestration
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,9 +24,9 @@ import (
 // a fix before it resolves the thread (docs, "What happens to review comments after a push"). That the reviewer
 // carries an id instead of a hash of the text is inference: a model words the same finding differently each round.
 //
-// The state is not kept in a table of its own: it is replayed from the results of the pull request's reviewer Tasks,
-// in the order of their verdicts, as pr-agent rebuilds its finding state from what its earlier review stored
-// (pr_agent/algo/review_finding_state.py) rather than from a database.
+// The findings and their states are kept in review_findings as each verdict is recorded, as pr-agent keeps the state
+// its earlier review stored (pr_agent/algo/review_finding_state.py): a follow-up that reviews the same head again
+// replaces its Task's result, and the ids its first result's findings were given must outlive it.
 
 // The states of a finding: open until a later review says fixed or withdrawn.
 const (
@@ -49,7 +50,7 @@ func FindingClosedMarker(id string) string {
 type ClosedFinding struct {
 	ReviewFinding
 	State string
-	// Head is the commit that fixed it, as the reviewer named it, else the head that review covered.
+	// Head is the commit that fixed it, as the reviewer named it.
 	Head string
 	// Reason is why it was withdrawn.
 	Reason string
@@ -61,14 +62,18 @@ type ClosedFinding struct {
 type trackedFinding struct {
 	ReviewFinding
 	task, head string
-	closed     ClosedFinding
+	// at is when the verdict that found it was recorded; a follow-up's verdict on the same Task is later.
+	at     int64
+	closed ClosedFinding
 }
 
 func (f *trackedFinding) open() bool { return f.closed.State == "" }
 
-// findingLedger is every finding of a pull request's reviews, in the order they were found.
+// findingLedger is every finding of a pull request's reviews, in the order they were found, as of time at: the
+// findings with that time are the newest verdict's own.
 type findingLedger struct {
 	findings []*trackedFinding
+	at       int64
 }
 
 // open are the findings no review has closed.
@@ -84,116 +89,138 @@ func (l *findingLedger) open() []*trackedFinding {
 	return out
 }
 
-// apply takes a review's result at head: the statuses it gives the open findings, then its new findings.
-func (l *findingLedger) apply(task, head, result string) {
+// apply takes a review's result at head: the statuses it gives the open findings, then its new findings, which it
+// returns with the findings it closed.
+func (l *findingLedger) apply(task, head, result string) (closed, found []*trackedFinding) {
 	open := map[string]*trackedFinding{}
-	for _, f := range l.open() {
-		open[f.ID] = f
+	earlier := 0
+
+	for _, f := range l.findings {
+		if f.open() {
+			open[f.ID] = f
+		}
+
+		if f.task == task {
+			earlier++
+		}
 	}
 
 	for _, s := range findingStatuses(result, open) {
-		f := open[s.id]
 		if s.state == FindingOpen {
 			continue
 		}
 
-		closed := ClosedFinding{ReviewFinding: f.ReviewFinding, State: s.state, Head: head, TaskID: task}
-
-		switch s.state {
-		case FindingFixed:
-			if s.sha != "" {
-				closed.Head = s.sha
-			}
-		case FindingWithdrawn:
-			closed.Reason = s.reason
-		}
-
-		f.closed = closed
+		f := open[s.id]
+		f.closed = ClosedFinding{ReviewFinding: f.ReviewFinding, State: s.state, Head: s.sha, Reason: s.reason,
+			TaskID: task}
+		closed = append(closed, f)
 	}
 
+	// The ids go on from the Task's earlier verdicts, so a follow-up's findings never take an id its first gave.
 	for i, f := range reviewFindings(result) {
-		f.ID = findingID(task, i)
+		f.ID = findingID(task, earlier+i)
 		f.Priority = priority.FindString(f.Body)
-		l.findings = append(l.findings, &trackedFinding{ReviewFinding: f, task: task, head: head})
+		t := &trackedFinding{ReviewFinding: f, task: task, head: head, at: l.at}
+		l.findings = append(l.findings, t)
+		found = append(found, t)
 	}
+
+	return closed, found
 }
 
-// findingID is the id of the i-th finding of review task: stable, since a review's result never changes.
+// findingID is the id of the i-th finding of review task.
 func findingID(task string, i int) string {
 	sum := sha256.Sum256([]byte(task + "/" + strconv.Itoa(i)))
 
 	return hex.EncodeToString(sum[:4])
 }
 
-// ledgerOf replays the reviews of verdicts, newest first as ListReviewVerdicts gives them, oldest first, up to and
-// with review upTo, which is applied last even without a verdict; "" replays them all.
-func ledgerOf(ctx context.Context, q *store.Queries, verdicts []store.ReviewVerdict, upTo string,
-) (findingLedger, error) {
-	var (
-		l    findingLedger
-		seen = map[string]bool{}
-	)
-
-	apply := func(id, head string) error {
-		if seen[id] {
-			return nil
-		}
-
-		seen[id] = true
-
-		task, err := q.GetTask(ctx, id)
-		if err != nil {
-			return notFound(err, "task", id)
-		}
-
-		if !reviewerProfile(task.Profile) {
-			return nil
-		}
-
-		if head == "" {
-			head = reviewHead(task.Spec)
-		}
-
-		l.apply(task.ID, strings.ToLower(head), task.Result.String)
-
-		return nil
+// findingsAsOf is the ledger of pull request pr's reviews as it stood at time at: what was found or closed later is
+// left out.
+func findingsAsOf(ctx context.Context, q *store.Queries, pr string, at int64) (findingLedger, error) {
+	rows, err := q.ListReviewFindings(ctx, pr)
+	if err != nil {
+		return findingLedger{}, fmt.Errorf("reading the review findings of %s: %w", pr, err)
 	}
 
-	for _, v := range slices.Backward(verdicts) {
-		if v.TaskID == upTo {
-			break
+	l := findingLedger{at: at}
+
+	for _, r := range rows {
+		if r.CreatedAt > at {
+			continue
 		}
 
-		if err := apply(v.TaskID, v.HeadSha); err != nil {
-			return l, err
+		f := &trackedFinding{
+			ReviewFinding: ReviewFinding{ID: r.ID, Priority: r.Priority, Path: r.Path, Line: int(r.Line), Body: r.Body},
+			task:          r.TaskID, head: r.HeadSha, at: r.CreatedAt,
 		}
-	}
-
-	if upTo != "" {
-		head := ""
-
-		for _, v := range verdicts {
-			if v.TaskID == upTo {
-				head = v.HeadSha
-			}
+		if r.State != FindingOpen && r.ClosedAt.Valid && r.ClosedAt.Int64 <= at {
+			f.closed = ClosedFinding{ReviewFinding: f.ReviewFinding, State: r.State, Head: r.ClosedHead,
+				Reason: r.Reason, TaskID: r.ClosedBy.String}
 		}
 
-		if err := apply(upTo, head); err != nil {
-			return l, err
-		}
+		l.findings = append(l.findings, f)
 	}
 
 	return l, nil
 }
 
-// reviewLedger is the ledger of pull request pr's reviews, up to and with review upTo ("" for all).
-func reviewLedger(ctx context.Context, q *store.Queries, pr, upTo string) (findingLedger, error) {
+// openFindings is the ledger of pull request pr's reviews now.
+func openFindings(ctx context.Context, q *store.Queries, pr string) (findingLedger, error) {
+	return findingsAsOf(ctx, q, pr, math.MaxInt64)
+}
+
+// reviewLedger is the ledger of pull request pr's reviews as review task's latest verdict left it, or as it is now
+// when the Task has none.
+func reviewLedger(ctx context.Context, q *store.Queries, pr, task string) (findingLedger, error) {
 	verdicts, err := q.ListReviewVerdicts(ctx, pr)
 	if err != nil {
 		return findingLedger{}, fmt.Errorf("reading the review verdicts of %s: %w", pr, err)
 	}
 
-	return ledgerOf(ctx, q, verdicts, upTo)
+	at := int64(math.MaxInt64)
+
+	for _, v := range verdicts {
+		if v.TaskID == task {
+			at = v.CreatedAt
+
+			break
+		}
+	}
+
+	return findingsAsOf(ctx, q, pr, at)
+}
+
+// recordFindings keeps what review task's verdict on head, recorded at now, says of pull request pr's findings: the
+// earlier ones it closed and its new ones.
+func recordFindings(ctx context.Context, q *store.Queries, now int64, task, pr, head, result string) error {
+	l, err := findingsAsOf(ctx, q, pr, now)
+	if err != nil {
+		return err
+	}
+
+	l.at = now
+	closed, found := l.apply(task, head, result)
+
+	for _, f := range closed {
+		if err := q.CloseReviewFinding(ctx, store.CloseReviewFindingParams{
+			State: f.closed.State, ClosedBy: sql.NullString{String: task, Valid: true}, ClosedHead: f.closed.Head,
+			Reason: f.closed.Reason, Now: sql.NullInt64{Int64: now, Valid: true}, PullRequest: pr, ID: f.ID,
+		}); err != nil {
+			return fmt.Errorf("closing review finding %s: %w", f.ID, err)
+		}
+	}
+
+	for _, f := range found {
+		if err := q.InsertReviewFinding(ctx, store.InsertReviewFindingParams{
+			PullRequest: pr, ID: f.ID, TaskID: task, HeadSha: head, Priority: f.Priority, Path: f.Path,
+			Line: int64(f.Line), Body: f.Body, Now: now,
+		}); err != nil {
+			return fmt.Errorf("keeping review finding %s: %w", f.ID, err)
+		}
+	}
+
+	return nil
 }
 
 // findingStatus is what a review said of an earlier finding.
@@ -210,7 +237,8 @@ var statusLine = regexp.MustCompile("(?i)^\\s*(?:[-*+]|[0-9]+[.)])\\s+\\**`?([0-
 var shortSHA = regexp.MustCompile("(?i)^(?:in\\s+)?`?([0-9a-f]{7,40})`?\\b")
 
 // findingStatuses are the statuses result gives the findings of open, the first for each. A finding given none, or
-// one that cannot be read, stays open: nothing is closed without an explicit fixed or withdrawn.
+// one that cannot be read, stays open: nothing is closed without an explicit fixed with its commit or withdrawn with
+// its reason.
 func findingStatuses(result string, open map[string]*trackedFinding) []findingStatus {
 	var (
 		out  []findingStatus
@@ -234,11 +262,16 @@ func findingStatuses(result string, open map[string]*trackedFinding) []findingSt
 
 		switch s.state {
 		case FindingFixed:
-			if sha := shortSHA.FindStringSubmatch(rest); sha != nil {
-				s.sha = strings.ToLower(sha[1])
+			sha := shortSHA.FindStringSubmatch(rest)
+			if sha == nil {
+				continue
 			}
+
+			s.sha = strings.ToLower(sha[1])
 		case FindingWithdrawn:
-			s.reason = strings.TrimSpace(strings.TrimLeft(rest, ":—–- "))
+			if s.reason = strings.TrimSpace(strings.TrimLeft(rest, ":—–- ")); s.reason == "" {
+				continue
+			}
 		}
 
 		out = append(out, s)
@@ -300,14 +333,15 @@ func writeOpenFindings(b *strings.Builder, l findingLedger) {
 	}
 }
 
-// writeFindingStates states in the summary what became of the findings at review task: the earlier ones it closed or
-// left open, and its new ones (issue #2503, row 1). A fixed finding is said here, never posted as a new one.
+// writeFindingStates states in the summary what became of the findings at review task's latest verdict: the earlier
+// ones it closed or left open, and its new ones (issue #2503, row 1). A fixed finding is said here, never posted as a
+// new one.
 func writeFindingStates(b *strings.Builder, l findingLedger, task string) {
 	var fixed, withdrawn, open, found []string
 
 	for _, f := range l.findings {
 		switch {
-		case f.task == task:
+		case l.newOf(f, task):
 			found = append(found, fmt.Sprintf("- New: `%s` %s", f.ID, f.place()))
 		case f.closed.TaskID == task && f.closed.State == FindingFixed:
 			fixed = append(fixed, fmt.Sprintf("- Fixed: `%s` %s in `%s`", f.ID, f.place(), short(f.closed.Head)))
@@ -335,6 +369,11 @@ func writeFindingStates(b *strings.Builder, l findingLedger, task string) {
 	}
 
 	b.WriteString("\n")
+}
+
+// newOf says whether f is a finding of review task's latest verdict.
+func (l *findingLedger) newOf(f *trackedFinding, task string) bool {
+	return f.task == task && f.at == l.at
 }
 
 // closedFindings are every finding the ledger's reviews closed: a thread whose reply or resolve failed, or whose
