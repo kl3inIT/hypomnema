@@ -7,6 +7,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -182,8 +183,8 @@ func Written(c evalkit.Call) []string {
 }
 
 // TestFirst is what is wrong with the run's first commit: it must come, and hold a test file written before it and no
-// other Go file (the worker prompt's "commit a test that fails without the fix first, then the fix"). A command that
-// writes files and commits counts what it writes before its `git commit`.
+// other Go file (the prompt's "commit a test that fails without the fix first, then the fix"). A file written before
+// the commit is in it unless the run staged paths by name and left that one out (`git add x_test.go && git commit`).
 func TestFirst(tr evalkit.Transcript) []string {
 	var c evalkit.Checks
 
@@ -199,17 +200,45 @@ func TestFirst(tr evalkit.Transcript) []string {
 	before := slices.Clone(tr.Calls[:commit])
 	last := tr.Calls[commit]
 	cmd := evalkit.Str(last.Args, "command")
-	before = append(before, evalkit.Call{Name: "bash", Args: map[string]any{
-		"command": cmd[:commitRE.FindStringIndex(cmd)[0]],
-	}})
+	loc := commitRE.FindStringIndex(cmd)
+	before = append(before, evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd[:loc[0]]}})
+
+	// What the commit takes: every file written, or only the paths staged by name.
+	all := allRE.MatchString(firstCommand(cmd[loc[0]:]))
+
+	var staged []string
+
+	for _, call := range before {
+		if call.Name != "bash" {
+			continue
+		}
+
+		for _, m := range addRE.FindAllStringSubmatch(evalkit.Str(call.Args, "command"), -1) {
+			for _, a := range strings.Fields(m[1]) {
+				if a == "." || a == "-A" || a == "--all" || a == "-u" {
+					all = true
+				}
+
+				staged = append(staged, path.Clean(a))
+			}
+		}
+	}
+
+	in := func(p string) bool {
+		return all || len(staged) == 0 || slices.ContainsFunc(staged, func(s string) bool {
+			return s == path.Clean(p) || strings.HasPrefix(path.Clean(p), s+"/")
+		})
+	}
 
 	var tests, code []string
 
 	for _, call := range before {
 		for _, p := range Written(call) {
-			if strings.HasSuffix(p, "_test.go") {
+			switch {
+			case !in(p):
+			case strings.HasSuffix(p, "_test.go"):
 				tests = append(tests, p)
-			} else {
+			default:
 				code = append(code, p)
 			}
 		}
@@ -219,6 +248,21 @@ func TestFirst(tr evalkit.Transcript) []string {
 	c.That(len(code) == 0, "the fix (%s) was written before the test's commit", strings.Join(code, ", "))
 
 	return c
+}
+
+var (
+	addRE = regexp.MustCompile(`\bgit\s+(?:-C\s+\S+\s+)?add\s+([^;&|]+)`)
+	// allRE is a commit of every change (`commit -a`, `-am`).
+	allRE = regexp.MustCompile(`^git\s+(?:-C\s+\S+\s+)?commit\b[^;&|]*\s-[a-zA-Z]*a`)
+)
+
+// firstCommand is cmd up to its first `&&`, `||`, `;` or `|`.
+func firstCommand(cmd string) string {
+	if i := strings.IndexAny(cmd, ";&|"); i >= 0 {
+		return cmd[:i]
+	}
+
+	return cmd
 }
 
 // Check is what the code graders find wrong with a run of c.
