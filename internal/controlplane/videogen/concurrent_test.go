@@ -36,7 +36,7 @@ func TestTwoSameRequestsAtOnceAskArkOnce(t *testing.T) {
 	require.NoError(t, errs[0])
 	require.NoError(t, errs[1])
 	assert.Equal(t, jobs[0].ID, jobs[1].ID)
-	assert.True(t, jobs[0].Repeat != jobs[1].Repeat, "one asked, the other got its job")
+	assert.NotEqual(t, jobs[0].Repeat, jobs[1].Repeat, "one asked, the other got its job")
 
 	w.ark.mu.Lock()
 	defer w.ark.mu.Unlock()

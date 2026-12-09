@@ -31,7 +31,9 @@ var (
 
 	// A generated video's end (videogen.DoneText).
 	videoDoneRe   = regexp.MustCompile(`^The video vgen_[a-z0-9]+ asked for in this chat is done( \([^)]*\))?\.`)
-	videoFailedRe = regexp.MustCompile(`(?s)^The video vgen_[a-z0-9]+ asked for in this chat failed: (.*)\. Tell the owner why\.$`)
+	videoFailedRe = regexp.MustCompile(
+		`(?s)^The video vgen_[a-z0-9]+ asked for in this chat failed: (.*)\. Tell the owner why\.$`,
+	)
 )
 
 // shownChatMessage prepares a stored chat message for human-facing clients (ListChatMessages and StreamChat).
