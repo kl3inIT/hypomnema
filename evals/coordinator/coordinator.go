@@ -167,11 +167,12 @@ type Texts struct {
 	Help   func(args []string) (string, int, bool)
 }
 
-// Load builds the texts with the stand-in persona.
-func Load(tb testing.TB) (Texts, error) {
+// Load builds the texts with the main Bot's own part of its prompt, own (what
+// `hypomnema bots prompt` prints; a live run reads it), or with the stand-in persona when own is "" (CI).
+func Load(tb testing.TB, own string) (Texts, error) {
 	ctx := tb.Context()
 
-	prompt, tools, err := texts.MainBot(tb, texts.Hypo)
+	prompt, tools, err := texts.MainBot(tb, persona(own))
 	if err != nil {
 		return Texts{}, err
 	}
@@ -311,4 +312,12 @@ func Eval(t Texts, cases []Case) evalkit.Eval[Case] {
 			return c.Want.Grade(ctx, env.Judge, tr, Answer(tr))
 		},
 	}
+}
+
+func persona(own string) texts.Persona {
+	if own == "" {
+		return texts.Hypo
+	}
+
+	return texts.Persona{Prompt: own}
 }

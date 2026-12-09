@@ -31,11 +31,13 @@ type Persona struct {
 	Instructions string
 	Memory       []string
 	OwnerMemory  []string
+	// Prompt, when set, is the Bot's real part as `hypomnema bots prompt` prints it, played in place of what the
+	// fields above build: a live run reads it from the control plane, so the persona is measured too.
+	Prompt string
 }
 
-// Hypo stands in for the main Bot's persona. The owner's own lives in the control plane's database and stays private,
-// so the evals give one of the same shape (a name, how to talk, a few memories), not its words; a score moves with
-// the repository's texts, not with it.
+// Hypo stands in for the main Bot's persona in CI. The owner's own lives in the control plane's database and stays
+// private, out of the repository; a live run reads it (Persona.Prompt).
 var Hypo = Persona{
 	Name: "Hypo",
 	Instructions: "You are Hypo, the owner's assistant. Answer in the owner's language, short and plain, answer first. " +
@@ -81,7 +83,9 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 		return "", nil, err
 	}
 
-	bot.Name, bot.Instructions = persona.Name, persona.Instructions
+	if persona.Name != "" {
+		bot.Name, bot.Instructions = persona.Name, persona.Instructions
+	}
 
 	if bot, err = svc.PutBot(ctx, bot); err != nil {
 		return "", nil, err
@@ -119,6 +123,10 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 	rules, err := BotRules()
 	if err != nil {
 		return "", nil, err
+	}
+
+	if persona.Prompt != "" {
+		return rules + "\n\n" + persona.Prompt, tools, nil
 	}
 
 	appendix := clientcli.FormatBotPrompt(clientcli.BotPromptInput{

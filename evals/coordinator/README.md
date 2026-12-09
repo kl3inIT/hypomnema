@@ -1,6 +1,6 @@
 # The coordinator eval
 
-What it reads: the `hypomnema-coordinator` skill and its references as `hypomnema skills get` prints them, loaded by the main Bot whose prompt and tools the control plane builds (`texts.MainBot`); wake-ups are written by `orchestration.WakeText` and `coordinator.WakePrompt`.
+What it reads: the `hypomnema-coordinator` skill and its references as `hypomnema skills get` prints them, loaded by the main Bot whose prompt and tools the control plane builds (`texts.MainBot`), with the main Bot's own instructions and memory in a live run (`hypomnema bots prompt`, as in the [bot eval](../bot/README.md)); wake-ups are written by `orchestration.WakeText` and `coordinator.WakePrompt`.
 
 Given the owner's message or a Run's wake-ups, does the Bot pick the right role and kind, keep the review line in a spec, leave the reviewer to the control plane, answer what a worker may decide, forward to the owner what is his, and treat auto-merge on as not merged?
 

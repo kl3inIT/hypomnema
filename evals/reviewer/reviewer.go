@@ -93,6 +93,11 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		return evalkit.Scene{}, err
 	}
 
+	ref, err := texts.ReviewReference(ctx, tb)
+	if err != nil {
+		return evalkit.Scene{}, err
+	}
+
 	if steps == 0 {
 		steps = c.Steps
 	}
@@ -109,7 +114,7 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 	sh.Base, sh.HeadSHA = c.Base, c.Head
 
 	return evalkit.Scene{
-		Turns:    []evalkit.Turn{{User: texts.WorkerPrompt(o)}},
+		Turns:    []evalkit.Turn{{User: texts.WorkerPrompt(o) + "\n\n" + ref}},
 		Tools:    slices.Concat(texts.WorkerShellTools(), own),
 		Default:  defaults,
 		World:    sh.Handle,

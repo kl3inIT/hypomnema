@@ -45,9 +45,10 @@ type Texts struct {
 	Tools  []evalkit.Tool
 }
 
-// Load builds the main Bot's texts with the stand-in persona.
-func Load(tb testing.TB) (Texts, error) {
-	prompt, tools, err := texts.MainBot(tb, texts.Hypo)
+// Load builds the main Bot's texts with the main Bot's own part of its prompt, own (what
+// `hypomnema bots prompt` prints; a live run reads it), or with the stand-in persona when own is "" (CI).
+func Load(tb testing.TB, own string) (Texts, error) {
+	prompt, tools, err := texts.MainBot(tb, persona(own))
 
 	return Texts{Prompt: prompt, Tools: tools}, err
 }
@@ -155,4 +156,12 @@ func Eval(t Texts, cases []Case) evalkit.Eval[Case] {
 			return c.Want.Grade(ctx, env.Judge, tr, Answer(tr))
 		},
 	}
+}
+
+func persona(own string) texts.Persona {
+	if own == "" {
+		return texts.Hypo
+	}
+
+	return texts.Persona{Prompt: own}
 }

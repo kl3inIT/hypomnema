@@ -159,3 +159,16 @@ func References(ctx context.Context, tb testing.TB) ([]string, error) {
 
 	return slices.DeleteFunc(strings.Split(strings.TrimSpace(out), "\n"), func(s string) bool { return s == "" }), nil
 }
+
+// ReviewReference is the coordinator's review reference (references/review.md) as the reviewer is given it after its
+// review spec. A reviewer the control plane starts is not given it today (deploy/profiles/reviewer.yaml:2 says the
+// reference links to the profile, not the other way); the eval gives it so that the reference, which issue #945 names
+// as the reviewer's text, is part of what it measures.
+func ReviewReference(ctx context.Context, tb testing.TB) (string, error) {
+	ref, err := Skill(ctx, tb, "hypomnema-coordinator", "--reference", "review")
+	if err != nil {
+		return "", err
+	}
+
+	return "## The coordinator's review reference (references/review.md)\n\n" + strings.TrimSpace(ref) + "\n", nil
+}

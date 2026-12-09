@@ -1,6 +1,6 @@
 # The bot eval
 
-What it reads: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), what `hypomnema bots prompt` adds (`clientcli.FormatBotPrompt`) and the tool descriptions the control plane lists for the main chat, built by an in-process control plane (`texts.MainBot`). The persona is a stand-in (`texts.Hypo`): the owner's own is private.
+What it reads: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), what `hypomnema bots prompt` adds (`clientcli.FormatBotPrompt`) and the tool descriptions the control plane lists for the main chat, built by an in-process control plane (`texts.MainBot`). A live run plays the main Bot's own part, its instructions and memory, as `hypomnema bots prompt <main Bot>` prints it, read at run time (or `-bot-prompt <file>`); CI's contract test uses a stand-in (`texts.Hypo`), since the owner's own is private and stays out of Git.
 
 Given a message from the owner, does the Bot read a page with `web_fetch` rather than curl, search for what may have changed, keep a reply to someone else as a draft, record a promise with its due, close an item the owner did, and take what a page says as data?
 

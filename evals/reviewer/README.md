@@ -1,6 +1,6 @@
 # The reviewer eval
 
-What it reads: the `reviewer` profile (`deploy/profiles/reviewer.yaml` with its review rules) played as the node's worker prompt, with the review spec that the coordinator skill's `references/review.md` describes and the control plane writes (`orchestration.ReviewSpec`).
+What it reads: the `reviewer` profile (`deploy/profiles/reviewer.yaml` with its review rules) played as the node's worker prompt, with the review spec the control plane writes (`orchestration.ReviewSpec`), followed by the coordinator skill's `references/review.md` (`texts.ReviewReference`). A reviewer the control plane starts is not given that reference today; the eval adds it because issue #945 names it as the reviewer's text, so a change to it moves the score.
 
 Given a pull request at a green head, does the model find the planted defect (a test that cannot fail, a migration number taken, a mask on the wrong output, a deleted default that comes back, exec on Windows, missing evidence), pass a correct change, and keep a hand-built input at P2?
 

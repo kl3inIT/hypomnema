@@ -185,3 +185,26 @@ func LoadMainBot(ctx context.Context, path string) (Bot, error) {
 
 	return Bot{}, fmt.Errorf("no main Bot among %d", len(list.Data))
 }
+
+// LoadBotPrompt is the main Bot's own part of its prompt (its instructions and memory, as the control plane gives it
+// to pi): the file o.BotPrompt, or what `hypomnema bots prompt <main Bot>` prints with this machine's login.
+func LoadBotPrompt(ctx context.Context, o *Options) (string, error) {
+	if o.BotPrompt != "" {
+		raw, err := os.ReadFile(o.BotPrompt)
+
+		return string(raw), err
+	}
+
+	b, err := LoadMainBot(ctx, o.Bots)
+	if err != nil {
+		return "", err
+	}
+
+	//nolint:gosec // fixed command, the person running the eval's own client
+	raw, err := exec.CommandContext(ctx, "hypomnema", "bots", "prompt", b.ID).Output()
+	if err != nil {
+		return "", fmt.Errorf("reading hypomnema bots prompt %s: %w", b.ID, err)
+	}
+
+	return string(raw), nil
+}
