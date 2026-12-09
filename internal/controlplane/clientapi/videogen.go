@@ -21,6 +21,7 @@ import (
 type VideoGenerator interface {
 	Generate(ctx context.Context, req videogen.Request) (videogen.Job, error)
 	Get(ctx context.Context, id string) (videogen.Job, error)
+	List(ctx context.Context, after *videogen.Cursor, limit int) ([]videogen.Job, error)
 	File(ctx context.Context, id, name string) (string, error)
 	Chain(ctx context.Context) ([]videogen.Link, error)
 }

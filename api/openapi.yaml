@@ -982,26 +982,30 @@ paths:
   /studio/items:
     get:
       operationId: ListStudioItems
-      summary: The takes and videos of the Studio, the newest first, one page at a time (owner only; issue #818)
+      summary: >-
+        The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only;
+        issues #818, #2474)
       description: >-
-        A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The
-        filters and the search are applied before the page is cut, and a page goes on after the last item of the
-        one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are
-        its latest revision's; its Bot is the agent that filmed its take.
+        A summary of each take, each video and each video generated from a prompt, in a stable order: the newest
+        first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page
+        goes on after the last item of the one before, so an item made between two pages is not read twice. A
+        video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A
+        generated video's title is its prompt and its Bot the one that asked, or owner.
       parameters:
         - name: kind
           in: query
-          schema: { type: string, enum: [take, video] }
+          schema: { type: string, enum: [take, video, generated] }
         - name: state
           in: query
           description: >-
             A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or
-            being made), review (a revision awaiting review), approved, or failed (a take or revision that failed,
-            and a revision changes were asked of).
+            being made; a generated video queued or running at its provider), review (a revision awaiting review),
+            approved, or failed (a take, revision or generated video that failed, and a revision changes were asked
+            of).
           schema: { type: string, enum: [in_progress, review, approved, failed] }
         - name: q
           in: query
-          description: Words the title or the Bot's name holds, in any case.
+          description: Words the title (a generated video's prompt) or the Bot's name holds, in any case.
           schema: { type: string, maxLength: 200 }
         - name: cursor
           in: query
@@ -12207,18 +12211,32 @@ components:
           description: Present when more items follow.
     StudioItem:
       type: object
-      description: A take or a video as the Studio's card shows it (issue #818, row 12).
+      description: >-
+        A take, a video or a generated video as the Studio's card shows it (issue #818, row 12; issue #2474, row 7).
       required: [kind, id, title, bot, created_at, length_ms, state]
       properties:
-        kind: { type: string, enum: [take, video] }
+        kind: { type: string, enum: [take, video, generated] }
         id: { type: string }
-        title: { type: string }
-        bot: { type: string, description: The agent that filmed the take, as the logs name agents. }
+        title: { type: string, description: "A take's or a video's title; a generated video's prompt." }
+        bot:
+          type: string
+          description: >-
+            The agent that filmed the take, as the logs name agents; for a generated video, the Bot that asked by
+            its name (its id once it is deleted), or owner.
         created_at: { type: string, format: date-time }
-        length_ms: { type: integer, format: int64, description: "A take's length; a video's latest revision's, 0 until made." }
+        length_ms:
+          type: integer
+          format: int64
+          description: >-
+            A take's length; a video's latest revision's, 0 until made; a generated video's as its provider made it,
+            0 until made.
         state:
           type: string
-          description: A take's state, or the state of a video's latest revision.
+          description: >-
+            A take's state, the state of a video's latest revision, or a generated video's (queued, running,
+            succeeded, failed).
+        model: { type: string, description: "A generated video's model: a model's name or an Ark endpoint id." }
+        error: { type: string, description: Why a generated video failed. }
         take: { type: string, description: A video's take. }
         source:
           type: string
@@ -12228,8 +12246,8 @@ components:
         thumbnail:
           type: string
           description: >-
-            Where its first frame is read, under /api/v1/ (owner only): an available take's, or the latest made
-            revision's of a video. Absent while there is none.
+            Where its first frame is read, under /api/v1/: an available take's or the latest made revision's of a
+            video (owner only), or a generated video's once made. Absent while there is none.
     VideoMake:
       type: object
       additionalProperties: false

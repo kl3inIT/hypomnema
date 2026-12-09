@@ -6,6 +6,7 @@ import {
   createRouter,
   Outlet,
   RouterProvider,
+  useParams,
 } from "@tanstack/react-router"
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -90,12 +91,16 @@ function serve(answer: (path: string, query: URLSearchParams) => Response) {
 
 function renderAt(path: string) {
   const root = createRootRoute({ component: () => <Outlet /> })
-  const studio = createRoute({ getParentRoute: () => root, path: "/studio", component: StudioScreen })
+  const studio = createRoute({
+    getParentRoute: () => root,
+    path: "/studio",
+    component: StudioScreen,
+  })
   const page = createRoute({
     getParentRoute: () => root,
     path: "/studio/generated/$generationId",
     component: function Page() {
-      return <GeneratedView id={page.useParams().generationId} />
+      return <GeneratedView id={useParams({ strict: false }).generationId ?? ""} />
     },
   })
   const router = createRouter({
@@ -141,13 +146,11 @@ test("a generated video's card shows its first frame, prompt, model, length and 
 
 test("the kind Generated asks the server for them alone, and says when there are none", async () => {
   const user = userEvent.setup()
-  const asked = serve((_, query) =>
-    json({ data: query.get("kind") === "generated" ? [] : [made] }),
-  )
+  const asked = serve((_, query) => json({ data: query.get("kind") === "generated" ? [] : [made] }))
   renderAt("/studio")
 
   await screen.findByRole("article", { name: "A cat surfing at sunset" })
-  await user.click(screen.getByRole("radio", { name: "Generated" }))
+  await user.click(screen.getByRole("button", { name: "Generated" }))
 
   expect(await screen.findByText(/No generated videos yet/)).toBeInTheDocument()
   expect(asked.at(-1)).toContain("kind=generated")
@@ -165,7 +168,7 @@ test("a video made plays from its MP4, with its first frame and what was asked",
   expect(details).toHaveTextContent("ep-20261026142005-2gr72")
   expect(details).toHaveTextContent("720p")
   expect(details).toHaveTextContent("0:05")
-  expect(screen.getByRole("link", { name: "Download the video" })).toHaveAttribute(
+  expect(screen.getByRole("button", { name: "Download the video" })).toHaveAttribute(
     "href",
     "/api/v1/video/generations/vgen_made/video.mp4",
   )
@@ -175,9 +178,11 @@ test("a video still at the provider says so, and has no player", async () => {
   serve(() => json(generation({ state: "running", thumbnail: false, video_seconds: undefined })))
   renderAt("/studio/generated/vgen_made")
 
-  expect(await screen.findByRole("status")).toHaveTextContent(/being generated/i)
+  expect(await screen.findByRole("alert", { name: "Progress" })).toHaveTextContent(
+    /being generated/i,
+  )
   expect(screen.queryByTestId("generated-player")).toBeNull()
-  expect(screen.queryByRole("link", { name: "Download the video" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Download the video" })).toBeNull()
 })
 
 test("a video that failed says why", async () => {

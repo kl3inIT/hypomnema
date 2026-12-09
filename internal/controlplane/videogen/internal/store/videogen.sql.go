@@ -134,6 +134,69 @@ func (q *Queries) InsertGeneration(ctx context.Context, arg InsertGenerationPara
 	return err
 }
 
+const listGenerations = `-- name: ListGenerations :many
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at FROM video_generations
+WHERE created_at <= ?1 AND (created_at < ?1 OR id > ?2)
+ORDER BY created_at DESC, id
+LIMIT ?3
+`
+
+type ListGenerationsParams struct {
+	BeforeAt int64
+	AfterID  string
+	RowLimit int64
+}
+
+// A page of the generations in the Studio's order (clientapi/studio.go), the newest first and then by id, after the
+// last of the page before: video_generations_created bounds created_at, and only a tie in one millisecond is sorted.
+func (q *Queries) ListGenerations(ctx context.Context, arg ListGenerationsParams) ([]VideoGeneration, error) {
+	rows, err := q.db.QueryContext(ctx, listGenerations, arg.BeforeAt, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []VideoGeneration{}
+	for rows.Next() {
+		var i VideoGeneration
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.Provider,
+			&i.Model,
+			&i.Prompt,
+			&i.Params,
+			&i.TaskID,
+			&i.KeyName,
+			&i.RequestedBy,
+			&i.ChatID,
+			&i.GatewayKeyID,
+			&i.PollFailures,
+			&i.ExpiresAt,
+			&i.Error,
+			&i.Seed,
+			&i.CompletionTokens,
+			&i.DurationS,
+			&i.Resolution,
+			&i.Ratio,
+			&i.FileBytes,
+			&i.Thumbnail,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenGenerations = `-- name: ListOpenGenerations :many
 SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at FROM video_generations WHERE state IN ('queued', 'running') ORDER BY created_at, id
 `

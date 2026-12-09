@@ -4039,25 +4039,36 @@ export type StudioItemList = {
 };
 
 /**
- * A take or a video as the Studio's card shows it (issue
+ * A take, a video or a generated video as the Studio's card shows it (issue #818, row 12; issue #2474, row 7).
  */
 export type StudioItem = {
-  kind: 'take' | 'video';
+  kind: 'take' | 'video' | 'generated';
   id: string;
+  /**
+   * A take's or a video's title; a generated video's prompt.
+   */
   title: string;
   /**
-   * The agent that filmed the take
+   * The agent that filmed the take, as the logs name agents; for a generated video, the Bot that asked by its name (its id once it is deleted), or owner.
    */
   bot: string;
   created_at: string;
   /**
-   * A take's length; a video's latest revision's, 0 until made.
+   * A take's length; a video's latest revision's, 0 until made; a generated video's as its provider made it, 0 until made.
    */
   length_ms: number;
   /**
-   * A take's state, or the state of a video's latest revision.
+   * A take's state, the state of a video's latest revision, or a generated video's (queued, running, succeeded, failed).
    */
   state: string;
+  /**
+   * A generated video's model: a model's name or an Ark endpoint id.
+   */
+  model?: string;
+  /**
+   * Why a generated video failed.
+   */
+  error?: string;
   /**
    * A video's take.
    */
@@ -4071,7 +4082,7 @@ export type StudioItem = {
    */
   rev?: number;
   /**
-   * Where its first frame is read, under /api/v1/ (owner only): an available take's, or the latest made revision's of a video. Absent while there is none.
+   * Where its first frame is read, under /api/v1/: an available take's or the latest made revision's of a video (owner only), or a generated video's once made. Absent while there is none.
    */
   thumbnail?: string;
 };
@@ -10248,13 +10259,13 @@ export type ListStudioItemsData = {
   body?: never;
   path?: never;
   query?: {
-    kind?: 'take' | 'video';
+    kind?: 'take' | 'video' | 'generated';
     /**
-     * A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made), review (a revision awaiting review), approved, or failed (a take or revision that failed, and a revision changes were asked of).
+     * A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made; a generated video queued or running at its provider), review (a revision awaiting review), approved, or failed (a take, revision or generated video that failed, and a revision changes were asked of).
      */
     state?: 'in_progress' | 'review' | 'approved' | 'failed';
     /**
-     * Words the title or the Bot's name holds, in any case.
+     * Words the title (a generated video's prompt) or the Bot's name holds, in any case.
      */
     q?: string;
     /**

@@ -64,7 +64,9 @@ const item = (g: Generation) => ({
   length_ms: (g.seconds ?? 0) * 1000,
   state: g.state,
   model,
-  ...(g.state === "succeeded" ? { thumbnail: `/api/v1/video/generations/${g.id}/thumbnail.jpg` } : {}),
+  ...(g.state === "succeeded"
+    ? { thumbnail: `/api/v1/video/generations/${g.id}/thumbnail.jpg` }
+    : {}),
   ...(g.error ? { error: g.error } : {}),
 })
 
@@ -101,7 +103,12 @@ const generation = (g: Generation) => ({
   created_at: at(g.minute),
   updated_at: at(g.minute + 3),
   ...(g.state === "succeeded"
-    ? { video_seconds: 5, video_resolution: "720p", video_ratio: "16:9", finished_at: at(g.minute + 3) }
+    ? {
+        video_seconds: 5,
+        video_resolution: "720p",
+        video_ratio: "16:9",
+        finished_at: at(g.minute + 3),
+      }
     : {}),
   ...(g.state === "failed" ? { finished_at: at(g.minute + 1) } : {}),
   ...(g.error ? { error: g.error } : {}),
@@ -154,16 +161,35 @@ async function fakeServer(page: Page, rows: Generation[]) {
       return json({ data })
     }
 
-    return json({ data: [] })
+    switch (path) {
+      case "/me":
+        return json({ id: "tok_1", name: "web", kind: "owner" })
+      case "/browser":
+        return json({ code: "unavailable", message: "this control plane has no browser" }, 503)
+      case "/events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
+      case "/tasks":
+        return json({ data: [], runs: [], after: 0 })
+      case "/bots":
+        return json({ data: [{ id: "coordinator", name: "Atlas", main: true }] })
+      default:
+        return json({ data: [] })
+    }
   })
 
   return asked
 }
 
+// Media is what the test reads and drives of the player, its element's type not being in the tests' libraries.
+type Media = { muted: boolean; currentTime: number; play: () => Promise<void>; pause: () => void }
+
 const cards = (page: Page) => page.getByTestId("studio-item")
 
 async function chooseKind(page: Page, name: string) {
-  await page.getByRole("radio", { name }).or(page.getByRole("button", { name, exact: true })).click()
+  await page
+    .getByRole("radio", { name })
+    .or(page.getByRole("button", { name, exact: true }))
+    .click()
 }
 
 // Scenario: the owner opens the Studio, where a Bot's generated videos are listed beside a take: the one made with
@@ -183,10 +209,12 @@ test("the Studio lists the generated videos and plays one", async ({ page }) => 
     "src",
     "/api/v1/video/generations/vgen_made/thumbnail.jpg",
   )
-  await expect(page.getByRole("article", { name: "A drone shot over Hạ Long Bay at dawn" })).toContainText(
-    "Generating",
+  await expect(
+    page.getByRole("article", { name: "A drone shot over Hạ Long Bay at dawn" }),
+  ).toContainText("Generating")
+  await expect(page.getByRole("article", { name: "A red kite over a field" })).toContainText(
+    "Queued",
   )
-  await expect(page.getByRole("article", { name: "A red kite over a field" })).toContainText("Queued")
   await expect(page.getByRole("article", { name: "A crowd at a concert" })).toContainText(
     "the video may contain sensitive content",
   )
@@ -200,15 +228,16 @@ test("the Studio lists the generated videos and plays one", async ({ page }) => 
   await expect(page).toHaveURL(/\/studio\/generated\/vgen_made$/)
   const player = page.getByTestId("generated-player")
   await expect(player).toHaveAttribute("src", "/api/v1/video/generations/vgen_made/video.mp4")
-  await player.evaluate((v: HTMLVideoElement) => {
-    v.muted = true
+  await player.evaluate((v) => {
+    const media = v as unknown as Media
+    media.muted = true
 
-    return v.play()
+    return media.play()
   })
   await expect
-    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .poll(() => player.evaluate((v) => (v as unknown as Media).currentTime))
     .toBeGreaterThan(0)
-  await player.evaluate((v: HTMLVideoElement) => v.pause())
+  await player.evaluate((v) => (v as unknown as Media).pause())
   await expect(page.getByRole("complementary", { name: "Details" })).toContainText(model)
   await shot(page, "generated-playing")
 })
@@ -219,12 +248,12 @@ test("a generated video queued, running or failed says where it stands", async (
   await fakeServer(page, generations)
 
   await page.goto("/studio/generated/vgen_queued")
-  await expect(page.getByRole("status")).toContainText(/queued/i)
+  await expect(page.getByRole("alert", { name: "Progress" })).toContainText(/queued/i)
   await expect(page.getByTestId("generated-player")).toHaveCount(0)
   await shot(page, "generated-queued")
 
   await page.goto("/studio/generated/vgen_running")
-  await expect(page.getByRole("status")).toContainText(/being generated/i)
+  await expect(page.getByRole("alert", { name: "Progress" })).toContainText(/being generated/i)
   await shot(page, "generated-running")
 
   await page.goto("/studio/generated/vgen_failed")

@@ -597,9 +597,9 @@ export const readTakeThumbnail = <ThrowOnError extends boolean = true>(options: 
 });
 
 /**
- * The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+ * The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
  *
- * A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+ * A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
  */
 export const listStudioItems = <ThrowOnError extends boolean = true>(options?: Options<ListStudioItemsData, ThrowOnError>): RequestResult<ListStudioItemsResponses, ListStudioItemsErrors, ThrowOnError> => (options?.client ?? client).get<ListStudioItemsResponses, ListStudioItemsErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],
