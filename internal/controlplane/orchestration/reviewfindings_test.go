@@ -71,7 +71,26 @@ func TestAReviewRoundClosesOnlyTheFindingsItSaysAreFixedOrWithdrawn(t *testing.T
 
 	assert.Equal(t, FindingWithdrawn, name.closed.State)
 	assert.Equal(t, "the name matches the package's others.", name.closed.Reason)
-	assert.Equal(t, head3, logLine.closed.Head, "a fix without a commit is dated at the head reviewed")
-	assert.Len(t, closedFindings(l), 3)
-	assert.Len(t, l.open(), 1)
+	assert.True(t, logLine.open(), "a fix that names no commit closes nothing")
+	assert.Len(t, closedFindings(l), 2)
+	assert.Len(t, l.open(), 2)
+}
+
+// Scenario (review round 1 of PR #2507, follow-up P2): a status that names no commit after "fixed", or no reason
+// after "withdrawn", is not the explicit status the reviewer's rules ask for: the finding stays open.
+func TestAFixWithoutACommitOrAWithdrawalWithoutAReasonClosesNothing(t *testing.T) {
+	t.Parallel()
+
+	var l findingLedger
+
+	l.apply("tsk_one", "1111111111111111111111111111111111111111", "Verdict: incorrect\n\n## Findings\n"+
+		"- P1 `a/retry.go:42`: the retry never stops.\n- P2 `a/log.go:7`: the log repeats.\n")
+	require.Len(t, l.findings, 2)
+	retry, logLine := l.findings[0], l.findings[1]
+
+	l.apply("tsk_two", "2222222222222222222222222222222222222222", "Verdict: incorrect\n\n## Earlier findings\n"+
+		"- `"+retry.ID+"`: fixed tomorrow\n- `"+logLine.ID+"`: withdrawn\n")
+
+	assert.True(t, retry.open(), "\"tomorrow\" is no commit")
+	assert.True(t, logLine.open(), "a withdrawal needs its reason")
 }

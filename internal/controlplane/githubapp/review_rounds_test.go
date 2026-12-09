@@ -71,8 +71,9 @@ func (w *mainWorld) reviewRound(h *reviewHost, number int, action, head, summary
 	return review.Spec
 }
 
-// Scenario (issue #2503, rows 1-3 and 5): a first review posts a P1 and a P2 as line comments, each carrying its
-// finding's id, and its P3 in the summary only. The second round's reviewer gets the open findings with their ids,
+// Scenario (issue #2503, rows 1-3): a first review posts a P1, a P2 and a P3 as line comments, each carrying its
+// finding's id: row 5, a P3 in the summary only, was dropped, as the replay of #2492 showed it lost the P3's text once
+// the summary was edited. The second round's reviewer gets the open findings with their ids,
 // and says the P1 is fixed, the P2 still open and the P3 withdrawn, with one new finding. The P1's thread gets a reply
 // "Fixed in" and is resolved; nothing new is posted for the P2; the new finding gets one new thread; the summary
 // says what became of each.
@@ -92,26 +93,21 @@ func TestASecondReviewRoundRepliesToFixedFindingsAndPostsOnlyNewOnes(t *testing.
 
 	reviews := w.gh.Reviews()
 	require.Len(t, reviews, 1)
-	require.Len(t, reviews[0].Comments, 2, "the P3 goes in the summary only")
+	require.Len(t, reviews[0].Comments, 3, "a P3 gets its line comment too")
 	retry, logLine := idOf(t, reviews[0].Comments, "internal/x/retry.go"), idOf(t, reviews[0].Comments,
 		"internal/x/log.go")
 	assert.NotEqual(t, retry, logLine)
 
-	summaries := w.appComments(1810)
-	require.Len(t, summaries, 1)
-	assert.Contains(t, summaries[0].Body, "the name could be shorter", "the P3 is kept in the summary")
-
-	name := regexp.MustCompile("`([0-9a-f]{8})` P3 `internal/x/name.go:3`").FindStringSubmatch(summaries[0].Body)
-	require.NotNil(t, name, "the summary names the P3's id: %s", summaries[0].Body)
+	name := idOf(t, reviews[0].Comments, "internal/x/name.go")
 
 	spec := w.reviewRound(h, 1810, "synchronize", outsideNext, "Verdict: incorrect\nHead: "+outsideNext+
 		"\nEvidence: test-verified\n\n## Earlier findings\n"+
 		"- `"+retry+"`: fixed "+outsideNext[:12]+"\n"+
 		"- `"+logLine+"`: open\n"+
-		"- `"+name[1]+"`: withdrawn: the name matches the package's others.\n\n"+
+		"- `"+name+"`: withdrawn: the name matches the package's others.\n\n"+
 		"## Findings\n- P1 `internal/x/cache.go:9`: the cache never expires.\n")
 
-	for _, id := range []string{retry, logLine, name[1]} {
+	for _, id := range []string{retry, logLine, name} {
 		assert.Contains(t, spec, "`"+id+"`", "the second round's reviewer gets every open finding's id")
 	}
 
@@ -124,7 +120,7 @@ func TestASecondReviewRoundRepliesToFixedFindingsAndPostsOnlyNewOnes(t *testing.
 	assert.Contains(t, reviews[1].Comments[0].Body, "<!-- hypomnema-finding ")
 
 	threads := w.gh.Threads(1810)
-	require.Len(t, threads, 3)
+	require.Len(t, threads, 4)
 
 	fixed := threadAt(t, threads, retry)
 	assert.True(t, fixed.Resolved, "the fixed finding's thread is resolved")
@@ -132,15 +128,20 @@ func TestASecondReviewRoundRepliesToFixedFindingsAndPostsOnlyNewOnes(t *testing.
 	assert.Equal(t, "Bot", fixed.Comments[1].By.Type)
 	assert.Contains(t, fixed.Comments[1].Body, "Fixed in `"+outsideNext[:12]+"`")
 
+	withdrawn := threadAt(t, threads, name)
+	assert.True(t, withdrawn.Resolved, "the withdrawn finding's thread is resolved")
+	require.Len(t, withdrawn.Comments, 2, "with one reply")
+	assert.Contains(t, withdrawn.Comments[1].Body, "the name matches the package's others.")
+
 	open := threadAt(t, threads, logLine)
 	assert.False(t, open.Resolved, "the open finding's thread stays open")
 	assert.Len(t, open.Comments, 1, "and nothing is posted on it")
 
-	summaries = w.appComments(1810)
+	summaries := w.appComments(1810)
 	require.Len(t, summaries, 1, "the summary is edited in place")
 	body := summaries[0].Body
 	assert.Contains(t, body, "Fixed: `"+retry+"`")
-	assert.Contains(t, body, "Withdrawn: `"+name[1]+"`")
+	assert.Contains(t, body, "Withdrawn: `"+name+"`")
 	assert.Contains(t, body, "Still open: `"+logLine+"`")
 	assert.Contains(t, body, "New: `")
 }
