@@ -547,3 +547,11 @@ func TestBotAskRowsShowTheAsk(t *testing.T) {
 	assert.Nil(t, rows[1].BotAsk, "the answer is a notice, not a row")
 	assert.Equal(t, "Asked answered: 42", rows[1].DisplayText)
 }
+
+func TestAnswerTextAdviceFitsTheEnd(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, answerText("B", AskFailed, "x"), "You may ask again later or tell the owner.")
+	assert.Contains(t, answerText("B", AskStopped, "x"), "Go on without it, or tell the owner what is missing.")
+	assert.Contains(t, answerText("B", AskFailed, NoChatAnswersText), "Go on without it, or tell the owner what is missing.")
+}
