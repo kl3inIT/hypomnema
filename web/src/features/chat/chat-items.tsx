@@ -36,6 +36,7 @@ import { failed, type ChatItem, type Step } from "./chat-state"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
 import { humanizeSystemNotice } from "./notice"
+import { useOverflow } from "./use-overflow"
 import { MessageFiles } from "./message-files"
 import { ReplyFiles } from "./reply-files"
 import {
@@ -236,6 +237,8 @@ function Notice({ message }: { message: ChatMessage }) {
   const wake = message.kind === "wake"
   const [label, detail] = splitNotice(message.display_text || humanizeSystemNotice(message.text))
   const Icon = danger ? CircleAlert : Info
+  const [open, setOpen] = useState(false)
+  const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
   return (
     <div
@@ -250,7 +253,22 @@ function Notice({ message }: { message: ChatMessage }) {
       <span className="chat-plain-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
-        {detail && <span className="max-w-80 truncate text-faint-foreground">·&nbsp;{detail}</span>}
+        {detail && (
+          <button
+            type="button"
+            disabled={!overflows && !open}
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className={cn(
+              "min-w-0 text-start text-faint-foreground enabled:cursor-pointer enabled:hover:text-foreground",
+              open ? "max-w-full break-words whitespace-pre-wrap" : "max-w-80",
+            )}
+          >
+            <span ref={ref} className={cn("block", !open && "truncate")}>
+              ·&nbsp;{detail}
+            </span>
+          </button>
+        )}
       </span>
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
     </div>

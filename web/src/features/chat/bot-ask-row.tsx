@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router"
+import { useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,6 +13,7 @@ import type { ChatBotAsk } from "@/api/generated/types.gen"
 import { useBotNames } from "@/features/bots/use-bots"
 import { cn } from "@/lib/utils"
 
+import { useOverflow } from "./use-overflow"
 import { WorkLogBlock, WorkLogRow } from "./work-log"
 
 // A Bot's question to another Bot, kept in the chat as a row (issue #2250): in the asking chat it says whom was
@@ -37,6 +39,8 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   const label = asking ? `Asked ${other}` : `${other} asks`
   const linkTo = asking ? ask.work_chat : ask.from_chat
   const LinkIcon = asking ? ArrowRight : ArrowLeft
+  const [open, setOpen] = useState(false)
+  const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
   return (
     <WorkLogBlock>
@@ -48,6 +52,8 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
       >
         <WorkLogRow
           wrapLabel
+          expanded={open}
+          onToggle={overflows || open ? () => setOpen(!open) : undefined}
           icon={
             <MessageCircleQuestion
               aria-hidden="true"
@@ -55,7 +61,11 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             />
           }
           label={
-            <span className="line-clamp-2 break-words" title={ask.question}>
+            <span
+              ref={ref}
+              className={cn("break-words", !open && "line-clamp-2")}
+              title={open ? undefined : ask.question}
+            >
               <span className="font-medium">{label}:</span>
               <span className="ms-1.5 text-foreground/80">{ask.question}</span>
             </span>

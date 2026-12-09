@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react"
-import { describe, expect, test, vi } from "vitest"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, test, vi } from "vitest"
 
 import type { ChatBotAsk, ChatMessage } from "@/api/generated/types.gen"
 
@@ -91,5 +92,66 @@ describe("a Bot's question row", () => {
     const clamped = screen.getByTitle(longQuestion)
     expect(clamped).toHaveClass("line-clamp-2", "break-words")
     expect(clamped).toHaveTextContent(longQuestion)
+  })
+})
+
+// jsdom lays nothing out: the measures a browser gives are set by hand.
+const measured = (scrollHeight: number, clientHeight: number) => {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight)
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(clientHeight)
+}
+
+describe("expanding what is cut", () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  test("a question that overflows its two lines opens in full on click and closes again", async () => {
+    measured(80, 40)
+    drawn(line("cht_a", "pending"))
+    const toggle = screen.getByRole("button", { expanded: false })
+    const question = screen.getByTitle("How many orders shipped?")
+    expect(question).toHaveClass("line-clamp-2")
+
+    await userEvent.click(toggle)
+    expect(screen.getByRole("button", { expanded: true })).toBeInTheDocument()
+    expect(question).not.toHaveClass("line-clamp-2")
+
+    await userEvent.click(screen.getByRole("button", { expanded: true }))
+    expect(question).toHaveClass("line-clamp-2")
+  })
+
+  test("a question that fits has no toggle", () => {
+    measured(40, 40)
+    drawn(line("cht_a", "pending"))
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  test("a long notice line, such as a failed model call, opens in full on click", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(900)
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320)
+    const detail = "x".repeat(300)
+    drawn({
+      seq: 4,
+      chat_id: "cht_a",
+      role: "system",
+      kind: "failed",
+      text: `Model call failed: ${detail}`,
+      created_at: "2026-12-06T09:30:00Z",
+    })
+    const toggle = screen.getByRole("button", { expanded: false })
+    expect(toggle).toHaveClass("max-w-80")
+    await userEvent.click(toggle)
+    expect(screen.getByRole("button", { expanded: true })).not.toHaveClass("max-w-80")
+  })
+
+  test("a short notice line has a disabled toggle", () => {
+    drawn({
+      seq: 4,
+      chat_id: "cht_a",
+      role: "system",
+      kind: "failed",
+      text: "Model call failed: timeout",
+      created_at: "2026-12-06T09:30:00Z",
+    })
+    expect(screen.getByRole("button")).toBeDisabled()
   })
 })

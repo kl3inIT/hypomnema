@@ -1,11 +1,11 @@
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { MessagesSquare } from "lucide-react"
+import { MessageCircleQuestion, MessagesSquare } from "lucide-react"
 
 import "@/api/client"
 import { listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { listChats } from "@/api/generated/sdk.gen"
-import type { Bot } from "@/api/generated/types.gen"
+import type { Bot, Chat } from "@/api/generated/types.gen"
 import { Button } from "@/components/ui/button"
 import { usePending } from "@/features/approvals/use-approvals"
 import { ChatMenu } from "@/features/shell/chat-menu"
@@ -32,7 +32,9 @@ export function BotChats({ bot }: { bot: Bot }) {
   })
   const pending = usePending()
   const waiting = new Set(pending.data?.flatMap((a) => (a.chat_id ? [a.chat_id] : [])))
-  const others = (chats.data ?? []).filter((c) => c.id !== bot.main_chat)
+  const listed = (chats.data ?? []).filter((c) => c.id !== bot.main_chat)
+  const consult = listed.filter((c) => c.work)
+  const others = listed.filter((c) => !c.work)
 
   return (
     <section aria-labelledby="bot-chats" className="flex flex-col gap-3">
@@ -63,38 +65,32 @@ export function BotChats({ bot }: { bot: Bot }) {
         </p>
       ) : chats.isPending ? (
         <p className="text-xs text-muted-foreground">Loading…</p>
-      ) : others.length === 0 ? (
+      ) : listed.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No other chats: this Bot talks in its main chat.
         </p>
-      ) : (
+      ) : others.length > 0 ? (
         <ul aria-label={`Other chats of ${bot.name}`} className="flex flex-col gap-px">
           {others.map((c) => (
-            <li key={c.id} className="group/chat relative">
-              <Link
-                to="/chats/$chatId"
-                params={{ chatId: c.id }}
-                className="flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 pe-10 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="min-w-0 flex-1 truncate">{c.title}</span>
-                <span className="shrink-0 text-xs text-secondary-label tabular-nums">
-                  {waiting.has(c.id) ? (
-                    <span className="font-medium text-needs-you">Needs you</span>
-                  ) : c.working ? (
-                    "Working"
-                  ) : (
-                    since(c.updated_at)
-                  )}
-                </span>
-              </Link>
-              <ChatMenu
-                chat={c}
-                current={false}
-                className="absolute end-1.5 top-1/2 -translate-y-1/2"
-              />
-            </li>
+            <ChatRow key={c.id} c={c} waiting={waiting} />
           ))}
         </ul>
+      ) : null}
+      {consult.length > 0 && (
+        <>
+          <div className="flex items-center gap-2">
+            <MessageCircleQuestion className="size-4 text-primary" aria-hidden />
+            <h3 id="bot-consult-chats" className="min-w-0 flex-1 text-sm font-medium">
+              Consult
+            </h3>
+            <span className="text-xs text-muted-foreground tabular-nums">{consult.length}</span>
+          </div>
+          <ul aria-labelledby="bot-consult-chats" className="flex flex-col gap-px">
+            {consult.map((c) => (
+              <ChatRow key={c.id} c={c} waiting={waiting} />
+            ))}
+          </ul>
+        </>
       )}
       {chats.hasNextPage && (
         <div className="self-start">
@@ -109,5 +105,29 @@ export function BotChats({ bot }: { bot: Bot }) {
         </div>
       )}
     </section>
+  )
+}
+
+function ChatRow({ c, waiting }: { c: Chat; waiting: Set<string> }) {
+  return (
+    <li className="group/chat relative">
+      <Link
+        to="/chats/$chatId"
+        params={{ chatId: c.id }}
+        className="flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 pe-10 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="min-w-0 flex-1 truncate">{c.title}</span>
+        <span className="shrink-0 text-xs text-secondary-label tabular-nums">
+          {waiting.has(c.id) ? (
+            <span className="font-medium text-needs-you">Needs you</span>
+          ) : c.working ? (
+            "Working"
+          ) : (
+            since(c.updated_at)
+          )}
+        </span>
+      </Link>
+      <ChatMenu chat={c} current={false} className="absolute end-1.5 top-1/2 -translate-y-1/2" />
+    </li>
   )
 }
