@@ -26,15 +26,16 @@ var ReviewPermissions = map[string]string{
 // maxDiff bounds what is read of a pull request's diff; orchestration gives a fork's review less.
 const maxDiff = 1 << 20
 
-// findingsMarker marks the review that holds a reviewer Task's line comments, by which it is not made twice.
-func findingsMarker(taskID string) string {
-	return "<!-- hypomnema-review-findings " + taskID + " -->"
+// findingsMarker marks the review that holds the line comments of a reviewer Task's verdict, named by its first
+// finding, by which it is not made twice: a follow-up's verdict on the same Task has new findings of its own.
+func findingsMarker(taskID, first string) string {
+	return "<!-- hypomnema-review-findings " + taskID + " " + first + " -->"
 }
 
 // PostReview posts a reviewer Task's verdict on its pull request with the installation's token (issue #2262): it
 // edits the App's one summary comment, found by orchestration.ReviewSummaryMarker, or makes it; then makes one review
-// holding a line comment for each finding, once for the Task. orchestration.ErrCannotFollow when the App does not
-// cover the repository.
+// holding a line comment for each new finding, once for each verdict of the Task. orchestration.ErrCannotFollow when
+// the App does not cover the repository.
 func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) error {
 	token, cred, ok, err := a.tokenFor(ctx, c.Request.Repo.Host, c.Request.Repo.Path)
 	if err != nil {
@@ -51,11 +52,13 @@ func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) er
 		return hideToken(err, token.Value)
 	}
 
+	a.closeFindings(ctx, token.Value, repo, number, bot, c)
+
 	if len(c.Findings) == 0 {
 		return nil
 	}
 
-	marker := findingsMarker(c.TaskID)
+	marker := findingsMarker(c.TaskID, c.Findings[0].ID)
 
 	made, err := a.client.reviewMade(ctx, token.Value, repo, number, bot, marker)
 	if err != nil || made {
@@ -411,7 +414,12 @@ func (c Client) findings(ctx context.Context, token, repo string, number int, he
 
 	comments := make([]map[string]any, 0, len(findings))
 	for _, f := range findings {
-		comments = append(comments, map[string]any{"path": f.Path, "line": f.Line, "side": "RIGHT", "body": f.Body})
+		body := f.Body
+		if f.ID != "" {
+			body += "\n\n" + orchestration.FindingMarker(f.ID)
+		}
+
+		comments = append(comments, map[string]any{"path": f.Path, "line": f.Line, "side": "RIGHT", "body": body})
 	}
 
 	path := "/repos/" + repo + "/pulls/" + strconv.Itoa(number) + "/reviews"
