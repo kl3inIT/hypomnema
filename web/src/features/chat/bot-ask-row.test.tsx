@@ -1,11 +1,12 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useState } from "react"
 import { afterEach, describe, expect, test, vi } from "vitest"
 
 import type { ChatBotAsk, ChatMessage } from "@/api/generated/types.gen"
 
 import { ChatItemView } from "./chat-items"
-import { ComposerPutContext } from "./composer-put-context"
+import { ComposerPutContext, ForwardedAsksContext } from "./composer-put-context"
 import { chatItems, chatReducer, emptyChat } from "./chat-state"
 
 const mainChat = vi.hoisted(() => ({ current: "cht_main" }))
@@ -254,7 +255,7 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     expect(put).toHaveBeenCalledTimes(1)
   })
 
-  test("pending forwarded, then answered, can forward again", async () => {
+  test("pending forwarded, then answered, forwards only the answer", async () => {
     const put = vi.fn<(text: string) => void>()
     const view = (m: ChatMessage) => {
       const items = chatItems(chatReducer(emptyChat, { type: "message", message: m }))
@@ -271,9 +272,7 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
 
     rerender(view(notice("answered", "1,204 orders")))
     await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
-    expect(put).toHaveBeenLastCalledWith(
-      "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
-    )
+    expect(put).toHaveBeenLastCalledWith("Bao's answer: 1,204 orders")
   })
 
   test("pending forwarded, then failed, does not offer the same text again", async () => {
@@ -293,11 +292,62 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     expect(screen.getByRole("button", { name: "Forwarded" })).toBeDisabled()
   })
 
+  test("a Bot's new name does not offer the same forward again", async () => {
+    const put = vi.fn<(text: string) => void>()
+    const view = (m: ChatMessage) => {
+      const items = chatItems(chatReducer(emptyChat, { type: "message", message: m }))
+      return (
+        <ComposerPutContext value={put}>
+          <ChatItemView item={items[0]!} working={false} botName="Bao" />
+        </ComposerPutContext>
+      )
+    }
+    const { rerender } = render(view(notice("pending")))
+
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    names.current = { bot_a: "Ann", bot_b: "Binh" }
+    try {
+      rerender(view(notice("pending")))
+      expect(screen.getByRole("button", { name: "Forwarded" })).toBeDisabled()
+    } finally {
+      names.current = { bot_a: "Ann", bot_b: "Bao" }
+    }
+  })
+
+  test("the chat remembers a forward when the row is drawn again", async () => {
+    const put = vi.fn<(text: string) => void>()
+    const Chat = ({ show }: { show: boolean }) => {
+      const [forwarded, setForwarded] = useState<Record<string, string>>({})
+      const items = chatItems(
+        chatReducer(emptyChat, { type: "message", message: notice("pending") }),
+      )
+
+      return (
+        <ComposerPutContext value={put}>
+          <ForwardedAsksContext
+            value={{
+              forwarded,
+              remember: (id, what) => setForwarded((p) => ({ ...p, [id]: what })),
+            }}
+          >
+            {show && <ChatItemView item={items[0]!} working={false} botName="Bao" />}
+          </ForwardedAsksContext>
+        </ComposerPutContext>
+      )
+    }
+    const { rerender } = render(<Chat show />)
+
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    rerender(<Chat show={false} />)
+    rerender(<Chat show />)
+    expect(screen.getByRole("button", { name: "Forwarded" })).toBeDisabled()
+  })
+
   test("draws no action row when nothing is in it", () => {
     mainChat.current = "cht_other"
     try {
       const put = vi.fn<(text: string) => void>()
-      const n = notice("pending")
+      const n = notice("failed")
       const items = chatItems(
         chatReducer(emptyChat, {
           type: "message",
