@@ -35,6 +35,7 @@ func TestIsPromptSurfacePath(t *testing.T) {
 		{"internal/controlplane/clientcli/bots.go", true},
 
 		// Not on the prompt surface.
+		{"deploy/profiles/files.go", false},
 		{"internal/node/runner/prompt_test.go", false},
 		{"internal/node/runner/runner.go", false},
 		{"internal/shared/agenttool/exec_ca.go", false},
@@ -78,10 +79,182 @@ func TestTouchesPromptSurface(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "go new prompt-surface file triggers",
+			name: "go new prompt-surface file with tool description triggers",
 			path: "internal/controlplane/agentapi/newtool.go",
 			base: "",
-			head: "package agentapi\n\nconst desc = \"new tool\"\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func newTool() agenttool.BrowserTool { return agenttool.BrowserTool{Name: \"x\", Description: \"new tool\"} }\n",
+			want: true,
+		},
+		{
+			name: "go new agentapi helper file without tool descriptions is exempt",
+			path: "internal/controlplane/agentapi/helper.go",
+			base: "",
+			head: "package agentapi\n\nfunc helper() int { return 1 }\n",
+			want: false,
+		},
+		{
+			name: "agentapi file without BrowserTool logic change is exempt",
+			path: "internal/controlplane/agentapi/gitssh.go",
+			base: "package agentapi\n\nfunc gitSSH() string { return \"a\" }\n",
+			head: "package agentapi\n\nfunc gitSSH() string { return \"b\" }\n",
+			want: false,
+		},
+		{
+			name: "agentapi handler change outside BrowserTool definition is exempt",
+			path: "internal/controlplane/agentapi/secrets.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func readsSecrets(a bool) bool { return a }\n" +
+				"func secretTools() []agenttool.BrowserTool {\n" +
+				"\treturn []agenttool.BrowserTool{{Name: \"secret_list\", Description: \"List secrets.\"}}\n}\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func readsSecrets(a, ro bool) bool { return a && !ro }\n" +
+				"func secretTools() []agenttool.BrowserTool {\n" +
+				"\treturn []agenttool.BrowserTool{{Name: \"secret_list\", Description: \"List secrets.\"}}\n}\n",
+			want: false,
+		},
+		{
+			name: "agentapi passthrough BrowserTool with handler change is exempt",
+			path: "internal/controlplane/agentapi/mcp.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"type Server struct{}\n" +
+				"func (s *Server) mcpToolList(ts []agenttool.BrowserTool) []agenttool.BrowserTool {\n" +
+				"\tvar out []agenttool.BrowserTool\n" +
+				"\tfor _, t := range ts {\n" +
+				"\t\tout = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})\n" +
+				"\t}\n\treturn out\n}\n" +
+				"func (s *Server) mcpInput() string { return \"old\" }\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"type Server struct{}\n" +
+				"func (s *Server) mcpToolList(ts []agenttool.BrowserTool) []agenttool.BrowserTool {\n" +
+				"\tvar out []agenttool.BrowserTool\n" +
+				"\tfor _, t := range ts {\n" +
+				"\t\tout = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})\n" +
+				"\t}\n\treturn out\n}\n" +
+				"func (s *Server) mcpInput() string { return \"new\" }\n",
+			want: false,
+		},
+		{
+			name: "agentapi direct Description change triggers",
+			path: "internal/controlplane/agentapi/secrets.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func secretTools() []agenttool.BrowserTool {\n" +
+				"\treturn []agenttool.BrowserTool{{Name: \"secret_list\", Description: \"Old desc.\"}}\n}\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func secretTools() []agenttool.BrowserTool {\n" +
+				"\treturn []agenttool.BrowserTool{{Name: \"secret_list\", Description: \"New desc.\"}}\n}\n",
+			want: true,
+		},
+		{
+			name: "agentapi indirect local var in Description triggers",
+			path: "internal/controlplane/agentapi/artifacts.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func artifactTool() agenttool.BrowserTool {\n" +
+				"\twhere := \"in this chat\"\n" +
+				"\treturn agenttool.BrowserTool{Name: \"show_artifact\", Description: \"Show \" + where}\n}\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func artifactTool() agenttool.BrowserTool {\n" +
+				"\twhere := \"in the chat\"\n" +
+				"\treturn agenttool.BrowserTool{Name: \"show_artifact\", Description: \"Show \" + where}\n}\n",
+			want: true,
+		},
+		{
+			name: "agentapi InputSchema parameter description change triggers",
+			path: "internal/controlplane/agentapi/artifacts.go",
+			base: "package agentapi\n\nimport (\"encoding/json\"; \"example/agenttool\")\n\n" +
+				"func artifactTool() agenttool.BrowserTool {\n" +
+				"\traw, _ := json.Marshal(map[string]any{\"properties\": map[string]any{\"title\": map[string]any{\"description\": \"Old title.\"}}})\n" +
+				"\treturn agenttool.BrowserTool{Name: \"show_artifact\", Description: \"Show\", InputSchema: raw}\n}\n",
+			head: "package agentapi\n\nimport (\"encoding/json\"; \"example/agenttool\")\n\n" +
+				"func artifactTool() agenttool.BrowserTool {\n" +
+				"\traw, _ := json.Marshal(map[string]any{\"properties\": map[string]any{\"title\": map[string]any{\"description\": \"New title.\"}}})\n" +
+				"\treturn agenttool.BrowserTool{Name: \"show_artifact\", Description: \"Show\", InputSchema: raw}\n}\n",
+			want: true,
+		},
+		{
+			name: "agentapi range over local tool table triggers",
+			path: "internal/controlplane/agentapi/inbox.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func inboxTools() []agenttool.BrowserTool {\n" +
+				"\ttools := []struct{ name, about string }{{\"inbox_add\", \"Old inbox.\"}}\n" +
+				"\tvar out []agenttool.BrowserTool\n" +
+				"\tfor _, t := range tools { out = append(out, agenttool.BrowserTool{Name: t.name, Description: t.about}) }\n" +
+				"\treturn out\n}\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"func inboxTools() []agenttool.BrowserTool {\n" +
+				"\ttools := []struct{ name, about string }{{\"inbox_add\", \"New inbox.\"}}\n" +
+				"\tvar out []agenttool.BrowserTool\n" +
+				"\tfor _, t := range tools { out = append(out, agenttool.BrowserTool{Name: t.name, Description: t.about}) }\n" +
+				"\treturn out\n}\n",
+			want: true,
+		},
+		{
+			name: "agentapi receiver package var description change triggers",
+			path: "internal/controlplane/agentapi/messaging_tools.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"type svc struct{ historyAbout string }\n" +
+				"var svcs = []svc{{historyAbout: \"Old history.\"}}\n" +
+				"func (m svc) tools() []agenttool.BrowserTool {\n" +
+				"\treturn []agenttool.BrowserTool{{Name: \"wa_history\", Description: m.historyAbout + \" Use it.\"}}\n}\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"type svc struct{ historyAbout string }\n" +
+				"var svcs = []svc{{historyAbout: \"New history.\"}}\n" +
+				"func (m svc) tools() []agenttool.BrowserTool {\n" +
+				"\treturn []agenttool.BrowserTool{{Name: \"wa_history\", Description: m.historyAbout + \" Use it.\"}}\n}\n",
+			want: true,
+		},
+		{
+			name: "agenttool catalog.go version bump outside WhenToUse is exempt",
+			path: "internal/shared/agenttool/catalog.go",
+			base: "package agenttool\n\ntype Def struct{ Version, WhenToUse string }\n" +
+				"func GH() Def { return Def{Version: \"1.0.0\", WhenToUse: \"Use gh.\"} }\n",
+			head: "package agenttool\n\ntype Def struct{ Version, WhenToUse string }\n" +
+				"func GH() Def { return Def{Version: \"1.1.0\", WhenToUse: \"Use gh.\"} }\n",
+			want: false,
+		},
+		{
+			name: "agenttool catalog.go WhenToUse change triggers",
+			path: "internal/shared/agenttool/catalog.go",
+			base: "package agenttool\n\ntype Def struct{ Version, WhenToUse string }\n" +
+				"func GH() Def { return Def{Version: \"1.0.0\", WhenToUse: \"Use gh.\"} }\n",
+			head: "package agenttool\n\ntype Def struct{ Version, WhenToUse string }\n" +
+				"func GH() Def { return Def{Version: \"1.0.0\", WhenToUse: \"Load github skill.\"} }\n",
+			want: true,
+		},
+		{
+			name: "agenttool switches.go logic and UI Description outside WhenToUse is exempt",
+			path: "internal/shared/agenttool/switches.go",
+			base: "package agenttool\n\nconst ToolA = \"a\"\ntype ToolFamily struct{ Name, Description, WhenToUse string }\n" +
+				"var ToolFamilies = []ToolFamily{{Name: \"web\", Description: \"Old UI\", WhenToUse: \"Use web.\"}}\n" +
+				"func Allows(s string) bool { return s == ToolA }\n",
+			head: "package agenttool\n\nconst ToolA = \"a\"\nconst ToolB = \"b\"\ntype ToolFamily struct{ Name, Description, WhenToUse string }\n" +
+				"var ToolFamilies = []ToolFamily{{Name: \"web\", Description: \"New UI\", WhenToUse: \"Use web.\"}}\n" +
+				"func Allows(s string) bool { return s == ToolA || s == ToolB }\n",
+			want: false,
+		},
+		{
+			name: "agenttool switches.go WhenToUse change triggers",
+			path: "internal/shared/agenttool/switches.go",
+			base: "package agenttool\n\ntype ToolFamily struct{ Name, WhenToUse string }\n" +
+				"var ToolFamilies = []ToolFamily{{Name: \"web\", WhenToUse: \"Old guide.\"}}\n",
+			head: "package agenttool\n\ntype ToolFamily struct{ Name, WhenToUse string }\n" +
+				"var ToolFamilies = []ToolFamily{{Name: \"web\", WhenToUse: \"New guide.\"}}\n",
+			want: true,
+		},
+		{
+			name: "agenttool memory.go helper change outside MemoryDates and MemoryUsage is exempt",
+			path: "internal/shared/agenttool/memory.go",
+			base: "package agenttool\n\nconst MemoryDates = \"dates\"\nfunc MemoryUsage(u, l int) string { return \"ok\" }\n" +
+				"func HumanSize(n int) string { return \"1B\" }\n",
+			head: "package agenttool\n\nconst MemoryDates = \"dates\"\nfunc MemoryUsage(u, l int) string { return \"ok\" }\n" +
+				"func HumanSize(n int) string { return \"2B\" }\n",
+			want: false,
+		},
+		{
+			name: "agenttool memory.go MemoryDates change triggers",
+			path: "internal/shared/agenttool/memory.go",
+			base: "package agenttool\n\nconst MemoryDates = \"old dates\"\n",
+			head: "package agenttool\n\nconst MemoryDates = \"new dates\"\n",
 			want: true,
 		},
 		{
