@@ -110,3 +110,32 @@ test("a Lark chat has no Rename", async () => {
   expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeInTheDocument()
   expect(screen.queryByRole("menuitem", { name: "Rename" })).not.toBeInTheDocument()
 })
+
+test("the Bot's menu says Rename chat, and a title counts characters, not UTF-16 units", async () => {
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => (
+        <ChatMenu chat={chat()} current={false} label="Actions for coordinator">
+          <span />
+        </ChatMenu>
+      ),
+    }),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  const user = userEvent.setup()
+
+  await user.click(await screen.findByRole("button", { name: "Actions for coordinator" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Rename chat" }))
+  const input = await screen.findByRole("textbox", { name: "Title" })
+  await user.clear(input)
+  await user.click(input)
+  await user.paste("😀".repeat(80))
+  expect(screen.getByRole("button", { name: "Rename" })).toBeEnabled()
+  await user.paste("😀")
+  expect(screen.getByRole("button", { name: "Rename" })).toBeDisabled()
+})

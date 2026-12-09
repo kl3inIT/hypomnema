@@ -76,18 +76,7 @@ func (s *Server) OpenMainChat(ctx context.Context, req openapi.OpenMainChatReque
 // gives pi the change of model before the chat's next message.
 func (s *Server) UpdateChat(ctx context.Context, req openapi.UpdateChatRequestObject,
 ) (openapi.UpdateChatResponseObject, error) {
-	if req.Body.Title != nil {
-		chat, err := s.svc.RenameChat(ctx, req.ChatId, *req.Body.Title)
-		if err != nil {
-			return nil, err
-		}
-
-		if req.Body.Provider == nil && req.Body.Model == nil && req.Body.Effort == nil {
-			return openapi.UpdateChat200JSONResponse(s.toChat(chat)), nil
-		}
-	}
-
-	chat, err := s.svc.SetChatModel(ctx, req.ChatId, orchestration.ChatModelChange{
+	chat, err := s.svc.UpdateChat(ctx, req.ChatId, req.Body.Title, orchestration.ChatModelChange{
 		Provider: req.Body.Provider, Model: req.Body.Model, Effort: req.Body.Effort,
 	})
 	if err != nil {

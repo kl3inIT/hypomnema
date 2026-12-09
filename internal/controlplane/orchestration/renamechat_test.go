@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -9,6 +10,10 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 )
+
+func rename(s *Service, ctx context.Context, id, title string) (Chat, error) {
+	return s.UpdateChat(ctx, id, &title, ChatModelChange{})
+}
 
 // Scenario (issue #2455): the owner renames a chat; the title is trimmed, an empty, too long or reserved one is
 // refused and leaves the title, and a Lark chat, which the title may mark, keeps its own.
@@ -21,17 +26,17 @@ func TestTheOwnerRenamesAChat(t *testing.T) {
 	c, err := w.s.CreateChat(ctx, "", "first")
 	require.NoError(t, err)
 
-	renamed, err := w.s.RenameChat(ctx, c.ID, "  Plan the trip  ")
+	renamed, err := rename(w.s, ctx, c.ID, "  Plan the trip  ")
 	require.NoError(t, err)
 	assert.Equal(t, "Plan the trip", renamed.Title)
 
 	exact := strings.Repeat("é", MaxChatTitle)
-	renamed, err = w.s.RenameChat(ctx, c.ID, exact)
+	renamed, err = rename(w.s, ctx, c.ID, exact)
 	require.NoError(t, err, "80 characters, not 80 bytes")
 	assert.Equal(t, exact, renamed.Title)
 
-	for _, bad := range []string{"", "  \n ", strings.Repeat("a", MaxChatTitle+1), "Lark: Ann", "Routine digest"} {
-		_, err = w.s.RenameChat(ctx, c.ID, bad)
+	for _, bad := range []string{"", "  \n ", strings.Repeat("a", MaxChatTitle+1), "Lark: Ann", "lark: Ann", "Routine digest", "ROUTINE digest", "Chat"} {
+		_, err = rename(w.s, ctx, c.ID, bad)
 		require.ErrorIs(t, err, ErrInvalid, "title %q", bad)
 	}
 
@@ -39,7 +44,16 @@ func TestTheOwnerRenamesAChat(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, exact, got.Title, "a refusal leaves the title")
 
-	_, err = w.s.RenameChat(ctx, "cht_missing", "x")
+	effort := "huge"
+	bad := "Never kept"
+	_, err = w.s.UpdateChat(ctx, c.ID, &bad, ChatModelChange{Effort: &effort})
+	require.ErrorIs(t, err, ErrInvalid)
+
+	got, err = w.s.GetChat(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, exact, got.Title, "a refused model leaves the title")
+
+	_, err = rename(w.s, ctx, "cht_missing", "x")
 	require.ErrorIs(t, err, ErrNotFound)
 
 	_, err = w.s.Channels().SetChannel(ctx, channelstore.Channel{
@@ -51,8 +65,8 @@ func TestTheOwnerRenamesAChat(t *testing.T) {
 	group, err := w.s.ChannelGroupChatFor(ctx, "maps", "oc_group", "Lark: Maps team")
 	require.NoError(t, err)
 
-	_, err = w.s.RenameChat(ctx, group.ChatID, "Maps team")
-	require.ErrorIs(t, err, ErrInvalid, "a Lark chat")
+	_, err = rename(w.s, ctx, group.ChatID, "Maps team")
+	require.ErrorIs(t, err, ErrInvalid, "a Channel chat")
 
 	kept, err := w.s.GetChat(ctx, group.ChatID)
 	require.NoError(t, err)

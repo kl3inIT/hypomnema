@@ -4,7 +4,7 @@ import { MoreHorizontal, Pencil, Trash2 } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
 
 import "@/api/client"
-import { listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
+import { getChatQueryKey, listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import { deleteChat, updateChat } from "@/api/generated/sdk.gen"
 import type { Chat } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
@@ -24,7 +24,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
@@ -38,7 +38,8 @@ import { cn } from "@/lib/utils"
 // Bot page's Removal does; the chat is deleted for good. Deleting the chat that is open goes to its Bot's new chat. A
 // file the server could not remove is said in a toast; the chat is deleted all the same. On the row of a Bot that
 // stands for its one chat (issue #503) the menu is the Bot's (issue #470): its own items come first, named by label,
-// and Delete says it deletes the chat, as OpenMausBot's Bot menu has Pin and its thread's "Delete thread".
+// and Delete and Rename say they act on the chat, as OpenMausBot's Bot menu has Pin and its thread's "Delete thread".
+// Rename (issue #2455) opens a dialog with the title; a Lark chat, whose title the server keeps, has no Rename.
 export function ChatMenu({
   chat,
   current,
@@ -80,7 +81,7 @@ export function ChatMenu({
           )}
           {!chat.channel && (
             <DropdownMenuItem onClick={() => setRenaming(true)}>
-              <Pencil /> Rename
+              <Pencil /> {children ? "Rename chat" : "Rename"}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
@@ -126,12 +127,15 @@ function RenameChat({ chat, onClose }: { chat: Chat; onClose: () => void }) {
   const rename = useMutation({
     mutationFn: async (next: string) =>
       (await updateChat({ path: { chat_id: chat.id }, body: { title: next } })).data,
-    onSuccess: async () => {
+    onSuccess: async (renamed) => {
       onClose()
+      queryClient.setQueryData(getChatQueryKey({ path: { chat_id: chat.id } }), renamed)
       await queryClient.invalidateQueries({ queryKey: everyCall(listChatsQueryKey()) })
     },
   })
   const trimmed = title.trim()
+  // The server counts characters, not UTF-16 units, so an input's maxLength would stop an emoji title early.
+  const tooLong = [...trimmed].length > 80
   const unchanged = trimmed === "" || trimmed === chat.title
 
   return (
@@ -141,7 +145,7 @@ function RenameChat({ chat, onClose }: { chat: Chat; onClose: () => void }) {
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!unchanged) rename.mutate(trimmed)
+            if (!unchanged && !tooLong) rename.mutate(trimmed)
           }}
         >
           <DialogHeader>
@@ -152,11 +156,12 @@ function RenameChat({ chat, onClose }: { chat: Chat; onClose: () => void }) {
             <Input
               id="chat-rename"
               required
-              maxLength={80}
+              aria-invalid={tooLong}
               autoComplete="off"
               value={title}
               onChange={(event) => setTitle(event.target.value)}
             />
+            {tooLong && <FieldDescription>A title is at most 80 characters.</FieldDescription>}
           </Field>
           <ErrorAlert error={rename.error} />
           <DialogFooter>
@@ -164,7 +169,7 @@ function RenameChat({ chat, onClose }: { chat: Chat; onClose: () => void }) {
             <Button
               type="submit"
               focusableWhenDisabled={rename.isPending}
-              disabled={rename.isPending || unchanged}
+              disabled={rename.isPending || unchanged || tooLong}
             >
               {rename.isPending && <Spinner data-icon="inline-start" />}
               Rename

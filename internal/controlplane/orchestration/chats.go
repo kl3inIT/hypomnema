@@ -241,76 +241,104 @@ type ChatModelChange struct {
 // SetChatModel changes the model and effort a chat runs with (issue #369). pi takes the change before the chat's
 // next message (coordinator), and a pi started later starts with it.
 func (s *Service) SetChatModel(ctx context.Context, id string, change ChatModelChange) (Chat, error) {
-	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
-		row, err := q.GetChat(ctx, id)
-		if err != nil {
-			return notFound(err, "chat", id)
-		}
+	return s.UpdateChat(ctx, id, nil, change)
+}
 
-		m := chatFromRow(row).Choice
-		if change.Model != nil {
-			m.Model, m.Provider = *change.Model, ""
-			if change.Provider != nil {
-				m.Provider = *change.Provider
-			}
-		}
-
-		if change.Effort != nil {
-			m.Effort = *change.Effort
-		}
-
-		if m, err = checkChatModel(ctx, q, m); err != nil {
-			return err
-		}
-
-		return q.SetChatModel(ctx, store.SetChatModelParams{
-			ID: id, Provider: nullString(m.Provider), Model: nullString(m.Model), Effort: nullString(m.Effort),
-		})
-	}); err != nil {
-		return Chat{}, fmt.Errorf("choosing the model of chat %s: %w", id, err)
+// setChatModelTx is SetChatModel's write.
+func setChatModelTx(ctx context.Context, q *store.Queries, id string, change ChatModelChange) error {
+	row, err := q.GetChat(ctx, id)
+	if err != nil {
+		return notFound(err, "chat", id)
 	}
 
-	return s.GetChat(ctx, id)
+	m := chatFromRow(row).Choice
+	if change.Model != nil {
+		m.Model, m.Provider = *change.Model, ""
+		if change.Provider != nil {
+			m.Provider = *change.Provider
+		}
+	}
+
+	if change.Effort != nil {
+		m.Effort = *change.Effort
+	}
+
+	if m, err = checkChatModel(ctx, q, m); err != nil {
+		return err
+	}
+
+	return q.SetChatModel(ctx, store.SetChatModelParams{
+		ID: id, Provider: nullString(m.Provider), Model: nullString(m.Model), Effort: nullString(m.Effort),
+	})
 }
 
 // MaxChatTitle bounds a title the owner gives a chat.
 const MaxChatTitle = 80
 
-// RenameChat gives a chat the title the owner chose (issue #2455): 1 to MaxChatTitle characters after trimming. A
-// title that starts with "Lark:" or "Routine " is refused, as those are the titles Channel and Routine chats are
-// made under, and a Lark chat keeps its title. Whether a chat is a Lark chat is read from its marks, never its title.
-func (s *Service) RenameChat(ctx context.Context, id, title string) (Chat, error) {
-	title = strings.TrimSpace(title)
+// defaultChatTitle is the title of a chat not yet named; TitleUntitledChat retitles a chat under it from its first
+// owner message.
+const defaultChatTitle = "Chat"
 
-	switch n := len([]rune(title)); {
-	case n == 0:
-		return Chat{}, fmt.Errorf("%w: a chat title is not empty", ErrInvalid)
-	case n > MaxChatTitle:
-		return Chat{}, fmt.Errorf("%w: a chat title is at most %d characters", ErrInvalid, MaxChatTitle)
-	case strings.HasPrefix(title, "Lark:") || strings.HasPrefix(title, "Routine "):
-		return Chat{}, fmt.Errorf("%w: a chat title does not start with \"Lark:\" or \"Routine \"", ErrInvalid)
+// UpdateChat gives a chat a new title (issue #2455) and the model choice of change, in one write: when either is
+// refused neither is made. A title is trimmed and is 1 to MaxChatTitle characters. One that starts with "Lark:" or
+// "Routine " (in any case, as the Lark mark's LIKE matches) is refused, as those are the titles of Channel and
+// Routine chats, and so is the default title, which the next owner message would replace. A Channel chat, read from
+// its marks, keeps its title.
+func (s *Service) UpdateChat(ctx context.Context, id string, title *string, change ChatModelChange) (Chat, error) {
+	var newTitle string
+
+	if title != nil {
+		var err error
+		if newTitle, err = checkChatTitle(*title); err != nil {
+			return Chat{}, err
+		}
 	}
 
 	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
-		if _, err := q.GetChat(ctx, id); err != nil {
-			return notFound(err, "chat", id)
+		if title != nil {
+			if _, err := q.GetChat(ctx, id); err != nil {
+				return notFound(err, "chat", id)
+			}
+
+			marks, err := q.GetChatMarks(ctx, id)
+			if err != nil {
+				return err
+			}
+
+			if marks.Channel != 0 {
+				return fmt.Errorf("%w: chat %s is a Channel chat; its title stays", ErrInvalid, id)
+			}
+
+			if err := q.RenameChat(ctx, store.RenameChatParams{ID: id, Title: newTitle}); err != nil {
+				return err
+			}
 		}
 
-		marks, err := q.GetChatMarks(ctx, id)
-		if err != nil {
-			return err
-		}
-
-		if marks.Channel != 0 {
-			return fmt.Errorf("%w: chat %s is a Lark chat; its title stays", ErrInvalid, id)
-		}
-
-		return q.RenameChat(ctx, store.RenameChatParams{ID: id, Title: title})
+		return setChatModelTx(ctx, q, id, change)
 	}); err != nil {
-		return Chat{}, fmt.Errorf("renaming chat %s: %w", id, err)
+		return Chat{}, fmt.Errorf("changing chat %s: %w", id, err)
 	}
 
 	return s.GetChat(ctx, id)
+}
+
+func checkChatTitle(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	lower := strings.ToLower(title)
+
+	switch n := len([]rune(title)); {
+	case n == 0:
+		return "", fmt.Errorf("%w: a chat title is not empty", ErrInvalid)
+	case n > MaxChatTitle:
+		return "", fmt.Errorf("%w: a chat title is at most %d characters", ErrInvalid, MaxChatTitle)
+	case strings.HasPrefix(lower, "lark:") || strings.HasPrefix(lower, "routine "):
+		return "", fmt.Errorf("%w: a chat title does not start with \"Lark:\" or \"Routine \"", ErrInvalid)
+	case title == defaultChatTitle:
+		return "", fmt.Errorf("%w: %q is the title of a chat not yet named; the next message would replace it",
+			ErrInvalid, defaultChatTitle)
+	}
+
+	return title, nil
 }
 
 // ChatMessage is one message of a chat.
