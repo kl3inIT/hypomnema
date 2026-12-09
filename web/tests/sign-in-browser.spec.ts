@@ -304,7 +304,11 @@ async function settled(page: Page, server: { of: (type: string) => Record<string
 // focus trap keeps none of them; Shift+Escape gives the keyboard back to the dialog. "I've signed in" runs one check
 // while he keeps control; one not done keeps the dialog open with the reason, and the next closes it, which gives
 // control back.
-test("a sign-in shows the owner's tab at its own size and takes control once", async ({ page }) => {
+test("a sign-in shows the owner's tab at its own size and takes control once", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
   const server = await fakeServer(page)
   const dialog = await openListening(page)
   await expect(dialog).toContainText(
@@ -362,12 +366,8 @@ test("a sign-in shows the owner's tab at its own size and takes control once", a
   await expect(dialog).toBeVisible()
 
   // Ctrl+V is not a key for the page: the paste it brings is typed as text.
+  await page.evaluate(`navigator.clipboard.writeText("made-up")`)
   await page.keyboard.press("ControlOrMeta+v")
-  await page.evaluate(`(() => {
-    const data = new DataTransfer()
-    data.setData("text/plain", "made-up")
-    document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
-  })()`)
   await expect
     .poll(() =>
       server
