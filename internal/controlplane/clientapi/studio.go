@@ -100,6 +100,10 @@ func generatedItem(j videogen.Job, botNames map[string]string) studioItem {
 		group: generatedGroup(j.State),
 	}
 
+	if j.CompletionTokens > 0 {
+		item.Tokens = ptr(j.CompletionTokens)
+	}
+
 	if j.State == videogen.Succeeded && j.Thumbnail {
 		item.Thumbnail = ptr("/api/v1/video/generations/" + url.PathEscape(j.ID) + "/thumbnail.jpg")
 	}

@@ -1,6 +1,7 @@
 package clientapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -83,7 +84,8 @@ func (s *Server) GenerateVideo(ctx context.Context, req openapi.GenerateVideoReq
 
 	b := req.Body
 	in := videogen.Request{
-		Prompt: b.Prompt, Duration: val(b.Duration), Audio: b.Audio, By: askedBy(ctx), ChatID: chatOfCaller(ctx),
+		Prompt: b.Prompt, Duration: val(b.Duration), Audio: b.Audio, Seed: b.Seed, By: askedBy(ctx),
+		ChatID: chatOfCaller(ctx),
 	}
 
 	if b.Provider != nil {
@@ -201,6 +203,13 @@ func (s *Server) videoGenerationOf(ctx context.Context, j videogen.Job) openapi.
 
 	if j.Params.Duration != 0 {
 		out.Duration = ptr(j.Params.Duration)
+	}
+
+	out.RequestedSeed = j.Params.Seed
+
+	if cost, ok := videogen.CapabilitiesOf(j.Model).Cost(cmp.Or(j.Resolution, j.Params.Resolution),
+		j.CompletionTokens); ok {
+		out.CostUsd = &cost
 	}
 
 	if j.Duration != 0 {
@@ -368,7 +377,7 @@ func (s *Server) videoProviders(ctx context.Context) (openapi.VideoProviders, er
 		link := openapi.VideoProviderLink{
 			Provider: openapi.VideoProvider(l.Provider), On: l.On, Model: l.Model,
 			DefaultModel: videogen.DefaultModel(l.Provider), Keys: make([]openapi.VideoKey, 0, len(l.Keys)),
-			State: openapi.VideoProviderLinkStateReady,
+			State: openapi.VideoProviderLinkStateReady, Capabilities: videoCapabilities(l.Model),
 		}
 
 		switch {
@@ -386,4 +395,30 @@ func (s *Server) videoProviders(ctx context.Context) (openapi.VideoProviders, er
 	}
 
 	return out, nil
+}
+
+// videoCapabilities is what a model takes, as the form shows it (issue #2505, row 2).
+func videoCapabilities(model string) openapi.VideoModelCapabilities {
+	c := videogen.CapabilitiesOf(model)
+	out := openapi.VideoModelCapabilities{
+		Name: c.Name, Known: c.Known, MinDuration: c.MinDuration, MaxDuration: c.MaxDuration, Audio: c.Audio,
+		Seed: c.Seed, FirstFrame: c.FirstFrame, Resolutions: make([]openapi.VideoResolution, 0, len(c.Resolutions)),
+		Ratios: make([]openapi.VideoRatio, 0, len(c.Ratios)), Prices: []openapi.VideoPrice{},
+	}
+
+	for _, r := range c.Resolutions {
+		out.Resolutions = append(out.Resolutions, openapi.VideoResolution(r))
+
+		if price, ok := c.USDPerMillion[r]; ok {
+			out.Prices = append(out.Prices, openapi.VideoPrice{
+				Resolution: openapi.VideoResolution(r), UsdPerMillionTokens: price,
+			})
+		}
+	}
+
+	for _, r := range c.Ratios {
+		out.Ratios = append(out.Ratios, openapi.VideoRatio(r))
+	}
+
+	return out
 }
