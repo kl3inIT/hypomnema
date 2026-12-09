@@ -269,7 +269,7 @@ func TestReport(t *testing.T) {
 	cmp := back.Compare(base)
 	assert.Contains(t, cmp, "| a/x | 2 | 1/2 | 2/2 | c3 (before: not run, after: error) |")
 	assert.Contains(t, cmp, "- a/x c2: fail → pass")
-	assert.NotContains(t, cmp, "c3", "a case the baseline did not run is not compared")
+	assert.NotContains(t, cmp, "c3: not run", "a case the baseline did not run is named, not compared")
 }
 
 // Scenario (review of PR #2493): a later run in which a case could not be run (a quota 429) is compared on the cases

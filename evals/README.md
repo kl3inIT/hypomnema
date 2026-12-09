@@ -55,7 +55,8 @@ cost; `-baseline` adds the cases whose outcome changed.
 - Graders are code where the answer can be checked: a tool called or not, a command run, a field, a regular
   expression on the answer (`evalkit.Want`). What code cannot check goes to a judge model with a rubric, which sees
   the transcript and not which text produced it.
-- A score is only compared with a baseline of the same model on the same cases, never read as an absolute.
+- A score is only compared with a baseline of the same model on the same cases, never read as an absolute:
+  `-baseline` scores both runs on the cases both scored and names the ones left out (an error or a case not run).
 
 ## The stand-in world
 

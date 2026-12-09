@@ -58,14 +58,18 @@ func RunSamples(ctx context.Context, n int, run func() (Sample, error)) Sampled 
 		return run()
 	}
 
+	// A run that errs may have spent tokens before it did (a 502 on a later turn): they count with the retry's.
 	take := func() {
 		s, err := once()
 		if err != nil {
+			out.Usage.Add(s.Transcript.Usage)
+			out.Usage.Add(s.JudgeUsage)
+
 			s, err = once()
 		}
 
 		if err != nil {
-			s = Sample{Error: err.Error(), Transcript: s.Transcript}
+			s = Sample{Error: err.Error(), Transcript: s.Transcript, JudgeUsage: s.JudgeUsage}
 		}
 
 		out.Usage.Add(s.Transcript.Usage)

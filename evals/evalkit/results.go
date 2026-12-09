@@ -154,40 +154,99 @@ func (r Report) Summary() string {
 	return b.String()
 }
 
-// Compare lists, for each model and case of r that base also ran, where the outcome changed, and each model's score
-// before and after.
+// Compare is, for each model both reports ran, its score before and after on the cases both scored (a case that
+// errs or is missing on one side is left out of both scores and named), then the cases whose outcome changed.
 func (r Report) Compare(base Report) string {
-	key := func(res Result) string { return res.Model + "\x00" + res.Case }
+	type pair struct{ before, after string }
 
-	before := map[string]string{}
-	for _, res := range base.Results {
-		before[key(res)] = res.Outcome
-	}
+	const notRun = "not run"
 
-	var b strings.Builder
+	var models []string
 
-	b.WriteString("| Model | Before | After |\n|---|---|---|\n")
+	cases := map[string]map[string]*pair{}
+	order := map[string][]string{}
 
-	baseScores := map[string]Score{}
-	for _, s := range base.Scores() {
-		baseScores[s.Model] = s
-	}
+	at := func(model, name string) *pair {
+		if cases[model] == nil {
+			cases[model] = map[string]*pair{}
+			models = append(models, model)
+		}
 
-	for _, s := range r.Scores() {
-		was, ok := baseScores[s.Model]
+		p, ok := cases[model][name]
 		if !ok {
+			p = &pair{before: notRun, after: notRun}
+			cases[model][name] = p
+			order[model] = append(order[model], name)
+		}
+
+		return p
+	}
+
+	for _, res := range base.Results {
+		at(res.Model, res.Case).before = res.Outcome
+	}
+
+	for _, res := range r.Results {
+		at(res.Model, res.Case).after = res.Outcome
+	}
+
+	scored := func(o string) bool { return o == Passed || o == Failed }
+
+	var (
+		b       strings.Builder
+		changed []string
+	)
+
+	b.WriteString("| Model | Cases compared | Before | After | Left out |\n|---|---|---|---|---|\n")
+
+	for _, m := range models {
+		var (
+			compared, before, after int
+			left                    []string
+			ranBefore, ranAfter     bool
+		)
+
+		for _, name := range order[m] {
+			p := cases[m][name]
+			ranBefore = ranBefore || p.before != notRun
+			ranAfter = ranAfter || p.after != notRun
+
+			if !scored(p.before) || !scored(p.after) {
+				var why []string
+				if !scored(p.before) {
+					why = append(why, "before: "+p.before)
+				}
+
+				if !scored(p.after) {
+					why = append(why, "after: "+p.after)
+				}
+
+				left = append(left, fmt.Sprintf("%s (%s)", name, strings.Join(why, ", ")))
+
+				continue
+			}
+
+			compared++
+
+			if p.before != p.after {
+				changed = append(changed, fmt.Sprintf("- %s %s: %s → %s", m, name, p.before, p.after))
+			}
+
+			if p.before == Passed {
+				before++
+			}
+
+			if p.after == Passed {
+				after++
+			}
+		}
+
+		if !ranBefore || !ranAfter {
 			continue
 		}
 
-		fmt.Fprintf(&b, "| %s | %d/%d | %d/%d |\n", s.Model, was.Passed, was.Scored, s.Passed, s.Scored)
-	}
-
-	var changed []string
-
-	for _, res := range r.Results {
-		if was, ok := before[key(res)]; ok && was != res.Outcome {
-			changed = append(changed, fmt.Sprintf("- %s %s: %s → %s", res.Model, res.Case, was, res.Outcome))
-		}
+		fmt.Fprintf(&b, "| %s | %d | %d/%d | %d/%d | %s |\n", m, compared, before, compared, after, compared,
+			strings.Join(left, "; "))
 	}
 
 	slices.Sort(changed)
