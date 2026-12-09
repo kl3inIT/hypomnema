@@ -136,6 +136,12 @@ type Downloader interface {
 	Download(ctx context.Context, messageID string, f File, limit int64) ([]byte, error)
 }
 
+// Quoter is a Conn that reads a message another one replies to when the
+// service's event did not carry its text (Lark's ParentId, issue #2476).
+type Quoter interface {
+	Quoted(ctx context.Context, messageID string) (sender, text string, err error)
+}
+
 // GroupMembers is a Conn that reads who is in a group now, as every id the
 // service names each participant by (issue #2283).
 type GroupMembers interface {
@@ -201,11 +207,14 @@ type Message struct {
 	Org       string
 	// ReplyTo is the message this one replies to, when it is a reply;
 	// ReplyToSender who sent that one, when the service says (WhatsApp's
-	// quoted participant). A reply to the account is a mention of it (issue
-	// #2153; OpenClaw docs/channels/whatsapp.md:316, Hermes
-	// whatsapp_common.py:224-226).
+	// quoted participant), and ReplyToText its text when the service gives
+	// it (WhatsApp's QuotedMessage, Lark's parent message; issue #2476,
+	// Hermes MessageEvent.reply_to_text). A reply to the account is a
+	// mention of it (issue #2153; OpenClaw docs/channels/whatsapp.md:316,
+	// Hermes whatsapp_common.py:224-226).
 	ReplyTo       string
 	ReplyToSender string
+	ReplyToText   string
 	// Mentions are the people and accounts the message mentions; Text holds
 	// each as its Key.
 	Mentions []Mention

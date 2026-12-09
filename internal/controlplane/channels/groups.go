@@ -181,8 +181,11 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 		return nil
 	}
 
-	// Mentioning the bot with nothing to ask says nothing to answer (MemoryOS); a post with files asks about them.
-	if strings.TrimSpace(text) == "" && len(m.Files) == 0 {
+	qSender, qText := cn.quoted(ctx, m)
+
+	// Mentioning the bot with nothing to ask says nothing to answer (MemoryOS); a post with files or a quoted
+	// message asks about them.
+	if strings.TrimSpace(text) == "" && len(m.Files) == 0 && strings.TrimSpace(qText) == "" {
 		return nil
 	}
 
@@ -246,7 +249,8 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 
 	// What the group said since the bot last answered goes before the question, as OpenClaw injects its pending
 	// group history; it is forgotten once the question is in the chat.
-	body, shown := cn.withContext(m.ChatID, "["+name+"]: "+defuseLabels(text, cn.caps.Platform))
+	question := cn.withQuote(ctx, qSender, qText, "["+name+"]: "+defuseLabels(text, cn.caps.Platform))
+	body, shown := cn.withContext(m.ChatID, question)
 
 	if err := cn.deliver(ctx, out, m, chat, body, files, sender); err != nil {
 		return err

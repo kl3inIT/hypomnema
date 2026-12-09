@@ -179,4 +179,45 @@ func TestAPostIsReadAsItsTextAndItsFiles(t *testing.T) {
 	assert.False(t, sticker.IsText)
 }
 
+// Scenario (issue #2476): a Lark parent message read via Message.Get gives its
+// sender and text for text and post messages, and nothing for withdrawn or
+// media-only messages.
+func TestQuotedOfReadsTextPostAndSkipsDeletedOrMedia(t *testing.T) {
+	t.Parallel()
+
+	sender, text := quotedOf(&larkim.Message{
+		MsgType: ptr("text"),
+		Body:    &larkim.MessageBody{Content: ptr(`{"text":"SEO dropped 30%"}`)},
+		Sender:  &larkim.Sender{SenderType: ptr("user"), Id: ptr("ou_minh")},
+	})
+	assert.Equal(t, "ou_minh", sender)
+	assert.Equal(t, "SEO dropped 30%", text)
+
+	sender, text = quotedOf(&larkim.Message{
+		MsgType: ptr("post"),
+		Body:    &larkim.MessageBody{Content: ptr(`{"title":"Audit","content":[[{"tag":"text","text":"line 1"}]]}`)},
+		Sender:  &larkim.Sender{SenderType: ptr("app"), Id: ptr("cli_1"), OpenBotId: ptr("ou_bot")},
+	})
+	assert.Equal(t, "ou_bot", sender)
+	assert.Equal(t, "Audit\nline 1", text)
+
+	deleted := true
+	sender, text = quotedOf(&larkim.Message{
+		MsgType: ptr("text"),
+		Deleted: &deleted,
+		Body:    &larkim.MessageBody{Content: ptr(`{"text":"gone"}`)},
+		Sender:  &larkim.Sender{SenderType: ptr("user"), Id: ptr("ou_minh")},
+	})
+	assert.Empty(t, sender)
+	assert.Empty(t, text)
+
+	sender, text = quotedOf(&larkim.Message{
+		MsgType: ptr("image"),
+		Body:    &larkim.MessageBody{Content: ptr(`{"image_key":"img_1"}`)},
+		Sender:  &larkim.Sender{SenderType: ptr("user"), Id: ptr("ou_minh")},
+	})
+	assert.Empty(t, sender)
+	assert.Empty(t, text)
+}
+
 func ptr(s string) *string { return &s }
