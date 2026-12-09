@@ -138,7 +138,7 @@ func (q *Queries) InsertGeneration(ctx context.Context, arg InsertGenerationPara
 }
 
 const listGenerations = `-- name: ListGenerations :many
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at FROM video_generations
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations
 WHERE created_at <= ?1 AND (created_at < ?1 OR id > ?2)
 ORDER BY created_at DESC, id
 LIMIT ?3
@@ -186,6 +186,7 @@ func (q *Queries) ListGenerations(ctx context.Context, arg ListGenerationsParams
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.RequestHash,
 		); err != nil {
 			return nil, err
 		}
