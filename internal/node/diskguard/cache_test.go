@@ -21,16 +21,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
-func TestMain(tests *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == ScopedSubcommand {
-		if err := ScopedExec(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-	}
-	os.Exit(tests.Run())
-}
-
 func realTempDir(t *testing.T) string {
 	t.Helper()
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -535,6 +525,8 @@ func TestTrimTrimsNodeSharedGoAndLintCachesWhileProtectingGoModAndState(t *testi
 	markCache(t, sharedLint, testLintReadme)
 	markCache(t, sharedMod, testGoReadme)
 
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, ".cache"))
 	t.Setenv("GOCACHE", sharedBuild)
 	t.Setenv("GOMODCACHE", sharedMod)
 	t.Setenv("GOENV", "off")
