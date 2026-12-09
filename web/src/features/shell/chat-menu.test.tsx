@@ -34,15 +34,19 @@ beforeEach(() => {
   patched = []
   refuse = false
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const req = input instanceof Request ? input : new Request(new URL(String(input), "http://h"), init)
+    const req =
+      input instanceof Request ? input : new Request(new URL(String(input), "http://h"), init)
     const json = { "Content-Type": "application/json" }
     if (req.method === "PATCH") {
       patched.push({ path: new URL(req.url).pathname, body: await req.json() })
       if (refuse) {
-        return new Response(JSON.stringify({ code: "invalid", message: "a chat title is at most 80 characters" }), {
-          status: 400,
-          headers: json,
-        })
+        return new Response(
+          JSON.stringify({ code: "invalid", message: "a chat title is at most 80 characters" }),
+          {
+            status: 400,
+            headers: json,
+          },
+        )
       }
       return new Response(JSON.stringify(chat()), { status: 200, headers: json })
     }
@@ -58,7 +62,9 @@ function open(c: Chat) {
     history: createMemoryHistory({ initialEntries: ["/"] }),
   })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
