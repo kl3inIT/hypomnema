@@ -59,9 +59,10 @@ type App struct {
 	botLookup sync.Mutex
 	// waiters are the waits for the CI of a pull request, by its key, each woken when its CI changes.
 	waiters map[string]map[chan struct{}]struct{}
-	// mergeReads are the waits on the CI after a merge read once since the control plane started (ReadMergedCI),
-	// by the waiting Task and its merge commit.
-	mergeReads map[string]bool
+	// mergeReads records when each wait on the CI after a merge was last read (mergedci.go), by the waiting Task and
+	// its merge commit, so ReadMergedCI re-reads a still-open wait every ciReadEvery when a final webhook is dropped
+	// (issue #1788; bors-ng lib/worker/batcher.ex:13-15,81-84,230-237).
+	mergeReads map[string]time.Time
 }
 
 // New returns the App over the orchestration core and the vault. publicURL is the control plane's address as GitHub
@@ -74,7 +75,7 @@ func New(svc *orchestration.Service, secrets *vault.Service, publicURL string, c
 	return &App{
 		svc: svc, vault: secrets, client: c, tokens: &Tokens{Client: c}, publicURL: publicURL,
 		logger: logger, now: time.Now, states: map[string]time.Time{}, waiters: map[string]map[chan struct{}]struct{}{},
-		mergeReads: map[string]bool{},
+		mergeReads: map[string]time.Time{},
 	}
 }
 
