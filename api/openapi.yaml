@@ -4660,45 +4660,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Memory" }
         default: { $ref: "#/components/responses/Error" }
-  /bots/{bot_id}/versions:
-    parameters:
-      - $ref: "#/components/parameters/BotID"
-    get:
-      operationId: ListBotVersions
-      summary: A Bot's saved settings, newest first
-      description: >-
-        Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's
-        apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts).
-        Its name and memory are not part of a version. A Bot saved before versions has none until its next save,
-        which keeps what it had as its first.
-      responses:
-        "200":
-          description: The versions.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/BotVersionList" }
-        default: { $ref: "#/components/responses/Error" }
-  /bots/{bot_id}/versions/{version_id}/restore:
-    parameters:
-      - $ref: "#/components/parameters/BotID"
-      - name: version_id
-        in: path
-        required: true
-        schema: { type: string, minLength: 1, maxLength: 100 }
-    post:
-      operationId: RestoreBotVersion
-      summary: Save one of a Bot's versions again; the owner, or the main Bot from its chat
-      description: >-
-        Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's
-        rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it
-        names that is gone since, such as a model no provider offers, is refused and changes nothing.
-      responses:
-        "200":
-          description: The Bot as restored.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Bot" }
-        default: { $ref: "#/components/responses/Error" }
   /artifacts:
     get:
       operationId: ListArtifacts
@@ -13944,39 +13905,6 @@ components:
           type: array
           items: { type: string, minLength: 1, maxLength: 500 }
           description: The repositories, each as NewRun.repo takes it; empty for none.
-    BotVersion:
-      type: object
-      required: [id, version, settings, source, created_at]
-      properties:
-        id: { type: string }
-        version: { type: integer }
-        settings: { $ref: "#/components/schemas/BotSettings" }
-        source:
-          type: string
-          enum: [save, restore, undo, before_versions]
-          x-enum-varnames: [BotVersionSave, BotVersionRestore, BotVersionUndo, BotVersionBeforeVersions]
-          description: >-
-            How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or
-            what a Bot had when its first save after versions began kept it.
-        saved_by:
-          type: string
-          enum: [owner, main_bot]
-          x-enum-varnames: [SavedByOwner, SavedByMainBot]
-          description: Who saved it; absent for before_versions.
-        chat_id:
-          type: string
-          description: With main_bot, the chat it was saved from.
-        restored_from:
-          type: string
-          description: With restore, the id of the version it brought back.
-        created_at: { type: string, format: date-time }
-    BotVersionList:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items: { $ref: "#/components/schemas/BotVersion" }
     OwnerAccounts:
       type: string
       enum: [use, read]

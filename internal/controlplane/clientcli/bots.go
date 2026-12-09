@@ -1198,76 +1198,6 @@ func formatAccessPrompt(in BotPromptInput) string {
 	return out.String()
 }
 
-// botsVersions lists a Bot's saved settings, newest first (issue #1336).
-func botsVersions(ctx context.Context, e *env, fs *flag.FlagSet) error {
-	ref := fs.Arg(0)
-
-	id, err := botIDOf(ctx, e, ref)
-	if err != nil {
-		return err
-	}
-
-	resp, err := e.api.ListBotVersionsWithResponse(ctx, id)
-	if err != nil {
-		return fmt.Errorf("listing the versions of bot %s: %w", ref, err)
-	}
-
-	if resp.JSON200 == nil {
-		return apiError("listing the versions of bot "+ref, resp.StatusCode(), resp.JSONDefault)
-	}
-
-	return e.print(fs, resp.JSON200, func() {
-		for _, v := range resp.JSON200.Data {
-			e.printf("v%d\t%s\t%s\t%s\t%s\n", v.Version, v.Id, v.CreatedAt.Local().Format("2006-01-02 15:04"),
-				botVersionWho(v), botVersionModel(v.Settings))
-		}
-	})
-}
-
-// botVersionWho says how a version was saved and by whom.
-func botVersionWho(v openapi.BotVersion) string {
-	who := string(v.Source)
-	if by := val(v.SavedBy); by != "" {
-		who += " by " + strings.ReplaceAll(string(by), "_", " ")
-	}
-
-	if from := val(v.RestoredFrom); from != "" {
-		who += " from " + from
-	}
-
-	return who
-}
-
-func botVersionModel(s openapi.BotSettings) string {
-	model := cmp.Or(val(s.Model), "pi's default model")
-	if p := val(s.Provider); p != "" && val(s.Model) != "" {
-		model = p + "/" + model
-	}
-
-	return model
-}
-
-// botsRestore saves one of a Bot's versions again.
-func botsRestore(ctx context.Context, e *env, fs *flag.FlagSet) error {
-	ref, version := fs.Arg(0), fs.Arg(1)
-
-	id, err := botIDOf(ctx, e, ref)
-	if err != nil {
-		return err
-	}
-
-	resp, err := e.api.RestoreBotVersionWithResponse(ctx, id, version)
-	if err != nil {
-		return fmt.Errorf("restoring bot %s: %w", ref, err)
-	}
-
-	if resp.JSON200 == nil {
-		return apiError("restoring bot "+ref, resp.StatusCode(), resp.JSONDefault)
-	}
-
-	return e.print(fs, resp.JSON200, func() { printBot(ctx, e, resp.JSON200) })
-}
-
 func botsCommands() []command {
 	return []command{
 		{
@@ -1333,16 +1263,6 @@ func botsCommands() []command {
 				jsonFlag(fs)
 			},
 			run: botsLook,
-		},
-		{
-			name: "bots versions", args: "<bot>", min: 1, max: 1,
-			summary: "a bot's saved settings, newest first, with who saved each and when",
-			flags:   jsonFlag, run: botsVersions,
-		},
-		{
-			name: "bots restore", args: "<bot> <version id>", min: 2, max: 2,
-			summary: "save one of a bot's versions again; its name and memory stay (owner, or the main bot)",
-			flags:   jsonFlag, run: botsRestore,
 		},
 		{
 			name: "bots rename", args: "<bot> <new name>", min: 2, max: 2,

@@ -531,48 +531,6 @@ func (e BlockedReason) Valid() bool {
 	}
 }
 
-// Defines values for BotVersionSavedBy.
-const (
-	SavedByMainBot BotVersionSavedBy = "main_bot"
-	SavedByOwner   BotVersionSavedBy = "owner"
-)
-
-// Valid indicates whether the value is a known member of the BotVersionSavedBy enum.
-func (e BotVersionSavedBy) Valid() bool {
-	switch e {
-	case SavedByMainBot:
-		return true
-	case SavedByOwner:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BotVersionSource.
-const (
-	BotVersionBeforeVersions BotVersionSource = "before_versions"
-	BotVersionRestore        BotVersionSource = "restore"
-	BotVersionSave           BotVersionSource = "save"
-	BotVersionUndo           BotVersionSource = "undo"
-)
-
-// Valid indicates whether the value is a known member of the BotVersionSource enum.
-func (e BotVersionSource) Valid() bool {
-	switch e {
-	case BotVersionBeforeVersions:
-		return true
-	case BotVersionRestore:
-		return true
-	case BotVersionSave:
-		return true
-	case BotVersionUndo:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BrowserTabKind.
 const (
 	BrowserTabKindCoordinator BrowserTabKind = "coordinator"
@@ -5413,36 +5371,6 @@ type BotSettings struct {
 
 	// Workers What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Workers *AllowList `json:"workers,omitempty"`
-}
-
-// BotVersion defines model for BotVersion.
-type BotVersion struct {
-	// ChatId With main_bot, the chat it was saved from.
-	ChatId    *string   `json:"chat_id,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	Id        string    `json:"id"`
-
-	// RestoredFrom With restore, the id of the version it brought back.
-	RestoredFrom *string `json:"restored_from,omitempty"`
-
-	// SavedBy Who saved it; absent for before_versions.
-	SavedBy  *BotVersionSavedBy `json:"saved_by,omitempty"`
-	Settings BotSettings        `json:"settings"`
-
-	// Source How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
-	Source  BotVersionSource `json:"source"`
-	Version int              `json:"version"`
-}
-
-// BotVersionSavedBy Who saved it; absent for before_versions.
-type BotVersionSavedBy string
-
-// BotVersionSource How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
-type BotVersionSource string
-
-// BotVersionList defines model for BotVersionList.
-type BotVersionList struct {
-	Data []BotVersion `json:"data"`
 }
 
 // Browser defines model for Browser.
@@ -14459,20 +14387,6 @@ type ClientInterface interface {
 	// Corresponds with GET /bots/{bot_id}/tools (the `ListBotTools` operationId).
 	ListBotTools(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListBotVersions A Bot's saved settings, newest first
-	//
-	// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-	//
-	// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-	ListBotVersions(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	//
-	// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-	//
-	// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-	RestoreBotVersion(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	//
 	// Corresponds with GET /browser (the `GetBrowser` operationId).
@@ -19248,40 +19162,6 @@ func (c *Client) ListBotSkills(ctx context.Context, botId BotID, reqEditors ...R
 // Corresponds with GET /bots/{bot_id}/tools (the `ListBotTools` operationId).
 func (c *Client) ListBotTools(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListBotToolsRequest(c.Server, botId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ListBotVersions A Bot's saved settings, newest first
-//
-// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-//
-// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-func (c *Client) ListBotVersions(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListBotVersionsRequest(c.Server, botId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-//
-// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-//
-// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-func (c *Client) RestoreBotVersion(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRestoreBotVersionRequest(c.Server, botId, versionId)
 	if err != nil {
 		return nil, err
 	}
@@ -29709,81 +29589,6 @@ func NewListBotToolsRequest(server string, botId BotID) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewListBotVersionsRequest constructs an http.Request for the ListBotVersions method
-func NewListBotVersionsRequest(server string, botId BotID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/bots/%s/versions", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewRestoreBotVersionRequest constructs an http.Request for the RestoreBotVersion method
-func NewRestoreBotVersionRequest(server string, botId BotID, versionId string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version_id", versionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/bots/%s/versions/%s/restore", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -46188,24 +45993,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /bots/{bot_id}/tools (the `ListBotTools` operationId).
 	ListBotToolsWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*ListBotToolsResponse, error)
 
-	// ListBotVersionsWithResponse A Bot's saved settings, newest first
-	//
-	// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-	ListBotVersionsWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*ListBotVersionsResponse, error)
-
-	// RestoreBotVersionWithResponse Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	//
-	// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-	RestoreBotVersionWithResponse(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*RestoreBotVersionResponse, error)
-
 	// GetBrowserWithResponse The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -52541,102 +52328,6 @@ func (r ListBotToolsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListBotToolsResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type ListBotVersionsResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *BotVersionList
-	// JSONDefault the response for an HTTP default `application/json` response
-	JSONDefault *Error
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListBotVersionsResponse) GetJSON200() *BotVersionList {
-	return r.JSON200
-}
-
-// GetJSONDefault returns the response for an HTTP default `application/json` response
-func (r ListBotVersionsResponse) GetJSONDefault() *Error {
-	return r.JSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r ListBotVersionsResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ListBotVersionsResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListBotVersionsResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ListBotVersionsResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type RestoreBotVersionResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *Bot
-	// JSONDefault the response for an HTTP default `application/json` response
-	JSONDefault *Error
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r RestoreBotVersionResponse) GetJSON200() *Bot {
-	return r.JSON200
-}
-
-// GetJSONDefault returns the response for an HTTP default `application/json` response
-func (r RestoreBotVersionResponse) GetJSONDefault() *Error {
-	return r.JSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r RestoreBotVersionResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RestoreBotVersionResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RestoreBotVersionResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RestoreBotVersionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -69661,36 +69352,6 @@ func (c *ClientWithResponses) ListBotToolsWithResponse(ctx context.Context, botI
 	return ParseListBotToolsResponse(rsp)
 }
 
-// ListBotVersionsWithResponse A Bot's saved settings, newest first
-//
-// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-func (c *ClientWithResponses) ListBotVersionsWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*ListBotVersionsResponse, error) {
-	rsp, err := c.ListBotVersions(ctx, botId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListBotVersionsResponse(rsp)
-}
-
-// RestoreBotVersionWithResponse Save one of a Bot's versions again; the owner, or the main Bot from its chat
-//
-// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-func (c *ClientWithResponses) RestoreBotVersionWithResponse(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*RestoreBotVersionResponse, error) {
-	rsp, err := c.RestoreBotVersion(ctx, botId, versionId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRestoreBotVersionResponse(rsp)
-}
-
 // GetBrowserWithResponse The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 //
 // Returns a wrapper object for the known response body format(s).
@@ -78063,72 +77724,6 @@ func ParseListBotToolsResponse(rsp *http.Response) (*ListBotToolsResponse, error
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ToolNames
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Error
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListBotVersionsResponse parses an HTTP response from a ListBotVersionsWithResponse call
-func ParseListBotVersionsResponse(rsp *http.Response) (*ListBotVersionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListBotVersionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BotVersionList
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Error
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRestoreBotVersionResponse parses an HTTP response from a RestoreBotVersionWithResponse call
-func ParseRestoreBotVersionResponse(rsp *http.Response) (*RestoreBotVersionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RestoreBotVersionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Bot
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -89323,12 +88918,6 @@ type ServerInterface interface {
 	// ListBotTools The names of the tools a Bot's pi gets in any chat, after the Bot's switches
 	// (GET /bots/{bot_id}/tools)
 	ListBotTools(w http.ResponseWriter, r *http.Request, botId BotID)
-	// ListBotVersions A Bot's saved settings, newest first
-	// (GET /bots/{bot_id}/versions)
-	ListBotVersions(w http.ResponseWriter, r *http.Request, botId BotID)
-	// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	// (POST /bots/{bot_id}/versions/{version_id}/restore)
-	RestoreBotVersion(w http.ResponseWriter, r *http.Request, botId BotID, versionId string)
 	// GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	// (GET /browser)
 	GetBrowser(w http.ResponseWriter, r *http.Request)
@@ -91756,67 +91345,6 @@ func (siw *ServerInterfaceWrapper) ListBotTools(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListBotTools(w, r, botId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListBotVersions operation middleware
-func (siw *ServerInterfaceWrapper) ListBotVersions(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "bot_id" -------------
-	var botId BotID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListBotVersions(w, r, botId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RestoreBotVersion operation middleware
-func (siw *ServerInterfaceWrapper) RestoreBotVersion(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "bot_id" -------------
-	var botId BotID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "version_id" -------------
-	var versionId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "version_id", r.PathValue("version_id"), &versionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version_id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RestoreBotVersion(w, r, botId, versionId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -102869,8 +102397,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.GetBotMemory)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.ChangeBotMemory)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.SetBotMemory)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/versions", wrapper.ListBotVersions)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots/{bot_id}/versions/{version_id}/restore", wrapper.RestoreBotVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/artifacts", wrapper.ListArtifacts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/artifacts", wrapper.ShowArtifact)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/artifacts/{artifact_id}", wrapper.GetArtifact)
@@ -105072,85 +104598,6 @@ type ListBotToolsdefaultJSONResponse struct {
 }
 
 func (response ListBotToolsdefaultJSONResponse) VisitListBotToolsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListBotVersionsRequestObject struct {
-	BotId BotID `json:"bot_id"`
-}
-
-type ListBotVersionsResponseObject interface {
-	VisitListBotVersionsResponse(w http.ResponseWriter) error
-}
-
-type ListBotVersions200JSONResponse BotVersionList
-
-func (response ListBotVersions200JSONResponse) VisitListBotVersionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListBotVersionsdefaultJSONResponse struct {
-	Body       Error
-	StatusCode int
-}
-
-func (response ListBotVersionsdefaultJSONResponse) VisitListBotVersionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RestoreBotVersionRequestObject struct {
-	BotId     BotID  `json:"bot_id"`
-	VersionId string `json:"version_id"`
-}
-
-type RestoreBotVersionResponseObject interface {
-	VisitRestoreBotVersionResponse(w http.ResponseWriter) error
-}
-
-type RestoreBotVersion200JSONResponse Bot
-
-func (response RestoreBotVersion200JSONResponse) VisitRestoreBotVersionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RestoreBotVersiondefaultJSONResponse struct {
-	Body       Error
-	StatusCode int
-}
-
-func (response RestoreBotVersiondefaultJSONResponse) VisitRestoreBotVersionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -118712,12 +118159,6 @@ type StrictServerInterface interface {
 	// ListBotTools The names of the tools a Bot's pi gets in any chat, after the Bot's switches
 	// (GET /bots/{bot_id}/tools)
 	ListBotTools(ctx context.Context, request ListBotToolsRequestObject) (ListBotToolsResponseObject, error)
-	// ListBotVersions A Bot's saved settings, newest first
-	// (GET /bots/{bot_id}/versions)
-	ListBotVersions(ctx context.Context, request ListBotVersionsRequestObject) (ListBotVersionsResponseObject, error)
-	// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	// (POST /bots/{bot_id}/versions/{version_id}/restore)
-	RestoreBotVersion(ctx context.Context, request RestoreBotVersionRequestObject) (RestoreBotVersionResponseObject, error)
 	// GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	// (GET /browser)
 	GetBrowser(ctx context.Context, request GetBrowserRequestObject) (GetBrowserResponseObject, error)
@@ -121257,59 +120698,6 @@ func (sh *strictHandler) ListBotTools(w http.ResponseWriter, r *http.Request, bo
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListBotToolsResponseObject); ok {
 		if err := validResponse.VisitListBotToolsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListBotVersions operation middleware
-func (sh *strictHandler) ListBotVersions(w http.ResponseWriter, r *http.Request, botId BotID) {
-	var request ListBotVersionsRequestObject
-
-	request.BotId = botId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListBotVersions(ctx, request.(ListBotVersionsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListBotVersions")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListBotVersionsResponseObject); ok {
-		if err := validResponse.VisitListBotVersionsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// RestoreBotVersion operation middleware
-func (sh *strictHandler) RestoreBotVersion(w http.ResponseWriter, r *http.Request, botId BotID, versionId string) {
-	var request RestoreBotVersionRequestObject
-
-	request.BotId = botId
-	request.VersionId = versionId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.RestoreBotVersion(ctx, request.(RestoreBotVersionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RestoreBotVersion")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RestoreBotVersionResponseObject); ok {
-		if err := validResponse.VisitRestoreBotVersionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

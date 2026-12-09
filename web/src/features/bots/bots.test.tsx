@@ -15,7 +15,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type {
   Bot,
   BotSettings,
-  BotVersion,
   GitHost,
   Integration,
   Model,
@@ -110,15 +109,12 @@ function server(
     profiles?: Profile[]
     // hold keeps a PUT unanswered until it resolves.
     hold?: Promise<void>
-    // versions are each Bot's saved settings, newest first (issue #1336).
-    versions?: Record<string, BotVersion[]>
   } = {},
 ) {
   let bots = start
   const put: { name: string; settings: BotSettings }[] = []
   const removed: string[] = []
   const renamed: { id: string; name: string }[] = []
-  const restored: { id: string; versionId: string }[] = []
 
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const request = input as Request
@@ -131,25 +127,6 @@ function server(
       return json({ data: opts.integrations ?? [] })
     if (request.method === "GET" && path === "/profiles") return json({ data: opts.profiles ?? [] })
     if (request.method === "GET" && path === "/hosts") return json({ data: opts.hosts ?? [] })
-
-    const versionsOf = /^\/bots\/([^/]+)\/versions$/.exec(path)
-    if (request.method === "GET" && versionsOf) {
-      return json({ data: opts.versions?.[versionsOf[1]!] ?? [] })
-    }
-
-    const restore = /^\/bots\/([^/]+)\/versions\/([^/]+)\/restore$/.exec(path)
-    if (request.method === "POST" && restore) {
-      const [, id, versionId] = restore as unknown as [string, string, string]
-      const version = opts.versions?.[id]?.find((v) => v.id === versionId)
-      const had = bots.find((b) => b.id === id)
-      if (!version || !had) return json({ code: "not_found", message: "no such version" }, 404)
-
-      restored.push({ id, versionId })
-      const stored: Bot = { ...had, instructions: version.settings.instructions ?? "" }
-      bots = bots.map((b) => (b.id === id ? stored : b))
-
-      return json(stored)
-    }
 
     const one = /^\/bots\/([^/]+)$/.exec(path)
     const found = one && bots.find((b) => b.id === one[1])
@@ -207,7 +184,7 @@ function server(
     return json({ code: "not_found", message: "not found" }, 404)
   })
 
-  return { put, removed, renamed, restored }
+  return { put, removed, renamed }
 }
 
 function open(path: string) {
@@ -777,47 +754,4 @@ test("the main Bot's page says it owns no repository", async () => {
   const repos = await screen.findByRole("region", { name: "Repositories" })
   expect(repos).toHaveTextContent("The main Bot owns no repository")
   expect(within(repos).queryByRole("textbox")).not.toBeInTheDocument()
-})
-
-// Scenario (issue #1336): the owner opens a Bot's versions, each with who saved it, and restores the first: the
-// form then shows its instructions again. The newest is the current one and offers no restore.
-test("a Bot's versions say who saved them, and an older one is restored", async () => {
-  const at = new Date(Date.now() - 3_600_000).toISOString()
-  const version = (n: number, instructions: string, m: Partial<BotVersion> = {}): BotVersion => ({
-    id: `bov_${n}`,
-    version: n,
-    settings: { instructions, model: "gpt-luna", provider: "gateway", effort: "high" },
-    source: "save",
-    saved_by: "owner",
-    created_at: at,
-    ...m,
-  })
-  const { restored } = server([bot("researcher", { instructions: "You answer about roads." })], {
-    versions: {
-      researcher: [
-        version(2, "You answer about roads.", { saved_by: "main_bot", chat_id: "cht_1" }),
-        version(1, "You answer about maps."),
-      ],
-    },
-  })
-  open("/bots/researcher")
-  const user = userEvent.setup()
-
-  const list = await screen.findByRole("list", { name: "Versions" })
-  const rows = within(list).getAllByRole("listitem")
-  expect(rows).toHaveLength(2)
-  expect(rows[0]).toHaveTextContent("Version 2")
-  expect(rows[0]).toHaveTextContent("Saved by the main Bot")
-  expect(rows[0]).toHaveTextContent("Current")
-  expect(rows[1]).toHaveTextContent("Saved by you")
-
-  await user.click(within(rows[1]!).getByText("Version 1"))
-  expect(within(rows[1]!).getByText("gateway/gpt-luna (high)")).toBeInTheDocument()
-  await user.click(within(rows[1]!).getByRole("button", { name: "Restore this version" }))
-  await user.click(await screen.findByRole("button", { name: "Restore" }))
-
-  await vi.waitFor(() => expect(restored).toEqual([{ id: "researcher", versionId: "bov_1" }]))
-  await vi.waitFor(() =>
-    expect(screen.getByLabelText("Instructions")).toHaveValue("You answer about maps."),
-  )
 })
