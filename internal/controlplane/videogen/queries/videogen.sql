@@ -35,3 +35,11 @@ SET state = 'succeeded', error = '', seed = @seed, completion_tokens = @completi
     resolution = @resolution, ratio = @ratio, file_bytes = @file_bytes, thumbnail = @thumbnail, updated_at = @now,
     finished_at = @now
 WHERE id = @id AND state IN ('queued', 'running');
+
+-- A page of the generations in the Studio's order (clientapi/studio.go), the newest first and then by id, after the
+-- last of the page before: video_generations_created bounds created_at, and only a tie in one millisecond is sorted.
+-- name: ListGenerations :many
+SELECT * FROM video_generations
+WHERE created_at <= @before_at AND (created_at < @before_at OR id > @after_id)
+ORDER BY created_at DESC, id
+LIMIT @row_limit;
