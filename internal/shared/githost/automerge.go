@@ -322,12 +322,24 @@ func gitlabEnableAutoMerge(ctx context.Context, client *http.Client, r Request, 
 	return AutoMergeResult{On: true}, nil
 }
 
+// githubURL takes path already escaped, such as a branch's name through url.PathEscape: a slash in a branch's name
+// is sent as %2F, which is where GitHub finds the branch.
 func githubURL(repo Repo, path string) string {
+	host, prefix := "api.github.com", "/repos/"
 	if repo.Host != GitHubHost {
-		return (&url.URL{Scheme: "https", Host: repo.Host, Path: "/api/v3/repos/" + repo.Path + path}).String()
+		host, prefix = repo.Host, "/api/v3/repos/"
 	}
 
-	return (&url.URL{Scheme: "https", Host: "api.github.com", Path: "/repos/" + repo.Path + path}).String()
+	unescaped, err := url.PathUnescape(path)
+	if err != nil {
+		unescaped = path
+	}
+
+	return (&url.URL{
+		Scheme: "https", Host: host,
+		Path:    prefix + repo.Path + unescaped,
+		RawPath: prefix + repo.Path + path,
+	}).String()
 }
 
 func gitlabURL(repo Repo, path string) string {
