@@ -33,15 +33,17 @@ const states: Record<ChatBotAsk["state"], { words: string; icon: typeof Check; t
   stopped: { words: "stopped", icon: CircleAlert, tone: "text-muted-foreground" },
 }
 
-// What "Forward to the main chat" puts in the composer: the question and, once answered, the answer; only the
-// answer when the question was forwarded before. What was forwarded is the question and answer, not the Bot names.
+// What "Forward to the main chat" puts in the composer: the question and, once answered, the answer; when the
+// question was forwarded before, the answer alone if the question is still in the draft. What was forwarded is the
+// question and answer, not the Bot names.
 function forwardText(from: string, to: string, ask: ChatBotAsk, before: string | undefined) {
   const answer = ask.state === "answered" && ask.answer ? `${to}'s answer: ${ask.answer}` : ""
   const asked = `${from} asked ${to}: ${ask.question}`
 
-  if (before !== undefined && answer) return answer
-
-  return answer ? `${asked}\n\n${answer}` : asked
+  return {
+    text: answer ? `${asked}\n\n${answer}` : asked,
+    whenDrafted: before !== undefined && answer ? { has: asked, use: answer } : undefined,
+  }
 }
 
 export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
@@ -136,7 +138,13 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   size="xs"
                   disabled={forwarded}
                   onClick={() => {
-                    put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask, before))
+                    const { text, whenDrafted } = forwardText(
+                      nameOf(ask.from_bot),
+                      nameOf(ask.to_bot),
+                      ask,
+                      before,
+                    )
+                    put(text, whenDrafted)
                     remember(what)
                   }}
                 >

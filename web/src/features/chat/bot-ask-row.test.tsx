@@ -219,7 +219,7 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
       "/chats/cht_w",
     )
     await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
-    expect(put).toHaveBeenCalledWith("Ann asked Bao: How many orders shipped?")
+    expect(put).toHaveBeenCalledWith("Ann asked Bao: How many orders shipped?", undefined)
   })
 
   test("forwards the answer too once answered", async () => {
@@ -236,6 +236,7 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
     expect(put).toHaveBeenCalledWith(
       "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
+      undefined,
     )
   })
 
@@ -272,7 +273,10 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
 
     rerender(view(notice("answered", "1,204 orders")))
     await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
-    expect(put).toHaveBeenLastCalledWith("Bao's answer: 1,204 orders")
+    expect(put).toHaveBeenLastCalledWith(
+      "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
+      { has: "Ann asked Bao: How many orders shipped?", use: "Bao's answer: 1,204 orders" },
+    )
   })
 
   test("pending forwarded, then failed, does not offer the same text again", async () => {

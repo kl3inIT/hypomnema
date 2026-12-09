@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
+import type { WhenDrafted } from "./composer-put-context"
 import { AttachmentStrip } from "./attachment-strip"
 import type { Attachments } from "./attachments"
 import { ComposerSkillChip, ComposerTriggerMenu } from "./composer-mentions"
@@ -94,7 +95,7 @@ export function Composer({
   sent?: readonly string[]
   // put is a text to put in the box, once for each at: a queued message taken back to edit (issue #497, Omnigent's
   // Edit). It goes after what is typed already.
-  put?: { text: string; at: number }
+  put?: { text: string; at: number; whenDrafted?: WhenDrafted }
   // skills are the `/` slash-picker options; without them `/` does not open a menu.
   skills?: readonly ComposerSkillOption[]
   // mentions are the `@` mention-picker options (Bots and Routines).
@@ -157,10 +158,13 @@ export function Composer({
 
   const putAt = put?.at
   const putText = put?.text
+  const putWhenDrafted = put?.whenDrafted
   useEffect(() => {
     if (putAt === undefined || putText === undefined) return
     const typed = box.current?.value ?? ""
-    const next = typed.trim() === "" ? putText : `${typed}\n\n${putText}`
+    const added =
+      putWhenDrafted && typed.includes(putWhenDrafted.has) ? putWhenDrafted.use : putText
+    const next = typed.trim() === "" ? added : `${typed}\n\n${added}`
     type(next)
     caret.current = next.length
     box.current?.focus()

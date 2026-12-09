@@ -55,7 +55,7 @@ import { useDockedWork } from "./use-docked-work"
 import { useChatStream } from "./use-chat-stream"
 import { useComposerCatalog } from "./use-composer-triggers"
 import { InlineSecretSheet } from "./inline-secret-sheet"
-import { ComposerPutContext, ForwardedAsksContext } from "./composer-put-context"
+import { ComposerPutContext, ForwardedAsksContext, type WhenDrafted } from "./composer-put-context"
 import { OpenFileContext, type OpenFile } from "./open-file-context"
 import { ProviderAuthBanner } from "./provider-auth-banner"
 import { QueuedStrip } from "./queued-strip"
@@ -90,7 +90,7 @@ export function ChatBody({
   const chat = useChat(chatId)
   const [sending, setSending] = useState<ChatMessage[]>([])
   // A queued message taken back to edit, or a quoted reply excerpt, goes into the composer (issue #497, #2190).
-  const [put, setPut] = useState<{ text: string; at: number }>()
+  const [put, setPut] = useState<{ text: string; at: number; whenDrafted?: WhenDrafted }>()
   const [forwarded, setForwarded] = useState<Record<string, string>>({})
   const forwardedAsks = {
     forwarded,
@@ -205,8 +205,8 @@ export function ChatBody({
     }
   }
 
-  const putInComposer = (text: string) =>
-    setPut((prev) => ({ text, at: Math.max(Date.now(), (prev?.at ?? 0) + 1) }))
+  const putInComposer = (text: string, whenDrafted?: WhenDrafted) =>
+    setPut((prev) => ({ text, whenDrafted, at: Math.max(Date.now(), (prev?.at ?? 0) + 1) }))
 
   return (
     <ComposerPutContext value={putInComposer}>
