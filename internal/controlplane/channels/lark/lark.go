@@ -44,6 +44,7 @@ var (
 	_ channels.Channel    = LarkChannel{}
 	_ channels.Recorder   = (*sdk)(nil)
 	_ channels.Downloader = (*sdk)(nil)
+	_ channels.Quoter     = (*sdk)(nil)
 )
 
 // Kind is lark.
@@ -364,6 +365,62 @@ func (s *sdk) Download(ctx context.Context, messageID string, f channels.File, l
 	}
 
 	return s.resource(ctx, messageID, f.Key, kind, limit, what)
+}
+
+// Quoted reads the parent message a Lark reply quotes (GET
+// /open-apis/im/v1/messages/:message_id; issue #2476). A withdrawn message or
+// one without text returns empty strings and no error.
+func (s *sdk) Quoted(ctx context.Context, messageID string) (sender, text string, err error) {
+	const doing = "reading a quoted message from Lark"
+
+	resp, err := s.api.Im.V1.Message.Get(ctx, larkim.NewGetMessageReqBuilder().
+		MessageId(messageID).UserIdType("open_id").Build())
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", doing, err)
+	}
+
+	if err := refused(doing, resp.Success(), resp.Code, resp.Msg); err != nil {
+		return "", "", err
+	}
+
+	if resp.Data == nil || len(resp.Data.Items) == 0 || resp.Data.Items[0] == nil {
+		return "", "", nil
+	}
+
+	sender, text = quotedOf(resp.Data.Items[0])
+
+	return sender, text, nil
+}
+
+// quotedOf reads the sender and text of a Lark message returned by Message.Get.
+func quotedOf(item *larkim.Message) (sender, text string) {
+	if item == nil || (item.Deleted != nil && *item.Deleted) {
+		return "", ""
+	}
+
+	var content string
+	if item.Body != nil {
+		content = deref(item.Body.Content)
+	}
+
+	switch deref(item.MsgType) {
+	case "text":
+		text = textOf(content)
+	case "post":
+		text, _ = postOf(content)
+	default:
+		return "", ""
+	}
+
+	if item.Sender != nil {
+		if deref(item.Sender.SenderType) == "app" && deref(item.Sender.OpenBotId) != "" {
+			sender = deref(item.Sender.OpenBotId)
+		} else {
+			sender = deref(item.Sender.Id)
+		}
+	}
+
+	return sender, text
 }
 
 // resource downloads one resource of a message: at most limit bytes.

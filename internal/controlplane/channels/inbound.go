@@ -147,17 +147,81 @@ func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, 
 	files, unread := cn.received(ctx, chat.Bot, chat.ChatID, m)
 	body = withUnread(body, unread)
 
-	text := body
+	qSender, qText := cn.quoted(ctx, m)
 
+	var text string
 	if sender != nil {
 		// Someone the owner let in may give work, and is named: the name is a label of the message, not an
 		// instruction, as OpenClaw and MemoryOS fence a sender's name.
 		platform := cn.caps.Platform
 		text = fmt.Sprintf("[%s message from %s, who is not the owner. Questions for approval go to the owner.]\n%s",
-			platform, name, defuseLabels(body, platform))
+			platform, name, cn.withQuote(ctx, qSender, qText, defuseLabels(body, platform)))
+	} else {
+		text = cn.withQuote(ctx, qSender, qText, body)
 	}
 
 	return cn.deliver(ctx, out, m, chat, text, files, sender)
+}
+
+// quoted reads what a reply quotes: its ReplyToText when the service's event
+// carried it (WhatsApp's QuotedMessage), else from a Conn that can look up the
+// parent message (Lark's ParentId, Quoter; issue #2476). A failed lookup is
+// logged and skipped so the reply is still delivered.
+func (cn *conn) quoted(ctx context.Context, m Message) (sender, text string) {
+	sender, text = m.ReplyToSender, m.ReplyToText
+	if text != "" || m.ReplyTo == "" {
+		return sender, text
+	}
+
+	quoter, ok := cn.conn.(Quoter)
+	if !ok {
+		return sender, ""
+	}
+
+	readCtx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+
+	qSender, qText, err := quoter.Quoted(readCtx, m.ReplyTo)
+	if err != nil {
+		cn.all.logger.WarnContext(ctx, "a quoted message could not be read",
+			slog.String("event", "channels.quote_failed"), slog.String("channel", cn.name),
+			slog.String("message_id", m.ID), slog.String("reply_to", m.ReplyTo), slog.Any("error", err))
+
+		return sender, ""
+	}
+
+	if sender == "" {
+		sender = qSender
+	}
+
+	return sender, qText
+}
+
+// withQuote opens a message with what it replies to, when it quotes text
+// (issue #2476; Hermes gateway/run_inbound.py:1685-1695,
+// gateway/inbound_reply_context.py:81):
+// `[Replying to <who>: "<text>"]\n<body>`. The whole quoted text is kept (no
+// preview), and any label or marker imitation inside it is defused.
+func (cn *conn) withQuote(ctx context.Context, qSender, qText, body string) string {
+	if strings.TrimSpace(qText) == "" {
+		return body
+	}
+
+	who := "message"
+	if qSender != "" {
+		if bot, err := cn.self(ctx); err == nil && bot != "" && qSender == bot {
+			who = "you"
+		} else if name := cn.nameOf(ctx, qSender); name != "" {
+			who = name
+		}
+	}
+
+	header := fmt.Sprintf(`[Replying to %s: "%s"]`, who, defuseLabels(qText, cn.caps.Platform))
+	if body == "" {
+		return header
+	}
+
+	return header + "\n" + body
 }
 
 // voice says whether a message is a voice message the Channels can hear:

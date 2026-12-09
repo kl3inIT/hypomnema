@@ -103,6 +103,24 @@ type lark struct {
 	// downloads are the files messages carry, by their key and kind ("image:key" or "file:key"); another cannot
 	// be downloaded.
 	downloads map[string][]byte
+	// quoted holds parent messages by id, returned by Quoted (issue #2476).
+	quoted map[string]struct {
+		sender, text string
+		err          error
+	}
+}
+
+// Quoted reads a parent message by id (issue #2476).
+func (l *lark) Quoted(_ context.Context, messageID string) (sender, text string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	q, ok := l.quoted[messageID]
+	if !ok {
+		return "", "", nil
+	}
+
+	return q.sender, q.text, q.err
 }
 
 // Download downloads a file a message carries (issue #829), an image apart from other files as Lark keeps it.
@@ -183,6 +201,10 @@ func newLark(owner, linh string) *lark {
 		emails:     map[string]string{"owner@example.com": owner, "linh@example.com": linh},
 		names:      map[string]string{linh: "Linh"},
 		recordings: map[string][]byte{}, downloads: map[string][]byte{},
+		quoted: map[string]struct {
+			sender, text string
+			err          error
+		}{},
 	}
 }
 
@@ -2791,6 +2813,82 @@ func TestConnectSkipsStaleRelaysOfPreviousBot(t *testing.T) {
 	w.answer(dmNew, "reply from second bot")
 	require.Eventually(t, func() bool { return len(w.lark.sent()) == 2 && w.lark.cardAt(1).closed }, eventual, tick)
 	assert.Contains(t, w.lark.cardAt(1).text, "reply from second bot")
+}
+
+// Scenario (issue #2476): when a Lark reply sets ParentId, the runtime reads the parent message through Quoter
+// and opens the turn with `[Replying to <who>: "<text>"]`. A failed lookup does not drop the reply.
+func TestALarkReplyShowsTheParentMessageToTheBot(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.lark.groups = []channels.Group{{ChatID: "oc_group", Name: "Ops"}}
+	w.setUp(channelstore.ChannelAllowlist)
+
+	_, err := w.svc.AddPerson(t.Context(), main, "linh@example.com")
+	require.NoError(t, err)
+
+	w.waitGroups(t, "oc_group (Ops): off")
+	_, err = w.svc.SetGroup(t.Context(), main, "oc_group", true)
+	require.NoError(t, err)
+
+	w.lark.mu.Lock()
+	w.lark.quoted["om_parent"] = struct {
+		sender, text string
+		err          error
+	}{sender: linhID, text: "Can we deploy v2 today?"}
+	w.lark.quoted["om_broken"] = struct {
+		sender, text string
+		err          error
+	}{err: errors.New("parent not found")}
+	w.lark.mu.Unlock()
+
+	// Group reply quoting Linh's message.
+	w.lark.say(channels.Message{
+		ID: "om_r1", ChatID: "oc_group", Direct: false,
+		Text: "@_user_1 check blockers", IsText: true,
+		Sender: ownerID, FromPerson: true, SenderOrg: org, Org: org,
+		ReplyTo:  "om_parent",
+		Mentions: []channels.Mention{{Key: "@_user_1", PersonID: botID, Name: "Hypomnema"}},
+	})
+
+	groupChat := w.chatOf("oc_group")
+	require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 1 }, eventual, tick)
+	assert.Equal(t,
+		"owner: [Replying to Linh: \"Can we deploy v2 today?\"]\n[ou_owner]: check blockers",
+		w.texts(groupChat)[0])
+
+	// Non-owner DM quoting the bot's message keeps the non-owner provenance label first.
+	w.lark.mu.Lock()
+	w.lark.quoted["om_bot1"] = struct {
+		sender, text string
+		err          error
+	}{sender: botID, text: "Approve option A?"}
+	w.lark.mu.Unlock()
+
+	w.lark.say(channels.Message{
+		ID: "om_r2", ChatID: linhDM, Direct: true,
+		Text: "Yes, please", IsText: true,
+		Sender: linhID, FromPerson: true, SenderOrg: org, Org: org,
+		ReplyTo: "om_bot1",
+	})
+
+	dmChat := w.chatOf(linhDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+	assert.Equal(t,
+		"owner: [Lark message from Linh, who is not the owner. Questions for approval go to the owner.]\n"+
+			"[Replying to you: \"Approve option A?\"]\nYes, please",
+		w.texts(dmChat)[0])
+
+	// A failed parent lookup still delivers the reply without a quote header.
+	w.lark.say(channels.Message{
+		ID: "om_r3", ChatID: "oc_group", Direct: false,
+		Text: "@_user_1 follow up", IsText: true,
+		Sender: ownerID, FromPerson: true, SenderOrg: org, Org: org,
+		ReplyTo:  "om_broken",
+		Mentions: []channels.Mention{{Key: "@_user_1", PersonID: botID, Name: "Hypomnema"}},
+	})
+	require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 2 }, eventual, tick)
+	assert.Equal(t, "owner: [ou_owner]: follow up", w.texts(groupChat)[1])
 }
 
 // attachments are the files of each message of a chat, in order.

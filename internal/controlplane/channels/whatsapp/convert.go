@@ -75,11 +75,53 @@ func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Messa
 		if quoted, err := types.ParseJID(ci.GetParticipant()); err == nil && quoted.User != "" {
 			m.ReplyToSender = c.person(ctx, quoted, types.EmptyJID)
 		}
+
+		m.ReplyToText = quotedText(ci.GetQuotedMessage())
 	}
 
 	c.keep(info.ID, keptMessage{chat: info.Chat.ToNonAD(), sender: info.Sender, msg: msg})
 
 	return m, true
+}
+
+// quotedText reads the text of a quoted WhatsApp message: conversation, extended text, or a media caption
+// (issue #2476; Hermes gateway/relay/ws_transport.py:260, OpenClaw whatsapp inbound replyToBody). Quoted media
+// without text is left out, as neither reference downloads media for a quote.
+func quotedText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+
+	if inner := msg.GetEphemeralMessage().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	if inner := msg.GetViewOnceMessage().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	if inner := msg.GetViewOnceMessageV2().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	if inner := msg.GetDocumentWithCaptionMessage().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	switch {
+	case msg.GetConversation() != "":
+		return msg.GetConversation()
+	case msg.GetExtendedTextMessage() != nil:
+		return msg.GetExtendedTextMessage().GetText()
+	case msg.GetImageMessage() != nil:
+		return msg.GetImageMessage().GetCaption()
+	case msg.GetDocumentMessage() != nil:
+		return msg.GetDocumentMessage().GetCaption()
+	case msg.GetVideoMessage() != nil:
+		return msg.GetVideoMessage().GetCaption()
+	default:
+		return ""
+	}
 }
 
 // person is the id the runtime knows a person by: their number, <digits>@s.whatsapp.net, which the owner names
