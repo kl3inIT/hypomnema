@@ -104,6 +104,27 @@ type GitHub struct {
 	nextReadStatus int
 	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
 	outside map[string]bool
+	// prContexts holds optional linked issues, comments and review threads for GraphQL review context reads.
+	prContexts map[int]PRContext
+}
+
+// PRContext is the extra GraphQL pull request context served by the fake GitHub (issue #2477).
+type PRContext struct {
+	LinkedIssues  []map[string]any
+	Comments      []map[string]any
+	ReviewThreads []map[string]any
+}
+
+// SetPRContext configures the GraphQL linked issues, comments and review threads returned for pull request number.
+func (g *GitHub) SetPRContext(number int, rc PRContext) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.prContexts == nil {
+		g.prContexts = map[int]PRContext{}
+	}
+
+	g.prContexts[number] = rc
 }
 
 // ConversationComment is a comment of a pull request's or issue's conversation, as the fake keeps it.
@@ -882,9 +903,20 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			map[string]any{"status": "QUEUED", "workflowRun": nil},
 		}
 
+		var askedPR struct {
+			Variables struct {
+				Number int `json:"number"`
+			} `json:"variables"`
+		}
+		_ = json.Unmarshal(sent, &askedPR)
+		prCtx := g.prContexts[askedPR.Variables.Number]
+
 		resp, err := answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
 			"pullRequest": map[string]any{
 				"state": g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
+				"closingIssuesReferences": map[string]any{"nodes": prCtx.LinkedIssues},
+				"comments":                map[string]any{"nodes": prCtx.Comments},
+				"reviewThreads":           map[string]any{"nodes": prCtx.ReviewThreads},
 				"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 					"statusCheckRollup": map[string]any{"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false}, "nodes": contexts,

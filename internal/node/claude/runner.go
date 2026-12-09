@@ -54,10 +54,6 @@ const (
 	// WebSearch off when its own search serves Claude Code
 	// (injectClaudeWebSearchDisabledArgs, src/agents/cli-runner/bundle-mcp-claude.ts).
 	disallowedTools = "AskUserQuestion,Task,Agent,WebSearch,WebFetch"
-	// readOnlyDenied are the tools a fork's review does not get either (issue #2262): no shell and no edit, so it
-	// runs none of the pull request's code and changes nothing; it reads with Read, Grep and Glob. Claude Code has
-	// no read-only shell to give, as Codex's read-only sandbox is.
-	readOnlyDenied = "Bash,BashOutput,KillShell,Edit,MultiEdit,Write,NotebookEdit"
 )
 
 // ClaudeRuntime runs Claude Code workers.
@@ -124,7 +120,7 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 			denied = "AskUserQuestion,WebSearch,WebFetch"
 		}
 		if o.ReadOnly {
-			denied += "," + readOnlyDenied
+			denied += "," + runner.ClaudeReadOnlyDisallowedTools()
 		}
 		argv := []string{claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "manual", "--permission-prompt-tool", "stdio",
