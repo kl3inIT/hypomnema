@@ -120,6 +120,20 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      # The Node the app carries as its externalBin (issue #2365), built as ci.yml's Windows app job builds it;
+      # tauri-build needs it before any cargo command.
+      - name: Build the Node the app carries
+        working-directory: ${{ github.workspace }}
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $version = git describe --tags --always
+          go build -trimpath -ldflags "-s -w -X github.com/kl3inIT/hypomnema/internal/shared/platform.Version=$version" -o apps/windows/src-tauri/binaries/hypomnema-node-x86_64-pc-windows-msvc.exe ./cmd/hypomnema-node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build signed installer
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
