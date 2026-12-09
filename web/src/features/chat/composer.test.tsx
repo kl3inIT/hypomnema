@@ -134,6 +134,28 @@ test("a queued message taken back to edit goes into the box", async () => {
   expect(box).toHaveValue("first\n\nthen this")
 })
 
+// Scenario (issue #2454): the forward of an answer leaves the question out only while it is still in the draft; after
+// the draft was stashed or sent, the question comes with the answer.
+test("a forwarded answer carries the question unless the draft has it", async () => {
+  const props = {
+    onSend: vi.fn<(text: string) => Promise<void>>(),
+    onStop: vi.fn<() => void>(),
+    working: false,
+    botName: "coordinator",
+  }
+  const whenDrafted = { has: "Ann asked Bao: Q?", use: "Bao's answer: A" }
+  const text = "Ann asked Bao: Q?\n\nBao's answer: A"
+  const { rerender } = render(<Composer {...props} put={{ text: "Ann asked Bao: Q?", at: 1 }} />)
+  const box = screen.getByRole("textbox", { name: "Message" })
+
+  rerender(<Composer {...props} put={{ text, whenDrafted, at: 2 }} />)
+  expect(box).toHaveValue("Ann asked Bao: Q?\n\nBao's answer: A")
+
+  await userEvent.clear(box)
+  rerender(<Composer {...props} put={{ text, whenDrafted, at: 3 }} />)
+  expect(box).toHaveValue(text)
+})
+
 // A composer whose files are a draft's, as the New chat page's are after a reload (issue #433).
 function WithFiles({
   onSend,

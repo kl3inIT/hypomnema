@@ -55,7 +55,7 @@ import { useDockedWork } from "./use-docked-work"
 import { useChatStream } from "./use-chat-stream"
 import { useComposerCatalog } from "./use-composer-triggers"
 import { InlineSecretSheet } from "./inline-secret-sheet"
-import { ComposerPutContext } from "./composer-put-context"
+import { ComposerPutContext, ForwardedAsksContext, type WhenDrafted } from "./composer-put-context"
 import { OpenFileContext, type OpenFile } from "./open-file-context"
 import { ProviderAuthBanner } from "./provider-auth-banner"
 import { QueuedStrip } from "./queued-strip"
@@ -90,7 +90,12 @@ export function ChatBody({
   const chat = useChat(chatId)
   const [sending, setSending] = useState<ChatMessage[]>([])
   // A queued message taken back to edit, or a quoted reply excerpt, goes into the composer (issue #497, #2190).
-  const [put, setPut] = useState<{ text: string; at: number }>()
+  const [put, setPut] = useState<{ text: string; at: number; whenDrafted?: WhenDrafted }>()
+  const [forwarded, setForwarded] = useState<Record<string, string>>({})
+  const forwardedAsks = {
+    forwarded,
+    remember: (id: string, what: string) => setForwarded((prev) => ({ ...prev, [id]: what })),
+  }
   const catalog = useComposerCatalog()
   // The chat's draft (issue #433): its files are put back as attached, and ↑ brings back what it sent, those the
   // stream kept and those on their way.
@@ -200,141 +205,145 @@ export function ChatBody({
     }
   }
 
-  const putInComposer = (text: string) =>
-    setPut((prev) => ({ text, at: Math.max(Date.now(), (prev?.at ?? 0) + 1) }))
+  const putInComposer = (text: string, whenDrafted?: WhenDrafted) =>
+    setPut((prev) => ({ text, whenDrafted, at: Math.max(Date.now(), (prev?.at ?? 0) + 1) }))
 
   return (
     <ComposerPutContext value={putInComposer}>
-      <OpenFileContext value={onOpenFile ?? null}>
-        <OpenArtifactContext value={onOpenArtifact ?? null}>
-          <OpenBrowserTabContext
-            value={onOpenBrowserTab ? { chat: chatId, open: onOpenBrowserTab } : null}
-          >
-            <OpenTakeContext value={onOpenTake ?? null}>
-              <DockContext value={work.dock}>
-                <AttachDrop
-                  attachments={attachments}
-                  className="chat-background-surface isolate flex min-h-0 min-w-0 flex-1 flex-col bg-background"
-                >
-                  <ChatBackground />
-                  {chat.data && !chat.data.coordinator && (
-                    <output className="chat-content-lane block px-5 pb-2 text-sm text-muted-foreground">
-                      No coordinator runs on the server: messages are kept and nothing answers.
-                    </output>
-                  )}
-                  {changes.error && (
-                    <output className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-2 px-5 pb-2 text-sm text-muted-foreground">
-                      The changes the Bot made here could not be read.
-                      <Button variant="outline" size="xs" onClick={() => void changes.refetch()}>
-                        Retry
-                      </Button>
-                    </output>
-                  )}
-                  <Conversation
-                    view={view}
-                    readOnly={chat.data?.read_run ?? !chat.data}
-                    local={{ sending }}
-                    botName={botName}
-                    setups={setups}
-                    onLoadEarlier={() => void loadEarlier()}
-                    loadingEarlier={loadingEarlier}
-                    onQuote={putInComposer}
-                    empty={
-                      <p className="text-center text-sm text-muted-foreground">
-                        Send a message to start.
-                      </p>
-                    }
-                  />
-                  <div
-                    data-composer-dock=""
-                    data-keyboard-open={keyboardOpen ? "true" : undefined}
-                    className={cn(
-                      "px-3 sm:px-12 sm:pb-[calc(env(safe-area-inset-bottom)+1.25rem)]",
-                      keyboardOpen ? "pb-2" : "pb-[calc(env(safe-area-inset-bottom)+1rem)]",
-                    )}
+      <ForwardedAsksContext value={forwardedAsks}>
+        <OpenFileContext value={onOpenFile ?? null}>
+          <OpenArtifactContext value={onOpenArtifact ?? null}>
+            <OpenBrowserTabContext
+              value={onOpenBrowserTab ? { chat: chatId, open: onOpenBrowserTab } : null}
+            >
+              <OpenTakeContext value={onOpenTake ?? null}>
+                <DockContext value={work.dock}>
+                  <AttachDrop
+                    attachments={attachments}
+                    className="chat-background-surface isolate flex min-h-0 min-w-0 flex-1 flex-col bg-background"
                   >
-                    {/* The stream is down and being opened again: a quiet row, as Omnigent's "Connecting…"
-            (web/src/pages/ChatIndicators.tsx, ConnectionIndicator). */}
-                    {view.reconnecting && (
-                      <output className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) items-center justify-center gap-2 text-sm text-muted-foreground">
-                        <Spinner aria-hidden="true" />
-                        Reconnecting…
+                    <ChatBackground />
+                    {chat.data && !chat.data.coordinator && (
+                      <output className="chat-content-lane block px-5 pb-2 text-sm text-muted-foreground">
+                        No coordinator runs on the server: messages are kept and nothing answers.
                       </output>
                     )}
-                    {/* What pi asked to do with an account, the accounts its Bot asked for (issue #471, part D) and
+                    {changes.error && (
+                      <output className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center gap-2 px-5 pb-2 text-sm text-muted-foreground">
+                        The changes the Bot made here could not be read.
+                        <Button variant="outline" size="xs" onClick={() => void changes.refetch()}>
+                          Retry
+                        </Button>
+                      </output>
+                    )}
+                    <Conversation
+                      view={view}
+                      readOnly={chat.data?.read_run ?? !chat.data}
+                      local={{ sending }}
+                      botName={botName}
+                      setups={setups}
+                      onLoadEarlier={() => void loadEarlier()}
+                      loadingEarlier={loadingEarlier}
+                      onQuote={putInComposer}
+                      empty={
+                        <p className="text-center text-sm text-muted-foreground">
+                          Send a message to start.
+                        </p>
+                      }
+                    />
+                    <div
+                      data-composer-dock=""
+                      data-keyboard-open={keyboardOpen ? "true" : undefined}
+                      className={cn(
+                        "px-3 sm:px-12 sm:pb-[calc(env(safe-area-inset-bottom)+1.25rem)]",
+                        keyboardOpen ? "pb-2" : "pb-[calc(env(safe-area-inset-bottom)+1rem)]",
+                      )}
+                    >
+                      {/* The stream is down and being opened again: a quiet row, as Omnigent's "Connecting…"
+            (web/src/pages/ChatIndicators.tsx, ConnectionIndicator). */}
+                      {view.reconnecting && (
+                        <output className="mx-auto mb-2 flex w-full max-w-(--chat-content-max-width) items-center justify-center gap-2 text-sm text-muted-foreground">
+                          <Spinner aria-hidden="true" />
+                          Reconnecting…
+                        </output>
+                      )}
+                      {/* What pi asked to do with an account, the accounts its Bot asked for (issue #471, part D) and
             what this chat's workers ask the owner, all answered here, then this chat's Runs as strips right above the
             composer, as Orca docks its task list (issue #314). The cards scroll in their own box, so that the
             message box stays on the screen under them. */}
-                    <div className="mx-auto mb-3 flex max-h-[50dvh] w-full max-w-(--chat-content-max-width) flex-col gap-3 overflow-y-auto empty:hidden">
-                      <ProviderAuthBanner
-                        chatProvider={activeProvider}
-                        bot={activeBot}
-                        messages={view.messages}
+                      <div className="mx-auto mb-3 flex max-h-[50dvh] w-full max-w-(--chat-content-max-width) flex-col gap-3 overflow-y-auto empty:hidden">
+                        <ProviderAuthBanner
+                          chatProvider={activeProvider}
+                          bot={activeBot}
+                          messages={view.messages}
+                        />
+                        <NotificationsPrompt waiting={waiting} />
+                        <PendingApprovals chatId={chatId} />
+                        <PendingConnectionRequests chatId={chatId} />
+                        <DockedQuestions work={work} />
+                        <DockedRuns chatId={chatId} work={work} />
+                      </div>
+                      <QueuedStrip
+                        queue={view.queue}
+                        onEdit={(m) => void edit(m)}
+                        onSendNow={(m) =>
+                          void sendQueuedChatMessage({ path: { chat_id: chatId, queue_id: m.id } })
+                        }
+                        onRemove={(m) =>
+                          void removeQueuedChatMessage({
+                            path: { chat_id: chatId, queue_id: m.id },
+                          })
+                        }
                       />
-                      <NotificationsPrompt waiting={waiting} />
-                      <PendingApprovals chatId={chatId} />
-                      <PendingConnectionRequests chatId={chatId} />
-                      <DockedQuestions work={work} />
-                      <DockedRuns chatId={chatId} work={work} />
+                      <Composer
+                        put={put}
+                        skills={catalog.skills}
+                        mentions={catalog.mentions}
+                        working={view.working}
+                        botName={botName}
+                        onSend={send}
+                        onStop={() => void abortChat({ path: { chat_id: chatId } })}
+                        attachments={attachments}
+                        draft={draft}
+                        sent={sent}
+                        controls={
+                          chat.data && (
+                            <>
+                              <InlineSecretSheet
+                                trigger={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label="Add secret to Vault"
+                                    title="Add secret to Vault"
+                                  >
+                                    <KeyRound />
+                                  </Button>
+                                }
+                              />
+                              <ContextMeter
+                                chatId={chatId}
+                                usage={chat.data.context_usage}
+                                working={view.working}
+                              />
+                              <ChatModelControls
+                                bot={bot}
+                                choice={choiceOf(chat.data)}
+                                onChange={(next) => void choose(next)}
+                              />
+                            </>
+                          )
+                        }
+                      />
                     </div>
-                    <QueuedStrip
-                      queue={view.queue}
-                      onEdit={(m) => void edit(m)}
-                      onSendNow={(m) =>
-                        void sendQueuedChatMessage({ path: { chat_id: chatId, queue_id: m.id } })
-                      }
-                      onRemove={(m) =>
-                        void removeQueuedChatMessage({ path: { chat_id: chatId, queue_id: m.id } })
-                      }
-                    />
-                    <Composer
-                      put={put}
-                      skills={catalog.skills}
-                      mentions={catalog.mentions}
-                      working={view.working}
-                      botName={botName}
-                      onSend={send}
-                      onStop={() => void abortChat({ path: { chat_id: chatId } })}
-                      attachments={attachments}
-                      draft={draft}
-                      sent={sent}
-                      controls={
-                        chat.data && (
-                          <>
-                            <InlineSecretSheet
-                              trigger={
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label="Add secret to Vault"
-                                  title="Add secret to Vault"
-                                >
-                                  <KeyRound />
-                                </Button>
-                              }
-                            />
-                            <ContextMeter
-                              chatId={chatId}
-                              usage={chat.data.context_usage}
-                              working={view.working}
-                            />
-                            <ChatModelControls
-                              bot={bot}
-                              choice={choiceOf(chat.data)}
-                              onChange={(next) => void choose(next)}
-                            />
-                          </>
-                        )
-                      }
-                    />
-                  </div>
-                </AttachDrop>
-              </DockContext>
-            </OpenTakeContext>
-          </OpenBrowserTabContext>
-        </OpenArtifactContext>
-      </OpenFileContext>
+                  </AttachDrop>
+                </DockContext>
+              </OpenTakeContext>
+            </OpenBrowserTabContext>
+          </OpenArtifactContext>
+        </OpenFileContext>
+      </ForwardedAsksContext>
     </ComposerPutContext>
   )
 }

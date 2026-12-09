@@ -15,7 +15,7 @@ import { useBots, useBotNames } from "@/features/bots/use-bots"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-import { useComposerPut } from "./composer-put-context"
+import { useComposerPut, useForwarded } from "./composer-put-context"
 import { useOverflow } from "./use-overflow"
 import { WorkLogBlock, WorkLogRow } from "./work-log"
 
@@ -33,20 +33,26 @@ const states: Record<ChatBotAsk["state"], { words: string; icon: typeof Check; t
   stopped: { words: "stopped", icon: CircleAlert, tone: "text-muted-foreground" },
 }
 
-// What "Forward to the main chat" puts in the composer: the question and, once answered, the answer.
-function forwardText(from: string, to: string, ask: ChatBotAsk) {
+// What "Forward to the main chat" puts in the composer: the question and, once answered, the answer; when the
+// question was forwarded before, the answer alone if the question is still in the draft. What was forwarded is the
+// question and answer, not the Bot names.
+function forwardText(from: string, to: string, ask: ChatBotAsk, before: string | undefined) {
+  const answer = ask.state === "answered" && ask.answer ? `${to}'s answer: ${ask.answer}` : ""
   const asked = `${from} asked ${to}: ${ask.question}`
 
-  return ask.state === "answered" && ask.answer
-    ? `${asked}\n\n${to}'s answer: ${ask.answer}`
-    : asked
+  return {
+    text: answer ? `${asked}\n\n${answer}` : asked,
+    whenDrafted: before !== undefined && answer ? { has: asked, use: answer } : undefined,
+  }
 }
 
 export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   const nameOf = useBotNames()
   const put = useComposerPut()
-  const [forwarded, setForwarded] = useState(false)
+  const [before, remember] = useForwarded(ask.id)
   const isMain = useBots().data?.find((b) => b.id === ask.to_bot)?.main_chat === chat
+  const what = `${ask.question}\u0000${ask.state === "answered" ? (ask.answer ?? "") : ""}`
+  const forwarded = before === what
   const asking = chat === ask.from_chat
   // A line in neither chat of the ask is its notice in the asked Bot's main chat (issue #2454).
   const notice = !asking && chat !== ask.work_chat
@@ -62,6 +68,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   // forward: the link goes on to the work chat; otherwise it goes back to the asking chat.
   const forward = asking || notice
   const LinkIcon = forward ? ArrowRight : ArrowLeft
+  const canForward = notice && put && isMain
   const [open, setOpen] = useState(false)
   const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
@@ -98,7 +105,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             </span>
           }
         >
-          {(linkTo || overflows || open || (notice && put)) && (
+          {(linkTo || overflows || open || canForward) && (
             <div className="ms-7.5 flex flex-wrap items-center gap-1 pb-1">
               {(overflows || open) && (
                 <button
@@ -124,15 +131,21 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   {forward && <LinkIcon aria-hidden className="size-3.25" />}
                 </Link>
               )}
-              {notice && put && isMain && (
+              {canForward && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="xs"
                   disabled={forwarded}
                   onClick={() => {
-                    put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask))
-                    setForwarded(true)
+                    const { text, whenDrafted } = forwardText(
+                      nameOf(ask.from_bot),
+                      nameOf(ask.to_bot),
+                      ask,
+                      before,
+                    )
+                    put(text, whenDrafted)
+                    remember(what)
                   }}
                 >
                   <Forward aria-hidden className="size-3.25" />
