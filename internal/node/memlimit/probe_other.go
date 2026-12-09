@@ -29,6 +29,9 @@ func ScopeOf(int) (string, error) { return "", errors.New("cgroups are Linux's")
 // OwnResources is nil off Linux: no cgroup measures the worker (issue #2287).
 func OwnResources() *nodeproto.Resources { return nil }
 
+// TrackOwnResources is nil off Linux: zero overhead when cgroup v2 is unavailable (issue #2287).
+func TrackOwnResources() *ResourceTracker { return nil }
+
 // ScopeOOMKills is never asked off Linux.
 func ScopeOOMKills(string) (int64, error) { return 0, errors.New("cgroups are Linux's") }
 

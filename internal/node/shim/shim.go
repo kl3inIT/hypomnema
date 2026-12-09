@@ -128,8 +128,9 @@ type Exit struct {
 	// until the kernel said it had no child left (ECHILD) before it wrote this record (issue #1705, D1). It is a
 	// diagnostic only: it proves nothing about a process that left the shim's tree.
 	Reaped bool `json:"reaped,omitempty"`
-	// Resources is what the shim's scope, its worker's tree and itself, used over the run, read as the worker ended
-	// (issue #2287); nil outside a scope of its own, or when nothing could be read.
+	// Resources is what the shim's scope, its worker's tree and itself, used over the run (peak working-set memory
+	// sampled from memory.stat and cumulative cpu.stat read as the worker ended, issue #2287); nil outside a scope
+	// of its own, or when nothing could be read.
 	Resources *nodeproto.Resources `json:"resources,omitempty"`
 }
 
@@ -247,12 +248,14 @@ func Main(ctx context.Context, socketDir string) error {
 	stopReaping := reapOrphans(cmd.Process.Pid)
 	defer stopReaping()
 	oom := countOOM(spec.MemoryScope)
+	res := trackResources(spec.MemoryScope)
+	defer res.Stop()
 
 	in := &input{w: stdin}
 	stopping := make(chan string, 1)
 	go accept(ln, in, stopping)
 	finished := make(chan Exit, 1)
-	go func() { finished <- ended(cmd, spec.Bwrap, spec.MemoryScope, oom, stop, out) }()
+	go func() { finished <- ended(cmd, spec.Bwrap, oom, res, stop, out) }()
 
 	select {
 	case exit := <-finished:
@@ -286,15 +289,13 @@ const outputWait = time.Second
 // is killed and reaped to ECHILD, so no process the worker started still writes to its stdout, and the journal gets
 // all that is left in the pipe and is synced. Only then may the record be written: the reader reads one more batch
 // after it.
-func ended(cmd *exec.Cmd, bwrap, scope bool, oom oomCount, stop workerStop, out *output) Exit {
+func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, res *memlimit.ResourceTracker, stop workerStop, out *output) Exit {
 	exit := exitOf(cmd, bwrap, cmd.Wait())
 	exit.OOMKills = oom.since()
 	exit.Reaped = stop.drain()
 	// Read once the tree is drained, so the CPU time of what the worker left behind counts too, and before the shim
 	// exits: the scope's cgroup goes with its last process.
-	if scope {
-		exit.Resources = memlimit.OwnResources()
-	}
+	exit.Resources = res.Finish()
 	return exit.with(out.finish())
 }
 
@@ -433,6 +434,16 @@ func (c oomCount) since() int64 {
 	}
 
 	return 0
+}
+
+// trackResources starts sampling the shim's scope's working-set memory when it runs in a scope of its own; outside
+// one, or off Linux, it returns nil with zero overhead (issue #2287).
+func trackResources(scope bool) *memlimit.ResourceTracker {
+	if !scope {
+		return nil
+	}
+
+	return memlimit.TrackOwnResources()
 }
 
 // input serializes writes to the worker's stdin from every client and deduplicates keyed lines sent with SendOnce
