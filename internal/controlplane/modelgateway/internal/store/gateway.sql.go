@@ -1746,6 +1746,7 @@ const listPerformanceSamples = `-- name: ListPerformanceSamples :many
 SELECT provider, upstream_model, account_id, outcome, duration_ms, ttft_ms, completion_tokens, estimated, cost_micros
 FROM gateway_usage
 WHERE created_at >= ?1 AND model NOT LIKE 'web/%' AND model NOT LIKE 'audio/%' AND model NOT LIKE 'image/%'
+  AND model NOT LIKE 'video/%'
 ORDER BY created_at
 `
 

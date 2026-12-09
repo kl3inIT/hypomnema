@@ -57,7 +57,7 @@ func (q *Queries) FailGeneration(ctx context.Context, arg FailGenerationParams) 
 }
 
 const getGeneration = `-- name: GetGeneration :one
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at FROM video_generations WHERE id = ?1
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations WHERE id = ?1
 `
 
 func (q *Queries) GetGeneration(ctx context.Context, id string) (VideoGeneration, error) {
@@ -88,6 +88,7 @@ func (q *Queries) GetGeneration(ctx context.Context, id string) (VideoGeneration
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.FinishedAt,
+		&i.RequestHash,
 	)
 	return i, err
 }
@@ -95,9 +96,9 @@ func (q *Queries) GetGeneration(ctx context.Context, id string) (VideoGeneration
 const insertGeneration = `-- name: InsertGeneration :exec
 
 INSERT INTO video_generations (id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id,
-                               gateway_key_id, expires_at, created_at, updated_at)
+                               gateway_key_id, request_hash, expires_at, created_at, updated_at)
 VALUES (?1, 'queued', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-        ?10, ?11, ?12, ?12)
+        ?10, ?11, ?12, ?13, ?13)
 `
 
 type InsertGenerationParams struct {
@@ -111,6 +112,7 @@ type InsertGenerationParams struct {
 	RequestedBy  string
 	ChatID       string
 	GatewayKeyID string
+	RequestHash  string
 	ExpiresAt    int64
 	Now          int64
 }
@@ -128,6 +130,7 @@ func (q *Queries) InsertGeneration(ctx context.Context, arg InsertGenerationPara
 		arg.RequestedBy,
 		arg.ChatID,
 		arg.GatewayKeyID,
+		arg.RequestHash,
 		arg.ExpiresAt,
 		arg.Now,
 	)
@@ -198,7 +201,7 @@ func (q *Queries) ListGenerations(ctx context.Context, arg ListGenerationsParams
 }
 
 const listOpenGenerations = `-- name: ListOpenGenerations :many
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at FROM video_generations WHERE state IN ('queued', 'running') ORDER BY created_at, id
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations WHERE state IN ('queued', 'running') ORDER BY created_at, id
 `
 
 func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, error) {
@@ -235,6 +238,7 @@ func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, e
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.FinishedAt,
+			&i.RequestHash,
 		); err != nil {
 			return nil, err
 		}
@@ -249,9 +253,55 @@ func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, e
 	return items, nil
 }
 
+const openGenerationOfRequest = `-- name: OpenGenerationOfRequest :one
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations
+WHERE chat_id = ?1 AND request_hash = ?2 AND state IN ('queued', 'running')
+  AND chat_id <> '' AND request_hash <> ''
+ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+type OpenGenerationOfRequestParams struct {
+	ChatID      string
+	RequestHash string
+}
+
+// The open job of a chat that asked for the same request, the latest when there are several.
+func (q *Queries) OpenGenerationOfRequest(ctx context.Context, arg OpenGenerationOfRequestParams) (VideoGeneration, error) {
+	row := q.db.QueryRowContext(ctx, openGenerationOfRequest, arg.ChatID, arg.RequestHash)
+	var i VideoGeneration
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.Provider,
+		&i.Model,
+		&i.Prompt,
+		&i.Params,
+		&i.TaskID,
+		&i.KeyName,
+		&i.RequestedBy,
+		&i.ChatID,
+		&i.GatewayKeyID,
+		&i.PollFailures,
+		&i.ExpiresAt,
+		&i.Error,
+		&i.Seed,
+		&i.CompletionTokens,
+		&i.DurationS,
+		&i.Resolution,
+		&i.Ratio,
+		&i.FileBytes,
+		&i.Thumbnail,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.RequestHash,
+	)
+	return i, err
+}
+
 const setGenerationPolled = `-- name: SetGenerationPolled :exec
 UPDATE video_generations
-SET state = ?1, expires_at = ?2, poll_failures = 0, updated_at = ?3
+SET state = ?1, expires_at = ?2, poll_failures = 0, error = '', updated_at = ?3
 WHERE id = ?4 AND state IN ('queued', 'running')
 `
 
@@ -262,7 +312,8 @@ type SetGenerationPolledParams struct {
 	ID        string
 }
 
-// A poll that answered: the task's state now, its deadline as the provider says it, and no failed poll in a row.
+// A poll that answered: the task's state now, its deadline as the provider says it, and no failed poll in a row, so
+// no last failure either.
 func (q *Queries) SetGenerationPolled(ctx context.Context, arg SetGenerationPolledParams) error {
 	_, err := q.db.ExecContext(ctx, setGenerationPolled,
 		arg.State,

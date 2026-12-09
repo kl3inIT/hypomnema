@@ -301,6 +301,11 @@ var ToolFamilies = []ToolFamily{
 		Tools: []string{ToolGenerateImage},
 		WhenToUse: "Make or edit an image with generate_image only when an image is asked for, one call an image; " +
 			"to look at an image you have, read its file."},
+	{Name: "video", Description: "Make videos (a Bot only)", Pattern: ToolGenerateVideo,
+		Tools: []string{ToolGenerateVideo},
+		WhenToUse: "Make a short video with generate_video only when a video is asked for. It returns at once with " +
+			"the video's id: end your turn; do not call it again or poll. The video takes minutes; the chat is " +
+			"woken when it is done or failed, with the MEDIA line that sends it."},
 	{Name: "audio", Description: "Turn a recording into text and text into speech", Pattern: "audio_*",
 		Tools: []string{ToolAudioTranscribe, ToolAudioSpeak},
 		WhenToUse: "Turn a recording into text with audio_transcribe, up to 47 MiB. Make a voice file with " +
