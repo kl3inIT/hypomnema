@@ -205,6 +205,9 @@ test("the Studio lists the generated videos and plays one", async ({ page }) => 
   await expect(made).toContainText("Ready")
   await expect(made).toContainText("0:05")
   await expect(made).toContainText(model)
+  // The Bot and date line is not cut short by the model's long name.
+  const footer = made.locator("p", { hasText: generations[0]!.by })
+  expect(await footer.evaluate((p) => p.scrollWidth <= p.clientWidth)).toBe(true)
   await expect(made.locator("img")).toHaveAttribute(
     "src",
     "/api/v1/video/generations/vgen_made/thumbnail.jpg",
