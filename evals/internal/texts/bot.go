@@ -3,6 +3,7 @@ package texts
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,9 +32,20 @@ type Persona struct {
 	Instructions string
 	Memory       []string
 	OwnerMemory  []string
-	// Prompt, when set, is the Bot's real part as `hypomnema bots prompt` prints it, played in place of what the
-	// fields above build: a live run reads it from the control plane, so the persona is measured too.
-	Prompt string
+	// Input, when set, is the Bot's real data as `hypomnema bots prompt --json` prints it, played in place of the
+	// fields above: a live run reads it from the control plane, so the persona is measured too, and renders it with
+	// this checkout's clientcli.FormatBotPrompt and control plane's tools.
+	Input *clientcli.BotPromptInput
+}
+
+// PersonaOf is the persona of what `hypomnema bots prompt --json` printed.
+func PersonaOf(raw []byte) (Persona, error) {
+	var in clientcli.BotPromptInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return Persona{}, fmt.Errorf("decoding the Bot's persona: %w", err)
+	}
+
+	return Persona{Input: &in}, nil
 }
 
 // Hypo stands in for the main Bot's persona in CI. The owner's own lives in the control plane's database and stays
@@ -83,7 +95,9 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 		return "", nil, err
 	}
 
-	if persona.Name != "" {
+	if persona.Input != nil && persona.Input.Name != "" {
+		bot.Name, bot.Instructions = persona.Input.Name, persona.Input.Instructions
+	} else if persona.Name != "" {
 		bot.Name, bot.Instructions = persona.Name, persona.Instructions
 	}
 
@@ -125,8 +139,11 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 		return "", nil, err
 	}
 
-	if persona.Prompt != "" {
-		return rules + "\n\n" + persona.Prompt, tools, nil
+	if persona.Input != nil {
+		in := *persona.Input
+		in.Tools, in.ID, in.Main, in.Group = api.BotTools(ctx, bot), bot.ID, true, false
+
+		return rules + "\n\n" + clientcli.FormatBotPrompt(in), tools, nil
 	}
 
 	appendix := clientcli.FormatBotPrompt(clientcli.BotPromptInput{

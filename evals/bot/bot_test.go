@@ -29,7 +29,7 @@ func TestCases(t *testing.T) {
 	cases, err := evalkit.LoadCases[bot.Case](bot.CasesPath())
 	require.NoError(t, err)
 
-	tx, err := bot.Load(t, "")
+	tx, err := bot.Load(t, nil)
 	require.NoError(t, err)
 
 	controls := 0
@@ -82,8 +82,8 @@ func TestLive(t *testing.T) {
 	cases, err := evalkit.LoadCases[bot.Case](bot.CasesPath())
 	require.NoError(t, err)
 
-	own, err := evalkit.LoadBotPrompt(t.Context(), opts)
-	require.NoError(t, err, "reading the main Bot's own prompt (-bot-prompt)")
+	own, err := evalkit.LoadBotPersona(t.Context(), opts)
+	require.NoError(t, err, "reading the main Bot's own prompt (-bot-persona)")
 
 	tx, err := bot.Load(t, own)
 	require.NoError(t, err)

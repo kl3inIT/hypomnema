@@ -10,7 +10,7 @@ one folder per eval, a runner, cases as data, a README with what it costs, and g
 | `worker` | the worker prompt (`internal/node/runner/prompt.go`, `deploy/profiles/implementer.yaml`) | the `implementer` role's routed models | [worker](worker/README.md) |
 | `reviewer` | the reviewer profile (`deploy/profiles/reviewer.yaml`), the review spec `orchestration.ReviewSpec` writes, and the coordinator's `references/review.md` after it | the `reviewer` role's routed models | [reviewer](reviewer/README.md) |
 | `coordinator` | the coordinator guide (the `hypomnema-coordinator` skill and its references) | the main Bot's model and fallbacks | [coordinator](coordinator/README.md) |
-| `bot` | the Bot prompt: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), the main Bot's own part as `hypomnema bots prompt` prints it (its instructions and memory, read at run time; a stand-in persona in CI), and the tool descriptions the control plane lists | the main Bot's model and fallbacks | [bot](bot/README.md) |
+| `bot` | the Bot prompt: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), the main Bot's own part (its instructions and memory as `hypomnema bots prompt --json` gives them, read at run time and rendered by the checkout's `clientcli.FormatBotPrompt`; a stand-in persona in CI), and the tool descriptions the control plane lists | the main Bot's model and fallbacks | [bot](bot/README.md) |
 | `triage` | the secretary's triage prompt | Claude Code, against the in-process control plane | `internal/controlplane/secretary/eval` |
 
 Each eval imports its text from the code that builds it for production (`evals/internal/texts`), never a copy: a
@@ -32,7 +32,7 @@ HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
 | `-live` | run on models; without it `TestLive` skips |
 | `-model` | the models, `<provider>/<model>`; default: the routed ones, read at run time (`hypomnema roles routing --chains --json` for `worker` and `reviewer`, `hypomnema bots list --json` for `coordinator` and `bot`) |
 | `-routing`, `-bots` | those commands' output saved to a file, for a machine without the CLI's login |
-| `-bot-prompt` | for `bot` and `coordinator`: `hypomnema bots prompt <main Bot>` saved to a file (private: keep it out of Git and delete it after); default: run it |
+| `-bot-persona` | for `bot` and `coordinator`: `hypomnema bots prompt --json <main Bot>` saved to a file (private: keep it out of Git and delete it after); default: run it |
 | `-case` | the cases to run; default: all |
 | `-samples` | samples a case (default 2); a third is taken when two disagree |
 | `-out` | the results file; default `evals/results/<eval>-<time>.json` (ignored by Git) |

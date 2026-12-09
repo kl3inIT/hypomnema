@@ -29,7 +29,7 @@ func TestCases(t *testing.T) {
 	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
 	require.NoError(t, err)
 
-	tx, err := coordinator.Load(t, "")
+	tx, err := coordinator.Load(t, nil)
 	require.NoError(t, err)
 
 	controls := 0
@@ -78,8 +78,8 @@ func TestLive(t *testing.T) {
 	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
 	require.NoError(t, err)
 
-	own, err := evalkit.LoadBotPrompt(t.Context(), opts)
-	require.NoError(t, err, "reading the main Bot's own prompt (-bot-prompt)")
+	own, err := evalkit.LoadBotPersona(t.Context(), opts)
+	require.NoError(t, err, "reading the main Bot's own prompt (-bot-persona)")
 
 	tx, err := coordinator.Load(t, own)
 	require.NoError(t, err)
@@ -95,7 +95,7 @@ func TestSceneShell(t *testing.T) {
 	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
 	require.NoError(t, err)
 
-	tx, err := coordinator.Load(t, "")
+	tx, err := coordinator.Load(t, nil)
 	require.NoError(t, err)
 
 	s := coordinator.Scene(tx, cases[0], 0)

@@ -168,11 +168,16 @@ type Texts struct {
 }
 
 // Load builds the texts with the main Bot's own part of its prompt, own (what
-// `hypomnema bots prompt` prints; a live run reads it), or with the stand-in persona when own is "" (CI).
-func Load(tb testing.TB, own string) (Texts, error) {
+// `hypomnema bots prompt --json` prints; a live run reads it), or with the stand-in persona when own is empty (CI).
+func Load(tb testing.TB, own []byte) (Texts, error) {
 	ctx := tb.Context()
 
-	prompt, tools, err := texts.MainBot(tb, persona(own))
+	p, err := persona(own)
+	if err != nil {
+		return Texts{}, err
+	}
+
+	prompt, tools, err := texts.MainBot(tb, p)
 	if err != nil {
 		return Texts{}, err
 	}
@@ -314,10 +319,10 @@ func Eval(t Texts, cases []Case) evalkit.Eval[Case] {
 	}
 }
 
-func persona(own string) texts.Persona {
-	if own == "" {
-		return texts.Hypo
+func persona(own []byte) (texts.Persona, error) {
+	if len(own) == 0 {
+		return texts.Hypo, nil
 	}
 
-	return texts.Persona{Prompt: own}
+	return texts.PersonaOf(own)
 }

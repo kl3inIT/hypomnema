@@ -856,14 +856,14 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	if boolean(fs, "group") {
-		e.printf("%s", FormatBotPrompt(BotPromptInput{
+		in := BotPromptInput{
 			Tools:        tools.JSON200.Data,
 			Group:        true,
 			Instructions: b.Instructions,
 			GitHubRepos:  botGitHubRepos(*b),
-		}))
+		}
 
-		return nil
+		return e.print(fs, in, func() { e.printf("%s", FormatBotPrompt(in)) })
 	}
 
 	owner, err := readKept(ctx, e, memoryOf{owner: true})
@@ -883,9 +883,7 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	in := botPromptInput(*b, owner, notes.JSON200.Data, tools.JSON200.Data)
 	in.Peers = peerLines(ctx, e, *b)
 
-	e.printf("%s", FormatBotPrompt(in))
-
-	return nil
+	return e.print(fs, in, func() { e.printf("%s", FormatBotPrompt(in)) })
 }
 
 // whoSpeaks is what every Bot is told about who may instruct it (issue #374),
@@ -916,34 +914,35 @@ const whoSpeaks = "## Who is speaking\n\n" +
 
 // BotMemoryNote is one topic note of a Bot's memory directory, listed in its prompt by path, size, and update time.
 type BotMemoryNote struct {
-	Path      string
-	Bytes     int
-	UpdatedAt time.Time
+	Path      string    `json:"path"`
+	Bytes     int       `json:"bytes"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // BotPromptInput holds the fields needed to render a Bot's prompt appendix (instructions, provenance rules,
 // owner/Bot memory, notes, and worker/admin access rules), shared between `hypomnema bots prompt` and
-// `hypomnema gateway router-bench` (issue #2214).
+// `hypomnema gateway router-bench` (issue #2214). `bots prompt --json` prints it, so the evals render a live Bot's
+// own data with their checkout's code (issue #945).
 type BotPromptInput struct {
-	Tools          []string
-	ID             string
-	Name           string
-	Main           bool
-	Group          bool
-	Instructions   string
-	Memory         string
-	MemoryEntries  []string
-	MemoryLimit    int
-	WorkersLimited bool
-	WorkersNames   []string
+	Tools          []string `json:"tools,omitempty"`
+	ID             string   `json:"id,omitempty"`
+	Name           string   `json:"name,omitempty"`
+	Main           bool     `json:"main,omitempty"`
+	Group          bool     `json:"group,omitempty"`
+	Instructions   string   `json:"instructions,omitempty"`
+	Memory         string   `json:"memory,omitempty"`
+	MemoryEntries  []string `json:"memory_entries,omitempty"`
+	MemoryLimit    int      `json:"memory_limit,omitempty"`
+	WorkersLimited bool     `json:"workers_limited,omitempty"`
+	WorkersNames   []string `json:"workers_names,omitempty"`
 	// Peers are the Bots it may ask (issue #2250), each as "name" or "name (department)"; none by default.
-	Peers              []string
-	OwnerMemory        string
-	OwnerMemoryEntries []string
-	OwnerMemoryLimit   int
-	Notes              []BotMemoryNote
+	Peers              []string        `json:"peers,omitempty"`
+	OwnerMemory        string          `json:"owner_memory,omitempty"`
+	OwnerMemoryEntries []string        `json:"owner_memory_entries,omitempty"`
+	OwnerMemoryLimit   int             `json:"owner_memory_limit,omitempty"`
+	Notes              []BotMemoryNote `json:"notes,omitempty"`
 	// GitHubRepos are the only GitHub repositories the Bot's gh reaches (issue #2237); none when it is not limited.
-	GitHubRepos []string
+	GitHubRepos []string `json:"github_repos,omitempty"`
 }
 
 // FormatBotPrompt renders a Bot's prompt appendix using the same logic as `hypomnema bots prompt`.
@@ -1276,6 +1275,7 @@ func botsCommands() []command {
 			summary: "what pi is given about a bot when it starts for a chat: the instructions and the memory",
 			flags: func(fs *flag.FlagSet) {
 				fs.Bool("group", false, "for the chat of a Lark group: without the memory, and saying who writes there")
+				jsonFlag(fs)
 			},
 			run: botsPrompt,
 		},

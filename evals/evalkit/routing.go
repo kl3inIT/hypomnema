@@ -186,25 +186,24 @@ func LoadMainBot(ctx context.Context, path string) (Bot, error) {
 	return Bot{}, fmt.Errorf("no main Bot among %d", len(list.Data))
 }
 
-// LoadBotPrompt is the main Bot's own part of its prompt (its instructions and memory, as the control plane gives it
-// to pi): the file o.BotPrompt, or what `hypomnema bots prompt <main Bot>` prints with this machine's login.
-func LoadBotPrompt(ctx context.Context, o *Options) (string, error) {
-	if o.BotPrompt != "" {
-		raw, err := os.ReadFile(o.BotPrompt)
-
-		return string(raw), err
+// LoadBotPersona is the main Bot's own data its prompt is rendered from (its instructions and memory, as the control
+// plane gives them to pi), as JSON: the file o.BotPersona, or what `hypomnema bots prompt --json <main Bot>` prints
+// with this machine's login. The eval renders it with its checkout's code, so a change to the renderer is measured.
+func LoadBotPersona(ctx context.Context, o *Options) ([]byte, error) {
+	if o.BotPersona != "" {
+		return os.ReadFile(o.BotPersona)
 	}
 
 	b, err := LoadMainBot(ctx, o.Bots)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	//nolint:gosec // fixed command, the person running the eval's own client
-	raw, err := exec.CommandContext(ctx, "hypomnema", "bots", "prompt", b.ID).Output()
+	raw, err := exec.CommandContext(ctx, "hypomnema", "bots", "prompt", "--json", b.ID).Output()
 	if err != nil {
-		return "", fmt.Errorf("reading hypomnema bots prompt %s: %w", b.ID, err)
+		return nil, fmt.Errorf("reading hypomnema bots prompt --json %s: %w", b.ID, err)
 	}
 
-	return string(raw), nil
+	return raw, nil
 }

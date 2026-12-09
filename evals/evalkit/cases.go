@@ -23,7 +23,7 @@ type Options struct {
 	Out         string
 	Routing     string
 	Bots        string
-	BotPrompt   string
+	BotPersona  string
 	Judge       string
 	Steps       int
 	Concurrency int
@@ -62,8 +62,8 @@ func Flags(fs *flag.FlagSet) *Options {
 	fs.StringVar(&o.Out, "out", "", "where to write the results; default: evals/results/<eval>-<time>.json")
 	fs.StringVar(&o.Routing, "routing", "", "`hypomnema roles routing --chains --json` saved to a file; default: run it")
 	fs.StringVar(&o.Bots, "bots", "", "`hypomnema bots list --json` saved to a file; default: run it")
-	fs.StringVar(&o.BotPrompt, "bot-prompt", "",
-		"`hypomnema bots prompt <main Bot>` saved to a file (private: keep it out of Git); default: run it")
+	fs.StringVar(&o.BotPersona, "bot-persona", "",
+		"`hypomnema bots prompt --json <main Bot>` saved to a file (private: keep it out of Git); default: run it")
 	fs.StringVar(&o.Judge, "judge", "claude-subscription/claude-sonnet-5-5", "the judge model, <provider>/<model>")
 	fs.IntVar(&o.Steps, "steps", 0, "model turns a run may take; default: the eval's")
 	fs.IntVar(&o.Concurrency, "concurrency", 4, "runs at the same time")
