@@ -52,8 +52,9 @@ func limitedText(failed string) (string, bool) {
 		return "", false
 	}
 
-	return "the model is limited until " + time.Unix(secs, 0).UTC().Format("2006-01-02 15:04") + " UTC; ask again after it.",
-		true
+	until := time.Unix(secs, 0).UTC().Format("2006-01-02 15:04")
+
+	return "the model is limited until " + until + " UTC; ask again after it.", true
 }
 
 // Store is what the follower keeps of the asks and their chats (orchestration.Service).
