@@ -36,6 +36,9 @@ type fakeArk struct {
 	refuse map[string]int
 	// createDelay holds each create that long before it is taken.
 	createDelay time.Duration
+	// createStarted, when non-nil, is closed on the first create; createRelease, when non-nil, blocks create until closed.
+	createStarted chan struct{}
+	createRelease chan struct{}
 	// tasks are each task's answer, by id; getStatus, when set, answers every poll with it.
 	tasks     map[string]map[string]any
 	getStatus int
@@ -66,6 +69,17 @@ func newFakeArk(t *testing.T) *fakeArk {
 }
 
 func (a *fakeArk) create(w http.ResponseWriter, r *http.Request) {
+	if a.createStarted != nil {
+		select {
+		case a.createStarted <- struct{}{}:
+		default:
+		}
+	}
+
+	if a.createRelease != nil {
+		<-a.createRelease
+	}
+
 	time.Sleep(a.createDelay)
 
 	a.mu.Lock()

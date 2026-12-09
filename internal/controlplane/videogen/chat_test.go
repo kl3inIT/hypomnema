@@ -1,6 +1,7 @@
 package videogen_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -60,6 +61,53 @@ func TestARepeatReturnsTheOpenJob(t *testing.T) {
 	after := ask("chat-1", "a cat surfing", frame("png-1"))
 	assert.NotEqual(t, first.ID, after.ID, "an ended job is not answered again")
 	assert.False(t, after.Repeat)
+}
+
+// Scenario (issue #2489): a duplicate request waiting on hold stops immediately when its context is canceled instead
+// of waiting for the first request's Ark call to finish, and releases its lock reference cleanly.
+func TestACanceledDuplicateStopsWaitingForTheLock(t *testing.T) {
+	w := newWorld(t, oneKey(), videogen.Settings{})
+	w.ark.createStarted = make(chan struct{}, 1)
+	w.ark.createRelease = make(chan struct{})
+
+	req := videogen.Request{Prompt: "a cat surfing", By: "bot_1", ChatID: "chat-1"}
+
+	firstDone := make(chan videogen.Job, 1)
+	firstErr := make(chan error, 1)
+
+	go func() {
+		j, err := w.svc.Generate(t.Context(), req)
+		firstErr <- err
+		firstDone <- j
+	}()
+
+	<-w.ark.createStarted
+
+	dupCtx, cancel := context.WithCancel(t.Context())
+	dupErr := make(chan error, 1)
+
+	go func() {
+		_, err := w.svc.Generate(dupCtx, req)
+		dupErr <- err
+	}()
+
+	cancel()
+
+	select {
+	case err := <-dupErr:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled duplicate request kept waiting on the in-flight lock")
+	}
+
+	close(w.ark.createRelease)
+	require.NoError(t, <-firstErr)
+	first := <-firstDone
+
+	again, err := w.svc.Generate(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, again.ID)
+	assert.True(t, again.Repeat)
 }
 
 // Scenario: issue #2474, row 4: OnDone is told of each job once, when it ends: one that succeeded, after its file is

@@ -421,3 +421,39 @@ func TestTheStudioListsTheGeneratedVideos(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode(), name)
 	}
 }
+
+// Scenario (issue #2489): GetVideoGeneration answers the Bot's name in requested_by, as the Studio list does,
+// and falls back to the stored caller for non-Bot callers or Bots deleted since.
+func TestGetVideoGenerationResolvesBotName(t *testing.T) {
+	t.Parallel()
+
+	w, _, _, owner := studioWorld(t)
+	w.withGenerated()
+
+	main, err := w.svc.GetBot(t.Context(), orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	botID := "vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	ownerID := "vgen_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	goneID := "vgen_cccccccccccccccccccccccccc"
+
+	w.seedGenerated(
+		generatedRow{id: botID, state: "succeeded", prompt: "A cat surfing", by: main.ID, at: studioStart},
+		generatedRow{id: ownerID, state: "running", prompt: "A drone", by: "owner", at: studioStart},
+		generatedRow{id: goneID, state: "queued", prompt: "A kite", by: "bot_gone", at: studioStart},
+	)
+
+	for _, tc := range []struct {
+		id, wantBy string
+	}{
+		{botID, main.Name},
+		{ownerID, "owner"},
+		{goneID, "bot_gone"},
+	} {
+		resp, err := owner.GetVideoGenerationWithResponse(t.Context(), tc.id)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode(), tc.id)
+		require.NotNil(t, resp.JSON200)
+		assert.Equal(t, tc.wantBy, resp.JSON200.RequestedBy, tc.id)
+	}
+}

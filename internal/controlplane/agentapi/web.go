@@ -63,8 +63,14 @@ var toolsOf = map[string][]string{
 // `agents` server's generate_image (server/drivers/pi-mcp-servers.ts) and
 // send_voice_note (agents-catalog.ts:497). A Routine's script, which has no
 // MCP, keeps `hypomnema web`, `hypomnema image` and `hypomnema audio`.
-var botTools = slices.Concat([]string{toolWebSearch, toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe,
-	toolSpeak}, museTools, []string{agenttool.ToolListenSearch})
+var (
+	botTools = slices.Concat([]string{toolWebSearch, toolWebFetch, agenttool.ToolGenerateImage, toolTranscribe,
+		toolSpeak}, museTools, []string{agenttool.ToolListenSearch})
+	// botChatTools adds chat-only gateway tools to botTools: generate_video wakes the chat that asked when its
+	// video is done, so only a Bot's pi gets it, not the owner's direct token.
+	botChatTools = slices.Insert(slices.Clone(botTools), slices.Index(botTools, agenttool.ToolGenerateImage)+1,
+		agenttool.ToolGenerateVideo)
+)
 
 const (
 	toolWebSearch  = agenttool.ToolWebSearch
@@ -128,9 +134,7 @@ func (s *Server) gatewayTools(ctx context.Context, a agent) []string {
 
 		named = toolsOf[runtime]
 	case a.chatID != "":
-		// generate_video wakes the chat that asked when its video is done: a Bot's pi's alone.
-		named = slices.Insert(slices.Clone(botTools), slices.Index(botTools, agenttool.ToolGenerateImage)+1,
-			agenttool.ToolGenerateVideo)
+		named = botChatTools
 	case a.owner:
 		named = botTools
 	default:

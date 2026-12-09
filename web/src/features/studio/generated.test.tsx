@@ -146,6 +146,27 @@ test("a generated video's card shows its first frame, prompt, model, length and 
   expect(router.state.location.pathname).toBe("/studio/generated/vgen_made")
 })
 
+test("the Studio table view shows a generated video's model and failure error", async () => {
+  const user = userEvent.setup()
+  serve(() => json({ data: [made, failed] }))
+  renderAt("/studio")
+
+  try {
+    await screen.findByRole("article", { name: "A cat surfing at sunset" })
+    await user.click(screen.getByRole("button", { name: "table" }))
+
+    const rows = screen.getAllByTestId("studio-item")
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent("A cat surfing at sunset")
+    expect(rows[0]).toHaveTextContent("ep-20261026142005-2gr72")
+    expect(rows[1]).toHaveTextContent("A crowd at a concert")
+    expect(rows[1]).toHaveTextContent("ep-20261026142005-2gr72")
+    expect(rows[1]).toHaveTextContent("the video may contain sensitive content")
+  } finally {
+    localStorage.clear()
+  }
+})
+
 test("the kind Generated asks the server for them alone, and says when there are none", async () => {
   const user = userEvent.setup()
   const asked = serve((_, query) => json({ data: query.get("kind") === "generated" ? [] : [made] }))

@@ -372,6 +372,14 @@ function StudioTable({ items }: { items: StudioItem[] }) {
                 >
                   {item.title}
                 </ItemLink>
+                {item.error && (
+                  <p
+                    className="mt-0.5 max-w-64 truncate text-xs text-destructive"
+                    title={item.error}
+                  >
+                    {item.error}
+                  </p>
+                )}
               </TableCell>
               <TableCell>
                 <span className="flex items-center gap-1.5">
@@ -381,6 +389,14 @@ function StudioTable({ items }: { items: StudioItem[] }) {
                     <span className="text-muted-foreground">· {sourceName(item.source)}</span>
                   )}
                 </span>
+                {item.model && (
+                  <span
+                    className="block max-w-48 truncate text-xs text-muted-foreground"
+                    title={item.model}
+                  >
+                    {item.model}
+                  </span>
+                )}
               </TableCell>
               <TableCell>
                 <StateChip item={item} />
