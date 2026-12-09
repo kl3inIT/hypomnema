@@ -258,8 +258,9 @@ func OOMKills(events []byte) (int64, error) {
 
 // ScopeWorkingSet is the non-cache working-set memory of a cgroup v2 directory now: inactive_anon + active_anon +
 // unevictable from memory.stat (Koordinator's MemoryStatRaw.Usage at pkg/koordlet/util/system/cgroup.go:68-71 and
-// cgroup2.go:185-234; matches Kubernetes VPA's container_memory_working_set_bytes at
-// pkg/recommender/config/config.go:149). Exists on every cgroup v2 kernel, including 5.15, unlike memory.peak.
+// cgroup2.go:185-234, matching SliceUsage; VPA's recommender likewise sizes from working-set rather than total
+// page-cache usage at pkg/recommender/config/config.go:149). Exists on every cgroup v2 kernel, including 5.15,
+// unlike memory.peak.
 func ScopeWorkingSet(dir string) (int64, error) {
 	memStat, err := os.ReadFile(filepath.Join(dir, "memory.stat")) //nolint:gosec // the kernel's file
 	if err != nil {
@@ -317,7 +318,8 @@ func ScopeResources(dir string) *nodeproto.Resources {
 const DefaultSampleInterval = time.Second
 
 // ResourceTracker periodically samples a cgroup v2 directory's working-set memory (inactive_anon + active_anon +
-// unevictable from memory.stat) while a worker runs, and reports the peak working-set alongside cpu.stat when the
+// unevictable from memory.stat) while a worker runs, and reports the peak observed working-set (at the sampling
+// interval, plus initial and final reads; brief spikes between ticks can be missed) alongside cpu.stat when the
 // worker ends (issue #2287). A nil receiver is a safe no-op.
 type ResourceTracker struct {
 	dir      string

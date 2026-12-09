@@ -21,9 +21,8 @@ func (nopSyncWriter) Sync() error                 { return nil }
 
 // Scenario (issue #2287): shim.ended reports the peak working-set memory sampled while the worker ran (excluding
 // page cache) together with cpu.stat read after the worker exits, and reports nil when no tracker is active.
+// Not parallel: startWorker/stop.drain kills and reaps child processes of the test process on Linux.
 func TestEndedReportsWorkingSetPeakAndCPUTime(t *testing.T) {
-	t.Parallel()
-
 	n := func(v int64) *int64 { return &v }
 	assert.Nil(t, trackResources(false), "no tracker outside a memory scope")
 
@@ -75,9 +74,8 @@ func TestEndedReportsWorkingSetPeakAndCPUTime(t *testing.T) {
 	}, exit.Resources)
 }
 
+// Not parallel: startWorker/stop.drain kills and reaps child processes of the test process on Linux.
 func TestEndedWithNilTrackerLeavesResourcesNil(t *testing.T) {
-	t.Parallel()
-
 	workDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, "exit-orphan"), nil, 0o600))
 

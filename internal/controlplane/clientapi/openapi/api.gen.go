@@ -6253,7 +6253,7 @@ type Dispatch struct {
 	Handoff *bool  `json:"handoff,omitempty"`
 	Id      string `json:"id"`
 
-	// MemoryPeakBytes The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+	// MemoryPeakBytes Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon + unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS, Windows), for a node before #2287, and while the worker runs.
 	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
 	Model           *string `json:"model,omitempty"`
 	NodeId          string  `json:"node_id"`

@@ -1192,8 +1192,8 @@ type Stopped struct {
 }
 
 // Resources is what a worker's scope used over its run, read from its cgroup v2 (issue #2287): peak working-set
-// memory (inactive_anon + active_anon + unevictable from memory.stat, excluding reclaimable page cache, matching
-// Kubernetes VPA's container_memory_working_set_bytes and working on every cgroup v2 kernel including 5.15), and
+// memory observed over the run (inactive_anon + active_anon + unevictable from memory.stat, sampled every 1 s plus
+// initial/final reads, excluding reclaimable page cache and working on every cgroup v2 kernel including 5.15), and
 // cpu.stat's usage_usec, user_usec and system_usec read as the worker ended. A value the node could not read (no
 // scope of its own, macOS, Windows) is left out, never guessed. A node before issue #2287 sends none, and a control
 // plane before it ignores it.
