@@ -1350,6 +1350,32 @@ func TestTheOwnerChoosesAChatsModel(t *testing.T) {
 	forbidden, err := pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Model: &luna})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
+
+	// The owner renames the chat (issue #2455); the model stays, a refusal is 400, and a Bot's token is 403.
+	title := " Book the flights "
+	renamed, err := owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, renamed.StatusCode(), string(renamed.Body))
+	assert.Equal(t, "Book the flights", renamed.JSON200.Title)
+
+	reserved := "Lark: Ann"
+	refused, err = owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &reserved})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
+
+	// A title with a model the server refuses changes neither.
+	partly := "Partly applied"
+	refused, err = owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &partly, Effort: &huge})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
+
+	same, err := owner.GetChatWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "Book the flights", same.JSON200.Title, "a refused change leaves the title")
+
+	forbidden, err = pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
 }
 
 // Scenario: the owner sends a message with files uploaded into the Bot's folder (issue #343). The answer and the

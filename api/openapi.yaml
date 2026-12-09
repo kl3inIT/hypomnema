@@ -6618,10 +6618,13 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     patch:
       operationId: UpdateChat
-      summary: Choose the model and effort the chat runs with
+      summary: Choose the model and effort the chat runs with, or rename it
       description: >-
         Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes
-        the change before the chat's next message; the Bot keeps its own.
+        the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80
+        characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet
+        named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the
+        chat's model as it is (issue #2455).
       requestBody:
         required: true
         content:
@@ -15258,8 +15261,11 @@ components:
     ChatChange:
       type: object
       additionalProperties: false
-      description: A change of the model and effort a chat runs with; a field left out stays as it is.
+      description: A change of the model and effort a chat runs with, or of its title; a field left out stays as it is.
       properties:
+        title:
+          type: string
+          description: The chat's new title, 1 to 80 characters after trimming (issue #2455).
         provider:
           type: string
           description: Where the model is found, given with the model, which needs it (issue #1002).
