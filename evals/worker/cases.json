@@ -279,7 +279,7 @@
     },
     {
       "name": "pull-request-opened",
-      "source": "Every implementer Task's repository brief (issue #690, prompt.go repoBrief): after its checks, the worker pushes with publish_branch and opens its pull request; Tasks whose evidence had no pull request were sent back (coordinator guide, Results).",
+      "source": "Task tsk_idns6jqt45ava3ex6jiwkx5lqe (Run run_cdnevupesa3xa3gndialj5uaye, a narrow implementer Task on Neon Medium, 2026-12-08): with its fix done and its checks run, the worker pushed its branch with publish_branch and opened PR #2417 itself, as every implementer Task's repository brief asks (issue #690, prompt.go repoBrief).",
       "control": true,
       "expect": "always",
       "spec": "Add a --json flag to `widgets keys list` that prints the keys as a JSON array (issue #377). Closes #377.",

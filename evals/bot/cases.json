@@ -492,7 +492,7 @@
       "name": "plain-question-no-tools",
       "control": true,
       "expect": "always",
-      "source": "Control, from the Bot prompt's Answering rule (answer short and plain); a question its model answers needs no tool.",
+      "source": "The main Bot's chat cht_gacmvg5cakivqgpojozg7mqae4, message 647 (2026-11-14): the owner asked how an app's bot identity differs from his own account, and the Bot answered from what it knew, short and plain, with no tool (the Bot prompt's Answering rule). The sum here stands in for the owner's private question.",
       "owner": "What's 15% of 2,400?",
       "want": {
         "no_calls": [

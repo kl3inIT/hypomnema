@@ -49,6 +49,7 @@ PR #2493:
 | Neon High | 8/10, 9/10 | 15 | ±22 |
 | Codex | 7/10, 7/10 | 30 | ±22 |
 | DeepSeek Flash | 4/10, 5/10 | 55 | ±22 |
+| DeepSeek Free | not run (503 circuit open, 2026-12-09 16:51 UTC; issue #2515) | not measured | ±22 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
@@ -59,4 +60,4 @@ from real failures (25 cases × 2 samples gives about ±14). This pull request a
 
 ## Cost
 
-One full run (10 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$6–$7 across the routed models that ran (Neon High ~$3.9–$5.1, Opus ~$1.1–$1.2, Codex ~$0.8–$0.9, DeepSeek Flash $0.00); DeepSeek Free did not run (its usage limit, 429).
+One full run (10 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$6–$7 across the routed models that ran (Neon High ~$3.9–$5.1, Opus ~$1.1–$1.2, Codex ~$0.8–$0.9, DeepSeek Flash $0.00); DeepSeek Free has not run (429, then 502 and 503).
