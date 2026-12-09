@@ -109,9 +109,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
   Channel, Routine run, read run or work chat) and only with the Bots on its list (`bots.peers`: empty by default,
   NULL for every Bot; only the owner changes it).
 - **The work chat.** One per (asking chat × asked Bot), marked `chats.consult = 1` for good, never the asked Bot's main
-  chat, hidden from the sidebar and from `chat_search`, except that the asked Bot's main chat searches its own
-  work chats (issue #2454; `ListConsultChatsOfBot`, `scopeOf`): not its other chats, not a work chat looking at another,
-  and never the recall. Another Bot's words reach the main chat as search results, marked as data (`Chat.work`). The asked Bot only reads there
+  chat, hidden from the sidebar (`Chat.work`) and from `chat_search`, except that the asked Bot's main chat searches
+  and scrolls its own work chats (issue #2454; `ListConsultChatsOfBot`, `scopeOf` in `orchestration/chatsearch.go`):
+  not its other chats, not another Bot's main chat, and never the recall. A hit there is the asked Bot's own answer
+  (`where` says so); the asking Bot's question line is system text, never indexed (migration 00177), and shows only
+  when a hit is scrolled, its speaker the asking Bot by name (`askerOf`). The asked Bot only reads there
   (`agenttool.ConsultAllows`, checked at listing, at call and in pi's `--consult` flags). While the ask is open the
   owner's input is refused (`SendOwnerMessage`); Stop and compaction still work.
 - **The ask's end.** `botasks.Follower` settles a pending ask on events and once a minute, from the store: question

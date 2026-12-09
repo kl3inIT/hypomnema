@@ -729,3 +729,52 @@ func TestChatAroundLeavesOutTheOwnersAskLines(t *testing.T) {
 		assert.Equal(t, []string{"Before the question.", "After the question."}, texts, "read from %s", from)
 	}
 }
+
+// Scenario (issue #2454): scrolling a work chat is for its Bot's main chat alone, and the question line there is
+// labeled by the Bot that asked, never the control plane.
+func TestAWorkChatScrollsFromTheMainChatAndNamesTheAskingBot(t *testing.T) {
+	t.Parallel()
+
+	s, asker, asked, chat := asks(t)
+	ctx := t.Context()
+
+	main, err := s.CreateChat(ctx, asked.ID, "")
+	require.NoError(t, err)
+	_, err = s.SetMainChat(ctx, asked.ID, main.ID)
+	require.NoError(t, err)
+
+	other, err := s.CreateChat(ctx, asked.ID, "")
+	require.NoError(t, err)
+
+	askerMain, err := s.SetMainChat(ctx, asker.ID, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, chat.ID, askerMain.MainChat)
+
+	ask, _, err := s.AskBot(ctx, chat.ID, asked.ID, "Q?")
+	require.NoError(t, err)
+	answer, err := s.AddChatMessage(ctx, ask.WorkChat, ChatCoordinator, "The marmot answer.")
+	require.NoError(t, err)
+
+	win, err := s.ChatAround(ctx, main.ID, ask.WorkChat, answer.Seq, 10)
+	require.NoError(t, err)
+
+	var asked1 bool
+
+	for _, l := range win.Lines {
+		if strings.Contains(l.Text, "<bot_question") {
+			asked1 = true
+
+			assert.Equal(t, "the Bot "+asker.Name+" that asked", l.Speaker)
+		}
+	}
+
+	assert.True(t, asked1, "the question is read around the answer")
+
+	_, err = s.ChatAround(ctx, other.ID, ask.WorkChat, answer.Seq, 10)
+	require.ErrorIs(t, err, ErrNotFound, "not from another chat of the Bot")
+
+	_, err = s.ChatAround(ctx, chat.ID, ask.WorkChat, answer.Seq, 10)
+	require.ErrorIs(t, err, ErrNotFound, "not from the asking Bot's main chat")
+
+	assert.Empty(t, searched(t, s, chat.ID, "marmot"), "the asking Bot's main chat does not find it")
+}

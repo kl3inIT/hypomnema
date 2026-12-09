@@ -23,8 +23,9 @@ import (
 // limits and word rules are adapted from OpenMausBot under the Apache License 2.0 (third_party/openmausbot/NOTICE).
 // Both read the index the chat_search migration keeps.
 //
-// A Bot reads only its own chats with the owner: its main chat, its Inbox items' chats and its other chats, never a
-// Routine's, a Lark chat or another Bot's (ListOwnerChatsOfBot). A Lark chat, where people other than the owner may
+// A Bot reads its own chats with the owner: its main chat, its Inbox items' chats and its other chats, never a
+// Routine's, a Lark chat or another Bot's (ListOwnerChatsOfBot). Its main chat's search and scroll also read the work
+// chats where other Bots asked it (ListConsultChatsOfBot, issue #2454); the recall never does. A Lark chat, where people other than the owner may
 // read the answer, a group's or a person's direct one, searches only itself and recalls nothing, as OpenMausBot never
 // pulls a private chat into a room (recall.ts recallRooms).
 
@@ -340,10 +341,12 @@ func (s *Service) ChatAround(ctx context.Context, chatID, chat string, around in
 			text = cutRunes(text, limit)
 		}
 
-		w.Lines = append(w.Lines, ChatLine{
-			Seq: r.Seq, At: millis(r.CreatedAt),
-			Speaker: speakerOf(r.Role, r.SenderID.Valid, r.SenderName.String, r.Recall.Valid), Text: text,
-		})
+		speaker := speakerOf(r.Role, r.SenderID.Valid, r.SenderName.String, r.Recall.Valid)
+		if asker, ok := askerOf(r.Role, r.Text); ok && !r.Recall.Valid {
+			speaker = asker
+		}
+
+		w.Lines = append(w.Lines, ChatLine{Seq: r.Seq, At: millis(r.CreatedAt), Speaker: speaker, Text: text})
 	}
 
 	return w, nil
@@ -461,6 +464,23 @@ func cleanPassage(text string) string {
 	}
 
 	return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return l == "" }), " … ")
+}
+
+// askerOf says who wrote a work chat's question line, which the control plane only delivers: the asking Bot, by the
+// name questionText put in its tag, so that a scroll never shows another Bot's words as the control plane's.
+func askerOf(role, text string) (string, bool) {
+	const open = `<bot_question from="`
+
+	if role != string(ChatSystem) || !strings.HasPrefix(text, open) {
+		return "", false
+	}
+
+	name, _, ok := strings.Cut(text[len(open):], `">`)
+	if !ok || name == "" {
+		return "another Bot (a question put to you)", true
+	}
+
+	return "the Bot " + name + " that asked", true
 }
 
 // speakerOf is who wrote a row, as the Bot reads it: the owner, a person by name, the Bot itself.
