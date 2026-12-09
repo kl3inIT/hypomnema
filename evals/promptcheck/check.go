@@ -1,6 +1,6 @@
 // Command promptcheck verifies that a pull request changing Hypomnema's prompt surface carries an eval result in its
-// Verification section (issue #2517, #945 piece 2). Comment-only diffs and edits to internal/controlplane/clientcli/bots.go
-// outside FormatBotPrompt and its helpers are exempt.
+// Verification section (issue #2517, #945 piece 2). Comment-only diffs, non-prompt code in bots.go, agenttool files
+// outside their prompt/guide text, and agentapi code outside tool descriptions and input schemas are exempt.
 package main
 
 import (
@@ -30,12 +30,23 @@ type Result struct {
 	Message string
 }
 
+const (
+	botsFilePath            = "internal/controlplane/clientcli/bots.go"
+	agenttoolCatalogPath    = "internal/shared/agenttool/catalog.go"
+	agenttoolGuidePath      = "internal/shared/agenttool/guide.go"
+	agenttoolServerGuide    = "internal/shared/agenttool/serverguide.go"
+	agenttoolSwitchesPath   = "internal/shared/agenttool/switches.go"
+	agenttoolMemoryPath     = "internal/shared/agenttool/memory.go"
+	agentapiDirPrefix       = "internal/controlplane/agentapi/"
+	deployProfilesDirPrefix = "deploy/profiles/"
+)
+
 var agenttoolPromptFiles = map[string]bool{
-	"internal/shared/agenttool/catalog.go":     true,
-	"internal/shared/agenttool/guide.go":       true,
-	"internal/shared/agenttool/serverguide.go": true,
-	"internal/shared/agenttool/switches.go":    true,
-	"internal/shared/agenttool/memory.go":      true,
+	agenttoolCatalogPath:  true,
+	agenttoolGuidePath:    true,
+	agenttoolServerGuide:  true,
+	agenttoolSwitchesPath: true,
+	agenttoolMemoryPath:   true,
 }
 
 var botPromptDecls = map[string]bool{
@@ -48,7 +59,10 @@ var botPromptDecls = map[string]bool{
 	"whoSpeaks":             true,
 }
 
-const botsFilePath = "internal/controlplane/clientcli/bots.go"
+var memoryPromptDecls = map[string]bool{
+	"MemoryDates": true,
+	"MemoryUsage": true,
+}
 
 // isPromptSurfacePath reports whether repo-relative path p belongs to the prompt surface.
 func isPromptSurfacePath(p string) bool {
@@ -60,7 +74,8 @@ func isPromptSurfacePath(p string) bool {
 	switch {
 	case p == "internal/node/runner/prompt.go":
 		return true
-	case strings.HasPrefix(p, "deploy/profiles/"):
+	case strings.HasPrefix(p, deployProfilesDirPrefix) &&
+		(strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")):
 		return true
 	case p == "deploy/coordinator/AGENTS.md":
 		return true
@@ -68,7 +83,7 @@ func isPromptSurfacePath(p string) bool {
 		return true
 	case agenttoolPromptFiles[p]:
 		return true
-	case strings.HasPrefix(p, "internal/controlplane/agentapi/") && strings.HasSuffix(p, ".go"):
+	case strings.HasPrefix(p, agentapiDirPrefix) && strings.HasSuffix(p, ".go"):
 		return true
 	case p == botsFilePath:
 		return true
@@ -78,7 +93,8 @@ func isPromptSurfacePath(p string) bool {
 }
 
 // touchesPromptSurface reports whether changing repo-relative file p from base to head modifies the prompt surface
-// (not comments only, and for bots.go only FormatBotPrompt and its helpers).
+// (not comments only; scoped to FormatBotPrompt in bots.go, WhenToUse/memory prompt text in agenttool, and tool
+// descriptions/schemas in agentapi).
 func touchesPromptSurface(p string, base, head []byte) bool {
 	p = path.Clean(strings.TrimPrefix(p, "./"))
 	if !isPromptSurfacePath(p) {
@@ -89,8 +105,15 @@ func touchesPromptSurface(p string, base, head []byte) bool {
 		return false
 	}
 
-	if p == botsFilePath {
-		return botPromptChanged(base, head)
+	switch {
+	case p == botsFilePath:
+		return namedDeclsChanged(p, base, head, botPromptDecls)
+	case p == agenttoolMemoryPath:
+		return namedDeclsChanged(p, base, head, memoryPromptDecls)
+	case p == agenttoolCatalogPath || p == agenttoolSwitchesPath:
+		return fieldExprsChanged(p, base, head, "WhenToUse")
+	case strings.HasPrefix(p, agentapiDirPrefix) && strings.HasSuffix(p, ".go"):
+		return agentAPIToolDescriptionsChanged(p, base, head)
 	}
 
 	switch strings.ToLower(path.Ext(p)) {
@@ -230,9 +253,9 @@ func markdownCommentOnly(base, head []byte) bool {
 	return slices.Equal(stripMarkdownComments(base), stripMarkdownComments(head))
 }
 
-func botPromptChanged(base, head []byte) bool {
-	baseDecls, okBase := extractBotPromptDecls(base)
-	headDecls, okHead := extractBotPromptDecls(head)
+func namedDeclsChanged(filename string, base, head []byte, names map[string]bool) bool {
+	baseDecls, okBase := extractNamedDecls(filename, base, names)
+	headDecls, okHead := extractNamedDecls(filename, head, names)
 	if !okBase || !okHead {
 		return true
 	}
@@ -240,9 +263,13 @@ func botPromptChanged(base, head []byte) bool {
 	return !reflect.DeepEqual(baseDecls, headDecls)
 }
 
-func extractBotPromptDecls(src []byte) (map[string]string, bool) {
+func extractNamedDecls(filename string, src []byte, names map[string]bool) (map[string]string, bool) {
+	if len(src) == 0 {
+		return map[string]string{}, true
+	}
+
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, botsFilePath, src, 0)
+	file, err := parser.ParseFile(fset, filename, src, 0)
 	if err != nil {
 		return nil, false
 	}
@@ -252,7 +279,7 @@ func extractBotPromptDecls(src []byte) (map[string]string, bool) {
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
-			if d.Recv == nil && botPromptDecls[d.Name.Name] {
+			if d.Recv == nil && names[d.Name.Name] {
 				out[d.Name.Name] = formatASTNode(fset, d)
 			}
 		case *ast.GenDecl:
@@ -263,7 +290,7 @@ func extractBotPromptDecls(src []byte) (map[string]string, bool) {
 				}
 
 				for _, name := range vs.Names {
-					if botPromptDecls[name.Name] {
+					if names[name.Name] {
 						out[name.Name] = formatASTNode(fset, vs)
 					}
 				}
@@ -272,6 +299,377 @@ func extractBotPromptDecls(src []byte) (map[string]string, bool) {
 	}
 
 	return out, true
+}
+
+func fieldExprsChanged(filename string, base, head []byte, fieldName string) bool {
+	baseExprs, okBase := extractFieldExprs(filename, base, fieldName)
+	headExprs, okHead := extractFieldExprs(filename, head, fieldName)
+	if !okBase || !okHead {
+		return true
+	}
+
+	return !slices.Equal(baseExprs, headExprs)
+}
+
+func extractFieldExprs(filename string, src []byte, fieldName string) ([]string, bool) {
+	if len(src) == 0 {
+		return nil, true
+	}
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, false
+	}
+
+	var out []string
+
+	ast.Inspect(file, func(n ast.Node) bool {
+		kv, ok := n.(*ast.KeyValueExpr)
+		if !ok {
+			return true
+		}
+
+		if key, ok := kv.Key.(*ast.Ident); ok && key.Name == fieldName {
+			out = append(out, formatASTNode(fset, kv.Value))
+		}
+
+		return true
+	})
+
+	return out, true
+}
+
+func agentAPIToolDescriptionsChanged(filename string, base, head []byte) bool {
+	baseDescs, okBase := extractAgentAPIToolDescriptions(filename, base)
+	headDescs, okHead := extractAgentAPIToolDescriptions(filename, head)
+	if !okBase || !okHead {
+		return true
+	}
+
+	return !slices.Equal(baseDescs, headDescs)
+}
+
+// extractAgentAPIToolDescriptions extracts the AST of every BrowserTool Description and InputSchema expression in an
+// agentapi file, along with the local bindings, same-file helpers, and non-Server receiver package vars they reference,
+// plus any JSON schema "description" map entries.
+func extractAgentAPIToolDescriptions(filename string, src []byte) ([]string, bool) {
+	if len(src) == 0 {
+		return nil, true
+	}
+
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, 0)
+	if err != nil {
+		return nil, false
+	}
+
+	pkgDecls, pkgVarsByType := indexPkgDecls(file)
+
+	var (
+		out        []string
+		visitedPkg = make(map[string]bool)
+	)
+
+	for _, decl := range file.Decls {
+		lits := findBrowserToolLits(decl)
+		if len(lits) == 0 {
+			continue
+		}
+
+		var (
+			localBindings map[string][]ast.Node
+			recvName      string
+			recvType      string
+		)
+
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			if fn.Body != nil {
+				localBindings = collectLocalBindings(fn.Body)
+			}
+
+			recvName, recvType = funcReceiverInfo(fn)
+		}
+
+		var queue []string
+
+		for _, cl := range lits {
+			for _, elt := range cl.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+
+				key, ok := kv.Key.(*ast.Ident)
+				if !ok || (key.Name != "Description" && key.Name != "InputSchema") {
+					continue
+				}
+
+				if isPassthroughFieldExpr(kv.Value, key.Name) {
+					continue
+				}
+
+				out = append(out, formatASTNode(fset, kv.Value))
+				queue = append(queue, collectRefIdents(kv.Value)...)
+			}
+		}
+
+		visitedLocal := make(map[string]bool)
+
+		for len(queue) > 0 {
+			id := queue[0]
+			queue = queue[1:]
+
+			if id == recvName && recvType != "" && recvType != "Server" {
+				for _, vs := range pkgVarsByType[recvType] {
+					key := "typevar:" + recvType + ":" + formatASTNode(fset, vs.Names[0])
+					if visitedPkg[key] {
+						continue
+					}
+
+					visitedPkg[key] = true
+					out = append(out, formatASTNode(fset, vs))
+					queue = append(queue, collectRefIdents(vs)...)
+				}
+
+				continue
+			}
+
+			if bindings, ok := localBindings[id]; ok {
+				if visitedLocal[id] {
+					continue
+				}
+
+				visitedLocal[id] = true
+
+				for _, b := range bindings {
+					out = append(out, formatASTNode(fset, b))
+					queue = append(queue, collectRefIdents(b)...)
+				}
+
+				continue
+			}
+
+			if pkgNode, ok := pkgDecls[id]; ok {
+				if visitedPkg[id] {
+					continue
+				}
+
+				visitedPkg[id] = true
+				out = append(out, formatASTNode(fset, pkgNode))
+				queue = append(queue, collectRefIdents(pkgNode)...)
+			}
+		}
+	}
+
+	// Safety net: also capture any JSON schema "description" map entries in schema helper functions.
+	ast.Inspect(file, func(n ast.Node) bool {
+		kv, ok := n.(*ast.KeyValueExpr)
+		if !ok {
+			return true
+		}
+
+		lit, ok := kv.Key.(*ast.BasicLit)
+		if ok && lit.Kind == token.STRING && (lit.Value == `"description"` || lit.Value == "`description`") {
+			out = append(out, formatASTNode(fset, kv.Value))
+		}
+
+		return true
+	})
+
+	return out, true
+}
+
+func indexPkgDecls(file *ast.File) (map[string]ast.Node, map[string][]*ast.ValueSpec) {
+	pkgDecls := make(map[string]ast.Node)
+	pkgVarsByType := make(map[string][]*ast.ValueSpec)
+
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil {
+				pkgDecls[d.Name.Name] = d
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+
+				for _, name := range vs.Names {
+					pkgDecls[name.Name] = vs
+				}
+
+				if typeName := valueSpecElemType(vs); typeName != "" {
+					pkgVarsByType[typeName] = append(pkgVarsByType[typeName], vs)
+				}
+			}
+		}
+	}
+
+	return pkgDecls, pkgVarsByType
+}
+
+func valueSpecElemType(vs *ast.ValueSpec) string {
+	if t := unwrapElemTypeName(vs.Type); t != "" {
+		return t
+	}
+
+	for _, v := range vs.Values {
+		if cl, ok := v.(*ast.CompositeLit); ok {
+			if t := unwrapElemTypeName(cl.Type); t != "" {
+				return t
+			}
+		}
+	}
+
+	return ""
+}
+
+func unwrapElemTypeName(expr ast.Expr) string {
+	for {
+		switch t := expr.(type) {
+		case *ast.Ident:
+			return t.Name
+		case *ast.StarExpr:
+			expr = t.X
+		case *ast.ArrayType:
+			expr = t.Elt
+		default:
+			return ""
+		}
+	}
+}
+
+func funcReceiverInfo(fn *ast.FuncDecl) (string, string) {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return "", ""
+	}
+
+	field := fn.Recv.List[0]
+	typeName := unwrapElemTypeName(field.Type)
+
+	if len(field.Names) == 0 {
+		return "", typeName
+	}
+
+	return field.Names[0].Name, typeName
+}
+
+func isPassthroughFieldExpr(expr ast.Expr, fieldName string) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == fieldName
+}
+
+func isBrowserToolType(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		return t.Sel.Name == "BrowserTool"
+	case *ast.Ident:
+		return t.Name == "BrowserTool"
+	default:
+		return false
+	}
+}
+
+func findBrowserToolLits(root ast.Node) []*ast.CompositeLit {
+	var lits []*ast.CompositeLit
+
+	ast.Inspect(root, func(n ast.Node) bool {
+		cl, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+
+		if isBrowserToolType(cl.Type) {
+			lits = append(lits, cl)
+
+			return true
+		}
+
+		if at, ok := cl.Type.(*ast.ArrayType); ok && isBrowserToolType(at.Elt) {
+			for _, elt := range cl.Elts {
+				if elemCL, ok := elt.(*ast.CompositeLit); ok && elemCL.Type == nil {
+					lits = append(lits, elemCL)
+				}
+			}
+		}
+
+		return true
+	})
+
+	return lits
+}
+
+func collectLocalBindings(body *ast.BlockStmt) map[string][]ast.Node {
+	bindings := make(map[string][]ast.Node)
+
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range s.Lhs {
+				switch l := lhs.(type) {
+				case *ast.Ident:
+					if l.Name != "_" {
+						bindings[l.Name] = append(bindings[l.Name], s)
+					}
+				case *ast.IndexExpr:
+					if x, ok := l.X.(*ast.Ident); ok && x.Name != "_" {
+						bindings[x.Name] = append(bindings[x.Name], s)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for _, name := range s.Names {
+				if name.Name != "_" {
+					bindings[name.Name] = append(bindings[name.Name], s)
+				}
+			}
+		case *ast.RangeStmt:
+			if key, ok := s.Key.(*ast.Ident); ok && key.Name != "_" {
+				bindings[key.Name] = append(bindings[key.Name], s.X)
+			}
+
+			if val, ok := s.Value.(*ast.Ident); ok && val.Name != "_" {
+				bindings[val.Name] = append(bindings[val.Name], s.X)
+			}
+		}
+
+		return true
+	})
+
+	return bindings
+}
+
+// collectRefIdents returns identifier names referenced in root, excluding selector field names and struct key names.
+func collectRefIdents(root ast.Node) []string {
+	var ids []string
+
+	ast.Inspect(root, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			ids = append(ids, collectRefIdents(x.X)...)
+
+			return false
+		case *ast.KeyValueExpr:
+			if _, isIdent := x.Key.(*ast.Ident); !isIdent {
+				ids = append(ids, collectRefIdents(x.Key)...)
+			}
+
+			ids = append(ids, collectRefIdents(x.Value)...)
+
+			return false
+		case *ast.Ident:
+			if x.Name != "_" {
+				ids = append(ids, x.Name)
+			}
+		}
+
+		return true
+	})
+
+	return ids
 }
 
 func formatASTNode(fset *token.FileSet, node any) string {

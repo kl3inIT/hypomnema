@@ -135,6 +135,26 @@ func TestTouchesPromptSurface(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "agentapi passthrough BrowserTool with shadowed local t change is exempt",
+			path: "internal/controlplane/agentapi/tools.go",
+			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"type Server struct{}\n" +
+				"func (s *Server) toolList(ts []agenttool.BrowserTool) []agenttool.BrowserTool {\n" +
+				"\tvar out []agenttool.BrowserTool\n" +
+				"\tfor _, t := range ts {\n" +
+				"\t\tout = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})\n" +
+				"\t}\n\treturn out\n}\n",
+			head: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
+				"type Server struct{}\n" +
+				"func (s *Server) toolList(ts []agenttool.BrowserTool, extra func() (agenttool.BrowserTool, bool)) []agenttool.BrowserTool {\n" +
+				"\tvar out []agenttool.BrowserTool\n" +
+				"\tif t, ok := extra(); ok { out = append(out, t) }\n" +
+				"\tfor _, t := range ts {\n" +
+				"\t\tout = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})\n" +
+				"\t}\n\treturn out\n}\n",
+			want: false,
+		},
+		{
 			name: "agentapi direct Description change triggers",
 			path: "internal/controlplane/agentapi/secrets.go",
 			base: "package agentapi\n\nimport \"example/agenttool\"\n\n" +
@@ -227,7 +247,8 @@ func TestTouchesPromptSurface(t *testing.T) {
 			base: "package agenttool\n\nconst ToolA = \"a\"\ntype ToolFamily struct{ Name, Description, WhenToUse string }\n" +
 				"var ToolFamilies = []ToolFamily{{Name: \"web\", Description: \"Old UI\", WhenToUse: \"Use web.\"}}\n" +
 				"func Allows(s string) bool { return s == ToolA }\n",
-			head: "package agenttool\n\nconst ToolA = \"a\"\nconst ToolB = \"b\"\ntype ToolFamily struct{ Name, Description, WhenToUse string }\n" +
+			head: "package agenttool\n\nconst ToolA = \"a\"\nconst ToolB = \"b\"\n" +
+				"type ToolFamily struct{ Name, Description, WhenToUse string }\n" +
 				"var ToolFamilies = []ToolFamily{{Name: \"web\", Description: \"New UI\", WhenToUse: \"Use web.\"}}\n" +
 				"func Allows(s string) bool { return s == ToolA || s == ToolB }\n",
 			want: false,

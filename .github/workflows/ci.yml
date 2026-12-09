@@ -129,7 +129,8 @@ jobs:
               - '.github/workflows/ci.yml'
             prompt_surface:
               - 'internal/node/runner/prompt.go'
-              - 'deploy/profiles/**'
+              - 'deploy/profiles/*.yaml'
+              - 'deploy/profiles/*.yml'
               - 'deploy/coordinator/AGENTS.md'
               - 'internal/controlplane/clientcli/skills/hypomnema-coordinator/**'
               - 'internal/shared/agenttool/catalog.go'
@@ -138,6 +139,7 @@ jobs:
               - 'internal/shared/agenttool/switches.go'
               - 'internal/shared/agenttool/memory.go'
               - 'internal/controlplane/agentapi/*.go'
+              - '!internal/controlplane/agentapi/*_test.go'
               - 'internal/controlplane/clientcli/bots.go'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
@@ -854,7 +856,8 @@ jobs:
           done
 
   # A pull request that changes the prompt surface must carry an eval result in its Verification section (issue #2517,
-  # #945 piece 2). Comment-only diffs and edits to bots.go outside FormatBotPrompt are exempt.
+  # #945 piece 2). Comment-only diffs, non-prompt code in bots.go and agenttool, and agentapi code outside tool
+  # descriptions and schemas are exempt.
   prompt-eval-check:
     name: prompt-eval-check
     needs: changes
