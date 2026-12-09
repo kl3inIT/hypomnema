@@ -418,3 +418,9 @@ func toPerformance(
 
 	return out
 }
+
+// GetGatewayTokenAccounting answers a period's tokens by billing class and first-request sizes (issue #2518).
+func (s *Server) GetGatewayTokenAccounting(ctx context.Context, req openapi.GetGatewayTokenAccountingRequestObject,
+) (openapi.GetGatewayTokenAccountingResponseObject, error) {
+	return nil, fmt.Errorf("%w: not built yet", orchestration.ErrUnavailable)
+}

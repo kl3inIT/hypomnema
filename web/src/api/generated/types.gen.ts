@@ -5217,6 +5217,95 @@ export type GatewayTaskUsageList = {
   has_more: boolean;
 };
 
+/**
+ * A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read + cache_write_5m + cache_write_1h.
+ */
+export type GatewayTokenClasses = {
+  /**
+   * Requests with tokens.
+   */
+  requests: number;
+  /**
+   * Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+   */
+  reported: number;
+  /**
+   * Of those, the requests whose provider reported no tokens, counted from their size.
+   */
+  estimated: number;
+  /**
+   * Input tokens neither read from nor written to the cache.
+   */
+  input: number;
+  cache_write_5m: number;
+  cache_write_1h: number;
+  cache_read: number;
+  /**
+   * Output tokens, reasoning included.
+   */
+  output: number;
+  /**
+   * The part of output the model reasoned with.
+   */
+  reasoning: number;
+  /**
+   * The recorded cost at the vendor's API price.
+   */
+  cost_micros: number;
+  /**
+   * Requests the price book had no price for.
+   */
+  unpriced: number;
+};
+
+export type GatewayRoleTokens = GatewayTokenClasses & {
+  /**
+   * The Task's profile.
+   */
+  role: string;
+  runtime: string;
+  /**
+   * The model the requests named.
+   */
+  model: string;
+};
+
+export type GatewayBotTokens = GatewayTokenClasses & {
+  bot_id: string;
+  /**
+   * The Bot's name; empty for a Bot no longer kept.
+   */
+  bot: string;
+  model: string;
+};
+
+/**
+ * Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+ */
+export type GatewayFirstRequests = {
+  role?: string;
+  runtime?: string;
+  bot_id?: string;
+  bot?: string;
+  model: string;
+  measured: number;
+  unmeasured: number;
+  median: number;
+  p25: number;
+  p75: number;
+  median_cache_read: number;
+  median_cache_write: number;
+};
+
+export type GatewayTokenAccounting = {
+  since: string;
+  until: string;
+  roles: Array<GatewayRoleTokens>;
+  bots: Array<GatewayBotTokens>;
+  first_requests_workers: Array<GatewayFirstRequests>;
+  first_requests_bots: Array<GatewayFirstRequests>;
+};
+
 export type GatewayBreaker = {
   provider: string;
   model: string;
@@ -13920,6 +14009,33 @@ export type ListGatewayUsageTasksResponses = {
 };
 
 export type ListGatewayUsageTasksResponse = ListGatewayUsageTasksResponses[keyof ListGatewayUsageTasksResponses];
+
+export type GetGatewayTokenAccountingData = {
+  body?: never;
+  path?: never;
+  query: {
+    period: '24h' | '7d' | '30d';
+  };
+  url: '/gateway/usage/tokens';
+};
+
+export type GetGatewayTokenAccountingErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetGatewayTokenAccountingError = GetGatewayTokenAccountingErrors[keyof GetGatewayTokenAccountingErrors];
+
+export type GetGatewayTokenAccountingResponses = {
+  /**
+   * The token accounting.
+   */
+  200: GatewayTokenAccounting;
+};
+
+export type GetGatewayTokenAccountingResponse = GetGatewayTokenAccountingResponses[keyof GetGatewayTokenAccountingResponses];
 
 export type ListGatewayBreakersData = {
   body?: never;
