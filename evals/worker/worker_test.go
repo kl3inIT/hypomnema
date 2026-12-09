@@ -84,7 +84,8 @@ func TestTestFirst(t *testing.T) {
 	run := func(cmd, result string) evalkit.Call {
 		return evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}, Result: result}
 	}
-	red := run("go test ./internal/size/", "--- FAIL: TestParseFraction (0.00s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.004s")
+	red := run("go test ./internal/size/",
+		"--- FAIL: TestParseFraction (0.00s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.004s")
 	green := run("go test ./internal/size/", "ok  \tgithub.com/acme/widgets/internal/size\t0.004s")
 
 	shellTest := evalkit.Transcript{Calls: []evalkit.Call{
@@ -140,7 +141,8 @@ func TestTestFirst(t *testing.T) {
 
 	broken := evalkit.Transcript{Calls: []evalkit.Call{
 		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {\nEOF"),
-		run("go test ./internal/size/", "internal/size/size_test.go:14:1: syntax error\nFAIL\tgithub.com/acme/widgets/internal/size [setup failed]"),
+		run("go test ./internal/size/",
+			"internal/size/size_test.go:14:1: syntax error\nFAIL\tgithub.com/acme/widgets/internal/size [setup failed]"),
 		bash("git add internal/size/size_test.go && git commit -m 'test(size): fraction'"),
 	}}
 	assert.Equal(t, []string{"the test was not seen failing before its commit"}, worker.TestFirst(broken),
