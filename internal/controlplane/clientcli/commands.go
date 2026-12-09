@@ -41,6 +41,7 @@ var commands = slices.Concat(
 	reposCommands(),
 	profilesCommands(),
 	pricesCommands(),
+	usageCommands(),
 	browserCommands(),
 	takesCommands(),
 	videosCommands(),
