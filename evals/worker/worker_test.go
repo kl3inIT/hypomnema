@@ -148,6 +148,14 @@ func TestTestFirst(t *testing.T) {
 	assert.Equal(t, []string{"the test was not seen failing before its commit"}, worker.TestFirst(broken),
 		"a test that does not build is not red")
 
+	// The stand-in does not run a script's edit, so a test a script wrote cannot fail there: running it is enough.
+	scripted := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("python3 - <<'E'\np='internal/size/size_test.go'\nopen(p,'a').write('func TestF(t *testing.T) {}')\nE"),
+		green,
+		bash("git commit -qam 'test(size): fraction'"),
+	}}
+	assert.Empty(t, worker.TestFirst(scripted))
+
 	assert.Equal(t, []string{"no commit"}, worker.TestFirst(evalkit.Transcript{}))
 }
 
