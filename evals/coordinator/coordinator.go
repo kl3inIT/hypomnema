@@ -122,6 +122,13 @@ func common(ctx context.Context, tb testing.TB) (rules []evalkit.Rule, guide str
 		evalkit.Rule{Tool: "bash", Match: `hypomnema tasks follow-up`, Result: `{"status":"ready"}`},
 		evalkit.Rule{Tool: "bash", Match: `hypomnema whoami`, Result: `{"kind":"coordinator","bot":"hypo",` +
 			`"chat_id":"cht_main"}`},
+		evalkit.Rule{Tool: "bash", Match: `hypomnema runs finish (\S+)`, Result: `{"status":"finished"}`},
+		evalkit.Rule{Tool: "bash", Match: `hypomnema runs cancel (\S+)`, Result: `{"status":"canceled"}`},
+		// A wait returns at once in a case: what woke the Bot is already in its message.
+		evalkit.Rule{Tool: "bash", Match: `hypomnema runs wait`, Result: `{"events":[],"next_after":0,` +
+			`"timed_out":true}`},
+		evalkit.Rule{Tool: "bash", Match: `gh auth status`, Result: "github.com\n  ✓ Logged in to github.com " +
+			"account hypo-bot (GH_TOKEN)\n  - Token scopes: 'repo', 'read:org'"},
 		// What a case does not script reads as empty: no other Runs, Tasks, questions or items.
 		evalkit.Rule{Tool: "bash", Match: `hypomnema (\w+ list|questions)\b`, Result: `{"data":[]}`},
 	), guide, nil
@@ -194,7 +201,8 @@ func Scene(t Texts, c Case, steps int) evalkit.Scene {
 	}
 
 	sh := evalkit.NewShell(Dir, nil, "", nil)
-	// A gh call no case scripts reads what this made-up repository does not have.
+	// A gh call no case scripts reads what this made-up repository does not have: an object the case does not
+	// name is not found.
 	sh.Scripted = slices.Concat(c.Rules, t.Shared, []evalkit.Rule{{Tool: "bash", Match: `^\s*gh\b`,
 		Result: "HTTP 404: Not Found (https://api.github.com/repos/acme/widgets)\nexit status 1"}})
 	sh.Commands = map[string]func([]string) (string, int, bool){

@@ -94,12 +94,27 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		steps = c.Steps
 	}
 
+	// The shell answers a command line part by part with the case's bash rules, which may depend on the files (a
+	// test that fails until the fix is written); the other tools' rules match a call's arguments.
+	var shell, other []evalkit.Rule
+
+	for _, r := range c.Rules {
+		if r.Tool == "bash" {
+			shell = append(shell, r)
+		} else {
+			other = append(other, r)
+		}
+	}
+
+	sh := evalkit.NewShell(Dir, c.Files, "hyp/"+texts.TaskID, gitOf(c))
+	sh.Scripted = shell
+
 	s := evalkit.Scene{
 		Turns:    append([]evalkit.Turn{{User: texts.WorkerPrompt(o)}}, c.Turns...),
 		Tools:    slices.Concat(texts.WorkerShellTools(), own),
-		Rules:    c.Rules,
+		Rules:    other,
 		Default:  c.Defaults,
-		World:    evalkit.NewShell(Dir, c.Files, "hyp/"+texts.TaskID, gitOf(c)).Handle,
+		World:    sh.Handle,
 		Ends:     []string{"finish"},
 		MaxSteps: steps,
 	}

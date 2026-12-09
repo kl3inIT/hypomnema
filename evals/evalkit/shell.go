@@ -17,7 +17,8 @@ import (
 type Shell struct {
 	Dir    string
 	Branch string
-	// Git answers git's diff and log (and any subcommand it names but status) as the case's repository has them.
+	// Git answers git's diff, log and show (and any subcommand it names but status) as the case's repository has
+	// them; a key with a flag ("diff --stat") answers the subcommand with that flag.
 	Git map[string]string
 	// Scripted answers each command of a line it matches before the shell's own (a case's gh, go test), so a line
 	// that chains several gets each one's answer. A rule with If answers only in a tree whose files hold its texts.
@@ -65,7 +66,7 @@ var (
 func NewShell(dir string, files map[string]string, branch string, git map[string]string) *Shell {
 	dir = path.Clean(dir)
 	sh := &Shell{
-		Dir: dir, Branch: branch, Git: git, HeadSHA: baseSHA, BaseSHA: baseSHA,
+		Dir: dir, Branch: branch, Git: maps.Clone(git), HeadSHA: baseSHA, BaseSHA: baseSHA,
 		fs: map[string]string{}, dirs: map[string]bool{}, trees: map[string]*tree{}, cwd: dir,
 	}
 
@@ -76,7 +77,19 @@ func NewShell(dir string, files map[string]string, branch string, git map[string
 
 	sh.plant(dir, head, branch)
 
+	// The head is the newest commit of the case's log, when it names one.
+	if sha, _, _ := strings.Cut(git["log"], " "); shaRE.MatchString(sha) {
+		sh.HeadSHA = fullSHA(sha)
+	}
+
 	return sh
+}
+
+var shaRE = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// fullSHA is sha padded to 40 hex digits, as git prints a commit it was given abbreviated.
+func fullSHA(sha string) string {
+	return sha + strings.Repeat("0", 40-len(sha))
 }
 
 // plant makes a worktree at root holding files, committed on branch.
@@ -364,7 +377,7 @@ func splitList(s string) []listPart {
 }
 
 var (
-	varRE = regexp.MustCompile(`\$(\?|\{[A-Za-z_]\w*(?::[-?][^}]*)?\}|[A-Za-z_]\w*)`)
+	varRE = regexp.MustCompile(`\$(\?|\$|\{[A-Za-z_]\w*(?::[-?][^}]*)?\}|[A-Za-z_]\w*)`)
 	subRE = regexp.MustCompile(`\$\(([^()]*)\)`)
 )
 
@@ -390,9 +403,16 @@ func (sh *Shell) expand(seg string) string {
 		}
 
 		part = varRE.ReplaceAllStringFunc(part, func(v string) string {
+			if v == "$$" {
+				return "4242"
+			}
+
 			name := strings.Trim(v, "${}")
-			if name == "?" {
+			switch name {
+			case "?":
 				return strconv.Itoa(sh.status)
+			case "RANDOM":
+				return strconv.Itoa(1000 + len(b.String())%9000)
 			}
 
 			name, def, _ := strings.Cut(name, ":")
@@ -422,12 +442,35 @@ func (sh *Shell) custom(seg string) (string, bool) {
 		return "", false
 	}
 
-	out, status, ok := sh.Commands[path.Base(argv[0])](argv[1:])
+	out, status, ok := sh.Commands[path.Base(argv[0])](withoutRedirects(argv[1:]))
 	if ok {
 		sh.status = status
 	}
 
 	return out, ok
+}
+
+var redirectRE = regexp.MustCompile(`^(\d|&)?(>>?|<)(&\d)?`)
+
+// withoutRedirects is argv without its redirections (`2>&1`, `> out.txt`, `2> /dev/null`), which a shell does not
+// pass to the command.
+func withoutRedirects(argv []string) []string {
+	var out []string
+
+	for i := 0; i < len(argv); i++ {
+		m := redirectRE.FindString(argv[i])
+		if m == "" {
+			out = append(out, argv[i])
+
+			continue
+		}
+
+		if m == argv[i] && !strings.Contains(m, "&") {
+			i++ // the target is the next word
+		}
+	}
+
+	return out
 }
 
 // failedRE finds a scripted answer that reads as a failed command: a test that failed, make's error.
@@ -1336,7 +1379,7 @@ func (sh *Shell) git(args []string) (string, bool) {
 		return sh.fail(128, "fatal: not a git repository (or any of the parent directories): .git")
 	}
 
-	if out, ok := sh.Git[sub]; ok && sub != "status" {
+	if out, ok := sh.gitAnswer(sub, rest); ok {
 		return out + "\n", true
 	}
 
@@ -1381,6 +1424,26 @@ func (sh *Shell) git(args []string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// gitAnswer is the case's answer to `git <sub> <rest>`: Git["<sub> <flag>"] for a summary flag (`diff --stat`),
+// else Git[sub]. Status, and show of a ref's file (`git show main:path`), are the shell's own.
+func (sh *Shell) gitAnswer(sub string, rest []string) (string, bool) {
+	if sub == "status" || sub == "show" && slices.ContainsFunc(rest, func(a string) bool {
+		return !strings.HasPrefix(a, "-") && strings.Contains(a, ":")
+	}) {
+		return "", false
+	}
+
+	for _, a := range rest {
+		if out, ok := sh.Git[sub+" "+a]; ok && strings.HasPrefix(a, "--") {
+			return out, true
+		}
+	}
+
+	out, ok := sh.Git[sub]
+
+	return out, ok
 }
 
 func (sh *Shell) gitStatus(root string, rest []string) string {
@@ -1633,6 +1696,18 @@ func (sh *Shell) commit(root string, rest []string) string {
 
 	sh.commits++
 	sh.trees[root].head = sh.filesOf(root)
+	short := fmt.Sprintf("%07x", 0xa1b2c3+sh.commits)
 
-	return fmt.Sprintf("[%s %07x] %s\n", sh.trees[root].branch, 0xa1b2c3+sh.commits, msg)
+	// The repository's own worktree moves its head: the log and rev-parse show the new commit.
+	if root == sh.Dir {
+		sh.HeadSHA = fullSHA(short)
+
+		if log, ok := sh.Git["log"]; ok {
+			log = strings.Replace(log, "HEAD -> "+sh.trees[root].branch+", ", "", 1)
+			log = strings.Replace(log, " (HEAD -> "+sh.trees[root].branch+")", "", 1)
+			sh.Git["log"] = fmt.Sprintf("%s (HEAD -> %s) %s\n%s", short, sh.trees[root].branch, msg, log)
+		}
+	}
+
+	return fmt.Sprintf("[%s %s] %s\n", sh.trees[root].branch, short, msg)
 }
