@@ -196,6 +196,11 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 		}
 	}
 
+	ledger, err := ledgerOf(ctx, q, verdicts, "")
+	if err != nil {
+		return err
+	}
+
 	repo, registeredBase, err := s.resolveRepo(ctx, q, "https://"+r.Repo.Host+"/"+r.Repo.Path)
 	if err != nil {
 		return err
@@ -217,7 +222,7 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 	}
 
 	ids, err := s.insertTasks(ctx, q, now, runID, []NewTask{{
-		Ref: "review", Profile: "reviewer", Kind: "narrow", Spec: outsideReviewSpec(pr, head, h, o),
+		Ref: "review", Profile: "reviewer", Kind: "narrow", Spec: outsideReviewSpec(pr, head, h, o, ledger),
 		outsideReview: true,
 	}})
 	if err != nil {
@@ -244,7 +249,7 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 
 // outsideReviewSpec is the spec of the review of a pull request no worker made: the `review` reference's first two
 // lines, what it is judged against, and for a fork the read-only rule and its diff.
-func outsideReviewSpec(pr, head string, h ReviewHead, o *outsideReview) string {
+func outsideReviewSpec(pr, head string, h ReviewHead, o *outsideReview, l findingLedger) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Review pull request: %s\nHead: %s\n\n", pr, head)
@@ -256,6 +261,8 @@ func outsideReviewSpec(pr, head string, h ReviewHead, o *outsideReview) string {
 	if h.Title != "" {
 		fmt.Fprintf(&b, "\nIts title: %s\n", h.Title)
 	}
+
+	writeOpenFindings(&b, l)
 
 	if !h.Fork {
 		return b.String()

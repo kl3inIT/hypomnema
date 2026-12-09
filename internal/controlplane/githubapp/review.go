@@ -51,6 +51,8 @@ func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) er
 		return hideToken(err, token.Value)
 	}
 
+	a.closeFindings(ctx, token.Value, repo, number, bot, c)
+
 	if len(c.Findings) == 0 {
 		return nil
 	}
@@ -411,7 +413,12 @@ func (c Client) findings(ctx context.Context, token, repo string, number int, he
 
 	comments := make([]map[string]any, 0, len(findings))
 	for _, f := range findings {
-		comments = append(comments, map[string]any{"path": f.Path, "line": f.Line, "side": "RIGHT", "body": f.Body})
+		body := f.Body
+		if f.ID != "" {
+			body += "\n\n" + orchestration.FindingMarker(f.ID)
+		}
+
+		comments = append(comments, map[string]any{"path": f.Path, "line": f.Line, "side": "RIGHT", "body": body})
 	}
 
 	path := "/repos/" + repo + "/pulls/" + strconv.Itoa(number) + "/reviews"

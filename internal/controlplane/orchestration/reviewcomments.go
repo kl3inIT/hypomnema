@@ -11,8 +11,9 @@ import (
 )
 
 // The result of every review of a GitHub pull request goes on the pull request (issue #2262): one summary comment,
-// edited in place on each new review, and one line comment per finding that names a `path:line`, posted by the
-// control plane from the reviewer Task's result, never by the reviewer, which holds no token that writes. As
+// edited in place on each new review, and one line comment per new finding that names a `path:line` (earlier ones
+// are followed up in their threads, issue #2503, reviewfindings.go), posted by the control plane from the reviewer
+// Task's result, never by the reviewer, which holds no token that writes. As
 // ClawSweeper keeps "one marker-backed public review comment per issue or PR, edited in place"
 // (docs/pr-review-comments.md) and never gives Codex write credentials during review.
 
@@ -36,32 +37,52 @@ type ReviewComments struct {
 	Verdict     string
 	// Summary is the body of the pull request's one summary comment, starting with ReviewSummaryMarker.
 	Summary string
-	// Findings are the findings that name a place in the pull request's files, each a line comment.
+	// Findings are this review's new findings that name a place in the pull request's files, each a line comment
+	// carrying FindingMarker. A P3 is not among them: it stays in the summary (issue #2503, row 5), as reviewdog
+	// moves what it does not post as a line comment into the review's body (service/github/github.go
+	// remainingCommentsSummary) and CodeRabbit's review profiles hold nitpicks back.
 	Findings []ReviewFinding
+	// Closed are the earlier findings the pull request's reviews said were fixed or withdrawn, up to this one: each
+	// thread the App started and only the App wrote in is replied to and resolved, once.
+	Closed []ClosedFinding
 }
 
 // ReviewFinding is a finding at a line of a file of the pull request's head.
 type ReviewFinding struct {
-	Path string
-	Line int
-	Body string
+	// ID is the finding's id (FindingMarker) and Priority its P0 to P3, "" when it names none.
+	ID       string
+	Priority string
+	Path     string
+	Line     int
+	Body     string
 }
 
-// reviewCommentsOf is what a reviewer Task's verdict on head posts.
-func reviewCommentsOf(pr string, r githost.Request, head, verdict string, task store.Task) ReviewComments {
+// reviewCommentsOf is what a reviewer Task's verdict on head posts, with the ledger of the pull request's reviews up
+// to and with it.
+func reviewCommentsOf(pr string, r githost.Request, head, verdict string, task store.Task, l findingLedger,
+) ReviewComments {
 	result := strings.TrimSpace(task.Result.String)
 
 	var b strings.Builder
 
 	b.WriteString(ReviewSummaryMarker + "\n")
 	b.WriteString("**Hypomnema review** of `" + short(head) + "`: **" + verdict + "**\n\n")
+	writeFindingStates(&b, l, task.ID)
 	b.WriteString(cutText(result, maxSummaryBytes))
 	b.WriteString("\n\n---\n<sub>Reviewed by Hypomnema Task " + task.ID + " at " + head + ". A new push is " +
 		"reviewed again and this comment is edited in place. A review is not merge authority.</sub>\n")
 
+	var findings []ReviewFinding
+
+	for _, f := range l.findings {
+		if f.task == task.ID && f.Priority != "P3" {
+			findings = append(findings, f.ReviewFinding)
+		}
+	}
+
 	return ReviewComments{
 		PullRequest: pr, Request: r, Head: head, TaskID: task.ID, Verdict: verdict, Summary: b.String(),
-		Findings: reviewFindings(result),
+		Findings: findings, Closed: closedFindings(l),
 	}
 }
 
@@ -141,6 +162,13 @@ func reviewFindings(result string) []ReviewFinding {
 		}
 
 		if !inPlace {
+			continue
+		}
+
+		if statusItem(line) {
+			// An earlier finding's status (reviewfindings.go), not a finding of its own.
+			flush()
+
 			continue
 		}
 
