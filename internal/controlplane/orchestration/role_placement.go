@@ -186,6 +186,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		if err != nil {
 			return nil, current, reason, err
 		}
+		backup = p.sized(backup, host.repo)
 		if worked[[2]string{backup.runtime, backup.model}] {
 			*tried = append(*tried, name+": skipped, it already answered this Task")
 			continue

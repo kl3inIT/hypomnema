@@ -1073,6 +1073,75 @@ func (q *Queries) ListQueuedSince(ctx context.Context, createdBefore int64) ([]s
 	return items, nil
 }
 
+const listRecentDispatchResourceSamples = `-- name: ListRecentDispatchResourceSamples :many
+SELECT t.profile,
+       CAST(COALESCE(NULLIF(t.push_repo, ''), r.repo, '') AS TEXT) AS repo,
+       d.started_at,
+       d.settled_at,
+       d.waited_ms,
+       d.memory_bytes,
+       d.memory_peak_bytes,
+       d.cpu_usec,
+       CAST(CASE WHEN json_valid(d.result) AND json_extract(d.result, '$.exit.reason') = 'oom_killed' THEN 1 ELSE 0 END AS INTEGER) AS oom_killed
+FROM dispatches d
+JOIN tasks t ON t.id = d.task_id
+JOIN runs r ON r.id = t.run_id
+WHERE d.settled_at IS NOT NULL
+  AND d.settled_at >= CAST(?1 AS INTEGER)
+  AND d.declined_low_disk = 0
+  AND (d.memory_peak_bytes IS NOT NULL
+       OR d.cpu_usec IS NOT NULL
+       OR (json_valid(d.result) AND json_extract(d.result, '$.exit.reason') = 'oom_killed'))
+ORDER BY d.settled_at ASC, d.rowid ASC
+`
+
+type ListRecentDispatchResourceSamplesRow struct {
+	Profile         string
+	Repo            string
+	StartedAt       sql.NullInt64
+	SettledAt       sql.NullInt64
+	WaitedMs        int64
+	MemoryBytes     int64
+	MemoryPeakBytes sql.NullInt64
+	CpuUsec         sql.NullInt64
+	OomKilled       int64
+}
+
+// Finished Dispatches within the VPA history window (issue #2287), with their profile, repository,
+// recorded memory peak and CPU time, running duration, requested memory, and whether the worker was OOM-killed.
+func (q *Queries) ListRecentDispatchResourceSamples(ctx context.Context, since int64) ([]ListRecentDispatchResourceSamplesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentDispatchResourceSamples, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentDispatchResourceSamplesRow{}
+	for rows.Next() {
+		var i ListRecentDispatchResourceSamplesRow
+		if err := rows.Scan(
+			&i.Profile,
+			&i.Repo,
+			&i.StartedAt,
+			&i.SettledAt,
+			&i.WaitedMs,
+			&i.MemoryBytes,
+			&i.MemoryPeakBytes,
+			&i.CpuUsec,
+			&i.OomKilled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentWorkerErrorEntries = `-- name: ListRecentWorkerErrorEntries :many
 SELECT t.profile, t.kind, d.role_chain, d.chain_entry, CAST(max(d.settled_at) AS INTEGER) AS settled_at
 FROM dispatches d JOIN tasks t ON t.id = d.task_id
