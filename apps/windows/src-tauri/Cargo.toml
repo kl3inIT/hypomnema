@@ -5,8 +5,10 @@ description = "Hypomnema for Windows: the server's web client in WebView2"
 edition = "2021"
 publish = false
 
+# Not "hypomnema": the CLI is hypomnema.exe, and the NSIS installer and updater stop every process of the
+# app's exe name before they install, which would stop the CLI's running commands (issue #2366).
 [[bin]]
-name = "hypomnema"
+name = "hypomnema-desktop"
 path = "src/main.rs"
 
 [build-dependencies]

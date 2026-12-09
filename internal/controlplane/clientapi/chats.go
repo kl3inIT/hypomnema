@@ -382,6 +382,9 @@ func toChatMessage(m orchestration.ChatMessage) openapi.ChatMessage {
 			Id: a.ID, FromBot: a.FromBot, FromChat: a.FromChat, ToBot: a.ToBot, WorkChat: a.WorkChat,
 			State: openapi.ChatBotAskState(a.State), Question: a.Question, SettledAt: a.SettledAt,
 		}
+		if a.Answer != "" {
+			out.BotAsk.Answer = &a.Answer
+		}
 	}
 
 	out.Attachments = toAttachments(m.Attachments)

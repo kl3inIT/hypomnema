@@ -388,6 +388,17 @@ func TestTheReadingTakesTheCodeThenTheStatusThenTheWords(t *testing.T) {
 		"a throttle's words with no status":       {0, nil, "Rate limit exceeded", "rate_limit"},
 		"a server's words with no status":         {0, nil, "The server is overloaded", "overloaded"},
 		"words of a used-up plan on another 4xx":  {400, nil, "usage limit reached", "unknown"},
+		// Issue #1717: structured error fields are matched, never raw JSON metadata (Bifrost core/failureclass.go).
+		"403 with safety word only in metadata": {403, nil,
+			`{"error":{"code":403,"message":"Key is disabled","metadata":{"diagnostic_label":"content_filter"}}}`, "auth"},
+		"403 without message and safety word only in metadata": {403, nil,
+			`{"error":{"code":403,"metadata":{"diagnostic_label":"content_filter"}}}`, "auth"},
+		"429 with safety word only in metadata": {429, nil,
+			`{"error":{"code":429,"message":"Too many requests","metadata":{"diagnostic_label":"content_filter"}}}`, "rate_limit"},
+		"403 with safety word in error.message": {403, nil,
+			`{"error":{"code":403,"message":"Blocked by content_filter"}}`, "unknown"},
+		"403 with safety code": {403, []string{"content_filter"},
+			`{"error":{"code":"content_filter","message":"rejected"}}`, "unknown"},
 	} {
 		assert.Equal(t, c.code, modelgateway.ClassifyFailure(c.status, c.codes, c.text), name)
 	}

@@ -50,7 +50,7 @@ func TestOnlyTheMainBotManagesBotsAndProfiles(t *testing.T) {
 	require.NoError(t, err)
 
 	persona := "You find sources."
-	researcher := openapi.NewBot{Name: "researcher", Settings: &openapi.BotSettings{Persona: &persona}}
+	researcher := openapi.NewBot{Name: "researcher", Settings: &openapi.BotSettings{Instructions: &persona}}
 	source := openapi.Source{Source: "name: checker\ndescription: Reads a pull request and reports.\nruntime: claude\n"}
 
 	for name, c := range map[string]*openapi.ClientWithResponses{
@@ -91,7 +91,7 @@ func TestOnlyTheMainBotManagesBotsAndProfiles(t *testing.T) {
 	require.NoError(t, err)
 
 	vmapPersona := "You answer about maps."
-	changed, err := pi.PutBotWithResponse(ctx, vmapBot.ID, openapi.BotSettings{Persona: &vmapPersona})
+	changed, err := pi.PutBotWithResponse(ctx, vmapBot.ID, openapi.BotSettings{Instructions: &vmapPersona})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, changed.StatusCode(), string(changed.Body))
 	assert.Contains(t, string(changed.Body), "Linh leads")

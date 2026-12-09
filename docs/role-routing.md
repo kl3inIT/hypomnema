@@ -56,8 +56,7 @@ This repository documents only the built-in mapping and how routing works.
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
 Use `--since` for a different period. Costs use the existing Dispatch usage ledger (#856), at API prices; entries
 with unpriced usage are counted separately. A Dispatch without a chain entry ran with a legacy profile.
-The commands were `hypomnema profiles routing`, `routing-apply` and `metrics` until 2026-11-28 (issue #1336); those
-spellings still work for one release.
+The commands were `hypomnema profiles routing`, `routing-apply` and `metrics` until 2026-11-28 (issue #1336).
 
 A profile that names its own runtime and model runs down a chain of its own when it has fallbacks (issue #1336):
 its model first, then each `provider/model` of its `fallbacks`, on its own runtime, with its own effort. It is not

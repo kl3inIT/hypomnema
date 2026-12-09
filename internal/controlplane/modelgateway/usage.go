@@ -174,10 +174,10 @@ func flag(b bool) int64 {
 }
 
 // refusedForPolicy says a provider's error body is its refusal for its safety policy (issue #1413), read from the
-// parsed body: one of its codes, else the refusal words of its message.
+// parsed body: one of its codes, else the refusal words of its structured message (issue #1717).
 func refusedForPolicy(body []byte) bool {
 	return policyrefusal.OfCodes(providerCodes(body)...) != policyrefusal.None ||
-		policyrefusal.OfWords(providerMessage(body)) != policyrefusal.None
+		policyrefusal.OfWords(structuredErrorText(string(body))) != policyrefusal.None
 }
 
 // recordUsage stores one request's record.

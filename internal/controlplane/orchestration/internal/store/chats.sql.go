@@ -1053,6 +1053,7 @@ SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messag
        CAST(coalesce(bot_asks.work_chat, '') AS TEXT)    AS bot_ask_work_chat,
        CAST(coalesce(bot_asks.state, '') AS TEXT)        AS bot_ask_state,
        CAST(coalesce(bot_asks.question, '') AS TEXT)     AS bot_ask_question,
+       CAST(coalesce(bot_asks.answer, '') AS TEXT)       AS bot_ask_answer,
        bot_asks.settled_at                               AS bot_ask_settled_at
 FROM chat_messages
 LEFT JOIN events ON chat_messages.kind = 'wake' AND events.seq = chat_messages.event_seq
@@ -1063,7 +1064,9 @@ LEFT JOIN approvals ON chat_messages.kind = 'approval' AND approvals.id = chat_m
 LEFT JOIN mcp_apps ON chat_messages.kind = 'mcp_app' AND mcp_apps.message_seq = chat_messages.seq
 LEFT JOIN bot_asks ON chat_messages.kind = 'wake' AND chat_messages.role = 'system' AND chat_messages.event_seq IS NULL
     AND ((bot_asks.from_chat = chat_messages.chat_id AND bot_asks.row_seq = chat_messages.seq)
-      OR (bot_asks.work_chat = chat_messages.chat_id AND bot_asks.asked_seq = chat_messages.seq))
+      OR (bot_asks.work_chat = chat_messages.chat_id AND bot_asks.asked_seq = chat_messages.seq)
+      OR (bot_asks.notice_seq = chat_messages.seq
+          AND bot_asks.to_bot = (SELECT chats.bot_id FROM chats WHERE chats.id = chat_messages.chat_id)))
 WHERE chat_messages.chat_id = ?1 AND chat_messages.seq > ?2 AND chat_messages.seq < ?3
 ORDER BY chat_messages.seq
 LIMIT ?4
@@ -1105,6 +1108,7 @@ type ListChatMessagesRow struct {
 	BotAskWorkChat     string
 	BotAskState        string
 	BotAskQuestion     string
+	BotAskAnswer       string
 	BotAskSettledAt    sql.NullInt64
 }
 
@@ -1174,6 +1178,7 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 			&i.BotAskWorkChat,
 			&i.BotAskState,
 			&i.BotAskQuestion,
+			&i.BotAskAnswer,
 			&i.BotAskSettledAt,
 		); err != nil {
 			return nil, err

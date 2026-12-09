@@ -5327,10 +5327,6 @@ type Bot struct {
 	// OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 	OwnerAccounts *OwnerAccounts `json:"owner_accounts,omitempty"`
 
-	// Persona The Bot's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Persona *string `json:"persona,omitempty"`
-
 	// Position The Bot's place in the order the owner sets, 0 first (issue #470); the main Bot is first.
 	Position int `json:"position"`
 
@@ -5429,10 +5425,6 @@ type BotOwn struct {
 	// OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 	OwnerAccounts *OwnerAccounts `json:"owner_accounts,omitempty"`
 
-	// Persona The Bot's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Persona *string `json:"persona,omitempty"`
-
 	// Position The Bot's place in the order the owner sets, 0 first (issue #470); the main Bot is first.
 	Position int `json:"position"`
 
@@ -5471,16 +5463,12 @@ type BotSettings struct {
 	// GuaranteedDispatches The Bot's guaranteed share in Dispatches; left out, the Bot keeps it, 4 for a new one.
 	GuaranteedDispatches *int `json:"guaranteed_dispatches,omitempty"`
 
-	// Instructions What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
+	// Instructions What the Bot is and how it behaves; left out, it is cleared.
 	Instructions *string `json:"instructions,omitempty"`
 	Model        *string `json:"model,omitempty"`
 
 	// OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 	OwnerAccounts *OwnerAccounts `json:"owner_accounts,omitempty"`
-
-	// Persona The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions is left out.
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Persona *string `json:"persona,omitempty"`
 
 	// Preset Full is every family except phone. Report includes memory, artifacts, routines, web and Superset.
 	Preset   *ToolPreset `json:"preset,omitempty"`
@@ -5649,6 +5637,9 @@ type ChatBackground struct {
 
 // ChatBotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
 type ChatBotAsk struct {
+	// Answer The answer once answered, else the reason it failed or stopped; absent while pending.
+	Answer *string `json:"answer,omitempty"`
+
 	// FromBot The id of the Bot that asked.
 	FromBot string `json:"from_bot"`
 
@@ -8339,10 +8330,6 @@ type MeetingWordsUpdate struct {
 
 // Memory A memory, one shape for a Bot's, a profile's and the one about the owner (issue #1336): a Bot's is kept on the Bot, a profile's in the notes store, beside the notes each has.
 type Memory struct {
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *string `json:"agent,omitempty"`
-
 	// Bot The id of the Bot whose memory it is.
 	Bot *string `json:"bot,omitempty"`
 
@@ -9248,10 +9235,6 @@ type Profile struct {
 	// Fallbacks Ordered models, each provider/model, tried in turn when the agent's own model cannot be served now, as OpenClaw's model fallbacks (src/config/zod-schema.agent-model.ts). A Bot's are served by the gateway, tried when the inherited model's last target refuses with a cooling code that moves on (usage_limit, rate_limit, billing, auth, overloaded) or its accounts all rest; a Profile's run on its own runtime.
 	Fallbacks []string `json:"fallbacks"`
 
-	// Instruction The profile's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Instruction *string `json:"instruction,omitempty"`
-
 	// Instructions What the agent is and how it works, written by the owner; it follows the runtime's built-in instructions. A Bot's was its persona and a Profile's its instruction until 2026-11-28.
 	Instructions string `json:"instructions"`
 
@@ -9312,10 +9295,6 @@ type ProfileOwn struct {
 
 	// Description What the profile is for; empty for versions applied before descriptions.
 	Description string `json:"description"`
-
-	// Instruction The profile's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Instruction *string `json:"instruction,omitempty"`
 
 	// MemoryLimitBytes The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, none of its own: only its node's limit for all its workers.
 	MemoryLimitBytes *int64 `json:"memory_limit_bytes,omitempty"`
@@ -12597,9 +12576,6 @@ type MCPAppID = string
 // MeetingID defines model for MeetingID.
 type MeetingID = string
 
-// MemoryOfAgent defines model for MemoryOfAgent.
-type MemoryOfAgent = string
-
 // MemoryOfBot defines model for MemoryOfBot.
 type MemoryOfBot = string
 
@@ -13124,10 +13100,6 @@ type ListMemoryNotesParams struct {
 
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
-
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
 }
 
 // DeleteMemoryNoteParams defines parameters for DeleteMemoryNote.
@@ -13137,10 +13109,6 @@ type DeleteMemoryNoteParams struct {
 
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
-
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
 
 	// Path The note's path, under /memories.
 	Path string `form:"path" json:"path"`
@@ -13154,10 +13122,6 @@ type GetMemoryNoteParams struct {
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
 
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
-
 	// Path The note's path, under /memories.
 	Path string `form:"path" json:"path"`
 }
@@ -13169,10 +13133,6 @@ type PutMemoryNoteParams struct {
 
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
-
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
 
 	// Path The note's path, under /memories.
 	Path string `form:"path" json:"path"`
@@ -40667,18 +40627,6 @@ func NewListMemoryNotesRequest(server string, params *ListMemoryNotesParams) (*h
 
 		}
 
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -40736,18 +40684,6 @@ func NewDeleteMemoryNoteRequest(server string, params *DeleteMemoryNoteParams) (
 		if params.Profile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile", *params.Profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -40822,18 +40758,6 @@ func NewGetMemoryNoteRequest(server string, params *GetMemoryNoteParams) (*http.
 		if params.Profile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile", *params.Profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -40919,18 +40843,6 @@ func NewPutMemoryNoteRequestWithBody(server string, params *PutMemoryNoteParams,
 		if params.Profile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile", *params.Profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -100551,19 +100463,6 @@ func (siw *ServerInterfaceWrapper) ListMemoryNotes(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
-		}
-		return
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListMemoryNotes(w, r, params)
 	}))
@@ -100606,19 +100505,6 @@ func (siw *ServerInterfaceWrapper) DeleteMemoryNote(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profile"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
 		}
 		return
 	}
@@ -100682,19 +100568,6 @@ func (siw *ServerInterfaceWrapper) GetMemoryNote(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
-		}
-		return
-	}
-
 	// ------------- Required query parameter "path" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -100750,19 +100623,6 @@ func (siw *ServerInterfaceWrapper) PutMemoryNote(w http.ResponseWriter, r *http.
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profile"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
 		}
 		return
 	}

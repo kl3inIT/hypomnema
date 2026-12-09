@@ -132,6 +132,16 @@ Routines, Inbox workflows, and media/meeting pipelines.
   or as failed) and its open stream is sent it without a link. `hypomnema chat` prints them as `· Asked B: … [state;
   answered in chat <work chat>]` (in the work chat, `asked in chat <asking chat>`), and prints `display_text` for any
   system line that has one.
+- **The asked Bot's main chat (issue #2454).** A new ask also writes one line, "A asked B: <question clipped>", in the
+  asked Bot's main chat (`bot_asks.notice_seq`, same insert as the row: `to_coordinator = 0`, so pi is never given it and
+  the Bot is not woken, the consult chat stays read-only and there is still one hop). It is joined and re-sent like the
+  row (`ListChatBotAskLines` and `ListChatMessages` reach it through the index `bot_asks (to_bot, notice_seq)`).
+  `chat_search`'s scroll (`ChatMessagesBefore`/`ChatMessagesFrom`) leaves these owner-only lines, the row and the
+  notice, out, so another Bot's words never reach a chat with every tool. No line when the Bot has no main chat (it is not
+  made for the ask); the same pending question returns the open ask before any write, so there is no second line. The
+  web draws it as `bot-ask-row.tsx` with a link to the work chat and "Forward to the main chat", which puts the
+  question and, once answered, the answer in the composer through `ComposerPutContext`; sending it is the owner's
+  approval. `ChatBotAsk.answer` carries the answer or the reason of a failed ask.
 - **Limits.** One turn per ask; one open ask per (asking chat × asked Bot), the same question returns it; 4 open asks
   per chat; 24 per chain (the asks since the chat's last input that is not an answer).
 

@@ -347,7 +347,7 @@ func modelsList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 func profilesCommands() []command {
 	return []command{
 		{
-			name: "roles routing", aliases: []string{"profiles routing"},
+			name:    "roles routing",
 			summary: "show the effective role and Task-kind mapping as YAML (or --chains with live provider states)",
 			flags: func(fs *flag.FlagSet) {
 				fs.Bool("chains", false, "show parsed chains with each entry's live provider state")
@@ -356,11 +356,11 @@ func profilesCommands() []command {
 			run: profilesRouting,
 		},
 		{
-			name: "roles routing-apply", aliases: []string{"profiles routing-apply"}, args: "<file>", min: 1, max: 1,
+			name: "roles routing-apply", args: "<file>", min: 1, max: 1,
 			summary: "validate and replace the role routing YAML (owner)", run: profilesRoutingApply,
 		},
 		{
-			name: "roles metrics", aliases: []string{"profiles metrics"},
+			name:    "roles metrics",
 			summary: "settled attempts and cost by role, kind and chain entry (owner)",
 			flags: func(fs *flag.FlagSet) {
 				fs.String("since", "", "start of the period in RFC3339 (default: 14 days ago)")

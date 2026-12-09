@@ -17,10 +17,9 @@ import (
 )
 
 func TestTrimSharedCachesEvictsOldestLRUAndProtectsRecentAndGoMod(t *testing.T) {
-	t.Parallel()
-
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
+	isolateCacheEnv(t, root)
 	nodeHome := filepath.Join(root, "node")
 	wtRoot := filepath.Join(nodeHome, "worktrees")
 	require.NoError(t, os.MkdirAll(wtRoot, 0o700))

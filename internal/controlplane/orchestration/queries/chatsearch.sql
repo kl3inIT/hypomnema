@@ -50,9 +50,10 @@ ORDER BY bm25(chat_messages_fts), m.seq DESC
 LIMIT @lim;
 
 -- name: ChatMessagesBefore :many
--- A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll).
-SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq < @seq ORDER BY seq DESC LIMIT @lim;
+-- A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll). The owner-only
+-- lines of an ask (the row and the notice, issue #2454) are left out: pi is never given them.
+SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq < @seq AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq DESC LIMIT @lim;
 
 -- name: ChatMessagesFrom :many
 -- A window's message and the rows after it, in order.
-SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq >= @seq ORDER BY seq LIMIT @lim;
+SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq >= @seq AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq LIMIT @lim;
