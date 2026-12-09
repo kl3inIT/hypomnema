@@ -1,0 +1,246 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+
+import { expect, test, type Page, type Route } from "@playwright/test"
+
+import { shot } from "./shot.js"
+
+// The Studio's kind "generated" (issue #2474, row 7), built, against a fake client API seeded with generated videos
+// in each state, on a phone and a desktop: the library lists them beside a take, the kind Generated keeps them, a
+// video made plays from its MP4, one still at the provider says it is queued or being generated, one that failed says
+// why, and a library with none says how one is made. No provider is asked: the MP4 is a real H.264 clip the node's
+// writer made (fixtures/take, as takes.spec.ts plays).
+
+const clip = readFileSync(fileURLToPath(new URL("./fixtures/take/seg-001.mp4", import.meta.url)))
+const frame = readFileSync(fileURLToPath(new URL("../public/icon-192x192.png", import.meta.url)))
+
+const at = (minutes: number) => new Date(Date.UTC(2026, 11, 9, 9, minutes)).toISOString()
+
+type Generation = {
+  id: string
+  state: "queued" | "running" | "succeeded" | "failed"
+  prompt: string
+  by: string
+  minute: number
+  seconds?: number
+  error?: string
+}
+
+const generations: Generation[] = [
+  {
+    id: "vgen_made",
+    state: "succeeded",
+    prompt: "Một chú mèo lướt sóng lúc hoàng hôn, máy quay theo sát",
+    by: "Atlas",
+    minute: 50,
+    seconds: 5,
+  },
+  {
+    id: "vgen_running",
+    state: "running",
+    prompt: "A drone shot over Hạ Long Bay at dawn",
+    by: "owner",
+    minute: 55,
+  },
+  { id: "vgen_queued", state: "queued", prompt: "A red kite over a field", by: "Nova", minute: 58 },
+  {
+    id: "vgen_failed",
+    state: "failed",
+    prompt: "A crowd at a concert",
+    by: "Atlas",
+    minute: 40,
+    error: "OutputVideoSensitiveContentDetected: the video may contain sensitive content",
+  },
+]
+
+const model = "ep-20261026142005-2gr72"
+
+const item = (g: Generation) => ({
+  kind: "generated",
+  id: g.id,
+  title: g.prompt,
+  bot: g.by,
+  created_at: at(g.minute),
+  length_ms: (g.seconds ?? 0) * 1000,
+  state: g.state,
+  model,
+  ...(g.state === "succeeded" ? { thumbnail: `/api/v1/video/generations/${g.id}/thumbnail.jpg` } : {}),
+  ...(g.error ? { error: g.error } : {}),
+})
+
+const take = {
+  kind: "take",
+  id: "tk_0123456789abcdef",
+  source: "phone",
+  title: "Đăng nhập cửa hàng",
+  bot: "Atlas",
+  created_at: at(45),
+  length_ms: 13_000,
+  state: "available",
+  thumbnail: "/api/v1/takes/tk_0123456789abcdef/thumbnail.jpg",
+}
+
+const generation = (g: Generation) => ({
+  id: g.id,
+  state: g.state,
+  provider: "seedance",
+  model,
+  prompt: g.prompt,
+  duration: 5,
+  resolution: "720p",
+  ratio: "16:9",
+  audio: true,
+  images: [],
+  task_id: `cgt-${g.id}`,
+  requested_by: g.by,
+  poll_failures: 0,
+  expires_at: at(g.minute + 48 * 60),
+  completion_tokens: g.state === "succeeded" ? 108_900 : 0,
+  file_bytes: g.state === "succeeded" ? clip.length : 0,
+  thumbnail: g.state === "succeeded",
+  created_at: at(g.minute),
+  updated_at: at(g.minute + 3),
+  ...(g.state === "succeeded"
+    ? { video_seconds: 5, video_resolution: "720p", video_ratio: "16:9", finished_at: at(g.minute + 3) }
+    : {}),
+  ...(g.state === "failed" ? { finished_at: at(g.minute + 1) } : {}),
+  ...(g.error ? { error: g.error } : {}),
+})
+
+// fakeServer answers the Studio's reads from the seeded rows, filtered by kind and state group as the server does.
+async function fakeServer(page: Page, rows: Generation[]) {
+  const asked: string[] = []
+
+  await page.addInitScript({ content: "localStorage.setItem('hypomnema.token', 'secret')" })
+  await page.route("**/api/v1/**", async (route: Route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname.replace("/api/v1", "")
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+
+    if (path.endsWith("/thumbnail.jpg")) {
+      return route.fulfill({ status: 200, contentType: "image/png", body: frame })
+    }
+    const file = /^\/video\/generations\/([^/]+)\/video\.mp4$/.exec(path)
+    if (file) {
+      return route.fulfill({
+        status: 200,
+        headers: { "content-type": "video/mp4", "accept-ranges": "bytes" },
+        body: clip,
+      })
+    }
+    const one = /^\/video\/generations\/([^/]+)$/.exec(path)
+    if (one) {
+      const g = rows.find((r) => r.id === one[1])
+
+      return g
+        ? json(generation(g))
+        : json({ code: "not_found", message: `no such generated video: ${one[1]}` }, 404)
+    }
+    if (path === "/studio/items") {
+      asked.push(url.search)
+      const kind = url.searchParams.get("kind")
+      const state = url.searchParams.get("state")
+      const group = (g: Generation) =>
+        g.state === "failed" ? "failed" : g.state === "succeeded" ? "" : "in_progress"
+      const data = [
+        ...rows.filter((g) => !state || group(g) === state).map(item),
+        ...(state ? [] : [take]),
+      ]
+        .filter((i) => !kind || i.kind === kind)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id))
+
+      return json({ data })
+    }
+
+    return json({ data: [] })
+  })
+
+  return asked
+}
+
+const cards = (page: Page) => page.getByTestId("studio-item")
+
+async function chooseKind(page: Page, name: string) {
+  await page.getByRole("radio", { name }).or(page.getByRole("button", { name, exact: true })).click()
+}
+
+// Scenario: the owner opens the Studio, where a Bot's generated videos are listed beside a take: the one made with
+// its first frame, model and length, the ones queued and running turning, the one failed with its reason. The kind
+// Generated keeps them; the one made opens its page and plays.
+test("the Studio lists the generated videos and plays one", async ({ page }) => {
+  const asked = await fakeServer(page, generations)
+  await page.goto("/studio")
+
+  await expect(cards(page)).toHaveCount(5)
+  const made = page.getByRole("article", { name: generations[0]!.prompt })
+  await expect(made).toContainText("Generated")
+  await expect(made).toContainText("Ready")
+  await expect(made).toContainText("0:05")
+  await expect(made).toContainText(model)
+  await expect(made.locator("img")).toHaveAttribute(
+    "src",
+    "/api/v1/video/generations/vgen_made/thumbnail.jpg",
+  )
+  await expect(page.getByRole("article", { name: "A drone shot over Hạ Long Bay at dawn" })).toContainText(
+    "Generating",
+  )
+  await expect(page.getByRole("article", { name: "A red kite over a field" })).toContainText("Queued")
+  await expect(page.getByRole("article", { name: "A crowd at a concert" })).toContainText(
+    "the video may contain sensitive content",
+  )
+
+  await chooseKind(page, "Generated")
+  await expect(cards(page)).toHaveCount(4)
+  expect(asked.at(-1)).toContain("kind=generated")
+  await shot(page, "generated-list")
+
+  await page.getByRole("link", { name: generations[0]!.prompt }).click()
+  await expect(page).toHaveURL(/\/studio\/generated\/vgen_made$/)
+  const player = page.getByTestId("generated-player")
+  await expect(player).toHaveAttribute("src", "/api/v1/video/generations/vgen_made/video.mp4")
+  await player.evaluate((v: HTMLVideoElement) => {
+    v.muted = true
+
+    return v.play()
+  })
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0)
+  await player.evaluate((v: HTMLVideoElement) => v.pause())
+  await expect(page.getByRole("complementary", { name: "Details" })).toContainText(model)
+  await shot(page, "generated-playing")
+})
+
+// Scenario: a video still at the provider says it is queued or being generated, with no player; one that failed says
+// why the provider refused it.
+test("a generated video queued, running or failed says where it stands", async ({ page }) => {
+  await fakeServer(page, generations)
+
+  await page.goto("/studio/generated/vgen_queued")
+  await expect(page.getByRole("status")).toContainText(/queued/i)
+  await expect(page.getByTestId("generated-player")).toHaveCount(0)
+  await shot(page, "generated-queued")
+
+  await page.goto("/studio/generated/vgen_running")
+  await expect(page.getByRole("status")).toContainText(/being generated/i)
+  await shot(page, "generated-running")
+
+  await page.goto("/studio/generated/vgen_failed")
+  const alert = page.getByRole("alert")
+  await expect(alert).toContainText("The video was not made")
+  await expect(alert).toContainText("the video may contain sensitive content")
+  await shot(page, "generated-failed")
+})
+
+// Scenario: with no generated video yet, the kind Generated says how one is made.
+test("the kind Generated says how a video is made when there is none", async ({ page }) => {
+  await fakeServer(page, [])
+  await page.goto("/studio")
+
+  await expect(cards(page)).toHaveCount(1)
+  await chooseKind(page, "Generated")
+  await expect(page.getByText(/No generated videos yet/)).toBeVisible()
+  await shot(page, "generated-empty")
+})
