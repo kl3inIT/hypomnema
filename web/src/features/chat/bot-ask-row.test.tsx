@@ -8,8 +8,11 @@ import { ChatItemView } from "./chat-items"
 import { ComposerPutContext } from "./composer-put-context"
 import { chatItems, chatReducer, emptyChat } from "./chat-state"
 
+const mainChat = vi.hoisted(() => ({ current: "cht_main" }))
+
 vi.mock("@/features/bots/use-bots", () => ({
   useBotNames: () => (id: string) => ({ bot_a: "Ann", bot_b: "Bao" })[id] ?? id,
+  useBots: () => ({ data: [{ id: "bot_b", main_chat: mainChat.current }] }),
 }))
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -143,6 +146,40 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     expect(put).toHaveBeenCalledWith(
       "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
     )
+  })
+
+  test("forwards once: the button is spent after a click", async () => {
+    const put = vi.fn<(text: string) => void>()
+    const items = chatItems(chatReducer(emptyChat, { type: "message", message: notice("pending") }))
+    render(
+      <ComposerPutContext value={put}>
+        <ChatItemView item={items[0]!} working={false} botName="Bao" />
+      </ComposerPutContext>,
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    const spent = screen.getByRole("button", { name: "Forwarded" })
+    expect(spent).toBeDisabled()
+    await userEvent.click(spent)
+    expect(put).toHaveBeenCalledTimes(1)
+  })
+
+  test("has no button in a chat that is no longer the Bot's main chat", () => {
+    mainChat.current = "cht_other"
+    try {
+      const put = vi.fn<(text: string) => void>()
+      const items = chatItems(
+        chatReducer(emptyChat, { type: "message", message: notice("pending") }),
+      )
+      render(
+        <ComposerPutContext value={put}>
+          <ChatItemView item={items[0]!} working={false} botName="Bao" />
+        </ComposerPutContext>,
+      )
+      expect(screen.queryByRole("button", { name: /Forward/ })).toBeNull()
+    } finally {
+      mainChat.current = "cht_main"
+    }
   })
 
   test("has no button where the chat has no composer", () => {

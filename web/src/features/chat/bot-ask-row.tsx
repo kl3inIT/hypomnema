@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowLeft,
@@ -10,7 +11,7 @@ import {
 } from "lucide-react"
 
 import type { ChatBotAsk } from "@/api/generated/types.gen"
-import { useBotNames } from "@/features/bots/use-bots"
+import { useBots, useBotNames } from "@/features/bots/use-bots"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -43,6 +44,8 @@ function forwardText(from: string, to: string, ask: ChatBotAsk) {
 export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   const nameOf = useBotNames()
   const put = useComposerPut()
+  const [forwarded, setForwarded] = useState(false)
+  const isMain = useBots().data?.find((b) => b.id === ask.to_bot)?.main_chat === chat
   const asking = chat === ask.from_chat
   // A line in neither chat of the ask is its notice in the asked Bot's main chat (issue #2454).
   const notice = !asking && chat !== ask.work_chat
@@ -104,15 +107,19 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
                   {forward && <LinkIcon aria-hidden className="size-3.25" />}
                 </Link>
               )}
-              {notice && put && (
+              {notice && put && isMain && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="xs"
-                  onClick={() => put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask))}
+                  disabled={forwarded}
+                  onClick={() => {
+                    put(forwardText(nameOf(ask.from_bot), nameOf(ask.to_bot), ask))
+                    setForwarded(true)
+                  }}
                 >
                   <Forward aria-hidden className="size-3.25" />
-                  Forward to the main chat
+                  {forwarded ? "Forwarded" : "Forward to the main chat"}
                 </Button>
               )}
             </div>

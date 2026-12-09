@@ -394,5 +394,9 @@ test("the asked Bot's main chat shows the ask and forwards it to the composer", 
   await expect(page.getByRole("textbox").last()).toHaveValue(
     "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
   )
+  await notice.getByRole("button", { name: "Forwarded" }).click({ force: true })
+  await expect(page.getByRole("textbox").last()).toHaveValue(
+    "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
+  )
   await shot(page, "bot-ask-forwarded")
 })
