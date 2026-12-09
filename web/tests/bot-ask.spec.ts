@@ -178,6 +178,19 @@ async function fakeServer(
       return json({ data: [], next_after: 0, has_more: false })
     if (open && path === `/chats/${open.id}`) return json(open)
 
+    const lookOf = /^\/bots\/([^/]+)\/look-around$/.exec(path)
+    if (lookOf) {
+      return json({
+        bot_id: lookOf[1],
+        on: false,
+        every: "4h",
+        focus: "",
+        zone: "",
+        zone_used: "UTC",
+        stored: false,
+        looks: [],
+      })
+    }
     const one = /^\/bots\/([^/]+)$/.exec(path)
     if (one) {
       const found = bots.find((b) => b.id === one[1])
@@ -206,6 +219,15 @@ async function fakeServer(
       case "/questions":
       case "/approvals":
       case "/routines":
+      case "/bots/finance/versions":
+      case "/channels/lark":
+      case "/departments":
+      case "/hosts":
+      case "/integrations":
+      case "/models":
+      case "/nodes":
+      case "/profiles":
+      case "/skills":
         return json({ data: [] })
       default:
         return json({ code: "not_found", message: "not found" }, 404)
