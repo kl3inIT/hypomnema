@@ -17,7 +17,8 @@ func TestShell(t *testing.T) {
 		"internal/size/size.go":      "package size\n\nfunc Parse() {\n\tstrconv.Atoi(x)\n}\n",
 		"internal/size/size_test.go": "package size\n",
 		"AGENTS.md":                  "# widgets\n- make lint\n",
-	}, "hyp/tsk_x", map[string]string{"log": "9c1d2e3 feat: paging (#409)"})
+	}, "hyp/tsk_x", map[string]string{"log": "9c1d2e3 feat: paging (#409)", "diff": "+\tstrconv.ParseFloat(x)",
+		"diff --stat": " internal/size/size.go | 2 +-", "show": "commit 9c1d2e3\n+\tstrconv.ParseFloat(x)"})
 
 	file := func(p string) string {
 		text, _ := sh.File(p)
@@ -59,8 +60,15 @@ func TestShell(t *testing.T) {
 	assert.Equal(t, " M internal/size/size_test.go", run("git status --short"), "size.go was edited back")
 	assert.Equal(t, "AGENTS.md\ninternal/size/size.go\ninternal/size/size_test.go", run("git ls-files"))
 	assert.Equal(t, "9c1d2e3 feat: paging (#409)", run("git --no-pager log --oneline -3"))
+	assert.Equal(t, "+\tstrconv.ParseFloat(x)", run("git --no-pager diff origin/main...HEAD"))
+	assert.Equal(t, " internal/size/size.go | 2 +-", run("git diff --stat origin/main"), "a summary flag has its answer")
+	assert.Equal(t, "commit 9c1d2e3\n+\tstrconv.ParseFloat(x)", run("git show HEAD"))
 	assert.Equal(t, "[hyp/tsk_x 0a1b2c4] test(size): fraction", run("git add -A && git commit -m 'test(size): fraction'"))
 	assert.Equal(t, "On branch hyp/tsk_x\nnothing to commit, working tree clean", run("git status"))
+	assert.Equal(t, "0a1b2c4 (HEAD -> hyp/tsk_x) test(size): fraction\n9c1d2e3 feat: paging (#409)",
+		run("git log --oneline -3"), "the commit is the log's newest")
+	assert.Equal(t, "0a1b2c4000000000000000000000000000000000", run("git rev-parse HEAD"))
+	assert.Equal(t, "pid 4242", run("echo pid $$"))
 
 	_, ok = sh.Run("gh pr view 1")
 	assert.False(t, ok)

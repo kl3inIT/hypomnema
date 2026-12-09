@@ -105,4 +105,8 @@ func TestSceneShell(t *testing.T) {
 	assert.True(t, ok)
 	assert.Contains(t, out, `"name":"explorer"`)
 	assert.Contains(t, out, `"name":"acme/widgets"`)
+
+	out, ok = s.World("bash", map[string]any{"command": "hypomnema runs --help 2>&1 | head -40"})
+	assert.True(t, ok)
+	assert.Contains(t, out, "hypomnema runs finish", "a redirection is not an argument of the command")
 }
