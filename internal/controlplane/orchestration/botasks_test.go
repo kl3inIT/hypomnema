@@ -600,7 +600,7 @@ func TestOnlyTheMainChatSearchesTheWorkChatsOfItsBot(t *testing.T) {
 }
 
 // Scenario (issue #2454): scrolling a work chat is for its Bot's main chat alone, and the question line there is
-// labelled by the Bot that asked, never the control plane.
+// labeled by the Bot that asked, never the control plane.
 func TestAWorkChatScrollsFromTheMainChatAndNamesTheAskingBot(t *testing.T) {
 	t.Parallel()
 

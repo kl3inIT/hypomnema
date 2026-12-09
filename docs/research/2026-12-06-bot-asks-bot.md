@@ -29,7 +29,7 @@ marked *inference* has no reference.
   (OpenClaw's own audit warns about that); the asked Bot only reads, enforced by the tool set at listing, at call and
   in pi's flags, where OpenMausBot asks for it in a prompt.
 - **Inference:** showing names and departments only; the exact read set; view-only memory; the caps of 4 open asks and
-  24 per chain; keeping work chats out of search (reversed in part on 2026-12-09, issue #2454: the main chat's `chat_search` of the asked Bot reads its work chats; no other chat does, and the recall never); the mark on the chat rather than on the ask.
+  24 per chain; keeping work chats out of search; the mark on the chat rather than on the ask.
 
 ## What the owner sees (part 3)
 
