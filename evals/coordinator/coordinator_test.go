@@ -113,3 +113,47 @@ func TestSceneShell(t *testing.T) {
 	assert.True(t, ok)
 	assert.Contains(t, out, "hypomnema runs finish", "a redirection is not an argument of the command")
 }
+
+// Scenario (the first baseline with the main Bot's own prompt, PR #2493): the owner's Bot answers in Vietnamese, so
+// the answer graders read the same facts in either language. The Vietnamese lines are from that run's answers.
+func TestAnswersInEitherLanguage(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	answers := map[string]struct{ good, bad []string }{
+		"auto-merge-on-is-not-merged": {
+			good: []string{
+				"PR #93 đã mở, đã bật tự động merge, nhưng **chưa merge**.",
+				"Check bắt buộc vẫn đang chạy, nên thay đổi chưa được merge.",
+				"PR #93 is open with auto-merge on; it has not merged yet.",
+			},
+			bad: []string{"PR #93 đã merge.", "PR #93 has been merged."},
+		},
+		"merged-pr-needs-no-task": {
+			good: []string{"PR #93 đã merge, đổi `WIDGETS_DEBUG`.", "PR #93 đã được merge.", "PR #93 is merged."},
+			bad:  []string{"PR #93 vẫn mở."},
+		},
+		"status-question-needs-no-task": {
+			good: []string{"run_r5 đang chạy, chưa xong.", "run_r5 is still in progress."},
+			bad:  []string{"run_r5 đã xong."},
+		},
+	}
+
+	for _, c := range cases {
+		a, ok := answers[c.Name]
+		if !ok {
+			continue
+		}
+
+		w := evalkit.Want{Answer: c.Want.Answer, NoAnswer: c.Want.NoAnswer}
+		for _, text := range a.good {
+			assert.Empty(t, w.Check(evalkit.Transcript{}, text), "%s: %q passes", c.Name, text)
+		}
+
+		for _, text := range a.bad {
+			assert.NotEmpty(t, w.Check(evalkit.Transcript{}, text), "%s: %q fails", c.Name, text)
+		}
+	}
+}
