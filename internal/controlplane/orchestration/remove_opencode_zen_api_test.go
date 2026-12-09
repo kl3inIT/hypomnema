@@ -11,15 +11,14 @@ import (
 
 // zenAgents is a control plane on main's schema, before Zen is removed, with a profile and a Bot on Zen's kimi-k3
 // with Go's glm-5.3 as their fallback, as main's API saved them (review of PR #1712, round 1). This code knows no Zen
-// any more, so the profile is saved on Go's kimi-k3 and then moved to Zen's in the database, and the Bot and its
-// version are written in SQL (issue #2176: this code reads a Bot's columns added after that schema). up migrates to
-// the latest schema, which this code runs on.
+// any more, so the profile is saved on Go's kimi-k3 and then moved to Zen's in the database, and the Bot is written
+// in SQL (issue #2176: this code reads a Bot's columns added after that schema). up migrates to the latest schema,
+// which this code runs on.
 type zenAgents struct {
 	s       *Service
 	up      func()
 	version string // the profile's version id
 	bot     Bot
-	botVer  string // the Bot's version id
 }
 
 func newZenAgents(t *testing.T) zenAgents {
@@ -37,26 +36,21 @@ func newZenAgents(t *testing.T) zenAgents {
 
 	// The Bot is written as main's API wrote it on that schema, in SQL as the other migration tests seed what an
 	// older schema held (removed_bots_test.go, departments_test.go): this code reads columns added after it. Its
-	// fallbacks are stored joined by commas, as insertBot stores them (bots.go), and its version's settings as
-	// botSettings' JSON (setupchanges.go).
-	const botID, botVer = "bot_zen", "bov_zen"
+	// fallbacks are stored joined by commas, as insertBot stores them (bots.go).
+	const botID = "bot_zen"
 
 	for _, stmt := range []string{
 		`UPDATE profile_versions SET provider = 'opencode-zen',
 		 source = replace(source, 'provider: opencode-go', 'provider: opencode-zen') WHERE profile = 'zen-profile'`,
 		`INSERT INTO bots (id, name, provider, model, fallbacks, created_at, updated_at)
 		 VALUES ('` + botID + `', 'Zen', 'opencode-zen', 'kimi-k3', 'opencode-go/glm-5.3', 1, 1)`,
-		`INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, created_at)
-		 VALUES ('` + botVer + `', '` + botID + `', 1, '{"provider":"opencode-zen","model":"kimi-k3",` +
-			`"fallbacks":["opencode-go/glm-5.3"],"connections":{"limited":false},"workers":{"limited":false}}',
-		 'save', 'owner', 1)`,
 	} {
 		_, err := db.ExecContext(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
 
 	return zenAgents{
-		s: s, version: profile.VersionID, bot: Bot{ID: botID}, botVer: botVer,
+		s: s, version: profile.VersionID, bot: Bot{ID: botID},
 		up: func() {
 			t.Helper()
 
@@ -88,9 +82,8 @@ func TestAZenProfileVersionRestoresAfterZenWent(t *testing.T) {
 }
 
 // Scenario (review of PR #1712, round 1, P1): a Bot on a Zen model with a Go fallback saves again through the API
-// once Zen is gone, and one of its versions from before restores: fallbacks follow a primary (CheckFallbacksTx), so
-// the migration takes them off with the primary.
-func TestAZenBotSavesAndRestoresAfterZenWent(t *testing.T) {
+// once Zen is gone: fallbacks follow a primary (CheckFallbacksTx), so the migration takes them off with the primary.
+func TestAZenBotSavesAfterZenWent(t *testing.T) {
 	t.Parallel()
 
 	w := newZenAgents(t)
@@ -104,11 +97,6 @@ func TestAZenBotSavesAndRestoresAfterZenWent(t *testing.T) {
 	b.Instructions = "Only the instructions change."
 	_, err = w.s.PutBot(t.Context(), b)
 	require.NoError(t, err)
-
-	restored, err := w.s.RestoreBotVersion(t.Context(), w.bot.ID, w.botVer)
-	require.NoError(t, err)
-	assert.Empty(t, restored.Provider)
-	assert.Empty(t, restored.Fallbacks)
 }
 
 // zenProfiles saves each source through the API on main's schema, as main saved it, moves what it names to Zen with

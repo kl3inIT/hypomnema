@@ -146,18 +146,3 @@ INSERT INTO bot_repos (host, path, bot_id, created_at) VALUES (@host, @path, @bo
 -- name: OwnerOfRepo :one
 -- The Bot that owns a repository, with its name; the path compares without case.
 SELECT r.bot_id, b.name FROM bot_repos r JOIN bots b ON b.id = r.bot_id WHERE r.host = @host AND r.path = @path;
-
--- name: InsertBotVersion :exec
--- One save of a Bot's settings (issue #1336); its number follows the Bot's last.
-INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at)
-VALUES (@id, @bot_id, (SELECT coalesce(max(version), 0) + 1 FROM bot_versions WHERE bot_id = @bot_id), @settings,
-        @source, @saved_by, @chat_id, @restored_from, @now);
-
--- name: CountBotVersions :one
-SELECT count(*) FROM bot_versions WHERE bot_id = @bot_id;
-
--- name: ListBotVersions :many
-SELECT * FROM bot_versions WHERE bot_id = @bot_id ORDER BY version DESC;
-
--- name: GetBotVersion :one
-SELECT * FROM bot_versions WHERE id = @id AND bot_id = @bot_id;

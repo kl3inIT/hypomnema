@@ -9,15 +9,12 @@ import {
   getBotQueryKey,
   listBotsOptions,
   listBotsQueryKey,
-  listBotVersionsOptions,
-  listBotVersionsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import {
   createBot,
   deleteBot,
   putBot,
   renameBot,
-  restoreBotVersion,
   reorderBots as putBotOrder,
   setBotLookAround,
   setBotMemory,
@@ -102,10 +99,6 @@ function useSaved() {
 
   return (bot: Bot) => {
     queryClient.setQueryData(getBotQueryKey({ path: { bot_id: bot.id } }), bot)
-    // A save that changed the settings kept a version (issue #1336).
-    void queryClient.invalidateQueries({
-      queryKey: listBotVersionsQueryKey({ path: { bot_id: bot.id } }),
-    })
 
     return refresh()
   }
@@ -292,25 +285,5 @@ export function useDeleteBot() {
     mutationFn: async ({ id, force = false }: { id: string; force?: boolean }) => {
       await deleteBot({ path: { bot_id: id }, query: force ? { force } : undefined })
     },
-  })
-}
-
-// useBotVersions reads a Bot's saved settings, newest first (issue #1336).
-export function useBotVersions(id: string) {
-  return useQuery({
-    ...listBotVersionsOptions({ path: { bot_id: id } }),
-    select: (page) => page.data,
-  })
-}
-
-// useRestoreBotVersion saves one of a Bot's versions again, as a new version restored from it; the server answers
-// with the Bot, which goes in the cache as a save's does.
-export function useRestoreBotVersion() {
-  const saved = useSaved()
-
-  return useMutation({
-    mutationFn: async ({ id, versionId }: { id: string; versionId: string }) =>
-      (await restoreBotVersion({ path: { bot_id: id, version_id: versionId } })).data,
-    onSuccess: saved,
   })
 }

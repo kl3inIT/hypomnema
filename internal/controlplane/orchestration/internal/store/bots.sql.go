@@ -30,17 +30,6 @@ func (q *Queries) CloseDepartmentPosition(ctx context.Context, position int64) e
 	return err
 }
 
-const countBotVersions = `-- name: CountBotVersions :one
-SELECT count(*) FROM bot_versions WHERE bot_id = ?1
-`
-
-func (q *Queries) CountBotVersions(ctx context.Context, botID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countBotVersions, botID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countRepliesOfBotSince = `-- name: CountRepliesOfBotSince :one
 SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id
 WHERE c.bot_id = ?1 AND m.role = 'coordinator' AND m.created_at >= ?2 AND m.chat_id <> ?3
@@ -132,32 +121,6 @@ func (q *Queries) GetBot(ctx context.Context, id string) (Bot, error) {
 		&i.OwnerAccounts,
 		&i.MemoryDates,
 		&i.Peers,
-	)
-	return i, err
-}
-
-const getBotVersion = `-- name: GetBotVersion :one
-SELECT id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at FROM bot_versions WHERE id = ?1 AND bot_id = ?2
-`
-
-type GetBotVersionParams struct {
-	ID    string
-	BotID string
-}
-
-func (q *Queries) GetBotVersion(ctx context.Context, arg GetBotVersionParams) (BotVersion, error) {
-	row := q.db.QueryRowContext(ctx, getBotVersion, arg.ID, arg.BotID)
-	var i BotVersion
-	err := row.Scan(
-		&i.ID,
-		&i.BotID,
-		&i.Version,
-		&i.Settings,
-		&i.Source,
-		&i.SavedBy,
-		&i.ChatID,
-		&i.RestoredFrom,
-		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -275,38 +238,6 @@ func (q *Queries) InsertBotRepo(ctx context.Context, arg InsertBotRepoParams) er
 		arg.Host,
 		arg.Path,
 		arg.BotID,
-		arg.Now,
-	)
-	return err
-}
-
-const insertBotVersion = `-- name: InsertBotVersion :exec
-INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at)
-VALUES (?1, ?2, (SELECT coalesce(max(version), 0) + 1 FROM bot_versions WHERE bot_id = ?2), ?3,
-        ?4, ?5, ?6, ?7, ?8)
-`
-
-type InsertBotVersionParams struct {
-	ID           string
-	BotID        string
-	Settings     string
-	Source       string
-	SavedBy      sql.NullString
-	ChatID       sql.NullString
-	RestoredFrom sql.NullString
-	Now          int64
-}
-
-// One save of a Bot's settings (issue #1336); its number follows the Bot's last.
-func (q *Queries) InsertBotVersion(ctx context.Context, arg InsertBotVersionParams) error {
-	_, err := q.db.ExecContext(ctx, insertBotVersion,
-		arg.ID,
-		arg.BotID,
-		arg.Settings,
-		arg.Source,
-		arg.SavedBy,
-		arg.ChatID,
-		arg.RestoredFrom,
 		arg.Now,
 	)
 	return err
@@ -483,43 +414,6 @@ func (q *Queries) ListBotRepos(ctx context.Context) ([]BotRepo, error) {
 			&i.Host,
 			&i.Path,
 			&i.BotID,
-			&i.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listBotVersions = `-- name: ListBotVersions :many
-SELECT id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at FROM bot_versions WHERE bot_id = ?1 ORDER BY version DESC
-`
-
-func (q *Queries) ListBotVersions(ctx context.Context, botID string) ([]BotVersion, error) {
-	rows, err := q.db.QueryContext(ctx, listBotVersions, botID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []BotVersion{}
-	for rows.Next() {
-		var i BotVersion
-		if err := rows.Scan(
-			&i.ID,
-			&i.BotID,
-			&i.Version,
-			&i.Settings,
-			&i.Source,
-			&i.SavedBy,
-			&i.ChatID,
-			&i.RestoredFrom,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
