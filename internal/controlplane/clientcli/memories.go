@@ -45,7 +45,7 @@ func keptBotMemory(m *openapi.Memory, label string) kept {
 
 func keptMemory(m *openapi.Memory) kept {
 	title := "memory about the owner"
-	if p := cmp.Or(val(m.Profile), val(m.Agent)); p != "" {
+	if p := val(m.Profile); p != "" {
 		title = "memory of profile " + p
 	}
 
@@ -109,32 +109,18 @@ func memoryFlags(fs *flag.FlagSet) {
 	jsonFlag(fs)
 	fs.String("bot", "", "a bot's memory; a bot itself leaves it out")
 	fs.String("profile", "", "a profile's memory, which all its workers share")
-	fs.String("agent", "", "--profile under its name until 2026-11-28, kept for one release")
 	fs.Bool("owner", false, "the memory about the owner, which every worker and bot gets")
-}
-
-// profileFlag is --profile, or --agent, its name until 2026-11-28 (issue #1336); naming two profiles is refused.
-func profileFlag(fs *flag.FlagSet) (string, error) {
-	profile, agent := str(fs, "profile"), str(fs, "agent")
-	if profile != "" && agent != "" && profile != agent {
-		return "", fmt.Errorf("%w: name the profile once, with --profile", ErrUsage)
-	}
-
-	return cmp.Or(profile, agent), nil
 }
 
 // memoryTarget is --owner, --profile, --bot (by id or name), or the Bot the calling pi is.
 func memoryTarget(ctx context.Context, e *env, fs *flag.FlagSet) (memoryOf, error) {
-	agent, err := profileFlag(fs)
-	if err != nil {
-		return memoryOf{}, err
-	}
+	profile := str(fs, "profile")
 
 	owner, bot := boolean(fs, "owner"), str(fs, "bot")
 
 	n := 0
 
-	for _, given := range []bool{owner, agent != "", bot != ""} {
+	for _, given := range []bool{owner, profile != "", bot != ""} {
 		if given {
 			n++
 		}
@@ -145,8 +131,8 @@ func memoryTarget(ctx context.Context, e *env, fs *flag.FlagSet) (memoryOf, erro
 		return memoryOf{}, fmt.Errorf("%w: name one memory: --owner, --profile or --bot", ErrUsage)
 	case owner:
 		return memoryOf{owner: true}, nil
-	case agent != "":
-		return memoryOf{profile: agent}, nil
+	case profile != "":
+		return memoryOf{profile: profile}, nil
 	case bot != "":
 		id, err := botIDOf(ctx, e, bot)
 		if err != nil {

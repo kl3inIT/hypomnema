@@ -39,11 +39,6 @@ export const profileSchema = {
       type: "string",
       description: "Added after the rules every worker gets, which it may not override.",
     },
-    instruction: {
-      type: "string",
-      deprecationMessage: "Named instructions since 2026-11-28; this name is read for one release.",
-      description: "Instructions under their name until 2026-11-28.",
-    },
     preset: {
       enum: ["full", "report"],
       description: "Tool families to start from. Full (default) excludes the phone.",

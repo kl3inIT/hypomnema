@@ -32,7 +32,7 @@ func TestTheOwnerSetsWhatABotsChatsShowOfItsTools(t *testing.T) {
 
 	persona := "You send the Superset report."
 	made, err := owner.CreateBotWithResponse(ctx, openapi.NewBot{
-		Name: "reporter", Settings: &openapi.BotSettings{Persona: &persona},
+		Name: "reporter", Settings: &openapi.BotSettings{Instructions: &persona},
 	})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusCreated, made.StatusCode())
@@ -41,12 +41,12 @@ func TestTheOwnerSetsWhatABotsChatsShowOfItsTools(t *testing.T) {
 	reporter := made.JSON201.Id
 
 	off := openapi.ToolDisplayOff
-	set, err := owner.PutBotWithResponse(ctx, reporter, openapi.BotSettings{Persona: &persona, ToolDisplay: &off})
+	set, err := owner.PutBotWithResponse(ctx, reporter, openapi.BotSettings{Instructions: &persona, ToolDisplay: &off})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, set.StatusCode())
 	assert.Equal(t, openapi.ToolDisplayOff, set.JSON200.ToolDisplay)
 
-	kept, err := owner.PutBotWithResponse(ctx, reporter, openapi.BotSettings{Persona: &persona})
+	kept, err := owner.PutBotWithResponse(ctx, reporter, openapi.BotSettings{Instructions: &persona})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, kept.StatusCode())
 	assert.Equal(t, openapi.ToolDisplayOff, kept.JSON200.ToolDisplay, "a change that leaves it out keeps it")
@@ -56,7 +56,7 @@ func TestTheOwnerSetsWhatABotsChatsShowOfItsTools(t *testing.T) {
 	assert.Equal(t, openapi.ToolDisplayOff, read.JSON200.ToolDisplay, "it is stored")
 
 	loud := openapi.ToolDisplay("loud")
-	bad, err := owner.PutBotWithResponse(ctx, reporter, openapi.BotSettings{Persona: &persona, ToolDisplay: &loud})
+	bad, err := owner.PutBotWithResponse(ctx, reporter, openapi.BotSettings{Instructions: &persona, ToolDisplay: &loud})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, bad.StatusCode())
 }
@@ -77,7 +77,7 @@ func TestAChatSendsOfItsToolCallsWhatItsBotShows(t *testing.T) {
 
 			persona := "You send the Superset report."
 			made, err := owner.CreateBotWithResponse(ctx, openapi.NewBot{
-				Name: "reporter", Settings: &openapi.BotSettings{Persona: &persona, ToolDisplay: &level},
+				Name: "reporter", Settings: &openapi.BotSettings{Instructions: &persona, ToolDisplay: &level},
 			})
 			require.NoError(t, err)
 			require.Equal(t, http.StatusCreated, made.StatusCode())

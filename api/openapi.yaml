@@ -5594,7 +5594,6 @@ paths:
     parameters:
       - $ref: "#/components/parameters/MemoryOfBot"
       - $ref: "#/components/parameters/MemoryOfProfile"
-      - $ref: "#/components/parameters/MemoryOfAgent"
     get:
       operationId: ListMemoryNotes
       summary: The notes of a Bot's or an agent's memory, by path
@@ -5614,7 +5613,6 @@ paths:
     parameters:
       - $ref: "#/components/parameters/MemoryOfBot"
       - $ref: "#/components/parameters/MemoryOfProfile"
-      - $ref: "#/components/parameters/MemoryOfAgent"
       - name: path
         in: query
         required: true
@@ -7566,12 +7564,6 @@ components:
       name: profile
       in: query
       description: A profile's memory, by its name; give this or bot.
-      schema: { type: string, maxLength: 63 }
-    MemoryOfAgent:
-      name: agent
-      in: query
-      deprecated: true
-      description: The profile under its name until 2026-11-28 (issue #1336), read for one release; give profile.
       schema: { type: string, maxLength: 63 }
     SkillName:
       name: skill
@@ -13766,10 +13758,6 @@ components:
           description: >-
             The id of the Bot's main chat, the one a click on the Bot opens and the web and the CLI write to (issue
             #471); absent until the first message from either makes it. Its other chats stay and open by their ids.
-        persona:
-          type: string
-          deprecated: true
-          description: The Bot's instructions under their name until 2026-11-28 (issue #1336); read instructions.
         memory:
           type: string
           description: What the Bot keeps across chats, one entry per line.
@@ -14437,13 +14425,7 @@ components:
         effort: { type: string }
         instructions:
           type: string
-          description: What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
-        persona:
-          type: string
-          deprecated: true
-          description: >-
-            The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions
-            is left out.
+          description: What the Bot is and how it behaves; left out, it is cleared.
         skills:
           type: array
           items: { type: string }
@@ -14506,10 +14488,6 @@ components:
         profile:
           type: string
           description: The profile whose memory it is.
-        agent:
-          type: string
-          deprecated: true
-          description: The profile under its name until 2026-11-28 (issue #1336); read profile.
         memory:
           type: string
           description: The entries, one per line.
@@ -14607,10 +14585,6 @@ components:
         version_id: { type: string }
         version: { type: integer }
         runtime: { type: string }
-        instruction:
-          type: string
-          deprecated: true
-          description: The profile's instructions under their name until 2026-11-28 (issue #1336); read instructions.
         cpu_request_millis:
           type: integer
           format: int64
