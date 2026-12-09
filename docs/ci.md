@@ -98,16 +98,18 @@ is posted; a head no worker made is not reviewed and gets no comment.
 Each verdict also goes on the GitHub pull request, posted by the control plane with the App's token from
 the reviewer Task's result, for every reviewed pull request: one summary comment, found by its `<!--
 hypomnema-review -->` marker and edited in place on each new review, and one review holding a line
-comment for each new P0 to P2 finding that names a `path:line` on the diff; a P3, or a finding elsewhere,
-stays in the summary only. A reviewer's own token never writes: on a repository the App covers it is the
-App's, read-only.
+comment for each new finding that names a `path:line` on the diff; a finding elsewhere stays in the
+summary only. A reviewer's own token never writes: on a repository the App covers it is the App's,
+read-only.
 
 Later rounds follow up the earlier findings instead of posting them again (issue #2503). Each finding has
 an id, in a hidden `<!-- hypomnema-finding <id> -->` marker in its line comment; the next reviewer gets the
-open ones in its spec and says of each `fixed <sha>`, `open` or `withdrawn: <reason>`. The summary states
-what was fixed, withdrawn, still open and new. A fixed or withdrawn finding's thread gets one reply and is
-resolved, only when the App started it and nobody else wrote in it; an open one gets nothing new. The state
-is replayed from the reviewer Tasks' results in the order of their verdicts; no table holds it.
+open ones in its spec, or in the follow-up that asks it to review the same head again, and says of each
+`fixed <sha>`, `open` or `withdrawn: <reason>`. The summary states what was fixed, withdrawn, still open
+and new. A fixed or withdrawn finding's thread gets one reply and is resolved, only when the App started it
+and nobody else wrote in it; an open one gets nothing new. Each finding and its state is kept in
+`review_findings` as its verdict is recorded, so a follow-up's verdict on the same Task keeps the ids its
+first one gave.
 
 The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic token
 with `repo` scope. The GitHub App reads PRs, receives webhook deliveries and posts the review comments.
