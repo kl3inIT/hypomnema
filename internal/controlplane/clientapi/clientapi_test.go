@@ -1343,6 +1343,22 @@ func TestTheOwnerChoosesAChatsModel(t *testing.T) {
 	forbidden, err := pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Model: &luna})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
+
+	// The owner renames the chat (issue #2455); the model stays, a refusal is 400, and a Bot's token is 403.
+	title := " Book the flights "
+	renamed, err := owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, renamed.StatusCode(), string(renamed.Body))
+	assert.Equal(t, "Book the flights", renamed.JSON200.Title)
+
+	reserved := "Lark: Ann"
+	refused, err = owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &reserved})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
+
+	forbidden, err = pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
 }
 
 // Scenario: the owner sends a message with files uploaded into the Bot's folder (issue #343). The answer and the

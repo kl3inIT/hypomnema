@@ -5606,7 +5606,7 @@ type ChatBotAsk struct {
 // ChatBotAskState defines model for ChatBotAsk.State.
 type ChatBotAskState string
 
-// ChatChange A change of the model and effort a chat runs with; a field left out stays as it is.
+// ChatChange A change of the model and effort a chat runs with, or of its title; a field left out stays as it is.
 type ChatChange struct {
 	// Effort The effort, one of none, minimal, low, medium, high, xhigh and max; empty for its Bot's.
 	Effort *string `json:"effort,omitempty"`
@@ -5616,6 +5616,9 @@ type ChatChange struct {
 
 	// Provider Where the model is found, given with the model, which needs it (issue
 	Provider *string `json:"provider,omitempty"`
+
+	// Title The chat's new title, 1 to 80 characters after trimming (issue
+	Title *string `json:"title,omitempty"`
 }
 
 // ChatContextUsage How full the chat's context window is, as pi last reported it after a turn or a compaction (issue #384; pi's get_session_stats). Absent from a chat before pi first reported it.
@@ -14799,18 +14802,18 @@ type ClientInterface interface {
 	// Corresponds with GET /chats/{chat_id} (the `GetChat` operationId).
 	GetChat(ctx context.Context, chatId ChatID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChatWithBody Choose the model and effort the chat runs with
+	// UpdateChatWithBody Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /chats/{chat_id} (the `UpdateChat` operationId).
 	UpdateChatWithBody(ctx context.Context, chatId ChatID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChat Choose the model and effort the chat runs with
+	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20058,9 +20061,9 @@ func (c *Client) GetChat(ctx context.Context, chatId ChatID, reqEditors ...Reque
 	return c.Client.Do(req)
 }
 
-// UpdateChatWithBody Choose the model and effort the chat runs with
+// UpdateChatWithBody Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 //
 // Takes any type of body and a specified content type.
 //
@@ -20077,9 +20080,9 @@ func (c *Client) UpdateChatWithBody(ctx context.Context, chatId ChatID, contentT
 	return c.Client.Do(req)
 }
 
-// UpdateChat Choose the model and effort the chat runs with
+// UpdateChat Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -46572,18 +46575,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /chats/{chat_id} (the `GetChat` operationId).
 	GetChatWithResponse(ctx context.Context, chatId ChatID, reqEditors ...RequestEditorFn) (*GetChatResponse, error)
 
-	// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with
+	// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /chats/{chat_id} (the `UpdateChat` operationId).
 	UpdateChatWithBodyWithResponse(ctx context.Context, chatId ChatID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChatResponse, error)
 
-	// UpdateChatWithResponse Choose the model and effort the chat runs with
+	// UpdateChatWithResponse Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -70321,9 +70324,9 @@ func (c *ClientWithResponses) GetChatWithResponse(ctx context.Context, chatId Ch
 	return ParseGetChatResponse(rsp)
 }
 
-// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with
+// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -70336,9 +70339,9 @@ func (c *ClientWithResponses) UpdateChatWithBodyWithResponse(ctx context.Context
 	return ParseUpdateChatResponse(rsp)
 }
 
-// UpdateChatWithResponse Choose the model and effort the chat runs with
+// UpdateChatWithResponse Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -89425,7 +89428,7 @@ type ServerInterface interface {
 	// GetChat A chat, and whether the coordinator is working on it
 	// (GET /chats/{chat_id})
 	GetChat(w http.ResponseWriter, r *http.Request, chatId ChatID)
-	// UpdateChat Choose the model and effort the chat runs with
+	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	// (PATCH /chats/{chat_id})
 	UpdateChat(w http.ResponseWriter, r *http.Request, chatId ChatID)
 	// AbortChat Stop the coordinator's current turn in this chat; nothing happens when it is idle
@@ -118814,7 +118817,7 @@ type StrictServerInterface interface {
 	// GetChat A chat, and whether the coordinator is working on it
 	// (GET /chats/{chat_id})
 	GetChat(ctx context.Context, request GetChatRequestObject) (GetChatResponseObject, error)
-	// UpdateChat Choose the model and effort the chat runs with
+	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	// (PATCH /chats/{chat_id})
 	UpdateChat(ctx context.Context, request UpdateChatRequestObject) (UpdateChatResponseObject, error)
 	// AbortChat Stop the coordinator's current turn in this chat; nothing happens when it is idle

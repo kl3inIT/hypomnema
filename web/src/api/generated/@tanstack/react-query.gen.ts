@@ -6703,9 +6703,9 @@ export const getChatOptions = (options: Options<GetChatData>) => queryOptions<Ge
 });
 
 /**
- * Choose the model and effort the chat runs with
+ * Choose the model and effort the chat runs with, or rename it
  *
- * Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+ * Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
  */
 export const updateChatMutation = (options?: Partial<Options<UpdateChatData>>): UseMutationOptions<UpdateChatResponse, UpdateChatError, Options<UpdateChatData>> => {
   const mutationOptions: UseMutationOptions<UpdateChatResponse, UpdateChatError, Options<UpdateChatData>> = {

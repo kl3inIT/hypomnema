@@ -72,10 +72,21 @@ func (s *Server) OpenMainChat(ctx context.Context, req openapi.OpenMainChatReque
 	return openapi.OpenMainChat200JSONResponse(s.toChat(chat)), nil
 }
 
-// UpdateChat changes the model and effort the chat runs with (issue #369); the supervisor gives pi the change before
-// the chat's next message.
+// UpdateChat changes the model and effort the chat runs with (issue #369), or its title (issue #2455); the supervisor
+// gives pi the change of model before the chat's next message.
 func (s *Server) UpdateChat(ctx context.Context, req openapi.UpdateChatRequestObject,
 ) (openapi.UpdateChatResponseObject, error) {
+	if req.Body.Title != nil {
+		chat, err := s.svc.RenameChat(ctx, req.ChatId, *req.Body.Title)
+		if err != nil {
+			return nil, err
+		}
+
+		if req.Body.Provider == nil && req.Body.Model == nil && req.Body.Effort == nil {
+			return openapi.UpdateChat200JSONResponse(s.toChat(chat)), nil
+		}
+	}
+
 	chat, err := s.svc.SetChatModel(ctx, req.ChatId, orchestration.ChatModelChange{
 		Provider: req.Body.Provider, Model: req.Body.Model, Effort: req.Body.Effort,
 	})

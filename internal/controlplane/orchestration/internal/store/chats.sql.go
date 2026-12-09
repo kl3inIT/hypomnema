@@ -1596,6 +1596,21 @@ func (q *Queries) MarkChatTurn(ctx context.Context, arg MarkChatTurnParams) erro
 	return err
 }
 
+const renameChat = `-- name: RenameChat :exec
+UPDATE chats SET title = ?1 WHERE id = ?2
+`
+
+type RenameChatParams struct {
+	Title string
+	ID    string
+}
+
+// The owner's new title for a chat (issue #2455); updated_at stays, as it orders the list by what was said.
+func (q *Queries) RenameChat(ctx context.Context, arg RenameChatParams) error {
+	_, err := q.db.ExecContext(ctx, renameChat, arg.Title, arg.ID)
+	return err
+}
+
 const setBotMainChat = `-- name: SetBotMainChat :exec
 UPDATE bots SET main_chat = ?1 WHERE id = ?2
 `

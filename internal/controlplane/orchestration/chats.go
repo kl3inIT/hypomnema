@@ -273,6 +273,46 @@ func (s *Service) SetChatModel(ctx context.Context, id string, change ChatModelC
 	return s.GetChat(ctx, id)
 }
 
+// MaxChatTitle bounds a title the owner gives a chat.
+const MaxChatTitle = 80
+
+// RenameChat gives a chat the title the owner chose (issue #2455): 1 to MaxChatTitle characters after trimming. A
+// title that starts with "Lark:" or "Routine " is refused, as those are the titles Channel and Routine chats are
+// made under, and a Lark chat keeps its title. Whether a chat is a Lark chat is read from its marks, never its title.
+func (s *Service) RenameChat(ctx context.Context, id, title string) (Chat, error) {
+	title = strings.TrimSpace(title)
+
+	switch n := len([]rune(title)); {
+	case n == 0:
+		return Chat{}, fmt.Errorf("%w: a chat title is not empty", ErrInvalid)
+	case n > MaxChatTitle:
+		return Chat{}, fmt.Errorf("%w: a chat title is at most %d characters", ErrInvalid, MaxChatTitle)
+	case strings.HasPrefix(title, "Lark:") || strings.HasPrefix(title, "Routine "):
+		return Chat{}, fmt.Errorf("%w: a chat title does not start with \"Lark:\" or \"Routine \"", ErrInvalid)
+	}
+
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if _, err := q.GetChat(ctx, id); err != nil {
+			return notFound(err, "chat", id)
+		}
+
+		marks, err := q.GetChatMarks(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		if marks.Channel != 0 {
+			return fmt.Errorf("%w: chat %s is a Lark chat; its title stays", ErrInvalid, id)
+		}
+
+		return q.RenameChat(ctx, store.RenameChatParams{ID: id, Title: title})
+	}); err != nil {
+		return Chat{}, fmt.Errorf("renaming chat %s: %w", id, err)
+	}
+
+	return s.GetChat(ctx, id)
+}
+
 // ChatMessage is one message of a chat.
 type ChatMessage struct {
 	Seq    int64

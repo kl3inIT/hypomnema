@@ -6608,9 +6608,13 @@ export type ChatDeleted = {
 };
 
 /**
- * A change of the model and effort a chat runs with; a field left out stays as it is.
+ * A change of the model and effort a chat runs with, or of its title; a field left out stays as it is.
  */
 export type ChatChange = {
+  /**
+   * The chat's new title, 1 to 80 characters after trimming (issue
+   */
+  title?: string;
   /**
    * Where the model is found, given with the model, which needs it (issue
    */

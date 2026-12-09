@@ -1,13 +1,22 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { MoreHorizontal, Trash2 } from "lucide-react"
+import { MoreHorizontal, Pencil, Trash2 } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
 
 import "@/api/client"
 import { listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
-import { deleteChat } from "@/api/generated/sdk.gen"
+import { deleteChat, updateChat } from "@/api/generated/sdk.gen"
 import type { Chat } from "@/api/generated/types.gen"
+import { ErrorAlert } from "@/components/error-alert"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,6 +24,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { useRefreshBots } from "@/features/bots/use-bots"
@@ -41,6 +53,7 @@ export function ChatMenu({
   children?: ReactNode
 }) {
   const [confirming, setConfirming] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const refreshBots = useRefreshBots()
@@ -65,11 +78,17 @@ export function ChatMenu({
               <DropdownMenuSeparator />
             </>
           )}
+          {!chat.channel && (
+            <DropdownMenuItem onClick={() => setRenaming(true)}>
+              <Pencil /> Rename
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
             <Trash2 /> {children ? "Delete chat" : "Delete"}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {renaming && <RenameChat chat={chat} onClose={() => setRenaming(false)} />}
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -96,5 +115,63 @@ export function ChatMenu({
         done="Chat deleted"
       />
     </>
+  )
+}
+
+// RenameChat is the dialog that gives a chat another title (issue #2455). A refusal, such as a title that starts with
+// "Lark:" or "Routine ", shows the server's message and keeps the dialog open.
+function RenameChat({ chat, onClose }: { chat: Chat; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const [title, setTitle] = useState(chat.title)
+  const rename = useMutation({
+    mutationFn: async (next: string) =>
+      (await updateChat({ path: { chat_id: chat.id }, body: { title: next } })).data,
+    onSuccess: async () => {
+      onClose()
+      await queryClient.invalidateQueries({ queryKey: everyCall(listChatsQueryKey()) })
+    },
+  })
+  const trimmed = title.trim()
+  const unchanged = trimmed === "" || trimmed === chat.title
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent showCloseButton={false}>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!unchanged) rename.mutate(trimmed)
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Rename chat</DialogTitle>
+          </DialogHeader>
+          <Field>
+            <FieldLabel htmlFor="chat-rename">Title</FieldLabel>
+            <Input
+              id="chat-rename"
+              required
+              maxLength={80}
+              autoComplete="off"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </Field>
+          <ErrorAlert error={rename.error} />
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+            <Button
+              type="submit"
+              focusableWhenDisabled={rename.isPending}
+              disabled={rename.isPending || unchanged}
+            >
+              {rename.isPending && <Spinner data-icon="inline-start" />}
+              Rename
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }
