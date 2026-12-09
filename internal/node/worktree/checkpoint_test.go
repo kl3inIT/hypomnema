@@ -6,12 +6,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 )
+
+func disableAutoCRLF(t *testing.T, wt string) {
+	t.Helper()
+	// Disable autocrlf so tests run identically on Windows hosts with global core.autocrlf=true.
+	run(t, wt, "config", "core.autocrlf", "false")
+	run(t, wt, "checkout", "--force", "--", ".")
+}
 
 func setupCheckpointWorktree(t *testing.T, taskID string) (Maker, string, string) {
 	t.Helper()
@@ -35,9 +43,7 @@ func setupCheckpointWorktree(t *testing.T, taskID string) (Maker, string, string
 	maker := Maker{Root: filepath.Join(dir, "node")}
 	wt := filepath.Join(maker.Root, "worktrees", "run_1", taskID)
 	require.NoError(t, maker.Ensure(t.Context(), src, "main", taskID, wt))
-	// Disable autocrlf so tests run identically on Windows hosts with global core.autocrlf=true.
-	run(t, wt, "config", "core.autocrlf", "false")
-	run(t, wt, "checkout", "--force", "--", ".")
+	disableAutoCRLF(t, wt)
 	return maker, wt, maker.mirrorPath(src.Repo)
 }
 
@@ -285,4 +291,93 @@ func TestCheckpointValidationErrors(t *testing.T) {
 	same := CheckpointRef("tsk_val", "dsp_1", "pre")
 	_, err = maker.RestoreCheckpoint(t.Context(), wt, same, same)
 	require.ErrorContains(t, err, "must differ")
+}
+
+func TestCheckpointCaptureAndRestoreWithAutoCRLF(t *testing.T) {
+	t.Parallel()
+
+	maker, wt, _ := setupCheckpointWorktree(t, "tsk_autocrlf")
+	run(t, wt, "config", "core.autocrlf", "true")
+	run(t, wt, "rm", "--cached", "-r", "-q", "--", ".")
+	run(t, wt, "reset", "--hard", "--quiet", "HEAD")
+
+	require.Equal(t, "second-bite\r\n", readWorktreeFile(t, wt, "README.md"))
+	require.Empty(t, run(t, wt, "status", "--porcelain"))
+
+	preRef := CheckpointRef("tsk_autocrlf", "dsp_1", "pre")
+	_, err := maker.CaptureCheckpoint(t.Context(), wt, preRef)
+	require.NoError(t, err)
+	assert.Empty(t, run(t, wt, "status", "--porcelain"))
+
+	// Workers commonly write LF files even when Windows Git has core.autocrlf=true.
+	require.NoError(t, os.WriteFile(filepath.Join(wt, "README.md"), []byte("modified\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(wt, "untracked.txt"), []byte("new\n"), 0o600))
+
+	postRef := CheckpointRef("tsk_autocrlf", "dsp_1", "post")
+	_, err = maker.CaptureCheckpoint(t.Context(), wt, postRef)
+	require.NoError(t, err)
+
+	diff, err := maker.DiffCheckpoints(t.Context(), wt, preRef, postRef, 0)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []CheckpointFile{
+		{Path: "README.md", Additions: 1, Deletions: 1},
+		{Path: "untracked.txt", Additions: 1, Deletions: 0},
+	}, diff.Files)
+
+	undoRef := CheckpointRef("tsk_autocrlf", "rew_1", "pre-rewind")
+	_, err = maker.RestoreCheckpoint(t.Context(), wt, preRef, undoRef)
+	require.NoError(t, err)
+
+	assert.Empty(t, run(t, wt, "diff", "--cached"))
+	assert.Empty(t, run(t, wt, "status", "--porcelain"))
+	assert.Equal(t, "second-bite\r\n", readWorktreeFile(t, wt, "README.md"))
+	assert.NoFileExists(t, filepath.Join(wt, "untracked.txt"))
+}
+
+func TestCheckpointSetupDisableAutoCRLFWithNonRacyIndex(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+
+	dir := t.TempDir()
+	globalCfg := filepath.Join(dir, "gitconfig")
+	require.NoError(t, os.WriteFile(globalCfg, []byte("[core]\n\tautocrlf = true\n"), 0o600))
+	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	origin(t, dir)
+	srcDir := filepath.Join(dir, "kl3inIT", "second-bite")
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "keep.txt"), []byte("v1\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "drop.txt"), []byte("drop me\n"), 0o600))
+	run(t, srcDir, "add", "keep.txt", "drop.txt")
+	run(t, srcDir, "commit", "-q", "-m", "seed files")
+
+	src, err := SourceOf("github.com", "github", "kl3inIT/second-bite", "")
+	require.NoError(t, err)
+	src.URL = srcDir
+
+	maker := Maker{Root: filepath.Join(dir, "node")}
+	wt := filepath.Join(maker.Root, "worktrees", "run_1", "tsk_nonracy")
+	require.NoError(t, maker.Ensure(t.Context(), src, "main", "tsk_nonracy", wt))
+	require.Equal(t, "second-bite\r\n", readWorktreeFile(t, wt, "README.md"))
+
+	// Advance the index mtime past the checked-out files to simulate git worktree add straddling a
+	// 1-second tick (file.mtime < index.mtime, non-racy stat cache).
+	indexPath := filepath.FromSlash(run(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+	future := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(indexPath, future, future))
+
+	disableAutoCRLF(t, wt)
+
+	preRef := CheckpointRef("tsk_nonracy", "dsp_1", "pre")
+	_, err = maker.CaptureCheckpoint(t.Context(), wt, preRef)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(wt, "README.md"), []byte("modified readme\n"), 0o600))
+	_, err = maker.RestoreCheckpoint(t.Context(), wt, preRef, CheckpointRef("tsk_nonracy", "rew_1", "pre-rewind"))
+	require.NoError(t, err)
+
+	assert.Empty(t, run(t, wt, "status", "--porcelain"))
+	assert.Equal(t, "second-bite\n", readWorktreeFile(t, wt, "README.md"))
+	assert.Equal(t, "v1\n", readWorktreeFile(t, wt, "keep.txt"))
 }
