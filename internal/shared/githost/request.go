@@ -431,6 +431,7 @@ func githubRequestQuery(ctx context.Context, r Request, after, suitesAfter strin
 
 // githubCheck is a CheckRun or a StatusContext of the rollup.
 type githubCheck struct {
+	id          int64
 	Name        string `json:"name"`
 	Context     string `json:"context"`
 	State       string `json:"state"`
@@ -451,12 +452,14 @@ type githubCheck struct {
 }
 
 // githubCheckSuite is a check suite of the head: a workflow run's when WorkflowRun is set. A commit's read asks its
-// conclusion and the run's id and page too (ReadCommit).
+// databaseId, conclusion and the run's id, event and page too (ReadCommit).
 type githubCheckSuite struct {
+	DatabaseID  int64  `json:"databaseId"`
 	Status      string `json:"status"`
 	Conclusion  string `json:"conclusion"`
 	WorkflowRun *struct {
 		DatabaseID int64  `json:"databaseId"`
+		Event      string `json:"event"`
 		URL        string `json:"url"`
 		Workflow   struct {
 			Name string `json:"name"`
