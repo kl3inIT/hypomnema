@@ -27,8 +27,8 @@ var ReadOnlyDeniedCommands = []string{
 // review on Claude Code: edit/write tools stay off, and each command in ReadOnlyDeniedCommands is denied as
 // Bash(<cmd>:*) while keeping Bash itself available for gh and read-only inspection.
 func ClaudeReadOnlyDisallowedTools() string {
-	entries := make([]string, 0, 4+len(ReadOnlyDeniedCommands))
-	entries = append(entries, "Edit", "MultiEdit", "Write", "NotebookEdit")
+	entries := make([]string, 0, 3+len(ReadOnlyDeniedCommands))
+	entries = append(entries, "Edit", "Write", "NotebookEdit")
 
 	for _, cmd := range ReadOnlyDeniedCommands {
 		entries = append(entries, "Bash("+cmd+":*)")
@@ -60,8 +60,11 @@ func CodexReadOnlyRules() string {
 }
 
 // CodexReadOnlyHooks returns the $CODEX_HOME/hooks.json content that blocks Codex's built-in apply_patch/Edit tool
-// via PreToolUse exit code 2 (openai/codex codex-rs/core/src/tools/handlers/apply_patch.rs:373-378).
+// via PreToolUse exit code 2 with a non-empty stderr reason (openai/codex
+// codex-rs/core/src/tools/handlers/apply_patch.rs:373-378, codex-rs/hooks/src/events/pre_tool_use.rs:268-283:
+// exit 2 with empty stderr is treated as a failed hook rather than a block).
 func CodexReadOnlyHooks() string {
 	return `{"hooks":{"PreToolUse":[{"matcher":"^(apply_patch|Edit)$",` +
-		`"hooks":[{"type":"command","command":"exit 2","timeout_sec":5}]}]}}` + "\n"
+		`"hooks":[{"type":"command","command":"echo edits are off for this read-only review >&2 && exit 2",` +
+		`"timeout_sec":5}]}]}}` + "\n"
 }

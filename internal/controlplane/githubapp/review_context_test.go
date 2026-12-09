@@ -15,7 +15,9 @@ func TestReviewContextReturnsErrorOnGraphQLErrors(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"errors":[{"message":"API rate limit exceeded"}],"data":{"repository":{"pullRequest":null}}}`))
+		_, _ = w.Write([]byte(
+			`{"errors":[{"message":"API rate limit exceeded"}],"data":{"repository":{"pullRequest":null}}}`,
+		))
 	}))
 	t.Cleanup(srv.Close)
 

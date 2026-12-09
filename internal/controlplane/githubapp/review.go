@@ -182,6 +182,9 @@ func (c Client) reviewContext(ctx context.Context, token, repo string, number in
 	defer cancel()
 
 	var answer struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 		Data struct {
 			Repository struct {
 				PullRequest *struct {
@@ -248,9 +251,22 @@ func (c Client) reviewContext(ctx context.Context, token, repo string, number in
 		return orchestration.ReviewContext{}, fmt.Errorf("reading PR context of %s#%d: %w", repo, number, err)
 	}
 
+	if len(answer.Errors) > 0 {
+		msgs := make([]string, 0, len(answer.Errors))
+		for _, e := range answer.Errors {
+			if e.Message != "" {
+				msgs = append(msgs, e.Message)
+			}
+		}
+
+		return orchestration.ReviewContext{}, fmt.Errorf("reading PR context of %s#%d: graphql: %s",
+			repo, number, strings.Join(msgs, "; "))
+	}
+
 	pr := answer.Data.Repository.PullRequest
 	if pr == nil {
-		return orchestration.ReviewContext{}, nil
+		return orchestration.ReviewContext{}, fmt.Errorf("reading PR context of %s#%d: pull request not found",
+			repo, number)
 	}
 
 	out := orchestration.ReviewContext{

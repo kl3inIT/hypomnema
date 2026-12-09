@@ -588,7 +588,7 @@ func TestAReadOnlyReviewHasShellWithDenyList(t *testing.T) {
 	assert.NotContains(t, denied, "BashOutput", "a fork's review keeps its shell")
 	assert.NotContains(t, denied, "KillShell", "a fork's review keeps its shell")
 
-	for _, tool := range []string{"Edit", "MultiEdit", "Write", "NotebookEdit"} {
+	for _, tool := range []string{"Edit", "Write", "NotebookEdit"} {
 		assert.Contains(t, denied, tool, "edit tool %s must stay off", tool)
 	}
 
