@@ -54,7 +54,7 @@ flowchart TB
 
 1. **Two deployables (`make deps-check`, `make cross-build-check`).** `internal/controlplane` and `internal/node` each
    import only themselves and `internal/shared`. The node never links control-plane or web code and cross-compiles for
-   Linux, macOS, and Windows. `internal/e2e` is test-only and is the sole package importing both trees.
+   Linux, macOS, and Windows. `internal/e2e` and `evals/` are test-only and the only packages importing both trees.
 2. **Single SQLite writer.** `internal/controlplane/orchestration` owns orchestration state in one SQLite database opened
    with `_txlock=immediate` ([ADR](docs/decisions/2026-11-07-sqlite.md)). Non-overlapping domains live in `*store`
    subpackages behind `orchestration.Service` and never import the orchestration root.
@@ -99,6 +99,7 @@ internal/node/            Daemon, shim, runner/runtimes (claude, codex, acp, agy
 internal/shared/          Small cross-binary packages: platform, sqlite, nodeproto, toolsmcp,
                           agenttool, githost, skillpack, artifactpack, release, workspacefs, ...
 internal/e2e/             Test-only control-plane + node integration suite
+evals/                    Live evals of the prompts and guides on the routed models (not in CI) + the shared runner
 web/                      Embedded React/Vite/TanStack SPA (web/embed.go: Chats, Grid, Inbox, Models & Usage,
                           Settings) + Playwright tests
 apps/macos/               Mac app (Swift, XcodeGen project.yml): Connection window, the server's web client in
