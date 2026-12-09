@@ -100,6 +100,32 @@ func (a *App) PostReview(ctx context.Context, c orchestration.ReviewComments) er
 	return hideToken(err, token.Value)
 }
 
+// AutoMerge turns GitHub's auto-merge on or off for a pull request no worker made with the installation's token
+// (issue #2510), which writes pull requests and contents (Permissions); the reviewer's token never does.
+// orchestration.ErrCannotFollow when the App does not cover the repository.
+func (a *App) AutoMerge(ctx context.Context, c orchestration.AutoMergeChange) (githost.AutoMergeResult, error) {
+	token, ok, err := a.TokenFor(ctx, c.Request.Repo.Host, c.Request.Repo.Path)
+	if err != nil {
+		return githost.AutoMergeResult{}, err
+	}
+
+	if !ok {
+		return githost.AutoMergeResult{}, orchestration.ErrCannotFollow
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, gitHubRead)
+	defer cancel()
+
+	if !c.On {
+		return githost.AutoMergeResult{}, hideToken(
+			githost.DisableAutoMerge(ctx, a.client.HTTP, githost.GitHub, c.Request, token.Value), token.Value)
+	}
+
+	got, err := githost.EnableAutoMerge(ctx, a.client.HTTP, githost.GitHub, c.Request, c.Head, c.Base, token.Value)
+
+	return got, hideToken(err, token.Value)
+}
+
 // Diff reads a pull request's diff with the installation's token, for the review of a fork's pull request, which
 // reads it instead of running its code (issue #2262).
 func (a *App) Diff(ctx context.Context, r githost.Request) (string, error) {

@@ -109,6 +109,11 @@ worker itself.
   controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
   GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
   their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
+- **Auto-merge of an outside pull request.** `repos.merge_outside_on_correct` (`reviewautomerge.go`, issue #2510)
+  is read when a queued review status of a pull request no worker made is posted: a `correct` one at the current head
+  turns the host's auto-merge on before the status (never a direct merge), any other turns it off, and once on the
+  reviewer's Dispatch notes the pull request (`pull_request_lookups`), which holds its Run open until it merges or
+  closes ([CI runbook](../ci.md)).
 - **Who owns a followed pull request's next step.** After a Task succeeds, its pull request is followed each minute
   (`pullrequests.go`). With auto-merge on, `settling` sends the author a follow-up on a conflict or a failed required
   check. With auto-merge off, a green head without a conflict gets its review (`reviewstart.go`), a verdict gets its

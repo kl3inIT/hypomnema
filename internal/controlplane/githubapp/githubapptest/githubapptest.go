@@ -106,9 +106,78 @@ type GitHub struct {
 	outside map[string]bool
 	// prContexts holds optional linked issues, comments and review threads for GraphQL review context reads.
 	prContexts map[int]PRContext
+	// Auto-merge (issue #2510): noAutoMerge says the repository's "Allow auto-merge" is off, required the contexts
+	// main's branch protection requires, draft that the pull request is a draft, refuseAutoMerge what GitHub answers
+	// enablePullRequestAutoMerge with when set, autoMerge the head auto-merge is armed for ("" off), and
+	// autoMerges each change of it, in order.
+	noAutoMerge     bool
+	required        []string
+	draft           bool
+	refuseAutoMerge string
+	autoMerge       string
+	autoMerges      []string
 	// threads are the review threads of the pull requests, in order: each a review's line comment and its replies
 	// (Threads, Reply).
 	threads []*Thread
+}
+
+// RequireChecks makes main's branch protection require contexts, as GET /repos/{owner}/{repo}/branches/main answers
+// it (protection.required_status_checks).
+func (g *GitHub) RequireChecks(contexts ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.required = contexts
+}
+
+// DisallowAutoMerge turns the repository's "Allow auto-merge" off (allow_auto_merge).
+func (g *GitHub) DisallowAutoMerge() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.noAutoMerge = true
+}
+
+// SetDraft makes the pull request a draft, or ready for review.
+func (g *GitHub) SetDraft(draft bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.draft = draft
+}
+
+// Draft says whether the pull request is a draft.
+func (g *GitHub) Draft() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.draft
+}
+
+// RefuseAutoMerge makes enablePullRequestAutoMerge answer a GraphQL error with message, as GitHub refuses a pull
+// request whose checks passed already ("Pull request is in clean status").
+func (g *GitHub) RefuseAutoMerge(message string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.refuseAutoMerge = message
+}
+
+// AutoMerge is the head auto-merge is armed for, "" when it is off.
+func (g *GitHub) AutoMerge() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.autoMerge
+}
+
+// AutoMerges are the changes of auto-merge asked, in order: "enable <expectedHeadOid> <mergeMethod> <author>" or
+// "disable <author>".
+func (g *GitHub) AutoMerges() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return append([]string(nil), g.autoMerges...)
 }
 
 // Thread is a review thread on a line of a pull request, as the fake keeps it: its comments, the first one the line
@@ -915,7 +984,15 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			return answer(http.StatusNotFound, map[string]any{"message": "Branch not found"})
 		}
 
-		return answer(http.StatusOK, map[string]any{"name": branch, "commit": map[string]any{"sha": head}})
+		found := map[string]any{"name": branch, "commit": map[string]any{"sha": head}}
+		if branch == "main" && len(g.required) > 0 {
+			found["protected"] = true
+			found["protection"] = map[string]any{"enabled": true, "required_status_checks": map[string]any{
+				"enforcement_level": "non_admins", "contexts": g.required,
+			}}
+		}
+
+		return answer(http.StatusOK, found)
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "object(oid:"):
 		var asked struct {
 			Variables struct {
@@ -926,6 +1003,8 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		_ = json.Unmarshal(sent, &asked)
 
 		return g.commit(asked.Variables.OID)
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "PullRequestAutoMerge("):
+		return g.autoMergeMutation(sent, auth)
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "resolveReviewThread"):
 		return g.resolve(sent)
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "reviewThreads(first:"):
@@ -991,7 +1070,9 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 
 		resp, err := answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
 			"pullRequest": map[string]any{
-				"state": g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
+				"id": fmt.Sprintf("PR_node_%d", askedPR.Variables.Number), "isDraft": g.draft, "baseRefName": "main",
+				"autoMergeRequest": g.autoMergeRequest(),
+				"state":            g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
 				"closingIssuesReferences": map[string]any{"nodes": prCtx.LinkedIssues},
 				"comments":                map[string]any{"nodes": prCtx.Comments},
 				"reviewThreads":           map[string]any{"nodes": prCtx.ReviewThreads},
@@ -1044,7 +1125,62 @@ func (g *GitHub) repository(name, auth string) (*http.Response, error) {
 		}
 	}
 
-	return answer(http.StatusOK, map[string]any{"full_name": name})
+	return answer(http.StatusOK, map[string]any{
+		"full_name": name, "allow_auto_merge": !g.noAutoMerge, "allow_merge_commit": true, "allow_squash_merge": true,
+	})
+}
+
+// autoMergeRequest is the pull request's autoMergeRequest as GraphQL answers it: null when auto-merge is off. g.mu is
+// held.
+func (g *GitHub) autoMergeRequest() any {
+	if g.autoMerge == "" {
+		return nil
+	}
+
+	return map[string]any{"enabledAt": "2026-12-09T10:00:00Z"}
+}
+
+// autoMergeMutation answers enablePullRequestAutoMerge and disablePullRequestAutoMerge as GitHub does: the first is
+// refused when RefuseAutoMerge says so, or when the pull request's head is not its expectedHeadOid. g.mu is held.
+func (g *GitHub) autoMergeMutation(sent []byte, auth string) (*http.Response, error) {
+	var asked struct {
+		Query     string `json:"query"`
+		Variables struct {
+			Head   string `json:"head"`
+			Method string `json:"method"`
+		} `json:"variables"`
+	}
+
+	_ = json.Unmarshal(sent, &asked)
+	by := author(auth).Login
+
+	if strings.Contains(asked.Query, "disablePullRequestAutoMerge(") {
+		g.autoMerge = ""
+		g.autoMerges = append(g.autoMerges, "disable "+by)
+
+		return answer(http.StatusOK, map[string]any{"data": map[string]any{
+			"disablePullRequestAutoMerge": map[string]any{"clientMutationId": nil},
+		}})
+	}
+
+	refusal := g.refuseAutoMerge
+	if refusal == "" && asked.Variables.Head != g.head {
+		refusal = "Head sha didn't match expected head sha"
+	}
+
+	if refusal != "" {
+		return answer(http.StatusOK, map[string]any{
+			"data":   map[string]any{"enablePullRequestAutoMerge": nil},
+			"errors": []any{map[string]any{"type": "UNPROCESSABLE", "message": refusal}},
+		})
+	}
+
+	g.autoMerge = asked.Variables.Head
+	g.autoMerges = append(g.autoMerges, "enable "+asked.Variables.Head+" "+asked.Variables.Method+" "+by)
+
+	return answer(http.StatusOK, map[string]any{"data": map[string]any{
+		"enablePullRequestAutoMerge": map[string]any{"clientMutationId": nil},
+	}})
 }
 
 // review makes a review on a pull request as GitHub's POST /repos/{owner}/{repo}/pulls/{n}/reviews does: by the
