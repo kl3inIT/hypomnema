@@ -18,12 +18,12 @@ same is done for the references' first requests. The note records facts only; #2
   - Claude Code 2.1.340, with `internal/node/claude/runner.go:126-150`;
   - Codex 0.175.0, with `internal/node/codex/runner.go:101-175` and skills placed as at `:210`;
   - omp 19.4.9 over ACP, with `internal/node/acp/agents.go:96-130` and `runner.go:190-195,294-297`;
-  - opencode 2.5.0 over ACP, with `agents.go:146-190`;
+  - opencode 2.5.0 over ACP, with `agents.go:145-191`;
   - pi 1.5.0, with `deploy/coordinator/hypomnema-pi`'s flags and extensions;
   - gemini-cli 0.73.0.
 
   The first message of every worker is this Task's real offer, read from the node's state database. Its keys were
-  removed. The message is rebuilt for each role with `runner.Prompt` (`internal/node/runner/prompt.go:208`) and the
+  removed. The message is rebuilt for each role with `runner.Prompt` (`internal/node/runner/prompt.go:205`) and the
   role profiles in `deploy/profiles/`. The Bot's prompt and tools were built in-process with the production code
   (`clientcli.FormatBotPrompt`, `internal/controlplane/clientcli/bots.go:952`; agentapi's tool list), as
   `evals/internal/texts/bot.go` does on PR #2493's branch. That build uses PR #2493's stand-in persona, not the
@@ -80,17 +80,17 @@ count_tokens or recorded by the gateway.
 
 ## Hypomnema's pieces, largest first
 
-### A worker's first message (`runner.Prompt`, `internal/node/runner/prompt.go:208-287`)
+### A worker's first message (`runner.Prompt`, `internal/node/runner/prompt.go:205-284`)
 
 Implementer, this Task's offer, 11,183 tokens:
 
 | Piece | Tokens | Built at |
 |---|---|---|
-| Memory block | 4,138 | `memoryBrief`, `prompt.go:524`; the notes list alone is 2,329 (70 note names), the agent's memory 1,168, the owner's 560, the keep-in-memory rule 357, the dates line 77 |
+| Memory block | 4,395 | `memoryBrief`, `prompt.go:521`; recounted on a later Task's offer: the notes list alone is 2,366 (72 note names), the agent's memory 1,170, the owner's 562, the keep-in-memory rule 220, the dates line 77 |
 | Rules and header (writable worker) | 2,455 | `writeRules`, `prompt.go:22`, and `rules`, `prompt.go:124` |
 | "Tools" block | 1,714 | `agenttool.ToolGuide`, `internal/shared/agenttool/guide.go:39` |
-| The Task's spec | 1,661 | the offer's spec (`prompt.go:272`); varies per Task |
-| Repository and pull-request steps | 1,059 | `repoBrief`, `prompt.go:571`; 212 for a read-only role |
+| The Task's spec | 1,661 | the offer's spec (`prompt.go:269`); varies per Task |
+| Repository and pull-request steps | 1,059 | `repoBrief`, `prompt.go:568`; 212 for a read-only role |
 | Profile instruction | 128 | `deploy/profiles/implementer.yaml` |
 | Accounts line | 28 | `agenttool.Brief`, `internal/shared/agenttool/setup.go:115` |
 
@@ -201,7 +201,7 @@ opencode-go.
 ## Observations of fact (no proposals)
 
 - On every captured Claude worker, Hypomnema's first message is the largest single piece (9.1k–11.2k of 32k–36k), and
-  within it the memory block is the largest part (4,138), mostly the list of 70 note names (2,329).
+  within it the memory block is the largest part (4,395), mostly the list of 72 note names (2,366).
 - The repository's own `AGENTS.md` adds 5,994 (Claude), 4,003 o200k (Codex) and 7,432 o200k (omp) to every worker on
   this repository.
 - Codex's cache is reported as 0 at the gateway for every request; Claude workers read about 10.4k from cache on
