@@ -10,6 +10,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,9 +30,45 @@ const (
 	noAnswer      = "no answer: the Bot ended its turn without a reply."
 	timedOutText  = "no answer in 60 minutes; its turn was stopped."
 	cutText       = "a restart cut the answer."
-	disabledText  = "nothing answers chats on this control plane."
 	stoppedPrefix = "the answer was stopped"
 )
+
+// maxLimited is how far ahead a reset is believed (a monthly limit is weeks away); a further one is nonsense and the
+// raw line is kept.
+const maxLimited = 365 * 24 * time.Hour
+
+var (
+	// status429 is how pi starts a 429 after "Model call failed: " (pi-ai's formatProviderError): "429:", "429 {" and
+	// "<provider> API error (429):".
+	status429 = regexp.MustCompile(`^(?:Model call failed: )?(?:429[: ]|(?:\S+ )?API error \(429\):)`)
+	// resetsAt is the gateway's 429 body (modelgateway.accountCoolingResponse): "resets_at" in Unix seconds.
+	resetsAt = regexp.MustCompile(`"resets_at"\s*:\s*(\d+)`)
+)
+
+// limitedText says when a failed line of a 429 that names its reset ends; false when it names none, or one in the
+// past or beyond maxLimited. The time is rounded up to the minute so that asking at it is not refused again.
+func limitedText(failed string, now time.Time) (string, bool) {
+	m := resetsAt.FindStringSubmatch(failed)
+	if m == nil || !status429.MatchString(failed) {
+		return "", false
+	}
+
+	secs, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil || secs > now.Add(maxLimited).Unix() {
+		return "", false
+	}
+
+	at := time.Unix(secs, 0).UTC()
+	if !at.After(now) {
+		return "", false
+	}
+
+	if t := at.Truncate(time.Minute); t.Before(at) {
+		at = t.Add(time.Minute)
+	}
+
+	return "the model is limited until " + at.Format("2006-01-02 15:04") + " UTC; ask again after it.", true
+}
 
 // Store is what the follower keeps of the asks and their chats (orchestration.Service).
 type Store interface {
@@ -129,7 +167,7 @@ func (f *Follower) failed(ctx context.Context, what, ask string, err error) {
 // follow settles one ask when the asked Bot's turn is over, or its time is.
 func (f *Follower) follow(ctx context.Context, ask orchestration.BotAsk) error {
 	if f.cfg.Coordinator == nil || !f.cfg.Coordinator.Enabled() {
-		return f.settle(ctx, ask, orchestration.AskFailed, disabledText)
+		return f.settle(ctx, ask, orchestration.AskFailed, orchestration.NoChatAnswersText)
 	}
 
 	overdue := f.cfg.Now().Sub(ask.CreatedAt) > Timeout
@@ -146,7 +184,7 @@ func (f *Follower) follow(ctx context.Context, ask orchestration.BotAsk) error {
 	}
 
 	if ready(progress, len(waiting)) {
-		state, text := outcome(progress.Lines)
+		state, text := outcome(progress.Lines, f.cfg.Now())
 
 		return f.settle(ctx, ask, state, text)
 	}
@@ -201,7 +239,7 @@ func endLine(lines []orchestration.BotAskLine) bool {
 // or cut line is a failed or stopped ask; else the last reply of the Bot is the answer; with no reply, no answer. A
 // turn that ended without its final reply is failed (a pi that exited mid-turn writes a failed line, and an interim
 // reply before it is never the answer).
-func outcome(lines []orchestration.BotAskLine) (orchestration.BotAskState, string) {
+func outcome(lines []orchestration.BotAskLine, now time.Time) (orchestration.BotAskState, string) {
 	state, text, reply := orchestration.AskPending, "", ""
 
 	for _, l := range lines {
@@ -212,6 +250,9 @@ func outcome(lines []orchestration.BotAskLine) (orchestration.BotAskState, strin
 			state, text = orchestration.AskStopped, stoppedPrefix+"."
 		case l.Kind == orchestration.ChatFailed:
 			state, text = orchestration.AskFailed, l.Text
+			if limited, ok := limitedText(l.Text, now); ok {
+				text = limited
+			}
 		case l.Kind == orchestration.ChatCut:
 			state, text = orchestration.AskFailed, cutText
 		case l.Role == orchestration.ChatCoordinator && strings.TrimSpace(l.Text) != "":

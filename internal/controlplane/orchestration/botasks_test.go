@@ -550,6 +550,15 @@ func TestBotAskRowsShowTheAsk(t *testing.T) {
 	assert.Equal(t, "Asked answered: 42", rows[1].DisplayText)
 }
 
+func TestAnswerTextAdviceFitsTheEnd(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, answerText("B", AskFailed, "x"), "You may ask again later or tell the owner.")
+	assert.Contains(t, answerText("B", AskStopped, "x"), "Go on without it, or tell the owner what is missing.")
+	assert.Contains(t, answerText("B", AskFailed, NoChatAnswersText),
+		"Go on without it, or tell the owner what is missing.")
+}
+
 // Scenario (issue #2454, item 5): a Bot's main chat searches the work chats that answer other Bots' questions to it;
 // its other chats, and a work chat looking at another work chat, do not, and the recall never reads them.
 func TestOnlyTheMainChatSearchesTheWorkChatsOfItsBot(t *testing.T) {
