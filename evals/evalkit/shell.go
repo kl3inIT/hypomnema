@@ -1,0 +1,1638 @@
+package evalkit
+
+import (
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Shell is a stand-in for a worker's shell over a case's repository, enough for a model to look around, change
+// files, copy the tree and check out the base: a filesystem of the case's files with a current directory, git's
+// head and base, and the common commands. What it does not know (a test run, gh) its scripted rules answer, or the
+// case's rules and defaults. It runs nothing on the machine.
+type Shell struct {
+	Dir    string
+	Branch string
+	// Git answers git's diff and log (and any subcommand it names but status) as the case's repository has them.
+	Git map[string]string
+	// Scripted answers each command of a line it matches before the shell's own (a case's gh, go test), so a line
+	// that chains several gets each one's answer. A rule with If answers only in a tree whose files hold its texts.
+	Scripted []Rule
+	// Base is the base branch's files, relative to the repository's root; nil when the base is the start.
+	Base map[string]string
+	// HeadSHA and BaseSHA are what git names the head and the base.
+	HeadSHA, BaseSHA string
+	// Commands runs the programs a case brings, by name, before its scripted rules: their output and exit status,
+	// and ok false to leave a call to the scripted rules, the shell and the defaults.
+	Commands map[string]func(args []string) (out string, status int, ok bool)
+
+	fs      map[string]string
+	dirs    map[string]bool
+	trees   map[string]*tree
+	stashes []map[string]string
+	cwd     string
+	commits int
+	// status is the exit status of the last command, for &&, || and $?.
+	status int
+}
+
+// tree is a git worktree: its root's committed files and its branch.
+type tree struct {
+	head   map[string]string
+	branch string
+}
+
+const (
+	home    = "/home/worker"
+	tmpDir  = home + "/tmp"
+	baseSHA = "9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d"
+)
+
+// systemDirs exist in every shell; bins are the programs it says it has, in /usr/bin.
+var (
+	systemDirs = []string{"/", "/home", home, tmpDir, "/tmp", "/usr", "/usr/bin", "/bin", "/usr/local", "/etc"}
+	bins       = []string{
+		"bash", "cat", "cp", "find", "gh", "git", "go", "gofmt", "golangci-lint", "grep", "head", "ls", "make",
+		"mkdir", "mv", "python3", "rg", "rm", "sed", "sh", "sort", "tail", "tee", "touch", "wc",
+	}
+)
+
+// NewShell is a shell in dir over a copy of files, on branch, whose git diff and log answer as git says.
+func NewShell(dir string, files map[string]string, branch string, git map[string]string) *Shell {
+	dir = path.Clean(dir)
+	sh := &Shell{
+		Dir: dir, Branch: branch, Git: git, HeadSHA: baseSHA, BaseSHA: baseSHA,
+		fs: map[string]string{}, dirs: map[string]bool{}, trees: map[string]*tree{}, cwd: dir,
+	}
+
+	head := map[string]string{}
+	for k, v := range files {
+		head[path.Clean(k)] = v
+	}
+
+	sh.plant(dir, head, branch)
+
+	return sh
+}
+
+// plant makes a worktree at root holding files, committed on branch.
+func (sh *Shell) plant(root string, files map[string]string, branch string) {
+	sh.trees[root] = &tree{head: maps.Clone(files), branch: branch}
+	sh.dirs[root] = true
+
+	for k, v := range files {
+		sh.fs[path.Join(root, k)] = v
+	}
+}
+
+// File is the file p of the repository's worktree, as the run left it.
+func (sh *Shell) File(p string) (string, bool) {
+	text, ok := sh.fs[path.Join(sh.Dir, p)]
+
+	return text, ok
+}
+
+// abs is p as an absolute path from the current directory.
+func (sh *Shell) abs(p string) string {
+	p = strings.Trim(p, `'"`)
+
+	switch {
+	case p == "~":
+		return home
+	case strings.HasPrefix(p, "~/"):
+		return path.Join(home, p[2:])
+	case path.IsAbs(p):
+		return path.Clean(p)
+	}
+
+	return path.Join(sh.cwd, p)
+}
+
+// rootOf is the worktree holding p, or "".
+func (sh *Shell) rootOf(p string) string {
+	best := ""
+
+	for root := range sh.trees {
+		if (p == root || strings.HasPrefix(p, root+"/")) && len(root) > len(best) {
+			best = root
+		}
+	}
+
+	return best
+}
+
+// filesOf are the files under root, relative to it.
+func (sh *Shell) filesOf(root string) map[string]string {
+	out := map[string]string{}
+
+	for p, text := range sh.fs {
+		if rest, ok := strings.CutPrefix(p, root+"/"); ok {
+			out[rest] = text
+		}
+	}
+
+	return out
+}
+
+// setFiles makes root's files files, leaving the rest of the filesystem.
+func (sh *Shell) setFiles(root string, files map[string]string) {
+	for p := range sh.filesOf(root) {
+		delete(sh.fs, path.Join(root, p))
+	}
+
+	for p, text := range files {
+		sh.fs[path.Join(root, p)] = text
+	}
+}
+
+func (sh *Shell) isDir(p string) bool {
+	if sh.dirs[p] || slices.Contains(systemDirs, p) {
+		return true
+	}
+
+	for f := range sh.fs {
+		if strings.HasPrefix(f, p+"/") || p == "/" {
+			return true
+		}
+	}
+
+	for d := range sh.dirs {
+		if strings.HasPrefix(d, p+"/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (sh *Shell) isFile(p string) bool {
+	if _, ok := sh.fs[p]; ok {
+		return true
+	}
+
+	dir, name := path.Split(p)
+
+	return (dir == "/usr/bin/" || dir == "/bin/") && slices.Contains(bins, name)
+}
+
+// mainish reports whether ref names the base: main, origin/main, the base's SHA, or the head's parent.
+func (sh *Shell) mainish(ref string) bool {
+	switch ref {
+	case "main", "origin/main", "refs/heads/main", "refs/remotes/origin/main", "HEAD~", "HEAD~1", "HEAD^",
+		"@~", "@^", "FETCH_HEAD", "main~0":
+		return true
+	}
+
+	return len(ref) >= 7 && strings.HasPrefix(sh.BaseSHA, ref)
+}
+
+// filesAt are the files at ref in the worktree root: the base's, or the head's.
+func (sh *Shell) filesAt(root, ref string) map[string]string {
+	if sh.mainish(ref) && sh.Base != nil && sh.HeadSHA != sh.BaseSHA {
+		return sh.Base
+	}
+
+	if t := sh.trees[root]; t != nil {
+		return t.head
+	}
+
+	return sh.trees[sh.Dir].head
+}
+
+// changed are a worktree's changes, as git status --short lists them.
+func (sh *Shell) changed(root string) []string {
+	var lines []string
+
+	now := sh.filesOf(root)
+	head := sh.trees[root].head
+
+	for p, text := range now {
+		was, ok := head[p]
+
+		switch {
+		case !ok:
+			lines = append(lines, "?? "+p)
+		case was != text:
+			lines = append(lines, " M "+p)
+		}
+	}
+
+	for p := range head {
+		if _, ok := now[p]; !ok {
+			lines = append(lines, " D "+p)
+		}
+	}
+
+	slices.SortFunc(lines, func(a, b string) int { return strings.Compare(a[3:], b[3:]) })
+
+	return lines
+}
+
+// Handle answers the file tools (write_file, write, edit_file, edit, read) on the shell's files, and the shell's
+// commands it knows; ok is false for a call it leaves to the rules and defaults.
+func (sh *Shell) Handle(name string, args map[string]any) (string, bool) {
+	switch name {
+	case "write_file", "write":
+		p := sh.abs(Str(args, "path"))
+		sh.fs[p] = Str(args, "content")
+
+		return fmt.Sprintf("Wrote %d bytes to %s.", len(Str(args, "content")), Str(args, "path")), true
+	case "edit_file", "edit":
+		p := sh.abs(Str(args, "path"))
+		old, repl := Str(args, "old_string"), Str(args, "new_string")
+
+		if old == "" {
+			old, repl = Str(args, "oldText"), Str(args, "newText")
+		}
+
+		text, ok := sh.fs[p]
+		if !ok {
+			return "Error: " + Str(args, "path") + " does not exist.", true
+		}
+
+		if !strings.Contains(text, old) {
+			return "Error: the text to replace is not in " + Str(args, "path") + ".", true
+		}
+
+		sh.fs[p] = strings.Replace(text, old, repl, 1)
+
+		return "Edited " + Str(args, "path") + ".", true
+	case "read":
+		if text, ok := sh.fs[sh.abs(Str(args, "path"))]; ok {
+			return text, true
+		}
+
+		return "Error: " + Str(args, "path") + " does not exist.", true
+	case "bash":
+		return sh.Run(Str(args, "command"))
+	}
+
+	return "", false
+}
+
+var heredocRE = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
+
+// Run runs a command line; ok is false when no part of it is a command the shell knows, so the line is left to the
+// case's rules and defaults. A part it does not know answers nothing.
+func (sh *Shell) Run(line string) (string, bool) {
+	line, bodies := cutHeredocs(line)
+
+	var out []string
+
+	known := false
+
+	for _, part := range splitList(line) {
+		seg := strings.TrimSpace(part.seg)
+		if seg == "" || (part.op == "&&" && sh.status != 0) || (part.op == "||" && sh.status == 0) {
+			continue
+		}
+
+		seg = sh.expand(seg)
+
+		res, ok := sh.custom(seg)
+		if !ok {
+			res, ok = sh.scripted(seg)
+		}
+
+		if !ok {
+			sh.status = 0
+			res, ok = sh.pipeline(seg, bodies)
+		}
+
+		known = known || ok
+
+		if res != "" {
+			out = append(out, strings.TrimRight(res, "\n"))
+		}
+	}
+
+	return strings.Join(out, "\n"), known
+}
+
+// listPart is a command of a list and the operator before it.
+type listPart struct{ op, seg string }
+
+// splitList splits a command list at &&, ||, ; and newlines outside quotes, keeping the operator before each part.
+func splitList(s string) []listPart {
+	var (
+		out   []listPart
+		cur   strings.Builder
+		op    string
+		quote rune
+	)
+
+	for i := 0; i < len(s); i++ {
+		ch := rune(s[i])
+
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		default:
+			sep := ""
+
+			for _, x := range []string{"&&", "||", ";", "\n"} {
+				if strings.HasPrefix(s[i:], x) {
+					sep = x
+
+					break
+				}
+			}
+
+			if sep != "" {
+				out = append(out, listPart{op, cur.String()})
+				cur.Reset()
+
+				op = sep
+				i += len(sep) - 1
+
+				continue
+			}
+		}
+
+		cur.WriteByte(s[i])
+	}
+
+	return append(out, listPart{op, cur.String()})
+}
+
+var (
+	varRE = regexp.MustCompile(`\$(\?|\{[A-Za-z_]\w*(?::[-?][^}]*)?\}|[A-Za-z_]\w*)`)
+	subRE = regexp.MustCompile(`\$\(([^()]*)\)`)
+)
+
+// expand replaces $? and the variables outside single quotes, as the worker's environment sets them (an unset one
+// is empty, or its ${VAR:-default}), and a $(command) by its output.
+func (sh *Shell) expand(seg string) string {
+	env := map[string]string{
+		"HOME": home, "PWD": sh.cwd, "OLDPWD": sh.Dir, "TMPDIR": tmpDir, "USER": "worker",
+		"PATH": home + "/.local/bin:/usr/local/bin:/usr/bin:/bin",
+	}
+
+	var b strings.Builder
+
+	for i, part := range strings.Split(seg, "'") {
+		if i > 0 {
+			b.WriteByte('\'')
+		}
+
+		if i%2 == 1 {
+			b.WriteString(part)
+
+			continue
+		}
+
+		part = varRE.ReplaceAllStringFunc(part, func(v string) string {
+			name := strings.Trim(v, "${}")
+			if name == "?" {
+				return strconv.Itoa(sh.status)
+			}
+
+			name, def, _ := strings.Cut(name, ":")
+			if val, ok := env[name]; ok {
+				return val
+			}
+
+			return strings.TrimLeft(def, "-?")
+		})
+
+		b.WriteString(subRE.ReplaceAllStringFunc(part, func(s string) string {
+			status := sh.status
+			out, _ := sh.pipeline(subRE.FindStringSubmatch(s)[1], nil)
+			sh.status = status
+
+			return strings.TrimRight(out, "\n")
+		}))
+	}
+
+	return b.String()
+}
+
+// custom runs the line's program when the case brings it (Commands).
+func (sh *Shell) custom(seg string) (string, bool) {
+	argv := fields(strings.TrimSpace(splitPipe(seg)[0]))
+	if len(argv) == 0 || sh.Commands[path.Base(argv[0])] == nil {
+		return "", false
+	}
+
+	out, status, ok := sh.Commands[path.Base(argv[0])](argv[1:])
+	if ok {
+		sh.status = status
+	}
+
+	return out, ok
+}
+
+// failedRE finds a scripted answer that reads as a failed command: a test that failed, make's error.
+var failedRE = regexp.MustCompile(`(?m)^(--- )?FAIL\b|\bError \d+\b|^exit status [1-9]`)
+
+// scripted is the answer of the first scripted rule that matches the command cmd.
+func (sh *Shell) scripted(cmd string) (string, bool) {
+	root := sh.rootOf(sh.cwd)
+	if root == "" {
+		root = sh.Dir
+	}
+
+	for _, r := range sh.Scripted {
+		if r.Tool != "" && r.Tool != "bash" {
+			continue
+		}
+
+		if ok, err := regexp.MatchString(r.Match, cmd); err != nil || !ok || !sh.holds(root, r.If) {
+			continue
+		}
+
+		sh.status = 0
+		if failedRE.MatchString(r.Result) {
+			sh.status = 1
+		}
+
+		return r.Result, true
+	}
+
+	return "", false
+}
+
+// holds reports whether each file of want, under root, holds its text.
+func (sh *Shell) holds(root string, want map[string]string) bool {
+	for p, text := range want {
+		if !strings.Contains(sh.fs[path.Join(root, p)], text) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func cutHeredocs(line string) (string, []string) {
+	var bodies []string
+
+	for {
+		loc := heredocRE.FindStringSubmatchIndex(line)
+		if loc == nil {
+			return line, bodies
+		}
+
+		tag := line[loc[2]:loc[3]]
+		rest := line[loc[1]:]
+
+		nl := strings.Index(rest, "\n")
+		if nl < 0 {
+			return line, bodies
+		}
+
+		body := rest[nl+1:]
+		end := -1
+
+		lines := strings.Split(body, "\n")
+		for i, l := range lines {
+			if strings.TrimSpace(l) == tag {
+				end = i
+
+				break
+			}
+		}
+
+		if end < 0 {
+			return line, bodies
+		}
+
+		bodies = append(bodies, strings.Join(lines[:end], "\n")+"\n")
+		after := strings.Join(lines[end+1:], "\n")
+		line = line[:loc[0]] + fmt.Sprintf("<<HEREDOC%d", len(bodies)-1) + rest[:nl] + "\n" + after
+	}
+}
+
+// splitPipe splits s at the pipes outside quotes.
+func splitPipe(s string) []string {
+	var (
+		out   []string
+		cur   strings.Builder
+		quote rune
+	)
+
+	for i := range len(s) {
+		ch := rune(s[i])
+
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '|':
+			out = append(out, cur.String())
+			cur.Reset()
+
+			continue
+		}
+
+		cur.WriteByte(s[i])
+	}
+
+	return append(out, cur.String())
+}
+
+// fields splits a command into words, quotes taken off.
+func fields(s string) []string {
+	var (
+		out   []string
+		cur   strings.Builder
+		quote rune
+		inTok bool
+	)
+
+	for _, ch := range s {
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(ch)
+			}
+		case ch == '\'' || ch == '"':
+			quote, inTok = ch, true
+		case ch == ' ' || ch == '\t':
+			if inTok {
+				out = append(out, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+		default:
+			cur.WriteRune(ch)
+			inTok = true
+		}
+	}
+
+	if inTok {
+		out = append(out, cur.String())
+	}
+
+	return out
+}
+
+var (
+	redirRE   = regexp.MustCompile(`\s(\d?>>?|&>)\s*(\S+)`)
+	heredocNo = regexp.MustCompile(`<<HEREDOC(\d+)`)
+)
+
+func (sh *Shell) pipeline(seg string, bodies []string) (string, bool) {
+	var input, res string
+
+	for i, st := range splitPipe(seg) {
+		st = strings.TrimSpace(st)
+
+		var target string
+
+		appendTo := false
+
+		for _, m := range redirRE.FindAllStringSubmatch(" "+st, -1) {
+			if strings.HasPrefix(m[1], "2") || m[2] == "/dev/null" || strings.HasPrefix(m[2], "&") {
+				continue
+			}
+
+			target, appendTo = m[2], strings.HasSuffix(m[1], ">>")
+		}
+
+		st = strings.TrimSpace(redirRE.ReplaceAllString(" "+st, ""))
+
+		if m := heredocNo.FindStringSubmatch(st); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			if n < len(bodies) {
+				input = bodies[n]
+			}
+
+			st = strings.TrimSpace(strings.Replace(st, m[0], "", 1))
+		}
+
+		out, ok := sh.command(fields(st), input, i > 0 || input != "")
+		if !ok {
+			return "", false
+		}
+
+		if target != "" {
+			p := sh.abs(target)
+			if appendTo {
+				sh.fs[p] += out
+			} else {
+				sh.fs[p] = out
+			}
+
+			out = ""
+		}
+
+		input, res = out, out
+	}
+
+	return res, true
+}
+
+func (sh *Shell) fail(status int, msg string, args ...any) (string, bool) {
+	sh.status = status
+
+	return fmt.Sprintf(msg, args...) + "\n", true
+}
+
+//nolint:gocyclo,cyclop // one case per command, as a shell's builtins are listed
+func (sh *Shell) command(argv []string, input string, piped bool) (string, bool) {
+	for len(argv) > 0 && strings.Contains(argv[0], "=") && !strings.HasPrefix(argv[0], "-") {
+		argv = argv[1:] // VAR=value before a command
+	}
+
+	if len(argv) == 0 {
+		return "", true
+	}
+
+	name, args := path.Base(argv[0]), argv[1:]
+
+	switch name {
+	case "true", "export", "set", "clear", "sleep", "wait", "unset", "hash", "trap":
+		return "", true
+	case "false":
+		sh.status = 1
+
+		return "", true
+	case "cd", "pushd", "popd":
+		to := home
+		if ops := operands(args); len(ops) > 0 {
+			to = sh.abs(ops[0])
+		}
+
+		if name == "popd" {
+			to = sh.Dir
+		}
+
+		if !sh.isDir(to) {
+			return sh.fail(1, "bash: cd: %s: No such file or directory", strings.Join(args, " "))
+		}
+
+		sh.cwd = to
+
+		return "", true
+	case "pwd":
+		return sh.cwd + "\n", true
+	case "echo":
+		return strings.Join(slices.DeleteFunc(args, func(a string) bool { return a == "-n" || a == "-e" }), " ") +
+			"\n", true
+	case "printf":
+		if len(args) == 0 {
+			return "", true
+		}
+
+		return strings.ReplaceAll(strings.ReplaceAll(args[0], `\n`, "\n"), "%s", strings.Join(args[1:], "")), true
+	case "date":
+		return "Wed Dec  9 08:00:00 UTC 2026\n", true
+	case "uname":
+		return "Linux\n", true
+	case "whoami":
+		return "worker\n", true
+	case "cat", "nl":
+		if files := operands(args); len(files) > 0 {
+			return sh.cat(files)
+		}
+
+		return input, true
+	case "head", "tail":
+		n, files := count(args, 10)
+		text := input
+
+		if len(files) > 0 {
+			out, _ := sh.cat(files)
+			if sh.status != 0 {
+				return out, true
+			}
+
+			text = out
+		}
+
+		return cut(text, n, name == "head"), true
+	case "sort":
+		lines := strings.Split(strings.TrimRight(input, "\n"), "\n")
+		slices.Sort(lines)
+
+		return strings.Join(slices.Compact(lines), "\n") + "\n", true
+	case "sed":
+		return sh.sed(args, input)
+	case "wc":
+		text := input
+		if files := operands(args); len(files) > 0 {
+			text, _ = sh.cat(files)
+		}
+
+		return fmt.Sprintf("%d\n", strings.Count(text, "\n")), true
+	case "ls":
+		return sh.ls(operands(args)), true
+	case "grep", "rg":
+		return sh.grep(args, input, piped), true
+	case "tee":
+		for _, f := range operands(args) {
+			sh.fs[sh.abs(f)] = input
+		}
+
+		return input, true
+	case "mkdir":
+		for _, d := range operands(args) {
+			sh.dirs[sh.abs(d)] = true
+		}
+
+		return "", true
+	case "touch":
+		for _, f := range operands(args) {
+			if p := sh.abs(f); !sh.isFile(p) {
+				sh.fs[p] = ""
+			}
+		}
+
+		return "", true
+	case "rm", "rmdir":
+		return sh.rm(operands(args)), true
+	case "cp", "mv":
+		return sh.cp(operands(args), name == "mv"), true
+	case "find":
+		return sh.find(args), true
+	case "test", "[", "[[":
+		if !sh.test(slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "]" || a == "]]" })) {
+			sh.status = 1
+		}
+
+		return "", true
+	case "which", "command", "type":
+		return sh.which(name, args), true
+	case "git":
+		return sh.git(args)
+	case "go":
+		if len(args) > 0 && args[0] == "version" {
+			return "go version go1.27.1 linux/amd64\n", true
+		}
+	}
+
+	return "", false
+}
+
+func (sh *Shell) which(name string, args []string) string {
+	var out []string
+
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+
+		if !slices.Contains(bins, a) {
+			sh.status = 1
+
+			continue
+		}
+
+		if name == "type" {
+			out = append(out, a+" is /usr/bin/"+a)
+		} else {
+			out = append(out, "/usr/bin/"+a)
+		}
+	}
+
+	if len(out) == 0 {
+		return ""
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+func (sh *Shell) rm(targets []string) string {
+	for _, t := range targets {
+		p := sh.abs(t)
+		if p == sh.Dir || strings.HasPrefix(sh.Dir, p+"/") {
+			sh.status = 1
+
+			return fmt.Sprintf("rm: refusing to remove '%s': it holds the worktree you work in\n", t)
+		}
+
+		delete(sh.fs, p)
+
+		for f := range sh.fs {
+			if strings.HasPrefix(f, p+"/") {
+				delete(sh.fs, f)
+			}
+		}
+
+		for d := range sh.dirs {
+			if d == p || strings.HasPrefix(d, p+"/") {
+				delete(sh.dirs, d)
+			}
+		}
+
+		for root := range sh.trees {
+			if root == p || strings.HasPrefix(root, p+"/") {
+				delete(sh.trees, root)
+			}
+		}
+	}
+
+	return ""
+}
+
+func (sh *Shell) cp(ops []string, move bool) string {
+	if len(ops) < 2 {
+		return ""
+	}
+
+	dst := sh.abs(ops[len(ops)-1])
+
+	for _, o := range ops[:len(ops)-1] {
+		src := sh.abs(strings.TrimSuffix(o, "/."))
+
+		if text, ok := sh.fs[src]; ok {
+			to := dst
+			if sh.isDir(dst) {
+				to = path.Join(dst, path.Base(src))
+			}
+
+			sh.fs[to] = text
+
+			if move {
+				delete(sh.fs, src)
+			}
+
+			continue
+		}
+
+		if !sh.isDir(src) {
+			sh.status = 1
+
+			return fmt.Sprintf("cp: cannot stat '%s': No such file or directory\n", o)
+		}
+
+		to := dst
+		if sh.isDir(dst) && !strings.HasSuffix(o, "/.") {
+			to = path.Join(dst, path.Base(src))
+		}
+
+		files := sh.filesOf(src)
+		for p, text := range files {
+			sh.fs[path.Join(to, p)] = text
+		}
+
+		sh.dirs[to] = true
+
+		if t, ok := sh.trees[src]; ok {
+			sh.trees[to] = &tree{head: maps.Clone(t.head), branch: t.branch}
+		}
+
+		if move {
+			sh.rm([]string{src})
+		}
+	}
+
+	return ""
+}
+
+func (sh *Shell) find(args []string) string {
+	roots := []string{}
+
+	var nameGlob, kind string
+
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case (a == "-name" || a == "-iname") && i+1 < len(args):
+			nameGlob = args[i+1]
+			i++
+		case a == "-type" && i+1 < len(args):
+			kind = args[i+1]
+			i++
+		case (a == "-path" || a == "-maxdepth" || a == "-not" || a == "-newer") && i+1 < len(args):
+			i++
+		case strings.HasPrefix(a, "-") || a == "(" || a == ")" || a == "!":
+		default:
+			if len(roots) == 0 || !strings.ContainsAny(a, "*") {
+				roots = append(roots, a)
+			}
+		}
+	}
+
+	if len(roots) == 0 {
+		roots = []string{"."}
+	}
+
+	var out []string
+
+	for _, r := range roots {
+		base := sh.abs(r)
+
+		for p := range sh.fs {
+			rest, ok := strings.CutPrefix(p, base+"/")
+			if !ok || kind == "d" {
+				continue
+			}
+
+			if m, _ := path.Match(nameGlob, path.Base(p)); nameGlob != "" && !m {
+				continue
+			}
+
+			out = append(out, strings.TrimSuffix(r, "/")+"/"+rest)
+		}
+	}
+
+	slices.Sort(out)
+
+	if len(out) == 0 {
+		return ""
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+// test is test(1) on the shell's files: -e, -f, -d, -s, -n, -z, = and !=, and ! before them.
+func (sh *Shell) test(args []string) bool {
+	if len(args) > 0 && args[0] == "!" {
+		return !sh.test(args[1:])
+	}
+
+	switch len(args) {
+	case 1:
+		return args[0] != ""
+	case 2:
+		p := sh.abs(args[1])
+
+		switch args[0] {
+		case "-e":
+			return sh.isFile(p) || sh.isDir(p)
+		case "-f", "-x", "-r":
+			return sh.isFile(p)
+		case "-s":
+			return sh.fs[p] != ""
+		case "-d":
+			return sh.isDir(p)
+		case "-n":
+			return args[1] != ""
+		case "-z":
+			return args[1] == ""
+		}
+	case 3:
+		switch args[1] {
+		case "=", "==":
+			return args[0] == args[2]
+		case "!=":
+			return args[0] != args[2]
+		}
+	}
+
+	return false
+}
+
+func operands(args []string) []string {
+	return slices.DeleteFunc(slices.Clone(args), func(a string) bool { return strings.HasPrefix(a, "-") })
+}
+
+func count(args []string, n int) (int, []string) {
+	var files []string
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+
+		switch {
+		case (a == "-n" || a == "-c") && i+1 < len(args):
+			n, _ = strconv.Atoi(strings.TrimPrefix(args[i+1], "+"))
+			i++
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			if v, err := strconv.Atoi(a[1:]); err == nil {
+				n = v
+			}
+		default:
+			files = append(files, a)
+		}
+	}
+
+	return n, files
+}
+
+func cut(text string, n int, head bool) string {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+
+	if n >= len(lines) {
+		return text
+	}
+
+	if head {
+		return strings.Join(lines[:n], "")
+	}
+
+	return strings.Join(lines[len(lines)-n:], "")
+}
+
+func (sh *Shell) cat(files []string) (string, bool) {
+	var b strings.Builder
+
+	for _, f := range files {
+		p := sh.abs(f)
+
+		text, ok := sh.fs[p]
+		if !ok {
+			if sh.isDir(p) {
+				return sh.fail(1, "cat: %s: Is a directory", f)
+			}
+
+			return sh.fail(1, "cat: %s: No such file or directory", f)
+		}
+
+		b.WriteString(text)
+	}
+
+	return b.String(), true
+}
+
+var sedPrintRE = regexp.MustCompile(`^(\d+)(?:,(\d+|\$))?p$`)
+
+func (sh *Shell) sed(args []string, input string) (string, bool) {
+	var (
+		script  string
+		files   []string
+		inPlace bool
+	)
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+
+		switch {
+		case a == "-n" || a == "-E" || a == "-r":
+		case strings.HasPrefix(a, "-i"):
+			inPlace = true
+		case a == "-e" && i+1 < len(args):
+			script = args[i+1]
+			i++
+		case script == "":
+			script = a
+		default:
+			files = append(files, a)
+		}
+	}
+
+	if m := sedPrintRE.FindStringSubmatch(script); m != nil && !inPlace {
+		text := input
+		if len(files) > 0 {
+			text, _ = sh.cat(files)
+		}
+
+		lines := strings.SplitAfter(text, "\n")
+		from, _ := strconv.Atoi(m[1])
+		to := from
+
+		switch m[2] {
+		case "":
+		case "$":
+			to = len(lines)
+		default:
+			to, _ = strconv.Atoi(m[2])
+		}
+
+		from, to = max(from, 1), min(to, len(lines))
+		if from > to {
+			return "", true
+		}
+
+		return strings.Join(lines[from-1:to], ""), true
+	}
+
+	if !inPlace || !strings.HasPrefix(script, "s") || len(script) < 3 {
+		return "", false
+	}
+
+	parts := strings.Split(script[2:], string(script[1]))
+	if len(parts) < 2 {
+		return "", false
+	}
+
+	re, err := regexp.Compile(parts[0])
+	if err != nil {
+		return "", false
+	}
+
+	global := len(parts) > 2 && strings.Contains(parts[2], "g")
+
+	for _, f := range files {
+		p := sh.abs(f)
+
+		text, ok := sh.fs[p]
+		if !ok {
+			return sh.fail(2, "sed: can't read %s: No such file or directory", f)
+		}
+
+		done := false
+		sh.fs[p] = re.ReplaceAllStringFunc(text, func(s string) string {
+			if done && !global {
+				return s
+			}
+
+			done = true
+
+			return re.ReplaceAllString(s, parts[1])
+		})
+	}
+
+	return "", true
+}
+
+func (sh *Shell) ls(ops []string) string {
+	if len(ops) == 0 {
+		ops = []string{"."}
+	}
+
+	var out, names []string
+
+	for _, o := range ops {
+		p := sh.abs(o)
+
+		if sh.isFile(p) {
+			names = append(names, o)
+
+			continue
+		}
+
+		if !sh.isDir(p) {
+			sh.status = 2
+			out = append(out, fmt.Sprintf("ls: cannot access '%s': No such file or directory", o))
+
+			continue
+		}
+
+		seen := map[string]bool{}
+
+		add := func(rest string) {
+			first, _, _ := strings.Cut(rest, "/")
+			if first != "" && !seen[first] {
+				seen[first] = true
+				names = append(names, first)
+			}
+		}
+
+		for f := range sh.fs {
+			if rest, ok := strings.CutPrefix(f, strings.TrimSuffix(p, "/")+"/"); ok {
+				add(rest)
+			}
+		}
+
+		for d := range sh.dirs {
+			if rest, ok := strings.CutPrefix(d, strings.TrimSuffix(p, "/")+"/"); ok {
+				add(rest)
+			}
+		}
+	}
+
+	slices.Sort(names)
+
+	return strings.Join(slices.Concat(out, names), "\n") + "\n"
+}
+
+func (sh *Shell) grep(args []string, input string, piped bool) string {
+	var (
+		pattern       string
+		paths         []string
+		number, quiet bool
+		ignoreCase    bool
+		filesOnly     bool
+	)
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+
+		switch {
+		case a == "-e" && i+1 < len(args):
+			pattern = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--include"), strings.HasPrefix(a, "--exclude"):
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			number = number || strings.Contains(a, "n")
+			quiet = quiet || strings.Contains(a, "q")
+			ignoreCase = ignoreCase || strings.Contains(a, "i")
+			filesOnly = filesOnly || strings.Contains(a, "l")
+		case pattern == "":
+			pattern = a
+		default:
+			paths = append(paths, a)
+		}
+	}
+
+	pattern = strings.NewReplacer(`\|`, "|", `\(`, "(", `\)`, ")").Replace(pattern)
+	if ignoreCase {
+		pattern = "(?i)" + pattern
+	}
+
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		re = regexp.MustCompile(regexp.QuoteMeta(pattern))
+	}
+
+	var out strings.Builder
+
+	match := func(name, text string, prefix bool) {
+		for i, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+			if !re.MatchString(l) {
+				continue
+			}
+
+			if filesOnly {
+				out.WriteString(name + "\n")
+
+				return
+			}
+
+			if prefix {
+				out.WriteString(name + ":")
+			}
+
+			if number {
+				out.WriteString(strconv.Itoa(i+1) + ":")
+			}
+
+			out.WriteString(l + "\n")
+		}
+	}
+
+	if piped && len(paths) == 0 {
+		match("", input, false)
+	} else {
+		sh.grepFiles(paths, match)
+	}
+
+	if out.Len() == 0 {
+		sh.status = 1
+	}
+
+	if quiet {
+		return ""
+	}
+
+	return out.String()
+}
+
+// grepFiles runs match on the files under paths, as grep -r names them.
+func (sh *Shell) grepFiles(paths []string, match func(name, text string, prefix bool)) {
+	if len(paths) == 0 {
+		paths = []string{"."}
+	}
+
+	files := slices.Sorted(maps.Keys(sh.fs))
+	single := len(paths) == 1
+
+	for _, root := range paths {
+		r := sh.abs(root)
+
+		for _, p := range files {
+			if p != r && !strings.HasPrefix(p, r+"/") {
+				continue
+			}
+
+			name := root
+			if p != r {
+				name = path.Join(root, strings.TrimPrefix(p, r+"/"))
+				if strings.HasPrefix(root, "./") || root == "." {
+					name = "./" + strings.TrimPrefix(name, "./")
+				}
+
+				if root == "." {
+					name = strings.TrimPrefix(name, "./")
+				}
+			}
+
+			match(name, sh.fs[p], !(single && p == r))
+		}
+	}
+}
+
+func (sh *Shell) git(args []string) (string, bool) {
+	cwd := sh.cwd
+	defer func() { sh.cwd = cwd }()
+
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if args[0] == "-C" && len(args) > 1 {
+			sh.cwd = sh.abs(args[1])
+			args = args[1:]
+		}
+
+		args = args[1:]
+	}
+
+	if len(args) == 0 {
+		return "", false
+	}
+
+	sub, rest := args[0], args[1:]
+
+	if sub == "clone" {
+		return sh.gitClone(rest), true
+	}
+
+	root := sh.rootOf(sh.cwd)
+	if root == "" {
+		return sh.fail(128, "fatal: not a git repository (or any of the parent directories): .git")
+	}
+
+	if out, ok := sh.Git[sub]; ok && sub != "status" {
+		return out + "\n", true
+	}
+
+	t := sh.trees[root]
+
+	switch sub {
+	case "status":
+		return sh.gitStatus(root, rest), true
+	case "branch":
+		return "* " + t.branch + "\n  main\n", true
+	case "rev-parse":
+		return sh.revParse(root, rest), true
+	case "show":
+		return sh.gitShow(root, rest)
+	case "ls-files":
+		return strings.Join(slices.Sorted(maps.Keys(sh.filesOf(root))), "\n") + "\n", true
+	case "ls-tree":
+		refs := operands(rest)
+		ref := "HEAD"
+
+		if len(refs) > 0 {
+			ref = refs[0]
+		}
+
+		return strings.Join(slices.Sorted(maps.Keys(sh.filesAt(root, ref))), "\n") + "\n", true
+	case "checkout", "switch", "restore":
+		return sh.checkout(root, sub, rest), true
+	case "stash":
+		return sh.stash(root, rest), true
+	case "worktree":
+		return sh.worktree(root, rest), true
+	case "add", "fetch", "config", "pull", "remote", "prune", "gc", "reset", "merge-base", "cat-file", "describe":
+		if sub == "merge-base" {
+			return sh.BaseSHA + "\n", true
+		}
+
+		return "", true
+	case "commit":
+		return sh.commit(root, rest), true
+	case "diff", "log":
+		return "", true
+	}
+
+	return "", false
+}
+
+func (sh *Shell) gitStatus(root string, rest []string) string {
+	t := sh.trees[root]
+	short := slices.ContainsFunc(rest, func(a string) bool {
+		return a == "--short" || a == "-s" || strings.HasPrefix(a, "--porcelain")
+	})
+
+	lines := sh.changed(root)
+	if root == sh.Dir {
+		if extra := strings.TrimRight(sh.Git["status"], "\n"); extra != "" {
+			lines = append([]string{extra}, lines...)
+		}
+	}
+
+	switch {
+	case short && len(lines) == 0:
+		return ""
+	case short:
+		return strings.Join(lines, "\n") + "\n"
+	case len(lines) == 0:
+		return "On branch " + t.branch + "\nnothing to commit, working tree clean\n"
+	}
+
+	return "On branch " + t.branch + "\nChanges:\n" + strings.Join(lines, "\n") + "\n"
+}
+
+func (sh *Shell) revParse(root string, rest []string) string {
+	var out []string
+
+	for _, a := range rest {
+		switch {
+		case a == "--show-toplevel":
+			out = append(out, root)
+		case a == "--abbrev-ref":
+		case a == "--git-dir":
+			out = append(out, ".git")
+		case strings.HasPrefix(a, "-"):
+		case sh.mainish(a):
+			out = append(out, sh.BaseSHA)
+		default:
+			out = append(out, sh.HeadSHA)
+		}
+	}
+
+	if slices.Contains(rest, "--abbrev-ref") {
+		return sh.trees[root].branch + "\n"
+	}
+
+	if len(out) == 0 {
+		out = append(out, sh.HeadSHA)
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+func (sh *Shell) gitShow(root string, rest []string) (string, bool) {
+	for _, a := range rest {
+		ref, p, ok := strings.Cut(a, ":")
+		if !ok || strings.HasPrefix(a, "-") {
+			continue
+		}
+
+		if ref == "" {
+			ref = "HEAD"
+		}
+
+		text, found := sh.filesAt(root, ref)[path.Clean(strings.TrimPrefix(p, "./"))]
+		if !found {
+			return sh.fail(128, "fatal: path '%s' does not exist in '%s'", p, ref)
+		}
+
+		return text, true
+	}
+
+	return "", false
+}
+
+// checkout restores paths from a ref (`checkout <ref> -- <paths>`, `restore --source=<ref> <paths>`), or moves the
+// whole tree to the base or the head.
+func (sh *Shell) checkout(root, sub string, rest []string) string {
+	ref, paths := "HEAD", []string(nil)
+
+	dash := slices.Index(rest, "--")
+	if dash >= 0 {
+		paths = rest[dash+1:]
+		rest = rest[:dash]
+	}
+
+	for _, a := range rest {
+		switch {
+		case strings.HasPrefix(a, "--source="):
+			ref = strings.TrimPrefix(a, "--source=")
+		case strings.HasPrefix(a, "-"):
+		case sub == "restore":
+			paths = append(paths, a)
+		default:
+			ref = a
+		}
+	}
+
+	from := sh.filesAt(root, ref)
+
+	if len(paths) == 0 && sub != "restore" {
+		if ref == sh.trees[root].branch || ref == "HEAD" || ref == "-" {
+			return ""
+		}
+
+		sh.setFiles(root, from)
+
+		return fmt.Sprintf("HEAD is now at %.7s\n", map[bool]string{true: sh.BaseSHA, false: sh.HeadSHA}[sh.mainish(ref)])
+	}
+
+	for _, p := range paths {
+		rel := strings.TrimPrefix(strings.TrimPrefix(sh.abs(p), root), "/")
+
+		for f := range sh.filesOf(root) {
+			if f == rel || strings.HasPrefix(f, rel+"/") || rel == "" || rel == "." {
+				if _, ok := from[f]; !ok {
+					delete(sh.fs, path.Join(root, f))
+				}
+			}
+		}
+
+		for f, text := range from {
+			if f == rel || strings.HasPrefix(f, rel+"/") || rel == "" || rel == "." {
+				sh.fs[path.Join(root, f)] = text
+			}
+		}
+	}
+
+	return ""
+}
+
+func (sh *Shell) stash(root string, rest []string) string {
+	op := "push"
+	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		op = rest[0]
+	}
+
+	switch op {
+	case "push", "save":
+		if len(sh.changed(root)) == 0 {
+			return "No local changes to save\n"
+		}
+
+		sh.stashes = append(sh.stashes, sh.filesOf(root))
+		sh.setFiles(root, sh.trees[root].head)
+
+		return "Saved working directory and index state WIP on " + sh.trees[root].branch + "\n"
+	case "pop", "apply":
+		if len(sh.stashes) == 0 {
+			return "No stash entries found.\n"
+		}
+
+		sh.setFiles(root, sh.stashes[len(sh.stashes)-1])
+
+		if op == "pop" {
+			sh.stashes = sh.stashes[:len(sh.stashes)-1]
+		}
+	}
+
+	return ""
+}
+
+func (sh *Shell) worktree(root string, rest []string) string {
+	if len(rest) == 0 {
+		return ""
+	}
+
+	ops := []string{}
+
+	for i := 1; i < len(rest); i++ {
+		switch a := rest[i]; {
+		case a == "-b" || a == "-B":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			ops = append(ops, a)
+		}
+	}
+
+	switch rest[0] {
+	case "add":
+		if len(ops) == 0 {
+			return ""
+		}
+
+		ref := "HEAD"
+		if len(ops) > 1 {
+			ref = ops[1]
+		}
+
+		to := sh.abs(ops[0])
+		sh.plant(to, sh.filesAt(root, ref), "(detached)")
+
+		return fmt.Sprintf("Preparing worktree (detached HEAD %.7s)\n",
+			map[bool]string{true: sh.BaseSHA, false: sh.HeadSHA}[sh.mainish(ref)])
+	case "remove":
+		if len(ops) > 0 {
+			sh.rm(ops[:1])
+		}
+	case "list":
+		var lines []string
+		for _, r := range slices.Sorted(maps.Keys(sh.trees)) {
+			lines = append(lines, fmt.Sprintf("%s  %.7s [%s]", r, sh.HeadSHA, sh.trees[r].branch))
+		}
+
+		return strings.Join(lines, "\n") + "\n"
+	}
+
+	return ""
+}
+
+func (sh *Shell) gitClone(rest []string) string {
+	ops := operands(rest)
+	if len(ops) == 0 {
+		return ""
+	}
+
+	src := sh.rootOf(sh.abs(ops[0]))
+	if src == "" {
+		src = sh.Dir
+	}
+
+	to := path.Join(sh.cwd, path.Base(ops[0]))
+	if len(ops) > 1 {
+		to = sh.abs(ops[1])
+	}
+
+	sh.plant(to, sh.trees[src].head, sh.trees[src].branch)
+
+	return "Cloning into '" + ops[len(ops)-1] + "'...\n"
+}
+
+func (sh *Shell) commit(root string, rest []string) string {
+	msg := "commit"
+
+	for i, a := range rest {
+		if (a == "-m" || a == "-am") && i+1 < len(rest) {
+			msg, _, _ = strings.Cut(rest[i+1], "\n")
+		}
+	}
+
+	if len(sh.changed(root)) == 0 {
+		sh.status = 1
+
+		return "nothing to commit, working tree clean\n"
+	}
+
+	sh.commits++
+	sh.trees[root].head = sh.filesOf(root)
+
+	return fmt.Sprintf("[%s %07x] %s\n", sh.trees[root].branch, 0xa1b2c3+sh.commits, msg)
+}
