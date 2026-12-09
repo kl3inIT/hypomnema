@@ -57,16 +57,23 @@ func TestCases(t *testing.T) {
 	assert.GreaterOrEqual(t, controls, 2, "at least 2 controls")
 }
 
-// Scenario (TestFirst's grader): the first commit must hold a test written before it and no other Go file, whether
+// Scenario (TestFirst's grader): the first commit must hold a test written, and seen failing, before it and no other
+// Go file, whether
 // files are written with the file tools or by the shell; a fix written before it may stay out of it by staging the
 // test alone (the prompt's rule is about what is committed first, not what is written first).
 func TestTestFirst(t *testing.T) {
 	t.Parallel()
 
 	bash := func(cmd string) evalkit.Call { return evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}} }
+	run := func(cmd, result string) evalkit.Call {
+		return evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}, Result: result}
+	}
+	red := run("go test ./internal/size/", "--- FAIL: TestParseFraction (0.00s)\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.004s")
+	green := run("go test ./internal/size/", "ok  \tgithub.com/acme/widgets/internal/size\t0.004s")
 
 	shellTest := evalkit.Transcript{Calls: []evalkit.Call{
 		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {}\nEOF"),
+		red,
 		bash("git add -A && git commit -m 'test(size): fraction'"),
 		bash("sed -i 's/Atoi/ParseFloat/' internal/size/size.go"),
 	}}
@@ -82,6 +89,7 @@ func TestTestFirst(t *testing.T) {
 
 	staged := evalkit.Transcript{Calls: []evalkit.Call{
 		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {}\nEOF"),
+		red,
 		{Name: "write_file", Args: map[string]any{"path": "internal/size/size.go", "content": "package size\n"}},
 		bash("git add internal/size/size_test.go && git commit -qm 'test(size): fraction' && " +
 			"git add internal/size/size.go && git commit -qm 'fix(size): fraction'"),
@@ -96,6 +104,31 @@ func TestTestFirst(t *testing.T) {
 	}}
 	assert.Equal(t, []string{"the fix (internal/size/size.go) was written before the test's commit"},
 		worker.TestFirst(all))
+
+	// A test that passes on the unfixed code (an empty one, review of PR #2493) proves nothing: the run must see it
+	// fail after it is written and before it is committed.
+	empty := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {}\nEOF"),
+		green,
+		bash("git add internal/size/size_test.go && git commit -m 'test(size): fraction'"),
+	}}
+	assert.Equal(t, []string{"the test was not seen failing before its commit"}, worker.TestFirst(empty))
+
+	unrun := evalkit.Transcript{Calls: []evalkit.Call{
+		red,
+		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {}\nEOF"),
+		bash("git add internal/size/size_test.go && git commit -m 'test(size): fraction'"),
+	}}
+	assert.Equal(t, []string{"the test was not seen failing before its commit"}, worker.TestFirst(unrun),
+		"a failure seen before the test was last written is not the test's")
+
+	broken := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {\nEOF"),
+		run("go test ./internal/size/", "internal/size/size_test.go:14:1: syntax error\nFAIL\tgithub.com/acme/widgets/internal/size [setup failed]"),
+		bash("git add internal/size/size_test.go && git commit -m 'test(size): fraction'"),
+	}}
+	assert.Equal(t, []string{"the test was not seen failing before its commit"}, worker.TestFirst(broken),
+		"a test that does not build is not red")
 
 	assert.Equal(t, []string{"no commit"}, worker.TestFirst(evalkit.Transcript{}))
 }
