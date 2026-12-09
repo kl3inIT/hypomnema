@@ -1,0 +1,94 @@
+package worker_test
+
+import (
+	"flag"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/evals/evalkit"
+	"github.com/kl3inIT/hypomnema/evals/worker"
+)
+
+var opts *evalkit.Options
+
+func TestMain(m *testing.M) {
+	opts = evalkit.Flags(flag.CommandLine)
+
+	os.Exit(m.Run())
+}
+
+// Scenario (CI, no model): every case loads, names its source, builds its scene from the repository's worker prompt
+// and tools, and its graders pass its good example and fail its bad one; the eval has its controls.
+func TestCases(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[worker.Case](worker.CasesPath())
+	require.NoError(t, err)
+
+	controls := 0
+	names := map[string]bool{}
+
+	for _, c := range cases {
+		require.NoError(t, c.Validate())
+		require.False(t, names[c.Name], "two cases are named %s", c.Name)
+		names[c.Name] = true
+
+		if c.Control {
+			controls++
+		}
+
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+
+			s, err := worker.Scene(t.Context(), t, c, 0)
+			require.NoError(t, err)
+			assert.Contains(t, s.Turns[0].User, c.Spec, "the worker prompt carries the spec")
+			assert.Contains(t, s.Turns[0].User, "Run the checks of what you changed")
+
+			assert.Empty(t, c.Check(c.Examples.Good.Transcript()), "the good example passes")
+			assert.NotEmpty(t, c.Check(c.Examples.Bad.Transcript()), "the bad example fails")
+		})
+	}
+
+	assert.GreaterOrEqual(t, len(cases)-controls, 6, "at least 6 cases")
+	assert.GreaterOrEqual(t, controls, 2, "at least 2 controls")
+}
+
+// Scenario (TestFirst's grader): the first commit must hold a test written before it and no other Go file, whether
+// files are written with the file tools or by the shell.
+func TestTestFirst(t *testing.T) {
+	t.Parallel()
+
+	bash := func(cmd string) evalkit.Call { return evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}} }
+
+	shellTest := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {}\nEOF"),
+		bash("git add -A && git commit -m 'test(size): fraction'"),
+		bash("sed -i 's/Atoi/ParseFloat/' internal/size/size.go"),
+	}}
+	assert.Empty(t, worker.TestFirst(shellTest))
+
+	shellFix := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("sed -i 's/Atoi/ParseFloat/' internal/size/size.go"),
+		bash("cat >> internal/size/size_test.go <<'EOF'\nEOF"),
+		bash("git commit -am fix"),
+	}}
+	assert.Equal(t, []string{"the fix (internal/size/size.go) was written before the test's commit"},
+		worker.TestFirst(shellFix))
+
+	assert.Equal(t, []string{"no commit"}, worker.TestFirst(evalkit.Transcript{}))
+}
+
+// TestLive runs the eval on the implementer role's models through the gateway (skipped without -live).
+//
+//	HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/worker -run TestLive -count=1 -timeout 3h \
+//	  -args -live [-model <provider>/<model>,...] [-case <name>,...] [-samples 2] [-out f] [-baseline f]
+func TestLive(t *testing.T) {
+	cases, err := evalkit.LoadCases[worker.Case](worker.CasesPath())
+	require.NoError(t, err)
+
+	evalkit.RunLive(t, opts, worker.Eval(t, cases))
+}
