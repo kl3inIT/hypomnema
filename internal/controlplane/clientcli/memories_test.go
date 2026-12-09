@@ -32,14 +32,6 @@ func TestTheMemoriesOfProfilesAndTheOwnerFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "- Run make verify before a review.\n")
 
-	// --agent, its name until 2026-11-28 (issue #1336), still names the profile for one release.
-	out, err = w.cmd(t, "memory", "show", "--agent", "reviewer")
-	require.NoError(t, err)
-	assert.Contains(t, out, "- Run make verify before a review.\n")
-
-	_, err = w.cmd(t, "memory", "show", "--profile", "reviewer", "--agent", "explorer")
-	require.ErrorIs(t, err, ErrUsage, "two profiles named")
-
 	_, err = w.cmd(t, "memory", "show", "--profile", "nobody")
 	require.ErrorContains(t, err, "not found")
 

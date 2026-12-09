@@ -223,11 +223,13 @@ func Prompt(d statedb.Dispatch) string {
 	if readOnly {
 		b.WriteString("- Read and report. Do not edit project files, commit, push, open a pull request, " +
 			"or use AskUserQuestion.\n")
-		// Issue #952: run the code to check a claim, after orchestrate skills/orchestrate/prompts/verifier.md:23
-		// ("Run the code. Reading the diff is not verification") and pstack skills/interrogate/SKILL.md:19 ("Keep
-		// repros in your own worktree"). $TMPDIR is the Dispatch's own (issue #895).
-		b.WriteString("- You may run code to check a claim (the tests, a repro script) in a scratch copy of this " +
-			"worktree under $TMPDIR. Leave the tracked files here unchanged.\n")
+		if !o.ReadOnly {
+			// Issue #952: run the code to check a claim, after orchestrate skills/orchestrate/prompts/verifier.md:23
+			// ("Run the code. Reading the diff is not verification") and pstack skills/interrogate/SKILL.md:19 ("Keep
+			// repros in your own worktree"). $TMPDIR is the Dispatch's own (issue #895).
+			b.WriteString("- You may run code to check a claim (the tests, a repro script) in a scratch copy of this " +
+				"worktree under $TMPDIR. Leave the tracked files here unchanged.\n")
+		}
 		b.WriteString("- Deliver the complete answer, plan or review requested in the Task through `finish`.\n")
 	} else {
 		b.WriteString(writeRules)

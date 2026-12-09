@@ -30,6 +30,9 @@ export type ChatView = {
   live: Record<number, LiveBlock>
   running: RunningTool[]
   working: boolean
+  // workingSince is when the turn pi works on started, by the server's clock (ChatState.started_at), so that
+  // "Working for" counts from it after a reload too (issue #2452); absent from a server that does not send it.
+  workingSince?: string
   // reconnecting is true while the stream is down and being opened again (Omnigent's ConnectionIndicator).
   reconnecting: boolean
   // queue is what the owner wrote while pi worked, which waits for the turn to settle (issue #497).
@@ -52,7 +55,7 @@ export type ChatAction =
   | { type: "reset" }
   | { type: "delta"; delta: ChatDelta }
   | { type: "tool"; activity: ChatToolActivity }
-  | { type: "state"; working: boolean }
+  | { type: "state"; working: boolean; since?: string }
   | { type: "connection"; reconnecting: boolean }
   | { type: "queue"; items: QueuedChatMessage[] }
   // A page of history read from the end (issue #502): the newest when the chat opens, then each older one.
@@ -139,8 +142,8 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     }
     case "state":
       return action.working
-        ? { ...view, working: true }
-        : { ...view, working: false, live: {}, running: [] }
+        ? { ...view, working: true, workingSince: action.since ?? view.workingSince }
+        : { ...view, working: false, workingSince: undefined, live: {}, running: [] }
     case "connection":
       return view.reconnecting === action.reconnecting
         ? view
@@ -209,10 +212,18 @@ export type ChatItem =
 export type Setup = { id: string; at: string; change?: SetupChange }
 
 // One step of pi's work: a thought, a tool with its result (absent while it runs), or the app of an MCP server's
-// tool it called, shown under its work (issue #1772).
+// tool it called, shown under its work (issue #1772). A tool's call is its call id, the same while it runs and once
+// kept, by which its group keeps the owner's choice to open or close it (issue #2453).
 export type Step =
   | { kind: "thinking"; key: string; text: string }
-  | { kind: "tool"; key: string; name: string; args?: Record<string, unknown>; result?: ChatPart }
+  | {
+      kind: "tool"
+      key: string
+      name: string
+      args?: Record<string, unknown>
+      result?: ChatPart
+      call?: string
+    }
   | { kind: "app"; key: string; chat: string; app: McpAppCard }
 
 // What the owner did in this page that the stream does not carry: the messages sent and not kept yet, shown at once
@@ -306,6 +317,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
               name: p.name ?? "tool",
               args: p.args,
               result: p,
+              call: p.id,
             },
             `a${key}`,
           )
@@ -360,7 +372,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   }
 
   for (const t of view.running) {
-    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args }, "live")
+    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args, call: t.id }, "live")
   }
 
   const text = blocks

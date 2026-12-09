@@ -14,7 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
 	github.com/aws/smithy-go v1.28.11
-	github.com/bluenviron/mediacommon/v2 v2.10.1-0.20261117172054-75fa748e4fd8
+	github.com/bluenviron/mediacommon/v2 v2.10.1
 	github.com/cenkalti/backoff/v4 v4.3.0
 	github.com/coder/safedial v0.2.0
 	github.com/coder/websocket v1.8.15

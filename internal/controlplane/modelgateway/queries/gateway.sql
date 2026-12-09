@@ -700,3 +700,19 @@ DELETE FROM gateway_key_search_order WHERE key_id = @key_id;
 
 -- name: AddGatewayKeySearchProvider :exec
 INSERT INTO gateway_key_search_order (key_id, provider, position) VALUES (@key_id, @provider, @position);
+
+-- What the owner set for each video provider (issue #2474, row 1).
+-- name: ListGatewayVideoProviders :many
+SELECT * FROM gateway_video_providers ORDER BY provider;
+
+-- name: SetGatewayVideoOff :exec
+INSERT INTO gateway_video_providers (provider, off, updated_at) VALUES (@provider, @off, @now)
+ON CONFLICT (provider) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at;
+
+-- name: SetGatewayVideoModel :exec
+INSERT INTO gateway_video_providers (provider, model, updated_at) VALUES (@provider, @model, @now)
+ON CONFLICT (provider) DO UPDATE SET model = excluded.model, updated_at = excluded.updated_at;
+
+-- name: SetGatewayVideoPosition :exec
+INSERT INTO gateway_video_providers (provider, position, updated_at) VALUES (@provider, @position, @now)
+ON CONFLICT (provider) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at;

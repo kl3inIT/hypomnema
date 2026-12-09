@@ -1051,7 +1051,7 @@ func TestOnlyTheOwnerChangesProfiles(t *testing.T) {
 
 	body := openapi.Source{Source: "name: reviewer\ndescription: d\nruntime: claude\n" +
 		"model: {provider: claude-subscription, name: claude-opus-5-5, effort: max}\n" +
-		"fallbacks: [claude-subscription/claude-sonnet-5-5]\ninstruction: Review the change.\n"}
+		"fallbacks: [claude-subscription/claude-sonnet-5-5]\ninstructions: Review the change.\n"}
 
 	refused, err := laptop.ApplyProfileWithResponse(ctx, "reviewer", body)
 	require.NoError(t, err)
@@ -1063,8 +1063,7 @@ func TestOnlyTheOwnerChangesProfiles(t *testing.T) {
 	assert.Equal(t, 8, created.JSON201.Version)
 	assert.Equal(t, []string{"claude-subscription/claude-sonnet-5-5"}, created.JSON201.Fallbacks,
 		"a profile's fallbacks are models, as a Bot's (issue #1336)")
-	assert.Equal(t, "Review the change.", created.JSON201.Instructions, "instruction, its name until 2026-11-28, is read")
-	assert.Equal(t, "Review the change.", val(created.JSON201.Instruction), "and given for one release")
+	assert.Equal(t, "Review the change.", created.JSON201.Instructions)
 
 	same, err := owner.ApplyProfileWithResponse(ctx, "reviewer", body)
 	require.NoError(t, err)
@@ -1121,6 +1120,8 @@ type fakeCoordinator struct {
 	// working is the chat pi works in; stopped is the chat whose pi was last stopped, and stops every chat whose
 	// pi was stopped, in order.
 	working atomic.Value
+	// since is when the turn in the working chat started (a time.Time); unset, the turn has no start.
+	since   atomic.Value
 	stopped atomic.Value
 	stopsMu sync.Mutex
 	stops   []string
@@ -1138,6 +1139,12 @@ func (f *fakeCoordinator) Working(chatID string) bool {
 	working, _ := f.working.Load().(string)
 
 	return working != "" && working == chatID
+}
+
+func (f *fakeCoordinator) WorkingSince(chatID string) (time.Time, bool) {
+	since, _ := f.since.Load().(time.Time)
+
+	return since, f.Working(chatID)
 }
 
 func (f *fakeCoordinator) Stop(chatID string) {

@@ -110,8 +110,11 @@ export function useChatStream(chatId: string) {
           return { type: "delta", delta: data as ChatDelta }
         case "tool":
           return { type: "tool", activity: data as ChatToolActivity }
-        case "state":
-          return { type: "state", working: (data as ChatState).working }
+        case "state": {
+          const state = data as ChatState
+
+          return { type: "state", working: state.working, since: state.started_at }
+        }
         case "queue":
           return { type: "queue", items: (data as QueuedChatMessageList).items }
         default:

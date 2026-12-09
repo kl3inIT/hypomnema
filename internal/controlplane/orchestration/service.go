@@ -1249,7 +1249,7 @@ func taskFromRow(t store.Task) Task {
 		WaitingReason: waitingReason(t),
 		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, PushRepo: t.PushRepo.String,
 		StartFrom: t.StartFrom.String,
-		PRBase:    t.PrBase.String, NodeID: t.NodeID.String, ReadOnly: t.ReadOnly == 1,
+		PRBase:    t.PrBase.String, NodeID: t.NodeID.String, ReadOnly: t.ReadOnly == 1, ForkReview: t.ForkReview == 1,
 	}
 }
 

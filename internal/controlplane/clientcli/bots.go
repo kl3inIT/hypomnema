@@ -45,12 +45,6 @@ func botModel(b openapi.Bot) string {
 	return model
 }
 
-// botInstructions are a Bot's instructions; from a control plane of the release before 2026-11-28, which gave them
-// only as persona, its persona (issue #1336).
-func botInstructions(b openapi.Bot) string {
-	return cmp.Or(b.Instructions, val(b.Persona))
-}
-
 func memoryEntries(b openapi.Bot) []string {
 	if b.Memory == "" {
 		return nil
@@ -111,7 +105,7 @@ func printBot(ctx context.Context, e *env, b *openapi.Bot) {
 		e.printf("repositories: %s\n", strings.Join(repos, ", "))
 	}
 
-	if instructions := botInstructions(*b); instructions != "" {
+	if instructions := b.Instructions; instructions != "" {
 		e.printf("\n%s\n", instructions)
 	}
 
@@ -449,7 +443,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	switch {
 	case err == nil:
 		set = openapi.BotSettings{
-			Provider: had.Provider, Model: had.Model, Effort: had.Effort, Instructions: new(botInstructions(*had)),
+			Provider: had.Provider, Model: had.Model, Effort: had.Effort, Instructions: new(had.Instructions),
 		}
 	case !errors.Is(err, errNoBot):
 		return err
@@ -542,7 +536,7 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		case "guarantee":
 			n, _ := strconv.Atoi(v) // the flag set parsed it as a number
 			set.GuaranteedDispatches = &n
-		case "instructions-file", "persona-file":
+		case "instructions-file":
 			instructions, err := e.read(v)
 			if err != nil {
 				failed = err
@@ -865,7 +859,7 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		e.printf("%s", FormatBotPrompt(BotPromptInput{
 			Tools:        tools.JSON200.Data,
 			Group:        true,
-			Instructions: botInstructions(*b),
+			Instructions: b.Instructions,
 			GitHubRepos:  botGitHubRepos(*b),
 		}))
 
@@ -1071,7 +1065,7 @@ func botPromptInput(b openapi.Bot, owner kept, notes []openapi.MemoryNoteInfo, t
 		ID:                 b.Id,
 		Name:               b.Name,
 		Main:               b.Main,
-		Instructions:       botInstructions(b),
+		Instructions:       b.Instructions,
 		Memory:             b.Memory,
 		MemoryEntries:      datedLines(b.Memory, b.MemoryEntries),
 		MemoryLimit:        b.MemoryLimit,
@@ -1198,76 +1192,6 @@ func formatAccessPrompt(in BotPromptInput) string {
 	return out.String()
 }
 
-// botsVersions lists a Bot's saved settings, newest first (issue #1336).
-func botsVersions(ctx context.Context, e *env, fs *flag.FlagSet) error {
-	ref := fs.Arg(0)
-
-	id, err := botIDOf(ctx, e, ref)
-	if err != nil {
-		return err
-	}
-
-	resp, err := e.api.ListBotVersionsWithResponse(ctx, id)
-	if err != nil {
-		return fmt.Errorf("listing the versions of bot %s: %w", ref, err)
-	}
-
-	if resp.JSON200 == nil {
-		return apiError("listing the versions of bot "+ref, resp.StatusCode(), resp.JSONDefault)
-	}
-
-	return e.print(fs, resp.JSON200, func() {
-		for _, v := range resp.JSON200.Data {
-			e.printf("v%d\t%s\t%s\t%s\t%s\n", v.Version, v.Id, v.CreatedAt.Local().Format("2006-01-02 15:04"),
-				botVersionWho(v), botVersionModel(v.Settings))
-		}
-	})
-}
-
-// botVersionWho says how a version was saved and by whom.
-func botVersionWho(v openapi.BotVersion) string {
-	who := string(v.Source)
-	if by := val(v.SavedBy); by != "" {
-		who += " by " + strings.ReplaceAll(string(by), "_", " ")
-	}
-
-	if from := val(v.RestoredFrom); from != "" {
-		who += " from " + from
-	}
-
-	return who
-}
-
-func botVersionModel(s openapi.BotSettings) string {
-	model := cmp.Or(val(s.Model), "pi's default model")
-	if p := val(s.Provider); p != "" && val(s.Model) != "" {
-		model = p + "/" + model
-	}
-
-	return model
-}
-
-// botsRestore saves one of a Bot's versions again.
-func botsRestore(ctx context.Context, e *env, fs *flag.FlagSet) error {
-	ref, version := fs.Arg(0), fs.Arg(1)
-
-	id, err := botIDOf(ctx, e, ref)
-	if err != nil {
-		return err
-	}
-
-	resp, err := e.api.RestoreBotVersionWithResponse(ctx, id, version)
-	if err != nil {
-		return fmt.Errorf("restoring bot %s: %w", ref, err)
-	}
-
-	if resp.JSON200 == nil {
-		return apiError("restoring bot "+ref, resp.StatusCode(), resp.JSONDefault)
-	}
-
-	return e.print(fs, resp.JSON200, func() { printBot(ctx, e, resp.JSON200) })
-}
-
 func botsCommands() []command {
 	return []command{
 		{
@@ -1288,7 +1212,6 @@ func botsCommands() []command {
 					"Bot's model is out of capacity, limited, refused or out of credits; empty clears them")
 				fs.String("effort", "", "the reasoning effort: low, medium, high, xhigh or max")
 				fs.String("instructions-file", "", "a file with what the bot is and how it behaves, or - for standard input")
-				fs.String("persona-file", "", "--instructions-file under its name until 2026-11-28, kept for one release")
 				fs.String("skills", "", "the skills the bot gets beside those for everyone, separated by commas; \"\" for none")
 				fs.String("skills-off", "", "the skills for everyone the bot does not get, separated by commas; \"\" for none")
 				fs.String("preset", "", "tool family preset: full (default) or report")
@@ -1333,16 +1256,6 @@ func botsCommands() []command {
 				jsonFlag(fs)
 			},
 			run: botsLook,
-		},
-		{
-			name: "bots versions", args: "<bot>", min: 1, max: 1,
-			summary: "a bot's saved settings, newest first, with who saved each and when",
-			flags:   jsonFlag, run: botsVersions,
-		},
-		{
-			name: "bots restore", args: "<bot> <version id>", min: 2, max: 2,
-			summary: "save one of a bot's versions again; its name and memory stay (owner, or the main bot)",
-			flags:   jsonFlag, run: botsRestore,
 		},
 		{
 			name: "bots rename", args: "<bot> <new name>", min: 2, max: 2,

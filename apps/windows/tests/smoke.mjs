@@ -774,7 +774,7 @@ if (updateServer) {
   check((await page.locator("#version").textContent()) === "Version 0.2.0", "reopened on Version 0.2.0");
   await shot(page, "31-win-reopened-new-version");
   await browser.close();
-  powershell("Get-Process -Name hypomnema -ErrorAction SilentlyContinue | Stop-Process -Force");
+  powershell("Get-Process -Name hypomnema-desktop -ErrorAction SilentlyContinue | Stop-Process -Force");
 }
 await stopProcess(lab);
 await stopProcess(second);

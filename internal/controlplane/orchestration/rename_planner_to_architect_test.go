@@ -241,8 +241,18 @@ func TestRenamePlannerProfileKeepsHistoryAndPlacesQueuedTask(t *testing.T) {
 		require.NoError(t, err, st.query)
 	}
 
+	// Apply 00256 first and verify bot_versions moved planner -> architect before later migrations drop bot_versions.
+	_, err := p.UpTo(ctx, version)
+	require.NoError(t, err)
+
+	var bvSettings string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT settings FROM bot_versions WHERE id = 'btv_plan_1'`).
+		Scan(&bvSettings))
+	assert.Contains(t, bvSettings, `"architect"`)
+	assert.NotContains(t, bvSettings, `"planner"`)
+
 	// Migrate to latest so the current Service can operate on the database.
-	_, err := p.Up(ctx)
+	_, err = p.Up(ctx)
 	require.NoError(t, err)
 
 	clock := &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}
@@ -290,16 +300,11 @@ func TestRenamePlannerProfileKeepsHistoryAndPlacesQueuedTask(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Keep it simple.", note.Text)
 
-	// 3. Bot workers allow-list and bot_versions moved planner -> architect.
+	// 3. Bot workers allow-list moved planner -> architect.
 	mainBot, err := svc.GetBot(ctx, DefaultBotID)
 	require.NoError(t, err)
 	assert.True(t, mainBot.Workers.Allows("architect"))
 	assert.False(t, mainBot.Workers.Allows("planner"))
-	var bvSettings string
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT settings FROM bot_versions WHERE id = 'btv_plan_1'`).
-		Scan(&bvSettings))
-	assert.Contains(t, bvSettings, `"architect"`)
-	assert.NotContains(t, bvSettings, `"planner"`)
 
 	// 4. Queued planner Task is now architect and is placed by the scheduler on Fable 5.2 first.
 	w.addNode("node-arch", 4, "claude")

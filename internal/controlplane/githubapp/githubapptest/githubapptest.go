@@ -84,11 +84,13 @@ type GitHub struct {
 	// heldReviews are the next answers to a review made held back, in order (HoldNextReview).
 	heldReviews []*heldRead
 	// parents are main's commits, each by its parent (MainCommit); commitCI the workflow runs of each commit (MainCI);
-	// commitReads and compares count the reads of a commit's checks and the comparisons of two commits.
-	parents     map[string]string
-	commitCI    map[string][]Run
-	commitReads int
-	compares    int
+	// commitCheckRuns overrides the REST check-runs?filter=all list for a commit (MainCheckRuns); commitReads and
+	// compares count the reads of a commit's checks and the comparisons of two commits.
+	parents         map[string]string
+	commitCI        map[string][]Run
+	commitCheckRuns map[string][]CheckRun
+	commitReads     int
+	compares        int
 	// branchHeads maps branch name to its head SHA (BranchHead, MainHead); "" answers that the branch is not found.
 	branchHeads map[string]string
 	// conversation is every comment of the pull requests' and issues' conversations, in order, and edits counts their
@@ -102,6 +104,27 @@ type GitHub struct {
 	nextReadStatus int
 	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
 	outside map[string]bool
+	// prContexts holds optional linked issues, comments and review threads for GraphQL review context reads.
+	prContexts map[int]PRContext
+}
+
+// PRContext is the extra GraphQL pull request context served by the fake GitHub (issue #2477).
+type PRContext struct {
+	LinkedIssues  []map[string]any
+	Comments      []map[string]any
+	ReviewThreads []map[string]any
+}
+
+// SetPRContext configures the GraphQL linked issues, comments and review threads returned for pull request number.
+func (g *GitHub) SetPRContext(number int, rc PRContext) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.prContexts == nil {
+		g.prContexts = map[int]PRContext{}
+	}
+
+	g.prContexts[number] = rc
 }
 
 // ConversationComment is a comment of a pull request's or issue's conversation, as the fake keeps it.
@@ -255,6 +278,69 @@ func (g *GitHub) contains(base, head string) bool {
 	return false
 }
 
+// CheckRun is one REST check-run attempt on a commit (GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all).
+type CheckRun struct {
+	ID         int64
+	Name       string
+	Conclusion string
+	StartedAt  string
+	SuiteID    int64
+}
+
+// MainCheckRuns sets the REST check-run attempts returned for commit sha on check-runs?filter=all (issue #1788).
+func (g *GitHub) MainCheckRuns(sha string, runs ...CheckRun) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.commitCheckRuns == nil {
+		g.commitCheckRuns = map[string][]CheckRun{}
+	}
+
+	g.commitCheckRuns[sha] = runs
+}
+
+// commitCheckRunsAnswer answers REST GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all. g.mu is held.
+func (g *GitHub) commitCheckRunsAnswer(sha string) (*http.Response, error) {
+	var list []any
+
+	if custom, ok := g.commitCheckRuns[sha]; ok {
+		for _, c := range custom {
+			status, conclusion, completed := "in_progress", any(nil), any(nil)
+			if c.Conclusion != "" {
+				status, conclusion, completed = "completed", strings.ToLower(c.Conclusion), "2026-12-03T06:22:00Z"
+			}
+
+			started := c.StartedAt
+			if started == "" {
+				started = "2026-12-03T06:16:03Z"
+			}
+
+			list = append(list, map[string]any{
+				"id": c.ID, "name": c.Name, "status": status, "conclusion": conclusion,
+				"started_at": started, "completed_at": completed,
+				"check_suite": map[string]any{"id": c.SuiteID},
+			})
+		}
+
+		return answer(http.StatusOK, map[string]any{"total_count": len(list), "check_runs": list})
+	}
+
+	for _, r := range g.commitCI[sha] {
+		status, conclusion, completed := "in_progress", any(nil), any(nil)
+		if r.Conclusion != "" {
+			status, conclusion, completed = "completed", strings.ToLower(r.Conclusion), "2026-12-03T06:22:00Z"
+		}
+
+		list = append(list, map[string]any{
+			"id": r.ID, "name": r.Name, "status": status, "conclusion": conclusion,
+			"started_at": "2026-12-03T06:16:03Z", "completed_at": completed,
+			"check_suite": map[string]any{"id": r.ID},
+		})
+	}
+
+	return answer(http.StatusOK, map[string]any{"total_count": len(list), "check_runs": list})
+}
+
 // commit answers the GraphQL read of a commit's checks: each workflow run's check suite and check run, and the
 // suite an installed App without a run of its own leaves QUEUED for ever. g.mu is held.
 func (g *GitHub) commit(sha string) (*http.Response, error) {
@@ -274,9 +360,11 @@ func (g *GitHub) commit(sha string) (*http.Response, error) {
 			status, conclusion, completed = "COMPLETED", r.Conclusion, "2026-12-03T06:22:00Z"
 		}
 
-		suites = append(suites, map[string]any{"status": status, "conclusion": conclusion, "workflowRun": map[string]any{
-			"databaseId": r.ID, "url": RunURL(r.ID), "workflow": map[string]any{"name": r.Name},
-		}})
+		suites = append(suites, map[string]any{
+			"databaseId": r.ID, "status": status, "conclusion": conclusion, "workflowRun": map[string]any{
+				"databaseId": r.ID, "event": "push", "url": RunURL(r.ID), "workflow": map[string]any{"name": r.Name},
+			},
+		})
 		contexts = append(contexts, map[string]any{
 			"__typename": "CheckRun", "name": r.Name, "status": status, "conclusion": conclusion,
 			"startedAt": "2026-12-03T06:16:03Z", "completedAt": completed,
@@ -740,6 +828,11 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		default:
 			return answer(http.StatusOK, map[string]any{"status": "diverged"})
 		}
+	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/commits/") &&
+		strings.HasSuffix(path, "/check-runs"):
+		sha := strings.TrimSuffix(path[len("/repos/kl3inIT/hypomnema/commits/"):], "/check-runs")
+
+		return g.commitCheckRunsAnswer(sha)
 	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/branches/"):
 		branch := path[len("/repos/kl3inIT/hypomnema/branches/"):]
 
@@ -810,9 +903,20 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			map[string]any{"status": "QUEUED", "workflowRun": nil},
 		}
 
+		var askedPR struct {
+			Variables struct {
+				Number int `json:"number"`
+			} `json:"variables"`
+		}
+		_ = json.Unmarshal(sent, &askedPR)
+		prCtx := g.prContexts[askedPR.Variables.Number]
+
 		resp, err := answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
 			"pullRequest": map[string]any{
 				"state": g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
+				"closingIssuesReferences": map[string]any{"nodes": prCtx.LinkedIssues},
+				"comments":                map[string]any{"nodes": prCtx.Comments},
+				"reviewThreads":           map[string]any{"nodes": prCtx.ReviewThreads},
 				"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 					"statusCheckRollup": map[string]any{"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false}, "nodes": contexts,
