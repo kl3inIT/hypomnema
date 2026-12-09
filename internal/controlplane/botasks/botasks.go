@@ -33,8 +33,9 @@ const (
 	stoppedPrefix = "the answer was stopped"
 )
 
-// maxLimited is how far ahead a reset is believed; a further one is kept as the raw line.
-const maxLimited = 7 * 24 * time.Hour
+// maxLimited is how far ahead a reset is believed (a monthly limit is weeks away); a further one is nonsense and the
+// raw line is kept.
+const maxLimited = 365 * 24 * time.Hour
 
 var (
 	// status429 is how pi starts a 429 after "Model call failed: " (pi-ai's formatProviderError): "429:", "429 {" and
