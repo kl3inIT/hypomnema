@@ -156,12 +156,6 @@ func (s *Service) PutBot(ctx context.Context, b Bot) (Bot, error) {
 // putBot is PutBot; with a chat, the change is the main Bot's from that chat and is recorded with what undoes it
 // (setupchanges.go).
 func (s *Service) putBot(ctx context.Context, chat string, b Bot) (Bot, error) {
-	return s.saveBot(ctx, chat, b, botSave{source: BotVersionSave})
-}
-
-// saveBot is putBot, keeping a version of the settings saved as save says (botversions.go, issue #1336) when they
-// changed.
-func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave) (Bot, error) {
 	b.Instructions = strings.TrimSpace(b.Instructions)
 
 	if utf8.RuneCountInString(b.Instructions) > MaxInstructions {
@@ -210,7 +204,7 @@ func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave)
 		}
 
 		if !found {
-			return s.makeBot(ctx, q, now, chat, b, save)
+			return s.makeBot(ctx, q, now, chat, b)
 		}
 
 		b.Name = stored.Name
@@ -256,10 +250,6 @@ func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave)
 			return nil
 		}
 
-		if err := s.keepBotVersion(ctx, q, now, chat, &stored, b, save); err != nil {
-			return err
-		}
-
 		if chat == "" {
 			return nil
 		}
@@ -274,7 +264,7 @@ func (s *Service) saveBot(ctx context.Context, chat string, b Bot, save botSave)
 }
 
 // makeBot stores a new Bot; one that names an id that is not there is not made.
-func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat string, b Bot, save botSave) error {
+func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat string, b Bot) error {
 	if b.Name == "" {
 		return fmt.Errorf("%w: bot %s", ErrNotFound, b.ID)
 	}
@@ -292,10 +282,6 @@ func (s *Service) makeBot(ctx context.Context, q *store.Queries, now int64, chat
 	}
 
 	if err := insertBot(ctx, q, now, b); err != nil {
-		return err
-	}
-
-	if err := s.keepBotVersion(ctx, q, now, chat, nil, b, save); err != nil {
 		return err
 	}
 

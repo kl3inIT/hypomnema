@@ -380,69 +380,6 @@ func botMemory(b orchestration.Bot) openapi.Memory {
 	}
 }
 
-// ListBotVersions returns a Bot's versions, newest first (issue #1336), to the tokens that read the Bot.
-func (s *Server) ListBotVersions(ctx context.Context, req openapi.ListBotVersionsRequestObject,
-) (openapi.ListBotVersionsResponseObject, error) {
-	if err := botReadable(principal(ctx), req.BotId); err != nil {
-		return nil, err
-	}
-
-	versions, err := s.svc.ListBotVersions(ctx, req.BotId)
-	if err != nil {
-		return nil, err
-	}
-
-	out := openapi.ListBotVersions200JSONResponse{Data: make([]openapi.BotVersion, 0, len(versions))}
-	for _, v := range versions {
-		out.Data = append(out.Data, toBotVersion(v))
-	}
-
-	return out, nil
-}
-
-// RestoreBotVersion saves one of a Bot's versions again: the owner, or the main Bot from its chat, as PutBot.
-func (s *Server) RestoreBotVersion(ctx context.Context, req openapi.RestoreBotVersionRequestObject,
-) (openapi.RestoreBotVersionResponseObject, error) {
-	chat, err := setupChat(principal(ctx))
-	if err != nil {
-		return nil, err
-	}
-
-	var b orchestration.Bot
-	if chat == "" {
-		b, err = s.svc.RestoreBotVersion(ctx, req.BotId, req.VersionId)
-	} else {
-		b, err = s.svc.RestoreBotVersionFromChat(ctx, chat, req.BotId, req.VersionId)
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	return openapi.RestoreBotVersion200JSONResponse(toBot(b)), nil
-}
-
-func toBotVersion(v orchestration.BotVersion) openapi.BotVersion {
-	b := v.Bot
-
-	return openapi.BotVersion{
-		Id: v.ID, Version: v.Version, Source: openapi.BotVersionSource(v.Source),
-		SavedBy: ptr(openapi.BotVersionSavedBy(v.SavedBy)), ChatId: ptr(v.ChatID), RestoredFrom: ptr(v.RestoredFrom),
-		CreatedAt: v.CreatedAt,
-		Settings: openapi.BotSettings{
-			Provider: ptr(b.Provider), Model: ptr(b.Model), Effort: ptr(b.Effort), Instructions: &b.Instructions,
-			Fallbacks: new(append([]string{}, b.Fallbacks...)), Skills: new(append([]string{}, b.Skills...)),
-			SkillsOff: new(append([]string{}, b.SkillsOff...)), Preset: new(openapi.ToolPreset(b.Preset)),
-			Tools: new(append([]string{}, b.Tools...)), ToolsOff: new(append([]string{}, b.ToolsOff...)),
-			Connections: new(toAllowList(b.Connections)), Workers: new(toAllowList(b.Workers)),
-			Bots:   new(toPeerList(b.Peers)),
-			Scopes: new(toScopes(b.Scopes)), ToolDisplay: new(openapi.ToolDisplay(b.ToolDisplay)),
-			GuaranteedDispatches: new(b.Guarantee()),
-			OwnerAccounts:        new(openapi.OwnerAccounts(cmp.Or(b.OwnerAccounts, orchestration.OwnerAccountsUse))),
-		},
-	}
-}
-
 // SetBotRepos replaces the repositories whose work a Bot owns (issue #1334).
 func (s *Server) SetBotRepos(ctx context.Context, req openapi.SetBotReposRequestObject,
 ) (openapi.SetBotReposResponseObject, error) {

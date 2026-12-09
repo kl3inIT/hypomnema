@@ -68,9 +68,9 @@ reviewer: {broad: *chain, narrow: *chain, quick: *chain}
 	assert.Contains(t, Commands(), "roles")
 }
 
-// Scenario (issue #1336): the owner lists a Bot's saved settings and restores the first, which brings back its
-// instructions; the memory stays. --instructions-file sets them, and --persona-file, its name until 2026-11-28, too.
-func TestABotsVersionsFromTheCLI(t *testing.T) {
+// Scenario (issue #1336): --instructions-file sets a Bot's instructions, and --persona-file, its name until
+// 2026-11-28, too.
+func TestABotsInstructionsFromTheCLI(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -82,23 +82,6 @@ func TestABotsVersionsFromTheCLI(t *testing.T) {
 	var changed openapi.Bot
 	w.jsonCmd(t, &changed, "You answer about roads.\n", "bots", "set", "maps", "--persona-file", "-")
 	assert.Equal(t, "You answer about roads.", changed.Instructions)
-
-	out, err := w.cmd(t, "bots", "versions", "maps")
-	require.NoError(t, err)
-	assert.Contains(t, out, "v2\t")
-	assert.Contains(t, out, "save by owner")
-
-	var versions openapi.BotVersionList
-	w.jsonCmd(t, &versions, "", "bots", "versions", "maps")
-	require.Len(t, versions.Data, 2)
-
-	var restored openapi.Bot
-	w.jsonCmd(t, &restored, "", "bots", "restore", "maps", versions.Data[1].Id)
-	assert.Equal(t, "You answer about maps.", restored.Instructions)
-
-	out, err = w.cmd(t, "bots", "versions", "maps")
-	require.NoError(t, err)
-	assert.Contains(t, out, "restore by owner from "+versions.Data[1].Id)
 }
 
 // Scenario (issue #2065): a caller passing --profile planner to tasks create gets a clear error naming architect.

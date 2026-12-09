@@ -60,18 +60,11 @@ func TestLookAroundFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "look around: off", "another Bot starts off")
 
-	var versions openapi.BotVersionList
-	w.jsonCmd(t, &versions, "", "bots", "versions", "vmap")
-	saved := len(versions.Data)
-
 	out, err = w.cmd(t, "bots", "set", "vmap", "--look-around", "on", "--look-around-every", "2h",
 		"--look-around-focus", "pull requests waiting on me", "--look-around-zone", "Asia/Ho_Chi_Minh")
 	require.NoError(t, err)
 	assert.Contains(t, out, "look around: on, every 2h, 8 AM to 8 PM Asia/Ho_Chi_Minh, next ")
 	assert.Contains(t, out, "looking for: pull requests waiting on me")
-
-	w.jsonCmd(t, &versions, "", "bots", "versions", "vmap")
-	assert.Len(t, versions.Data, saved, "the look around is no setting of the Bot's: no version is saved")
 
 	for _, bad := range [][]string{
 		{"--look-around", "maybe"}, {"--look-around-every", "3h"}, {"--look-around-zone", "Mars/Olympus"},

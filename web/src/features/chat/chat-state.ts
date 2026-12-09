@@ -212,10 +212,18 @@ export type ChatItem =
 export type Setup = { id: string; at: string; change?: SetupChange }
 
 // One step of pi's work: a thought, a tool with its result (absent while it runs), or the app of an MCP server's
-// tool it called, shown under its work (issue #1772).
+// tool it called, shown under its work (issue #1772). A tool's call is its call id, the same while it runs and once
+// kept, by which its group keeps the owner's choice to open or close it (issue #2453).
 export type Step =
   | { kind: "thinking"; key: string; text: string }
-  | { kind: "tool"; key: string; name: string; args?: Record<string, unknown>; result?: ChatPart }
+  | {
+      kind: "tool"
+      key: string
+      name: string
+      args?: Record<string, unknown>
+      result?: ChatPart
+      call?: string
+    }
   | { kind: "app"; key: string; chat: string; app: McpAppCard }
 
 // What the owner did in this page that the stream does not carry: the messages sent and not kept yet, shown at once
@@ -309,6 +317,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
               name: p.name ?? "tool",
               args: p.args,
               result: p,
+              call: p.id,
             },
             `a${key}`,
           )
@@ -363,7 +372,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   }
 
   for (const t of view.running) {
-    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args }, "live")
+    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args, call: t.id }, "live")
   }
 
   const text = blocks

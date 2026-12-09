@@ -5665,33 +5665,6 @@ export type BotRepos = {
   repos: Array<string>;
 };
 
-export type BotVersion = {
-  id: string;
-  version: number;
-  settings: BotSettings;
-  /**
-   * How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
-   */
-  source: 'save' | 'restore' | 'undo' | 'before_versions';
-  /**
-   * Who saved it; absent for before_versions.
-   */
-  saved_by?: 'owner' | 'main_bot';
-  /**
-   * With main_bot, the chat it was saved from.
-   */
-  chat_id?: string;
-  /**
-   * With restore, the id of the version it brought back.
-   */
-  restored_from?: string;
-  created_at: string;
-};
-
-export type BotVersionList = {
-  data: Array<BotVersion>;
-};
-
 /**
  * What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
  */
@@ -15413,67 +15386,6 @@ export type SetBotMemoryResponses = {
 };
 
 export type SetBotMemoryResponse = SetBotMemoryResponses[keyof SetBotMemoryResponses];
-
-export type ListBotVersionsData = {
-  body?: never;
-  path: {
-    /**
-     * The Bot's id, which never changes (issue
-     */
-    bot_id: string;
-  };
-  query?: never;
-  url: '/bots/{bot_id}/versions';
-};
-
-export type ListBotVersionsErrors = {
-  /**
-   * An error.
-   */
-  default: Error;
-};
-
-export type ListBotVersionsError = ListBotVersionsErrors[keyof ListBotVersionsErrors];
-
-export type ListBotVersionsResponses = {
-  /**
-   * The versions.
-   */
-  200: BotVersionList;
-};
-
-export type ListBotVersionsResponse = ListBotVersionsResponses[keyof ListBotVersionsResponses];
-
-export type RestoreBotVersionData = {
-  body?: never;
-  path: {
-    /**
-     * The Bot's id, which never changes (issue
-     */
-    bot_id: string;
-    version_id: string;
-  };
-  query?: never;
-  url: '/bots/{bot_id}/versions/{version_id}/restore';
-};
-
-export type RestoreBotVersionErrors = {
-  /**
-   * An error.
-   */
-  default: Error;
-};
-
-export type RestoreBotVersionError = RestoreBotVersionErrors[keyof RestoreBotVersionErrors];
-
-export type RestoreBotVersionResponses = {
-  /**
-   * The Bot as restored.
-   */
-  200: Bot;
-};
-
-export type RestoreBotVersionResponse = RestoreBotVersionResponses[keyof RestoreBotVersionResponses];
 
 export type ListArtifactsData = {
   body?: never;

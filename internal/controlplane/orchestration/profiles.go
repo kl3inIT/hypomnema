@@ -162,7 +162,7 @@ func checkTaskProfile(ctx context.Context, q *store.Queries, nt NewTask, vendor 
 		return fmt.Errorf("task %q: %w", nt.Ref, profilestore.MissingProfileTx(ctx, q, err, nt.Profile))
 	}
 	if v.Runtime == profilestore.RoleRuntime || vendor != "" {
-		if nt.Profile == "reviewer" && nt.ReviewOf == "" {
+		if nt.Profile == "reviewer" && nt.ReviewOf == "" && !nt.outsideReview {
 			return fmt.Errorf("%w: reviewer Task %q needs review_of", ErrInvalid, nt.Ref)
 		}
 		if nt.Effort != "" && !slices.Contains(profilestore.Efforts, nt.Effort) {
