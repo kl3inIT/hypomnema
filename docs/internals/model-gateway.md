@@ -87,6 +87,17 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `gateway_usage_created` index. Keys of chats deleted before migration `00261_gateway_keys_deleted_chat_id.sql` have
   `deleted_chat_id = NULL` and are intentionally left unbackfilled (each chat key carries its own random `chat-*` name
   from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
+- **Tokens by billing class and first-request size (issue #2518, `usage_tokens.go`).** `GET
+  /gateway/usage/tokens?period=` and `hypomnema usage tokens` read the request rows (24h, 7d, 30d) and split each role
+  × runtime × model and each Bot × model into uncached input (`prompt_tokens` less cache reads and writes, which it
+  includes), cache writes for 5 minutes and for an hour, cache reads and output. Rows a node reported (the native agy
+  worker, source `worker`) count there, marked `reported`. The first request of each new Dispatch (role × runtime ×
+  the Dispatch's model) and Bot chat is #2497's starting-cost query (`docs/research/2026-12-09-starting-cost.md`):
+  answered, through the gateway, on the Dispatch's model, at least 1,000 prompt tokens, which skips omp's ~44-token
+  side calls. A native agy Dispatch has no such request and counts as `unmeasured`. Codex's first request usually
+  reads 0 from the cache because its cache is keyed by the session (`prompt_cache_key`, `codex/passthrough.go`), new
+  for a new Dispatch; its later requests report cache reads (zm, 2026-12-09, 14 days: 686 of 1,033 first requests
+  read 0, 2,635 of 45,549 later ones). The daily ledger still counts all workers under `workers`.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
   from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables. Refresh it with
   `curl -sSo "$TMPDIR/api.json" https://models.dev/api.json` and `go run ./internal/controlplane/modelgateway/prices/gen

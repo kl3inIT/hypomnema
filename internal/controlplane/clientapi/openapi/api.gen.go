@@ -4413,6 +4413,27 @@ func (e ListGatewayUsageTasksParamsPeriod) Valid() bool {
 	}
 }
 
+// Defines values for GetGatewayTokenAccountingParamsPeriod.
+const (
+	GetGatewayTokenAccountingParamsPeriodN24h GetGatewayTokenAccountingParamsPeriod = "24h"
+	GetGatewayTokenAccountingParamsPeriodN30d GetGatewayTokenAccountingParamsPeriod = "30d"
+	GetGatewayTokenAccountingParamsPeriodN7d  GetGatewayTokenAccountingParamsPeriod = "7d"
+)
+
+// Valid indicates whether the value is a known member of the GetGatewayTokenAccountingParamsPeriod enum.
+func (e GetGatewayTokenAccountingParamsPeriod) Valid() bool {
+	switch e {
+	case GetGatewayTokenAccountingParamsPeriodN24h:
+		return true
+	case GetGatewayTokenAccountingParamsPeriodN30d:
+		return true
+	case GetGatewayTokenAccountingParamsPeriodN7d:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetSupersetChartDataParamsFormat.
 const (
 	Csv  GetSupersetChartDataParamsFormat = "csv"
@@ -6345,6 +6366,41 @@ type GatewayAntigravityModeChoice struct {
 // GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
 type GatewayAntigravityModeChoiceMode string
 
+// GatewayBotTokens defines model for GatewayBotTokens.
+type GatewayBotTokens struct {
+	// Bot The Bot's name; empty for a Bot no longer kept.
+	Bot          string `json:"bot"`
+	BotId        string `json:"bot_id"`
+	CacheRead    int64  `json:"cache_read"`
+	CacheWrite1h int64  `json:"cache_write_1h"`
+	CacheWrite5m int64  `json:"cache_write_5m"`
+
+	// CostMicros The recorded cost at the vendor's API price.
+	CostMicros int64 `json:"cost_micros"`
+
+	// Estimated Of those, the requests whose provider reported no tokens, counted from their size.
+	Estimated int64 `json:"estimated"`
+
+	// Input Input tokens neither read from nor written to the cache.
+	Input int64  `json:"input"`
+	Model string `json:"model"`
+
+	// Output Output tokens, reasoning included.
+	Output int64 `json:"output"`
+
+	// Reasoning The part of output the model reasoned with.
+	Reasoning int64 `json:"reasoning"`
+
+	// Reported Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+	Reported int64 `json:"reported"`
+
+	// Requests Requests with tokens.
+	Requests int64 `json:"requests"`
+
+	// Unpriced Requests the price book had no price for.
+	Unpriced int64 `json:"unpriced"`
+}
+
 // GatewayBreaker defines model for GatewayBreaker.
 type GatewayBreaker struct {
 	CooldownUntil     *time.Time          `json:"cooldown_until,omitempty"`
@@ -6451,6 +6507,22 @@ type GatewayError struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
 	} `json:"error"`
+}
+
+// GatewayFirstRequests Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+type GatewayFirstRequests struct {
+	Bot              *string `json:"bot,omitempty"`
+	BotId            *string `json:"bot_id,omitempty"`
+	Measured         int     `json:"measured"`
+	Median           int64   `json:"median"`
+	MedianCacheRead  int64   `json:"median_cache_read"`
+	MedianCacheWrite int64   `json:"median_cache_write"`
+	Model            string  `json:"model"`
+	P25              int64   `json:"p25"`
+	P75              int64   `json:"p75"`
+	Role             *string `json:"role,omitempty"`
+	Runtime          *string `json:"runtime,omitempty"`
+	Unmeasured       int     `json:"unmeasured"`
 }
 
 // GatewayKey defines model for GatewayKey.
@@ -6810,6 +6882,44 @@ type GatewayRequestList struct {
 // GatewayRequestSource Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
 type GatewayRequestSource string
 
+// GatewayRoleTokens defines model for GatewayRoleTokens.
+type GatewayRoleTokens struct {
+	CacheRead    int64 `json:"cache_read"`
+	CacheWrite1h int64 `json:"cache_write_1h"`
+	CacheWrite5m int64 `json:"cache_write_5m"`
+
+	// CostMicros The recorded cost at the vendor's API price.
+	CostMicros int64 `json:"cost_micros"`
+
+	// Estimated Of those, the requests whose provider reported no tokens, counted from their size.
+	Estimated int64 `json:"estimated"`
+
+	// Input Input tokens neither read from nor written to the cache.
+	Input int64 `json:"input"`
+
+	// Model The model the requests named.
+	Model string `json:"model"`
+
+	// Output Output tokens, reasoning included.
+	Output int64 `json:"output"`
+
+	// Reasoning The part of output the model reasoned with.
+	Reasoning int64 `json:"reasoning"`
+
+	// Reported Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+	Reported int64 `json:"reported"`
+
+	// Requests Requests with tokens.
+	Requests int64 `json:"requests"`
+
+	// Role The Task's profile.
+	Role    string `json:"role"`
+	Runtime string `json:"runtime"`
+
+	// Unpriced Requests the price book had no price for.
+	Unpriced int64 `json:"unpriced"`
+}
+
 // GatewayTaskUsage defines model for GatewayTaskUsage.
 type GatewayTaskUsage struct {
 	// AccountCount Number of distinct subscription accounts used in the group.
@@ -6885,6 +6995,47 @@ type GatewayTaskUsageList struct {
 
 	// HasMore Older Dispatches or chats of the period follow.
 	HasMore bool `json:"has_more"`
+}
+
+// GatewayTokenAccounting defines model for GatewayTokenAccounting.
+type GatewayTokenAccounting struct {
+	Bots                 []GatewayBotTokens     `json:"bots"`
+	FirstRequestsBots    []GatewayFirstRequests `json:"first_requests_bots"`
+	FirstRequestsWorkers []GatewayFirstRequests `json:"first_requests_workers"`
+	Roles                []GatewayRoleTokens    `json:"roles"`
+	Since                time.Time              `json:"since"`
+	Until                time.Time              `json:"until"`
+}
+
+// GatewayTokenClasses A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read + cache_write_5m + cache_write_1h.
+type GatewayTokenClasses struct {
+	CacheRead    int64 `json:"cache_read"`
+	CacheWrite1h int64 `json:"cache_write_1h"`
+	CacheWrite5m int64 `json:"cache_write_5m"`
+
+	// CostMicros The recorded cost at the vendor's API price.
+	CostMicros int64 `json:"cost_micros"`
+
+	// Estimated Of those, the requests whose provider reported no tokens, counted from their size.
+	Estimated int64 `json:"estimated"`
+
+	// Input Input tokens neither read from nor written to the cache.
+	Input int64 `json:"input"`
+
+	// Output Output tokens, reasoning included.
+	Output int64 `json:"output"`
+
+	// Reasoning The part of output the model reasoned with.
+	Reasoning int64 `json:"reasoning"`
+
+	// Reported Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+	Reported int64 `json:"reported"`
+
+	// Requests Requests with tokens.
+	Requests int64 `json:"requests"`
+
+	// Unpriced Requests the price book had no price for.
+	Unpriced int64 `json:"unpriced"`
 }
 
 // GatewayTool A tool that can be configured from the Connect a tool button on Gateway keys.
@@ -12937,6 +13088,14 @@ type ListGatewayUsageTasksParams struct {
 // ListGatewayUsageTasksParamsPeriod defines parameters for ListGatewayUsageTasks.
 type ListGatewayUsageTasksParamsPeriod string
 
+// GetGatewayTokenAccountingParams defines parameters for GetGatewayTokenAccounting.
+type GetGatewayTokenAccountingParams struct {
+	Period GetGatewayTokenAccountingParamsPeriod `form:"period" json:"period"`
+}
+
+// GetGatewayTokenAccountingParamsPeriod defines parameters for GetGatewayTokenAccounting.
+type GetGatewayTokenAccountingParamsPeriod string
+
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
 	// State Only these states.
@@ -15984,6 +16143,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 	ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	//
+	// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+	//
+	// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+	GetGatewayTokenAccounting(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
 	//
@@ -22637,6 +22803,23 @@ func (c *Client) ListGatewayRequests(ctx context.Context, params *ListGatewayReq
 // Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 func (c *Client) ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayUsageTasksRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+//
+// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+//
+// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+func (c *Client) GetGatewayTokenAccounting(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetGatewayTokenAccountingRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -36133,6 +36316,56 @@ func NewListGatewayUsageTasksRequest(server string, params *ListGatewayUsageTask
 	return req, nil
 }
 
+// NewGetGatewayTokenAccountingRequest constructs an http.Request for the GetGatewayTokenAccounting method
+func NewGetGatewayTokenAccountingRequest(server string, params *GetGatewayTokenAccountingParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/usage/tokens")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "period", params.Period, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetVideoProvidersRequest constructs an http.Request for the GetVideoProviders method
 func NewGetVideoProvidersRequest(server string) (*http.Request, error) {
 	var err error
@@ -48477,6 +48710,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 	ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error)
 
+	// GetGatewayTokenAccountingWithResponse Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	//
+	// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+	GetGatewayTokenAccountingWithResponse(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*GetGatewayTokenAccountingResponse, error)
+
 	// GetVideoProvidersWithResponse The video providers in the order a request asks them, each with its switch, model and keys
 	//
 	// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
@@ -59338,6 +59580,54 @@ func (r ListGatewayUsageTasksResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayUsageTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetGatewayTokenAccountingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayTokenAccounting
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetGatewayTokenAccountingResponse) GetJSON200() *GatewayTokenAccounting {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetGatewayTokenAccountingResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetGatewayTokenAccountingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetGatewayTokenAccountingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetGatewayTokenAccountingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetGatewayTokenAccountingResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -73485,6 +73775,21 @@ func (c *ClientWithResponses) ListGatewayUsageTasksWithResponse(ctx context.Cont
 	return ParseListGatewayUsageTasksResponse(rsp)
 }
 
+// GetGatewayTokenAccountingWithResponse Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+//
+// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+func (c *ClientWithResponses) GetGatewayTokenAccountingWithResponse(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*GetGatewayTokenAccountingResponse, error) {
+	rsp, err := c.GetGatewayTokenAccounting(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetGatewayTokenAccountingResponse(rsp)
+}
+
 // GetVideoProvidersWithResponse The video providers in the order a request asks them, each with its switch, model and keys
 //
 // Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
@@ -83643,6 +83948,39 @@ func ParseListGatewayUsageTasksResponse(rsp *http.Response) (*ListGatewayUsageTa
 	return response, nil
 }
 
+// ParseGetGatewayTokenAccountingResponse parses an HTTP response from a GetGatewayTokenAccountingWithResponse call
+func ParseGetGatewayTokenAccountingResponse(rsp *http.Response) (*GetGatewayTokenAccountingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetGatewayTokenAccountingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayTokenAccounting
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetVideoProvidersResponse parses an HTTP response from a GetVideoProvidersWithResponse call
 func ParseGetVideoProvidersResponse(rsp *http.Response) (*GetVideoProvidersResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -91466,6 +91804,9 @@ type ServerInterface interface {
 	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
 	// (GET /gateway/usage/tasks)
 	ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams)
+	// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	// (GET /gateway/usage/tokens)
+	GetGatewayTokenAccounting(w http.ResponseWriter, r *http.Request, params GetGatewayTokenAccountingParams)
 	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
 	// (GET /gateway/video)
 	GetVideoProviders(w http.ResponseWriter, r *http.Request)
@@ -97437,6 +97778,39 @@ func (siw *ServerInterfaceWrapper) ListGatewayUsageTasks(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListGatewayUsageTasks(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGatewayTokenAccounting operation middleware
+func (siw *ServerInterfaceWrapper) GetGatewayTokenAccounting(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetGatewayTokenAccountingParams
+
+	// ------------- Required query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGatewayTokenAccounting(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -104748,6 +105122,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/tasks", wrapper.ListGatewayUsageTasks)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/tokens", wrapper.GetGatewayTokenAccounting)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
@@ -111874,6 +112249,45 @@ type ListGatewayUsageTasksdefaultJSONResponse struct {
 }
 
 func (response ListGatewayUsageTasksdefaultJSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGatewayTokenAccountingRequestObject struct {
+	Params GetGatewayTokenAccountingParams
+}
+
+type GetGatewayTokenAccountingResponseObject interface {
+	VisitGetGatewayTokenAccountingResponse(w http.ResponseWriter) error
+}
+
+type GetGatewayTokenAccounting200JSONResponse GatewayTokenAccounting
+
+func (response GetGatewayTokenAccounting200JSONResponse) VisitGetGatewayTokenAccountingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGatewayTokenAccountingdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetGatewayTokenAccountingdefaultJSONResponse) VisitGetGatewayTokenAccountingResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -121378,6 +121792,9 @@ type StrictServerInterface interface {
 	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
 	// (GET /gateway/usage/tasks)
 	ListGatewayUsageTasks(ctx context.Context, request ListGatewayUsageTasksRequestObject) (ListGatewayUsageTasksResponseObject, error)
+	// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	// (GET /gateway/usage/tokens)
+	GetGatewayTokenAccounting(ctx context.Context, request GetGatewayTokenAccountingRequestObject) (GetGatewayTokenAccountingResponseObject, error)
 	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
 	// (GET /gateway/video)
 	GetVideoProviders(ctx context.Context, request GetVideoProvidersRequestObject) (GetVideoProvidersResponseObject, error)
@@ -127148,6 +127565,32 @@ func (sh *strictHandler) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayUsageTasksResponseObject); ok {
 		if err := validResponse.VisitListGatewayUsageTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGatewayTokenAccounting operation middleware
+func (sh *strictHandler) GetGatewayTokenAccounting(w http.ResponseWriter, r *http.Request, params GetGatewayTokenAccountingParams) {
+	var request GetGatewayTokenAccountingRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetGatewayTokenAccounting(ctx, request.(GetGatewayTokenAccountingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGatewayTokenAccounting")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGatewayTokenAccountingResponseObject); ok {
+		if err := validResponse.VisitGetGatewayTokenAccountingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

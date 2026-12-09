@@ -3545,6 +3545,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayTaskUsageList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/usage/tokens:
+    get:
+      operationId: GetGatewayTokenAccounting
+      summary: >-
+        Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and
+        chat; only the owner
+      description: >-
+        Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was
+        read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count
+        in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first
+        request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task
+        that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at
+        least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+      parameters:
+        - name: period
+          in: query
+          required: true
+          schema: { type: string, enum: ["24h", "7d", "30d"] }
+      responses:
+        "200":
+          description: The token accounting.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayTokenAccounting" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/breakers:
     get:
       operationId: ListGatewayBreakers
@@ -13487,6 +13512,87 @@ components:
         has_more:
           type: boolean
           description: Older Dispatches or chats of the period follow.
+    GatewayTokenClasses:
+      type: object
+      description: >-
+        A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read +
+        cache_write_5m + cache_write_1h.
+      required: [requests, reported, estimated, input, cache_write_5m, cache_write_1h, cache_read, output, reasoning,
+                 cost_micros, unpriced]
+      properties:
+        requests: { type: integer, format: int64, description: Requests with tokens. }
+        reported:
+          type: integer
+          format: int64
+          description: Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+        estimated:
+          type: integer
+          format: int64
+          description: Of those, the requests whose provider reported no tokens, counted from their size.
+        input: { type: integer, format: int64, description: Input tokens neither read from nor written to the cache. }
+        cache_write_5m: { type: integer, format: int64 }
+        cache_write_1h: { type: integer, format: int64 }
+        cache_read: { type: integer, format: int64 }
+        output: { type: integer, format: int64, description: "Output tokens, reasoning included." }
+        reasoning: { type: integer, format: int64, description: The part of output the model reasoned with. }
+        cost_micros: { type: integer, format: int64, description: The recorded cost at the vendor's API price. }
+        unpriced: { type: integer, format: int64, description: Requests the price book had no price for. }
+    GatewayRoleTokens:
+      allOf:
+        - $ref: "#/components/schemas/GatewayTokenClasses"
+        - type: object
+          required: [role, runtime, model]
+          properties:
+            role: { type: string, description: The Task's profile. }
+            runtime: { type: string }
+            model: { type: string, description: The model the requests named. }
+    GatewayBotTokens:
+      allOf:
+        - $ref: "#/components/schemas/GatewayTokenClasses"
+        - type: object
+          required: [bot_id, bot, model]
+          properties:
+            bot_id: { type: string }
+            bot: { type: string, description: The Bot's name; empty for a Bot no longer kept. }
+            model: { type: string }
+    GatewayFirstRequests:
+      type: object
+      description: >-
+        Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of
+        a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the
+        measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+      required: [model, measured, unmeasured, median, p25, p75, median_cache_read, median_cache_write]
+      properties:
+        role: { type: string }
+        runtime: { type: string }
+        bot_id: { type: string }
+        bot: { type: string }
+        model: { type: string }
+        measured: { type: integer }
+        unmeasured: { type: integer }
+        median: { type: integer, format: int64 }
+        p25: { type: integer, format: int64 }
+        p75: { type: integer, format: int64 }
+        median_cache_read: { type: integer, format: int64 }
+        median_cache_write: { type: integer, format: int64 }
+    GatewayTokenAccounting:
+      type: object
+      required: [since, until, roles, bots, first_requests_workers, first_requests_bots]
+      properties:
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        roles:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayRoleTokens" }
+        bots:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBotTokens" }
+        first_requests_workers:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayFirstRequests" }
+        first_requests_bots:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayFirstRequests" }
     GatewayBreaker:
       type: object
       required: [provider, model, state, failures, cycles, retry_after_seconds]
