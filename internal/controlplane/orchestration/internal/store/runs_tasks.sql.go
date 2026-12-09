@@ -157,7 +157,7 @@ func (q *Queries) GetRunWithBot(ctx context.Context, id string) (GetRunWithBotRo
 }
 
 const getTask = `-- name: GetTask :one
-SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id, push_repo, read_only FROM tasks WHERE id = ?1
+SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id, push_repo, read_only, fork_review FROM tasks WHERE id = ?1
 `
 
 func (q *Queries) GetTask(ctx context.Context, id string) (Task, error) {
@@ -191,6 +191,7 @@ func (q *Queries) GetTask(ctx context.Context, id string) (Task, error) {
 		&i.NodeID,
 		&i.PushRepo,
 		&i.ReadOnly,
+		&i.ForkReview,
 	)
 	return i, err
 }
@@ -329,7 +330,7 @@ func (q *Queries) InsertTaskDep(ctx context.Context, arg InsertTaskDepParams) er
 }
 
 const listBoardTasks = `-- name: ListBoardTasks :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only FROM tasks t
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review FROM tasks t
 WHERE t.id IN (
     SELECT t1.id FROM tasks t1 WHERE t1.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open')
     UNION ALL
@@ -383,6 +384,7 @@ func (q *Queries) ListBoardTasks(ctx context.Context, arg ListBoardTasksParams) 
 			&i.NodeID,
 			&i.PushRepo,
 			&i.ReadOnly,
+			&i.ForkReview,
 		); err != nil {
 			return nil, err
 		}
@@ -685,7 +687,7 @@ func (q *Queries) ListRunsWithBotByID(ctx context.Context, runIds []string) ([]L
 }
 
 const listTasksByRun = `-- name: ListTasksByRun :many
-SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id, push_repo, read_only FROM tasks WHERE run_id = ?1 ORDER BY position
+SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base, node_id, push_repo, read_only, fork_review FROM tasks WHERE run_id = ?1 ORDER BY position
 `
 
 func (q *Queries) ListTasksByRun(ctx context.Context, runID string) ([]Task, error) {
@@ -725,6 +727,7 @@ func (q *Queries) ListTasksByRun(ctx context.Context, runID string) ([]Task, err
 			&i.NodeID,
 			&i.PushRepo,
 			&i.ReadOnly,
+			&i.ForkReview,
 		); err != nil {
 			return nil, err
 		}
@@ -818,11 +821,21 @@ func (q *Queries) ListUnfinishedTaskIDs(ctx context.Context, arg ListUnfinishedT
 	return items, nil
 }
 
+const markTaskForkReview = `-- name: MarkTaskForkReview :exec
+UPDATE tasks SET fork_review = 1 WHERE id = ?1
+`
+
+// A review of a fork's pull request (public or private) receives a read-only GH_TOKEN (issue #2477).
+func (q *Queries) MarkTaskForkReview(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, markTaskForkReview, id)
+	return err
+}
+
 const markTaskReadOnly = `-- name: MarkTaskReadOnly :exec
 UPDATE tasks SET read_only = 1 WHERE id = ?1
 `
 
-// A review of a fork's pull request runs none of its code (issue #2262).
+// A review of a fork's pull request on a public repository runs none of its code (issues #2262, #2477).
 func (q *Queries) MarkTaskReadOnly(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, markTaskReadOnly, id)
 	return err
@@ -945,7 +958,7 @@ func (q *Queries) ResetTaskFailures(ctx context.Context, arg ResetTaskFailuresPa
 }
 
 const reviewerTasksOfOpenRuns = `-- name: ReviewerTasksOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
 ORDER BY t.created_at, t.id
 `
@@ -989,6 +1002,7 @@ func (q *Queries) ReviewerTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
 			&i.NodeID,
 			&i.PushRepo,
 			&i.ReadOnly,
+			&i.ForkReview,
 		); err != nil {
 			return nil, err
 		}
@@ -1035,7 +1049,7 @@ func (q *Queries) SetTaskWaitingReason(ctx context.Context, arg SetTaskWaitingRe
 }
 
 const succeededTasksOfOpenRuns = `-- name: SucceededTasksOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position
 `
@@ -1079,6 +1093,7 @@ func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) 
 			&i.NodeID,
 			&i.PushRepo,
 			&i.ReadOnly,
+			&i.ForkReview,
 		); err != nil {
 			return nil, err
 		}
@@ -1110,7 +1125,7 @@ func (q *Queries) TakeBackTaskFailures(ctx context.Context, arg TakeBackTaskFail
 }
 
 const tasksPushingToOfOpenRuns = `-- name: TasksPushingToOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open'
   AND lower(COALESCE(r.repo_host, '')) = lower(CAST(?1 AS TEXT))
   AND lower(COALESCE(NULLIF(t.push_repo, ''), r.repo, '')) = lower(CAST(?2 AS TEXT))
@@ -1163,6 +1178,7 @@ func (q *Queries) TasksPushingToOfOpenRuns(ctx context.Context, arg TasksPushing
 			&i.NodeID,
 			&i.PushRepo,
 			&i.ReadOnly,
+			&i.ForkReview,
 		); err != nil {
 			return nil, err
 		}

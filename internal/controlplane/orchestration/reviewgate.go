@@ -11,19 +11,59 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
+// ReviewContext is the pull request context read from GitHub at the head for a fork's review (issue #2477, row 4):
+// the body, linked issues, conversation and review comments, check runs with their conclusions, and mergeable state.
+type ReviewContext struct {
+	Body           string
+	LinkedIssues   []ReviewLinkedIssue
+	Comments       []ReviewComment
+	ReviewComments []ReviewComment
+	Checks         []ReviewCheck
+	Mergeable      string
+}
+
+// ReviewLinkedIssue is an issue linked to a pull request (e.g. closingIssuesReferences).
+type ReviewLinkedIssue struct {
+	Number int
+	Title  string
+	Body   string
+}
+
+// ReviewComment is a conversation comment or an inline review comment on a pull request.
+type ReviewComment struct {
+	Author string
+	Path   string
+	Line   int
+	Body   string
+}
+
+// ReviewCheck is a check run or status context on a pull request's head commit.
+type ReviewCheck struct {
+	Name       string
+	Status     string
+	Conclusion string
+}
+
 // ReviewHead is an open pull request's head as a signed pull_request delivery names it.
 type ReviewHead struct {
 	Branch string
 	SHA    string
-	// Base is the branch it merges into, Title its title.
+	// Base is the branch it merges into, Title its title, Body its description.
 	Base  string
 	Title string
-	// Fork says its head is in another repository than its base: its review runs none of its code (issue #2262).
+	Body  string
+	// Fork says its head is in another repository than its base (issues #2262, #2477).
 	Fork bool
+	// Private says the target repository is private, read from the delivery's repository.private (issue #2477, row 6):
+	// a fork's review on a private repository gets the full tools; on a public repository it gets the deny list.
+	Private bool
 	// HeadRepo is the repository its head is in, owner/name: the fork's for a fork, "" when the fork is gone.
 	HeadRepo string
-	// Diff reads the pull request's diff, for a fork's review, which reads it instead of running anything.
+	// Diff reads the pull request's diff, for a fork's review.
 	Diff func(ctx context.Context) (string, error)
+	// Context reads the pull request's context at the head (body, linked issues, comments, review comments, checks,
+	// mergeable state) for a fork's review (issue #2477, row 4).
+	Context func(ctx context.Context) (ReviewContext, error)
 	// Current reads the pull request's head now. GitHub may deliver an older head's event after a newer one's
 	// (docs.github.com, "Webhooks deliveries are out of order"): the older head's review must not replace the newer's.
 	Current func(ctx context.Context) (string, error)

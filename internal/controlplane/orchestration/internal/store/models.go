@@ -1660,6 +1660,7 @@ type Task struct {
 	NodeID            sql.NullString
 	PushRepo          sql.NullString
 	ReadOnly          int64
+	ForkReview        int64
 }
 
 type TaskDep struct {
