@@ -413,7 +413,7 @@ func chatsMain(ctx context.Context, e *env, fs *flag.FlagSet) error {
 }
 
 // chatsRename gives a chat another title (issue #2455), the web's Rename. The server refuses an empty or too long
-// title, one that starts with "Lark:" or "Routine ", and a Lark chat.
+// title, one that starts with "Lark:" or "Routine " in any case, the title "Chat", and a Channel chat's.
 func chatsRename(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	id, title := fs.Arg(0), fs.Arg(1)
 
@@ -469,7 +469,7 @@ func chatCommands() []command {
 		{
 			name: "chats rename", args: "<chat> <title>", min: 2, max: 2,
 			summary: "give a chat another title, 1 to 80 characters; not one that starts with \"Lark:\" or " +
-				"\"Routine \", and not a Lark chat's (owner)",
+				"\"Routine \" in any case, not \"Chat\", and not a Channel chat's (owner)",
 			flags: jsonFlag, run: chatsRename,
 		},
 		{

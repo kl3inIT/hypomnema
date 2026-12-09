@@ -280,10 +280,10 @@ const MaxChatTitle = 80
 const defaultChatTitle = "Chat"
 
 // UpdateChat gives a chat a new title (issue #2455) and the model choice of change, in one write: when either is
-// refused neither is made. A title is trimmed and is 1 to MaxChatTitle characters. One that starts with "Lark:" or
-// "Routine " (in any case, as the Lark mark's LIKE matches) is refused, as those are the titles of Channel and
-// Routine chats, and so is the default title, which the next owner message would replace. A Channel chat, read from
-// its marks, keeps its title.
+// refused neither is made. A title alone leaves the model unchecked. A title is trimmed and is 1 to MaxChatTitle
+// characters. One that starts with "Lark:" or "Routine " (in any case, as the Lark mark's LIKE matches) is refused,
+// as those are the titles of Channel and Routine chats, and so is the default title, which the next owner message
+// would replace. A Channel chat, read from its marks, keeps its title.
 func (s *Service) UpdateChat(ctx context.Context, id string, title *string, change ChatModelChange) (Chat, error) {
 	var newTitle string
 
@@ -312,6 +312,11 @@ func (s *Service) UpdateChat(ctx context.Context, id string, title *string, chan
 			if err := q.RenameChat(ctx, store.RenameChatParams{ID: id, Title: newTitle}); err != nil {
 				return err
 			}
+		}
+
+		// A title alone leaves the chat's model unchecked: its provider may no longer offer it.
+		if title != nil && change == (ChatModelChange{}) {
+			return nil
 		}
 
 		return setChatModelTx(ctx, q, id, change)

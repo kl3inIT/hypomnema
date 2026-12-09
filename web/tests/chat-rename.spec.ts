@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 
+import { openMenu } from "./menu.js"
 import { shot } from "./shot.js"
 
 // Renaming a chat (issue #2455), built, against a fake client API: a chat's menu has Rename, which opens a dialog with
@@ -124,4 +125,28 @@ test("a chat's menu renames it", async ({ page }) => {
   await expect(others(page).getByRole("link")).toHaveText([/Release notes 2026/])
   expect(patched).toEqual([{ title: "Lark: notes" }, { title: "Release notes 2026" }])
   await shot(page, "chat-rename-done")
+})
+
+// Scenario: the Bot's row in the sidebar carries its main chat's menu, whose item reads Rename chat. A title over 80
+// characters is told in the dialog and cannot be sent.
+test("the Bot's menu renames its chat, and a title over 80 characters is refused", async ({
+  page,
+}) => {
+  const patched = await fakeServer(page)
+  await page.goto("/chats/cht_1")
+  await openMenu(page)
+
+  const bots = page.getByRole("navigation", { name: "Bots" })
+  await bots.getByRole("link", { name: /coordinator/ }).hover()
+  await bots.getByRole("button", { name: "Actions for coordinator" }).click()
+  await expect(page.getByRole("menuitem", { name: "Rename chat" })).toBeVisible()
+  await shot(page, "chat-rename-bot-menu")
+  await page.getByRole("menuitem", { name: "Rename chat" }).click()
+
+  const dialog = page.getByRole("dialog", { name: "Rename chat" })
+  await dialog.getByRole("textbox", { name: "Title" }).fill("x".repeat(81))
+  await expect(dialog).toContainText("A title is at most 80 characters.")
+  await expect(dialog.getByRole("button", { name: "Rename" })).toBeDisabled()
+  await shot(page, "chat-rename-too-long")
+  expect(patched).toEqual([])
 })

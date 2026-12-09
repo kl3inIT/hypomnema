@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils"
 // file the server could not remove is said in a toast; the chat is deleted all the same. On the row of a Bot that
 // stands for its one chat (issue #503) the menu is the Bot's (issue #470): its own items come first, named by label,
 // and Delete and Rename say they act on the chat, as OpenMausBot's Bot menu has Pin and its thread's "Delete thread".
-// Rename (issue #2455) opens a dialog with the title; a Lark chat, whose title the server keeps, has no Rename.
+// Rename (issue #2455) opens a dialog with the title; a Channel chat, whose title the server keeps, has no Rename.
 export function ChatMenu({
   chat,
   current,

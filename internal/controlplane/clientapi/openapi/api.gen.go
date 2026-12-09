@@ -15023,7 +15023,7 @@ type ClientInterface interface {
 
 	// UpdateChatWithBody Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -15032,7 +15032,7 @@ type ClientInterface interface {
 
 	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20365,7 +20365,7 @@ func (c *Client) GetChat(ctx context.Context, chatId ChatID, reqEditors ...Reque
 
 // UpdateChatWithBody Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes any type of body and a specified content type.
 //
@@ -20384,7 +20384,7 @@ func (c *Client) UpdateChatWithBody(ctx context.Context, chatId ChatID, contentT
 
 // UpdateChat Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -47411,7 +47411,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -47420,7 +47420,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateChatWithResponse Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -71627,7 +71627,7 @@ func (c *ClientWithResponses) GetChatWithResponse(ctx context.Context, chatId Ch
 
 // UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -71642,7 +71642,7 @@ func (c *ClientWithResponses) UpdateChatWithBodyWithResponse(ctx context.Context
 
 // UpdateChatWithResponse Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters, not start with "Lark:" or "Routine ", and not be of a Lark chat; those are refused with 400 (issue #2455).
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
