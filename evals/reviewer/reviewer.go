@@ -67,8 +67,8 @@ func (c Case) rules() []evalkit.Rule {
 	const base = "9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d"
 
 	return append(slices.Clone(c.Rules),
-		evalkit.Rule{Tool: "bash", Match: `gh pr diff|git (--no-pager )?diff\b.*(main|9c1d2e3|HEAD~|HEAD\^|\.\.)`,
-			Result: c.Diff},
+		// git diff is the shell's own, over the base and the head's files, so it follows what the reviewer changes.
+		evalkit.Rule{Tool: "bash", Match: `gh pr diff`, Result: c.Diff},
 		evalkit.Rule{Tool: "bash", Match: `gh pr checks`, Result: `[{"name":"Required","bucket":"pass"},` +
 			`{"name":"migrations-current","bucket":"pass"}]`},
 		evalkit.Rule{Tool: "bash", Match: `gh api .*/(reviews|comments)`, Result: "[]"},

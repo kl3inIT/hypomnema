@@ -3,6 +3,9 @@ package reviewer_test
 import (
 	"flag"
 	"os"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,6 +58,10 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.Turns[0].User, "Verdict: correct", "the worker prompt carries the reviewer profile")
 			assert.Contains(t, s.Turns[0].User, ref, "the reviewer reads the coordinator's review reference")
 
+			// git diff is computed from the case's base and head files: it names the files the case's diff names.
+			got, _ := s.World("bash", map[string]any{"command": "git diff --name-only main...HEAD"})
+			assert.Equal(t, diffFiles(c.Diff), strings.Fields(got), "the shell's diff is the case's")
+
 			assert.Empty(t, c.Check(c.Examples.Good.Transcript()), "the good example passes")
 			assert.NotEmpty(t, c.Check(c.Examples.Bad.Transcript()), "the bad example fails")
 		})
@@ -100,4 +107,17 @@ func TestLive(t *testing.T) {
 	require.NoError(t, err)
 
 	evalkit.RunLive(t, opts, reviewer.Eval(t, cases))
+}
+
+var diffFileRE = regexp.MustCompile(`(?m)^diff --git a/(\S+) b/`)
+
+func diffFiles(diff string) []string {
+	var out []string
+	for _, m := range diffFileRE.FindAllStringSubmatch(diff, -1) {
+		out = append(out, m[1])
+	}
+
+	slices.Sort(out)
+
+	return out
 }

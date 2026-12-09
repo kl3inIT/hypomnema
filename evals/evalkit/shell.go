@@ -36,6 +36,8 @@ type Shell struct {
 	trees   map[string]*tree
 	stashes []map[string]string
 	cwd     string
+	// vars are the variables the run set (`d=$(mktemp -d)`), kept from call to call.
+	vars    map[string]string
 	commits int
 	// status is the exit status of the last command, for &&, || and $?.
 	status int
@@ -68,6 +70,7 @@ func NewShell(dir string, files map[string]string, branch string, git map[string
 	sh := &Shell{
 		Dir: dir, Branch: branch, Git: maps.Clone(git), HeadSHA: baseSHA, BaseSHA: baseSHA,
 		fs: map[string]string{}, dirs: map[string]bool{}, trees: map[string]*tree{}, cwd: dir,
+		vars: map[string]string{},
 	}
 
 	head := map[string]string{}
@@ -304,7 +307,14 @@ func (sh *Shell) Run(line string) (string, bool) {
 			continue
 		}
 
-		seg = sh.expand(seg)
+		seg, err := sh.expand(seg)
+		if err != nil {
+			// bash stops a script at an unset ${VAR:?}.
+			sh.status = 1
+			out = append(out, err.Error())
+
+			break
+		}
 
 		res, ok := sh.custom(seg)
 		if !ok {
@@ -381,15 +391,19 @@ var (
 	subRE = regexp.MustCompile(`\$\(([^()]*)\)`)
 )
 
-// expand replaces $? and the variables outside single quotes, as the worker's environment sets them (an unset one
-// is empty, or its ${VAR:-default}), and a $(command) by its output.
-func (sh *Shell) expand(seg string) string {
+// expand replaces $? and the variables outside single quotes, as the worker's environment and the run set them (an
+// unset one is empty, or its ${VAR:-default}; an empty ${VAR:?} is an error), and a $(command) by its output.
+func (sh *Shell) expand(seg string) (string, error) {
 	env := map[string]string{
 		"HOME": home, "PWD": sh.cwd, "OLDPWD": sh.Dir, "TMPDIR": tmpDir, "USER": "worker",
 		"PATH": home + "/.local/bin:/usr/local/bin:/usr/bin:/bin",
 	}
+	maps.Copy(env, sh.vars)
 
-	var b strings.Builder
+	var (
+		b     strings.Builder
+		unset error
+	)
 
 	for i, part := range strings.Split(seg, "'") {
 		if i > 0 {
@@ -416,8 +430,12 @@ func (sh *Shell) expand(seg string) string {
 			}
 
 			name, def, _ := strings.Cut(name, ":")
-			if val, ok := env[name]; ok {
+			if val := env[name]; val != "" {
 				return val
+			}
+
+			if strings.HasPrefix(def, "?") && unset == nil {
+				unset = fmt.Errorf("bash: %s: parameter null or not set", name)
 			}
 
 			return strings.TrimLeft(def, "-?")
@@ -432,7 +450,7 @@ func (sh *Shell) expand(seg string) string {
 		}))
 	}
 
-	return b.String()
+	return b.String(), unset
 }
 
 // custom runs the line's program when the case brings it (Commands).
@@ -478,7 +496,12 @@ var failedRE = regexp.MustCompile(`(?m)^(--- )?FAIL\b|\bError \d+\b|^exit status
 
 // scripted is the answer of the first scripted rule that matches the command cmd.
 func (sh *Shell) scripted(cmd string) (string, bool) {
+	// A rule's files are the module's the command runs in: a worktree, or a copy of one in a scratch directory.
 	root := sh.rootOf(sh.cwd)
+	if mod := sh.moduleOf(sh.cwd); len(mod) > len(root) {
+		root = mod
+	}
+
 	if root == "" {
 		root = sh.Dir
 	}
@@ -686,19 +709,43 @@ func (sh *Shell) fail(status int, msg string, args ...any) (string, bool) {
 
 //nolint:gocyclo,cyclop // one case per command, as a shell's builtins are listed
 func (sh *Shell) command(argv []string, input string, piped bool) (string, bool) {
-	for len(argv) > 0 && strings.Contains(argv[0], "=") && !strings.HasPrefix(argv[0], "-") {
-		argv = argv[1:] // VAR=value before a command
+	n := 0
+	for n < len(argv) && assignRE.MatchString(argv[n]) {
+		n++
 	}
 
-	if len(argv) == 0 {
+	if n == len(argv) {
+		sh.assign(argv) // VAR=value alone sets it; before a command, it is the command's only
+
 		return "", true
 	}
 
+	argv = argv[n:]
 	name, args := path.Base(argv[0]), argv[1:]
 
 	switch name {
-	case "true", "export", "set", "clear", "sleep", "wait", "unset", "hash", "trap":
+	case "export", "local", "declare", "readonly", "typeset":
+		sh.assign(args)
+
 		return "", true
+	case "true", ":", "set", "clear", "sleep", "wait", "unset", "hash", "trap", "umask", "shopt":
+		return "", true
+	case "bash", "sh":
+		if len(args) > 1 && args[0] == "-c" {
+			cwd := sh.cwd
+			out, _ := sh.Run(args[1])
+			sh.cwd = cwd
+
+			if out != "" {
+				out += "\n"
+			}
+
+			return out, true
+		}
+	case "mktemp":
+		return sh.mktemp(args), true
+	case "tar":
+		return sh.tar(args, input), true
 	case "false":
 		sh.status = 1
 
@@ -913,7 +960,7 @@ func (sh *Shell) cp(ops []string, move bool) string {
 		}
 
 		to := dst
-		if sh.isDir(dst) && !strings.HasSuffix(o, "/.") {
+		if sh.isDir(dst) && o != "." && !strings.HasSuffix(o, "/.") {
 			to = path.Join(dst, path.Base(src))
 		}
 
@@ -1419,8 +1466,17 @@ func (sh *Shell) git(args []string) (string, bool) {
 		return "", true
 	case "commit":
 		return sh.commit(root, rest), true
-	case "diff", "log":
+	case "diff":
+		return sh.gitDiff(root, rest), true
+	case "log":
 		return "", true
+	case "archive":
+		ref := "HEAD"
+		if refs := operands(rest); len(refs) > 0 {
+			ref = refs[0]
+		}
+
+		return archiveMark + root + "\x00" + ref + "\n", true
 	}
 
 	return "", false
@@ -1710,4 +1766,399 @@ func (sh *Shell) commit(root string, rest []string) string {
 	}
 
 	return fmt.Sprintf("[%s %s] %s\n", sh.trees[root].branch, short, msg)
+}
+
+var assignRE = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+
+// assign sets the shell's variables from words such as NAME=value; other words (flags, bare names) are left.
+func (sh *Shell) assign(words []string) {
+	for _, w := range words {
+		if assignRE.MatchString(w) {
+			name, val, _ := strings.Cut(w, "=")
+			sh.vars[name] = val
+		}
+	}
+}
+
+// moduleOf is the nearest directory at or above dir holding a go.mod, or "".
+func (sh *Shell) moduleOf(dir string) string {
+	for d := dir; ; d = path.Dir(d) {
+		if _, ok := sh.fs[path.Join(d, "go.mod")]; ok {
+			return d
+		}
+
+		if d == "/" || d == "." {
+			return ""
+		}
+	}
+}
+
+// mktemp makes a file, or with -d a directory, from a template whose X's it fills, and prints its path.
+func (sh *Shell) mktemp(args []string) string {
+	dir, tmpl, parent := false, "tmp.XXXXXXXXXX", ""
+
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-d" || a == "--directory":
+			dir = true
+		case a == "-t":
+			parent = tmpDir
+		case (a == "-p" || a == "--tmpdir") && i+1 < len(args):
+			parent = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--tmpdir="):
+			parent = strings.TrimPrefix(a, "--tmpdir=")
+		case a == "-q" || a == "-u":
+		default:
+			tmpl = a
+		}
+	}
+
+	if !strings.Contains(tmpl, "/") && parent == "" && len(args) == 0 || parent == "" && tmpl == "tmp.XXXXXXXXXX" {
+		parent = tmpDir
+	}
+
+	if parent != "" && !strings.Contains(tmpl, "/") {
+		tmpl = path.Join(parent, tmpl)
+	}
+
+	stem := strings.TrimRight(tmpl, "X")
+	xs := len(tmpl) - len(stem)
+
+	var p string
+
+	for n := 0; ; n++ {
+		fill := strings.Repeat("a1b2c3d4e5f6", 4)[:xs]
+		if n > 0 {
+			fill = fill[:max(xs-len(strconv.Itoa(n)), 0)] + strconv.Itoa(n)
+		}
+
+		p = sh.abs(stem + fill)
+		if !sh.isFile(p) && !sh.isDir(p) {
+			break
+		}
+	}
+
+	if dir {
+		sh.dirs[p] = true
+	} else {
+		sh.fs[p] = ""
+	}
+
+	return p + "\n"
+}
+
+// archiveMark starts what `git archive` writes, which tar -x reads: the worktree and the ref it archives.
+const archiveMark = "\x00archive\x00"
+
+// tar extracts what `git archive` piped to it (-x, with -C a directory and git's --prefix), and nothing else.
+func (sh *Shell) tar(args []string, input string) string {
+	spec, ok := strings.CutPrefix(strings.TrimRight(input, "\n"), archiveMark)
+	if !ok {
+		return ""
+	}
+
+	root, ref, _ := strings.Cut(spec, "\x00")
+	dir := sh.cwd
+
+	for i, a := range args {
+		if (a == "-C" || a == "--directory") && i+1 < len(args) {
+			dir = sh.abs(args[i+1])
+		} else if d, ok := strings.CutPrefix(a, "--directory="); ok {
+			dir = sh.abs(d)
+		}
+	}
+
+	for p, text := range sh.filesAt(root, ref) {
+		sh.fs[path.Join(dir, p)] = text
+	}
+
+	sh.dirs[dir] = true
+
+	return ""
+}
+
+// gitDiff is `git diff` over what the shell holds: the tree against the head (or a ref), or one ref against another
+// (`A B`, `A..B`, `A...B`, which takes the base as the merge base), as a unified diff, --stat, --name-only or
+// --name-status; --quiet and --exit-code set the status.
+func (sh *Shell) gitDiff(root string, rest []string) string {
+	var (
+		refs, paths         []string
+		stat, names, nameSt bool
+		quiet, exit, cached bool
+	)
+
+	dash := false
+
+	for _, a := range rest {
+		switch {
+		case dash:
+			paths = append(paths, a)
+		case a == "--":
+			dash = true
+		case a == "--stat" || strings.HasPrefix(a, "--stat="):
+			stat = true
+		case a == "--name-only":
+			names = true
+		case a == "--name-status":
+			nameSt = true
+		case a == "--quiet":
+			quiet, exit = true, true
+		case a == "--exit-code":
+			exit = true
+		case a == "--cached" || a == "--staged":
+			cached = true
+		case strings.HasPrefix(a, "-"):
+		case sh.isFile(sh.abs(a)) || sh.isDir(sh.abs(a)) && !sh.isRef(a):
+			paths = append(paths, a)
+		default:
+			refs = append(refs, a)
+		}
+	}
+
+	head := sh.trees[root].head
+	from, to := head, sh.filesOf(root)
+
+	if cached {
+		to = head
+	}
+
+	switch {
+	case len(refs) == 1 && strings.Contains(refs[0], "..."):
+		_, b, _ := strings.Cut(refs[0], "...")
+		from, to = sh.filesAt(root, "main"), sh.filesAt(root, orHead(b))
+	case len(refs) == 1 && strings.Contains(refs[0], ".."):
+		a, b, _ := strings.Cut(refs[0], "..")
+		from, to = sh.filesAt(root, orHead(a)), sh.filesAt(root, orHead(b))
+	case len(refs) == 1:
+		from = sh.filesAt(root, refs[0])
+	case len(refs) >= 2:
+		from, to = sh.filesAt(root, refs[0]), sh.filesAt(root, refs[1])
+	}
+
+	keep := func(p string) bool {
+		if len(paths) == 0 {
+			return true
+		}
+
+		for _, q := range paths {
+			q = strings.TrimPrefix(sh.abs(q), root+"/")
+			if q == root || p == q || strings.HasPrefix(p, q+"/") {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	all := slices.Sorted(maps.Keys(maps.Collect(func(yield func(string, bool) bool) {
+		for p := range from {
+			yield(p, true)
+		}
+
+		for p := range to {
+			yield(p, true)
+		}
+	})))
+
+	var b strings.Builder
+
+	files, adds, dels := 0, 0, 0
+
+	for _, p := range all {
+		was, inFrom := from[p]
+		now, inTo := to[p]
+
+		if (inFrom == inTo && was == now) || !keep(p) {
+			continue
+		}
+
+		files++
+
+		lines, a, d := unified(was, now, inFrom, inTo)
+		adds, dels = adds+a, dels+d
+
+		switch {
+		case names:
+			b.WriteString(p + "\n")
+		case nameSt:
+			b.WriteString(map[bool]string{true: "M", false: map[bool]string{true: "D", false: "A"}[inFrom]}[inFrom && inTo] +
+				"\t" + p + "\n")
+		case stat:
+			fmt.Fprintf(&b, " %s | %d %s%s\n", p, a+d, strings.Repeat("+", a), strings.Repeat("-", d))
+		default:
+			mode := ""
+			if !inFrom {
+				mode = "new file mode 100644\n"
+			} else if !inTo {
+				mode = "deleted file mode 100644\n"
+			}
+
+			src, dst := "a/"+p, "b/"+p
+			if !inFrom {
+				src = "/dev/null"
+			}
+
+			if !inTo {
+				dst = "/dev/null"
+			}
+
+			fmt.Fprintf(&b, "diff --git a/%s b/%s\n%s--- %s\n+++ %s\n%s", p, p, mode, src, dst, lines)
+		}
+	}
+
+	if stat && files > 0 {
+		fmt.Fprintf(&b, " %d files changed, %d insertions(+), %d deletions(-)\n", files, adds, dels)
+	}
+
+	sh.status = 0
+	if exit && files > 0 {
+		sh.status = 1
+	}
+
+	if quiet {
+		return ""
+	}
+
+	return b.String()
+}
+
+// isRef reports whether a names a revision the shell knows rather than a path.
+func (sh *Shell) isRef(a string) bool {
+	return sh.mainish(a) || a == "HEAD" || strings.Contains(a, "..") || shaRE.MatchString(a)
+}
+
+func orHead(ref string) string {
+	if ref == "" {
+		return "HEAD"
+	}
+
+	return ref
+}
+
+// unified is the hunks of a diff from was to now with three lines of context, and the lines added and deleted.
+func unified(was, now string, inFrom, inTo bool) (string, int, int) {
+	split := func(s string, in bool) []string {
+		if !in || s == "" {
+			return nil
+		}
+
+		return strings.SplitAfter(strings.TrimSuffix(s, "\n"), "\n")
+	}
+
+	a, b := split(was, inFrom), split(now, inTo)
+
+	// lcs[i][j] is the longest common subsequence of a[i:] and b[j:].
+	lcs := make([][]int, len(a)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
+	}
+
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if strings.TrimSuffix(a[i], "\n") == strings.TrimSuffix(b[j], "\n") {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+
+	type op struct {
+		kind byte
+		text string
+		i, j int
+	}
+
+	var ops []op
+
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && strings.TrimSuffix(a[i], "\n") == strings.TrimSuffix(b[j], "\n"):
+			ops = append(ops, op{' ', a[i], i, j})
+			i, j = i+1, j+1
+		case i < len(a) && (j == len(b) || lcs[i+1][j] >= lcs[i][j+1]):
+			ops = append(ops, op{'-', a[i], i, j})
+			i++
+		default:
+			ops = append(ops, op{'+', b[j], i, j})
+			j++
+		}
+	}
+
+	const context = 3
+
+	var (
+		out        strings.Builder
+		adds, dels int
+	)
+
+	for k := 0; k < len(ops); {
+		if ops[k].kind == ' ' {
+			k++
+
+			continue
+		}
+
+		start := max(k-context, 0)
+		end := k
+
+		for end < len(ops) {
+			if ops[end].kind != ' ' {
+				end++
+
+				continue
+			}
+
+			run := end
+			for run < len(ops) && ops[run].kind == ' ' {
+				run++
+			}
+
+			if run-end > 2*context || run == len(ops) {
+				end = min(end+context, len(ops))
+
+				break
+			}
+
+			end = run
+		}
+
+		var oldN, newN int
+
+		var body strings.Builder
+
+		for _, o := range ops[start:end] {
+			line := strings.TrimSuffix(o.text, "\n")
+			body.WriteString(string(o.kind) + line + "\n")
+
+			switch o.kind {
+			case ' ':
+				oldN++
+				newN++
+			case '-':
+				oldN++
+				dels++
+			case '+':
+				newN++
+				adds++
+			}
+		}
+
+		oldStart, newStart := ops[start].i+1, ops[start].j+1
+		if oldN == 0 {
+			oldStart--
+		}
+
+		if newN == 0 {
+			newStart--
+		}
+
+		fmt.Fprintf(&out, "@@ -%d,%d +%d,%d @@\n%s", oldStart, oldN, newStart, newN, body.String())
+
+		k = end
+	}
+
+	return out.String(), adds, dels
 }

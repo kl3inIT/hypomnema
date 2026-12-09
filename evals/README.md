@@ -68,9 +68,11 @@ The model gets the production prompt and tool definitions; the tools it calls ar
   "fails" until the model edits the file.
 - `hypomnema ... --help` prints the real client's help; the coordinator's commands answer with scripted JSON.
 - Limits: the stand-in cannot compile or run a program the model writes, and a strong model may notice the sandbox
-  and say so. A case where that changes the outcome is fixed in its rules, not in its grader. Seen in the first
-  baselines: a reviewer that writes its own repro test gets the case's scripted `go test` answer, and `mktemp`,
-  `cp -r` of a tree and Python edits are not run; a model that probes them can spend its steps and not finish.
+  and say so. A case where that changes the outcome is fixed in its rules, not in its grader. The shell keeps the
+  run's variables, makes `mktemp`'s directories, copies trees, extracts `git archive | tar -x`, answers a test by
+  the files of the module it runs in (a scratch copy too), and computes `git diff` from the files it holds, since
+  the first baselines' reviewers lost their steps on those. Still not run: a test the model writes itself gets the
+  case's scripted `go test` answer, and Python edits change nothing.
 - Rate limits: a provider's 429 or a gateway 502 is an error, not a fail, and is left out of the score; rerun the
   errored cases of that model with `-case` (a results file records which).
 
