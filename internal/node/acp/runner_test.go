@@ -216,17 +216,25 @@ type reporter struct {
 	started   []string
 	asks      []recordedAsk
 	withdrawn []string
+	acks      []nodeproto.MessageAck
 	finished  []nodeproto.Finished
 	turns     []nodeproto.TurnUsage
 	exited    int
 	stopped   int
+	startedCh chan string
+	acked     chan nodeproto.MessageAck
 	asked     chan recordedAsk
 	done      chan struct{}
 	once      sync.Once
 }
 
 func newReporter() *reporter {
-	return &reporter{asked: make(chan recordedAsk, 8), done: make(chan struct{})}
+	return &reporter{
+		startedCh: make(chan string, 4),
+		acked:     make(chan nodeproto.MessageAck, 8),
+		asked:     make(chan recordedAsk, 8),
+		done:      make(chan struct{}),
+	}
 }
 
 func (r *reporter) end() { r.once.Do(func() { close(r.done) }) }
@@ -235,9 +243,13 @@ func (r *reporter) ID() string { return "dsp_1" }
 
 func (r *reporter) Started(_ context.Context, processRef, session string, _ *nodeproto.Checkpoint) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	r.started = append(r.started, strings.SplitN(processRef, ":", 2)[0]+" "+session)
+	r.mu.Unlock()
+
+	select {
+	case r.startedCh <- session:
+	default:
+	}
 
 	return nil
 }
@@ -268,8 +280,19 @@ func (r *reporter) Withdraw(_ context.Context, reportID string) error {
 	return nil
 }
 
-func (r *reporter) AnswerReceived(context.Context, string) error             { return nil }
-func (r *reporter) MessageAcked(context.Context, nodeproto.MessageAck) error { return nil }
+func (r *reporter) AnswerReceived(context.Context, string) error { return nil }
+func (r *reporter) MessageAcked(_ context.Context, ack nodeproto.MessageAck) error {
+	r.mu.Lock()
+	r.acks = append(r.acks, ack)
+	r.mu.Unlock()
+
+	select {
+	case r.acked <- ack:
+	default:
+	}
+
+	return nil
+}
 
 func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
 
