@@ -581,3 +581,76 @@ test("a question that grows when the Bot names arrive gets its Show more", async
   await expect(row).toContainText("desk", { timeout: 15_000 })
   await expect(row.getByRole("button", { name: "Show more" })).toBeVisible()
 })
+
+// Scenario (issue #2454, follow-ups): the owner forwards a waiting question, the answer arrives, and "Forward to the
+// main chat" is offered again for the answer only, so the question is not in the draft twice. A forwarded question
+// that fails is not offered again. A notice with nothing to offer draws no action row.
+const noticeLine = (
+  state: "pending" | "answered" | "failed",
+  chat = "cht_finance",
+  work = "cht_work_1",
+) => ({
+  seq: 11,
+  chat_id: chat,
+  role: "system",
+  kind: "wake",
+  text: "Analyst asked Finance: What was the revenue in November?",
+  display_text: "Analyst asked Finance: What was the revenue in November?",
+  bot_ask: {
+    ...askCard({ id: "ask_f", state, question: "What was the revenue in November?" }, work),
+    ...(state === "answered" ? { answer: "1.2 billion VND" } : {}),
+  },
+  created_at: ago(800),
+})
+
+test("a forwarded waiting question can be followed by its answer, once", async ({ page }) => {
+  const lines = { cht_finance: [noticeLine("pending")] as object[] }
+  await fakeServer(page, { lines })
+  await page.goto("/chats/cht_finance")
+
+  const note = (state: string) =>
+    page.getByRole("note", { name: `Analyst asked Finance: ${state}` })
+  await note("waiting").getByRole("button", { name: "Forward to the main chat" }).click()
+  await expect(note("waiting").getByRole("button", { name: "Forwarded" })).toBeDisabled()
+  await shot(page, "bot-ask-forwarded-waiting")
+
+  lines.cht_finance.splice(0, 1, noticeLine("answered"))
+  await expect(note("answered")).toBeVisible({ timeout: 20_000 })
+  await shot(page, "bot-ask-answered-after-forward")
+
+  await note("answered").getByRole("button", { name: "Forward to the main chat" }).click()
+  await expect(page.getByRole("textbox").last()).toHaveValue(
+    "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
+  )
+  await shot(page, "bot-ask-answer-added")
+})
+
+test("a forwarded waiting question that fails is not offered again", async ({ page }) => {
+  const lines = { cht_finance: [noticeLine("pending")] as object[] }
+  await fakeServer(page, { lines })
+  await page.goto("/chats/cht_finance")
+
+  await page
+    .getByRole("note", { name: "Analyst asked Finance: waiting" })
+    .getByRole("button", { name: "Forward to the main chat" })
+    .click()
+  lines.cht_finance.splice(0, 1, noticeLine("failed"))
+  const failed = page.getByRole("note", { name: "Analyst asked Finance: failed" })
+  await expect(failed).toBeVisible({ timeout: 20_000 })
+  await expect(failed.getByRole("button", { name: "Forwarded" })).toBeDisabled()
+  await shot(page, "bot-ask-forwarded-failed")
+})
+
+test("a notice with nothing to offer draws no action row", async ({ page }) => {
+  await fakeServer(page, {
+    chats: [chat("cht_other_finance", "finance", "Other")],
+    lines: { cht_other_finance: [noticeLine("failed", "cht_other_finance", "")] },
+  })
+  await page.goto("/chats/cht_other_finance")
+
+  const failed = page.getByRole("note", { name: "Analyst asked Finance: failed" })
+  await expect(failed).toBeVisible()
+  await expect(failed.getByRole("button")).toHaveCount(0)
+  await expect(failed.getByRole("link")).toHaveCount(0)
+  await shot(page, "bot-ask-no-actions")
+})

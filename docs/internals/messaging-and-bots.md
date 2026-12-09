@@ -138,7 +138,7 @@ Routines, Inbox workflows, and media/meeting pipelines.
   row (`ListChatBotAskLines` and `ListChatMessages` reach it through the index `bot_asks (to_bot, notice_seq)`).
   `chat_search`'s scroll (`ChatMessagesBefore`/`ChatMessagesFrom`) leaves out the control-plane wake-ups pi is never given
   (`role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0`): the ask's row and notice, and
-  the run-transfer lines of `run_custody.go`. The shape is the filter, not a join on `bot_asks`, so a notice whose ask
+  the run-transfer notice of `run_custody.go` in the source chat (the one in the target chat, `InsertRunAdoptionNotice`, has `to_coordinator = 1` and still shows). The shape is the filter, not a join on `bot_asks`, so a notice whose ask
   was deleted stays hidden and another Bot's words never reach a chat with every tool. No line when the Bot has no main chat (it is not
   made for the ask); the same pending question returns the open ask before any write, so there is no second line. The
   web draws it as `bot-ask-row.tsx` with a link to the work chat and "Forward to the main chat", which puts the
