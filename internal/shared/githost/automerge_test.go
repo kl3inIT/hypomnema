@@ -135,7 +135,7 @@ func (g *githubRepo) RoundTrip(r *http.Request) (*http.Response, error) {
 	path := r.URL.EscapedPath()
 	g.asked = append(g.asked, r.Method+" "+path)
 
-	status, answer := http.StatusOK, `{}`
+	status, answer := http.StatusOK, `{"data":{"repository":{"pullRequest":{"id":"PR_1"}}}}`
 
 	switch {
 	case r.Method == http.MethodGet && path == "/repos/owner/repo":
@@ -145,7 +145,6 @@ func (g *githubRepo) RoundTrip(r *http.Request) (*http.Response, error) {
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/owner/repo/rules/branches/"):
 		answer = `[]`
 	case r.Method == http.MethodPost && path == "/graphql":
-		answer = `{"data":{"repository":{"pullRequest":{"id":"PR_1"}}}}`
 	default:
 		status, answer = http.StatusNotFound, `{"message":"Branch not found"}`
 	}
