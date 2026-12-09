@@ -861,7 +861,7 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		strings.Contains(path, "/pulls/"):
 		return g.lineComments(path)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/pulls/") &&
-		strings.HasSuffix(path, "/replies"):
+		strings.HasSuffix(path, "/replies") && g.threadOf(replyRoot(path)) != nil:
 		return g.reply(path, auth, sent)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") &&
 		(strings.HasSuffix(path, "/reactions") || strings.HasSuffix(path, "/comments") ||
@@ -1158,20 +1158,23 @@ func (g *GitHub) lineComments(path string) (*http.Response, error) {
 	return answer(http.StatusOK, list)
 }
 
-// reply answers POST /repos/{owner}/{repo}/pulls/{n}/comments/{id}/replies: GitHub takes a reply only to a thread's
-// first comment. g.mu is held.
-func (g *GitHub) reply(path, auth string, sent []byte) (*http.Response, error) {
+// replyRoot is the comment id a POST /repos/{owner}/{repo}/pulls/{n}/comments/{id}/replies answers, or 0.
+func replyRoot(path string) int64 {
 	parts := strings.Split(path, "/")
 	if len(parts) != 9 || parts[6] != "comments" {
-		return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
+		return 0
 	}
 
 	root, _ := strconv.ParseInt(parts[7], 10, 64)
 
+	return root
+}
+
+// reply answers a reply to a thread a review of the fake started; a reply to any other comment is only recorded
+// (Posted), as the replies to a webhook's review comment are. g.mu is held.
+func (g *GitHub) reply(path, auth string, sent []byte) (*http.Response, error) {
+	root := replyRoot(path)
 	t := g.threadOf(root)
-	if t == nil {
-		return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
-	}
 
 	var body struct {
 		Body string `json:"body"`
