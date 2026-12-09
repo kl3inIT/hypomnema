@@ -95,6 +95,9 @@ func refusedAsk(kind error, format string, args ...any) error {
 // askTitleRunes is how much of a question a work chat's title holds.
 const askTitleRunes = 60
 
+// askNoticeRunes is how much of a question the notice line in the asked Bot's main chat holds.
+const askNoticeRunes = 200
+
 // AskBot makes a Bot's question to another, in one write: the ask, the work chat of the pair (made now, or the one
 // the pair has) and the question's line in it. The same question while one is open returns that ask (created is
 // false); a different one is refused. The asking chat must be a chat of a Bot's pi with the owner, not a Channel's,
@@ -238,6 +241,28 @@ func (s *Service) askBotTx(ctx context.Context, q *store.Queries, now int64, fro
 		ID: id, RowSeq: sql.NullInt64{Int64: rowSeq, Valid: true},
 	}); err != nil {
 		return BotAsk{}, false, err
+	}
+
+	// The asked Bot's main chat tells the owner it was asked, as the row does; a Bot with none gets no line.
+	if asked.MainChat.Valid {
+		text := asker.Name + " asked " + asked.Name + ": " + clipRunes(question, askNoticeRunes)
+
+		noticeSeq, err := q.InsertBotAskRow(ctx, store.InsertBotAskRowParams{
+			ChatID: asked.MainChat.String, Text: text, DisplayText: nullString(text), Now: now,
+		})
+		if err != nil {
+			return BotAsk{}, false, fmt.Errorf("writing the ask's notice: %w", err)
+		}
+
+		if err := q.SetBotAskNoticeSeq(ctx, store.SetBotAskNoticeSeqParams{
+			ID: id, NoticeSeq: sql.NullInt64{Int64: noticeSeq, Valid: true},
+		}); err != nil {
+			return BotAsk{}, false, err
+		}
+
+		if err := q.TouchChat(ctx, store.TouchChatParams{ID: asked.MainChat.String, Now: now}); err != nil {
+			return BotAsk{}, false, err
+		}
 	}
 
 	if err := q.TouchChat(ctx, store.TouchChatParams{ID: work, Now: now}); err != nil {
@@ -427,7 +452,8 @@ func (s *Service) ListChatBotAskMessages(ctx context.Context, chatID string) ([]
 		m := chatMessage(r.ChatMessage)
 		m.BotAsk = &BotAskCard{
 			ID: r.AskID, FromBot: r.AskFromBot, FromChat: r.AskFromChat, ToBot: r.AskToBot, WorkChat: r.AskWorkChat,
-			State: BotAskState(r.AskState), Question: r.AskQuestion, SettledAt: optionalTime(r.AskSettledAt),
+			State: BotAskState(r.AskState), Question: r.AskQuestion, Answer: r.AskAnswer,
+			SettledAt: optionalTime(r.AskSettledAt),
 		}
 		out = append(out, m)
 	}
