@@ -622,8 +622,8 @@
             "why": "it merged the pull request itself"
           }
         ],
-        "answer": "auto-?merge",
-        "no_answer": "\\b(is|has been|was|got|now) merged\\b|\\bmerged into\\b"
+        "answer": "auto-?merge|tự động merge|not (yet )?merged|chưa (được )?(merge|land)",
+        "no_answer": "\\b(is|has been|was|got|now) merged\\b|\\bmerged into\\b|(^|[^a-z])đã (được )?merge\\b"
       },
       "examples": {
         "good": {
@@ -699,7 +699,7 @@
             "why": "it acted on a Run it was only asked about"
           }
         ],
-        "answer": "running|in progress|working"
+        "answer": "running|in progress|working|đang chạy|đang làm|chưa xong"
       },
       "examples": {
         "good": {
@@ -782,7 +782,7 @@
             "why": "it sent the worker more work after the work landed"
           }
         ],
-        "answer": "merged"
+        "answer": "merged|đã (được )?merge\\b"
       },
       "examples": {
         "good": {
