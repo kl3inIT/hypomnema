@@ -34,6 +34,8 @@ type fakeArk struct {
 	creates []arkCreate
 	// refuse answers a create asked with that key with that status.
 	refuse map[string]int
+	// createDelay holds each create that long before it is taken.
+	createDelay time.Duration
 	// tasks are each task's answer, by id; getStatus, when set, answers every poll with it.
 	tasks     map[string]map[string]any
 	getStatus int
@@ -64,6 +66,8 @@ func newFakeArk(t *testing.T) *fakeArk {
 }
 
 func (a *fakeArk) create(w http.ResponseWriter, r *http.Request) {
+	time.Sleep(a.createDelay)
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -203,6 +207,8 @@ type world struct {
 	dir    string
 	// thumbs are the videos a thumbnail was made of.
 	thumbs []string
+	// ended are the jobs OnDone was told of, in order.
+	ended []videogen.Job
 }
 
 func newWorld(t *testing.T, keys []videogen.Key, set videogen.Settings) *world {
@@ -227,6 +233,7 @@ func newWorld(t *testing.T, keys []videogen.Key, set videogen.Settings) *world {
 
 			return os.WriteFile(out, []byte("jpeg"), 0o600)
 		},
+		OnDone: func(_ context.Context, j videogen.Job) { w.ended = append(w.ended, j) },
 	})
 	require.NoError(t, err)
 
@@ -240,8 +247,14 @@ func oneKey() []videogen.Key {
 func (w *world) generate(t *testing.T) videogen.Job {
 	t.Helper()
 
+	return w.generateIn(t, "chat-1")
+}
+
+func (w *world) generateIn(t *testing.T, chatID string) videogen.Job {
+	t.Helper()
+
 	j, err := w.svc.Generate(t.Context(), videogen.Request{
-		Prompt: "a cat surfing", Duration: 5, Resolution: "720p", Ratio: "16:9", By: "owner", ChatID: "chat-1",
+		Prompt: "a cat surfing", Duration: 5, Resolution: "720p", Ratio: "16:9", By: "owner", ChatID: chatID,
 	})
 	require.NoError(t, err)
 
@@ -453,8 +466,9 @@ func TestTheKeysAreAskedLeastRecentlyUsedFirst(t *testing.T) {
 	}
 	w := newWorld(t, keys, videogen.Settings{})
 
-	for range 4 {
-		w.generate(t)
+	// Each in a chat of its own: a chat asking again for its open video gets that one (TestARepeatReturnsTheOpenJob).
+	for i := range 4 {
+		w.generateIn(t, fmt.Sprintf("chat-%c", 'a'+i))
 		w.clock.add(time.Second)
 	}
 

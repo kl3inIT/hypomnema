@@ -190,6 +190,11 @@ Routines, Inbox workflows, and media/meeting pipelines.
   video that succeeds is downloaded at once (Ark's link lasts 24 h) to `generated-videos/<id>/video.mp4` beside the
   database. Keys are vault secrets `video-seedance`, `video-seedance-<n>`; the switch, order and model (a name or an
   `ep-…` endpoint id) are the gateway's `gateway_video_providers`; each request ends in an unpriced `video/<model>`
-  usage row on the asking chat's key.
+  usage row on the asking chat's key, kept out of the text models' speed. A Bot's pi asks with `generate_video`,
+  which returns the job at once; the same request from the same chat while its job is open gets that job
+  (`request_hash`). When a job ends, `OnDone` wakes the asking chat with one line (`orchestration.WakeChat`); a done
+  video's line carries `MEDIA:generated-videos/<id>/video.mp4`, which the Channels send for the Bot that asked
+  (`channels.Videos`), within the same 30 MB envelope as a folder's file. The web chat does not resolve that
+  reference.
 - **Muse (`internal/controlplane/muse`).** Drives `muse.ai` accounts inside control-plane-owned browser contexts
   (`browser`) with its own `muse.db` and media directory, isolated from agent browser sessions.

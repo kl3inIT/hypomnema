@@ -50,6 +50,7 @@ import { Route as SettingsModelsIndexRouteImport } from './routes/settings.model
 import { Route as SettingsModelsProviderRouteImport } from './routes/settings.models.$provider'
 import { Route as SettingsSkillsIndexRouteImport } from './routes/settings.skills.index'
 import { Route as SettingsSkillsNameRouteImport } from './routes/settings.skills.$name'
+import { Route as StudioGeneratedGenerationIdRouteImport } from './routes/studio_.generated.$generationId'
 import { Route as StudioTakesTakeIdRouteImport } from './routes/studio_.takes.$takeId'
 import { Route as StudioVideosVideoIdRouteImport } from './routes/studio_.videos.$videoId'
 
@@ -258,6 +259,12 @@ const SettingsSkillsNameRoute = SettingsSkillsNameRouteImport.update({
   path: '/settings/skills/$name',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StudioGeneratedGenerationIdRoute =
+  StudioGeneratedGenerationIdRouteImport.update({
+    id: '/studio_/generated/$generationId',
+    path: '/studio/generated/$generationId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const StudioTakesTakeIdRoute = StudioTakesTakeIdRouteImport.update({
   id: '/studio_/takes/$takeId',
   path: '/studio/takes/$takeId',
@@ -308,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/settings/agents/new': typeof SettingsAgentsNewRoute
   '/settings/models/$provider': typeof SettingsModelsProviderRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
+  '/studio/generated/$generationId': typeof StudioGeneratedGenerationIdRoute
   '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
   '/settings/agents/': typeof SettingsAgentsIndexRoute
@@ -353,6 +361,7 @@ export interface FileRoutesByTo {
   '/settings/agents/new': typeof SettingsAgentsNewRoute
   '/settings/models/$provider': typeof SettingsModelsProviderRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
+  '/studio/generated/$generationId': typeof StudioGeneratedGenerationIdRoute
   '/studio/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio/videos/$videoId': typeof StudioVideosVideoIdRoute
   '/settings/agents': typeof SettingsAgentsIndexRoute
@@ -399,6 +408,7 @@ export interface FileRoutesById {
   '/settings/agents/new': typeof SettingsAgentsNewRoute
   '/settings/models/$provider': typeof SettingsModelsProviderRoute
   '/settings/skills/$name': typeof SettingsSkillsNameRoute
+  '/studio_/generated/$generationId': typeof StudioGeneratedGenerationIdRoute
   '/studio_/takes/$takeId': typeof StudioTakesTakeIdRoute
   '/studio_/videos/$videoId': typeof StudioVideosVideoIdRoute
   '/settings/agents/': typeof SettingsAgentsIndexRoute
@@ -446,6 +456,7 @@ export interface FileRouteTypes {
     | '/settings/agents/new'
     | '/settings/models/$provider'
     | '/settings/skills/$name'
+    | '/studio/generated/$generationId'
     | '/studio/takes/$takeId'
     | '/studio/videos/$videoId'
     | '/settings/agents/'
@@ -491,6 +502,7 @@ export interface FileRouteTypes {
     | '/settings/agents/new'
     | '/settings/models/$provider'
     | '/settings/skills/$name'
+    | '/studio/generated/$generationId'
     | '/studio/takes/$takeId'
     | '/studio/videos/$videoId'
     | '/settings/agents'
@@ -536,6 +548,7 @@ export interface FileRouteTypes {
     | '/settings/agents/new'
     | '/settings/models/$provider'
     | '/settings/skills/$name'
+    | '/studio_/generated/$generationId'
     | '/studio_/takes/$takeId'
     | '/studio_/videos/$videoId'
     | '/settings/agents/'
@@ -582,6 +595,7 @@ export interface RootRouteChildren {
   SettingsAgentsNewRoute: typeof SettingsAgentsNewRoute
   SettingsModelsProviderRoute: typeof SettingsModelsProviderRoute
   SettingsSkillsNameRoute: typeof SettingsSkillsNameRoute
+  StudioGeneratedGenerationIdRoute: typeof StudioGeneratedGenerationIdRoute
   StudioTakesTakeIdRoute: typeof StudioTakesTakeIdRoute
   StudioVideosVideoIdRoute: typeof StudioVideosVideoIdRoute
   SettingsAgentsIndexRoute: typeof SettingsAgentsIndexRoute
@@ -878,6 +892,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsSkillsNameRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/studio_/generated/$generationId': {
+      id: '/studio_/generated/$generationId'
+      path: '/studio/generated/$generationId'
+      fullPath: '/studio/generated/$generationId'
+      preLoaderRoute: typeof StudioGeneratedGenerationIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/studio_/takes/$takeId': {
       id: '/studio_/takes/$takeId'
       path: '/studio/takes/$takeId'
@@ -934,6 +955,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsAgentsNewRoute: SettingsAgentsNewRoute,
   SettingsModelsProviderRoute: SettingsModelsProviderRoute,
   SettingsSkillsNameRoute: SettingsSkillsNameRoute,
+  StudioGeneratedGenerationIdRoute: StudioGeneratedGenerationIdRoute,
   StudioTakesTakeIdRoute: StudioTakesTakeIdRoute,
   StudioVideosVideoIdRoute: StudioVideosVideoIdRoute,
   SettingsAgentsIndexRoute: SettingsAgentsIndexRoute,

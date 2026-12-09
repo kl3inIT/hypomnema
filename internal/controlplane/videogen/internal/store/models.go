@@ -33,4 +33,5 @@ type VideoGeneration struct {
 	CreatedAt        int64
 	UpdatedAt        int64
 	FinishedAt       sql.NullInt64
+	RequestHash      string
 }

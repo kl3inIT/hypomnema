@@ -159,6 +159,8 @@ type Channels struct {
 	// files reads the Bots' folders, for the files a Bot sends; nil when
 	// they cannot be read.
 	files Files
+	// videos reads the videos the control plane made for a Bot; nil when it makes none.
+	videos Videos
 	// hearer hears a voice message; nil refuses one (issue #723).
 	hearer Hearer
 	// look asks Run to look at the Channels now: one was set up or changed.
@@ -222,6 +224,14 @@ func (c *Channels) WithWebURL(url string) *Channels {
 // refused.
 func (c *Channels) WithFiles(files Files) *Channels {
 	c.files = files
+
+	return c
+}
+
+// WithVideos sets how the videos the control plane made are read, for a Bot that sends one into its chat (issue
+// #2474, row 6).
+func (c *Channels) WithVideos(videos Videos) *Channels {
+	c.videos = videos
 
 	return c
 }

@@ -190,6 +190,7 @@ func (s *Service) fail(ctx context.Context, row store.VideoGeneration, why strin
 		KeyID: row.GatewayKeyID, Provider: row.Provider, Model: model, CompletionTokens: tokens, Error: why,
 		Duration: s.cfg.Clock.Now().Sub(time.UnixMilli(row.CreatedAt)),
 	})
+	s.done(ctx, row.ID)
 }
 
 // succeed downloads a task's video and its thumbnail, then ends the job.
@@ -251,6 +252,26 @@ func (s *Service) succeed(ctx context.Context, row store.VideoGeneration, task a
 		KeyID: row.GatewayKeyID, Provider: row.Provider, Model: model, CompletionTokens: tokens,
 		Duration: s.cfg.Clock.Now().Sub(time.UnixMilli(row.CreatedAt)),
 	})
+	s.done(ctx, row.ID)
+}
+
+// done tells OnDone of a job that has just ended, as it is now.
+func (s *Service) done(ctx context.Context, id string) {
+	if s.cfg.OnDone == nil {
+		return
+	}
+
+	ctx = context.WithoutCancel(ctx)
+
+	j, err := s.Get(ctx, id)
+	if err != nil {
+		s.cfg.Logger.ErrorContext(ctx, "reading a video request that ended", slog.String("event", "videogen.read_failed"),
+			slog.String("id", id), slog.String("error", err.Error()))
+
+		return
+	}
+
+	s.cfg.OnDone(ctx, j)
 }
 
 // download writes the video to dir/video.mp4, whole or not at all.

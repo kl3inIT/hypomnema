@@ -109,7 +109,7 @@ func (s *Server) WithWeb(web Web) *Server {
 // gatewayTools are the gateway's tools this control plane has: a worker's by its runtime, all for a Bot's pi
 // and the owner, none for the coordinator or a Routine script.
 func (s *Server) gatewayTools(ctx context.Context, a agent) []string {
-	if s.web == nil && s.images == nil && s.audio == nil && s.muse == nil && s.listening == nil {
+	if s.web == nil && s.images == nil && s.videoGen == nil && s.audio == nil && s.muse == nil && s.listening == nil {
 		return nil
 	}
 
@@ -127,7 +127,11 @@ func (s *Server) gatewayTools(ctx context.Context, a agent) []string {
 		}
 
 		named = toolsOf[runtime]
-	case a.owner || a.chatID != "":
+	case a.chatID != "":
+		// generate_video wakes the chat that asked when its video is done: a Bot's pi's alone.
+		named = slices.Insert(slices.Clone(botTools), slices.Index(botTools, agenttool.ToolGenerateImage)+1,
+			agenttool.ToolGenerateVideo)
+	case a.owner:
 		named = botTools
 	default:
 		return nil
@@ -149,6 +153,10 @@ func (s *Server) configuredGatewayTools(ctx context.Context, named []string) []s
 			}
 		case name == agenttool.ToolGenerateImage:
 			if s.images != nil {
+				out = append(out, name)
+			}
+		case name == agenttool.ToolGenerateVideo:
+			if s.videoGen != nil {
 				out = append(out, name)
 			}
 		case name == toolTranscribe, name == toolSpeak:
@@ -179,6 +187,10 @@ func (s *Server) gatewayToolList(ctx context.Context, a agent) []agenttool.Brows
 		out = append(out, imageTool(a.chatID != ""))
 	}
 
+	if slices.Contains(names, agenttool.ToolGenerateVideo) {
+		out = append(out, videoTool())
+	}
+
 	out = append(out, audioToolList(names, a.chatID != "")...)
 
 	out = append(out, museToolList(names)...)
@@ -191,6 +203,8 @@ func (s *Server) gatewayCall(w http.ResponseWriter, r *http.Request, a agent, ca
 	switch call.Tool {
 	case agenttool.ToolGenerateImage:
 		s.imageCall(w, r, a, call)
+	case agenttool.ToolGenerateVideo:
+		s.videoGenerateCall(w, r, a, call)
 	case toolTranscribe:
 		s.transcribeCall(w, r, a, call)
 	case toolSpeak:

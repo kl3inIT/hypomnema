@@ -2993,13 +2993,16 @@ func (e SpeakRequestFormat) Valid() bool {
 
 // Defines values for StudioItemKind.
 const (
-	StudioItemKindTake  StudioItemKind = "take"
-	StudioItemKindVideo StudioItemKind = "video"
+	StudioItemKindGenerated StudioItemKind = "generated"
+	StudioItemKindTake      StudioItemKind = "take"
+	StudioItemKindVideo     StudioItemKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the StudioItemKind enum.
 func (e StudioItemKind) Valid() bool {
 	switch e {
+	case StudioItemKindGenerated:
+		return true
 	case StudioItemKindTake:
 		return true
 	case StudioItemKindVideo:
@@ -4481,13 +4484,16 @@ func (e ListMeetingActionsParamsState) Valid() bool {
 
 // Defines values for ListStudioItemsParamsKind.
 const (
-	ListStudioItemsParamsKindTake  ListStudioItemsParamsKind = "take"
-	ListStudioItemsParamsKindVideo ListStudioItemsParamsKind = "video"
+	ListStudioItemsParamsKindGenerated ListStudioItemsParamsKind = "generated"
+	ListStudioItemsParamsKindTake      ListStudioItemsParamsKind = "take"
+	ListStudioItemsParamsKindVideo     ListStudioItemsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListStudioItemsParamsKind enum.
 func (e ListStudioItemsParamsKind) Valid() bool {
 	switch e {
+	case ListStudioItemsParamsKindGenerated:
+		return true
 	case ListStudioItemsParamsKindTake:
 		return true
 	case ListStudioItemsParamsKindVideo:
@@ -10456,16 +10462,22 @@ type SpeakerSuggestion struct {
 	Track MeetingTrack `json:"track"`
 }
 
-// StudioItem A take or a video as the Studio's card shows it (issue
+// StudioItem A take, a video or a generated video as the Studio's card shows it (issue #818, row 12; issue #2474, row 7).
 type StudioItem struct {
-	// Bot The agent that filmed the take
-	Bot       string         `json:"bot"`
-	CreatedAt time.Time      `json:"created_at"`
-	Id        string         `json:"id"`
-	Kind      StudioItemKind `json:"kind"`
+	// Bot The agent that filmed the take, as the logs name agents; for a generated video, the Bot that asked by its name (its id once it is deleted), or owner.
+	Bot       string    `json:"bot"`
+	CreatedAt time.Time `json:"created_at"`
 
-	// LengthMs A take's length; a video's latest revision's, 0 until made.
+	// Error Why a generated video failed.
+	Error *string        `json:"error,omitempty"`
+	Id    string         `json:"id"`
+	Kind  StudioItemKind `json:"kind"`
+
+	// LengthMs A take's length; a video's latest revision's, 0 until made; a generated video's as its provider made it, 0 until made.
 	LengthMs int64 `json:"length_ms"`
+
+	// Model A generated video's model: a model's name or an Ark endpoint id.
+	Model *string `json:"model,omitempty"`
 
 	// Rev A video's latest revision.
 	Rev *int `json:"rev,omitempty"`
@@ -10473,15 +10485,17 @@ type StudioItem struct {
 	// Source Where a take, or a video's take, was filmed (issue #1189); absent for a video whose take is gone.
 	Source *StudioItemSource `json:"source,omitempty"`
 
-	// State A take's state, or the state of a video's latest revision.
+	// State A take's state, the state of a video's latest revision, or a generated video's (queued, running, succeeded, failed).
 	State string `json:"state"`
 
 	// Take A video's take.
 	Take *string `json:"take,omitempty"`
 
-	// Thumbnail Where its first frame is read, under /api/v1/ (owner only): an available take's, or the latest made revision's of a video. Absent while there is none.
+	// Thumbnail Where its first frame is read, under /api/v1/: an available take's or the latest made revision's of a video (owner only), or a generated video's once made. Absent while there is none.
 	Thumbnail *string `json:"thumbnail,omitempty"`
-	Title     string  `json:"title"`
+
+	// Title A take's or a video's title; a generated video's prompt.
+	Title string `json:"title"`
 }
 
 // StudioItemKind defines model for StudioItem.Kind.
@@ -13245,10 +13259,10 @@ type SearchSkillsParams struct {
 type ListStudioItemsParams struct {
 	Kind *ListStudioItemsParamsKind `form:"kind,omitempty" json:"kind,omitempty"`
 
-	// State A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made), review (a revision awaiting review), approved, or failed (a take or revision that failed, and a revision changes were asked of).
+	// State A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made; a generated video queued or running at its provider), review (a revision awaiting review), approved, or failed (a take, revision or generated video that failed, and a revision changes were asked of).
 	State *ListStudioItemsParamsState `form:"state,omitempty" json:"state,omitempty"`
 
-	// Q Words the title or the Bot's name holds, in any case.
+	// Q Words the title (a generated video's prompt) or the Bot's name holds, in any case.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// Cursor The next_cursor of the previous page.
@@ -17882,9 +17896,9 @@ type ClientInterface interface {
 	// Corresponds with GET /skills/{skill}/revisions/{revision}/files (the `ListSkillFiles` operationId).
 	ListSkillFiles(ctx context.Context, skill SkillName, revision int, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	//
-	// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+	// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 	//
 	// Corresponds with GET /studio/items (the `ListStudioItems` operationId).
 	ListStudioItems(ctx context.Context, params *ListStudioItemsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -27124,9 +27138,9 @@ func (c *Client) ListSkillFiles(ctx context.Context, skill SkillName, revision i
 	return c.Client.Do(req)
 }
 
-// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 //
-// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 //
 // Corresponds with GET /studio/items (the `ListStudioItems` operationId).
 func (c *Client) ListStudioItems(ctx context.Context, params *ListStudioItemsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -50586,9 +50600,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /skills/{skill}/revisions/{revision}/files (the `ListSkillFiles` operationId).
 	ListSkillFilesWithResponse(ctx context.Context, skill SkillName, revision int, reqEditors ...RequestEditorFn) (*ListSkillFilesResponse, error)
 
-	// ListStudioItemsWithResponse The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItemsWithResponse The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	//
-	// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+	// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -77142,9 +77156,9 @@ func (c *ClientWithResponses) ListSkillFilesWithResponse(ctx context.Context, sk
 	return ParseListSkillFilesResponse(rsp)
 }
 
-// ListStudioItemsWithResponse The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+// ListStudioItemsWithResponse The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 //
-// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -91998,7 +92012,7 @@ type ServerInterface interface {
 	// ListSkillFiles The files of one revision of a skill, by path
 	// (GET /skills/{skill}/revisions/{revision}/files)
 	ListSkillFiles(w http.ResponseWriter, r *http.Request, skill SkillName, revision int)
-	// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	// (GET /studio/items)
 	ListStudioItems(w http.ResponseWriter, r *http.Request, params ListStudioItemsParams)
 	// ListTakes The takes agents filmed of the phone, the newest first (owner only; issue
@@ -121910,7 +121924,7 @@ type StrictServerInterface interface {
 	// ListSkillFiles The files of one revision of a skill, by path
 	// (GET /skills/{skill}/revisions/{revision}/files)
 	ListSkillFiles(ctx context.Context, request ListSkillFilesRequestObject) (ListSkillFilesResponseObject, error)
-	// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	// (GET /studio/items)
 	ListStudioItems(ctx context.Context, request ListStudioItemsRequestObject) (ListStudioItemsResponseObject, error)
 	// ListTakes The takes agents filmed of the phone, the newest first (owner only; issue

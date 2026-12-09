@@ -2,20 +2,28 @@
 
 -- name: InsertGeneration :exec
 INSERT INTO video_generations (id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id,
-                               gateway_key_id, expires_at, created_at, updated_at)
+                               gateway_key_id, request_hash, expires_at, created_at, updated_at)
 VALUES (@id, 'queued', @provider, @model, @prompt, @params, @task_id, @key_name, @requested_by, @chat_id,
-        @gateway_key_id, @expires_at, @now, @now);
+        @gateway_key_id, @request_hash, @expires_at, @now, @now);
 
 -- name: GetGeneration :one
 SELECT * FROM video_generations WHERE id = @id;
 
+-- The open job of a chat that asked for the same request, the latest when there are several.
+-- name: OpenGenerationOfRequest :one
+SELECT * FROM video_generations
+WHERE chat_id = @chat_id AND request_hash = @request_hash AND state IN ('queued', 'running')
+  AND chat_id <> '' AND request_hash <> ''
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
 -- name: ListOpenGenerations :many
 SELECT * FROM video_generations WHERE state IN ('queued', 'running') ORDER BY created_at, id;
 
--- A poll that answered: the task's state now, its deadline as the provider says it, and no failed poll in a row.
+-- A poll that answered: the task's state now, its deadline as the provider says it, and no failed poll in a row, so
+-- no last failure either.
 -- name: SetGenerationPolled :exec
 UPDATE video_generations
-SET state = @state, expires_at = @expires_at, poll_failures = 0, updated_at = @now
+SET state = @state, expires_at = @expires_at, poll_failures = 0, error = '', updated_at = @now
 WHERE id = @id AND state IN ('queued', 'running');
 
 -- name: AddGenerationPollFailure :one
@@ -35,3 +43,11 @@ SET state = 'succeeded', error = '', seed = @seed, completion_tokens = @completi
     resolution = @resolution, ratio = @ratio, file_bytes = @file_bytes, thumbnail = @thumbnail, updated_at = @now,
     finished_at = @now
 WHERE id = @id AND state IN ('queued', 'running');
+
+-- A page of the generations in the Studio's order (clientapi/studio.go), the newest first and then by id, after the
+-- last of the page before: video_generations_created bounds created_at, and only a tie in one millisecond is sorted.
+-- name: ListGenerations :many
+SELECT * FROM video_generations
+WHERE created_at <= @before_at AND (created_at < @before_at OR id > @after_id)
+ORDER BY created_at DESC, id
+LIMIT @row_limit;

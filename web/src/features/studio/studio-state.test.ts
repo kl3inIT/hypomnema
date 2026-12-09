@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest"
 
 import type { StudioItem, VideoRevision } from "@/api/generated/types.gen"
 
-import { filming, inProgress, sceneDone, stages, stateTone } from "./studio-state"
+import { filming, inProgress, sceneDone, stages, stateName, stateTone } from "./studio-state"
 
 const fullFrame = { chrome: "full", padding: 0, radius: 0, shadow: false, safe_top: false } as const
 
@@ -78,5 +78,23 @@ describe("a Studio item", () => {
     expect(stateTone("video", "review")).toBe("warning")
     expect(stateTone("video", "changes_requested")).toBe("destructive")
     expect(stateTone("take", "available")).toBe("secondary")
+  })
+
+  test("a generated video is in progress while queued or running at the provider", () => {
+    expect(inProgress(item("generated", "queued"))).toBe(true)
+    expect(inProgress(item("generated", "running"))).toBe(true)
+    expect(inProgress(item("generated", "succeeded"))).toBe(false)
+    expect(inProgress(item("generated", "failed"))).toBe(false)
+    expect(filming(item("generated", "running"))).toBe(false)
+  })
+
+  test("a generated video's state is named and toned as the provider leaves it", () => {
+    expect(stateName("generated", "queued")).toBe("Queued")
+    expect(stateName("generated", "running")).toBe("Generating")
+    expect(stateName("generated", "succeeded")).toBe("Ready")
+    expect(stateName("generated", "failed")).toBe("Failed")
+    expect(stateTone("generated", "running")).toBe("running")
+    expect(stateTone("generated", "succeeded")).toBe("secondary")
+    expect(stateTone("generated", "failed")).toBe("destructive")
   })
 })

@@ -221,6 +221,7 @@ SELECT * FROM gateway_usage_daily WHERE day >= @since ORDER BY day, caller, mode
 SELECT provider, upstream_model, account_id, outcome, duration_ms, ttft_ms, completion_tokens, estimated, cost_micros
 FROM gateway_usage
 WHERE created_at >= @since AND model NOT LIKE 'web/%' AND model NOT LIKE 'audio/%' AND model NOT LIKE 'image/%'
+  AND model NOT LIKE 'video/%'
 ORDER BY created_at;
 
 -- name: ListGatewayUsage :many

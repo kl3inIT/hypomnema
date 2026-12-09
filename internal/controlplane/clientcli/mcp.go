@@ -18,8 +18,8 @@ import (
 // runs (internal/shared/toolsmcp), started by pi inside the Bot's box as
 // `hypomnema mcp`, with the login in ~/.hypomnema/client.json, which is the
 // pi's own token there, or the owner's token on the owner's machine. It lists the tools the control plane
-// gives that login (PathTools, issue #536: memory, show_artifact, routines, web_search,
-// web_fetch, generate_image, audio_transcribe, audio_speak, the shared browser's, and Superset's superset_*
+// gives that login (PathTools, issue #536: memory, show_artifact, routines, web_search, web_fetch, generate_image,
+// generate_video, audio_transcribe, audio_speak, the shared browser's, and Superset's superset_*
 // when its Bot may use a Superset account) and the phone's (PathDeviceTools,
 // issue #536 step 4), as a worker's server does (internal/node/workertools),
 // so that a Bot is offered none of a worker's own (ask, finish). An image is saved under images/ in the folder pi
@@ -77,6 +77,8 @@ func callAgentTool(ctx context.Context, agent *toolsmcp.Agent, name string, args
 		return agent.NodeCall(ctx, agenttool.PathToolsCall, name, args)
 	case name == agenttool.ToolGenerateImage:
 		return agent.ImageCall(ctx, args, toolsmcp.Images{Path: agenttool.PathToolsCall, Folder: mcpImages})
+	case name == agenttool.ToolGenerateVideo:
+		return agent.VideoCall(ctx, args, agenttool.PathToolsCall)
 	case name == agenttool.ToolAudioTranscribe:
 		return agent.TranscribeCall(ctx, args, toolsmcp.Audio{Path: agenttool.PathToolsCall})
 	case name == agenttool.ToolAudioSpeak:
