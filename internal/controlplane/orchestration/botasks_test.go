@@ -553,5 +553,6 @@ func TestAnswerTextAdviceFitsTheEnd(t *testing.T) {
 
 	assert.Contains(t, answerText("B", AskFailed, "x"), "You may ask again later or tell the owner.")
 	assert.Contains(t, answerText("B", AskStopped, "x"), "Go on without it, or tell the owner what is missing.")
-	assert.Contains(t, answerText("B", AskFailed, NoChatAnswersText), "Go on without it, or tell the owner what is missing.")
+	assert.Contains(t, answerText("B", AskFailed, NoChatAnswersText),
+		"Go on without it, or tell the owner what is missing.")
 }
