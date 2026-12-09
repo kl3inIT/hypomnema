@@ -30,18 +30,22 @@ func TestAFailedLineOfALimitedModelSaysWhenToAskAgain(t *testing.T) {
 	raw := func(s string) [2]string { return [2]string{s, s} }
 
 	for name, tc := range map[string][2]string{
-		"chat completions":              {chat, limited},
-		"responses":                     {responses, limited},
-		"anthropic messages":            {anthropic, limited},
-		"on the minute":                 {`Model call failed: 429: {` + reset(at.Truncate(time.Minute)) + `}`, "the model is limited until 2026-12-09 10:00 UTC; ask again after it."},
-		"429 with no body":              raw("Model call failed: 429 Too Many Requests"),
-		"429 with a body and no reset":  raw(`Model call failed: 429: {"message":"x"}`),
-		"a reset in the past":           raw(`Model call failed: 429: {` + reset(now.Add(-time.Hour)) + `}`),
-		"a reset of year 3170843":       raw(`Model call failed: 429: {"resets_at":99999999999999}`),
-		"a reset more than 7 days away": raw(`Model call failed: 429: {` + reset(now.Add(8*24*time.Hour)) + `}`),
-		"a 500 whose message says 429":  raw(`Model call failed: 500: {"message":"429 seen",` + reset(at) + `}`),
-		"a status that only holds 429":  raw(`Model call failed: 14290 {` + reset(at) + `}`),
-		"another failure":               raw("Model call failed: overloaded"),
+		"chat completions":             {chat, limited},
+		"responses":                    {responses, limited},
+		"anthropic messages":           {anthropic, limited},
+		"on the minute":                {`Model call failed: 429: {` + reset(at.Truncate(time.Minute)) + `}`, "the model is limited until 2026-12-09 10:00 UTC; ask again after it."},
+		"429 with no body":             raw("Model call failed: 429 Too Many Requests"),
+		"429 with a body and no reset": raw(`Model call failed: 429: {"message":"x"}`),
+		"a reset in the past":          raw(`Model call failed: 429: {` + reset(now.Add(-time.Hour)) + `}`),
+		"a reset of year 3170843":      raw(`Model call failed: 429: {"resets_at":99999999999999}`),
+		"a monthly limit 13 days ahead": {
+			`Model call failed: 429: {` + reset(now.Add(13*24*time.Hour)) + `}`,
+			"the model is limited until 2026-12-22 09:00 UTC; ask again after it.",
+		},
+		"a reset a year ahead":         raw(`Model call failed: 429: {` + reset(now.Add(366*24*time.Hour)) + `}`),
+		"a 500 whose message says 429": raw(`Model call failed: 500: {"message":"429 seen",` + reset(at) + `}`),
+		"a status that only holds 429": raw(`Model call failed: 14290 {` + reset(at) + `}`),
+		"another failure":              raw("Model call failed: overloaded"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
