@@ -285,18 +285,6 @@ type BotRepo struct {
 	CreatedAt int64
 }
 
-type BotVersion struct {
-	ID           string
-	BotID        string
-	Version      int64
-	Settings     string
-	Source       string
-	SavedBy      sql.NullString
-	ChatID       sql.NullString
-	RestoredFrom sql.NullString
-	CreatedAt    int64
-}
-
 type BuiltinRoutineReceipt struct {
 	BotID       string
 	BuiltinKey  string

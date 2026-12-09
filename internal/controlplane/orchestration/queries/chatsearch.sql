@@ -27,6 +27,15 @@ WHERE c.bot_id = @bot
     ))
 ORDER BY c.id;
 
+-- name: ListConsultChatsOfBot :many
+-- The work chats that answer other Bots' questions to a Bot (chats.consult, issue #2250), which its main chat's
+-- search reads and no other chat's does (issue #2454).
+SELECT c.id, c.title
+FROM chats c
+WHERE c.bot_id = @bot
+  AND c.consult = 1
+ORDER BY c.id;
+
 -- name: SearchChatMessages :many
 -- The messages of the chats named (a JSON array of ids) that the FTS5 query @match finds, the best first by BM25
 -- and then the latest (issue #805, after Hermes's session search and OpenMausBot's recallMessages), each with an

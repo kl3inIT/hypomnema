@@ -454,18 +454,6 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 		return err
 	}
 
-	var had *Bot
-
-	if r.Action != actionRemoved {
-		row, err := q.GetBot(ctx, b.ID)
-		if err != nil {
-			return notFound(err, "bot", b.ID)
-		}
-
-		current := botFromRow(row)
-		had = &current
-	}
-
 	// A Bot put back lists only the Bots that still exist (issue #2250).
 	if r.Action == actionRemoved && !b.Peers.Every {
 		kept := []string{}
@@ -481,17 +469,7 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 		b.Peers.Names = kept
 	}
 
-	if err := restoreBot(ctx, q, now, b, r.Action == actionRemoved); err != nil {
-		return err
-	}
-
-	// The undo is a save of the Bot's settings by the owner, kept as a version (issue #1336).
-	row, err := q.GetBot(ctx, b.ID)
-	if err != nil {
-		return notFound(err, "bot", b.ID)
-	}
-
-	return s.keepBotVersion(ctx, q, now, "", had, botFromRow(row), botSave{source: BotVersionUndo})
+	return restoreBot(ctx, q, now, b, r.Action == actionRemoved)
 }
 
 func (s *Service) undoProfile(ctx context.Context, q *store.Queries, now int64, r store.SetupChange) error {

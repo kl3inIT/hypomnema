@@ -37,7 +37,6 @@ import { BotAccess } from "./bot-access"
 import { BotChats } from "./bot-chats"
 import { BotLookAround } from "./bot-look-around"
 import { BotRepos } from "./bot-repos"
-import { BotVersions } from "./bot-versions"
 import {
   defaultModelLabel,
   draftOf,
@@ -66,15 +65,12 @@ function Crumbs({ here }: { here: string }) {
 }
 
 // BotScreen is one Bot (issue #169), at its id: its name and model, its name to change (issue #466), the form for
-// its model and instructions, the versions of its settings (issue #1336), its memory to read and edit, and its
-// removal. The page is the Agents pages' profile page
-// (features/agents/profile-screen.tsx).
+// its model and instructions, its memory to read and edit, and its removal. The page is the Agents pages' profile
+// page (features/agents/profile-screen.tsx).
 export function BotScreen({ id }: { id: string }) {
   const bot = useBot(id)
   const models = useModels()
   const b = bot.data
-  // restores counts the versions restored on this page: the form starts again from the Bot each one saved.
-  const [restores, setRestores] = useState(0)
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
@@ -105,8 +101,7 @@ export function BotScreen({ id }: { id: string }) {
               </header>
 
               <Rename key={b.name} bot={b} />
-              <BotForm key={restores} start={draftOf(b)} models={models.data ?? []} stored={b} />
-              <BotVersions bot={b} onRestored={() => setRestores((n) => n + 1)} />
+              <BotForm start={draftOf(b)} models={models.data ?? []} stored={b} />
               <Memory bot={b} />
               <BotAccess bot={b} />
               <BotRepos bot={b} />

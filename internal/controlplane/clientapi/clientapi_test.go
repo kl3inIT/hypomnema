@@ -1121,6 +1121,8 @@ type fakeCoordinator struct {
 	// working is the chat pi works in; stopped is the chat whose pi was last stopped, and stops every chat whose
 	// pi was stopped, in order.
 	working atomic.Value
+	// since is when the turn in the working chat started (a time.Time); unset, the turn has no start.
+	since   atomic.Value
 	stopped atomic.Value
 	stopsMu sync.Mutex
 	stops   []string
@@ -1138,6 +1140,12 @@ func (f *fakeCoordinator) Working(chatID string) bool {
 	working, _ := f.working.Load().(string)
 
 	return working != "" && working == chatID
+}
+
+func (f *fakeCoordinator) WorkingSince(chatID string) (time.Time, bool) {
+	since, _ := f.since.Load().(time.Time)
+
+	return since, f.Working(chatID)
 }
 
 func (f *fakeCoordinator) Stop(chatID string) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 func roleWorld(t *testing.T) *world {
@@ -522,4 +523,64 @@ fallbacks:
 	assert.Equal(t, "omp", w.conversation(dispatch.ConversationID).Runtime)
 	assert.Equal(t, "opencode-go/deepseek-v4.1-flash", dispatch.Model)
 	assert.Equal(t, "medium", dispatch.Effort, "outside profile with fallback must not clamp medium to low")
+}
+
+// Scenario (issue #2468): a pull request no worker made is reviewed under the role-runtime reviewer profile without
+// review_of, scheduled down the reviewer chain with no author vendor excluded, and records its verdict; a hand-made
+// reviewer Task from CreateTasks without review_of is still refused even when its spec names a pull request and head.
+func TestOutsideReviewStartsAndSchedulesWithoutReviewOfWhileHandMadeReviewNeedsIt(t *testing.T) {
+	t.Parallel()
+
+	w := roleWorld(t)
+	ctx := t.Context()
+
+	const head = "aa11bb22cc33dd44ee55ff6677889900aabbccdd"
+	prURL := "https://github.com/kl3init/hypomnema/pull/2460"
+
+	_, err := w.s.CreateTasks(ctx, w.run.ID, []NewTask{{
+		Ref: "review", Profile: "reviewer", Kind: "narrow",
+		Spec: "Review pull request: " + prURL + "\nHead: " + head + "\n",
+	}})
+	require.ErrorIs(t, err, ErrInvalid)
+	require.ErrorContains(t, err, "needs review_of")
+
+	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil)
+	require.NoError(t, err)
+
+	req := githost.Request{
+		Repo: githost.Repo{Host: githost.GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 2460,
+	}
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, req, ReviewHead{
+		Branch: "docs/outside", SHA: head, Base: "main", Title: "Outside PR",
+	}))
+
+	scheduled := w.schedule()
+	require.Len(t, scheduled.Created, 1, "the outside review Task is scheduled down the reviewer role chain")
+
+	dispatch, err := w.s.GetDispatch(ctx, scheduled.Created[0])
+	require.NoError(t, err)
+
+	row, err := w.s.read().GetTask(ctx, dispatch.TaskID)
+	require.NoError(t, err)
+	assert.Equal(t, "reviewer", row.Profile)
+	assert.Empty(t, row.AuthorVendor, "an outside review has no author vendor to exclude")
+
+	chain, err := profilestore.RoleChainTx(ctx, w.s.read(), "reviewer", "narrow")
+	require.NoError(t, err)
+	require.NotEmpty(t, chain)
+	assert.Equal(t, chain[0].Runtime, w.conversation(dispatch.ConversationID).Runtime)
+	assert.Equal(t, chain[0].Provider+"/"+chain[0].Model, dispatch.Model)
+	require.NotNil(t, dispatch.ChainEntry)
+	assert.Equal(t, 1, *dispatch.ChainEntry)
+
+	require.NoError(t, w.finish(w.begin(dispatch.ID), success(
+		"Verdict: correct\nHead: "+head+"\nEvidence: test-verified\n\nFindings: none",
+	)))
+
+	verdicts, err := w.s.read().ListReviewVerdicts(ctx, prURL)
+	require.NoError(t, err)
+	require.Len(t, verdicts, 1)
+	assert.Equal(t, "correct", verdicts[0].Verdict)
+	assert.Equal(t, head, verdicts[0].HeadSha)
+	assert.Equal(t, row.ID, verdicts[0].TaskID)
 }

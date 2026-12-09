@@ -1497,6 +1497,8 @@ type replier struct{ svc *orchestration.Service }
 func (replier) Enabled() bool         { return true }
 func (replier) Working(_ string) bool { return false }
 
+func (replier) WorkingSince(_ string) (time.Time, bool) { return time.Time{}, false }
+
 func (replier) Watch(_ string) (<-chan coordinator.Frame, func()) { return nil, func() {} }
 
 func (replier) Abort(_ context.Context, _ string) error { return nil }

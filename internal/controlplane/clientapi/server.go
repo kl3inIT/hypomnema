@@ -341,6 +341,8 @@ func (s *Server) WithGitSSHKey(k GitSSHKey) *Server {
 type Coordinator interface {
 	Enabled() bool
 	Working(chatID string) bool
+	// WorkingSince reports whether pi is working on a turn of the chat and when that turn started.
+	WorkingSince(chatID string) (time.Time, bool)
 	// Watch returns the chat's live frames until stop is called.
 	Watch(chatID string) (frames <-chan coordinator.Frame, stop func())
 	// Abort asks pi to stop its current turn in the chat.
