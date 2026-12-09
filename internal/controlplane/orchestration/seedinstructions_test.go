@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
@@ -118,8 +119,10 @@ func TestMigrationTellsTheSeededReviewerWhatChanged(t *testing.T) {
 
 				assert.Equal(t, profilestore.SourceDigest(source), digest, "what ApplyProfile writes for that YAML")
 
-				seeded, err := profilestore.DecodeSource(source)
-				require.NoError(t, err)
+				var seeded struct {
+					Instruction string `yaml:"instruction"`
+				}
+				require.NoError(t, yaml.Unmarshal([]byte(source), &seeded))
 				assert.Equal(t, seeded.Instruction, instruction, "the instruction is the source's")
 
 				_, err = p.DownTo(ctx, tc.before)

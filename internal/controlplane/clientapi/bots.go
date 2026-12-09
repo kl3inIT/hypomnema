@@ -131,16 +131,11 @@ func (s *Server) PutBot(ctx context.Context, req openapi.PutBotRequestObject) (o
 
 // withSettings is a Bot with the settings given: its model and instructions as given, and its skills, lists and
 // tool display as given or, left out, as it had them, so that a client that does not know them does not take them
-// away. persona, the instructions' name until 2026-11-28, is read for one release when instructions is left out
-// (issue #1336).
+// away.
 func withSettings(had orchestration.Bot, in openapi.BotSettings) orchestration.Bot {
 	bot := had
 	bot.Provider, bot.Model, bot.Effort = val(in.Provider), val(in.Model), val(in.Effort)
-
-	bot.Instructions = val(in.Persona)
-	if in.Instructions != nil {
-		bot.Instructions = *in.Instructions
-	}
+	bot.Instructions = val(in.Instructions)
 
 	if in.Fallbacks != nil {
 		bot.Fallbacks = *in.Fallbacks
@@ -394,9 +389,8 @@ func (s *Server) SetBotRepos(ctx context.Context, req openapi.SetBotReposRequest
 func toBot(b orchestration.Bot) openapi.Bot {
 	return openapi.Bot{
 		Id: b.ID, Name: b.Name, Main: b.Main(), Provider: ptr(b.Provider), Model: ptr(b.Model), Effort: ptr(b.Effort),
-		Fallbacks: append([]string{}, b.Fallbacks...),
-		// persona is the instructions under their name until 2026-11-28, given for one release (issue #1336).
-		Instructions: b.Instructions, Persona: &b.Instructions, Memory: b.Memory, MemoryLimit: orchestration.MaxMemory,
+		Fallbacks:    append([]string{}, b.Fallbacks...),
+		Instructions: b.Instructions, Memory: b.Memory, MemoryLimit: orchestration.MaxMemory,
 		MemoryEntries: toMemoryEntries(b.MemoryEntries),
 		Skills:        append([]string{}, b.Skills...), SkillsOff: append([]string{}, b.SkillsOff...),
 		Preset: openapi.ToolPreset(b.Preset), Tools: append([]string{}, b.Tools...),

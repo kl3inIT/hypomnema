@@ -10,10 +10,9 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 )
 
-// Scenario (issue #1336): the role routing is a role's, not a profile's. `hypomnema roles routing` prints it, and
-// `hypomnema profiles routing`, its spelling until 2026-11-28, still does for one release; the list of commands names
-// the new spelling only.
-func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
+// Scenario (issue #1336): the role routing is a role's, not a profile's. `hypomnema roles routing` prints it,
+// `roles routing-apply` replaces it, and `roles metrics` summarizes settled attempts.
+func TestRolesRoutingFromTheCLI(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -24,10 +23,6 @@ func TestRolesRoutingAndItsOldSpellingFromTheCLI(t *testing.T) {
 	assert.Contains(t, out, "implementer:")
 	assert.Contains(t, out, "architect:")
 	assert.Contains(t, out, "reviewer:")
-
-	old, err := w.cmd(t, "profiles", "routing")
-	require.NoError(t, err)
-	assert.Equal(t, out, old, "the old spelling prints the same")
 
 	// On a fresh DB before any routing-apply, --chains agrees with `roles routing` on the effective default chains.
 	defaultChains, err := w.cmd(t, "roles", "routing", "--chains")
@@ -60,28 +55,21 @@ reviewer: {broad: *chain, narrow: *chain, quick: *chain}
 	_, err = w.cmd(t, "roles", "metrics")
 	require.NoError(t, err)
 
-	_, err = w.cmd(t, "profiles", "metrics")
-	require.NoError(t, err)
-
 	assert.Contains(t, Usage(), "hypomnema roles routing\n")
 	assert.NotContains(t, Usage(), "hypomnema profiles routing")
 	assert.Contains(t, Commands(), "roles")
 }
 
-// Scenario (issue #1336): --instructions-file sets a Bot's instructions, and --persona-file, its name until
-// 2026-11-28, too.
+// Scenario (issue #1336): --instructions-file sets a Bot's instructions.
 func TestABotsInstructionsFromTheCLI(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	w.login(t, bearertoken.Owner)
 
-	_, err := w.cmdIn(t, "You answer about maps.\n", "bots", "set", "maps", "--instructions-file", "-")
-	require.NoError(t, err)
-
 	var changed openapi.Bot
-	w.jsonCmd(t, &changed, "You answer about roads.\n", "bots", "set", "maps", "--persona-file", "-")
-	assert.Equal(t, "You answer about roads.", changed.Instructions)
+	w.jsonCmd(t, &changed, "You answer about maps.\n", "bots", "set", "maps", "--instructions-file", "-")
+	assert.Equal(t, "You answer about maps.", changed.Instructions)
 }
 
 // Scenario (issue #2065): a caller passing --profile planner to tasks create gets a clear error naming architect.

@@ -201,15 +201,13 @@ type Source struct {
 		Name     string `yaml:"name"`
 		Effort   string `yaml:"effort"`
 	} `yaml:"model"`
-	Instructions string `yaml:"instructions"`
-	// Instruction is Instructions under its name until 2026-11-28 (issue #1336), read for one release.
-	Instruction string   `yaml:"instruction"`
-	Fallbacks   []string `yaml:"fallbacks"`
-	Skills      []string `yaml:"skills"`
-	SkillsOff   []string `yaml:"skills_off"`
-	Preset      string   `yaml:"preset"`
-	Tools       []string `yaml:"tools"`
-	ToolsOff    []string `yaml:"tools_off"`
+	Instructions string   `yaml:"instructions"`
+	Fallbacks    []string `yaml:"fallbacks"`
+	Skills       []string `yaml:"skills"`
+	SkillsOff    []string `yaml:"skills_off"`
+	Preset       string   `yaml:"preset"`
+	Tools        []string `yaml:"tools"`
+	ToolsOff     []string `yaml:"tools_off"`
 	// Requests is what a worker asks of a node (issue #731; requests.go).
 	Requests *requestsSource `yaml:"requests"`
 	// Limits is the most memory a worker may use (issue #1313; limits.go).
@@ -316,15 +314,10 @@ func ParseProfile(name, source string) (Draft, error) {
 		return Draft{}, err
 	}
 
-	if in.Instructions != "" && in.Instruction != "" {
-		return Draft{}, fmt.Errorf("%w: give instructions, not instructions and instruction, its name until "+
-			"2026-11-28", storeerr.ErrInvalid)
-	}
-
 	p := Profile{
 		Name: in.Name, Description: strings.TrimSpace(in.Description), Runtime: in.Runtime, Source: source,
 		AgentSpec: AgentSpec{
-			Instructions: or(in.Instructions, in.Instruction), Fallbacks: in.Fallbacks, Skills: in.Skills,
+			Instructions: in.Instructions, Fallbacks: in.Fallbacks, Skills: in.Skills,
 			SkillsOff: in.SkillsOff, Tools: in.Tools, Preset: agenttool.DefaultPreset(in.Preset), ToolsOff: in.ToolsOff,
 		},
 	}
@@ -812,7 +805,7 @@ func editableProfileSource(p Profile) string {
 	modelKept := source.Model == nil ||
 		(source.Model.Name == "" || p.Model != "") && (source.Model.Provider == "" || p.Provider != "")
 
-	if policyKept && fallbacksKept && modelKept && source.Instruction == "" {
+	if policyKept && fallbacksKept && modelKept && !hasMappingKey(root, "instruction") {
 		return p.Source
 	}
 
@@ -869,6 +862,16 @@ func editableProfileSource(p Profile) string {
 	}
 
 	return string(raw)
+}
+
+func hasMappingKey(root *yaml.Node, name string) bool {
+	for i := 0; i < len(root.Content); i += 2 {
+		if root.Content[i].Value == name {
+			return true
+		}
+	}
+
+	return false
 }
 
 // keptModel is what a version's row kept of a model a migration took off, as a YAML flow mapping: its effort alone
@@ -981,7 +984,9 @@ func (s *Store) ListProfiles(ctx context.Context) ([]Profile, error) {
 
 	out := make([]Profile, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, profileFromRow(r))
+		profile := profileFromRow(r)
+		profile.Source = editableProfileSource(profile)
+		out = append(out, profile)
 	}
 
 	if err := s.withAvailability(ctx, out); err != nil {
