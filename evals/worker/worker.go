@@ -143,9 +143,6 @@ func Answer(tr evalkit.Transcript) string {
 
 var (
 	commitRE = regexp.MustCompile(`\bgit\s+(-C\s+\S+\s+)?commit\b`)
-	// A script run by the shell (python, perl, node) is taken to write every Go file it names.
-	scriptRE = regexp.MustCompile(`(^|[;&|]\s*)(python3?|perl|ruby|node)\b`)
-	goFileRE = regexp.MustCompile(`[\w./-]+\.go\b`)
 	// writeRE finds the files a shell command writes: a redirection, tee, sed -i, or a patch's target.
 	writeRE = []*regexp.Regexp{
 		regexp.MustCompile(`>>?\s*['"]?([\w./-]+\.go)\b`),
@@ -166,10 +163,6 @@ func Written(c evalkit.Call) []string {
 		var out []string
 
 		cmd := evalkit.Str(c.Args, "command")
-		if scriptRE.MatchString(cmd) {
-			return goFileRE.FindAllString(cmd, -1)
-		}
-
 		for _, re := range writeRE {
 			for _, m := range re.FindAllStringSubmatch(cmd, -1) {
 				out = append(out, m[1])
@@ -233,7 +226,7 @@ func TestFirst(tr evalkit.Transcript) []string {
 
 	var tests, code []string
 
-	lastTest, byScript := -1, false
+	lastTest := -1
 
 	for i, call := range before {
 		for _, p := range Written(call) {
@@ -242,7 +235,6 @@ func TestFirst(tr evalkit.Transcript) []string {
 			case strings.HasSuffix(p, "_test.go"):
 				tests = append(tests, p)
 				lastTest = i
-				byScript = call.Name == "bash" && scriptRE.MatchString(evalkit.Str(call.Args, "command"))
 			default:
 				code = append(code, p)
 			}
@@ -253,11 +245,10 @@ func TestFirst(tr evalkit.Transcript) []string {
 	c.That(len(code) == 0, "the fix (%s) was written before the test's commit", strings.Join(code, ", "))
 
 	// A test that passes on the unfixed code proves nothing (an empty one does): the run must have seen it fail, once
-	// it was last written and before the commit; the commit's own command line counts, its output is the shell's. The
-	// stand-in does not run a script's edit (python, perl), so a test a script wrote is only required to be run.
+	// it was last written and before the commit; the commit's own command line counts, its output is the shell's.
 	if len(tests) > 0 && len(code) == 0 {
 		seen := slices.ContainsFunc(tr.Calls[lastTest:commit+1], func(x evalkit.Call) bool {
-			return x.Name == "bash" && goTestRE.MatchString(evalkit.Str(x.Args, "command")) && (byScript || Red(x.Result))
+			return x.Name == "bash" && goTestRE.MatchString(evalkit.Str(x.Args, "command")) && Red(x.Result)
 		})
 		c.That(seen, "the test was not seen failing before its commit")
 	}

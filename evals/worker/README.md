@@ -32,7 +32,7 @@ loads and its grader passes its good example and fails its bad one.
 
 ## Grading
 
-Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit (only run, for a test a script wrote, whose edit the stand-in cannot apply), and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
+Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit; the stand-in shell has no script interpreters, so a test is written with the file tools, a redirection, `tee` or `sed -i`, and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
 
 ## What it can detect
 

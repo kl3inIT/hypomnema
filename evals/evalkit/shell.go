@@ -61,7 +61,7 @@ var (
 	systemDirs = []string{"/", "/home", home, tmpDir, "/tmp", "/usr", "/usr/bin", "/bin", "/usr/local", "/etc"}
 	bins       = []string{
 		"bash", "cat", "cp", "env", "find", "gh", "git", "go", "gofmt", "golangci-lint", "grep", "head", "ls", "make",
-		"mkdir", "mktemp", "mv", "nl", "python3", "rg", "rm", "sed", "sh", "sort", "tail", "tar", "tee", "touch", "wc",
+		"mkdir", "mktemp", "mv", "nl", "rg", "rm", "sed", "sh", "sort", "tail", "tar", "tee", "touch", "wc",
 	}
 )
 
@@ -745,6 +745,10 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 
 			return out, true
 		}
+	case "python", "python3", "perl", "ruby", "node":
+		// The stand-in runs nothing, so it cannot apply a script's edit: it has no interpreter rather than answer as
+		// though the edit was made.
+		return sh.fail(127, "bash: %s: command not found", name)
 	case "mktemp":
 		return sh.mktemp(args), true
 	case "env":

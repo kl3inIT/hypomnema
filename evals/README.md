@@ -74,8 +74,8 @@ The model gets the production prompt and tool definitions; the tools it calls ar
   command line's variables (each bash call is a new shell, as workers' tools run it), makes `mktemp`'s directories,
   copies trees, extracts `git archive | tar -x`, answers a test by the files of the module it runs in (a scratch
   copy too), and computes `git diff` from the files it holds, since the first baselines' reviewers lost their turns
-  on those. Still not run: a test the model writes itself gets the case's scripted `go test` answer, and Python
-  edits change nothing.
+  on those. Still not run: a test the model writes itself gets the case's scripted `go test` answer, and the shell
+  has no Python, Perl, Ruby or Node (it answers `command not found`), since it cannot apply a script's edit.
 - Rate limits: a provider's 429 or a gateway 502 is an error, not a fail, and is left out of the score; rerun the
   errored cases of that model with `-case` (a results file records which).
 
