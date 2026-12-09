@@ -114,6 +114,201 @@ func (a *App) Diff(ctx context.Context, r githost.Request) (string, error) {
 	return diff, hideToken(err, token.Value)
 }
 
+// ReviewContext reads a pull request's body, linked issues, conversation comments, review comments, head check runs
+// and mergeable state with the installation's token (issue #2477, row 4).
+func (a *App) ReviewContext(ctx context.Context, r githost.Request) (orchestration.ReviewContext, error) {
+	token, ok, err := a.TokenFor(ctx, r.Repo.Host, r.Repo.Path)
+	if err != nil {
+		return orchestration.ReviewContext{}, err
+	}
+
+	if !ok {
+		return orchestration.ReviewContext{}, orchestration.ErrCannotFollow
+	}
+
+	rc, err := a.client.reviewContext(ctx, token.Value, r.Repo.Path, r.Number)
+
+	return rc, hideToken(err, token.Value)
+}
+
+const reviewContextGraphQL = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      body
+      mergeable
+      mergeStateStatus
+      closingIssuesReferences(first: 10) {
+        nodes { number title body }
+      }
+      comments(last: 50) {
+        nodes { author { login } body }
+      }
+      reviewThreads(last: 50) {
+        nodes {
+          path
+          line
+          comments(first: 10) {
+            nodes { author { login } body }
+          }
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              contexts(first: 100) {
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion }
+                  ... on StatusContext { context state }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
+
+func (c Client) reviewContext(ctx context.Context, token, repo string, number int,
+) (orchestration.ReviewContext, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" {
+		return orchestration.ReviewContext{}, fmt.Errorf("%s is not owner/name", repo)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, gitHubRead)
+	defer cancel()
+
+	var answer struct {
+		Data struct {
+			Repository struct {
+				PullRequest *struct {
+					Body                    string `json:"body"`
+					Mergeable               string `json:"mergeable"`
+					MergeStateStatus        string `json:"mergeStateStatus"`
+					ClosingIssuesReferences struct {
+						Nodes []struct {
+							Number int    `json:"number"`
+							Title  string `json:"title"`
+							Body   string `json:"body"`
+						} `json:"nodes"`
+					} `json:"closingIssuesReferences"`
+					Comments struct {
+						Nodes []struct {
+							Author *struct {
+								Login string `json:"login"`
+							} `json:"author"`
+							Body string `json:"body"`
+						} `json:"nodes"`
+					} `json:"comments"`
+					ReviewThreads struct {
+						Nodes []struct {
+							Path     string `json:"path"`
+							Line     int    `json:"line"`
+							Comments struct {
+								Nodes []struct {
+									Author *struct {
+										Login string `json:"login"`
+									} `json:"author"`
+									Body string `json:"body"`
+								} `json:"nodes"`
+							} `json:"comments"`
+						} `json:"nodes"`
+					} `json:"reviewThreads"`
+					Commits struct {
+						Nodes []struct {
+							Commit struct {
+								StatusCheckRollup *struct {
+									Contexts struct {
+										Nodes []struct {
+											Typename   string `json:"__typename"`
+											Name       string `json:"name"`
+											Status     string `json:"status"`
+											Conclusion string `json:"conclusion"`
+											Context    string `json:"context"`
+											State      string `json:"state"`
+										} `json:"nodes"`
+									} `json:"contexts"`
+								} `json:"statusCheckRollup"`
+							} `json:"commit"`
+						} `json:"nodes"`
+					} `json:"commits"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+
+	reqBody := map[string]any{
+		"query":     reviewContextGraphQL,
+		"variables": map[string]any{"owner": owner, "name": name, "number": number},
+	}
+	if err := c.do(ctx, http.MethodPost, "/graphql", token, reqBody, &answer); err != nil {
+		return orchestration.ReviewContext{}, fmt.Errorf("reading PR context of %s#%d: %w", repo, number, err)
+	}
+
+	pr := answer.Data.Repository.PullRequest
+	if pr == nil {
+		return orchestration.ReviewContext{}, nil
+	}
+
+	out := orchestration.ReviewContext{
+		Body:      pr.Body,
+		Mergeable: pr.Mergeable,
+	}
+	if pr.MergeStateStatus != "" && pr.Mergeable != "" {
+		out.Mergeable = pr.Mergeable + " (" + pr.MergeStateStatus + ")"
+	} else if pr.MergeStateStatus != "" {
+		out.Mergeable = pr.MergeStateStatus
+	}
+
+	for _, issue := range pr.ClosingIssuesReferences.Nodes {
+		out.LinkedIssues = append(out.LinkedIssues, orchestration.ReviewLinkedIssue{
+			Number: issue.Number, Title: issue.Title, Body: issue.Body,
+		})
+	}
+
+	for _, cm := range pr.Comments.Nodes {
+		author := "ghost"
+		if cm.Author != nil && cm.Author.Login != "" {
+			author = cm.Author.Login
+		}
+
+		out.Comments = append(out.Comments, orchestration.ReviewComment{Author: author, Body: cm.Body})
+	}
+
+	for _, th := range pr.ReviewThreads.Nodes {
+		for _, cm := range th.Comments.Nodes {
+			author := "ghost"
+			if cm.Author != nil && cm.Author.Login != "" {
+				author = cm.Author.Login
+			}
+
+			out.ReviewComments = append(out.ReviewComments, orchestration.ReviewComment{
+				Author: author, Path: th.Path, Line: th.Line, Body: cm.Body,
+			})
+		}
+	}
+
+	if len(pr.Commits.Nodes) > 0 && pr.Commits.Nodes[0].Commit.StatusCheckRollup != nil {
+		for _, ch := range pr.Commits.Nodes[0].Commit.StatusCheckRollup.Contexts.Nodes {
+			switch ch.Typename {
+			case "StatusContext":
+				out.Checks = append(out.Checks, orchestration.ReviewCheck{
+					Name: ch.Context, Status: ch.State,
+				})
+			default:
+				out.Checks = append(out.Checks, orchestration.ReviewCheck{
+					Name: ch.Name, Status: ch.Status, Conclusion: ch.Conclusion,
+				})
+			}
+		}
+	}
+
+	return out, nil
+}
+
 // issueComment is a comment of an issue's or pull request's conversation, as GitHub lists it.
 type issueComment struct {
 	ID   int64  `json:"id"`

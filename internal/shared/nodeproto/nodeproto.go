@@ -1078,10 +1078,15 @@ type Offer struct {
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile's limits.memory (issue #1313): the
 	// node makes it the MemoryMax of the worker's scope. Zero: none of its own, only the node's WorkerSlice.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
-	// ReadOnly says the worker reviews a fork's pull request and runs none of its code (issue #2262): Claude Code
-	// gets no shell and no tool that edits, Codex its read-only sandbox, which writes nothing and reaches no
-	// network, and another runtime refuses the offer. Sent only to a node that said ReadOnly at hello.
+	// ReadOnly says the worker reviews a fork's pull request on a public repository and runs none of its code
+	// (issues #2262, #2477): Claude Code keeps its shell with --disallowedTools denying code-running commands and
+	// edit tools; Codex denies them via CODEX_HOME/rules/default.rules and blocks edit tools via hooks.json; any
+	// other runtime refuses the offer. Sent only to a node that said ReadOnly at hello.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// ForkReview says the worker reviews a pull request from a fork, on either a public or private repository
+	// (issue #2477, rows 3 and 6): the node sets GH_TOKEN in the worker's process environment from the read-only
+	// GitHub App token, and never for a worker's own PR review or any other Task.
+	ForkReview bool `json:"fork_review,omitempty"`
 }
 
 // Skill is one skill a worker is given, at one revision; its digest names

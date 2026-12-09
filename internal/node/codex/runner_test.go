@@ -314,7 +314,7 @@ func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
 	assert.NotContains(t, argv, "--sandbox\nread-only")
 
 	codexHome := filepath.Join(g.rt.Home, "conversations", d.Offer.ConversationID, "codex")
-	rulesBytes, err := os.ReadFile(filepath.Join(codexHome, "rules", "default.rules"))
+	rulesBytes, err := os.ReadFile(filepath.Join(codexHome, "rules", "default.rules")) //nolint:gosec // test temp dir
 	require.NoError(t, err, "expected CODEX_HOME/rules/default.rules for read-only review")
 	rules := string(rulesBytes)
 
@@ -334,7 +334,7 @@ func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
 			"expected forbidden rule for %s", pat)
 	}
 
-	hooksBytes, err := os.ReadFile(filepath.Join(codexHome, "hooks.json"))
+	hooksBytes, err := os.ReadFile(filepath.Join(codexHome, "hooks.json")) //nolint:gosec // test temp dir
 	require.NoError(t, err, "expected CODEX_HOME/hooks.json blocking edit tools")
 	assert.Contains(t, string(hooksBytes), "PreToolUse")
 	assert.Contains(t, string(hooksBytes), "apply_patch")
@@ -358,9 +358,9 @@ func TestANonReadOnlyReviewerHasNoDenyRules(t *testing.T) {
 
 	codexHome := filepath.Join(g.rt.Home, "conversations", d.Offer.ConversationID, "codex")
 	_, err := os.Stat(filepath.Join(codexHome, "rules", "default.rules"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(filepath.Join(codexHome, "hooks.json"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 // Scenario: a Codex worker's turn that succeeds. The CLI is pointed at the

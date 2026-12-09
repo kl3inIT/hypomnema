@@ -581,8 +581,8 @@ func TestAReadOnlyReviewHasShellWithDenyList(t *testing.T) {
 	argv := g.file("argv.txt")
 	_, after, ok := strings.Cut(argv, "--disallowedTools ")
 	require.True(t, ok, "expected --disallowedTools in argv: %s", argv)
-	rawDenied, _, _ := strings.Cut(after, " ")
-	denied := strings.Split(rawDenied, ",")
+	rawDenied, _, _ := strings.Cut(after, " --")
+	denied := strings.Split(strings.TrimSpace(rawDenied), ",")
 
 	assert.NotContains(t, denied, "Bash", "a fork's review keeps its shell")
 	assert.NotContains(t, denied, "BashOutput", "a fork's review keeps its shell")

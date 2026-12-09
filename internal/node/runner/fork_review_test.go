@@ -56,9 +56,9 @@ func TestAForkReviewGetsReadOnlyGHTokenNeverLogged(t *testing.T) {
 	gitRun(t, repo, "init", "-q", "-b", "main")
 	gitRun(t, repo, "commit", "-q", "--allow-empty", "-m", "first")
 
-	const secretToken = "ghs_readonly_fork_review_secret_token"
+	const secretToken = "ghs_readonly_fork_review_fixture" //nolint:gosec // G101: test fixture, not a credential
 
-	runOne := func(t *testing.T, readOnly bool) ([]string, string) {
+	runOne := func(t *testing.T, forkReview, readOnly bool) ([]string, string) {
 		t.Helper()
 
 		var logs bytes.Buffer
@@ -82,6 +82,7 @@ func TestAForkReviewGetsReadOnlyGHTokenNeverLogged(t *testing.T) {
 		d := g.dispatch()
 		d.Offer.Profile = "reviewer"
 		d.Offer.GitHubApp = true
+		d.Offer.ForkReview = forkReview
 		d.Offer.ReadOnly = readOnly
 		d.Offer.Repo, d.Offer.RepoHost, d.Offer.RepoKind, d.Offer.Base = "kl3inIT/second-bite", "github.com", "github", "main"
 		g.sup.URL, d.Offer.AgentKey = server.URL, "the-dispatch-key"
@@ -100,10 +101,13 @@ func TestAForkReviewGetsReadOnlyGHTokenNeverLogged(t *testing.T) {
 		return rt.hostEnv, logs.String()
 	}
 
-	forkEnv, _ := runOne(t, true)
-	assert.Contains(t, forkEnv, "GH_TOKEN="+secretToken, "a fork review must receive the read-only token as GH_TOKEN")
+	publicForkEnv, _ := runOne(t, true, true)
+	assert.Contains(t, publicForkEnv, "GH_TOKEN="+secretToken, "a public fork review must receive GH_TOKEN")
 
-	ownReviewEnv, _ := runOne(t, false)
+	privateForkEnv, _ := runOne(t, true, false)
+	assert.Contains(t, privateForkEnv, "GH_TOKEN="+secretToken, "a private fork review must also receive GH_TOKEN")
+
+	ownReviewEnv, _ := runOne(t, false, false)
 	for _, kv := range ownReviewEnv {
 		assert.False(t, strings.HasPrefix(kv, "GH_TOKEN="),
 			"a worker's own PR review must not receive GH_TOKEN directly in its env")

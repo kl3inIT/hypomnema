@@ -518,9 +518,10 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 
 			if pr.State == "open" {
 				err = a.svc.ObserveGitHubReviewHead(ctx, r, orchestration.ReviewHead{
-					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title,
-					Fork: pr.Fork(ev.Repo()), HeadRepo: pr.HeadRepo(),
+					Branch: pr.Head.Ref, SHA: pr.Head.SHA, Base: pr.Base.Ref, Title: pr.Title, Body: pr.Body,
+					Fork: pr.Fork(ev.Repo()), Private: ev.Repository.Private, HeadRepo: pr.HeadRepo(),
 					Diff:    func(ctx context.Context) (string, error) { return a.Diff(ctx, r) },
+					Context: func(ctx context.Context) (orchestration.ReviewContext, error) { return a.ReviewContext(ctx, r) },
 					Current: func(ctx context.Context) (string, error) { return a.currentHead(ctx, r) },
 				})
 			}
