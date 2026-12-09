@@ -202,5 +202,5 @@ func (g *performanceGroups) list(exact bool) []PerformanceGroup {
 // textModel says whether a public model name is a text model's, the ones compared.
 func textModel(model string) bool {
 	return !strings.HasPrefix(model, "web/") && !strings.HasPrefix(model, "audio/") &&
-		!strings.HasPrefix(model, "image/")
+		!strings.HasPrefix(model, ModelImagePrefix) && !strings.HasPrefix(model, ModelVideoPrefix)
 }

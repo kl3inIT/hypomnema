@@ -138,7 +138,9 @@ func TestAGeneratedVideoIsReadByTheBotThatAskedForIt(t *testing.T) {
 	_, _, err = w.svc.Media(ctx, "bot_1", videogen.MediaRef("vgen_aaaaaaaaaaaaaaaaaaaaaaaaaa"), 1<<20)
 	require.ErrorIs(t, err, videogen.ErrNotFound)
 
-	for _, other := range []string{"out/video.mp4", "generated-videos/x/video.mp4", "generated-videos/" + j.ID + "/a.mp4"} {
+	for _, other := range []string{
+		"out/video.mp4", "generated-videos/x/video.mp4", "generated-videos/" + j.ID + "/a.mp4",
+	} {
 		_, ok, err := w.svc.Media(ctx, "bot_1", other, 1<<20)
 		assert.False(t, ok, other)
 		require.NoError(t, err)

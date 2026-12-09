@@ -168,6 +168,8 @@ type Server struct {
 	muse Muse
 	// listening runs listen_search (listening.go); nil: no agent gets it.
 	listening Listening
+	// videoGen makes a Bot's videos (generatevideo.go); nil: no agent gets generate_video.
+	videoGen VideoGeneration
 	// treg runs optional treg_* tools (treg.go, issue #2392); nil or disabled: no agent gets them.
 	treg Treg
 	// device is the phone a node holds (issue #417); nil when the control plane gave none.

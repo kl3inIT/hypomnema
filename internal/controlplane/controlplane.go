@@ -485,7 +485,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	agents.WithBackground(sup)
 
 	// Videos made from a prompt (issue #2474), each written to the usage of the asking chat's key.
-	if media.videoGen, err = openVideoGen(cfg, pool, secrets, gw.gateway, sup, media.ffmpegTools, logger); err != nil {
+	if media.videoGen, err = openVideoGen(cfg, pool, secrets, gw.gateway, sup, svc, media.ffmpegTools,
+		logger); err != nil {
 		return err
 	}
 
@@ -516,7 +517,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithAudio(agentAudio{
 			worker: modelgateway.WorkerAudio{Speech: media.voice, Gateway: gw.gateway, Logger: logger},
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
-		})
+		}).
+		WithVideoGeneration(media.videoGen)
 	if cfg.TregToken != "" {
 		agents.WithTreg(treg.New(treg.Config{Token: cfg.TregToken, Logger: logger}))
 	}
@@ -556,6 +558,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	if bots != nil {
 		runtime.WithFiles(bots)
 	}
+
+	runtime.WithVideos(generatedVideos{svc: media.videoGen})
 
 	larkSettings := larkchannel.NewService(channels.NewService(channelData, secrets, runtime))
 	zaloSettings := zalochannel.NewService(channels.NewService(channelData, secrets, runtime), zaloChannel)

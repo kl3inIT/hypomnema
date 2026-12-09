@@ -9,8 +9,10 @@ package videogen
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -214,6 +217,8 @@ type Job struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	FinishedAt       time.Time
+	// Repeat says Generate answered with an open job of the same chat that asks for the same, rather than a new one.
+	Repeat bool
 }
 
 // Done says whether the job has ended.
@@ -261,6 +266,9 @@ type Config struct {
 	MaxPollFailures int
 	// Client asks the provider and downloads the videos; nil: one of its own.
 	Client *http.Client
+	// OnDone is called once a job has ended, succeeded or failed, once per job: only the poll whose write ended it
+	// calls it. nil: none.
+	OnDone func(ctx context.Context, j Job)
 	Clock  platform.Clock
 	Logger *slog.Logger
 }
@@ -390,6 +398,12 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 		return Job{}, err
 	}
 
+	hash := requestHash(req)
+
+	if open, ok, err := s.openRequest(ctx, req.ChatID, hash); err != nil || ok {
+		return open, err
+	}
+
 	set, err := s.settings(ctx)
 	if err != nil {
 		return Job{}, err
@@ -448,7 +462,7 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		return q.InsertGeneration(ctx, store.InsertGenerationParams{
 			ID: id, Provider: provider, Model: model, Prompt: req.Prompt, Params: string(raw), TaskID: task,
-			KeyName: key, RequestedBy: req.By, ChatID: req.ChatID, GatewayKeyID: keyID,
+			KeyName: key, RequestedBy: req.By, ChatID: req.ChatID, GatewayKeyID: keyID, RequestHash: hash,
 			ExpiresAt: now + defaultExpiresAfter.Milliseconds(), Now: now,
 		})
 	})
@@ -461,6 +475,56 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 		slog.String("task", task), slog.String("key", key))
 
 	return s.Get(ctx, id)
+}
+
+// requestHash names what a request asks for: everything the provider is sent, the images by their bytes' hash.
+func requestHash(req Request) string {
+	h := sha256.New()
+
+	field := func(v string) { _, _ = fmt.Fprintf(h, "%d:%s;", len(v), v) }
+
+	audio := ""
+	if req.Audio != nil {
+		audio = strconv.FormatBool(*req.Audio)
+	}
+
+	for _, v := range []string{req.Prompt, req.Provider, strconv.Itoa(req.Duration), req.Resolution, req.Ratio, audio} {
+		field(v)
+	}
+
+	for _, img := range req.Images {
+		sum := sha256.Sum256(img.Data)
+		field(img.Role)
+		field(img.MIME)
+		field(hex.EncodeToString(sum[:]))
+	}
+
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// openRequest is the open job of a chat that asks for the same request (issue #2474, row 4), as OpenClaw's duplicate
+// guard answers a session's task of the same request key (src/agents/tools/video-generate-tool.ts:420): a model that
+// calls the tool again while its video is made does not pay for a second one. A request of no chat has none.
+func (s *Service) openRequest(ctx context.Context, chatID, hash string) (Job, bool, error) {
+	if chatID == "" {
+		return Job{}, false, nil
+	}
+
+	row, err := store.New(s.db).OpenGenerationOfRequest(ctx, store.OpenGenerationOfRequestParams{
+		ChatID: chatID, RequestHash: hash,
+	})
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return Job{}, false, nil
+	case err != nil:
+		return Job{}, false, fmt.Errorf("reading the chat's open video requests: %w", err)
+	}
+
+	j := jobOf(row)
+	j.Repeat = true
+
+	return j, true, nil
 }
 
 // submit asks each key in turn until one takes the request: the next on a refusal of the key (401, 403, 429), as the
