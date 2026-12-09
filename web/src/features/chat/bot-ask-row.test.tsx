@@ -254,6 +254,50 @@ describe("a Bot's question notice in the asked Bot's main chat", () => {
     expect(put).toHaveBeenCalledTimes(1)
   })
 
+  test("pending forwarded, then answered, can forward again", async () => {
+    const put = vi.fn<(text: string) => void>()
+    const view = (m: ChatMessage) => {
+      const items = chatItems(chatReducer(emptyChat, { type: "message", message: m }))
+      return (
+        <ComposerPutContext value={put}>
+          <ChatItemView item={items[0]!} working={false} botName="Bao" />
+        </ComposerPutContext>
+      )
+    }
+    const { rerender } = render(view(notice("pending")))
+
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    expect(screen.getByRole("button", { name: "Forwarded" })).toBeDisabled()
+
+    rerender(view(notice("answered", "1,204 orders")))
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    expect(put).toHaveBeenLastCalledWith(
+      "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
+    )
+  })
+
+  test("draws no action row when nothing is in it", () => {
+    mainChat.current = "cht_other"
+    try {
+      const put = vi.fn<(text: string) => void>()
+      const n = notice("pending")
+      const items = chatItems(
+        chatReducer(emptyChat, {
+          type: "message",
+          message: { ...n, bot_ask: { ...n.bot_ask!, work_chat: "" } },
+        }),
+      )
+      const { container } = render(
+        <ComposerPutContext value={put}>
+          <ChatItemView item={items[0]!} working={false} botName="Bao" />
+        </ComposerPutContext>,
+      )
+      expect(container.querySelector("div.flex-wrap")).toBeNull()
+    } finally {
+      mainChat.current = "cht_main"
+    }
+  })
+
   test("has no button in a chat that is no longer the Bot's main chat", () => {
     mainChat.current = "cht_other"
     try {
