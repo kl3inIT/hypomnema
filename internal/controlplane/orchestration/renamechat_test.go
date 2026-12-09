@@ -35,7 +35,12 @@ func TestTheOwnerRenamesAChat(t *testing.T) {
 	require.NoError(t, err, "80 characters, not 80 bytes")
 	assert.Equal(t, exact, renamed.Title)
 
-	for _, bad := range []string{"", "  \n ", strings.Repeat("a", MaxChatTitle+1), "Lark: Ann", "lark: Ann", "Routine digest", "ROUTINE digest", "Chat"} {
+	refused := []string{
+		"", "  \n ", strings.Repeat("a", MaxChatTitle+1), "Lark: Ann", "lark: Ann", "Routine digest", "ROUTINE digest",
+		"Chat",
+	}
+
+	for _, bad := range refused {
 		_, err = rename(w.s, ctx, c.ID, bad)
 		require.ErrorIs(t, err, ErrInvalid, "title %q", bad)
 	}
