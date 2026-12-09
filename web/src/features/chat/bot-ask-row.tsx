@@ -1,5 +1,5 @@
-import { useState } from "react"
 import { Link } from "@tanstack/react-router"
+import { useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 import { useComposerPut } from "./composer-put-context"
+import { useOverflow } from "./use-overflow"
 import { WorkLogBlock, WorkLogRow } from "./work-log"
 
 // A Bot's question to another Bot, kept in the chat as a row (issue #2250): in the asking chat it says whom was
@@ -61,6 +62,8 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
   // forward: the link goes on to the work chat; otherwise it goes back to the asking chat.
   const forward = asking || notice
   const LinkIcon = forward ? ArrowRight : ArrowLeft
+  const [open, setOpen] = useState(false)
+  const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
   return (
     <WorkLogBlock>
@@ -79,7 +82,11 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             />
           }
           label={
-            <span className="line-clamp-2 break-words" title={ask.question}>
+            <span
+              ref={ref}
+              className={cn("break-words select-text", !open && "line-clamp-2")}
+              title={open ? undefined : ask.question}
+            >
               <span className="font-medium">{label}:</span>
               <span className="ms-1.5 text-foreground/80">{ask.question}</span>
             </span>
@@ -91,8 +98,18 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
             </span>
           }
         >
-          {(linkTo || (notice && put)) && (
+          {(linkTo || overflows || open || (notice && put)) && (
             <div className="ms-7.5 flex flex-wrap items-center gap-1 pb-1">
+              {(overflows || open) && (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpen(!open)}
+                  className="rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {open ? "Show less" : "Show more"}
+                </button>
+              )}
               {linkTo && (
                 <Link
                   to="/chats/$chatId"

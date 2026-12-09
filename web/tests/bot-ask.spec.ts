@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 
+import { fullToolAccess, toolFamilies } from "./fixtures/tools.js"
 import { shot } from "./shot.js"
 
 // A Bot's question to another Bot (issue #2250, part 3), against a fake client API: the asking chat shows a row for
@@ -19,6 +20,11 @@ const bot = (id: string, position: number) => ({
   memory_limit: 2200,
   skills: [],
   skills_off: [],
+  fallbacks: [],
+  preset: "full",
+  tool_access: fullToolAccess,
+  tool_display: "on",
+  guaranteed_dispatches: 4,
   tools: [],
   tools_off: [],
   connections: { limited: false, names: [] },
@@ -147,8 +153,19 @@ const financeLines = [
   },
 ]
 
-async function fakeServer(page: Page) {
-  const bots = [bot("coordinator", 0), bot("analyst", 1), bot("finance", 2)]
+async function fakeServer(
+  page: Page,
+  extra: {
+    lines?: Record<string, object[]>
+    chats?: { id: string; bot: string }[]
+    botsDelay?: number
+    names?: Record<string, string>
+  } = {},
+) {
+  const bots = [bot("coordinator", 0), bot("analyst", 1), bot("finance", 2)].map((b) => ({
+    ...b,
+    name: extra.names?.[b.id] ?? b.name,
+  }))
   const chats = [
     chat("cht_coordinator", "coordinator", "Plans"),
     chat("cht_analyst", "analyst", "Monthly summary"),
@@ -156,11 +173,13 @@ async function fakeServer(page: Page) {
     chat("cht_work_3", "finance", "Asked by Analyst: How many invoices are overdue?", {
       work: true,
     }),
+    ...(extra.chats ?? []),
   ]
   const linesOf: Record<string, object[]> = {
     cht_analyst: analystLines,
     cht_work_3: workLines,
     cht_finance: financeLines,
+    ...extra.lines,
   }
 
   await page.route("**/api/v1/**", async (route) => {
@@ -185,21 +204,60 @@ async function fakeServer(page: Page) {
       return json({ data: [], next_after: 0, has_more: false })
     if (open && path === `/chats/${open.id}`) return json(open)
 
+    const lookOf = /^\/bots\/([^/]+)\/look-around$/.exec(path)
+    if (lookOf) {
+      return json({
+        bot_id: lookOf[1],
+        on: false,
+        every: "4h",
+        focus: "",
+        zone: "",
+        zone_used: "UTC",
+        stored: false,
+        looks: [],
+      })
+    }
+    const one = /^\/bots\/([^/]+)$/.exec(path)
+    if (one) {
+      const found = bots.find((b) => b.id === one[1])
+
+      return found ? json(found) : json({ code: "not_found", message: "not found" }, 404)
+    }
+
     switch (path) {
       case "/me":
         return json({ id: "usr_1", name: "admin", kind: "owner" })
       case "/push/subscriptions":
         return json({ public_key: "BKey", data: [] })
-      case "/chats":
-        return json({ data: chats })
+      case "/chats": {
+        const of = new URL(route.request().url()).searchParams.get("bot")
+
+        return json({ data: of ? chats.filter((c) => c.bot === of) : chats })
+      }
       case "/bots":
+        if (extra.botsDelay) await new Promise((r) => setTimeout(r, extra.botsDelay))
+
         return json({ data: bots })
+      case "/tools":
+        return json({ data: toolFamilies })
       case "/events/stream":
         return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
       case "/tasks":
         return json({ data: [], runs: [], after: 0 })
-      default:
+      case "/questions":
+      case "/approvals":
+      case "/routines":
+      case "/channels/lark":
+      case "/departments":
+      case "/hosts":
+      case "/integrations":
+      case "/models":
+      case "/nodes":
+      case "/profiles":
+      case "/skills":
         return json({ data: [] })
+      default:
+        return json({ code: "not_found", message: "not found" }, 404)
     }
   })
 }
@@ -377,6 +435,92 @@ test("a long question is clamped in the ask row", async ({ page }) => {
   await shot(page, "bot-ask-long-question")
 })
 
+// Scenario (issue #2454): a question cut at two lines and a notice cut at one open in full from a toggle beside the
+// text, which stays selectable; a short notice has no toggle; the Bot's page lists its work chats as Consult.
+test("a cut question and notice open in full and their text stays selectable", async ({ page }) => {
+  const longQuestion =
+    "Can you break down November revenue by region, compare it against the revised Q4 forecast, list every overdue enterprise invoice above 50 million VND, note which customers asked for payment-term extensions this week, and flag any credit memos still waiting on finance sign-off before the board packet goes out?"
+  const longError =
+    "Model call failed: 429 rate limit reached for the subscription, retry after 3600 seconds; the request used 48213 tokens of the 40000 allowed per minute and was not queued"
+  const notice = (seq: number, kind: string, text: string) => ({
+    seq,
+    chat_id: "cht_analyst",
+    role: "system",
+    kind,
+    text,
+    display_text: text,
+    created_at: ago(40 - seq),
+  })
+  await fakeServer(page, {
+    lines: {
+      cht_analyst: [
+        analystLines[0]!,
+        {
+          ...notice(2, "wake", `Asked Finance: ${longQuestion}`),
+          bot_ask: askCard(
+            { id: "ask_long", state: "pending", question: longQuestion },
+            "cht_work_3",
+          ),
+        },
+        notice(3, "failed", longError),
+        notice(4, "wake", "Finance answered: 31 invoices"),
+      ],
+    },
+  })
+  await page.goto("/chats/cht_analyst")
+
+  const row = page.getByRole("note", { name: "Asked Finance: waiting" })
+  const question = row.getByTitle(longQuestion)
+  const clampedHeight = (await question.boundingBox())!.height
+  await shot(page, "bot-ask-collapsed")
+
+  // The text is not inside a button, so a drag over it selects it.
+  await expect(row.locator("button", { has: question })).toHaveCount(0)
+  await question.dblclick()
+  expect(
+    await page.evaluate<number>('(document.getSelection()?.toString() ?? "").length'),
+  ).toBeGreaterThan(0)
+
+  await row.getByRole("button", { name: "Show more" }).click()
+  await expect(row.getByRole("button", { name: "Show less" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  )
+  expect((await row.getByText(longQuestion).boundingBox())!.height).toBeGreaterThan(clampedHeight)
+  await shot(page, "bot-ask-expanded")
+  await row.getByRole("button", { name: "Show less" }).click()
+  await expect(row.getByRole("button", { name: "Show more" })).toBeVisible()
+
+  const failed = page.getByRole("note", { name: "Notice" })
+  const detail = failed.getByText("429 rate limit", { exact: false })
+  await expect(failed.locator("button", { has: detail })).toHaveCount(0)
+  await detail.dblclick()
+  expect(
+    await page.evaluate<number>('(document.getSelection()?.toString() ?? "").length'),
+  ).toBeGreaterThan(0)
+  const cut = (await detail.boundingBox())!.height
+  await failed.getByRole("button", { name: "Show the whole notice" }).click()
+  expect((await detail.boundingBox())!.height).toBeGreaterThan(cut)
+  await failed.scrollIntoViewIfNeeded()
+  await shot(page, "bot-notice-expanded")
+
+  const short = page.getByRole("note", { name: "Update from the control plane" })
+  await expect(short).toContainText("31 invoices")
+  await expect(short.getByRole("button")).toHaveCount(0)
+})
+
+test("the Bot's page lists its work chats as Consult, apart from Other chats", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/bots/finance")
+
+  const consult = page.getByRole("list", { name: "Consult" })
+  await expect(consult).toContainText("Asked by Analyst: How many invoices are overdue?")
+  await expect(page.getByRole("heading", { name: "Consult" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Other chats" })).toHaveCount(0)
+  await page.getByRole("heading", { name: "Consult" }).scrollIntoViewIfNeeded()
+  await shot(page, "bot-consult-chats")
+})
+
 // Scenario (issue #2454): the asked Bot's main chat shows who asked it what, links the chat it answers in, and
 // "Forward to the main chat" puts the question and the answer in the composer, unsent, for the owner to send.
 test("the asked Bot's main chat shows the ask and forwards it to the composer", async ({
@@ -399,4 +543,41 @@ test("the asked Bot's main chat shows the ask and forwards it to the composer", 
     "Analyst asked Finance: What was the revenue in November?\n\nFinance's answer: 1.2 billion VND",
   )
   await shot(page, "bot-ask-forwarded")
+})
+
+// Scenario (issue #2454): the Bots are read after the chat's lines, so the row first names a Bot by its id and later by
+// its long name; the question then runs past two lines and gets its toggle.
+test("a question that grows when the Bot names arrive gets its Show more", async ({ page }) => {
+  const longName = `Finance ${"desk ".repeat(50)}`.trim()
+  // Two lines with the id, so the clamped box keeps its height when the long name pushes the text past them.
+  const wide = (page.viewportSize()?.width ?? 0) > 600
+  const question = wide
+    ? "What was the revenue in November, by region, against the revised Q4 forecast, and which invoices are still open?"
+    : "What was the November revenue, by region, against the plan?"
+  await fakeServer(page, {
+    botsDelay: 4000,
+    names: { finance: longName },
+    lines: {
+      cht_analyst: [
+        {
+          seq: 2,
+          chat_id: "cht_analyst",
+          role: "system",
+          kind: "wake",
+          text: `Asked finance: ${question}`,
+          display_text: `Asked finance: ${question}`,
+          bot_ask: askCard({ id: "ask_late", state: "pending", question }, "cht_work_3"),
+          created_at: ago(30),
+        },
+      ],
+    },
+  })
+  await page.goto("/chats/cht_analyst")
+
+  const row = page.getByRole("note", { name: /^Asked .*: waiting$/ })
+  await expect(row).toContainText(question)
+  await expect(row).not.toContainText("desk")
+  await expect(row.getByRole("button", { name: "Show more" })).toHaveCount(0)
+  await expect(row).toContainText("desk", { timeout: 15_000 })
+  await expect(row.getByRole("button", { name: "Show more" })).toBeVisible()
 })
