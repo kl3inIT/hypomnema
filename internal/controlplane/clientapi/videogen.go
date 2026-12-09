@@ -112,7 +112,7 @@ func (s *Server) GenerateVideo(ctx context.Context, req openapi.GenerateVideoReq
 		return nil, videoGenerationError(err)
 	}
 
-	return openapi.GenerateVideo201JSONResponse(videoGenerationOf(j)), nil
+	return openapi.GenerateVideo201JSONResponse(s.videoGenerationOf(ctx, j)), nil
 }
 
 // GetVideoGeneration answers a generated video.
@@ -127,7 +127,7 @@ func (s *Server) GetVideoGeneration(ctx context.Context, req openapi.GetVideoGen
 		return nil, videoGenerationError(err)
 	}
 
-	return openapi.GetVideoGeneration200JSONResponse(videoGenerationOf(j)), nil
+	return openapi.GetVideoGeneration200JSONResponse(s.videoGenerationOf(ctx, j)), nil
 }
 
 // ReadVideoGenerationFile serves a generated video's MP4, with ranges.
@@ -175,11 +175,24 @@ func (t generatedThumbnail) VisitReadVideoGenerationThumbnailResponse(w http.Res
 	return serveFile(w, t.path, "", "image/jpeg", "")
 }
 
-func videoGenerationOf(j videogen.Job) openapi.VideoGeneration {
+func (s *Server) requestedByName(ctx context.Context, by string) string {
+	if by == "" || s.svc == nil {
+		return by
+	}
+
+	if b, err := s.svc.GetBot(ctx, by); err == nil && b.Name != "" {
+		return b.Name
+	}
+
+	return by
+}
+
+func (s *Server) videoGenerationOf(ctx context.Context, j videogen.Job) openapi.VideoGeneration {
 	out := openapi.VideoGeneration{
 		Id: j.ID, State: openapi.VideoGenerationState(j.State), Provider: openapi.VideoProvider(j.Provider),
-		Model: j.Model, Prompt: j.Prompt, Audio: j.Params.Audio, TaskId: j.TaskID, RequestedBy: j.By,
-		ChatId: opt(j.ChatID), Error: opt(j.Error), PollFailures: j.PollFailures, ExpiresAt: j.ExpiresAt,
+		Model: j.Model, Prompt: j.Prompt, Audio: j.Params.Audio, TaskId: j.TaskID,
+		RequestedBy: s.requestedByName(ctx, j.By),
+		ChatId:      opt(j.ChatID), Error: opt(j.Error), PollFailures: j.PollFailures, ExpiresAt: j.ExpiresAt,
 		Seed: j.Seed, CompletionTokens: j.CompletionTokens, VideoResolution: opt(j.Resolution),
 		VideoRatio: opt(j.Ratio), FileBytes: j.FileBytes, Thumbnail: j.Thumbnail, CreatedAt: j.CreatedAt,
 		UpdatedAt: j.UpdatedAt, FinishedAt: timePtr(j.FinishedAt), Resolution: opt(j.Params.Resolution),

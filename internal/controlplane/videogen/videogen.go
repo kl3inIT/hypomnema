@@ -298,8 +298,7 @@ type Service struct {
 }
 
 type requestLock struct {
-	sync.Mutex
-
+	sem     chan struct{}
 	holders int
 }
 
@@ -410,7 +409,12 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 	hash := requestHash(req)
 
 	if req.ChatID != "" {
-		defer s.hold(req.ChatID + "\x00" + hash)()
+		release, err := s.hold(ctx, req.ChatID+"\x00"+hash)
+		if err != nil {
+			return Job{}, err
+		}
+
+		defer release()
 	}
 
 	if open, ok, err := s.openRequest(ctx, req.ChatID, hash); err != nil || ok {
@@ -515,30 +519,42 @@ func requestHash(req Request) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// hold takes the lock of a chat's request and returns its release.
-func (s *Service) hold(key string) func() {
+// hold takes the lock of a chat's request and returns its release, stopping if ctx ends while waiting.
+func (s *Service) hold(ctx context.Context, key string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	s.mu.Lock()
 
 	l := s.asking[key]
 	if l == nil {
-		l = &requestLock{}
+		l = &requestLock{sem: make(chan struct{}, 1)}
 		s.asking[key] = l
 	}
 
 	l.holders++
 	s.mu.Unlock()
 
-	l.Lock()
-
-	return func() {
-		l.Unlock()
-
+	release := func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
 		if l.holders--; l.holders == 0 {
 			delete(s.asking, key)
 		}
+	}
+
+	select {
+	case l.sem <- struct{}{}:
+		return func() {
+			<-l.sem
+			release()
+		}, nil
+	case <-ctx.Done():
+		release()
+
+		return nil, ctx.Err()
 	}
 }
 
