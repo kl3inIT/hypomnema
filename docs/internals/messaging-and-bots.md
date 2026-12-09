@@ -199,6 +199,10 @@ Routines, Inbox workflows, and media/meeting pipelines.
   (`request_hash`). When a job ends, `OnDone` wakes the asking chat with one line (`orchestration.WakeChat`); a done
   video's line carries `MEDIA:generated-videos/<id>/video.mp4`, which the Channels send for the Bot that asked
   (`channels.Videos`), within the same 30 MB envelope as a folder's file. The web chat does not resolve that
-  reference.
+  reference. A capability table per model (`capabilities.go`) refuses, before Ark is asked, a resolution,
+  duration, sound, seed or first frame the model does not take; a model it does not know (an `ep-…` id) takes
+  everything and has no price. The seed asked is kept in `params`, beside the `seed` column Ark answers. The
+  Studio's "Make a video" form reads the table from `GET /gateway/video` and estimates tokens as width × height ×
+  24 × seconds / 1024.
 - **Muse (`internal/controlplane/muse`).** Drives `muse.ai` accounts inside control-plane-owned browser contexts
   (`browser`) with its own `muse.db` and media directory, isolated from agent browser sessions.

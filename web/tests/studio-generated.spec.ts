@@ -219,7 +219,7 @@ test("the Studio lists the generated videos and plays one", async ({ page }) => 
     "Queued",
   )
   await expect(page.getByRole("article", { name: "A crowd at a concert" })).toContainText(
-    "the video may contain sensitive content",
+    "Moderation refused the video",
   )
 
   await chooseKind(page, "Generated")
@@ -261,7 +261,7 @@ test("a generated video queued, running or failed says where it stands", async (
 
   await page.goto("/studio/generated/vgen_failed")
   const alert = page.getByRole("alert")
-  await expect(alert).toContainText("The video was not made")
+  await expect(alert).toContainText("Moderation refused the video")
   await expect(alert).toContainText("the video may contain sensitive content")
   await shot(page, "generated-failed")
 })

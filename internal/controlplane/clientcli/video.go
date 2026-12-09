@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ func videoGenerateFlags(fs *flag.FlagSet) {
 	fs.String("resolution", "", "480p, 720p or 1080p (default: the model's)")
 	fs.String("ratio", "", "16:9, 9:16, 4:3, 3:4, 1:1, 21:9 or adaptive (default: the model's)")
 	fs.String("audio", "", "on or off: whether it has a sound track (default: the model's)")
+	fs.String("seed", "", "0 to 2147483647: the same seed and request make the same video (default: a random one)")
 	fs.Var(&listFlag{}, "image", "a reference image, [role=]file, the role first_frame, last_frame or "+
 		"reference_image; a single image without a role is the first frame; give it once an image (up to 9)")
 	fs.String("provider", "", "ask only this provider: seedance (default: the first in the owner's order)")
@@ -93,6 +95,15 @@ func videoGenerate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	body := openapi.VideoGenerationRequest{Prompt: strings.Join(fs.Args(), " "), Audio: audio}
+
+	if v := str(fs, "seed"); v != "" {
+		seed, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%w: --seed is a whole number, 0 to 2147483647", ErrUsage)
+		}
+
+		body.Seed = &seed
+	}
 
 	if d := number(fs, "duration"); d != 0 {
 		body.Duration = &d

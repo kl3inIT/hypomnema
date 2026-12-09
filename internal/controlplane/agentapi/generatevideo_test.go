@@ -111,7 +111,7 @@ func TestABotsGenerateVideoReturnsTheJobAndARepeatTheOpenOne(t *testing.T) {
 	}
 
 	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG frame"))
-	args := `{"prompt":"a cat surfing","duration":5,"resolution":"720p","ratio":"16:9","audio":true,` +
+	args := `{"prompt":"a cat surfing","duration":5,"resolution":"720p","ratio":"adaptive","audio":true,` +
 		`"images":[{"mime_type":"image/png","data":"` + png + `"}]}`
 
 	status, text, isError := w.use(pi, agenttool.ToolGenerateVideo, args)

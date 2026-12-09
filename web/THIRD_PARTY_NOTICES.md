@@ -80,6 +80,8 @@ Each adapted file names its source.
 - The OpenRouter, Qoder, Perplexity, Nvidia, Tencent Hunyuan and TypeSafe AI marks there are LobeHub's mono icons too
   (@lobehub/icons 6.21.0, commit 5034719d101444e1e5931831bdc1a858c9111f8a), under the same license. Each mark
   belongs to its brand.
+- ByteDance's mark there is LobeHub's colour icon (src/ByteDance/components/Color.tsx of the same release), under
+  the same license. It belongs to its brand.
 - Apache Superset's mark there is the path of Simple Icons (https://github.com/simple-icons/simple-icons,
   icons/apachesuperset.svg), CC0 1.0. Apache Superset and its logo are trademarks of The Apache Software
   Foundation.

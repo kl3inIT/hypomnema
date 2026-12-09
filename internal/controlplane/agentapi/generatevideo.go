@@ -51,7 +51,9 @@ func videoTool() agenttool.BrowserTool {
 			`"duration":{"type":"integer","minimum":2,"maximum":12,"description":"Seconds; the model's default when ` +
 			`left out."},` +
 			`"resolution":{"type":"string","enum":["480p","720p","1080p"]},` +
-			`"ratio":{"type":"string","enum":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"]},` +
+			`"ratio":{"type":"string","enum":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"description":` +
+			`"The model's default when left out. With a first or last frame, leave it out or adaptive: Seedance 2.5 ` +
+			`keeps the frame's ratio."},` +
 			`"audio":{"type":"boolean","description":"Make a sound track; the model's default when left out."},` +
 			`"images":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,` +
 			`"properties":{"path":{"type":"string","minLength":1,"description":"An image file on this machine, ` +

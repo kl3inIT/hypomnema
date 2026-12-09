@@ -81,6 +81,9 @@ const (
 	MaxImageBytes = 10 << 20
 	// MaxModel bounds a model's name or endpoint id.
 	MaxModel = 100
+	// MaxSeed bounds a seed: Ark takes 0 to 2^31-1, and -1 for a random one, which is a request without a seed
+	// (ComfyUI comfy_api_nodes/apis/bytedance.py:124).
+	MaxSeed = 1<<31 - 1
 	// maxVideoBytes bounds a downloaded video: a 12 s 1080p clip is tens of megabytes.
 	maxVideoBytes = 512 << 20
 	// defaultExpiresAfter is how long Ark keeps a task running when the request names none (Ark's
@@ -166,7 +169,9 @@ type Request struct {
 	Resolution string
 	Ratio      string
 	// Audio asks for a sound track; nil: the model's default.
-	Audio  *bool
+	Audio *bool
+	// Seed makes the same request make the same video; nil: a random one.
+	Seed   *int64
 	Images []Image
 	// By is who asks: "owner", or a Bot's id; ChatID the chat that asks, empty for none.
 	By     string
@@ -179,6 +184,7 @@ type Params struct {
 	Resolution string       `json:"resolution,omitempty"`
 	Ratio      string       `json:"ratio,omitempty"`
 	Audio      *bool        `json:"audio,omitempty"`
+	Seed       *int64       `json:"seed,omitempty"`
 	Images     []ImageParam `json:"images,omitempty"`
 }
 
@@ -378,6 +384,8 @@ func check(req Request) (Request, error) {
 		return req, fmt.Errorf("%w: the resolution is %s", ErrInvalid, strings.Join(Resolutions, ", "))
 	case req.Ratio != "" && !slices.Contains(Ratios, req.Ratio):
 		return req, fmt.Errorf("%w: the ratio is %s", ErrInvalid, strings.Join(Ratios, ", "))
+	case req.Seed != nil && (*req.Seed < 0 || *req.Seed > MaxSeed):
+		return req, fmt.Errorf("%w: a seed is 0 to %d; leave it out for a random one", ErrInvalid, MaxSeed)
 	case len(req.Images) > MaxImages:
 		return req, fmt.Errorf("%w: at most %d reference images", ErrInvalid, MaxImages)
 	case req.By == "":
@@ -451,6 +459,10 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 	}
 
 	model := set.Model(provider)
+	if err := CapabilitiesOf(model).refuse(model, req); err != nil {
+		return Job{}, err
+	}
+
 	keyID, _ := s.keyOf(ctx, req.ChatID)
 	start := s.cfg.Clock.Now()
 
@@ -464,7 +476,9 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 		return Job{}, err
 	}
 
-	params := Params{Duration: req.Duration, Resolution: req.Resolution, Ratio: req.Ratio, Audio: req.Audio}
+	params := Params{
+		Duration: req.Duration, Resolution: req.Resolution, Ratio: req.Ratio, Audio: req.Audio, Seed: req.Seed,
+	}
 	for _, img := range req.Images {
 		params.Images = append(params.Images, ImageParam{Role: img.Role, MIME: img.MIME, Bytes: len(img.Data)})
 	}
@@ -507,6 +521,11 @@ func requestHash(req Request) string {
 
 	for _, v := range []string{req.Prompt, req.Provider, strconv.Itoa(req.Duration), req.Resolution, req.Ratio, audio} {
 		field(v)
+	}
+
+	// A seed is named only when asked, so the open requests kept before seeds keep their names.
+	if req.Seed != nil {
+		field("seed=" + strconv.FormatInt(*req.Seed, 10))
 	}
 
 	for _, img := range req.Images {

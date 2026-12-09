@@ -1381,6 +1381,47 @@ export type VideoProviderLink = {
    * Its keys, in the order a request asks them now.
    */
   keys: Array<VideoKey>;
+  capabilities: VideoModelCapabilities;
+};
+
+/**
+ * What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+ */
+export type VideoModelCapabilities = {
+  /**
+   * The model's name for people, such as Seedance 2.5; the model when unknown.
+   */
+  name: string;
+  known: boolean;
+  resolutions: Array<VideoResolution>;
+  ratios: Array<VideoRatio>;
+  /**
+   * The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
+   */
+  frame_ratios: Array<VideoRatio>;
+  min_duration: number;
+  max_duration: number;
+  /**
+   * Whether it makes a sound track.
+   */
+  audio: boolean;
+  /**
+   * Whether it takes a seed.
+   */
+  seed: boolean;
+  /**
+   * Whether it starts from an image.
+   */
+  first_frame: boolean;
+  /**
+   * Dollars a million output tokens cost at each resolution, where the price is known; a second of video is width × height × 24 / 1024 tokens.
+   */
+  prices: Array<VideoPrice>;
+};
+
+export type VideoPrice = {
+  resolution: VideoResolution;
+  usd_per_million_tokens: number;
 };
 
 export type VideoKey = {
@@ -1451,6 +1492,10 @@ export type VideoGenerationRequest = {
    * Whether it has a sound track; the model's default when left out.
    */
   audio?: boolean;
+  /**
+   * The same seed and request make the same video; a random one when left out.
+   */
+  seed?: number;
   images?: Array<VideoImageInput>;
 };
 
@@ -1510,11 +1555,22 @@ export type VideoGeneration = {
    * When the provider gives it up.
    */
   expires_at: string;
+  /**
+   * The seed asked for; absent for a random one.
+   */
+  requested_seed?: number;
+  /**
+   * The seed the provider made it with.
+   */
   seed?: number;
   /**
    * What the provider billed.
    */
   completion_tokens: number;
+  /**
+   * What the tokens billed cost in dollars, where the model's price is known.
+   */
+  cost_usd?: number;
   /**
    * The video's length
    */
@@ -4065,6 +4121,10 @@ export type StudioItem = {
    * A generated video's model: a model's name or an Ark endpoint id.
    */
   model?: string;
+  /**
+   * The tokens a generated video's provider billed, once it ended.
+   */
+  tokens?: number;
   /**
    * Why a generated video failed.
    */

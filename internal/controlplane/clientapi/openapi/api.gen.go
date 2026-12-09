@@ -10650,6 +10650,9 @@ type StudioItem struct {
 
 	// Title A take's or a video's title; a generated video's prompt.
 	Title string `json:"title"`
+
+	// Tokens The tokens a generated video's provider billed, once it ended.
+	Tokens *int64 `json:"tokens,omitempty"`
 }
 
 // StudioItemKind defines model for StudioItem.Kind.
@@ -11681,8 +11684,11 @@ type VideoGeneration struct {
 	ChatId *string `json:"chat_id,omitempty"`
 
 	// CompletionTokens What the provider billed.
-	CompletionTokens int64     `json:"completion_tokens"`
-	CreatedAt        time.Time `json:"created_at"`
+	CompletionTokens int64 `json:"completion_tokens"`
+
+	// CostUsd What the tokens billed cost in dollars, where the model's price is known.
+	CostUsd   *float64  `json:"cost_usd,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 
 	// Duration The seconds asked for.
 	Duration *int `json:"duration,omitempty"`
@@ -11713,10 +11719,15 @@ type VideoGeneration struct {
 	// RequestedBy The owner
 	RequestedBy string `json:"requested_by"`
 
+	// RequestedSeed The seed asked for; absent for a random one.
+	RequestedSeed *int64 `json:"requested_seed,omitempty"`
+
 	// Resolution The resolution asked for.
-	Resolution *string              `json:"resolution,omitempty"`
-	Seed       *int64               `json:"seed,omitempty"`
-	State      VideoGenerationState `json:"state"`
+	Resolution *string `json:"resolution,omitempty"`
+
+	// Seed The seed the provider made it with.
+	Seed  *int64               `json:"seed,omitempty"`
+	State VideoGenerationState `json:"state"`
 
 	// TaskId The provider's task.
 	TaskId string `json:"task_id"`
@@ -11755,6 +11766,9 @@ type VideoGenerationRequest struct {
 	Provider   *VideoProvider     `json:"provider,omitempty"`
 	Ratio      *VideoRatio        `json:"ratio,omitempty"`
 	Resolution *VideoResolution   `json:"resolution,omitempty"`
+
+	// Seed The same seed and request make the same video; a random one when left out.
+	Seed *int64 `json:"seed,omitempty"`
 }
 
 // VideoImageInput defines model for VideoImageInput.
@@ -11864,6 +11878,32 @@ type VideoMake struct {
 	Voice *string `json:"voice,omitempty"`
 }
 
+// VideoModelCapabilities What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+type VideoModelCapabilities struct {
+	// Audio Whether it makes a sound track.
+	Audio bool `json:"audio"`
+
+	// FirstFrame Whether it starts from an image.
+	FirstFrame bool `json:"first_frame"`
+
+	// FrameRatios The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
+	FrameRatios []VideoRatio `json:"frame_ratios"`
+	Known       bool         `json:"known"`
+	MaxDuration int          `json:"max_duration"`
+	MinDuration int          `json:"min_duration"`
+
+	// Name The model's name for people, such as Seedance 2.5; the model when unknown.
+	Name string `json:"name"`
+
+	// Prices Dollars a million output tokens cost at each resolution, where the price is known; a second of video is width × height × 24 / 1024 tokens.
+	Prices      []VideoPrice      `json:"prices"`
+	Ratios      []VideoRatio      `json:"ratios"`
+	Resolutions []VideoResolution `json:"resolutions"`
+
+	// Seed Whether it takes a seed.
+	Seed bool `json:"seed"`
+}
+
 // VideoModelChoice defines model for VideoModelChoice.
 type VideoModelChoice struct {
 	Model string `json:"model"`
@@ -11968,6 +12008,12 @@ type VideoPreview struct {
 // VideoPreviewCard A card of the look to draw in place of the take's picture, as the video shows it between its fades; absent: the picture. A look without that card is refused with conflict. Send in look.cards only the card shown: the contract checks every card sent, so another card without its title yet is refused (400) before the sample is drawn, and the sample draws the card shown alone.
 type VideoPreviewCard string
 
+// VideoPrice defines model for VideoPrice.
+type VideoPrice struct {
+	Resolution          VideoResolution `json:"resolution"`
+	UsdPerMillionTokens float64         `json:"usd_per_million_tokens"`
+}
+
 // VideoProgress While a revision is voiced, composed or captioned: how many of its scenes that stage has done, as aidemo's job status counts them. Absent in any other state.
 type VideoProgress struct {
 	ScenesDone  int `json:"scenes_done"`
@@ -11984,6 +12030,9 @@ type VideoProviderChange struct {
 
 // VideoProviderLink defines model for VideoProviderLink.
 type VideoProviderLink struct {
+	// Capabilities What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+	Capabilities VideoModelCapabilities `json:"capabilities"`
+
 	// DefaultModel The model it is asked with when the owner set none.
 	DefaultModel string `json:"default_model"`
 
