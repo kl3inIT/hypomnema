@@ -267,7 +267,51 @@ func TestReport(t *testing.T) {
 	assert.Contains(t, back.Summary(), "| a/x | 2/2 | 1 | 22 |")
 
 	cmp := back.Compare(base)
-	assert.Contains(t, cmp, "| a/x | 1/2 | 2/2 |")
+	assert.Contains(t, cmp, "| a/x | 2 | 1/2 | 2/2 | c3 (before: not run, after: error) |")
 	assert.Contains(t, cmp, "- a/x c2: fail → pass")
 	assert.NotContains(t, cmp, "c3", "a case the baseline did not run is not compared")
+}
+
+// Scenario (review of PR #2493): a later run in which a case could not be run (a quota 429) is compared on the cases
+// both runs scored, and names the case left out, rather than setting 2/2 beside 1/1.
+func TestCompareSameCases(t *testing.T) {
+	t.Parallel()
+
+	res := func(name, outcome string) evalkit.Result {
+		return evalkit.Result{Model: "a/x", Case: name, Sampled: evalkit.Sampled{Outcome: outcome}}
+	}
+
+	base := evalkit.Report{Results: []evalkit.Result{res("c1", evalkit.Passed), res("c2", evalkit.Passed)}}
+	now := evalkit.Report{Results: []evalkit.Result{res("c1", evalkit.Failed), res("c2", evalkit.Errored)}}
+
+	cmp := now.Compare(base)
+	assert.Contains(t, cmp, "| a/x | 1 | 1/1 | 0/1 | c2 (after: error) |")
+	assert.NotContains(t, cmp, "2/2")
+
+	missing := evalkit.Report{Results: []evalkit.Result{res("c1", evalkit.Passed)}}
+	assert.Contains(t, missing.Compare(base), "| a/x | 1 | 1/1 | 1/1 | c2 (after: not run) |")
+}
+
+// Scenario (review of PR #2493): a sample whose run spent tokens and then failed (a gateway 502 on a later turn) is
+// tried again, and its usage counts with the retry's.
+func TestRunSamplesKeepsUsageOfRetries(t *testing.T) {
+	t.Parallel()
+
+	calls := 0
+	s := evalkit.RunSamples(t.Context(), 1, func() (evalkit.Sample, error) {
+		calls++
+		tr := evalkit.Transcript{Usage: evalkit.Usage{PromptTokens: 100, CompletionTokens: 10, CostUSD: 0.01}}
+
+		if calls == 1 {
+			return evalkit.Sample{Transcript: tr}, errors.New("step 3: 502")
+		}
+
+		return evalkit.Sample{Pass: true, Transcript: tr, JudgeUsage: evalkit.Usage{PromptTokens: 100,
+			CompletionTokens: 10, CostUSD: 0.01}}, nil
+	})
+
+	assert.Equal(t, evalkit.Passed, s.Outcome)
+	assert.Equal(t, 300, s.Usage.PromptTokens)
+	assert.Equal(t, 30, s.Usage.CompletionTokens)
+	assert.InDelta(t, 0.03, s.Usage.CostUSD, 1e-9)
 }
