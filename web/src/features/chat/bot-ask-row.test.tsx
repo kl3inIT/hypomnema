@@ -1,9 +1,11 @@
 import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { describe, expect, test, vi } from "vitest"
 
 import type { ChatBotAsk, ChatMessage } from "@/api/generated/types.gen"
 
 import { ChatItemView } from "./chat-items"
+import { ComposerPutContext } from "./composer-put-context"
 import { chatItems, chatReducer, emptyChat } from "./chat-state"
 
 vi.mock("@/features/bots/use-bots", () => ({
@@ -91,5 +93,60 @@ describe("a Bot's question row", () => {
     const clamped = screen.getByTitle(longQuestion)
     expect(clamped).toHaveClass("line-clamp-2", "break-words")
     expect(clamped).toHaveTextContent(longQuestion)
+  })
+})
+
+// The asked Bot's main chat shows the ask as a notice, with a button that puts the question and the answer in its
+// composer (issue #2454).
+describe("a Bot's question notice in the asked Bot's main chat", () => {
+  const notice = (state: ChatBotAsk["state"], answer?: string) => {
+    const base = line("cht_main", state)
+    return {
+      ...base,
+      text: "Ann asked Bao: How many orders shipped?",
+      bot_ask: { ...ask(state), answer },
+    }
+  }
+
+  test("says who asked whom, links the work chat, and forwards the question", async () => {
+    const put = vi.fn<(text: string) => void>()
+    const items = chatItems(chatReducer(emptyChat, { type: "message", message: notice("pending") }))
+    render(
+      <ComposerPutContext value={put}>
+        <ChatItemView item={items[0]!} working={false} botName="Bao" />
+      </ComposerPutContext>,
+    )
+
+    expect(screen.getByRole("note", { name: "Ann asked Bao: waiting" })).toHaveTextContent(
+      "How many orders shipped?",
+    )
+    expect(screen.getByRole("link", { name: "Open the chat Bao answers in" })).toHaveAttribute(
+      "href",
+      "/chats/cht_w",
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    expect(put).toHaveBeenCalledWith("Ann asked Bao: How many orders shipped?")
+  })
+
+  test("forwards the answer too once answered", async () => {
+    const put = vi.fn<(text: string) => void>()
+    const items = chatItems(
+      chatReducer(emptyChat, { type: "message", message: notice("answered", "1,204 orders") }),
+    )
+    render(
+      <ComposerPutContext value={put}>
+        <ChatItemView item={items[0]!} working={false} botName="Bao" />
+      </ComposerPutContext>,
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Forward to the main chat" }))
+    expect(put).toHaveBeenCalledWith(
+      "Ann asked Bao: How many orders shipped?\n\nBao's answer: 1,204 orders",
+    )
+  })
+
+  test("has no button where the chat has no composer", () => {
+    drawn(notice("pending"))
+    expect(screen.queryByRole("button", { name: "Forward to the main chat" })).toBeNull()
   })
 })

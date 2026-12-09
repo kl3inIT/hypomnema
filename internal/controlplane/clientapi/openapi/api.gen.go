@@ -5586,6 +5586,9 @@ type ChatBackground struct {
 
 // ChatBotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
 type ChatBotAsk struct {
+	// Answer The answer once answered, else the reason it failed or stopped; absent while pending.
+	Answer *string `json:"answer,omitempty"`
+
 	// FromBot The id of the Bot that asked.
 	FromBot string `json:"from_bot"`
 
