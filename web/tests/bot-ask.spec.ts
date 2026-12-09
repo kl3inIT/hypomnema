@@ -219,7 +219,6 @@ async function fakeServer(
       case "/questions":
       case "/approvals":
       case "/routines":
-      case "/bots/finance/versions":
       case "/channels/lark":
       case "/departments":
       case "/hosts":
