@@ -60,20 +60,23 @@ func TestTextsComeFromTheRepository(t *testing.T) {
 		"inbox_done", "memory"})
 }
 
-// Scenario (review of PR #2493): a live run plays the main Bot's own prompt, what `hypomnema bots prompt` prints for
-// it (its instructions and memory), not the stand-in persona; only the tools still come from the in-process control
-// plane.
-func TestMainBotWithItsOwnPrompt(t *testing.T) {
+// Scenario (review of PR #2493): a live run plays the main Bot's own instructions and memory, read as `hypomnema bots
+// prompt --json` gives them, rendered by this checkout's clientcli.FormatBotPrompt with the in-process control
+// plane's tools, so a change to the formatter is a change to the eval's input.
+func TestMainBotWithItsOwnPersona(t *testing.T) {
 	t.Parallel()
 
-	own := "You are Hypo. Notes: the owner's real memory."
-
-	prompt, tools, err := texts.MainBot(t, texts.Persona{Prompt: own})
+	own, err := texts.PersonaOf([]byte(`{"instructions":"You are Hypo, the owner's own.",` +
+		`"memory_entries":["The owner's real memory."],"memory_limit":2200,"owner_memory_limit":1375}`))
 	require.NoError(t, err)
 
-	rules, err := texts.BotRules()
+	prompt, tools, err := texts.MainBot(t, own)
 	require.NoError(t, err)
-	assert.Equal(t, rules+"\n\n"+own, prompt)
+
+	assert.Contains(t, prompt, "You are Hypo, the owner's own.\n\n## Who is speaking", "rendered by the formatter")
+	assert.Contains(t, prompt, "The owner's real memory.")
+	assert.Contains(t, prompt, "## Tools", "the in-process control plane's tools")
+	assert.Contains(t, prompt, "## Bots and profiles", "the main Bot's part")
 	assert.NotContains(t, prompt, texts.Hypo.Instructions)
 	assert.Contains(t, names(tools), "web_fetch")
 }

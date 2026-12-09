@@ -317,15 +317,15 @@ func TestRunSamplesKeepsUsageOfRetries(t *testing.T) {
 	assert.InDelta(t, 0.03, s.Usage.CostUSD, 1e-9)
 }
 
-// Scenario (review of PR #2493): the main Bot's own prompt is read at run time, from a file the person running the
-// eval saved (`hypomnema bots prompt <main Bot> > f`) when one is named.
-func TestLoadBotPrompt(t *testing.T) {
+// Scenario (review of PR #2493): the main Bot's own instructions and memory are read at run time, from a file the
+// person running the eval saved (`hypomnema bots prompt --json <main Bot> > f`) when one is named.
+func TestLoadBotPersona(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "prompt.md")
-	require.NoError(t, os.WriteFile(path, []byte("You are Hypo.\n"), 0o600))
+	path := filepath.Join(t.TempDir(), "persona.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"instructions":"You are Hypo."}`), 0o600))
 
-	got, err := evalkit.LoadBotPrompt(t.Context(), &evalkit.Options{BotPrompt: path})
+	got, err := evalkit.LoadBotPersona(t.Context(), &evalkit.Options{BotPersona: path})
 	require.NoError(t, err)
-	assert.Equal(t, "You are Hypo.\n", got)
+	assert.JSONEq(t, `{"instructions":"You are Hypo."}`, string(got))
 }

@@ -105,6 +105,16 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 	assert.Regexp(t, `Your notes, read when their subject comes up:\n\n`+
 		`- /memories/dashboard\.md \(19B, \d{4}-\d{2}-\d{2}\)\n`, out)
 
+	// --json prints what the prompt is rendered from, so an eval renders the live Bot with its own checkout's code
+	// (issue #945).
+	raw, err := pi.cmd(t, "bots", "prompt", "--json", "vmap")
+	require.NoError(t, err)
+
+	var in BotPromptInput
+	require.NoError(t, json.Unmarshal([]byte(raw), &in))
+	assert.Equal(t, "You answer questions about VMAP.", in.Instructions)
+	assert.Equal(t, out, FormatBotPrompt(in), "the JSON renders to the text")
+
 	out, err = pi.cmd(t, "bots", "prompt", "--group", "vmap")
 	require.NoError(t, err)
 	assert.Contains(t, out, "You answer questions about VMAP.\n\n## Conversation")
