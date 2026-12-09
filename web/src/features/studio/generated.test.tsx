@@ -122,7 +122,9 @@ function renderAt(path: string) {
 
 test("a generated video's card shows its first frame, prompt, model, length and state, and opens its page", async () => {
   const user = userEvent.setup()
-  serve(() => json({ data: [made, failed] }))
+  serve((path) =>
+    path === "/video/generations/vgen_made" ? json(generation()) : json({ data: [made, failed] }),
+  )
   const router = renderAt("/studio")
 
   const card = await screen.findByRole("article", { name: "A cat surfing at sunset" })

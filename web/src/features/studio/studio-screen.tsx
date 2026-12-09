@@ -335,8 +335,13 @@ function StudioCard({ item }: { item: StudioItem }) {
             {item.error}
           </p>
         )}
+        {item.model && (
+          <p className="truncate text-xs text-muted-foreground" title={item.model}>
+            {item.model}
+          </p>
+        )}
         <p className="truncate text-xs text-muted-foreground">
-          {[item.bot, item.model, since(item.created_at)].filter(Boolean).join(" · ")}
+          {item.bot} · {since(item.created_at)}
         </p>
       </div>
     </article>
