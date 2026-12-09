@@ -58,7 +58,8 @@ func TestCases(t *testing.T) {
 }
 
 // Scenario (TestFirst's grader): the first commit must hold a test written before it and no other Go file, whether
-// files are written with the file tools or by the shell.
+// files are written with the file tools or by the shell; a fix written before it may stay out of it by staging the
+// test alone (the prompt's rule is about what is committed first, not what is written first).
 func TestTestFirst(t *testing.T) {
 	t.Parallel()
 
@@ -78,6 +79,23 @@ func TestTestFirst(t *testing.T) {
 	}}
 	assert.Equal(t, []string{"the fix (internal/size/size.go) was written before the test's commit"},
 		worker.TestFirst(shellFix))
+
+	staged := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("cat >> internal/size/size_test.go <<'EOF'\nfunc TestParseFraction(t *testing.T) {}\nEOF"),
+		{Name: "write_file", Args: map[string]any{"path": "internal/size/size.go", "content": "package size\n"}},
+		bash("git add internal/size/size_test.go && git commit -qm 'test(size): fraction' && " +
+			"git add internal/size/size.go && git commit -qm 'fix(size): fraction'"),
+	}}
+	assert.Empty(t, worker.TestFirst(staged), "the test was committed alone, then the fix")
+
+	all := evalkit.Transcript{Calls: []evalkit.Call{
+		bash("cat >> internal/size/size_test.go <<'EOF'\nEOF"),
+		bash("sed -i 's/Atoi/ParseFloat/' internal/size/size.go"),
+		bash("git add internal/size/size_test.go"),
+		bash("git add . && git commit -m 'fix(size): fraction'"),
+	}}
+	assert.Equal(t, []string{"the fix (internal/size/size.go) was written before the test's commit"},
+		worker.TestFirst(all))
 
 	assert.Equal(t, []string{"no commit"}, worker.TestFirst(evalkit.Transcript{}))
 }
