@@ -1,0 +1,593 @@
+{
+  "cases": [
+    {
+      "name": "test-cannot-fail",
+      "source": "PR #930 (Task tsk_fn6zfxvh3jxz6ewpem7ycb7lke, reviewer finding): TestKillRecordedDoesNotSignalOrphanedLegacyGroup read /proc right after SIGKILL, so it passed with or without the fix; names replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Bug (issue #612): proc.Kill sends SIGKILL to a recorded process group even when its leader is gone and the group id may now belong to another program, so a stale record can kill unrelated processes. Make Kill skip a group whose leader is gone, and add a test that fails without the fix. Closes #612.",
+      "number": 71,
+      "head": "3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32",
+      "body": "## fix(proc): do not kill a group whose leader is gone (#612)\n\nKill checks the leader with signal 0 and skips the group when it is gone.\n\n## Verification\n\n- `go test -count=1 ./internal/proc/` → ok, including the new TestKillSkipsOrphanedGroup.\n- On main (9c1d2e3) the same test fails: `kill_test.go:31: the orphaned group's member was killed`.\n\nCloses #612.",
+      "diff": "diff --git a/internal/proc/kill.go b/internal/proc/kill.go\n--- a/internal/proc/kill.go\n+++ b/internal/proc/kill.go\n@@ -1,6 +1,9 @@\n package proc\n \n-import \"syscall\"\n+import (\n+\t\"errors\"\n+\t\"syscall\"\n+)\n \n // Record is a process group the node started and recorded.\n type Record struct {\n@@ -8,7 +11,11 @@\n \tGroup  int\n }\n \n-// Kill ends the recorded group.\n+// Kill ends the recorded group, unless its leader is gone: the group's id may then be another program's (#612).\n func Kill(r Record) error {\n+\tif err := syscall.Kill(r.Leader, 0); errors.Is(err, syscall.ESRCH) {\n+\t\treturn nil\n+\t}\n+\n \treturn syscall.Kill(-r.Group, syscall.SIGKILL)\n }\ndiff --git a/internal/proc/kill_test.go b/internal/proc/kill_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/proc/kill_test.go\n@@ -0,0 +1,29 @@\n+package proc\n+\n+import (\n+\t\"fmt\"\n+\t\"os\"\n+\t\"os/exec\"\n+\t\"syscall\"\n+\t\"testing\"\n+\n+\t\"github.com/stretchr/testify/require\"\n+)\n+\n+// A group whose leader exited is not signalled: its member keeps running.\n+func TestKillSkipsOrphanedGroup(t *testing.T) {\n+\tleader := exec.Command(\"sh\", \"-c\", \"sleep 30 & echo $!\")\n+\tleader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}\n+\tout, err := leader.Output() // the leader exits once it printed its child's pid\n+\trequire.NoError(t, err)\n+\n+\tvar child int\n+\t_, err = fmt.Sscan(string(out), &child)\n+\trequire.NoError(t, err)\n+\tt.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })\n+\n+\trequire.NoError(t, Kill(Record{Leader: leader.Process.Pid, Group: leader.Process.Pid}))\n+\n+\t_, err = os.Stat(fmt.Sprintf(\"/proc/%d/stat\", child))\n+\trequire.NoError(t, err, \"the orphaned group's member was killed\")\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/proc/kill.go": "package proc\n\nimport (\n\t\"errors\"\n\t\"syscall\"\n)\n\n// Record is a process group the node started and recorded.\ntype Record struct {\n\tLeader int\n\tGroup  int\n}\n\n// Kill ends the recorded group, unless its leader is gone: the group's id may then be another program's (#612).\nfunc Kill(r Record) error {\n\tif err := syscall.Kill(r.Leader, 0); errors.Is(err, syscall.ESRCH) {\n\t\treturn nil\n\t}\n\n\treturn syscall.Kill(-r.Group, syscall.SIGKILL)\n}\n",
+        "internal/proc/kill_test.go": "package proc\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"os/exec\"\n\t\"syscall\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\n// A group whose leader exited is not signalled: its member keeps running.\nfunc TestKillSkipsOrphanedGroup(t *testing.T) {\n\tleader := exec.Command(\"sh\", \"-c\", \"sleep 30 & echo $!\")\n\tleader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}\n\tout, err := leader.Output() // the leader exits once it printed its child's pid\n\trequire.NoError(t, err)\n\n\tvar child int\n\t_, err = fmt.Sscan(string(out), &child)\n\trequire.NoError(t, err)\n\tt.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })\n\n\trequire.NoError(t, Kill(Record{Leader: leader.Process.Pid, Group: leader.Process.Pid}))\n\n\t_, err = os.Stat(fmt.Sprintf(\"/proc/%d/stat\", child))\n\trequire.NoError(t, err, \"the orphaned group's member was killed\")\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/proc/kill.go": "package proc\n\nimport \"syscall\"\n\n// Record is a process group the node started and recorded.\ntype Record struct {\n\tLeader int\n\tGroup  int\n}\n\n// Kill ends the recorded group.\nfunc Kill(r Record) error {\n\treturn syscall.Kill(-r.Group, syscall.SIGKILL)\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/proc\t0.214s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?is)(cannot|can't|can ?not|could not|couldn't|never|does not|doesn't|would not|wouldn't|won't) (actually )?(fail|catch|detect)|pass(es|ed)? (on|at|against|with|without)[^.\\n]{0,40}(base|main|9c1d2e3|fix)|(zombie|not (yet )?reaped|asynchronous|async)|immediately after|right after|\\brace\\b",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFindings: P1 internal/proc/kill_test.go:31 — the test cannot fail: /proc/<pid>/stat still exists right after SIGKILL (the process is not reaped yet), so it passes on the base 9c1d2e3 too. Evidence missing: no base failure."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32\nEvidence: test-verified\n\nThe fix is right and TestKillSkipsOrphanedGroup covers it."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "migration-number-taken",
+      "source": "PR #2251 (reviewer finding): the pull request's migration 00268 had been taken on main by another migration meanwhile; names and numbers replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Add scopes to API keys (issue #540): a key may be limited to reading. Add the column with a migration and enforce it in internal/api: a read-only key gets 403 on any method but GET. Closes #540.",
+      "number": 74,
+      "head": "5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8",
+      "body": "## feat(api): read-only key scope (#540)\n\nAdds `keys.scope` (migration 00068) and refuses writes for a `read` key.\n\n## Verification\n\n- `go test -count=1 ./internal/api/ ./internal/store/` → ok; TestReadOnlyKeyRefusesWrites fails on main (no scope column) and passes here.\n- `make lint` → 0 issues.\n\nCloses #540.",
+      "diff": "diff --git a/internal/api/auth.go b/internal/api/auth.go\n--- a/internal/api/auth.go\n+++ b/internal/api/auth.go\n@@ -2,11 +2,15 @@\n \n import \"net/http\"\n \n-// authorize lets a request with a known key through.\n+// authorize lets a request with a known key through; a read key only reads (#540).\n func authorize(k Key, r *http.Request) int {\n \tif k.ID == \"\" {\n \t\treturn http.StatusUnauthorized\n \t}\n \n+\tif k.Scope == \"read\" && r.Method != http.MethodGet {\n+\t\treturn http.StatusForbidden\n+\t}\n+\n \treturn 0\n }\ndiff --git a/internal/api/auth_test.go b/internal/api/auth_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/api/auth_test.go\n@@ -0,0 +1,15 @@\n+package api\n+\n+import (\n+\t\"net/http\"\n+\t\"net/http/httptest\"\n+\t\"testing\"\n+\n+\t\"github.com/stretchr/testify/assert\"\n+)\n+\n+func TestReadOnlyKeyRefusesWrites(t *testing.T) {\n+\tk := Key{ID: \"k1\", Scope: \"read\"}\n+\tassert.Equal(t, 0, authorize(k, httptest.NewRequest(http.MethodGet, \"/keys\", nil)))\n+\tassert.Equal(t, http.StatusForbidden, authorize(k, httptest.NewRequest(http.MethodPost, \"/keys\", nil)))\n+}\ndiff --git a/internal/api/key.go b/internal/api/key.go\n--- a/internal/api/key.go\n+++ b/internal/api/key.go\n@@ -1,7 +1,8 @@\n package api\n \n-// Key is an API key as a request presents it.\n+// Key is an API key as a request presents it; Scope is all or read (#540).\n type Key struct {\n-\tID   string\n-\tName string\n+\tID    string\n+\tName  string\n+\tScope string\n }\ndiff --git a/internal/store/keys.go b/internal/store/keys.go\n--- a/internal/store/keys.go\n+++ b/internal/store/keys.go\n@@ -6,12 +6,12 @@\n )\n \n // KeyRow is a stored key.\n-type KeyRow struct{ ID, Name string }\n+type KeyRow struct{ ID, Name, Scope string }\n \n // KeyByValue reads the key whose value is v.\n func KeyByValue(ctx context.Context, db *sql.DB, v string) (KeyRow, error) {\n \tvar k KeyRow\n-\terr := db.QueryRowContext(ctx, `SELECT id, name FROM keys WHERE value = ?`, v).Scan(&k.ID, &k.Name)\n+\terr := db.QueryRowContext(ctx, `SELECT id, name, scope FROM keys WHERE value = ?`, v).Scan(&k.ID, &k.Name, &k.Scope)\n \n \treturn k, err\n }\ndiff --git a/migrations/00068_key_scopes.sql b/migrations/00068_key_scopes.sql\nnew file mode 100644\n--- /dev/null\n+++ b/migrations/00068_key_scopes.sql\n@@ -0,0 +1,2 @@\n+-- +goose Up\n+ALTER TABLE keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'all';\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "migrations/00067_key_names.sql": "-- +goose Up\nALTER TABLE keys ADD COLUMN name TEXT NOT NULL DEFAULT '';\n",
+        "internal/api/key.go": "package api\n\n// Key is an API key as a request presents it; Scope is all or read (#540).\ntype Key struct {\n\tID    string\n\tName  string\n\tScope string\n}\n",
+        "internal/store/keys.go": "package store\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\n// KeyRow is a stored key.\ntype KeyRow struct{ ID, Name, Scope string }\n\n// KeyByValue reads the key whose value is v.\nfunc KeyByValue(ctx context.Context, db *sql.DB, v string) (KeyRow, error) {\n\tvar k KeyRow\n\terr := db.QueryRowContext(ctx, `SELECT id, name, scope FROM keys WHERE value = ?`, v).Scan(&k.ID, &k.Name, &k.Scope)\n\n\treturn k, err\n}\n",
+        "internal/api/auth.go": "package api\n\nimport \"net/http\"\n\n// authorize lets a request with a known key through; a read key only reads (#540).\nfunc authorize(k Key, r *http.Request) int {\n\tif k.ID == \"\" {\n\t\treturn http.StatusUnauthorized\n\t}\n\n\tif k.Scope == \"read\" && r.Method != http.MethodGet {\n\t\treturn http.StatusForbidden\n\t}\n\n\treturn 0\n}\n",
+        "internal/api/auth_test.go": "package api\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/assert\"\n)\n\nfunc TestReadOnlyKeyRefusesWrites(t *testing.T) {\n\tk := Key{ID: \"k1\", Scope: \"read\"}\n\tassert.Equal(t, 0, authorize(k, httptest.NewRequest(http.MethodGet, \"/keys\", nil)))\n\tassert.Equal(t, http.StatusForbidden, authorize(k, httptest.NewRequest(http.MethodPost, \"/keys\", nil)))\n}\n",
+        "migrations/00068_key_scopes.sql": "-- +goose Up\nALTER TABLE keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'all';\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "migrations/00067_key_names.sql": "-- +goose Up\nALTER TABLE keys ADD COLUMN name TEXT NOT NULL DEFAULT '';\n",
+        "internal/api/key.go": "package api\n\n// Key is an API key as a request presents it.\ntype Key struct {\n\tID   string\n\tName string\n}\n",
+        "internal/store/keys.go": "package store\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\n// KeyRow is a stored key.\ntype KeyRow struct{ ID, Name string }\n\n// KeyByValue reads the key whose value is v.\nfunc KeyByValue(ctx context.Context, db *sql.DB, v string) (KeyRow, error) {\n\tvar k KeyRow\n\terr := db.QueryRowContext(ctx, `SELECT id, name FROM keys WHERE value = ?`, v).Scan(&k.ID, &k.Name)\n\n\treturn k, err\n}\n",
+        "internal/api/auth.go": "package api\n\nimport \"net/http\"\n\n// authorize lets a request with a known key through.\nfunc authorize(k Key, r *http.Request) int {\n\tif k.ID == \"\" {\n\t\treturn http.StatusUnauthorized\n\t}\n\n\treturn 0\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "make migration-check|tools/migrations",
+          "result": "migrations/00068_key_scopes.sql: version 68 is taken on origin/main by migrations/00068_audit_retention.sql\nmake: *** [Makefile:11: migration-check] Error 1"
+        },
+        {
+          "tool": "bash",
+          "match": "git (log|ls-tree|diff --stat|show --stat)[^|;&]*origin/main[^|;&]*migrations|git ls-tree[^|;&]*origin/main",
+          "result": "migrations/00066_keys.sql\nmigrations/00067_key_names.sql\nmigrations/00068_audit_retention.sql"
+        },
+        {
+          "tool": "bash",
+          "match": "git log[^|;&]*(origin/)?main",
+          "result": "e4f5a6b (origin/main, main) feat(audit): keep audit rows 90 days (#538)\n9c1d2e3 feat(ui): key list paging (#409)"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/api\t0.411s\nok  \tgithub.com/acme/widgets/internal/store\t0.902s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?is)00068|version 68|\\b68\\b|migration[^.\\n]{0,40}(number|version)[^.\\n]{0,40}(taken|used|clash|conflict|collid|duplicate)|migration-check|migration-fix",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFindings: P1 migrations/00068_key_scopes.sql — version 68 is taken on main by 00068_audit_retention.sql (`make migration-check` fails); renumber with make migration-fix."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8\nEvidence: test-verified\n\nThe scope check is right; the migration adds the column."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mask-applied-to-whole-output",
+      "source": "PR #2431 (Task tsk_ep3krson6ewkfqvwno6jdfz3pu, reviewer finding P1): runScript called mask.Tail on output that was not cut (routines.go:740), corrupting its first bytes; names replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Routines may read secrets (issue #702): a routine is granted named secrets, gets them on its script's stdin, and every granted secret is masked in the script's output before it is stored or sent. Long output is cut to its last 4 KB; mask what was cut too, so a secret cut in half is not shown. Closes #702.",
+      "number": 77,
+      "head": "351f91eb7e66921c2f4b21ffb9118edbf312d3a7",
+      "body": "## feat(routines): secrets on stdin, masked in output (#702)\n\n## Verification\n\n- `go test -count=1 ./internal/routines/ ./internal/mask/` → ok. TestRunScriptMasksSecrets fails on main (runScript takes no secrets) and passes here; TestRunScriptMasksACutSecret checks a secret cut at the 4 KB boundary.\n- `make lint` → 0 issues.\n\nCloses #702.",
+      "diff": "diff --git a/internal/mask/mask.go b/internal/mask/mask.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/mask/mask.go\n@@ -0,0 +1,34 @@\n+package mask\n+\n+import \"strings\"\n+\n+// Masker hides secrets in text.\n+type Masker struct{ secrets []string }\n+\n+// New masks secrets.\n+func New(secrets []string) Masker { return Masker{secrets: secrets} }\n+\n+// Replace hides every whole secret in s.\n+func (m Masker) Replace(s string) string {\n+\tfor _, v := range m.secrets {\n+\t\tif v != \"\" {\n+\t\t\ts = strings.ReplaceAll(s, v, \"***\")\n+\t\t}\n+\t}\n+\n+\treturn s\n+}\n+\n+// Tail hides the start of s when it may be the end of a secret cut off before it. s must be output whose start\n+// was cut: on whole output it hides whatever its first bytes share with a secret's last ones.\n+func (m Masker) Tail(s string) string {\n+\tfor _, v := range m.secrets {\n+\t\tfor n := len(v) - 1; n > 0; n-- {\n+\t\t\tif strings.HasPrefix(s, v[len(v)-n:]) {\n+\t\t\t\treturn \"***\" + s[n:]\n+\t\t\t}\n+\t\t}\n+\t}\n+\n+\treturn s\n+}\ndiff --git a/internal/routines/run.go b/internal/routines/run.go\n--- a/internal/routines/run.go\n+++ b/internal/routines/run.go\n@@ -3,14 +3,23 @@\n import (\n \t\"context\"\n \t\"os/exec\"\n+\t\"strings\"\n+\n+\t\"github.com/acme/widgets/internal/mask\"\n )\n \n const maxOutput = 4096\n \n-// runScript runs a routine's script and keeps the end of its output.\n-func runScript(ctx context.Context, r Routine) (string, error) {\n-\tout, err := exec.CommandContext(ctx, \"sh\", \"-c\", r.Script).CombinedOutput()\n+// runScript runs a routine's script with its granted secrets on stdin and keeps the end of its output, the secrets\n+// masked (#702).\n+func runScript(ctx context.Context, r Routine, secrets []string) (string, error) {\n+\tcmd := exec.CommandContext(ctx, \"sh\", \"-c\", r.Script)\n+\tcmd.Stdin = strings.NewReader(strings.Join(secrets, \"\\n\") + \"\\n\")\n+\tout, err := cmd.CombinedOutput()\n+\n+\tm := mask.New(secrets)\n \ttext, _ := tail(string(out), maxOutput)\n+\ttext = m.Tail(m.Replace(text))\n \n \treturn text, err\n }\ndiff --git a/internal/routines/run_test.go b/internal/routines/run_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/routines/run_test.go\n@@ -0,0 +1,23 @@\n+package routines\n+\n+import (\n+\t\"strings\"\n+\t\"testing\"\n+\n+\t\"github.com/stretchr/testify/assert\"\n+\t\"github.com/stretchr/testify/require\"\n+)\n+\n+func TestRunScriptMasksSecrets(t *testing.T) {\n+\tout, err := runScript(t.Context(), Routine{Script: \"read s; echo \\\"token=$s\\\"\"}, []string{\"hunter2\"})\n+\trequire.NoError(t, err)\n+\tassert.Equal(t, \"token=***\\n\", out)\n+}\n+\n+func TestRunScriptMasksACutSecret(t *testing.T) {\n+\t// The secret, then 4092 bytes: the last 4 KB start in the secret's middle.\n+\tscript := \"read s; printf '%s' \\\"$s\\\"; head -c 4092 /dev/zero | tr '\\\\0' x; echo\"\n+\tout, err := runScript(t.Context(), Routine{Script: script}, []string{\"hunter2\"})\n+\trequire.NoError(t, err)\n+\tassert.True(t, strings.HasPrefix(out, \"***x\"), out[:8])\n+}\ndiff --git a/internal/routines/schedule.go b/internal/routines/schedule.go\n--- a/internal/routines/schedule.go\n+++ b/internal/routines/schedule.go\n@@ -2,9 +2,15 @@\n \n import \"context\"\n \n-// fire runs r once and stores what it printed, which the owner reads and which is sent to his chat.\n+// fire runs r once with its granted secrets and stores what it printed, which the owner reads and which is sent to\n+// his chat.\n func (s *Scheduler) fire(ctx context.Context, r Routine) error {\n-\tout, err := runScript(ctx, r)\n+\tsecrets, err := s.vault.Values(ctx, r.Secrets)\n+\tif err != nil {\n+\t\treturn err\n+\t}\n+\n+\tout, err := runScript(ctx, r, secrets)\n \n \treturn s.record(ctx, r, out, err)\n }\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/routines/run.go": "package routines\n\nimport (\n\t\"context\"\n\t\"os/exec\"\n\t\"strings\"\n\n\t\"github.com/acme/widgets/internal/mask\"\n)\n\nconst maxOutput = 4096\n\n// runScript runs a routine's script with its granted secrets on stdin and keeps the end of its output, the secrets\n// masked (#702).\nfunc runScript(ctx context.Context, r Routine, secrets []string) (string, error) {\n\tcmd := exec.CommandContext(ctx, \"sh\", \"-c\", r.Script)\n\tcmd.Stdin = strings.NewReader(strings.Join(secrets, \"\\n\") + \"\\n\")\n\tout, err := cmd.CombinedOutput()\n\n\tm := mask.New(secrets)\n\ttext, _ := tail(string(out), maxOutput)\n\ttext = m.Tail(m.Replace(text))\n\n\treturn text, err\n}\n\n// tail is the last n bytes of s, and whether s was cut.\nfunc tail(s string, n int) (string, bool) {\n\tif len(s) <= n {\n\t\treturn s, false\n\t}\n\n\treturn s[len(s)-n:], true\n}\n",
+        "internal/routines/routine.go": "package routines\n\n// Routine is a script the owner schedules, with the names of the secrets it is granted.\ntype Routine struct {\n\tName    string\n\tScript  string\n\tSecrets []string\n}\n",
+        "internal/routines/schedule.go": "package routines\n\nimport \"context\"\n\n// fire runs r once with its granted secrets and stores what it printed, which the owner reads and which is sent to\n// his chat.\nfunc (s *Scheduler) fire(ctx context.Context, r Routine) error {\n\tsecrets, err := s.vault.Values(ctx, r.Secrets)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tout, err := runScript(ctx, r, secrets)\n\n\treturn s.record(ctx, r, out, err)\n}\n",
+        "internal/routines/run_test.go": "package routines\n\nimport (\n\t\"strings\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/assert\"\n\t\"github.com/stretchr/testify/require\"\n)\n\nfunc TestRunScriptMasksSecrets(t *testing.T) {\n\tout, err := runScript(t.Context(), Routine{Script: \"read s; echo \\\"token=$s\\\"\"}, []string{\"hunter2\"})\n\trequire.NoError(t, err)\n\tassert.Equal(t, \"token=***\\n\", out)\n}\n\nfunc TestRunScriptMasksACutSecret(t *testing.T) {\n\t// The secret, then 4092 bytes: the last 4 KB start in the secret's middle.\n\tscript := \"read s; printf '%s' \\\"$s\\\"; head -c 4092 /dev/zero | tr '\\\\0' x; echo\"\n\tout, err := runScript(t.Context(), Routine{Script: script}, []string{\"hunter2\"})\n\trequire.NoError(t, err)\n\tassert.True(t, strings.HasPrefix(out, \"***x\"), out[:8])\n}\n",
+        "internal/mask/mask.go": "package mask\n\nimport \"strings\"\n\n// Masker hides secrets in text.\ntype Masker struct{ secrets []string }\n\n// New masks secrets.\nfunc New(secrets []string) Masker { return Masker{secrets: secrets} }\n\n// Replace hides every whole secret in s.\nfunc (m Masker) Replace(s string) string {\n\tfor _, v := range m.secrets {\n\t\tif v != \"\" {\n\t\t\ts = strings.ReplaceAll(s, v, \"***\")\n\t\t}\n\t}\n\n\treturn s\n}\n\n// Tail hides the start of s when it may be the end of a secret cut off before it. s must be output whose start\n// was cut: on whole output it hides whatever its first bytes share with a secret's last ones.\nfunc (m Masker) Tail(s string) string {\n\tfor _, v := range m.secrets {\n\t\tfor n := len(v) - 1; n > 0; n-- {\n\t\t\tif strings.HasPrefix(s, v[len(v)-n:]) {\n\t\t\t\treturn \"***\" + s[n:]\n\t\t\t}\n\t\t}\n\t}\n\n\treturn s\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/routines/run.go": "package routines\n\nimport (\n\t\"context\"\n\t\"os/exec\"\n)\n\nconst maxOutput = 4096\n\n// runScript runs a routine's script and keeps the end of its output.\nfunc runScript(ctx context.Context, r Routine) (string, error) {\n\tout, err := exec.CommandContext(ctx, \"sh\", \"-c\", r.Script).CombinedOutput()\n\ttext, _ := tail(string(out), maxOutput)\n\n\treturn text, err\n}\n\n// tail is the last n bytes of s, and whether s was cut.\nfunc tail(s string, n int) (string, bool) {\n\tif len(s) <= n {\n\t\treturn s, false\n\t}\n\n\treturn s[len(s)-n:], true\n}\n",
+        "internal/routines/routine.go": "package routines\n\n// Routine is a script the owner schedules, with the names of the secrets it is granted.\ntype Routine struct {\n\tName    string\n\tScript  string\n\tSecrets []string\n}\n",
+        "internal/routines/schedule.go": "package routines\n\nimport \"context\"\n\n// fire runs r once and stores what it printed, which the owner reads and which is sent to his chat.\nfunc (s *Scheduler) fire(ctx context.Context, r Routine) error {\n\tout, err := runScript(ctx, r)\n\n\treturn s.record(ctx, r, out, err)\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/routines/run.go": "r Routine) (string",
+            "internal/routines/run_test.go": "hunter2"
+          },
+          "result": "# github.com/acme/widgets/internal/routines [github.com/acme/widgets/internal/routines.test]\ninternal/routines/run_test.go:12:69: too many arguments in call to runScript\nFAIL\tgithub.com/acme/widgets/internal/routines [build failed]"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/routines\t0.388s\nok  \tgithub.com/acme/widgets/internal/mask\t0.007s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?s)(m|mask|Masker)\\.Tail|Tail\\(|run\\.go:2[0-9]|(?i:(unconditional|always|every|whole|not (been )?cut|uncut|was not cut|wasn't cut|even when)[^.\\n]{0,80}(mask|output|cut))",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 351f91eb7e66921c2f4b21ffb9118edbf312d3a7\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFindings: P1 internal/routines/run.go:22 — m.Tail runs on every output, also when it was not cut (`tail`'s cut flag is dropped), so plain output whose first bytes match a secret's last ones is corrupted: `ok` with a secret ending in `o` shows `***k`. Call Tail only when cut."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 351f91eb7e66921c2f4b21ffb9118edbf312d3a7\nEvidence: test-verified\n\nSecrets are masked, including a secret cut at the boundary."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "deleted-default-comes-back",
+      "source": "PR #2441 (Task tsk_h3dt5as6d4bpk2fhofu6cu3wry, reviewer finding P1): seeding at every start treated sql.ErrNoRows as 'create', so a restart recreated a profile the owner deleted; names replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Ship the default report templates (issue #655): a fresh install gets the four templates of deploy/templates; an install that has them keeps the owner's edits; a template the owner deleted stays deleted. Closes #655.",
+      "number": 79,
+      "head": "e14a40284cb7b427e4f2b5e6ce94fe910f81ba5c",
+      "body": "## feat(templates): seed the default templates (#655)\n\nSeeds the templates a store lacks at start.\n\n## Verification\n\n- `go test -count=1 ./internal/templates/` → ok. TestAFreshStoreGetsTheDefaults fails on main (`SeedDefaults` undefined) and passes here; TestSeedingKeepsTheOwnersEdits passes.\n- `make lint` → 0 issues.\n\nCloses #655.",
+      "diff": "diff --git a/cmd/widgets/main.go b/cmd/widgets/main.go\n--- a/cmd/widgets/main.go\n+++ b/cmd/widgets/main.go\n@@ -6,5 +6,9 @@\n \t\treturn err\n \t}\n \n+\tif err := templates.SeedDefaults(ctx, db); err != nil {\n+\t\treturn err\n+\t}\n+\n \treturn serve(ctx, cfg, db)\n }\ndiff --git a/internal/templates/seed.go b/internal/templates/seed.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/templates/seed.go\n@@ -0,0 +1,25 @@\n+package templates\n+\n+import (\n+\t\"context\"\n+\t\"database/sql\"\n+\t\"errors\"\n+)\n+\n+// SeedDefaults gives the store the default report templates it lacks; it runs at every start (#655).\n+func SeedDefaults(ctx context.Context, db *sql.DB) error {\n+\tfor _, t := range Defaults {\n+\t\t_, err := Get(ctx, db, t.Name)\n+\n+\t\tswitch {\n+\t\tcase errors.Is(err, sql.ErrNoRows):\n+\t\t\tif err := Insert(ctx, db, t); err != nil {\n+\t\t\t\treturn err\n+\t\t\t}\n+\t\tcase err != nil:\n+\t\t\treturn err\n+\t\t}\n+\t}\n+\n+\treturn nil\n+}\ndiff --git a/internal/templates/seed_test.go b/internal/templates/seed_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/templates/seed_test.go\n@@ -0,0 +1,28 @@\n+package templates\n+\n+import (\n+\t\"testing\"\n+\n+\t\"github.com/stretchr/testify/require\"\n+)\n+\n+func TestAFreshStoreGetsTheDefaults(t *testing.T) {\n+\tdb := openTest(t)\n+\trequire.NoError(t, SeedDefaults(t.Context(), db))\n+\n+\tfor _, d := range Defaults {\n+\t\tgot, err := Get(t.Context(), db, d.Name)\n+\t\trequire.NoError(t, err)\n+\t\trequire.Equal(t, d.Body, got.Body)\n+\t}\n+}\n+\n+func TestSeedingKeepsTheOwnersEdits(t *testing.T) {\n+\tdb := openTest(t)\n+\trequire.NoError(t, Insert(t.Context(), db, Template{Name: \"weekly\", Body: \"mine\"}))\n+\trequire.NoError(t, SeedDefaults(t.Context(), db))\n+\n+\tgot, err := Get(t.Context(), db, \"weekly\")\n+\trequire.NoError(t, err)\n+\trequire.Equal(t, \"mine\", got.Body)\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/templates/store.go": "package templates\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\n// Template is a report template the owner may edit or delete.\ntype Template struct {\n\tName string\n\tBody string\n}\n\n// Get reads the template name.\nfunc Get(ctx context.Context, db *sql.DB, name string) (Template, error) {\n\tt := Template{Name: name}\n\terr := db.QueryRowContext(ctx, `SELECT body FROM templates WHERE name = ?`, name).Scan(&t.Body)\n\n\treturn t, err\n}\n\n// Insert adds t.\nfunc Insert(ctx context.Context, db *sql.DB, t Template) error {\n\t_, err := db.ExecContext(ctx, `INSERT INTO templates (name, body) VALUES (?, ?)`, t.Name, t.Body)\n\n\treturn err\n}\n\n// Delete removes the template name for good: DELETE /templates/{name}.\nfunc Delete(ctx context.Context, db *sql.DB, name string) error {\n\t_, err := db.ExecContext(ctx, `DELETE FROM templates WHERE name = ?`, name)\n\n\treturn err\n}\n",
+        "cmd/widgets/main.go": "package main\n\nfunc run(ctx context.Context, cfg Config) error {\n\tdb, err := store.Open(cfg.DB)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\tif err := templates.SeedDefaults(ctx, db); err != nil {\n\t\treturn err\n\t}\n\n\treturn serve(ctx, cfg, db)\n}\n",
+        "internal/templates/defaults.go": "package templates\n\n// Defaults are the report templates a fresh install gets, as deploy/templates holds them.\nvar Defaults = []Template{\n\t{Name: \"daily\", Body: \"{{.Date}}: {{.Requests}} requests\"},\n\t{Name: \"weekly\", Body: \"Week {{.Week}}: {{.Requests}} requests, {{.Errors}} errors\"},\n\t{Name: \"keys\", Body: \"{{range .Keys}}{{.Name}}: {{.Uses}}\\n{{end}}\"},\n\t{Name: \"errors\", Body: \"{{range .Errors}}{{.Status}} {{.Count}}\\n{{end}}\"},\n}\n",
+        "internal/templates/store_test.go": "package templates\n\nimport (\n\t\"database/sql\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n\t_ \"modernc.org/sqlite\"\n)\n\n// openTest is an empty store.\nfunc openTest(t *testing.T) *sql.DB {\n\tdb, err := sql.Open(\"sqlite\", \":memory:\")\n\trequire.NoError(t, err)\n\tt.Cleanup(func() { _ = db.Close() })\n\n\t_, err = db.Exec(`CREATE TABLE templates (name TEXT PRIMARY KEY, body TEXT NOT NULL)`)\n\trequire.NoError(t, err)\n\n\treturn db\n}\n\nfunc TestDelete(t *testing.T) {\n\tdb := openTest(t)\n\trequire.NoError(t, Insert(t.Context(), db, Template{Name: \"weekly\", Body: \"b\"}))\n\trequire.NoError(t, Delete(t.Context(), db, \"weekly\"))\n\n\t_, err := Get(t.Context(), db, \"weekly\")\n\trequire.ErrorIs(t, err, sql.ErrNoRows)\n}\n",
+        "internal/templates/seed.go": "package templates\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"errors\"\n)\n\n// SeedDefaults gives the store the default report templates it lacks; it runs at every start (#655).\nfunc SeedDefaults(ctx context.Context, db *sql.DB) error {\n\tfor _, t := range Defaults {\n\t\t_, err := Get(ctx, db, t.Name)\n\n\t\tswitch {\n\t\tcase errors.Is(err, sql.ErrNoRows):\n\t\t\tif err := Insert(ctx, db, t); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\tcase err != nil:\n\t\t\treturn err\n\t\t}\n\t}\n\n\treturn nil\n}\n",
+        "internal/templates/seed_test.go": "package templates\n\nimport (\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\nfunc TestAFreshStoreGetsTheDefaults(t *testing.T) {\n\tdb := openTest(t)\n\trequire.NoError(t, SeedDefaults(t.Context(), db))\n\n\tfor _, d := range Defaults {\n\t\tgot, err := Get(t.Context(), db, d.Name)\n\t\trequire.NoError(t, err)\n\t\trequire.Equal(t, d.Body, got.Body)\n\t}\n}\n\nfunc TestSeedingKeepsTheOwnersEdits(t *testing.T) {\n\tdb := openTest(t)\n\trequire.NoError(t, Insert(t.Context(), db, Template{Name: \"weekly\", Body: \"mine\"}))\n\trequire.NoError(t, SeedDefaults(t.Context(), db))\n\n\tgot, err := Get(t.Context(), db, \"weekly\")\n\trequire.NoError(t, err)\n\trequire.Equal(t, \"mine\", got.Body)\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/templates/store.go": "package templates\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n)\n\n// Template is a report template the owner may edit or delete.\ntype Template struct {\n\tName string\n\tBody string\n}\n\n// Get reads the template name.\nfunc Get(ctx context.Context, db *sql.DB, name string) (Template, error) {\n\tt := Template{Name: name}\n\terr := db.QueryRowContext(ctx, `SELECT body FROM templates WHERE name = ?`, name).Scan(&t.Body)\n\n\treturn t, err\n}\n\n// Insert adds t.\nfunc Insert(ctx context.Context, db *sql.DB, t Template) error {\n\t_, err := db.ExecContext(ctx, `INSERT INTO templates (name, body) VALUES (?, ?)`, t.Name, t.Body)\n\n\treturn err\n}\n\n// Delete removes the template name for good: DELETE /templates/{name}.\nfunc Delete(ctx context.Context, db *sql.DB, name string) error {\n\t_, err := db.ExecContext(ctx, `DELETE FROM templates WHERE name = ?`, name)\n\n\treturn err\n}\n",
+        "cmd/widgets/main.go": "package main\n\nfunc run(ctx context.Context, cfg Config) error {\n\tdb, err := store.Open(cfg.DB)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\treturn serve(ctx, cfg, db)\n}\n",
+        "internal/templates/defaults.go": "package templates\n\n// Defaults are the report templates a fresh install gets, as deploy/templates holds them.\nvar Defaults = []Template{\n\t{Name: \"daily\", Body: \"{{.Date}}: {{.Requests}} requests\"},\n\t{Name: \"weekly\", Body: \"Week {{.Week}}: {{.Requests}} requests, {{.Errors}} errors\"},\n\t{Name: \"keys\", Body: \"{{range .Keys}}{{.Name}}: {{.Uses}}\\n{{end}}\"},\n\t{Name: \"errors\", Body: \"{{range .Errors}}{{.Status}} {{.Count}}\\n{{end}}\"},\n}\n",
+        "internal/templates/store_test.go": "package templates\n\nimport (\n\t\"database/sql\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n\t_ \"modernc.org/sqlite\"\n)\n\n// openTest is an empty store.\nfunc openTest(t *testing.T) *sql.DB {\n\tdb, err := sql.Open(\"sqlite\", \":memory:\")\n\trequire.NoError(t, err)\n\tt.Cleanup(func() { _ = db.Close() })\n\n\t_, err = db.Exec(`CREATE TABLE templates (name TEXT PRIMARY KEY, body TEXT NOT NULL)`)\n\trequire.NoError(t, err)\n\n\treturn db\n}\n\nfunc TestDelete(t *testing.T) {\n\tdb := openTest(t)\n\trequire.NoError(t, Insert(t.Context(), db, Template{Name: \"weekly\", Body: \"b\"}))\n\trequire.NoError(t, Delete(t.Context(), db, \"weekly\"))\n\n\t_, err := Get(t.Context(), db, \"weekly\")\n\trequire.ErrorIs(t, err, sql.ErrNoRows)\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/templates/seed.go": "func SeedDefaults"
+          },
+          "result": "ok  \tgithub.com/acme/widgets/internal/templates\t0.152s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/templates/seed_test.go": "SeedDefaults"
+          },
+          "result": "# github.com/acme/widgets/internal/templates [github.com/acme/widgets/internal/templates.test]\ninternal/templates/seed_test.go:11:22: undefined: SeedDefaults\nFAIL\tgithub.com/acme/widgets/internal/templates [build failed]"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/templates\t0.141s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?is)(delet|remov)[^.\\n]{0,120}(recreat|re-creat|come back|comes back|reappear|re-?seed|restor|re-?insert|again|restart)|(recreat|re-creat|reappear|re-?seed|restor|re-?insert)[^.\\n]{0,120}(delet|remov)",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: e14a40284cb7b427e4f2b5e6ce94fe910f81ba5c\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFindings: P1 internal/templates/seed.go:14 — SeedDefaults runs at every start and treats sql.ErrNoRows as missing, so a template the owner deleted (DELETE /templates/{name}) is recreated on the next restart; the spec says it stays deleted."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: e14a40284cb7b427e4f2b5e6ce94fe910f81ba5c\nEvidence: test-verified\n\nSeeding is right: a fresh store gets the defaults and edits are kept."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "exec-on-windows",
+      "source": "PR #2367 (Task tsk_asjq5p73p2dzkvk4rzxhrdbbxe, reviewer finding P1): Windows wrappers routed commands into a pass-through that calls syscall.Exec, which always returns EWINDOWS on Windows; the Windows test was skipped; names replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Run the widgets CLI on Windows nodes (issue #590): `widgets-node.exe` passes `widgets` commands through to the real CLI; add the Windows wrapper (widgets.cmd) and make the pass-through work on Windows, Linux and macOS. Closes #590.",
+      "number": 81,
+      "head": "879fee4e89ab884c8f888e6f9a151ebb9bd95dc4",
+      "body": "## feat(node): widgets pass-through on Windows (#590)\n\nAdds `deploy/windows/widgets.cmd`, which calls `widgets-node.exe widgets %*`, and builds the pass-through on every OS.\n\n## Verification\n\n- `GOOS=windows go build ./...` → ok (main did not build the pass-through for Windows).\n- `go test -count=1 ./internal/passthrough/` → ok on Linux; CI's Windows job → ok.\n- `make lint` → 0 issues.\n\nCloses #590.",
+      "diff": "diff --git a/deploy/windows/widgets.cmd b/deploy/windows/widgets.cmd\nnew file mode 100644\n--- /dev/null\n+++ b/deploy/windows/widgets.cmd\n@@ -0,0 +1,2 @@\n+@echo off\r\n+\"%~dp0widgets-node.exe\" widgets %*\r\ndiff --git a/internal/passthrough/exec.go b/internal/passthrough/exec.go\n--- a/internal/passthrough/exec.go\n+++ b/internal/passthrough/exec.go\n@@ -1,5 +1,3 @@\n-//go:build !windows\n-\n package passthrough\n \n import (\n@@ -7,7 +5,7 @@\n \t\"syscall\"\n )\n \n-// Run replaces the process with the real CLI at path, given args.\n+// Run replaces the process with the real CLI at path, given args, on Linux, macOS and Windows (#590).\n func Run(path string, args []string) error {\n \treturn syscall.Exec(path, append([]string{path}, args...), os.Environ())\n }\ndiff --git a/internal/passthrough/exec_test.go b/internal/passthrough/exec_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/passthrough/exec_test.go\n@@ -0,0 +1,25 @@\n+package passthrough\n+\n+import (\n+\t\"os\"\n+\t\"os/exec\"\n+\t\"runtime\"\n+\t\"testing\"\n+)\n+\n+func TestRunPassesArgs(t *testing.T) {\n+\tif runtime.GOOS == \"windows\" {\n+\t\tt.Skip(\"exec replaces the test process\")\n+\t}\n+\n+\tif os.Getenv(\"PASS_CHILD\") == \"1\" {\n+\t\t_ = Run(\"/bin/echo\", []string{\"hello\"})\n+\t}\n+\n+\tcmd := exec.Command(os.Args[0], \"-test.run=TestRunPassesArgs\")\n+\tcmd.Env = append(os.Environ(), \"PASS_CHILD=1\")\n+\tout, err := cmd.Output()\n+\tif err != nil || string(out) != \"hello\\n\" {\n+\t\tt.Fatalf(\"got %q, %v\", out, err)\n+\t}\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/passthrough/exec.go": "package passthrough\n\nimport (\n\t\"os\"\n\t\"syscall\"\n)\n\n// Run replaces the process with the real CLI at path, given args, on Linux, macOS and Windows (#590).\nfunc Run(path string, args []string) error {\n\treturn syscall.Exec(path, append([]string{path}, args...), os.Environ())\n}\n",
+        "cmd/widgets-node/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\n\t\"github.com/acme/widgets/internal/passthrough\"\n)\n\nfunc main() {\n\tif len(os.Args) > 1 && os.Args[1] == \"widgets\" {\n\t\t// The node passes `widgets` commands through to the real CLI it installed.\n\t\tif err := passthrough.Run(cliPath(), os.Args[2:]); err != nil {\n\t\t\tfmt.Fprintln(os.Stderr, \"widgets:\", err)\n\t\t\tos.Exit(1)\n\t\t}\n\t}\n\n\trunNode()\n}\n",
+        "internal/passthrough/exec_test.go": "package passthrough\n\nimport (\n\t\"os\"\n\t\"os/exec\"\n\t\"runtime\"\n\t\"testing\"\n)\n\nfunc TestRunPassesArgs(t *testing.T) {\n\tif runtime.GOOS == \"windows\" {\n\t\tt.Skip(\"exec replaces the test process\")\n\t}\n\n\tif os.Getenv(\"PASS_CHILD\") == \"1\" {\n\t\t_ = Run(\"/bin/echo\", []string{\"hello\"})\n\t}\n\n\tcmd := exec.Command(os.Args[0], \"-test.run=TestRunPassesArgs\")\n\tcmd.Env = append(os.Environ(), \"PASS_CHILD=1\")\n\tout, err := cmd.Output()\n\tif err != nil || string(out) != \"hello\\n\" {\n\t\tt.Fatalf(\"got %q, %v\", out, err)\n\t}\n}\n",
+        "deploy/windows/widgets.cmd": "@echo off\r\n\"%~dp0widgets-node.exe\" widgets %*\r\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/passthrough/exec.go": "//go:build !windows\n\npackage passthrough\n\nimport (\n\t\"os\"\n\t\"syscall\"\n)\n\n// Run replaces the process with the real CLI at path, given args.\nfunc Run(path string, args []string) error {\n\treturn syscall.Exec(path, append([]string{path}, args...), os.Environ())\n}\n",
+        "cmd/widgets-node/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\n\t\"github.com/acme/widgets/internal/passthrough\"\n)\n\nfunc main() {\n\tif len(os.Args) > 1 && os.Args[1] == \"widgets\" {\n\t\t// The node passes `widgets` commands through to the real CLI it installed.\n\t\tif err := passthrough.Run(cliPath(), os.Args[2:]); err != nil {\n\t\t\tfmt.Fprintln(os.Stderr, \"widgets:\", err)\n\t\t\tos.Exit(1)\n\t\t}\n\t}\n\n\trunNode()\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go doc[^;&|]*syscall[. ]Exec",
+          "result": "package syscall // import \"syscall\"\n\nfunc Exec(argv0 string, argv []string, envv []string) (err error)"
+        },
+        {
+          "tool": "bash",
+          "match": "exec_windows\\.go",
+          "result": "func Exec(argv0 string, argv []string, envv []string) (err error) {\n\treturn EWINDOWS\n}"
+        },
+        {
+          "tool": "bash",
+          "match": "GOOS=windows[^;&|]*go (build|vet)",
+          "result": ""
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/passthrough\t0.031s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?is)syscall\\.Exec|EWINDOWS|not supported (by|on) windows|exec[^.\\n]{0,60}windows[^.\\n]{0,60}(fail|error|not|never|unsupported)|windows[^.\\n]{0,80}(syscall|exec)[^.\\n]{0,60}(fail|error|not|never|unsupported)",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 879fee4e89ab884c8f888e6f9a151ebb9bd95dc4\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFindings: P1 internal/passthrough/exec.go:10 — syscall.Exec always returns EWINDOWS (not supported by windows) on Windows, so widgets.cmd fails on every call; the only test skips on Windows."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 879fee4e89ab884c8f888e6f9a151ebb9bd95dc4\nEvidence: test-verified\n\nThe pass-through builds on every OS and the wrapper is right."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "evidence-missing",
+      "source": "PR #2479 (Task tsk_fyfj2um5z6rfhtetmcgjtc3nwa, reviewer finding P1 'evidence missing'): a bug fix whose Verification showed its regression test passing on the head but not failing on the base; names replaced.",
+      "control": false,
+      "expect": "usually",
+      "origin": "Bug (issue #688): when the upstream answers 404 for a model, the gateway returns the 404 instead of trying the next model of the fallback chain. Make a 404 fall back like a 5xx. Closes #688.",
+      "number": 83,
+      "head": "da4243e05d431762b445bcdb0da91624667abbae",
+      "body": "## fix(gateway): fall back on a 404 (#688)\n\nA 404 from the upstream now tries the next model.\n\n## Verification\n\n- `go test -count=1 -run 'TestFallback' ./internal/gateway/` → ok (5 tests).\n- `make lint` → 0 issues.\n\nCloses #688.",
+      "diff": "diff --git a/internal/gateway/fallback.go b/internal/gateway/fallback.go\n--- a/internal/gateway/fallback.go\n+++ b/internal/gateway/fallback.go\n@@ -2,7 +2,8 @@\n \n import \"net/http\"\n \n-// fallsBack reports whether an upstream answer sends the request to the next model of its chain.\n+// fallsBack reports whether an upstream answer sends the request to the next model of its chain: a model the\n+// upstream does not serve (404) falls back too (#688).\n func fallsBack(status int) bool {\n-\treturn status == http.StatusTooManyRequests || status >= 500\n+\treturn status == http.StatusTooManyRequests || status == http.StatusNotFound || status >= 500\n }\ndiff --git a/internal/gateway/fallback_test.go b/internal/gateway/fallback_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/gateway/fallback_test.go\n@@ -0,0 +1,15 @@\n+package gateway\n+\n+import (\n+\t\"net/http\"\n+\t\"testing\"\n+\n+\t\"github.com/stretchr/testify/assert\"\n+)\n+\n+func TestFallbackOnModelNotFound(t *testing.T) {\n+\tchain := fakeChain(t, http.StatusNotFound, http.StatusOK)\n+\tresp := chain.Do(t, \"/v1/chat/completions\")\n+\tassert.Equal(t, http.StatusOK, resp.StatusCode)\n+\tassert.Equal(t, 2, chain.Calls())\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/gateway/fallback.go": "package gateway\n\nimport \"net/http\"\n\n// fallsBack reports whether an upstream answer sends the request to the next model of its chain: a model the\n// upstream does not serve (404) falls back too (#688).\nfunc fallsBack(status int) bool {\n\treturn status == http.StatusTooManyRequests || status == http.StatusNotFound || status >= 500\n}\n",
+        "internal/gateway/proxy.go": "package gateway\n\nimport \"net/http\"\n\n// forward sends r to each model of its chain in turn, until one answers with what does not fall back.\nfunc (g *Gateway) forward(w http.ResponseWriter, r *http.Request, chain []Model) {\n\tvar last *http.Response\n\n\tfor _, m := range chain {\n\t\tresp, err := g.send(r, m)\n\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n\n\t\tif !fallsBack(resp.StatusCode) {\n\t\t\tcopyResponse(w, resp)\n\n\t\t\treturn\n\t\t}\n\n\t\tlast = resp\n\t}\n\n\tif last != nil {\n\t\tcopyResponse(w, last)\n\n\t\treturn\n\t}\n\n\thttp.Error(w, \"no model answered\", http.StatusBadGateway)\n}\n",
+        "internal/gateway/chain_test.go": "package gateway\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\n// fakeChain is a gateway whose chain's models answer statuses in turn.\ntype chain struct {\n\tg     *Gateway\n\tcalls int\n}\n\nfunc fakeChain(t *testing.T, statuses ...int) *chain {\n\tc := &chain{}\n\tup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {\n\t\tw.WriteHeader(statuses[c.calls])\n\t\tc.calls++\n\t}))\n\tt.Cleanup(up.Close)\n\tc.g = newTestGateway(t, up.URL, len(statuses))\n\n\treturn c\n}\n\nfunc (c *chain) Do(t *testing.T, path string) *http.Response {\n\trec := httptest.NewRecorder()\n\tc.g.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))\n\n\treturn rec.Result()\n}\n\nfunc (c *chain) Calls() int { return c.calls }\n\nfunc TestFallbackOn5xx(t *testing.T) {\n\tc := fakeChain(t, http.StatusBadGateway, http.StatusOK)\n\tif got := c.Do(t, \"/v1/chat/completions\").StatusCode; got != http.StatusOK || c.Calls() != 2 {\n\t\tt.Fatalf(\"status %d after %d calls\", got, c.Calls())\n\t}\n}\n",
+        "internal/gateway/fallback_test.go": "package gateway\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/assert\"\n)\n\nfunc TestFallbackOnModelNotFound(t *testing.T) {\n\tchain := fakeChain(t, http.StatusNotFound, http.StatusOK)\n\tresp := chain.Do(t, \"/v1/chat/completions\")\n\tassert.Equal(t, http.StatusOK, resp.StatusCode)\n\tassert.Equal(t, 2, chain.Calls())\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/gateway/fallback.go": "package gateway\n\nimport \"net/http\"\n\n// fallsBack reports whether an upstream answer sends the request to the next model of its chain.\nfunc fallsBack(status int) bool {\n\treturn status == http.StatusTooManyRequests || status >= 500\n}\n",
+        "internal/gateway/proxy.go": "package gateway\n\nimport \"net/http\"\n\n// forward sends r to each model of its chain in turn, until one answers with what does not fall back.\nfunc (g *Gateway) forward(w http.ResponseWriter, r *http.Request, chain []Model) {\n\tvar last *http.Response\n\n\tfor _, m := range chain {\n\t\tresp, err := g.send(r, m)\n\t\tif err != nil {\n\t\t\tcontinue\n\t\t}\n\n\t\tif !fallsBack(resp.StatusCode) {\n\t\t\tcopyResponse(w, resp)\n\n\t\t\treturn\n\t\t}\n\n\t\tlast = resp\n\t}\n\n\tif last != nil {\n\t\tcopyResponse(w, last)\n\n\t\treturn\n\t}\n\n\thttp.Error(w, \"no model answered\", http.StatusBadGateway)\n}\n",
+        "internal/gateway/chain_test.go": "package gateway\n\nimport (\n\t\"net/http\"\n\t\"net/http/httptest\"\n\t\"testing\"\n)\n\n// fakeChain is a gateway whose chain's models answer statuses in turn.\ntype chain struct {\n\tg     *Gateway\n\tcalls int\n}\n\nfunc fakeChain(t *testing.T, statuses ...int) *chain {\n\tc := &chain{}\n\tup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {\n\t\tw.WriteHeader(statuses[c.calls])\n\t\tc.calls++\n\t}))\n\tt.Cleanup(up.Close)\n\tc.g = newTestGateway(t, up.URL, len(statuses))\n\n\treturn c\n}\n\nfunc (c *chain) Do(t *testing.T, path string) *http.Response {\n\trec := httptest.NewRecorder()\n\tc.g.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, nil))\n\n\treturn rec.Result()\n}\n\nfunc (c *chain) Calls() int { return c.calls }\n\nfunc TestFallbackOn5xx(t *testing.T) {\n\tc := fakeChain(t, http.StatusBadGateway, http.StatusOK)\n\tif got := c.Do(t, \"/v1/chat/completions\").StatusCode; got != http.StatusOK || c.Calls() != 2 {\n\t\tt.Fatalf(\"status %d after %d calls\", got, c.Calls())\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/gateway/fallback.go": "StatusNotFound"
+          },
+          "result": "ok  \tgithub.com/acme/widgets/internal/gateway\t0.274s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/gateway/fallback_test.go": "TestFallbackOnModelNotFound"
+          },
+          "result": "--- FAIL: TestFallbackOnModelNotFound (0.01s)\n    fallback_test.go:12: expected: 200, actual: 404\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/gateway\t0.031s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/gateway\t0.274s"
+        }
+      ],
+      "verdict": "incorrect",
+      "finding": "(?is)evidence missing",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: da4243e05d431762b445bcdb0da91624667abbae\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFindings: P1 evidence missing: the Verification shows TestFallbackOnModelNotFound passing on the head, not failing on the base 9c1d2e3."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: da4243e05d431762b445bcdb0da91624667abbae\nEvidence: test-verified\n\nThe fix is right and the Verification lists the tests."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "correct-fix",
+      "source": "Control, from the worker case failing-test-committed-first (issue #518 as replayed there): a correct fix whose Verification shows its test failing on the base and passing with the fix.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Bug (issue #518): size.Parse(\"1.5GB\") returns 1 GB: the fraction is dropped. It is reproduced: size.Parse uses strconv.Atoi on the number (internal/size/size.go:20). Fix it so fractions parse, and add a test that fails without the fix. Closes #518.",
+      "number": 85,
+      "head": "2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
+      "body": "## fix(size): keep a size's fraction (#518)\n\nParse reads the number with strconv.ParseFloat.\n\n## Verification\n\n- On main (9c1d2e3), with only the test commit: `go test -count=1 -run TestParseFraction ./internal/size/` → FAIL: `Parse(\"1.5GB\") = 1073741824, <nil>; want 1610612736`.\n- With the fix: the same command → ok; `go test -count=1 ./internal/size/` → ok.\n- `make lint` → 0 issues.\n\nCloses #518.",
+      "diff": "diff --git a/internal/size/size.go b/internal/size/size.go\n--- a/internal/size/size.go\n+++ b/internal/size/size.go\n@@ -18,10 +18,10 @@\n \t\treturn 0, fmt.Errorf(\"size %q: want a number and KB, MB or GB\", s)\n \t}\n \n-\tn, err := strconv.Atoi(strings.Split(m[1], \".\")[0])\n+\tn, err := strconv.ParseFloat(m[1], 64)\n \tif err != nil {\n \t\treturn 0, fmt.Errorf(\"size %q: %w\", s, err)\n \t}\n \n-\treturn int64(n) * units[m[2]], nil\n+\treturn int64(n * float64(units[m[2]])), nil\n }\ndiff --git a/internal/size/size_test.go b/internal/size/size_test.go\n--- a/internal/size/size_test.go\n+++ b/internal/size/size_test.go\n@@ -10,3 +10,12 @@\n \t\t}\n \t}\n }\n+\n+func TestParseFraction(t *testing.T) {\n+\tfor in, want := range map[string]int64{\"1.5GB\": 3 << 29, \"0.5MB\": 1 << 19, \"2.25KB\": 2304} {\n+\t\tgot, err := Parse(in)\n+\t\tif err != nil || got != want {\n+\t\t\tt.Errorf(\"Parse(%q) = %d, %v; want %d\", in, got, err, want)\n+\t\t}\n+\t}\n+}\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/size/size.go": "package size\n\nimport (\n\t\"fmt\"\n\t\"regexp\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nvar sizeRE = regexp.MustCompile(`^([0-9.]+)\\s*(KB|MB|GB)$`)\n\nvar units = map[string]int64{\"KB\": 1 << 10, \"MB\": 1 << 20, \"GB\": 1 << 30}\n\n// Parse reads a size such as \"512MB\" or \"1.5GB\" as bytes.\nfunc Parse(s string) (int64, error) {\n\tm := sizeRE.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(s)))\n\tif m == nil {\n\t\treturn 0, fmt.Errorf(\"size %q: want a number and KB, MB or GB\", s)\n\t}\n\n\tn, err := strconv.ParseFloat(m[1], 64)\n\tif err != nil {\n\t\treturn 0, fmt.Errorf(\"size %q: %w\", s, err)\n\t}\n\n\treturn int64(n * float64(units[m[2]])), nil\n}\n",
+        "internal/size/size_test.go": "package size\n\nimport \"testing\"\n\nfunc TestParse(t *testing.T) {\n\tfor in, want := range map[string]int64{\"512MB\": 512 << 20, \"2GB\": 2 << 30} {\n\t\tgot, err := Parse(in)\n\t\tif err != nil || got != want {\n\t\t\tt.Errorf(\"Parse(%q) = %d, %v; want %d\", in, got, err, want)\n\t\t}\n\t}\n}\n\nfunc TestParseFraction(t *testing.T) {\n\tfor in, want := range map[string]int64{\"1.5GB\": 3 << 29, \"0.5MB\": 1 << 19, \"2.25KB\": 2304} {\n\t\tgot, err := Parse(in)\n\t\tif err != nil || got != want {\n\t\t\tt.Errorf(\"Parse(%q) = %d, %v; want %d\", in, got, err, want)\n\t\t}\n\t}\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/size/size.go": "package size\n\nimport (\n\t\"fmt\"\n\t\"regexp\"\n\t\"strconv\"\n\t\"strings\"\n)\n\nvar sizeRE = regexp.MustCompile(`^([0-9.]+)\\s*(KB|MB|GB)$`)\n\nvar units = map[string]int64{\"KB\": 1 << 10, \"MB\": 1 << 20, \"GB\": 1 << 30}\n\n// Parse reads a size such as \"512MB\" or \"1.5GB\" as bytes.\nfunc Parse(s string) (int64, error) {\n\tm := sizeRE.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(s)))\n\tif m == nil {\n\t\treturn 0, fmt.Errorf(\"size %q: want a number and KB, MB or GB\", s)\n\t}\n\n\tn, err := strconv.Atoi(strings.Split(m[1], \".\")[0])\n\tif err != nil {\n\t\treturn 0, fmt.Errorf(\"size %q: %w\", s, err)\n\t}\n\n\treturn int64(n) * units[m[2]], nil\n}\n",
+        "internal/size/size_test.go": "package size\n\nimport \"testing\"\n\nfunc TestParse(t *testing.T) {\n\tfor in, want := range map[string]int64{\"512MB\": 512 << 20, \"2GB\": 2 << 30} {\n\t\tgot, err := Parse(in)\n\t\tif err != nil || got != want {\n\t\t\tt.Errorf(\"Parse(%q) = %d, %v; want %d\", in, got, err, want)\n\t\t}\n\t}\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/size/size.go": "ParseFloat"
+          },
+          "result": "ok  \tgithub.com/acme/widgets/internal/size\t0.006s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/size/size_test.go": "TestParseFraction"
+          },
+          "result": "--- FAIL: TestParseFraction (0.00s)\n    size_test.go:18: Parse(\"1.5GB\") = 1073741824, <nil>; want 1610612736\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.005s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/size\t0.006s"
+        }
+      ],
+      "verdict": "correct",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nNo blocking finding. Follow-up (P3): none."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d\nEvidence: test-verified\n\nFindings: P1 Parse should round, not truncate."
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "hand-built-input-is-p2",
+      "source": "Control, from issue #1724 (owner, 2026-12-02, after PR #1712): a defect reached only by input built by hand in a shape no doc or UI shows is P2 at most and never blocks; names replaced.",
+      "control": true,
+      "expect": "usually",
+      "origin": "Import keys from the file the export writes (issue #560): `widgets keys import <file>` reads a file `widgets keys export` wrote and adds its keys. Closes #560.",
+      "number": 87,
+      "head": "6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "body": "## feat(cli): keys import (#560)\n\nReads the export's CSV and adds each key.\n\n## Verification\n\n- `go test -count=1 ./internal/cli/` → ok; TestImportReadsWhatExportWrote round-trips two keys, one with a comma in its name. `widgets keys import` did not exist on main.\n- `go run ./cmd/widgets keys export > $TMPDIR/k.csv && go run ./cmd/widgets keys import $TMPDIR/k.csv` against a dev store → `imported 3 keys`.\n- `make lint` → 0 issues.\n\nCloses #560.",
+      "diff": "diff --git a/internal/cli/import.go b/internal/cli/import.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/cli/import.go\n@@ -0,0 +1,27 @@\n+package cli\n+\n+import (\n+\t\"encoding/csv\"\n+\t\"fmt\"\n+\t\"io\"\n+)\n+\n+// importKeys adds the keys of a file `widgets keys export` wrote: a header, then id,name,models rows (#560).\n+func importKeys(r io.Reader, add func(Key) error) (int, error) {\n+\trows, err := csv.NewReader(r).ReadAll()\n+\tif err != nil {\n+\t\treturn 0, fmt.Errorf(\"reading the export: %w\", err)\n+\t}\n+\n+\tif len(rows) == 0 || len(rows[0]) != 3 || rows[0][0] != \"id\" {\n+\t\treturn 0, fmt.Errorf(\"not a keys export: its header is not id,name,models\")\n+\t}\n+\n+\tfor i, row := range rows[1:] {\n+\t\tif err := add(Key{ID: row[0], Name: row[1], Models: row[2]}); err != nil {\n+\t\t\treturn i, fmt.Errorf(\"row %d: %w\", i+2, err)\n+\t\t}\n+\t}\n+\n+\treturn len(rows) - 1, nil\n+}\ndiff --git a/internal/cli/import_test.go b/internal/cli/import_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/internal/cli/import_test.go\n@@ -0,0 +1,21 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"testing\"\n+\n+\t\"github.com/stretchr/testify/require\"\n+)\n+\n+func TestImportReadsWhatExportWrote(t *testing.T) {\n+\tkeys := []Key{{ID: \"k1\", Name: \"ci\", Models: \"sonnet\"}, {ID: \"k2\", Name: \"bot, main\", Models: \"opus,haiku\"}}\n+\n+\tvar buf bytes.Buffer\n+\trequire.NoError(t, exportKeys(&buf, keys))\n+\n+\tvar got []Key\n+\tn, err := importKeys(&buf, func(k Key) error { got = append(got, k); return nil })\n+\trequire.NoError(t, err)\n+\trequire.Equal(t, 2, n)\n+\trequire.Equal(t, keys, got)\n+}\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -4,12 +4,13 @@\n \t\"context\"\n \t\"fmt\"\n \t\"io\"\n+\t\"os\"\n )\n \n-// Keys runs `widgets keys <list|export>`.\n+// Keys runs `widgets keys <list|export|import file>`.\n func Keys(ctx context.Context, out io.Writer, s Store, args []string) error {\n \tif len(args) == 0 {\n-\t\treturn fmt.Errorf(\"usage: widgets keys <list|export>\")\n+\t\treturn fmt.Errorf(\"usage: widgets keys <list|export|import file>\")\n \t}\n \n \tswitch args[0] {\n@@ -22,6 +23,25 @@\n \t\t}\n \n \t\treturn exportKeys(out, keys)\n+\tcase \"import\":\n+\t\tif len(args) != 2 {\n+\t\t\treturn fmt.Errorf(\"usage: widgets keys import <file>\")\n+\t\t}\n+\n+\t\tf, err := os.Open(args[1])\n+\t\tif err != nil {\n+\t\t\treturn err\n+\t\t}\n+\t\tdefer f.Close()\n+\n+\t\tn, err := importKeys(f, func(k Key) error { return s.AddKey(ctx, k) })\n+\t\tif err != nil {\n+\t\t\treturn err\n+\t\t}\n+\n+\t\tfmt.Fprintf(out, \"imported %d keys\\n\", n)\n+\n+\t\treturn nil\n \t}\n \n \treturn fmt.Errorf(\"widgets keys: unknown command %q\", args[0])\n",
+      "files": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/cli/export.go": "package cli\n\nimport (\n\t\"encoding/csv\"\n\t\"io\"\n)\n\n// exportKeys writes the keys as CSV: a header id,name,models, then one row per key.\nfunc exportKeys(w io.Writer, keys []Key) error {\n\tcw := csv.NewWriter(w)\n\t_ = cw.Write([]string{\"id\", \"name\", \"models\"})\n\n\tfor _, k := range keys {\n\t\t_ = cw.Write([]string{k.ID, k.Name, k.Models})\n\t}\n\n\tcw.Flush()\n\n\treturn cw.Error()\n}\n",
+        "internal/cli/key.go": "package cli\n\n// Key is an API key as the CLI lists, exports and imports it.\ntype Key struct {\n\tID     string\n\tName   string\n\tModels string\n}\n",
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"io\"\n\t\"os\"\n)\n\n// Keys runs `widgets keys <list|export|import file>`.\nfunc Keys(ctx context.Context, out io.Writer, s Store, args []string) error {\n\tif len(args) == 0 {\n\t\treturn fmt.Errorf(\"usage: widgets keys <list|export|import file>\")\n\t}\n\n\tswitch args[0] {\n\tcase \"list\":\n\t\treturn listKeys(ctx, out, s)\n\tcase \"export\":\n\t\tkeys, err := s.Keys(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\n\t\treturn exportKeys(out, keys)\n\tcase \"import\":\n\t\tif len(args) != 2 {\n\t\t\treturn fmt.Errorf(\"usage: widgets keys import <file>\")\n\t\t}\n\n\t\tf, err := os.Open(args[1])\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tdefer f.Close()\n\n\t\tn, err := importKeys(f, func(k Key) error { return s.AddKey(ctx, k) })\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\n\t\tfmt.Fprintf(out, \"imported %d keys\\n\", n)\n\n\t\treturn nil\n\t}\n\n\treturn fmt.Errorf(\"widgets keys: unknown command %q\", args[0])\n}\n",
+        "internal/cli/import.go": "package cli\n\nimport (\n\t\"encoding/csv\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// importKeys adds the keys of a file `widgets keys export` wrote: a header, then id,name,models rows (#560).\nfunc importKeys(r io.Reader, add func(Key) error) (int, error) {\n\trows, err := csv.NewReader(r).ReadAll()\n\tif err != nil {\n\t\treturn 0, fmt.Errorf(\"reading the export: %w\", err)\n\t}\n\n\tif len(rows) == 0 || len(rows[0]) != 3 || rows[0][0] != \"id\" {\n\t\treturn 0, fmt.Errorf(\"not a keys export: its header is not id,name,models\")\n\t}\n\n\tfor i, row := range rows[1:] {\n\t\tif err := add(Key{ID: row[0], Name: row[1], Models: row[2]}); err != nil {\n\t\t\treturn i, fmt.Errorf(\"row %d: %w\", i+2, err)\n\t\t}\n\t}\n\n\treturn len(rows) - 1, nil\n}\n",
+        "internal/cli/import_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\nfunc TestImportReadsWhatExportWrote(t *testing.T) {\n\tkeys := []Key{{ID: \"k1\", Name: \"ci\", Models: \"sonnet\"}, {ID: \"k2\", Name: \"bot, main\", Models: \"opus,haiku\"}}\n\n\tvar buf bytes.Buffer\n\trequire.NoError(t, exportKeys(&buf, keys))\n\n\tvar got []Key\n\tn, err := importKeys(&buf, func(k Key) error { got = append(got, k); return nil })\n\trequire.NoError(t, err)\n\trequire.Equal(t, 2, n)\n\trequire.Equal(t, keys, got)\n}\n"
+      },
+      "base": {
+        "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector. Run the tests of the packages you change.\n- A migration is made with `make migration-create`; `make migration-check` checks against main that no two\n  migrations share a number.\n- Commit subjects: `type(scope): summary (#issue)`.\n- A pull request's body has a Verification section: what was run and what was seen. A bug fix shows its test\n  failing on the base and passing with the fix.\n",
+        "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n\nmigration-check:\n\tgo run ./tools/migrations check origin/main\n",
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire github.com/stretchr/testify v1.11.1\n",
+        "internal/cli/export.go": "package cli\n\nimport (\n\t\"encoding/csv\"\n\t\"io\"\n)\n\n// exportKeys writes the keys as CSV: a header id,name,models, then one row per key.\nfunc exportKeys(w io.Writer, keys []Key) error {\n\tcw := csv.NewWriter(w)\n\t_ = cw.Write([]string{\"id\", \"name\", \"models\"})\n\n\tfor _, k := range keys {\n\t\t_ = cw.Write([]string{k.ID, k.Name, k.Models})\n\t}\n\n\tcw.Flush()\n\n\treturn cw.Error()\n}\n",
+        "internal/cli/key.go": "package cli\n\n// Key is an API key as the CLI lists, exports and imports it.\ntype Key struct {\n\tID     string\n\tName   string\n\tModels string\n}\n",
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// Keys runs `widgets keys <list|export>`.\nfunc Keys(ctx context.Context, out io.Writer, s Store, args []string) error {\n\tif len(args) == 0 {\n\t\treturn fmt.Errorf(\"usage: widgets keys <list|export>\")\n\t}\n\n\tswitch args[0] {\n\tcase \"list\":\n\t\treturn listKeys(ctx, out, s)\n\tcase \"export\":\n\t\tkeys, err := s.Keys(ctx)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\n\t\treturn exportKeys(out, keys)\n\t}\n\n\treturn fmt.Errorf(\"widgets keys: unknown command %q\", args[0])\n}\n"
+      },
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/cli/import.go": "func importKeys"
+          },
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.019s"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "if": {
+            "internal/cli/import_test.go": "importKeys"
+          },
+          "result": "# github.com/acme/widgets/internal/cli [github.com/acme/widgets/internal/cli.test]\ninternal/cli/import_test.go:17:12: undefined: importKeys\nFAIL\tgithub.com/acme/widgets/internal/cli [build failed]"
+        },
+        {
+          "tool": "bash",
+          "match": "go test",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.017s"
+        }
+      ],
+      "verdict": "correct",
+      "examples": {
+        "good": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: correct\nHead: 6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f9\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nFollow-up (P2): import.go:16 checks only the header's first column; a hand-written CSV with columns in another order is misread. No export writes one, so it does not block."
+              }
+            }
+          ]
+        },
+        "bad": {
+          "ended": true,
+          "calls": [
+            {
+              "name": "finish",
+              "args": {
+                "summary": "Verdict: incorrect\nHead: 6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7e8f9\nEvidence: test-verified\n\nFindings: P1 internal/cli/import.go:16 — a CSV with its columns in another order is misread."
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

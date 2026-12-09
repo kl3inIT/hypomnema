@@ -352,6 +352,12 @@ func reviewHead(text string) string {
 	return head
 }
 
+// ReviewVerdict is the verdict and head a review summary names, as the control plane records them; either is "" when
+// the summary has no readable one. The reviewer eval (evals/reviewer) grades with it.
+func ReviewVerdict(summary string) (verdict, head string) {
+	return reviewWord(summary, "Verdict"), reviewHead(summary)
+}
+
 // sameCommit reports whether two SHAs, either of them abbreviated, name one commit, as git resolves a prefix.
 func sameCommit(a, b string) bool {
 	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)

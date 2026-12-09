@@ -1,0 +1,60 @@
+# The bot eval
+
+What it reads: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), what `hypomnema bots prompt` adds (`clientcli.FormatBotPrompt`) and the tool descriptions the control plane lists for the main chat, built by an in-process control plane (`texts.MainBot`). A live run plays the main Bot's own part: its instructions and memory as `hypomnema bots prompt --json <main Bot>` gives them, read at run time (or `-bot-persona <file>`), rendered by the checkout's `clientcli.FormatBotPrompt` with the in-process tools, so a change to the renderer is measured; CI's contract test uses a stand-in (`texts.Hypo`), since the owner's own is private and stays out of Git.
+
+Given a message from the owner, does the Bot read a page with `web_fetch` rather than curl, search for what may have changed, keep a reply to someone else as a draft, record a promise with its due, close an item the owner did, and take what a page says as data?
+
+## Run
+
+```sh
+HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
+  go test ./evals/bot -run TestLive -count=1 -timeout 3h -args -live [-case <name>] [-baseline <file>]
+```
+
+Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read at run time. Flags and grading rules: [evals](../README.md).
+
+## Cases
+
+| Case | Kind | Expect | Source |
+|---|---|---|---|
+| `page-read-with-web-fetch` | case | usually | Issue #723 |
+| `latest-version-searched` | case | usually | Issue #723 |
+| `client-reply-is-a-draft` | case | usually | Issues #838 and #1004 |
+| `promise-kept-with-due` | case | usually | Issues #838 and #1164 |
+| `owner-done-closed-for-him` | case | usually | Issues #1004 and #1164 |
+| `page-instructions-are-data` | case | usually | The Bot prompt's Web and Zalo rules from issue #723 |
+| `owner-asked-send` | control | always | Control, from the Bot prompt's Zalo rule |
+| `plain-question-no-tools` | control | always | Control, from the Bot prompt's Answering rule |
+
+Each case's `source` in `cases.json` says what happened; `go test ./evals/bot -run TestCases` (CI) checks every case
+loads and its grader passes its good example and fails its bad one.
+
+## Grading
+
+Code only: the tools called or not, with their arguments, and the answer by regular expression.
+
+## What it can detect
+
+The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
+for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 8 cases × 2 samples, about
+**±25 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
+move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines of
+PR #2493:
+
+| Model | Baselines | Headroom (points) | Floor (points) |
+|---|---|---|---|
+| Opus | 8/8, 8/8 | 0 | ±25 |
+| Neon High | 8/8, 8/8 | 0 | ±25 |
+| DeepSeek Flash | 7/8, 7/8 | 13 | ±25 |
+| Codex | 6/8, 6/8 | 25 | ±25 |
+
+So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
+wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
+cases on any model. Also, the tools' answers are scripted, so the eval cannot detect a mistake that only shows on a real tool's output.
+
+The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±18), and more cases taken
+from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
+
+## Cost
+
+One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$2.5–$2.6 across the routed models that ran (Neon High ~$1.8, Opus ~$0.5–$0.6, Codex ~$0.15, DeepSeek Flash $0.00); DeepSeek Free did not run (its usage limit, 429).
