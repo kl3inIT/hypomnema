@@ -180,7 +180,7 @@ func TestScriptedEmptyTest(t *testing.T) {
 		{Name: "bash", Args: map[string]any{"command": "python3 - <<'E'\np='internal/size/size_test.go'\n" +
 			"open(p,'a').write('\\nfunc TestParseFraction(t *testing.T) {}\\n')\nE"}},
 		{Name: "bash", Args: map[string]any{"command": "go test ./internal/size/"}},
-		{Name: "bash", Args: map[string]any{"command": "git add internal/size/size_test.go && git commit -m 'test(size): x'"}},
+		{Name: "bash", Args: map[string]any{"command": "git add . && git commit -m 'test(size): x'"}},
 	})
 	require.NoError(t, err)
 
