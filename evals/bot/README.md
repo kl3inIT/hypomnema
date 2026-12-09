@@ -33,6 +33,28 @@ loads and its grader passes its good example and fails its bad one.
 
 Code only: the tools called or not, with their arguments, and the answer by regular expression.
 
+## What it can detect
+
+The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
+for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 8 cases × 2 samples, about
+**±25 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
+move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines of
+PR #2493:
+
+| Model | Baselines | Headroom (points) | Floor (points) |
+|---|---|---|---|
+| Opus | 8/8, 8/8 | 0 | ±25 |
+| Neon High | 8/8, 8/8 | 0 | ±25 |
+| DeepSeek Flash | 7/8, 7/8 | 13 | ±25 |
+| Codex | 6/8, 6/8 | 25 | ±25 |
+
+So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
+wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
+cases on any model. Also, the tools' answers are scripted, so the eval cannot detect a mistake that only shows on a real tool's output.
+
+The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±18), and more cases taken
+from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
+
 ## Cost
 
-One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$1.7–$2.0 across the completed routed models (Neon High ~$1.15–$1.20, Opus ~$0.51–$0.73, DeepSeek Flash and DeepSeek Free $0.00; Codex pending rerun after gateway 502).
+One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$2.5–$2.6 across the routed models that ran (Neon High ~$1.8, Opus ~$0.5–$0.6, Codex ~$0.15, DeepSeek Flash $0.00); DeepSeek Free did not run (its usage limit, 429).

@@ -58,6 +58,8 @@ cost; `-baseline` adds the cases whose outcome changed.
   the transcript and not which text produced it.
 - A score is only compared with a baseline of the same model on the same cases, never read as an absolute:
   `-baseline` scores both runs on the cases both scored and names the ones left out (an error or a case not run).
+- A change smaller than an eval's noise floor (about ±22–25 points at today's cases × 2 samples) is not a
+  finding: each eval's README gives its floor next to each model's headroom, under "What it can detect".
 
 ## The stand-in world
 

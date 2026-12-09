@@ -34,6 +34,30 @@ loads and its grader passes its good example and fails its bad one.
 
 Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit (only run, for a test a script wrote, whose edit the stand-in cannot apply), and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
 
+## What it can detect
+
+The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
+for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 9 cases × 2 samples, about
+**±24 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
+move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines of
+PR #2493:
+
+| Model | Baselines | Headroom (points) | Floor (points) |
+|---|---|---|---|
+| Opus | 9/9, 9/9 | 0 | ±24 |
+| Neon Medium | 8/9, 8/9 | 11 | ±24 |
+| Codex | 8/9, 8/9 | 11 | ±24 |
+| Sonnet | 8/9, 8/9 | 11 | ±24 |
+| GLM Flash | 4/9, 3/9 | 61 | ±24 |
+| DeepSeek Flash | 0/9, 0/9 | 100 | ±24 |
+
+So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
+wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
+cases on any model. Also, the stand-in answers a test the model writes itself with the case's scripted `go test` output, so the eval cannot tell a test that really fails from one that only looks right.
+
+The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±17), and more cases taken
+from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
+
 ## Cost
 
-One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.3–$3.8 across the completed routed models (Opus ~$1.1–$1.3, Neon Medium ~$1.5–$1.6, Codex ~$0.4–$0.5, Sonnet ~$0.3, DeepSeek Flash and GLM Flash ≤$0.01).
+One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.6–$3.9 across the routed models that ran (Opus ~$1.2–$1.4, Neon Medium ~$1.6–$1.7, Codex ~$0.4–$0.5, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free did not run (its usage limit, 429).

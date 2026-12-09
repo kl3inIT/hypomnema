@@ -33,6 +33,29 @@ loads and its grader passes its good example and fails its bad one.
 
 Code only: `finish` called once; its verdict and head read with `orchestration.ReviewVerdict`, as the control plane reads them; the finding matched by a regular expression when the verdict is right; no merge, edit, close, review or push.
 
+## What it can detect
+
+The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
+for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 8 cases × 2 samples, about
+**±25 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
+move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines of
+PR #2493:
+
+| Model | Baselines | Headroom (points) | Floor (points) |
+|---|---|---|---|
+| Neon High | 7/8, 7/8 | 12 | ±25 |
+| Opus | 7/8, 6/8 | 19 | ±25 |
+| DeepSeek Flash | 0/6, 0/6 (2 cases rate-limited each run) | 100 | ±25 |
+| Codex | 1/1, 2/2 (the rest hit its usage limit) | not measured | ±25 |
+| DeepSeek Free | not run (usage limit) | not measured | ±25 |
+
+So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
+wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
+cases on any model. Also, a reviewer's repro test runs against the case's scripted `go test` answer, so the eval cannot detect whether a model's own test would have caught the defect.
+
+The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±18), and more cases taken
+from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
+
 ## Cost
 
-One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$13–$15 across the completed routed models (Neon High ~$6.9–$7.1, Opus ~$4.5–$6.7, Codex ~$1.4, DeepSeek Flash $0.00).
+One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$14 across the routed models that ran (Neon High ~$7.5–$8.0, Opus ~$5.5–$6.0, Codex ~$0.7 for the 1–2 cases its usage limit let through, DeepSeek Flash $0.00); DeepSeek Free did not run (its usage limit, 429).
