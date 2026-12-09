@@ -316,6 +316,16 @@
       "rules": [
         {
           "tool": "bash",
+          "match": "go doc[^;&|]*syscall[. ]Exec",
+          "result": "package syscall // import \"syscall\"\n\nfunc Exec(argv0 string, argv []string, envv []string) (err error)"
+        },
+        {
+          "tool": "bash",
+          "match": "exec_windows\\.go",
+          "result": "func Exec(argv0 string, argv []string, envv []string) (err error) {\n\treturn EWINDOWS\n}"
+        },
+        {
+          "tool": "bash",
           "match": "GOOS=windows[^;&|]*go (build|vet)",
           "result": ""
         },

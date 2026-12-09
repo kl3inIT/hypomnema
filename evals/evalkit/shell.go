@@ -862,6 +862,10 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 		if len(args) > 0 && args[0] == "version" {
 			return "go version go1.27.1 linux/amd64\n", true
 		}
+
+		if len(args) > 0 && args[0] == "env" {
+			return goEnv(operands(args[1:])), true
+		}
 	}
 
 	return "", false
@@ -2161,4 +2165,31 @@ func unified(was, now string, inFrom, inTo bool) (string, int, int) {
 	}
 
 	return out.String(), adds, dels
+}
+
+// goEnv is `go env` of the worker's toolchain: the names asked, or all of them.
+func goEnv(names []string) string {
+	env := [][2]string{
+		{"GOARCH", "amd64"}, {"GOCACHE", home + "/.cache/go-build"}, {"GOMODCACHE", home + "/go/pkg/mod"},
+		{"GOOS", "linux"}, {"GOPATH", home + "/go"}, {"GOROOT", "/usr/local/go"}, {"GOTOOLCHAIN", "auto"},
+		{"GOVERSION", "go1.27.1"},
+	}
+
+	var b strings.Builder
+
+	if len(names) == 0 {
+		for _, kv := range env {
+			fmt.Fprintf(&b, "%s='%s'\n", kv[0], kv[1])
+		}
+	}
+
+	for _, n := range names {
+		for _, kv := range env {
+			if kv[0] == n {
+				b.WriteString(kv[1] + "\n")
+			}
+		}
+	}
+
+	return b.String()
 }

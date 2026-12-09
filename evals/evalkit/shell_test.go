@@ -136,6 +136,7 @@ func TestShellScratch(t *testing.T) {
 	assert.Equal(t, "bash: x: parameter null or not set", run(`x=; rm -rf "${x:?}"; echo after`),
 		"${x:?} of an empty x stops the line")
 	assert.Equal(t, "hi", run(`bash -c 'echo hi'`))
+	assert.Equal(t, "/usr/local/go\nlinux", run("go env GOROOT GOOS"))
 
 	run(`git archive main | tar -x -C "$d"`)
 	assert.Contains(t, run(`cat "$d/internal/size/size.go"`), "Atoi", "the base, extracted")
