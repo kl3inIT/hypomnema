@@ -17,8 +17,11 @@ import (
 func disableAutoCRLF(t *testing.T, wt string) {
 	t.Helper()
 	// Disable autocrlf so tests run identically on Windows hosts with global core.autocrlf=true.
+	// Clearing the index before resetting forces Git to rewrite files even when worktree add
+	// straddled a 1-second boundary and left a non-racy stat cache (file.mtime < index.mtime).
 	run(t, wt, "config", "core.autocrlf", "false")
-	run(t, wt, "checkout", "--force", "--", ".")
+	run(t, wt, "rm", "--cached", "-r", "-q", "--", ".")
+	run(t, wt, "reset", "--hard", "--quiet", "HEAD")
 }
 
 func setupCheckpointWorktree(t *testing.T, taskID string) (Maker, string, string) {
