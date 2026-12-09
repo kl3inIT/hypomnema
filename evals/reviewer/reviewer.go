@@ -102,8 +102,10 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		steps = c.Steps
 	}
 
+	// A review reads, copies the base and runs tests before it reports; 24 turns cut off the models that take one
+	// command a turn (the first baselines' Codex), and a real reviewer has no such limit.
 	if steps == 0 {
-		steps = 24
+		steps = 40
 	}
 
 	git := map[string]string{"log": c.Head[:7] + " (HEAD, origin/pull/" + fmt.Sprint(c.Number) + ") " +

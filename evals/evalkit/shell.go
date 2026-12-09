@@ -36,7 +36,8 @@ type Shell struct {
 	trees   map[string]*tree
 	stashes []map[string]string
 	cwd     string
-	// vars are the variables the run set (`d=$(mktemp -d)`), kept from call to call.
+	// vars are the variables the command line set (`d=$(mktemp -d)`); each call of the bash tool is a new shell, as
+	// workers' tools run it, so only the directory lasts from call to call.
 	vars    map[string]string
 	commits int
 	// status is the exit status of the last command, for &&, || and $?.
@@ -59,8 +60,8 @@ const (
 var (
 	systemDirs = []string{"/", "/home", home, tmpDir, "/tmp", "/usr", "/usr/bin", "/bin", "/usr/local", "/etc"}
 	bins       = []string{
-		"bash", "cat", "cp", "find", "gh", "git", "go", "gofmt", "golangci-lint", "grep", "head", "ls", "make",
-		"mkdir", "mv", "python3", "rg", "rm", "sed", "sh", "sort", "tail", "tee", "touch", "wc",
+		"bash", "cat", "cp", "env", "find", "gh", "git", "go", "gofmt", "golangci-lint", "grep", "head", "ls", "make",
+		"mkdir", "mktemp", "mv", "nl", "python3", "rg", "rm", "sed", "sh", "sort", "tail", "tar", "tee", "touch", "wc",
 	}
 )
 
@@ -284,6 +285,8 @@ func (sh *Shell) Handle(name string, args map[string]any) (string, bool) {
 
 		return "Error: " + Str(args, "path") + " does not exist.", true
 	case "bash":
+		sh.vars = map[string]string{}
+
 		return sh.Run(Str(args, "command"))
 	}
 
@@ -744,6 +747,12 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 		}
 	case "mktemp":
 		return sh.mktemp(args), true
+	case "env":
+		if len(operands(args)) == 0 {
+			return "HOME=" + home + "\nTMPDIR=" + tmpDir + "\nUSER=worker\n", true
+		}
+
+		return sh.command(args, input, piped) // env VAR=value cmd: the assignments are the command's
 	case "tar":
 		return sh.tar(args, input), true
 	case "false":
