@@ -352,6 +352,12 @@ func reviewHead(text string) string {
 	return head
 }
 
+// ReviewVerdict is the verdict and head a review summary names, as the control plane records them; either is "" when
+// the summary has no readable one. The reviewer eval (evals/reviewer) grades with it.
+func ReviewVerdict(summary string) (verdict, head string) {
+	return reviewWord(summary, "Verdict"), reviewHead(summary)
+}
+
 // sameCommit reports whether two SHAs, either of them abbreviated, name one commit, as git resolves a prefix.
 func sameCommit(a, b string) bool {
 	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
@@ -370,6 +376,9 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now,
 	}); err != nil {
 		return fmt.Errorf("recording the review verdict: %w", err)
+	}
+	if err := recordFindings(ctx, q, now, taskID, pr, head, result); err != nil {
+		return err
 	}
 	return queueVerdictStatus(ctx, q, now, taskID, pr, head, verdict)
 }
@@ -392,6 +401,14 @@ func reviewedHead(ctx context.Context, q *store.Queries, nt NewTask) (string, er
 		return "", fmt.Errorf("reading the review verdicts of %s: %w", pr, err)
 	}
 
+	// Every review of the pull request, automatic or made by hand, is given its open findings (issue #2503, row 2).
+	ledger, err := openFindings(ctx, q, pr)
+	if err != nil {
+		return "", err
+	}
+	var open strings.Builder
+	writeOpenFindings(&open, ledger)
+
 	head := reviewHead(nt.Spec)
 	var last *store.ReviewVerdict
 	for i, verdict := range verdicts {
@@ -408,10 +425,10 @@ func reviewedHead(ctx context.Context, q *store.Queries, nt NewTask) (string, er
 		}
 	}
 	if last == nil {
-		return nt.Spec, nil
+		return nt.Spec + open.String(), nil
 	}
 
 	return strings.TrimRight(nt.Spec, "\n") + fmt.Sprintf("\n\n## Reviewed head\nTask %s gave the verdict %s "+
 		"at head %s. Check its findings and review `git diff %s..<head>`, where <head> is the pull request's head "+
-		"now.", last.TaskID, last.Verdict, last.HeadSha, last.HeadSha), nil
+		"now.\n", last.TaskID, last.Verdict, last.HeadSha, last.HeadSha) + open.String(), nil
 }

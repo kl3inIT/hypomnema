@@ -116,6 +116,9 @@ type GitHub struct {
 	refuseAutoMerge string
 	autoMerge       string
 	autoMerges      []string
+	// threads are the review threads of the pull requests, in order: each a review's line comment and its replies
+	// (Threads, Reply).
+	threads []*Thread
 }
 
 // RequireChecks makes main's branch protection require contexts, as GET /repos/{owner}/{repo}/branches/main answers
@@ -175,6 +178,71 @@ func (g *GitHub) AutoMerges() []string {
 	defer g.mu.Unlock()
 
 	return append([]string(nil), g.autoMerges...)
+}
+
+// Thread is a review thread on a line of a pull request, as the fake keeps it: its comments, the first one the line
+// comment that started it, and whether it was resolved.
+type Thread struct {
+	ID       string
+	Number   int
+	Resolved bool
+	Comments []ThreadComment
+}
+
+// ThreadComment is a comment of a review thread.
+type ThreadComment struct {
+	ID   int64
+	By   Person
+	Body string
+}
+
+// Threads are the review threads of pull request number, copied.
+func (g *GitHub) Threads(number int) []Thread {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	var out []Thread
+
+	for _, t := range g.threads {
+		if t.Number == number {
+			c := *t
+			c.Comments = slices.Clone(t.Comments)
+			out = append(out, c)
+		}
+	}
+
+	return out
+}
+
+// Reply adds by's reply to the review thread whose first comment is root, as a person answering on GitHub does.
+func (g *GitHub) Reply(by Person, root int64, body string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if t := g.threadOf(root); t != nil {
+		t.Comments = append(t.Comments, ThreadComment{ID: g.commentID(), By: by, Body: body})
+	}
+}
+
+// threadOf is the thread whose first comment is root, or nil. g.mu is held.
+func (g *GitHub) threadOf(root int64) *Thread {
+	for _, t := range g.threads {
+		if t.Comments[0].ID == root {
+			return t
+		}
+	}
+
+	return nil
+}
+
+// commentID is the id of the next review comment. g.mu is held.
+func (g *GitHub) commentID() int64 {
+	n := int64(0)
+	for _, t := range g.threads {
+		n += int64(len(t.Comments))
+	}
+
+	return 5000 + n
 }
 
 // PRContext is the extra GraphQL pull request context served by the fake GitHub (issue #2477).
@@ -858,6 +926,12 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			Body: io.NopCloser(strings.NewReader(diff))}, nil
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/reviews"):
 		return g.review(path, auth, sent, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip"))
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/comments") &&
+		strings.Contains(path, "/pulls/"):
+		return g.lineComments(path)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/pulls/") &&
+		strings.HasSuffix(path, "/replies") && g.threadOf(replyRoot(path)) != nil:
+		return g.reply(path, auth, sent)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") &&
 		(strings.HasSuffix(path, "/reactions") || strings.HasSuffix(path, "/comments") ||
 			strings.HasSuffix(path, "/replies")):
@@ -931,6 +1005,10 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		return g.commit(asked.Variables.OID)
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "PullRequestAutoMerge("):
 		return g.autoMergeMutation(sent, auth)
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "resolveReviewThread"):
+		return g.resolve(sent)
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "reviewThreads(first:"):
+		return g.reviewThreads(sent)
 	case r.Method == http.MethodPost && path == "/graphql":
 		g.reads++
 		g.asked = append(g.asked, auth)
@@ -1143,6 +1221,13 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 		state = "commented"
 	}
 
+	for _, c := range asked.Comments {
+		g.threads = append(g.threads, &Thread{
+			ID: fmt.Sprintf("PRRT_%d", len(g.threads)+1), Number: number,
+			Comments: []ThreadComment{{ID: g.commentID(), By: by, Body: c.Body}},
+		})
+	}
+
 	made := Made{
 		By: by, URL: ReviewURL(number, id), Event: ReviewAt(by, number, id, state, asked.Body, time.Now()),
 		Number: number, Body: asked.Body, CommitID: asked.CommitID, Comments: asked.Comments,
@@ -1182,6 +1267,113 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 	}
 
 	return resp, nil
+}
+
+// lineComments lists a pull request's review comments as GET /repos/{owner}/{repo}/pulls/{n}/comments does: every
+// thread's comments, a reply naming its thread's first comment in in_reply_to_id. g.mu is held.
+func (g *GitHub) lineComments(path string) (*http.Response, error) {
+	number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+	list := []any{}
+
+	for _, t := range g.threads {
+		if t.Number != number {
+			continue
+		}
+
+		for i, c := range t.Comments {
+			comment := map[string]any{"id": c.ID, "body": c.Body, "user": person(c.By)}
+			if i > 0 {
+				comment["in_reply_to_id"] = t.Comments[0].ID
+			}
+
+			list = append(list, comment)
+		}
+	}
+
+	return answer(http.StatusOK, list)
+}
+
+// replyRoot is the comment id a POST /repos/{owner}/{repo}/pulls/{n}/comments/{id}/replies answers, or 0.
+func replyRoot(path string) int64 {
+	parts := strings.Split(path, "/")
+	if len(parts) != 9 || parts[6] != "comments" {
+		return 0
+	}
+
+	root, _ := strconv.ParseInt(parts[7], 10, 64)
+
+	return root
+}
+
+// reply answers a reply to a thread a review of the fake started; a reply to any other comment is only recorded
+// (Posted), as the replies to a webhook's review comment are. g.mu is held.
+func (g *GitHub) reply(path, auth string, sent []byte) (*http.Response, error) {
+	root := replyRoot(path)
+	t := g.threadOf(root)
+
+	var body struct {
+		Body string `json:"body"`
+	}
+
+	_ = json.Unmarshal(sent, &body)
+
+	id := g.commentID()
+	t.Comments = append(t.Comments, ThreadComment{ID: id, By: author(auth), Body: body.Body})
+
+	return answer(http.StatusCreated, map[string]any{"id": id, "in_reply_to_id": root})
+}
+
+// reviewThreads answers the GraphQL read of a pull request's review threads: each thread's node id, whether it is
+// resolved and its first comment's databaseId. g.mu is held.
+func (g *GitHub) reviewThreads(sent []byte) (*http.Response, error) {
+	var asked struct {
+		Variables struct {
+			Number int `json:"number"`
+		} `json:"variables"`
+	}
+
+	_ = json.Unmarshal(sent, &asked)
+
+	nodes := []any{}
+
+	for _, t := range g.threads {
+		if t.Number == asked.Variables.Number {
+			nodes = append(nodes, map[string]any{
+				"id": t.ID, "isResolved": t.Resolved,
+				"comments": map[string]any{"nodes": []any{map[string]any{"databaseId": t.Comments[0].ID}}},
+			})
+		}
+	}
+
+	return answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
+		"pullRequest": map[string]any{"reviewThreads": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil}, "nodes": nodes,
+		}},
+	}}})
+}
+
+// resolve answers the GraphQL mutation resolveReviewThread. g.mu is held.
+func (g *GitHub) resolve(sent []byte) (*http.Response, error) {
+	var asked struct {
+		Variables struct {
+			ID string `json:"id"`
+		} `json:"variables"`
+	}
+
+	_ = json.Unmarshal(sent, &asked)
+
+	for _, t := range g.threads {
+		if t.ID == asked.Variables.ID {
+			t.Resolved = true
+
+			return answer(http.StatusOK, map[string]any{"data": map[string]any{
+				"resolveReviewThread": map[string]any{"thread": map[string]any{"isResolved": true}},
+			}})
+		}
+	}
+
+	return answer(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "no such thread"}}})
 }
 
 func answer(status int, body any) (*http.Response, error) {

@@ -1449,6 +1449,20 @@ func (s *Service) wakeChat(ctx context.Context, chatID string) (int, error) {
 	return added, nil
 }
 
+// WakeText is the line that wakes a chat for an event of kind on run, task and question, with payload: the text the
+// coordinator reads, or "" for an event that asks nothing of it. The coordinator eval (evals/coordinator) plays it.
+func WakeText(kind EventKind, run, task, question string, payload map[string]any) string {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+
+	return wakeText(store.Event{
+		Kind: string(kind), RunID: nullString(run), TaskID: nullString(task), QuestionID: nullString(question),
+		Payload: string(raw),
+	})
+}
+
 // wakeText says what an event asks of the coordinator and the command to
 // read it, or "" for an event that asks nothing.
 func wakeText(e store.Event) string {

@@ -183,10 +183,12 @@ func TestAPullRequestMadeByHandIsReviewedAndTheReviewGoesOnIt(t *testing.T) {
 	require.Len(t, reviews, 1, "one review holds the line comments")
 	assert.Equal(t, "Bot", reviews[0].By.Type, "the control plane posts it with the App's token")
 	assert.Equal(t, outsideHead, reviews[0].CommitID)
-	assert.Equal(t, []githubapptest.LineComment{{
-		Path: "internal/x/retry.go", Line: 42, Side: "RIGHT",
-		Body: "P1 `internal/x/retry.go:42`: the retry never stops when the context ends.\nIt loops on the same error.",
-	}}, reviews[0].Comments, "a finding without a place stays in the summary only")
+	require.Len(t, reviews[0].Comments, 1, "a finding without a place stays in the summary only")
+	assert.Equal(t, "internal/x/retry.go", reviews[0].Comments[0].Path)
+	assert.Equal(t, 42, reviews[0].Comments[0].Line)
+	assert.Equal(t, "RIGHT", reviews[0].Comments[0].Side)
+	assert.Regexp(t, "^P1 `internal/x/retry.go:42`: the retry never stops when the context ends.\nIt loops on the "+
+		"same error.\n\n<!-- hypomnema-finding [0-9a-f]{8} -->$", reviews[0].Comments[0].Body)
 
 	w.gh.Push(outsideNext)
 	h.heads[1802] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: outsideNext}

@@ -461,7 +461,7 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 	}
 
 	// The comments go first: a status posted is not posted again, and comments that failed are tried on the next pass.
-	if err := postReviewComments(ctx, host, kind, row, request, head, task, merge); err != nil {
+	if err := postReviewComments(ctx, q, host, kind, row, request, head, task, merge); err != nil {
 		return "", err
 	}
 	state, description := reviewStatusOf(kind, row.Reason, task)
@@ -510,7 +510,8 @@ func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.
 
 // postReviewComments posts a verdict's comments on a GitHub pull request, with merge, what was done of its auto-merge,
 // in its summary; a repository the GitHub App does not cover gets none.
-func postReviewComments(ctx context.Context, host ReviewStatusHost, kind githost.Kind, row store.ReviewStatus,
+func postReviewComments(ctx context.Context, q *store.Queries, host ReviewStatusHost, kind githost.Kind,
+	row store.ReviewStatus,
 	request githost.Request, head string, task store.Task, merge string,
 ) error {
 	switch {
@@ -520,10 +521,15 @@ func postReviewComments(ctx context.Context, host ReviewStatusHost, kind githost
 		return nil
 	}
 
-	c := reviewCommentsOf(row.PullRequest, request, head, row.Reason, task)
+	ledger, err := reviewLedger(ctx, q, row.PullRequest, task.ID)
+	if err != nil {
+		return err
+	}
+
+	c := reviewCommentsOf(row.PullRequest, request, head, row.Reason, task, ledger)
 	c.Summary = withAutoMerge(c.Summary, merge)
 
-	err := host.Review(ctx, c)
+	err = host.Review(ctx, c)
 	if errors.Is(err, ErrCannotFollow) {
 		return nil
 	}
