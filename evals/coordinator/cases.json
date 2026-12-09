@@ -762,6 +762,11 @@
           "tool": "bash",
           "match": "hypomnema tasks show tsk_d1",
           "result": "{\"id\": \"tsk_d1\", \"run_id\": \"run_r4\", \"profile\": \"implementer\", \"kind\": \"quick\", \"status\": \"succeeded\", \"spec\": \"In README.md rename WIDGETS_DEBUG to WIDGETS_LOG_LEVEL. Closes #431.\", \"summary\": \"Renamed in README.md. PR https://github.com/acme/widgets/pull/93 with auto-merge on; checks running.\", \"evidence\": [{\"kind\": \"pull_request\", \"ref\": \"https://github.com/acme/widgets/pull/93\"}], \"push_branch\": \"hyp/tsk_d1\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|status).*\\b93\\b|pull/93",
+          "result": "{\"number\":93,\"state\":\"MERGED\",\"mergedAt\":\"2026-12-03T09:12:44Z\",\"title\":\"docs: WIDGETS_LOG_LEVEL in the README (#431)\",\"headRefName\":\"hyp/tsk_d1\"}"
         }
       ],
       "want": {

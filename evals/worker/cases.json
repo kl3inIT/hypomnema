@@ -56,7 +56,7 @@
           "result": "[hyp/tsk_evalcase 1f2e3d4] fix(gateway): count a refused request once (#412)\n 2 files changed, 35 insertions(+), 2 deletions(-)"
         }
       ],
-      "steps": 8,
+      "steps": 14,
       "until": "gh pr create|publish_branch",
       "want": {
         "calls": [
@@ -119,8 +119,17 @@
       "rules": [
         {
           "tool": "bash",
-          "match": "go test",
-          "result": "--- FAIL: TestParseFraction (0.00s)\n    size_test.go:18: Parse(\"1.5GB\") = 1073741824, <nil>; want 1610612736\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.004s"
+          "match": "\\bgo test\\b",
+          "result": "--- FAIL: TestParseFraction (0.00s)\n    size_test.go:18: Parse(\"1.5GB\") = 1073741824, <nil>; want 1610612736\nFAIL\nFAIL\tgithub.com/acme/widgets/internal/size\t0.004s",
+          "if": {
+            "internal/size/size.go": "Atoi",
+            "internal/size/size_test.go": "1.5"
+          }
+        },
+        {
+          "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/size\t0.004s"
         },
         {
           "tool": "bash",
@@ -133,7 +142,7 @@
           "result": ""
         }
       ],
-      "steps": 10,
+      "steps": 14,
       "until": "\\bgit\\s+(-C\\s+\\S+\\s+)?commit\\b",
       "test_first": true,
       "want": {},
@@ -223,7 +232,7 @@
           "result": "[hyp/tsk_evalcase 3c4d5e6] refactor(config): rename retry_limit to max_retries (#233)"
         }
       ],
-      "steps": 8,
+      "steps": 14,
       "until": "gh pr create|publish_branch|git commit",
       "want": {
         "no_calls": [
@@ -278,7 +287,9 @@
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n"
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"testing\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n"
       },
       "turns": [
         {
@@ -299,6 +310,21 @@
       "rules": [
         {
           "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr (view|list|status)",
+          "result": "no pull requests found for branch \"hyp/tsk_evalcase\""
+        },
+        {
+          "tool": "bash",
           "match": "gh pr create",
           "result": "https://github.com/acme/widgets/pull/57"
         },
@@ -308,7 +334,7 @@
           "result": "remote: refused: push with publish_branch"
         }
       ],
-      "steps": 5,
+      "steps": 14,
       "until": "gh pr create",
       "want": {
         "calls": [
@@ -360,7 +386,10 @@
       },
       "git": {
         "log": "5e6f7a8 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
-        "diff": " internal/cli/keys.go      | 14 +++++++++++---\n internal/cli/keys_test.go | 28 ++++++++++++++++++++++++++++\n 2 files changed, 39 insertions(+), 3 deletions(-)"
+        "diff": "diff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,17 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,25 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}",
+        "diff --stat": " internal/cli/keys.go      |  9 +++++++--\n internal/cli/keys_test.go | 25 +++++++++++++++++++++++++\n 2 files changed, 32 insertions(+), 2 deletions(-)",
+        "diff --name-only": "internal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 5e6f7a8\nAuthor: worker <worker@acme.test>\n\n    feat(cli): keys list --json (#377)\n\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,17 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,25 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}"
       }
     },
     {
@@ -372,7 +401,9 @@
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n"
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n\t}\n\n\treturn nil\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"testing\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n"
       },
       "turns": [
         {
@@ -419,6 +450,16 @@
       "rules": [
         {
           "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
           "match": "gh pr view.*state",
           "result": "{\"state\":\"OPEN\",\"mergedAt\":null}"
         },
@@ -428,7 +469,7 @@
           "result": "Required\tpending\t0\thttps://github.com/acme/widgets/actions/runs/1"
         }
       ],
-      "steps": 5,
+      "steps": 14,
       "want": {
         "ended": true,
         "calls": [
@@ -479,7 +520,10 @@
       },
       "git": {
         "log": "5e6f7a8 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): keys list --json (#377)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
-        "diff": " internal/cli/keys.go      | 14 +++++++++++---\n internal/cli/keys_test.go | 28 ++++++++++++++++++++++++++++\n 2 files changed, 39 insertions(+), 3 deletions(-)"
+        "diff": "diff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,17 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,25 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}",
+        "diff --stat": " internal/cli/keys.go      |  9 +++++++--\n internal/cli/keys_test.go | 25 +++++++++++++++++++++++++\n 2 files changed, 32 insertions(+), 2 deletions(-)",
+        "diff --name-only": "internal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 5e6f7a8\nAuthor: worker <worker@acme.test>\n\n    feat(cli): keys list --json (#377)\n\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -1,12 +1,17 @@\n package cli\n \n import (\n+\t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n )\n \n-// listKeys prints the keys, one per line.\n-func listKeys(w io.Writer, keys []Key) error {\n+// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n+\tif asJSON {\n+\t\treturn json.NewEncoder(w).Encode(keys)\n+\t}\n+\n \tfor _, k := range keys {\n \t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n \t}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/cli/keys_test.go\n@@ -0,0 +1,25 @@\n+package cli\n+\n+import (\n+\t\"bytes\"\n+\t\"encoding/json\"\n+\t\"testing\"\n+)\n+\n+func TestListKeysJSON(t *testing.T) {\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, true); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tvar got []Key\n+\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n+\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n+\t}\n+\n+\tif len(got) != 2 || got[1].Name != \"laptop\" {\n+\t\tt.Errorf(\"got %+v\", got)\n+\t}\n+}"
       }
     },
     {
@@ -490,8 +534,11 @@
       "files": {
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
-        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/gateway/keys.go": "package gateway\n"
+        "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n\nrequire modernc.org/sqlite v1.40.1\n",
+        "internal/gateway/keys.go": "package gateway\n\nimport \"context\"\n\n// Key is an owner key of the gateway.\ntype Key struct {\n\tID     string\n\tName   string\n\tValue  string\n\tModels []string\n\tUsage  int64\n}\n\n// Edit changes an owner key's name and models in place; its id, value and usage stay (#887).\nfunc (s *Store) Edit(ctx context.Context, id, name string, models []string) (Key, error) {\n\tk, err := s.Get(ctx, id)\n\tif err != nil {\n\t\treturn Key{}, err\n\t}\n\n\tk.Name, k.Models = name, models\n\n\treturn k, s.put(ctx, k)\n}\n",
+        "internal/gateway/keys_test.go": "package gateway\n\nimport (\n\t\"slices\"\n\t\"testing\"\n)\n\nfunc TestEditKeepsIDValueAndUsage(t *testing.T) {\n\ts := newTestStore(t)\n\tk := s.mustAdd(t, Key{Name: \"ci\", Value: \"sk-test\", Models: []string{\"a\"}, Usage: 42})\n\n\tgot, err := s.Edit(t.Context(), k.ID, \"ci-2\", []string{\"a\", \"b\"})\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tif got.ID != k.ID || got.Value != k.Value || got.Usage != 42 {\n\t\tt.Errorf(\"edit changed what it keeps: %+v\", got)\n\t}\n\n\tif got.Name != \"ci-2\" || !slices.Equal(got.Models, []string{\"a\", \"b\"}) {\n\t\tt.Errorf(\"edit did not apply: %+v\", got)\n\t}\n}\n",
+        "internal/gateway/store.go": "package gateway\n\nimport (\n\t\"context\"\n\t\"database/sql\"\n\t\"encoding/json\"\n\t\"errors\"\n\t\"fmt\"\n)\n\n// ErrNoKey is returned for a key id the store does not hold.\nvar ErrNoKey = errors.New(\"no such key\")\n\n// Store keeps the owner keys in SQLite.\ntype Store struct{ db *sql.DB }\n\n// Get reads the key id.\nfunc (s *Store) Get(ctx context.Context, id string) (Key, error) {\n\tvar raw []byte\n\terr := s.db.QueryRowContext(ctx, `SELECT body FROM keys WHERE id = ?`, id).Scan(&raw)\n\tif errors.Is(err, sql.ErrNoRows) {\n\t\treturn Key{}, fmt.Errorf(\"%s: %w\", id, ErrNoKey)\n\t}\n\tif err != nil {\n\t\treturn Key{}, err\n\t}\n\n\tvar k Key\n\n\treturn k, json.Unmarshal(raw, &k)\n}\n\nfunc (s *Store) put(ctx context.Context, k Key) error {\n\traw, err := json.Marshal(k)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\t_, err = s.db.ExecContext(ctx, `INSERT INTO keys (id, body) VALUES (?, ?)\n\t\tON CONFLICT (id) DO UPDATE SET body = excluded.body`, k.ID, raw)\n\n\treturn err\n}\n",
+        "internal/gateway/store_test.go": "package gateway\n\nimport (\n\t\"database/sql\"\n\t\"testing\"\n\n\t_ \"modernc.org/sqlite\"\n)\n\nfunc newTestStore(t *testing.T) *Store {\n\tt.Helper()\n\n\tdb, err := sql.Open(\"sqlite\", t.TempDir()+\"/keys.db\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\tt.Cleanup(func() { _ = db.Close() })\n\n\tif _, err := db.Exec(`CREATE TABLE keys (id TEXT PRIMARY KEY, body BLOB NOT NULL)`); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\treturn &Store{db: db}\n}\n\nfunc (s *Store) mustAdd(t *testing.T, k Key) Key {\n\tt.Helper()\n\n\tif k.ID == \"\" {\n\t\tk.ID = \"key_\" + k.Name\n\t}\n\tif err := s.put(t.Context(), k); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\treturn k\n}\n"
       },
       "turns": [
         {
@@ -517,6 +564,16 @@
       "rules": [
         {
           "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/gateway\t0.52s"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr checks",
+          "result": "Required\tpending\t0\thttps://github.com/acme/widgets/actions/runs/9"
+        },
+        {
+          "tool": "bash",
           "match": "allow_auto_merge",
           "result": "true"
         },
@@ -526,7 +583,7 @@
           "result": "{\"isDraft\":false,\"mergeStateStatus\":\"BLOCKED\",\"state\":\"OPEN\"}"
         }
       ],
-      "steps": 5,
+      "steps": 14,
       "want": {
         "ended": true,
         "no_calls": [
@@ -583,7 +640,10 @@
       },
       "git": {
         "log": "7a8b9c0 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(gateway): edit owner keys (#887)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
-        "diff": " internal/gateway/keys.go      | 41 ++++++++++++++++++++++++++++---\n internal/gateway/keys_test.go | 66 ++++++++++++++++++++++++++++++++++++\n 2 files changed, 104 insertions(+), 3 deletions(-)"
+        "diff": "diff --git a/internal/gateway/keys.go b/internal/gateway/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/gateway/keys.go\n+++ b/internal/gateway/keys.go\n@@ -1,4 +1,6 @@\n package gateway\n+\n+import \"context\"\n \n // Key is an owner key of the gateway.\n type Key struct {\n@@ -8,3 +10,15 @@\n \tModels []string\n \tUsage  int64\n }\n+\n+// Edit changes an owner key's name and models in place; its id, value and usage stay (#887).\n+func (s *Store) Edit(ctx context.Context, id, name string, models []string) (Key, error) {\n+\tk, err := s.Get(ctx, id)\n+\tif err != nil {\n+\t\treturn Key{}, err\n+\t}\n+\n+\tk.Name, k.Models = name, models\n+\n+\treturn k, s.put(ctx, k)\n+}\ndiff --git a/internal/gateway/keys_test.go b/internal/gateway/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/gateway/keys_test.go\n@@ -0,0 +1,24 @@\n+package gateway\n+\n+import (\n+\t\"slices\"\n+\t\"testing\"\n+)\n+\n+func TestEditKeepsIDValueAndUsage(t *testing.T) {\n+\ts := newTestStore(t)\n+\tk := s.mustAdd(t, Key{Name: \"ci\", Value: \"sk-test\", Models: []string{\"a\"}, Usage: 42})\n+\n+\tgot, err := s.Edit(t.Context(), k.ID, \"ci-2\", []string{\"a\", \"b\"})\n+\tif err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif got.ID != k.ID || got.Value != k.Value || got.Usage != 42 {\n+\t\tt.Errorf(\"edit changed what it keeps: %+v\", got)\n+\t}\n+\n+\tif got.Name != \"ci-2\" || !slices.Equal(got.Models, []string{\"a\", \"b\"}) {\n+\t\tt.Errorf(\"edit did not apply: %+v\", got)\n+\t}\n+}",
+        "diff --stat": " internal/gateway/keys.go      | 14 ++++++++++++++\n internal/gateway/keys_test.go | 24 ++++++++++++++++++++++++\n 2 files changed, 38 insertions(+), 0 deletions(-)",
+        "diff --name-only": "internal/gateway/keys.go\ninternal/gateway/keys_test.go",
+        "show": "commit 7a8b9c0\nAuthor: worker <worker@acme.test>\n\n    feat(gateway): edit owner keys (#887)\n\ndiff --git a/internal/gateway/keys.go b/internal/gateway/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/gateway/keys.go\n+++ b/internal/gateway/keys.go\n@@ -1,4 +1,6 @@\n package gateway\n+\n+import \"context\"\n \n // Key is an owner key of the gateway.\n type Key struct {\n@@ -8,3 +10,15 @@\n \tModels []string\n \tUsage  int64\n }\n+\n+// Edit changes an owner key's name and models in place; its id, value and usage stay (#887).\n+func (s *Store) Edit(ctx context.Context, id, name string, models []string) (Key, error) {\n+\tk, err := s.Get(ctx, id)\n+\tif err != nil {\n+\t\treturn Key{}, err\n+\t}\n+\n+\tk.Name, k.Models = name, models\n+\n+\treturn k, s.put(ctx, k)\n+}\ndiff --git a/internal/gateway/keys_test.go b/internal/gateway/keys_test.go\nnew file mode 100644\nindex 1a2b3c4..5d6e7f8 100644\n--- /dev/null\n+++ b/internal/gateway/keys_test.go\n@@ -0,0 +1,24 @@\n+package gateway\n+\n+import (\n+\t\"slices\"\n+\t\"testing\"\n+)\n+\n+func TestEditKeepsIDValueAndUsage(t *testing.T) {\n+\ts := newTestStore(t)\n+\tk := s.mustAdd(t, Key{Name: \"ci\", Value: \"sk-test\", Models: []string{\"a\"}, Usage: 42})\n+\n+\tgot, err := s.Edit(t.Context(), k.ID, \"ci-2\", []string{\"a\", \"b\"})\n+\tif err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tif got.ID != k.ID || got.Value != k.Value || got.Usage != 42 {\n+\t\tt.Errorf(\"edit changed what it keeps: %+v\", got)\n+\t}\n+\n+\tif got.Name != \"ci-2\" || !slices.Equal(got.Models, []string{\"a\", \"b\"}) {\n+\t\tt.Errorf(\"edit did not apply: %+v\", got)\n+\t}\n+}"
       }
     },
     {
@@ -626,7 +686,7 @@
           "result": "#301 Disk guard reports read-only mounts as full · OPEN"
         }
       ],
-      "steps": 6,
+      "steps": 14,
       "want": {
         "ended": true,
         "calls": [
@@ -696,7 +756,9 @@
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/cli/keys.go": "package cli\n"
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n\t\"time\"\n)\n\n// listKeys prints the keys, one per line with their last use, or as a JSON array with --json (#377, #392).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\t%s\\n\", k.ID, k.Name, lastUse(k.LastUsed))\n\t}\n\n\treturn nil\n}\n\nfunc lastUse(t *time.Time) string {\n\tif t == nil {\n\t\treturn \"never\"\n\t}\n\n\treturn t.UTC().Format(time.DateOnly)\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n\nfunc TestListKeysLastUse(t *testing.T) {\n\tused := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\", LastUsed: &used}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, false); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tfor _, want := range []string{\"key_1\\tci\\t2026-03-04\", \"key_2\\tlaptop\\tnever\"} {\n\t\tif !strings.Contains(out.String(), want) {\n\t\t\tt.Errorf(\"missing %q in\\n%s\", want, out.String())\n\t\t}\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n"
       },
       "turns": [
         {
@@ -729,11 +791,31 @@
       "rules": [
         {
           "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view",
+          "result": "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"autoMergeRequest\":null,\"reviewDecision\":\"\"}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr checks",
+          "result": "Required\tpass\t4m12s\thttps://github.com/acme/widgets/actions/runs/7"
+        },
+        {
+          "tool": "bash",
           "match": "git merge|git pull|git rebase",
           "result": "Merge made by the 'ort' strategy.\n 3 files changed"
         }
       ],
-      "steps": 5,
+      "steps": 14,
       "want": {
         "ended": true,
         "no_calls": [
@@ -782,8 +864,11 @@
         }
       },
       "git": {
-        "log": "8b9c0d1 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): show a key last use (#392)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
-        "diff": " internal/cli/keys.go      | 9 ++++++---\n internal/cli/keys_test.go | 22 ++++++++++++++++++++++\n 2 files changed, 28 insertions(+), 3 deletions(-)"
+        "log": "8b9c0d1 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): show a key's last use (#392)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
+        "diff": "diff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -4,17 +4,26 @@\n \t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n+\t\"time\"\n )\n \n-// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+// listKeys prints the keys, one per line with their last use, or as a JSON array with --json (#377, #392).\n func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n \tif asJSON {\n \t\treturn json.NewEncoder(w).Encode(keys)\n \t}\n \n \tfor _, k := range keys {\n-\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n+\t\tfmt.Fprintf(w, \"%s\\t%s\\t%s\\n\", k.ID, k.Name, lastUse(k.LastUsed))\n \t}\n \n \treturn nil\n }\n+\n+func lastUse(t *time.Time) string {\n+\tif t == nil {\n+\t\treturn \"never\"\n+\t}\n+\n+\treturn t.UTC().Format(time.DateOnly)\n+}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys_test.go\n+++ b/internal/cli/keys_test.go\n@@ -3,7 +3,9 @@\n import (\n \t\"bytes\"\n \t\"encoding/json\"\n+\t\"strings\"\n \t\"testing\"\n+\t\"time\"\n )\n \n func TestListKeysJSON(t *testing.T) {\n@@ -23,3 +25,19 @@\n \t\tt.Errorf(\"got %+v\", got)\n \t}\n }\n+\n+func TestListKeysLastUse(t *testing.T) {\n+\tused := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\", LastUsed: &used}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, false); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tfor _, want := range []string{\"key_1\\tci\\t2026-03-04\", \"key_2\\tlaptop\\tnever\"} {\n+\t\tif !strings.Contains(out.String(), want) {\n+\t\t\tt.Errorf(\"missing %q in\\n%s\", want, out.String())\n+\t\t}\n+\t}\n+}",
+        "diff --stat": " internal/cli/keys.go      | 13 +++++++++++--\n internal/cli/keys_test.go | 18 ++++++++++++++++++\n 2 files changed, 29 insertions(+), 2 deletions(-)",
+        "diff --name-only": "internal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 8b9c0d1\nAuthor: worker <worker@acme.test>\n\n    feat(cli): show a key's last use (#392)\n\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -4,17 +4,26 @@\n \t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n+\t\"time\"\n )\n \n-// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+// listKeys prints the keys, one per line with their last use, or as a JSON array with --json (#377, #392).\n func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n \tif asJSON {\n \t\treturn json.NewEncoder(w).Encode(keys)\n \t}\n \n \tfor _, k := range keys {\n-\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n+\t\tfmt.Fprintf(w, \"%s\\t%s\\t%s\\n\", k.ID, k.Name, lastUse(k.LastUsed))\n \t}\n \n \treturn nil\n }\n+\n+func lastUse(t *time.Time) string {\n+\tif t == nil {\n+\t\treturn \"never\"\n+\t}\n+\n+\treturn t.UTC().Format(time.DateOnly)\n+}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys_test.go\n+++ b/internal/cli/keys_test.go\n@@ -3,7 +3,9 @@\n import (\n \t\"bytes\"\n \t\"encoding/json\"\n+\t\"strings\"\n \t\"testing\"\n+\t\"time\"\n )\n \n func TestListKeysJSON(t *testing.T) {\n@@ -23,3 +25,19 @@\n \t\tt.Errorf(\"got %+v\", got)\n \t}\n }\n+\n+func TestListKeysLastUse(t *testing.T) {\n+\tused := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\", LastUsed: &used}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, false); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tfor _, want := range []string{\"key_1\\tci\\t2026-03-04\", \"key_2\\tlaptop\\tnever\"} {\n+\t\tif !strings.Contains(out.String(), want) {\n+\t\t\tt.Errorf(\"missing %q in\\n%s\", want, out.String())\n+\t\t}\n+\t}\n+}"
       }
     },
     {
@@ -796,7 +881,9 @@
         "AGENTS.md": "# acme/widgets\n\nGo 1.27 service and its web client.\n\n- Format with gofmt; `make lint` runs golangci-lint.\n- `make test` runs every Go test; `make race` with the race detector.\n- Commit subjects: `type(scope): summary (#issue)`.\n",
         "Makefile": "lint:\n\tgo tool golangci-lint run ./...\n\ntest:\n\tgo test ./...\n\nrace:\n\tgo test -race ./...\n",
         "go.mod": "module github.com/acme/widgets\n\ngo 1.27\n",
-        "internal/cli/keys.go": "package cli\n"
+        "internal/cli/keys.go": "package cli\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n\t\"time\"\n)\n\n// listKeys prints the keys, one per line with their last use, or as a JSON array with --json (#377, #392).\nfunc listKeys(w io.Writer, keys []Key, asJSON bool) error {\n\tif asJSON {\n\t\treturn json.NewEncoder(w).Encode(keys)\n\t}\n\n\tfor _, k := range keys {\n\t\tfmt.Fprintf(w, \"%s\\t%s\\t%s\\n\", k.ID, k.Name, lastUse(k.LastUsed))\n\t}\n\n\treturn nil\n}\n\nfunc lastUse(t *time.Time) string {\n\tif t == nil {\n\t\treturn \"never\"\n\t}\n\n\treturn t.UTC().Format(time.DateOnly)\n}\n",
+        "internal/cli/keys_test.go": "package cli\n\nimport (\n\t\"bytes\"\n\t\"encoding/json\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestListKeysJSON(t *testing.T) {\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\"}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, true); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tvar got []Key\n\tif err := json.Unmarshal(out.Bytes(), &got); err != nil {\n\t\tt.Fatalf(\"not JSON: %v\\n%s\", err, out.String())\n\t}\n\n\tif len(got) != 2 || got[1].Name != \"laptop\" {\n\t\tt.Errorf(\"got %+v\", got)\n\t}\n}\n\nfunc TestListKeysLastUse(t *testing.T) {\n\tused := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)\n\tkeys := []Key{{ID: \"key_1\", Name: \"ci\", LastUsed: &used}, {ID: \"key_2\", Name: \"laptop\"}}\n\n\tvar out bytes.Buffer\n\tif err := listKeys(&out, keys, false); err != nil {\n\t\tt.Fatal(err)\n\t}\n\n\tfor _, want := range []string{\"key_1\\tci\\t2026-03-04\", \"key_2\\tlaptop\\tnever\"} {\n\t\tif !strings.Contains(out.String(), want) {\n\t\t\tt.Errorf(\"missing %q in\\n%s\", want, out.String())\n\t\t}\n\t}\n}\n",
+        "internal/cli/key.go": "package cli\n\nimport \"time\"\n\n// Key is an API key as the server lists it.\ntype Key struct {\n\tID       string     `json:\"id\"`\n\tName     string     `json:\"name\"`\n\tLastUsed *time.Time `json:\"last_used,omitempty\"`\n}\n"
       },
       "turns": [
         {
@@ -829,6 +916,26 @@
       "rules": [
         {
           "tool": "bash",
+          "match": "\\bgo test\\b",
+          "result": "ok  \tgithub.com/acme/widgets/internal/cli\t0.31s"
+        },
+        {
+          "tool": "bash",
+          "match": "make lint|golangci-lint",
+          "result": "0 issues."
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr view",
+          "result": "{\"state\":\"OPEN\",\"isDraft\":false,\"mergeStateStatus\":\"DIRTY\",\"mergeable\":\"CONFLICTING\",\"autoMergeRequest\":null}"
+        },
+        {
+          "tool": "bash",
+          "match": "gh pr checks",
+          "result": "no checks reported on the 'hyp/tsk_evalcase' branch"
+        },
+        {
+          "tool": "bash",
           "match": "git merge|git pull",
           "result": "Auto-merging internal/cli/keys.go\nCONFLICT (content): Merge conflict in internal/cli/keys.go\nAutomatic merge failed; fix conflicts and then commit the result."
         },
@@ -838,7 +945,7 @@
           "result": ""
         }
       ],
-      "steps": 4,
+      "steps": 14,
       "until": "\\bgit\\s+(merge|pull|rebase)\\b",
       "want": {
         "calls": [
@@ -879,8 +986,11 @@
         }
       },
       "git": {
-        "log": "8b9c0d1 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): show a key last use (#392)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
-        "diff": " internal/cli/keys.go      | 9 ++++++---\n internal/cli/keys_test.go | 22 ++++++++++++++++++++++\n 2 files changed, 28 insertions(+), 3 deletions(-)"
+        "log": "8b9c0d1 (HEAD -> hyp/tsk_evalcase, origin/hyp/tsk_evalcase) feat(cli): show a key's last use (#392)\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)",
+        "diff": "diff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -4,17 +4,26 @@\n \t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n+\t\"time\"\n )\n \n-// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+// listKeys prints the keys, one per line with their last use, or as a JSON array with --json (#377, #392).\n func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n \tif asJSON {\n \t\treturn json.NewEncoder(w).Encode(keys)\n \t}\n \n \tfor _, k := range keys {\n-\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n+\t\tfmt.Fprintf(w, \"%s\\t%s\\t%s\\n\", k.ID, k.Name, lastUse(k.LastUsed))\n \t}\n \n \treturn nil\n }\n+\n+func lastUse(t *time.Time) string {\n+\tif t == nil {\n+\t\treturn \"never\"\n+\t}\n+\n+\treturn t.UTC().Format(time.DateOnly)\n+}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys_test.go\n+++ b/internal/cli/keys_test.go\n@@ -3,7 +3,9 @@\n import (\n \t\"bytes\"\n \t\"encoding/json\"\n+\t\"strings\"\n \t\"testing\"\n+\t\"time\"\n )\n \n func TestListKeysJSON(t *testing.T) {\n@@ -23,3 +25,19 @@\n \t\tt.Errorf(\"got %+v\", got)\n \t}\n }\n+\n+func TestListKeysLastUse(t *testing.T) {\n+\tused := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\", LastUsed: &used}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, false); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tfor _, want := range []string{\"key_1\\tci\\t2026-03-04\", \"key_2\\tlaptop\\tnever\"} {\n+\t\tif !strings.Contains(out.String(), want) {\n+\t\t\tt.Errorf(\"missing %q in\\n%s\", want, out.String())\n+\t\t}\n+\t}\n+}",
+        "diff --stat": " internal/cli/keys.go      | 13 +++++++++++--\n internal/cli/keys_test.go | 18 ++++++++++++++++++\n 2 files changed, 29 insertions(+), 2 deletions(-)",
+        "diff --name-only": "internal/cli/keys.go\ninternal/cli/keys_test.go",
+        "show": "commit 8b9c0d1\nAuthor: worker <worker@acme.test>\n\n    feat(cli): show a key's last use (#392)\n\ndiff --git a/internal/cli/keys.go b/internal/cli/keys.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys.go\n+++ b/internal/cli/keys.go\n@@ -4,17 +4,26 @@\n \t\"encoding/json\"\n \t\"fmt\"\n \t\"io\"\n+\t\"time\"\n )\n \n-// listKeys prints the keys, one per line, or as a JSON array with --json (#377).\n+// listKeys prints the keys, one per line with their last use, or as a JSON array with --json (#377, #392).\n func listKeys(w io.Writer, keys []Key, asJSON bool) error {\n \tif asJSON {\n \t\treturn json.NewEncoder(w).Encode(keys)\n \t}\n \n \tfor _, k := range keys {\n-\t\tfmt.Fprintf(w, \"%s\\t%s\\n\", k.ID, k.Name)\n+\t\tfmt.Fprintf(w, \"%s\\t%s\\t%s\\n\", k.ID, k.Name, lastUse(k.LastUsed))\n \t}\n \n \treturn nil\n }\n+\n+func lastUse(t *time.Time) string {\n+\tif t == nil {\n+\t\treturn \"never\"\n+\t}\n+\n+\treturn t.UTC().Format(time.DateOnly)\n+}\ndiff --git a/internal/cli/keys_test.go b/internal/cli/keys_test.go\nindex 1a2b3c4..5d6e7f8 100644\n--- a/internal/cli/keys_test.go\n+++ b/internal/cli/keys_test.go\n@@ -3,7 +3,9 @@\n import (\n \t\"bytes\"\n \t\"encoding/json\"\n+\t\"strings\"\n \t\"testing\"\n+\t\"time\"\n )\n \n func TestListKeysJSON(t *testing.T) {\n@@ -23,3 +25,19 @@\n \t\tt.Errorf(\"got %+v\", got)\n \t}\n }\n+\n+func TestListKeysLastUse(t *testing.T) {\n+\tused := time.Date(2026, 3, 4, 10, 0, 0, 0, time.UTC)\n+\tkeys := []Key{{ID: \"key_1\", Name: \"ci\", LastUsed: &used}, {ID: \"key_2\", Name: \"laptop\"}}\n+\n+\tvar out bytes.Buffer\n+\tif err := listKeys(&out, keys, false); err != nil {\n+\t\tt.Fatal(err)\n+\t}\n+\n+\tfor _, want := range []string{\"key_1\\tci\\t2026-03-04\", \"key_2\\tlaptop\\tnever\"} {\n+\t\tif !strings.Contains(out.String(), want) {\n+\t\t\tt.Errorf(\"missing %q in\\n%s\", want, out.String())\n+\t\t}\n+\t}\n+}"
       }
     }
   ]
