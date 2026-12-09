@@ -201,7 +201,10 @@ async function fakeServer(
       nodes[0],
       node("nod_2", "dat-macbook", {
         system: { ...nodes[0].system, os: "darwin", arch: "arm64" },
-        memory_limit: { on: false, reason: "this system has no cgroups to limit the workers' memory" },
+        memory_limit: {
+          on: false,
+          reason: "this system has no cgroups to limit the workers' memory",
+        },
         temp_isolation: { on: false, reason: "bubblewrap is not available on macOS" },
       }),
       nodes[2],
@@ -491,7 +494,9 @@ test("the meters of a card are as wide as each other", async ({ page }) => {
     // A bar beside only its number was about 60px wide.
     expect(widths[0]).toBeGreaterThan(80)
   }
-  await expect(page.getByRole("article", { name: "dat-macbook" })).toContainText("Temp isolation off")
+  await expect(page.getByRole("article", { name: "dat-macbook" })).toContainText(
+    "Temp isolation off",
+  )
   await shot(page, "machines-mac-grid")
   await page.getByRole("button", { name: "table" }).click()
   await expect(page.getByRole("row", { name: /dat-macbook/ })).toBeVisible()
