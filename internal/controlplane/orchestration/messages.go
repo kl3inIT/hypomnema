@@ -434,7 +434,11 @@ func (s *Service) promoteMessagesToFollowUpTx(ctx context.Context, q *store.Quer
 		parts = append(parts, r.Body)
 	}
 
-	note := strings.Join(parts, "\n\n")
+	note, err := withOpenFindings(ctx, q, task, strings.Join(parts, "\n\n"))
+	if err != nil {
+		return false, err
+	}
+
 	by := addresseeOf(MessageSenderKind(rows[len(rows)-1].SenderKind))
 	fid := s.newID("fup")
 

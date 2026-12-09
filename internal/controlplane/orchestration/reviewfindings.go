@@ -349,7 +349,8 @@ func writeFindingStates(b *strings.Builder, l findingLedger, task string) {
 			withdrawn = append(withdrawn, fmt.Sprintf("- Withdrawn: `%s` %s: %s", f.ID, f.place(),
 				cutLine(f.closed.Reason, maxOpenFindingBytes)))
 		case f.open():
-			// Its text, as the summary of the round that found it is edited away and a P3 has no thread.
+			// Its text, as the summary of the round that found it is edited away and a finding off the diff has no
+			// thread.
 			open = append(open, fmt.Sprintf("- Still open: `%s` %s: %s", f.ID, f.place(),
 				cutLine(f.Body, maxStillOpenBytes)))
 		}
