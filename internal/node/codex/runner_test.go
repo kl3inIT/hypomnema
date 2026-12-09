@@ -1,11 +1,13 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -336,8 +338,39 @@ func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
 
 	hooksBytes, err := os.ReadFile(filepath.Join(codexHome, "hooks.json")) //nolint:gosec // test temp dir
 	require.NoError(t, err, "expected CODEX_HOME/hooks.json blocking edit tools")
-	assert.Contains(t, string(hooksBytes), "PreToolUse")
-	assert.Contains(t, string(hooksBytes), "apply_patch")
+
+	var hooksCfg struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Type    string `json:"type"`
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"PreToolUse"`
+		} `json:"hooks"`
+	}
+	require.NoError(t, json.Unmarshal(hooksBytes, &hooksCfg))
+	require.Len(t, hooksCfg.Hooks.PreToolUse, 1)
+	assert.Contains(t, hooksCfg.Hooks.PreToolUse[0].Matcher, "apply_patch")
+	require.Len(t, hooksCfg.Hooks.PreToolUse[0].Hooks, 1)
+	hookCmd := hooksCfg.Hooks.PreToolUse[0].Hooks[0].Command
+	require.NotEmpty(t, hookCmd)
+
+	// Codex treats PreToolUse exit 2 as a block only when stderr carries a reason; empty stderr counts as a failed
+	// hook and lets apply_patch proceed (openai/codex codex-rs/hooks/src/events/pre_tool_use.rs:268-283).
+	if runtime.GOOS != "windows" {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCmd) //nolint:gosec // test verifies generated hook
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, runErr, &exitErr, "hook must exit non-zero")
+		assert.Equal(t, 2, exitErr.ExitCode(), "hook must exit with code 2 to block PreToolUse")
+		assert.NotEmpty(t, strings.TrimSpace(stderr.String()),
+			"hook must write a non-empty reason to stderr so Codex blocks apply_patch")
+	}
 }
 
 // Scenario (issue #2477, row 6): a reviewer whose offer is not read-only (a worker's own PR review, or a fork's
