@@ -310,7 +310,9 @@ func (s *Stream) thinkingDelta(index int, text, signature string) [][]byte {
 		s.openDetail(index, d)
 	}
 
-	part := reasoningDetail{Type: d.Type, Text: &text, Signature: signature, Format: d.Format, Model: d.Model, Index: index}
+	part := reasoningDetail{
+		Type: d.Type, Text: &text, Signature: signature, Format: d.Format, Model: d.Model, Index: index,
+	}
 	if d.Text != nil {
 		joined := *d.Text + text
 		d.Text = &joined

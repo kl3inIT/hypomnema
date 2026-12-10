@@ -57,7 +57,9 @@ func streamedDetails(chunks []map[string]any) []map[string]any {
 			details, _ := delta["reasoning_details"].([]any)
 
 			for _, d := range details {
-				out = append(out, d.(map[string]any))
+				if entry, ok := d.(map[string]any); ok {
+					out = append(out, entry)
+				}
 			}
 		}
 	}
@@ -114,6 +116,9 @@ func TestAStreamedThinkingBlockBecomesAReasoningDetailWithItsSignature(t *testin
 	}, completion.Choices[0].Message.ReasoningDetails)
 }
 
+// opusFormat marks a reasoning_details entry as a block Claude Opus 5.5 produced.
+const opusFormat = `"format":"anthropic-claude-v1","model":"claude-opus-5-5"`
+
 // buildOpus translates a chat body for Claude Opus 5.5 under an account, as the chat route does.
 func buildOpus(t *testing.T, messages string) map[string]any {
 	t.Helper()
@@ -133,9 +138,9 @@ func TestReasoningDetailsBecomeTheSameBlocksInOrder(t *testing.T) {
 	body := buildOpus(t, `{"role":"user","content":"go"},
 		{"role":"assistant","content":"hello","reasoning_content":"first thought second",
 		 "reasoning_details":[
-			{"type":"reasoning.text","text":"first thought","signature":"sig-1","format":"anthropic-claude-v1","model":"claude-opus-5-5","index":0},
-			{"type":"reasoning.encrypted","data":"opaque-1","format":"anthropic-claude-v1","model":"claude-opus-5-5","index":1},
-			{"type":"reasoning.text","text":"","signature":"sig-2","format":"anthropic-claude-v1","model":"claude-opus-5-5","index":2}],
+			{"type":"reasoning.text","text":"first thought","signature":"sig-1",`+opusFormat+`,"index":0},
+			{"type":"reasoning.encrypted","data":"opaque-1",`+opusFormat+`,"index":1},
+			{"type":"reasoning.text","text":"","signature":"sig-2",`+opusFormat+`,"index":2}],
 		 "tool_calls":[{"id":"toolu_1","type":"function","function":{"name":"read","arguments":"{}"}}]},
 		{"role":"tool","tool_call_id":"toolu_1","content":"ok"}`)
 
@@ -157,13 +162,14 @@ func TestUnsignedAndOtherVendorReasoningIsDropped(t *testing.T) {
 	body := buildOpus(t, `{"role":"user","content":"go"},
 		{"role":"assistant","content":"hello","reasoning_content":"plain text reasoning",
 		 "reasoning_details":[
-			{"type":"reasoning.text","text":"unsigned","format":"anthropic-claude-v1","model":"claude-opus-5-5"},
-			{"type":"reasoning.text","text":"empty sig","signature":"","format":"anthropic-claude-v1","model":"claude-opus-5-5"},
+			{"type":"reasoning.text","text":"unsigned",`+opusFormat+`},
+			{"type":"reasoning.text","text":"empty sig","signature":"",`+opusFormat+`},
 			{"type":"reasoning.encrypted","data":"gAAAA","format":"openai-responses-v1","id":"rs_1"},
 			{"type":"reasoning.text","text":"gemini","signature":"g-sig","format":"google-gemini-v1"},
-			{"type":"reasoning.text","text":"fable's","signature":"f-sig","format":"anthropic-claude-v1","model":"claude-fable-5-2"},
-			{"type":"reasoning.encrypted","data":"","format":"anthropic-claude-v1","model":"claude-opus-5-5"},
-			{"type":"reasoning.summary","summary":"s","format":"anthropic-claude-v1","model":"claude-opus-5-5"}]},
+			{"type":"reasoning.text","text":"fable's","signature":"f-sig",`+
+		`"format":"anthropic-claude-v1","model":"claude-fable-5-2"},
+			{"type":"reasoning.encrypted","data":"",`+opusFormat+`},
+			{"type":"reasoning.summary","summary":"s",`+opusFormat+`}]},
 		{"role":"user","content":"next"}`)
 
 	blocks := blocksOfMessage(t, body, 1)

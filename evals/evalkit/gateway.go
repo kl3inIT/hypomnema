@@ -88,13 +88,17 @@ func (g Gateway) Post(ctx context.Context, path string, body []byte) ([]byte, er
 	return respBody, nil
 }
 
-// Message is one message of an OpenAI chat completion.
+// Message is one message of an OpenAI chat completion. An assistant message keeps the reasoning it came with and
+// sends it back, as pi does on the Bots' chat path (pi-ai api/openai-completions.js:937-982): reasoning_details
+// carries Claude's signed thinking through the gateway (issue #2528), reasoning_content another vendor's.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	Name       string     `json:"name,omitempty"`
+	Role             string          `json:"role"`
+	Content          string          `json:"content"`
+	ReasoningContent string          `json:"reasoning_content,omitempty"`
+	ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
+	ToolCalls        []ToolCall      `json:"tool_calls,omitempty"`
+	ToolCallID       string          `json:"tool_call_id,omitempty"`
+	Name             string          `json:"name,omitempty"`
 }
 
 // ToolCall is a model's call of a tool, as the chat completion gives it.
