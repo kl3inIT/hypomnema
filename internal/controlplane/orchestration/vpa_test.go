@@ -368,17 +368,24 @@ func TestVPAWithLiveHeartbeatsDoesNotDeadlockIdleNode(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3450), row2.CpuMillis)
 
-	// Finish run2, then make the host genuinely busy (70% CPU from other processes): must wait nodes_busy.
+	// Finish run2, then put external host load at 60% CPU (below 65% alone, but 60% + 73.3% = 133.3% > 100%):
+	// must reject as nodes_busy so external load + large worker estimate never oversubscribe the host.
 	call2 := w.begin(created2[0])
 	w.advance(10 * time.Second)
 	require.NoError(t, w.finish(call2, success("done")))
 	w.advance(StatsWindow)
-	w.stats(n, SystemStats{CPUPercent: 70, MemoryUsedBytes: 1 * gib})
+	w.stats(n, SystemStats{CPUPercent: 60, MemoryUsedBytes: 1 * gib})
 
 	run3, err := w.s.CreateRun(ctx, NewRun{Objective: "heavy-cpu-3", Repo: "org/cpu", CreatedBy: "owner"})
 	require.NoError(t, err)
 	tasks3, err := w.s.CreateTasks(ctx, run3.ID, []NewTask{{Ref: "t3", Profile: "implementer", Spec: "cpu-3"}})
 	require.NoError(t, err)
+	assert.Empty(t, w.schedule().Created, "60%-busy host + 73.3% worker estimate exceeds 100% and must reject")
+	assert.Equal(t, ReasonNodesBusy, w.task(tasks3[0].ID).WaitingReason)
+
+	// Host at 70% CPU (over LoadCPUThreshold itself) also rejects.
+	w.advance(StatsWindow)
+	w.stats(n, SystemStats{CPUPercent: 70, MemoryUsedBytes: 1 * gib})
 	assert.Empty(t, w.schedule().Created, "genuinely busy node at 70% CPU still rejects")
 	assert.Equal(t, ReasonNodesBusy, w.task(tasks3[0].ID).WaitingReason)
 }
