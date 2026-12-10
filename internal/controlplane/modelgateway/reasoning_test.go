@@ -82,3 +82,35 @@ func TestAFallbackToAnotherVendorLeavesClaudesReasoningOut(t *testing.T) {
 	assert.NotContains(t, request.Messages[2], "reasoning_details", "a list left empty is removed")
 	assert.JSONEq(t, `"again"`, string(request.Messages[2]["content"]))
 }
+
+// Scenario: pi streams without stream_options, so the gateway drops the usage-only frame. Claude's
+// input_transformations still reach pi, on the frame that ends the answer (#2528 row 3).
+func TestAStreamWithoutUsageStillReturnsTransformations(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := claudeBackend(t, stream(claudeDropped...))
+	g := newClaudeGateway(t, backend, &accounts{})
+
+	status, _, body := g.send(t, "/v1/chat/completions", askClaude+`,"stream":true}`, "Authorization", "Bearer "+g.key)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"input_transformations":[{"type":"thinking_dropped","path":"messages.1.content.0",`+
+		`"reason":"prefix_binding_mismatch"}]`)
+	assert.NotContains(t, body, `"choices":[]`, "the usage frame stays the caller's to ask for")
+}
+
+// Scenario: a caller sends its betas as several anthropic-beta lines, which Anthropic reads as one comma-separated
+// list. Every value reaches Claude (#2528 row 3).
+func TestEveryAnthropicBetaLineIsForwarded(t *testing.T) {
+	t.Parallel()
+
+	backend, got := claudeBackend(t, stream(claudeDropped...))
+	g := newClaudeGateway(t, backend, &accounts{})
+
+	status, _, body := g.send(t, "/v1/chat/completions", askClaude+`}`, "Authorization", "Bearer "+g.key,
+		"Anthropic-Beta", "skills-2025-10-02", "Anthropic-Beta", "files-api-2025-04-14")
+	require.Equal(t, http.StatusOK, status, body)
+
+	headers, _ := got.last(t)
+	assert.Contains(t, headers.Get("Anthropic-Beta"), "skills-2025-10-02")
+	assert.Contains(t, headers.Get("Anthropic-Beta"), "files-api-2025-04-14")
+}
