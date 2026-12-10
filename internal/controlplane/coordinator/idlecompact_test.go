@@ -289,3 +289,33 @@ func TestIdlePiStopDoesNotAdvanceLastTurnAt(t *testing.T) {
 	require.NoError(t, sup.deliver(ctx, chatID))
 	assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
 }
+
+// Scenario (issue #2550): a pre-00243 chat (or one whose first turn was cleared without settling) has
+// last_turn_at = NULL in chats, but has an earlier assistant reply in chat_messages. Waking after >= 1h with > 80k
+// context tokens must fall back to the latest assistant message timestamp and compact before sending the prompt.
+func TestIdleCompactionFallbackLastTurnAtForPreMigrationChat(t *testing.T) {
+	t.Parallel()
+
+	svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+	ctx := t.Context()
+	t0 := clock.Now()
+
+	_, err := svc.AddChatMessage(ctx, chatID, orchestration.ChatCoordinator, "earlier assistant reply")
+	require.NoError(t, err)
+
+	tokens := int64(120_000)
+	require.NoError(t, svc.SetChatContextUsage(ctx, chatID, orchestration.ContextUsage{
+		Window: 400_000, Tokens: &tokens,
+	}))
+
+	chat, err := svc.GetChat(ctx, chatID)
+	require.NoError(t, err)
+	require.Nil(t, chat.LastTurnAt, "pre-migration chat has NULL last_turn_at")
+
+	clock.set(t0.Add(2 * time.Hour))
+	_, err = svc.AddChatMessage(ctx, chatID, orchestration.ChatOwner, "wake pre-migration chat")
+	require.NoError(t, err)
+
+	require.NoError(t, sup.deliver(ctx, chatID))
+	assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+}
