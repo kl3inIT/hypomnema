@@ -368,7 +368,7 @@ func TestHasEvalResult(t *testing.T) {
 		},
 		{
 			name: "before/after table in Verification",
-			body: "## Verification\n\n| Model | Before | After |\n|---|---|---|\n| Opus | 8/9 | 9/9 |\n",
+			body: "## Verification\n\n| Eval | Model | Before | After |\n|---|---|---|---|\n| reviewer | Opus | 8/9 | 9/9 |\n",
 			want: true,
 		},
 		{
@@ -401,6 +401,16 @@ func TestHasEvalResult(t *testing.T) {
 		{
 			name: "non-eval table without before/after fails",
 			body: "## Verification\n\n| Check | Result |\n|---|---|\n| make lint | pass |\n",
+			want: false,
+		},
+		{
+			name: "contract-test before/after table without eval or model fails",
+			body: "## Verification\n\n| Test | Before | After |\n|---|---|---|\n| TestX | fail | pass |\n",
+			want: false,
+		},
+		{
+			name: "before/after table with model but no eval fails",
+			body: "## Verification\n\n| Model | Before | After |\n|---|---|---|\n| Opus | 8/9 | 9/9 |\n",
 			want: false,
 		},
 		{
@@ -472,7 +482,8 @@ func TestCheckRepoEndToEnd(t *testing.T) {
 	assert.False(t, res.OK, "prompt-surface change without eval result must fail")
 	assert.Contains(t, res.Touched, "deploy/profiles/reviewer.yaml")
 
-	withTable := "## Verification\n\n| Model | Before | After |\n|---|---|---|\n| Opus | 7/8 | 8/8 |\n"
+	withTable := "## Verification\n\n| Eval | Model | Before | After |\n|---|---|---|---|\n" +
+		"| reviewer | Opus | 7/8 | 8/8 |\n"
 	res, err = checkRepo(t.Context(), dir, "main", "HEAD", withTable)
 	require.NoError(t, err)
 	assert.True(t, res.OK, "prompt-surface change with before/after table must pass: %s", res.Message)

@@ -31,7 +31,7 @@ A failed, cancelled, or unexpectedly skipped job makes the gate fail.
 | Windows app | On `windows-latest`: `cargo fmt --check`, `clippy -D warnings` and `cargo test` of `apps/windows/src-tauri`, the NSIS installer (`tauri build`), and `apps/windows/tests/smoke.mjs`, which drives the built app over WebView2's DevTools port against the control plane with the web client from `Web build` (`web/tests/server`, built on the runner, behind `tests/front.mjs`'s HTTPS), a stand-in second server (`tests/fake-server.mjs`) and a stand-in GitHub for the GitHub App's registration and installation (`tests/fake-github.mjs`, reached through its proxy), with a certificate the runner trusts. Uploads the installer and the smoke screenshots as artifacts. |
 | Node on Windows | On `windows-latest`: `go test -p 2` of `cmd/hypomnema-node`, `internal/node/...`, `internal/shared/...` and `internal/e2e/...`, the node's tests on a real Windows machine and not only its cross-build in `Static`. A second step runs the scenarios of a downloaded agent CLI running a Task to its end and of a shim leaving the node's Job Object by name, verbose, and fails if either skips. Tests that need what a Windows node lacks skip there with the reason ([Windows limits](internals/node-and-disk.md#what-a-windows-node-cannot-do)). |
 | Web e2e (server) | Runs Playwright's `server` project (`web/tests/server.spec.ts`) against the Go control plane (`go run ./tests/server`) embedding the shared web build. |
-| prompt-eval-check | On pull requests that touch the prompt surface (`internal/node/runner/prompt.go`, `deploy/profiles/`, `deploy/coordinator/AGENTS.md`, `internal/controlplane/clientcli/skills/hypomnema-coordinator/`, `agenttool` and `agentapi` tool descriptions, or `FormatBotPrompt`), verifies the PR Verification section carries an `evals/` results file name or a before/after table (`go run ./evals/promptcheck`). Comment-only diffs are exempt. |
+| prompt-eval-check | On pull requests that touch the prompt surface (`internal/node/runner/prompt.go`, `deploy/profiles/`, `deploy/coordinator/AGENTS.md`, `internal/controlplane/clientcli/skills/hypomnema-coordinator/`, `agenttool` and `agentapi` tool descriptions, or `FormatBotPrompt`), verifies the PR Verification section carries an `evals/` results file name or a before/after table whose header names an eval and a model (`go run ./evals/promptcheck`). Comment-only diffs are exempt. After editing the PR body, push a new commit to re-run the check; re-running the job does not (it reads the body from the original event). |
 
 All Go jobs (`Static`, `Unit`, `Race`, `Web e2e (server)`) share one `~/go/pkg/mod` cache
 (populated by `Static` on `main` via `.github/actions/setup-go`) and keep
@@ -127,7 +127,7 @@ and nobody else wrote in it; an open one gets nothing new. Each finding and its 
 `review_findings` as its verdict is recorded, so a follow-up's verdict on the same Task keeps the ids its
 first one gave.
 
-The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic token
+The repository's Connection token posts the status. It needs â€œCommit statuses: writeâ€ or a classic token
 with `repo` scope. The GitHub App reads PRs, receives webhook deliveries and posts the review comments.
 The follower retries failed requests on its next pass for up to a day.
 

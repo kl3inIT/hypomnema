@@ -685,6 +685,8 @@ var (
 	tableSepRE   = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$`)
 	beforeWordRE = regexp.MustCompile(`(?i)\b(before|baseline)\b`)
 	afterWordRE  = regexp.MustCompile(`(?i)\bafter\b`)
+	evalWordRE   = regexp.MustCompile(`(?i)\b(evals?|scenarios?|cases?)\b`)
+	modelWordRE  = regexp.MustCompile(`(?i)\bmodels?\b`)
 )
 
 // extractVerificationSection returns the text under the PR body's Verification heading (with HTML comments removed).
@@ -726,7 +728,7 @@ func extractVerificationSection(body string) string {
 }
 
 // hasEvalResult reports whether the PR body's Verification section carries either a results file name under evals/
-// or a before/after Markdown table.
+// or a before/after Markdown table whose header names an eval and a model.
 func hasEvalResult(body string) bool {
 	section := extractVerificationSection(body)
 	if strings.TrimSpace(section) == "" {
@@ -752,7 +754,8 @@ func hasBeforeAfterTable(section string) bool {
 			continue
 		}
 
-		if beforeWordRE.MatchString(header) && afterWordRE.MatchString(header) {
+		if beforeWordRE.MatchString(header) && afterWordRE.MatchString(header) &&
+			evalWordRE.MatchString(header) && modelWordRE.MatchString(header) {
 			return true
 		}
 	}

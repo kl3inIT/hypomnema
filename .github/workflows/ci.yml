@@ -139,7 +139,6 @@ jobs:
               - 'internal/shared/agenttool/switches.go'
               - 'internal/shared/agenttool/memory.go'
               - 'internal/controlplane/agentapi/*.go'
-              - '!internal/controlplane/agentapi/*_test.go'
               - 'internal/controlplane/clientcli/bots.go'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
