@@ -41,11 +41,11 @@ const (
 	// GoogleAIUltraQuotaScope is the OAuth scope that meters Gemini requests
 	// against the user's Google AI Ultra plan.
 	GoogleAIUltraQuotaScope = "https://www.googleapis.com/auth/generative-language.peruserquota"
-	// GoogleAIUltraUnpaidTermsNotice is the sign-in notice required by Google's
-	// branding/terms guidance (omp google-ai-ultra.ts:351, opencode google-ai-plan.ts:287,
-	// pi oauth/google-ai-ultra.ts:189).
-	GoogleAIUltraUnpaidTermsNotice = "Requests on the Google AI Ultra plan follow Google's Unpaid Services Terms: " +
-		"Google may log and review prompts, code, and responses to improve its models."
+	// GoogleAIUltraUnpaidTermsNotice is the sign-in notice Google's branding rules ask for, in pi's words, which
+	// also gives the terms as a separate link (pi oauth/google-ai-ultra.ts:184-191; omp auth/google-ai-ultra.kdl:18
+	// and opencode google-ai-plan.ts:286-287 say the same).
+	GoogleAIUltraUnpaidTermsNotice = "Requests on the Google AI Ultra plan follow Google's Unpaid Services terms: " +
+		"Google may log and review prompts and responses."
 	// GoogleAIUltraUnpaidTermsURL is Google's Unpaid Services Terms notice URL
 	// required at sign-in by all three references.
 	GoogleAIUltraUnpaidTermsURL = "https://ai.google.dev/gemini-api/terms#unpaid-services"

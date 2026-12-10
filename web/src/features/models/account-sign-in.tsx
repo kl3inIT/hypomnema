@@ -43,10 +43,6 @@ export type SignInRuntime =
   | "openrouter"
   | "qoder"
 
-const googleAIUltraUnpaidTermsNotice =
-  "Requests on the Google AI Ultra plan follow Google's Unpaid Services Terms: Google may log and review prompts, code, and responses to improve its models."
-const googleAIUltraUnpaidTermsUrl = "https://ai.google.dev/gemini-api/terms#unpaid-services"
-
 type Way = "sign-in" | "token" | "file"
 
 const finishSchema = z.object({
@@ -293,20 +289,23 @@ export function AccountSignInDialog({
 
             {way === "sign-in" && (
               <FieldGroup>
-                {(started?.notice || runtime === "google-ai-ultra") && (
+                {/* The vendor's terms notice, such as Google's Unpaid Services terms for Google AI Ultra, with its
+                    link, as pi shows it at sign-in (auth/oauth/google-ai-ultra.ts:184-191). */}
+                {started?.notice && (
                   <div
                     role="note"
+                    data-testid="sign-in-notice"
                     className="rounded-md border bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground"
                   >
-                    <p>{started?.notice ?? googleAIUltraUnpaidTermsNotice}</p>
-                    {(started?.notice_url || runtime === "google-ai-ultra") && (
+                    <p>{started.notice}</p>
+                    {started.notice_url && (
                       <a
-                        href={started?.notice_url ?? googleAIUltraUnpaidTermsUrl}
+                        href={started.notice_url}
                         target="_blank"
                         rel="noreferrer"
                         className="mt-1 inline-flex items-center gap-1 underline underline-offset-4 hover:text-foreground"
                       >
-                        Google Unpaid Services Terms
+                        Read the terms
                         <ExternalLink className="size-3" />
                       </a>
                     )}

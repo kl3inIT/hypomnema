@@ -133,6 +133,8 @@ func (googleAIUltraSubscription) do(ctx context.Context, s *Server, call chatCal
 
 	model := call.upstream.Model
 	now := s.svc.clock.Now()
+	// Google's usage call is asked per model, so the reading is kept per model; every model's answer is the same
+	// account-wide allowance (omp usage/google-ai-ultra.ts:127-130), so a model near it means the account is.
 	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
 
 	resp, err := s.underModelAccounts(ctx, googleAIUltraRuntime, forModel{}, "", nearQuota, nil,
@@ -301,7 +303,10 @@ func (s *Server) googleAIUltraRefused(
 		}
 
 	case googleinteractions.ClassQuotaAllowance:
-		// Monthly allowance pool exhausted: cool the whole account until reset (>= 300s).
+		// Monthly allowance pool exhausted: cool the whole account until reset (>= 300s). The reset is Google's
+		// countdown to the month's end and is kept, not capped at maxProviderReset as other providers' resets are:
+		// the allowance does not come back sooner, and omp blocks the account until the reset it states
+		// (google-interactions.ts:480-494, usage/google-ai-ultra.ts:127-130).
 		wait := quotaCooldown
 		if f.RetryAfter >= googleinteractions.MinResetCountdown {
 			wait = f.RetryAfter
@@ -312,7 +317,9 @@ func (s *Server) googleAIUltraRefused(
 		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "allowance_exhausted", f.Message, wait), nil
 
 	case googleinteractions.ClassQuotaBurst:
-		// Per-minute burst limit: short cooldown (15s default).
+		// Per-minute burst limit: short cooldown (15s default). It rests the account, not the model: per-user quota
+		// counts every plan model against the one user, so omp reads any plan 429 as account-wide
+		// (google-interactions.ts:448-452).
 		wait := f.RetryAfter
 		if wait <= 0 {
 			wait = googleinteractions.DefaultBurstRetryAfter
@@ -334,6 +341,9 @@ func (s *Server) googleAIUltraRefused(
 		return openAIError(http.StatusForbidden, typeInvalidRequest, "scope_reconsent_required", f.Message, 0), nil
 
 	case googleinteractions.ClassPlanIneligible:
+		// Every 402 and every 403 no other class names: all three references read it as no eligible plan (pi
+		// google-interactions-errors.ts:126-127, omp google-interactions.ts:507-511, opencode google-ai-plan.ts:466-469),
+		// which only the owner fixes, so it rests as billing does.
 		status := f.Status
 		if status != http.StatusPaymentRequired && status != http.StatusForbidden {
 			status = http.StatusForbidden
