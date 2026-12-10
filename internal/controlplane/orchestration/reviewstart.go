@@ -433,19 +433,20 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 	type reviewRound struct {
 		verdict string
 		at      int64
+		id      string
 	}
 
 	rounds := make(map[string]reviewRound, len(verdicts))
 
-	// ListReviewVerdicts is newest first (created_at DESC, task_id DESC), so the first non-blocked entry for a Task
-	// is its newest verdict.
-	for _, v := range verdicts {
-		if v.Verdict == "blocked" {
-			continue
-		}
+	// A round is a verdict on a head: a reviewer Task sent a follow-up for a later head records a second one under
+	// the same Task (primary key task_id, head_sha), and it is a round of its own (issue #2548).
+	recorded := make(map[string]bool, len(verdicts))
 
-		if _, seen := rounds[v.TaskID]; !seen {
-			rounds[v.TaskID] = reviewRound{verdict: v.Verdict, at: v.CreatedAt}
+	for _, v := range verdicts {
+		recorded[v.TaskID] = true
+
+		if v.Verdict != "blocked" {
+			rounds[v.TaskID+"@"+v.HeadSha] = reviewRound{verdict: v.Verdict, at: v.CreatedAt, id: v.TaskID}
 		}
 	}
 
@@ -454,7 +455,7 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 			continue
 		}
 
-		if _, seen := rounds[t.ID]; seen {
+		if recorded[t.ID] {
 			continue
 		}
 
@@ -483,7 +484,7 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 			at = t.UpdatedAt
 		}
 
-		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
+		rounds[t.ID] = reviewRound{verdict: verdict, at: at, id: t.ID}
 	}
 
 	if len(rounds) < maxReviewRounds {
@@ -495,9 +496,9 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 		newest   reviewRound
 	)
 
-	for id, r := range rounds {
-		if newestID == "" || r.at > newest.at || (r.at == newest.at && id > newestID) {
-			newestID, newest = id, r
+	for _, r := range rounds {
+		if newestID == "" || r.at > newest.at || (r.at == newest.at && r.id > newestID) {
+			newestID, newest = r.id, r
 		}
 	}
 
