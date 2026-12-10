@@ -3,7 +3,6 @@ package controlplane
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -126,7 +125,8 @@ func (f *fakeClaudeAccounts) refuse(account string, refuses bool) {
 
 // warmWorld is one control plane process over a SQLite file with two Claude accounts, "a" and "b".
 type warmWorld struct {
-	db      *sql.DB
+	// newChat makes a Bot's chat, as the coordinator does before it gives the chat a key.
+	newChat func(chatID, botID string)
 	subs    *subscription.Service
 	gateway *modelgateway.Service
 	mux     *http.ServeMux
@@ -194,7 +194,9 @@ func startWarmWorld(
 	})
 	t.Cleanup(stop)
 
-	return &warmWorld{db: db, subs: subs, gateway: gateway, mux: mux, stop: stop}
+	newChat := func(chatID, botID string) { chatFor(t, db.ExecContext, chatID, botID) }
+
+	return &warmWorld{newChat: newChat, subs: subs, gateway: gateway, mux: mux, stop: stop}
 }
 
 // accountID is the id of account "a" or "b".
@@ -324,20 +326,19 @@ func TestAReplayedBotChatStaysOnItsAccount(t *testing.T) {
 	logs := &lockedBuffer{}
 
 	first := startWarmWorld(t, clock, path, keyring, backend.URL, logs, true)
-	chatFor(t, first.db.ExecContext, "chat_1", "bot_1")
-	chatFor(t, first.db.ExecContext, "chat_2", "bot_1")
+	first.newChat("chat_1", "bot_1")
+	first.newChat("chat_2", "bot_1")
 	k1, key1, err := first.gateway.AddChatKey(t.Context(), "chat_1", "bot_1", "opus")
 	require.NoError(t, err)
 
 	first.rankFirst(t, clock, "a")
 	require.Equal(t, http.StatusOK, first.chat(t, key1, "chat_1", 1))
 	require.Equal(t, "a", fake.last())
-	home := fake.last()
 	t.Logf("turn 1, key 1: account %s, %s", fake.last(), lastReason(t, logs, k1.ID))
 	assert.Equal(t, "new", lastReason(t, logs, k1.ID))
 
 	clock.advance(2 * time.Minute)
-	home = fake.last()
+	home := fake.last()
 	first.rankFirst(t, clock, other(home))
 	require.Equal(t, http.StatusOK, first.chat(t, key1, "chat_1", 2))
 	t.Logf("turn 2, key 1: account %s, %s", fake.last(), lastReason(t, logs, k1.ID))
