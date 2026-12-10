@@ -186,11 +186,11 @@ func TestServeGrowsASessionPastTheCapOfOnePrompt(t *testing.T) {
 		user(big), assistant(first), user(big+"b"))))
 	assert.Equal(t, "OK:s-1", second, "the second 150,000 bytes go on in the session")
 
-	third := serve(t, s, t.Context(), sessionTurn(t, "chat-b", user(big), assistant(first), user(big+"b")))
-	require.Len(t, third, 1)
-	assert.Equal(t, nodeproto.AgyErrContextOverflow, third[0].Error.Kind,
-		"without a session the whole fold is over the cap")
+	// Without a session the whole fold is over the cap: it is sent in parts on a new session (issue #2574).
+	third := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-b", user(big), assistant(first), user(big+"b"))))
+	assert.Equal(t, "OK:s-2", third)
 	assert.Len(t, prompts(t, log)["s-1"], 2)
+	assert.GreaterOrEqual(t, len(prompts(t, log)["s-2"]), 2)
 }
 
 // A worker keeps a bounded number of sessions: past it, the least recently used is closed in agy and forgotten, and
