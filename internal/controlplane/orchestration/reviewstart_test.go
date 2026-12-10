@@ -1199,3 +1199,46 @@ func TestMixedVerdictRoundsMatchTheReviewCap(t *testing.T) {
 		assert.Len(t, w.reviews(), 4, "a clean head after a correct verdict still gets its review")
 	})
 }
+
+// Scenario (issue #2548): a reviewer Task sent a follow-up that records a verdict on a second head produces two rows
+// in review_verdicts under the same task_id. Combined with a second reviewer Task's verdict, the PR has 3 completed
+// review rounds ending incorrect and must be held from starting an automatic 4th review.
+func TestReviewLimitCountsMultipleHeadsOnSameReviewTask(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+
+	// Review Task 1 reviews firstHead, then via follow-up reviews secondHead.
+	r1 := w.coordinatorReview(firstHead)
+	finishReview(w.world, r1.ID, "Verdict: incorrect\nHead: "+firstHead+"\n[P1] issue 1.", nil)
+
+	w.advance(time.Minute)
+	_, err := w.s.FollowUpTask(t.Context(), r1.ID, AddressCoordinator, "Review the new head "+secondHead)
+	require.NoError(t, err)
+	next, err := w.create(r1.ID, DispatchSpec{Continue: true})
+	require.NoError(t, err)
+	acc, err := w.s.AcceptDispatch(t.Context(), w.call(next, 0))
+	require.NoError(t, err)
+	call := w.call(next, acc.Epoch)
+	require.NoError(t, w.s.ReportStarted(t.Context(), call, "pid:44@2", "sess_r1_2"))
+	require.NoError(t, w.finish(call, success("Verdict: incorrect\nHead: "+secondHead+"\n[P1] issue 2.")))
+
+	// Review Task 2 reviews thirdHead: this is round 3 ending incorrect.
+	w.advance(time.Minute)
+	r2 := w.coordinatorReview(thirdHead)
+	finishReview(w.world, r2.ID, "Verdict: incorrect\nHead: "+thirdHead+"\n[P1] issue 3.", nil)
+
+	// Drop any Inbox item and clear active stall to exercise reviewLimitReached's verdict count directly.
+	_, err = w.db.ExecContext(t.Context(), `DELETE FROM review_stall_todos`)
+	require.NoError(t, err)
+	note := w.tasks(NewTask{Ref: "note", Profile: "explorer", Kind: "quick", Spec: "Check."})[0]
+	w.succeed(note.ID, "Done.")
+
+	w.advance(time.Minute)
+	w.pr = green(fourthHead, "")
+	w.follow()
+
+	assert.Len(t, w.reviews(), 2, "no automatic 4th review past the 3-round cap")
+	assert.Equal(t, 1, w.reviewEscalations(), "the coordinator is told the head is held")
+}
