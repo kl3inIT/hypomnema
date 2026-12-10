@@ -1551,6 +1551,10 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			return err
 		}
 
+		if err := s.tellOwnerOfQuestions(ctx, q, now); err != nil {
+			return err
+		}
+
 		for _, e := range out.Escalations {
 			if err := emitEscalation(ctx, q, now, e); err != nil {
 				return err
@@ -1587,6 +1591,11 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 			AND q.created_at <= ?12 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
 		OR EXISTS (SELECT 1 FROM question_reminders m JOIN questions q ON q.id = m.question_id
 			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?12)
+		OR EXISTS (SELECT 1 FROM questions q JOIN runs r ON r.id = q.run_id
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= ?13 AND r.status = 'open'
+			AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.idempotency_key = 'hypomnema:question:' || q.id))
+		OR EXISTS (SELECT 1 FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
+			WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open')
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
@@ -1609,6 +1618,7 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-ZombieNoProgressAfter.Milliseconds(),
 		now-WorkerErrorFirstProgress.Milliseconds(),
 		now-CoordinatorQuestionWait.Milliseconds(),
+		now-QuestionInboxAfter.Milliseconds(),
 	).Scan(&work)
 
 	return work, err

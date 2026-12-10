@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 )
 
 // Question scenarios, in the same style as dispatch_test.go.
@@ -485,4 +487,77 @@ func TestMigrationKeepsDispatchesFromTheSecondSchema(t *testing.T) {
 	var violations int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations))
 	assert.Zero(t, violations)
+}
+
+// Scenario (issue #2557): two workers ask their coordinator, which answers neither. After QuestionInboxAfter each
+// question has one item in the owner's Inbox, given to him, however often the reaper runs; the coordinator may still
+// answer. Its answer closes its item at once, as done; the other question ends with its Dispatch, and its item is
+// dropped.
+func TestAQuestionTheCoordinatorLeavesReachesTheOwnersInbox(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(NewTask{Ref: "a", Spec: "a"}, NewTask{Ref: "b", Spec: "b"})
+	_, ca := w.start(tasks[0].ID)
+	_, cb := w.start(tasks[1].ID)
+	answered := w.ask(ca, libraryChoice(AddressCoordinator))
+	ended := w.ask(cb, Ask{Header: "Library", Text: "goth or by hand?", To: AddressCoordinator})
+
+	items := func(closed bool) map[string]inboxstore.Todo {
+		page, err := w.s.Inbox().List(t.Context(), inboxstore.Filter{WithClosed: closed}, "", 0)
+		require.NoError(t, err)
+
+		out := map[string]inboxstore.Todo{}
+		for _, it := range page.Items {
+			out[it.Title] = it
+		}
+
+		return out
+	}
+
+	for range int(QuestionInboxAfter/time.Minute) - 1 {
+		w.advance(time.Minute)
+		w.heartbeat(ca)
+		w.heartbeat(cb)
+		w.reap()
+	}
+
+	assert.Empty(t, items(false), "a question asked less than ten minutes ago is the coordinator's alone")
+
+	w.advance(time.Minute)
+	w.heartbeat(ca)
+	w.heartbeat(cb)
+	w.reap()
+	w.reap()
+
+	open := items(false)
+	require.Len(t, open, 2, "one item a question")
+
+	first := open["Answer a worker's question: "+libraryChoice(AddressCoordinator).Text]
+	assert.Equal(t, inboxstore.Open, first.State)
+	assert.Equal(t, inboxstore.Me, first.Assignee.Kind)
+	assert.Contains(t, first.Notes, "hypomnema questions answer "+answered)
+
+	second := open["Answer a worker's question: Library"]
+	assert.Contains(t, second.Notes, "goth or by hand?")
+
+	_, err := w.s.AnswerQuestion(t.Context(), answered, AddressCoordinator, Answer{Option: choice(0)})
+	require.NoError(t, err, "the coordinator still answers it")
+
+	done, err := w.s.Inbox().Get(t.Context(), first.ID)
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Done, done.State, "the answer closes its item")
+	assert.Equal(t, "The question was answered by the coordinator.", done.CloseReason)
+
+	require.NoError(t, w.finish(cb, success("gave up")))
+	w.reap()
+
+	dropped, err := w.s.Inbox().Get(t.Context(), second.ID)
+	require.NoError(t, err)
+	assert.Equal(t, inboxstore.Dropped, dropped.State, "a question that ended unanswered drops its item")
+	assert.Equal(t, QuestionCanceled, w.question(ended).Status)
+
+	w.advance(time.Hour)
+	w.reap()
+	assert.Len(t, items(true), 2, "no question gets a second item")
 }

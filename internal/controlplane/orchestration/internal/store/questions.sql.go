@@ -230,6 +230,55 @@ func (q *Queries) CoordinatorQuestionsToRemind(ctx context.Context, askedBefore 
 	return items, nil
 }
 
+const coordinatorQuestionsToTell = `-- name: CoordinatorQuestionsToTell :many
+SELECT q.id, q.task_id, q.run_id, q.header, q.text, r.chat_id FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= CAST(?1 AS INTEGER)
+  AND r.status = 'open'
+  AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.idempotency_key = 'hypomnema:question:' || q.id)
+ORDER BY q.created_at, q.id
+`
+
+type CoordinatorQuestionsToTellRow struct {
+	ID     string
+	TaskID string
+	RunID  string
+	Header string
+	Text   string
+	ChatID sql.NullString
+}
+
+// The open questions to the coordinator, of open Runs, asked at or before asked_before, that have no Inbox item yet
+// (issue #2557): each gets one, given to the owner.
+func (q *Queries) CoordinatorQuestionsToTell(ctx context.Context, askedBefore int64) ([]CoordinatorQuestionsToTellRow, error) {
+	rows, err := q.db.QueryContext(ctx, coordinatorQuestionsToTell, askedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CoordinatorQuestionsToTellRow{}
+	for rows.Next() {
+		var i CoordinatorQuestionsToTellRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.RunID,
+			&i.Header,
+			&i.Text,
+			&i.ChatID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countOpenOwnerQuestionsOfRun = `-- name: CountOpenOwnerQuestionsOfRun :one
 SELECT count(*) FROM questions WHERE run_id = ?1 AND status = 'open' AND addressed_to = 'owner'
 `

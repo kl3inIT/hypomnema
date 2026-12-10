@@ -15,7 +15,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `*`), optional expiry, and limits (`key_limits.go`, `key_routing.go`). Undeclared model names are refused. A
   Dispatch's key covers every gateway model (`*`, issue #2400), as a chat's key does when the Bot names none; the
   worker's runtime still starts with the Dispatch's own model, and each request's usage is recorded under the Dispatch
-  with the model actually called. Offline benchmark keys (`AddBenchmarkKey`) remain explicit-only.
+  with the model actually called. Every Dispatch gets its key, whatever its runtime: a native agy worker, which signs
+  in to Google itself, too (issue #2557). The node puts it in every worker's environment as `HYPOMNEMA_GATEWAY_URL`
+  and `HYPOMNEMA_GATEWAY_KEY` (`runner.GatewayEnv`), for evals and scripts; agy's own CLI gets no model key.
+  Offline benchmark keys (`AddBenchmarkKey`) remain explicit-only.
 
 ## Routing, adapters, and translation
 

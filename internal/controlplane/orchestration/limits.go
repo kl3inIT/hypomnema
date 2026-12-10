@@ -119,6 +119,9 @@ const (
 	// and one still open as long again after that is forwarded to the owner (issue #2091; oh-my-opencode re-injects
 	// an idle session's prompt a capped number of times, docs/guide/orchestration.md:178).
 	CoordinatorQuestionWait = time.Hour
+	// QuestionInboxAfter: a question to the coordinator left open this long gets an item in the owner's Inbox, which
+	// closes when it is answered (issue #2557; the owner's ten minutes, 2026-12-10).
+	QuestionInboxAfter = 10 * time.Minute
 	// MaxQuestionText, MaxAnswerText and MaxOptions bound a question and its
 	// answer (inferred; Omnara caps an answer at 50 KB). A question's bounds
 	// are declared in nodeproto, which the worker's tools check too (issue

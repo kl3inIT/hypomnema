@@ -181,9 +181,16 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 			}
 		}
 
-		return shim.Spec{
-			Argv: append([]string{path}, args...), Env: append(append(rt.env(o.ModelKey), agentEnv...), hostEnv...),
-		}, nil
+		// agy signs in to Google itself: its CLI is given no model key, so it never takes the gateway for its own
+		// model, but the worker's evals and scripts reach the gateway with the Dispatch's key (issue #2557).
+		modelKey := o.ModelKey
+		if a.signsIn {
+			modelKey = ""
+		}
+
+		env := append(append(rt.env(modelKey), runner.GatewayEnv(rt.URL, o.ModelKey)...), agentEnv...)
+
+		return shim.Spec{Argv: append([]string{path}, args...), Env: append(env, hostEnv...)}, nil
 	}
 
 	// The client offers no file or terminal of its own (Orca), and no forms:
