@@ -127,7 +127,7 @@ and nobody else wrote in it; an open one gets nothing new. Each finding and its 
 `review_findings` as its verdict is recorded, so a follow-up's verdict on the same Task keeps the ids its
 first one gave.
 
-The repository's Connection token posts the status. It needs â€œCommit statuses: writeâ€ or a classic token
+The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic token
 with `repo` scope. The GitHub App reads PRs, receives webhook deliveries and posts the review comments.
 The follower retries failed requests on its next pass for up to a day.
 
