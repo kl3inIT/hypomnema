@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
 // idleCompactPi records every command sent to pi and lets tests inject compact or prompt failures.
@@ -290,6 +292,37 @@ func TestIdlePiStopDoesNotAdvanceLastTurnAt(t *testing.T) {
 	assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
 }
 
+// attachIdleCompactPi wires a fake pi process onto sup for chatID at start.
+func attachIdleCompactPi(t *testing.T, sup *Supervisor, chatID string, start time.Time) (*proc, *idleCompactPi) {
+	t.Helper()
+
+	p := &proc{
+		s: sup, chatID: chatID, token: "idle-test-pi", done: make(chan struct{}), lastActive: start,
+		waiting: map[string]chan response{}, calls: map[string]json.RawMessage{},
+	}
+	pi := &idleCompactPi{t: t, p: p}
+	p.stdin = pi
+	sup.procs[chatID] = p
+
+	return p, pi
+}
+
+// seedPreMigrationReply writes a real pi assistant reply (with JSON text parts, as keepReply writes) and sets
+// context_tokens without setting last_turn_at, modeling a pre-00243 chat.
+func seedPreMigrationReply(t *testing.T, svc *orchestration.Service, chatID string, tokens int64) {
+	t.Helper()
+
+	ctx := t.Context()
+	raw, err := json.Marshal([]Part{{Type: "text", Text: "earlier assistant reply"}})
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessageParts(ctx, chatID, orchestration.ChatCoordinator, "earlier assistant reply", raw)
+	require.NoError(t, err)
+	require.NoError(t, svc.SetChatContextUsage(ctx, chatID, orchestration.ContextUsage{
+		Window: 400_000, Tokens: &tokens,
+	}))
+}
+
 // Scenario (issue #2550): a pre-00243 chat (or one whose first turn was cleared without settling) has
 // last_turn_at = NULL in chats, but has an earlier assistant reply in chat_messages. Waking after >= 1h with > 80k
 // context tokens must fall back to the latest assistant message timestamp and compact before sending the prompt.
@@ -300,13 +333,7 @@ func TestIdleCompactionFallbackLastTurnAtForPreMigrationChat(t *testing.T) {
 	ctx := t.Context()
 	t0 := clock.Now()
 
-	_, err := svc.AddChatMessage(ctx, chatID, orchestration.ChatCoordinator, "earlier assistant reply")
-	require.NoError(t, err)
-
-	tokens := int64(120_000)
-	require.NoError(t, svc.SetChatContextUsage(ctx, chatID, orchestration.ContextUsage{
-		Window: 400_000, Tokens: &tokens,
-	}))
+	seedPreMigrationReply(t, svc, chatID, 120_000)
 
 	chat, err := svc.GetChat(ctx, chatID)
 	require.NoError(t, err)
@@ -318,4 +345,228 @@ func TestIdleCompactionFallbackLastTurnAtForPreMigrationChat(t *testing.T) {
 
 	require.NoError(t, sup.deliver(ctx, chatID))
 	assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+}
+
+// Scenario (issue #2550): non-pi coordinator notices written by TellChat (Routine run cards with type=routine_run, or
+// operational alerts with parts=NULL) do not run pi or warm Anthropic's prompt cache, so they must not reset the
+// fallback idle clock. Conversely, a pre-00243 chat whose only prior pi output was a tool call (role=tool) still has a
+// real model turn timestamp to fall back to.
+func TestIdleCompactionFallbackIgnoresTellChatNotices(t *testing.T) {
+	t.Parallel()
+
+	t.Run("routine run notice does not reset fallback idle clock", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		seedPreMigrationReply(t, svc, chatID, 120_000)
+
+		clock.set(t0.Add(150 * time.Minute))
+		require.NoError(t, svc.TellChat(ctx, chatID, "Routine finished", "rtn_1", "rrn_1"))
+
+		clock.set(t0.Add(180 * time.Minute))
+		_, err := svc.AddChatMessage(ctx, chatID, orchestration.ChatOwner, "wake after routine notice")
+		require.NoError(t, err)
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("alert notice without parts does not reset fallback idle clock", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		seedPreMigrationReply(t, svc, chatID, 120_000)
+
+		clock.set(t0.Add(150 * time.Minute))
+		require.NoError(t, svc.TellChat(ctx, chatID, "Disk space low on node", "", ""))
+
+		clock.set(t0.Add(180 * time.Minute))
+		_, err := svc.AddChatMessage(ctx, chatID, orchestration.ChatOwner, "wake after alert notice")
+		require.NoError(t, err)
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("tool-call-only pre-migration chat still compacts", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		raw, err := json.Marshal([]Part{{Type: "tool_result", ID: "call_1", Name: "bash", Output: "ok"}})
+		require.NoError(t, err)
+		_, err = svc.AddChatMessageParts(ctx, chatID, orchestration.ChatTool, "$ echo ok", raw)
+		require.NoError(t, err)
+
+		tokens := int64(120_000)
+		require.NoError(t, svc.SetChatContextUsage(ctx, chatID, orchestration.ContextUsage{
+			Window: 400_000, Tokens: &tokens,
+		}))
+
+		clock.set(t0.Add(2 * time.Hour))
+		_, err = svc.AddChatMessage(ctx, chatID, orchestration.ChatOwner, "wake tool-only chat")
+		require.NoError(t, err)
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+}
+
+// Scenario (issue #2550): every wake path (web/CLI owner message, Channel/Lark inbound message, Inbox wake-up,
+// Routine chat wake-up, control-plane WakeChat, and Run event WakeChats) routes through Supervisor.deliver and runs
+// idle compaction when the chat has > 80k tokens and has been idle >= 1h.
+func TestIdleCompactionRunsAcrossAllWakePaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("web/cli owner message", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		seedPreMigrationReply(t, svc, chatID, 120_000)
+		clock.set(t0.Add(2 * time.Hour))
+
+		_, err := svc.AddChatMessage(ctx, chatID, orchestration.ChatOwner, "hello from web")
+		require.NoError(t, err)
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("channel/lark message", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		seedPreMigrationReply(t, svc, chatID, 120_000)
+		clock.set(t0.Add(2 * time.Hour))
+
+		_, _, err := svc.SendOwnerMessage(ctx, chatID, orchestration.NewChatMessage{
+			Role: orchestration.ChatOwner, Text: "[Linh]: status?",
+			Sender: &orchestration.ChatSender{ID: "ou_linh", Name: "Linh"}, Via: orchestration.ChatViaChannel,
+		}, false)
+		require.NoError(t, err)
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("inbox wake-up", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, _, _ := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		todo, err := svc.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Owner}, inboxstore.NewTodo{
+			Title:    "Follow up with partner",
+			State:    inboxstore.Open,
+			Source:   inboxstore.Source{Kind: inboxstore.ByHand},
+			Assignee: inboxstore.Assignee{Kind: inboxstore.ABot, Name: orchestration.DefaultBotID},
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, todo.Chat)
+
+		p, pi := attachIdleCompactPi(t, sup, todo.Chat, t0)
+		require.NoError(t, sup.deliver(ctx, todo.Chat))
+		p.setWorking(false)
+		pi.commands = nil
+
+		seedPreMigrationReply(t, svc, todo.Chat, 120_000)
+		clock.set(t0.Add(2 * time.Hour))
+
+		_, err = svc.Inbox().CommentWith(ctx, inboxstore.Actor{Kind: inboxstore.Owner}, todo.ID,
+			"any update on this?", inboxstore.Attached{})
+		require.NoError(t, err)
+
+		require.NoError(t, sup.deliver(ctx, todo.Chat))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("routine chat wake-up", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, _, _ := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		r, err := svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+			Name:         "daily-check",
+			Bot:          orchestration.DefaultBotID,
+			Kind:         routinestore.RoutinePrompt,
+			Prompt:       "Check service health",
+			EveryMinutes: 1440,
+			Access:       routinestore.AccessRead,
+		}, routinestore.RoutineAuthor{})
+		require.NoError(t, err)
+
+		started, err := svc.RunRoutineNow(ctx, r.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, started.Run.ChatID)
+
+		p, pi := attachIdleCompactPi(t, sup, started.Run.ChatID, t0)
+		require.NoError(t, sup.deliver(ctx, started.Run.ChatID))
+		p.setWorking(false)
+		pi.commands = nil
+
+		seedPreMigrationReply(t, svc, started.Run.ChatID, 120_000)
+		clock.set(t0.Add(2 * time.Hour))
+
+		require.NoError(t, svc.WakeChat(ctx, started.Run.ChatID, "Routine follow-up check"))
+
+		require.NoError(t, sup.deliver(ctx, started.Run.ChatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("control-plane WakeChat", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		seedPreMigrationReply(t, svc, chatID, 120_000)
+		clock.set(t0.Add(2 * time.Hour))
+
+		require.NoError(t, svc.WakeChat(ctx, chatID, "Background command exited 0"))
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
+
+	t.Run("control-plane WakeChats run event", func(t *testing.T) {
+		t.Parallel()
+
+		svc, clock, sup, _, pi, chatID := newIdleCompactHarness(t)
+		ctx := t.Context()
+		t0 := clock.Now()
+
+		run, err := svc.CreateRun(ctx, orchestration.NewRun{
+			Objective: "verify nightly job", CreatedBy: "pi", ChatID: chatID,
+		})
+		require.NoError(t, err)
+
+		seedPreMigrationReply(t, svc, chatID, 120_000)
+		clock.set(t0.Add(2 * time.Hour))
+
+		require.NoError(t, svc.FinishRun(ctx, run.ID))
+		woken, err := svc.WakeChats(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, woken)
+
+		require.NoError(t, sup.deliver(ctx, chatID))
+		assert.Equal(t, []string{"compact", "prompt"}, pi.commands)
+	})
 }
