@@ -80,6 +80,13 @@ const (
 	// KeyScope is the scopes the service granted the token set, as it said them: not a secret, kept with the
 	// tokens as lark-cli keeps a user token's scope beside it (internal/auth/token_store.go, issue #567).
 	KeyScope = "scope"
+	// KeyDPoPKey is the JSON-encoded ECDSA P-256 private JWK ({kty, crv, x, y, d})
+	// binding an OAuth refresh token under RFC 9449 (omp dpop.ts, opencode dpop.ts,
+	// pi oauth/google-ai-ultra.ts; issue #2533).
+	KeyDPoPKey = "dpop_key"
+	// KeyDPoPNonce is the latest DPoP-Nonce returned by the token endpoint for
+	// refreshes, cached to skip a use_dpop_nonce challenge round trip (issue #2533).
+	KeyDPoPNonce = "dpop_nonce"
 )
 
 const (
@@ -853,7 +860,10 @@ func validPayload(kind Kind, p Payload) error {
 	case KindGeneric:
 		required, allowed = []string{KeyValue}, []string{KeyValue}
 	case KindOAuthTokenSet:
-		required, allowed = []string{KeyRefreshToken}, []string{KeyAccessToken, KeyRefreshToken, KeyIDToken, KeyScope}
+		required = []string{KeyRefreshToken}
+		allowed = []string{
+			KeyAccessToken, KeyRefreshToken, KeyIDToken, KeyScope, KeyDPoPKey, KeyDPoPNonce,
+		}
 	default:
 		return fmt.Errorf("%w: kind is %s or %s", ErrInvalid, KindGeneric, KindOAuthTokenSet)
 	}

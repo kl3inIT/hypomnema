@@ -570,3 +570,65 @@ func TestGetAllGivesWhatGetGivesForEachName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }
+
+// Scenario: an OAuth token set stores RFC 9449 DPoP key and nonce alongside
+// its tokens, while existing token sets without DPoP fields continue to work
+// unchanged (issue #2533).
+func TestOAuthTokenSetAcceptsOptionalDPoPKeys(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	v := newVault(newDB(t), keyring(t, "k1", newKey(t, "k1")), nil)
+
+	const dpopJWK = `{"kty":"EC","crv":"P-256","x":"aaa","y":"bbb","d":"ccc"}`
+
+	_, err := v.Create(ctx, vault.NewSecret{
+		Name: "ultra-acct",
+		Kind: vault.KindOAuthTokenSet,
+		Payload: vault.Payload{
+			vault.KeyAccessToken:  "at-1",
+			vault.KeyRefreshToken: "rt-1",
+			vault.KeyDPoPKey:      dpopJWK,
+		},
+	})
+	require.NoError(t, err)
+
+	opened, err := v.Open(ctx, "ultra-acct")
+	require.NoError(t, err)
+	assert.JSONEq(t, dpopJWK, opened.Payload[vault.KeyDPoPKey])
+	assert.Empty(t, opened.Payload[vault.KeyDPoPNonce])
+
+	_, err = v.Rotate(ctx, "ultra-acct", vault.Payload{
+		vault.KeyAccessToken:  "at-2",
+		vault.KeyRefreshToken: "rt-1",
+		vault.KeyDPoPKey:      dpopJWK,
+		vault.KeyDPoPNonce:    "nonce-1",
+	})
+	require.NoError(t, err)
+
+	opened, err = v.Open(ctx, "ultra-acct")
+	require.NoError(t, err)
+	assert.JSONEq(t, dpopJWK, opened.Payload[vault.KeyDPoPKey])
+	assert.Equal(t, "nonce-1", opened.Payload[vault.KeyDPoPNonce])
+
+	// Backward compatibility: a token set without DPoP keys still validates.
+	_, err = v.Create(ctx, vault.NewSecret{
+		Name: "legacy-acct",
+		Kind: vault.KindOAuthTokenSet,
+		Payload: vault.Payload{
+			vault.KeyRefreshToken: "rt-legacy",
+		},
+	})
+	require.NoError(t, err)
+
+	// Generic secrets still reject DPoP keys.
+	_, err = v.Create(ctx, vault.NewSecret{
+		Name: "bad-generic",
+		Kind: vault.KindGeneric,
+		Payload: vault.Payload{
+			vault.KeyValue:   "v",
+			vault.KeyDPoPKey: dpopJWK,
+		},
+	})
+	require.ErrorIs(t, err, vault.ErrInvalid)
+}
