@@ -236,10 +236,10 @@ func TestRelayUpstreamFailureParksNodeRetriesNextAndLeavesBreakerUnchanged(t *te
 
 			relay := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				proxy, err := url.Parse(r.Header.Get("X-Opencode-Relay-Proxy"))
-				require.NoError(t, err)
+				assert.NoError(t, err)
 				hits.Add(1)
 
-				if proxy.User != nil && proxy.User.Username() == "node_dead" {
+				if proxy != nil && proxy.User != nil && proxy.User.Username() == "node_dead" {
 					if setHeader {
 						w.Header().Set("X-Opencode-Relay-Error", "transport")
 					}
@@ -279,9 +279,9 @@ func TestRelayUpstreamFailureParksNodeRetriesNextAndLeavesBreakerUnchanged(t *te
 			assert.Empty(t, g.server.ListModelBreakers(), "model circuit breaker is unchanged")
 
 			logged := g.logs.String()
-			assert.Contains(t, logged, "event=modelgateway.egress_node_parked")
-			assert.Contains(t, logged, "provider=opencode-free")
-			assert.Contains(t, logged, "node_id=node_dead")
+			assert.Contains(t, logged, `"event":"modelgateway.egress_node_parked"`)
+			assert.Contains(t, logged, `"provider":"opencode-free"`)
+			assert.Contains(t, logged, `"node_id":"node_dead"`)
 			assert.NotContains(t, logged, "secret-proxy-pass", "proxy URL/password must never be logged")
 		})
 	}

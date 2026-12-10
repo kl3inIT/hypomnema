@@ -427,7 +427,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	svc.WithWorktreeDiffRPC(nodes)
 	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
 	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
-	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
+	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes, logger)
 	if err != nil {
 		return err
 	}

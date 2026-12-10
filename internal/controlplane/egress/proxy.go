@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,10 +26,15 @@ type RelayProxy struct {
 	listener net.Listener
 	password string
 	server   *http.Server
+	logger   *slog.Logger
 }
 
 // NewRelayProxy starts the proxy on a free loopback port.
-func NewRelayProxy(ctx context.Context, dialer Dialer) (*RelayProxy, error) {
+func NewRelayProxy(ctx context.Context, dialer Dialer, logger *slog.Logger) (*RelayProxy, error) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
 	password, err := randomToken()
 	if err != nil {
 		return nil, err
@@ -39,7 +45,7 @@ func NewRelayProxy(ctx context.Context, dialer Dialer) (*RelayProxy, error) {
 		return nil, fmt.Errorf("listening for the egress relay proxy: %w", err)
 	}
 
-	p := &RelayProxy{dialer: dialer, listener: listener, password: password}
+	p := &RelayProxy{dialer: dialer, listener: listener, password: password, logger: logger}
 	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {
@@ -90,6 +96,11 @@ func (p *RelayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	upstream, err := p.dialer.Dial(r.Context(), node, r.Host)
 	if err != nil {
+		p.logger.WarnContext(r.Context(), "egress relay proxy could not open tunnel",
+			slog.String("event", "egress.relay_tunnel_failed"),
+			slog.String("node_id", node),
+			slog.String("target", r.Host),
+			slog.String("error", err.Error()))
 		http.Error(w, "the node could not reach the target", http.StatusBadGateway)
 
 		return
