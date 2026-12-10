@@ -15,6 +15,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/transcript"
@@ -168,7 +169,8 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return err
 	}
 	socketDir := s.socketDir(d.ID)
-	pid, err := shim.Start(s.Exe, socketDir, s.Memory.Scope(d.ID, o.MemoryLimit)...)
+	pressure := s.Memory.Pressure(d.ID)
+	pid, err := shim.Start(s.Exe, socketDir, s.Memory.Scope(d.ID, ownLimits(o))...)
 	if err != nil {
 		_ = shim.RevokeLaunch(dir)
 		return err
@@ -182,7 +184,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	w.startCause = cancelCause(ctx)
 	s.initLoopGuard(w, launch.Format)
 
-	err = waitSocket(ctx, socketDir)
+	err = waitSocket(ctx, socketDir, func() string { return s.Memory.Pressure(d.ID).Since(pressure) })
 	if err == nil {
 		err = shim.Send(ctx, socketDir, launch.First...)
 	}
@@ -255,7 +257,14 @@ func (s *Supervisor) rollBack(ctx context.Context, w *Worker) string {
 	return dir
 }
 
-func waitSocket(ctx context.Context, dir string) error {
+// ownLimits are the limits a worker's profile sets for its scope.
+func ownLimits(o nodeproto.Offer) memlimit.Limits {
+	return memlimit.Limits{Memory: o.MemoryLimit, Pids: o.PidsLimit}
+}
+
+// waitSocket waits socketWait for the shim to listen. On a timeout, memory says what the kernel said of the worker's
+// memory meanwhile (memlimit.Pressure), if anything (issue #2576).
+func waitSocket(ctx context.Context, dir string, memory func() string) error {
 	deadline := time.Now().Add(socketWait)
 
 	for {
@@ -271,7 +280,12 @@ func waitSocket(ctx context.Context, dir string) error {
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the shim did not open its input socket: %s", strings.TrimSpace(stderr(dir)))
+			msg := "the shim did not open its input socket"
+			if why := memory(); why != "" {
+				msg += ": " + why
+			}
+
+			return fmt.Errorf("%s: %s", msg, strings.TrimSpace(stderr(dir)))
 		}
 
 		select {

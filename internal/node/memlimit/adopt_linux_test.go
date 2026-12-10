@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,7 +99,7 @@ func TestAdoptMovesWhatTheWorkerForksDuringTheMove(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", 0, f.tree)
+	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 
@@ -150,7 +151,7 @@ func TestAdoptCountsAProcessItCouldNotReadAsUnsettled(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), ops, "dsp_1", 0, tree)
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, tree)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.Equal(t, scopeDir, f.in[106], "the child of the process that could not be read is moved")
@@ -181,7 +182,7 @@ func TestAdoptFailsPastItsBound(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	_, err := l.adopt(t.Context(), ops, "dsp_1", 0, tree)
+	_, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, tree)
 	require.ErrorContains(t, err, "still outside")
 	assert.False(t, f.frozen[scopeDir], "the scope is thawed")
 }
@@ -204,7 +205,7 @@ func TestAdoptReturnsAThawError(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	_, err := l.adopt(t.Context(), ops, "dsp_1", 0, func() []int { return []int{100} })
+	_, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, func() []int { return []int{100} })
 	require.ErrorContains(t, err, "thawing")
 }
 
@@ -218,7 +219,7 @@ func TestAdoptThawsAScopeItFindsFrozen(t *testing.T) {
 	ops.wait = time.Second
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), ops, "dsp_1", 0, func() []int { return []int{100, 101} })
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, func() []int { return []int{100, 101} })
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.False(t, f.frozen[scopeDir], "the scope found frozen is thawed")
@@ -246,7 +247,7 @@ func TestAdoptResumesAnInterruptedMoveBeforeThawing(t *testing.T) {
 	}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), ops, "dsp_1", 0, f.tree)
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", Limits{}, f.tree)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.False(t, f.frozen[scopeDir])
@@ -262,7 +263,7 @@ func TestAdoptLeavesAnotherDispatchsScopeAlone(t *testing.T) {
 	f := &fakeCgroups{in: map[int]string{100: other, 101: daemonDir}, frozen: map[string]bool{}}
 
 	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
-	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", 0, f.tree)
+	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", Limits{}, f.tree)
 	require.NoError(t, err)
 	assert.Equal(t, scopeDir, dir)
 	assert.Equal(t, "start", f.calls[0], "this Dispatch's scope is made")
@@ -270,4 +271,21 @@ func TestAdoptLeavesAnotherDispatchsScopeAlone(t *testing.T) {
 	for pid, in := range f.in {
 		assert.Equal(t, scopeDir, in, "process %d", pid)
 	}
+}
+
+// Scenario (issue #2576): an adopted worker's scope gets the same limits as a started one's: the defaults, or its
+// profile's own.
+func TestAnAdoptedWorkersScopeGetsTheScopesLimits(t *testing.T) {
+	t.Parallel()
+
+	slice := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(slice, "memory.max"), []byte("15693860864\n"), 0o600))
+	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl", Slice: slice}
+
+	argv := strings.Join(l.startScope("dsp_1", Limits{}, []int{100}), " ")
+	assert.Contains(t, argv, " MemoryMax t 7846930432 TasksMax t 4096 0")
+	assert.Contains(t, argv, " StartTransientUnit ssa(sv)a(sa(sv)) hypomnema-worker-dsp_1.scope fail 5 ")
+
+	argv = strings.Join(l.startScope("dsp_1", Limits{Memory: 64 << 20, Pids: 8192}, []int{100}), " ")
+	assert.Contains(t, argv, " MemoryMax t 67108864 TasksMax t 8192 0")
 }

@@ -355,6 +355,9 @@ type Offer struct {
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile version's limits.memory (issue
 	// #1313); 0 for none.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
+	// PidsLimit is the worker's own limit of tasks, from its profile version's limits.pids (issue #2576); 0 for the
+	// node's default.
+	PidsLimit int64 `json:"pids_limit,omitempty"`
 	// ReadOnly says the Task reviews a fork's pull request on a public repository and runs none of its code
 	// (issues #2262, #2477): the node applies the untrusted-PR command deny list, keeps edit tools off, and refuses
 	// it on a runtime that cannot enforce them.
@@ -453,7 +456,7 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 
 	var (
 		instruction string
-		limit       int64
+		limit, pids int64
 	)
 
 	agent := task.Profile
@@ -467,7 +470,7 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 			return Offer{}, notFound(err, "profile version", d.ProfileVersionID.String)
 		}
 
-		instruction, agent, limit = v.Instructions.String, v.Profile, v.MemoryLimitBytes.Int64
+		instruction, agent, limit, pids = v.Instructions.String, v.Profile, v.MemoryLimitBytes.Int64, v.PidsLimit.Int64
 		role = d.ChainEntry.Valid && roleRouted(v, task)
 	}
 
@@ -537,7 +540,7 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
 		Model: d.Model.String, Effort: d.Effort.String, Uses: uses, Skills: skills,
 		Memory: datedMemory(memory.Entries), OwnerMemory: datedMemory(owner.Entries), MemoryNotes: notes,
-		MemoryLimit: limit, ReadOnly: task.ReadOnly == 1, ForkReview: task.ForkReview == 1,
+		MemoryLimit: limit, PidsLimit: pids, ReadOnly: task.ReadOnly == 1, ForkReview: task.ForkReview == 1,
 	}, nil
 }
 

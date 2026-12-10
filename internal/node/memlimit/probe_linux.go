@@ -71,7 +71,7 @@ func probe(ctx context.Context, root string, uid int,
 
 	// A scope that runs true proves the whole way: the user bus, the slice and the policy.
 	scope := func(l Limit) error {
-		argv := append(l.Scope("probe-"+strconv.FormatInt(time.Now().UnixNano(), 36), 0), "true")
+		argv := append(l.Scope("probe-"+strconv.FormatInt(time.Now().UnixNano(), 36), Limits{}), "true")
 
 		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 		defer cancel()
@@ -143,25 +143,50 @@ func ScopeOOMKills(dir string) (int64, error) {
 	return OOMKills(events)
 }
 
+// ScopePidsHits is how many forks a scope's cgroup refused at its pids limit, from its pids.events.
+func ScopePidsHits(dir string) (int64, error) {
+	events, err := os.ReadFile(filepath.Join(dir, "pids.events")) //nolint:gosec // the kernel's file
+	if err != nil {
+		return 0, err
+	}
+
+	return PidsHits(events)
+}
+
 // OwnOOMKills is the oom_kill count of the cgroup the calling process is in, from /proc/self/cgroup and its
 // memory.events.
 func OwnOOMKills() (int64, error) {
-	raw, err := os.ReadFile("/proc/self/cgroup")
-	if err != nil {
-		return 0, err
-	}
-
-	path, err := unifiedPath(raw)
-	if err != nil {
-		return 0, err
-	}
-
-	events, err := os.ReadFile(filepath.Join(cgroupRoot, path, "memory.events")) //nolint:gosec // the kernel's file
+	events, err := ownFile("memory.events")
 	if err != nil {
 		return 0, err
 	}
 
 	return OOMKills(events)
+}
+
+// OwnPidsHits is how many forks the cgroup the calling process is in refused at its pids limit (ScopePidsHits).
+func OwnPidsHits() (int64, error) {
+	events, err := ownFile("pids.events")
+	if err != nil {
+		return 0, err
+	}
+
+	return PidsHits(events)
+}
+
+// ownFile is a file of the cgroup the calling process is in, from /proc/self/cgroup.
+func ownFile(name string) ([]byte, error) {
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return nil, err
+	}
+
+	path, err := unifiedPath(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	return os.ReadFile(filepath.Join(cgroupRoot, path, name)) //nolint:gosec // the kernel's file
 }
 
 // OwnResources is what the cgroup the calling process is in uses (ScopeResources), or nil when its cgroup cannot

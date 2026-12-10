@@ -51,10 +51,20 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	// it was, as containerd says OOMKilled for a container whose child was (internal/cri/server/events.go:197-200).
 	// The count is the shim's, read in its scope as it exited, or what the Supervisor read of the scope while the
 	// worker ran, for a shim that could not count it (one an earlier daemon started, one the kernel killed).
-	kills := max(exit.OOMKills, s.scopeKills(w))
+	scopeKills, scopeHits := s.scopeCounts(w)
+	kills := max(exit.OOMKills, scopeKills)
 	if kills > 0 && !stopping {
 		ex.Reason = nodeproto.ExitOOMKilled
-		s.endedForMemory(ctx, w, started, oomSummary(kills), ex, res, postCheckpoint)
+		s.endedForLimit(ctx, w, started, oomSummary(kills), ex, res, postCheckpoint)
+
+		return
+	}
+
+	// A fork the scope refused at its limit of tasks fails the Dispatch the same way (issue #2576): the worker's
+	// command saw EAGAIN, and its result may rest on a step that did not run.
+	if hits := max(exit.PidsLimited, scopeHits); hits > 0 && !stopping {
+		ex.Reason = nodeproto.ExitPidsLimited
+		s.endedForLimit(ctx, w, started, pidsSummary(hits), ex, res, postCheckpoint)
 
 		return
 	}
@@ -121,12 +131,12 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	}
 }
 
-// endedForMemory ends a worker one of whose processes the kernel killed for memory the same way whenever it
-// happened (issue #1313, review round 1): it failed (worker_error), as Kubernetes takes an OOMKilled container for
-// a failure even when it exited 0 (pkg/kubelet/kuberuntime/helpers.go:170-177). The kill comes first in the summary,
+// endedForLimit ends a worker one of whose processes the kernel killed for memory, or whose scope refused a fork at
+// its pids limit (issue #2576), the same way whenever it happened (issue #1313, review round 1): it failed (worker_error), as Kubernetes takes an OOMKilled container for
+// a failure even when it exited 0 (pkg/kubelet/kuberuntime/helpers.go:170-177). The limit comes first in the summary,
 // then what the worker said, its finish report's summary and evidence included. A worker killed before its CLI said
 // it started did run: it is reported started first, so it does not end as a start that failed.
-func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool, oom string, ex nodeproto.Exit,
+func (s *Supervisor) endedForLimit(ctx context.Context, w *Worker, started bool, why string, ex nodeproto.Exit,
 	res Result, postCP *nodeproto.Checkpoint,
 ) {
 	// An adopted worker counts as started on the node, but the control plane may not have been told: an earlier
@@ -159,7 +169,7 @@ func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool
 		}
 	}
 
-	f.Summary = withOOM(oom, said)
+	f.Summary = withLimit(why, said)
 	w.Report(ctx, w.finished(ctx, f))
 }
 
@@ -188,7 +198,7 @@ func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bo
 }
 
 // endedForToolLoop reports a worker halted by the live tool-loop guard as worker_error with the
-// explicit loop reason (issue #1989), mirroring endedForMemory and endedUncontained.
+// explicit loop reason (issue #1989), mirroring endedForLimit and endedUncontained.
 func (s *Supervisor) endedForToolLoop(ctx context.Context, w *Worker, started bool, why string, ex nodeproto.Exit,
 	res Result, postCP *nodeproto.Checkpoint,
 ) {
@@ -217,20 +227,32 @@ func oomSummary(kills int64) string {
 	}
 
 	return nodeproto.ExitOOMKilled + ": the kernel killed " + what + " of this worker for memory, at the limit of " +
-		"the node's workers (" + nodeproto.WorkerSlice + ") or of its profile's limits.memory"
+		"the node's workers (" + nodeproto.WorkerSlice + ") or of its own scope (its profile's limits.memory, or the " +
+		"node's default)"
 }
 
-// withOOM is the summary of a worker killed for memory: the kill, then what was said besides, if anything.
-func withOOM(oom, said string) string {
-	if oom == "" {
+// pidsSummary names forks refused at the pids limit in a Dispatch's result (issue #2576).
+func pidsSummary(hits int64) string {
+	what := "a fork"
+	if hits > 1 {
+		what = strconv.FormatInt(hits, 10) + " forks"
+	}
+
+	return nodeproto.ExitPidsLimited + ": this worker's scope refused " + what + " at its limit of tasks " +
+		"(TasksMax, the node's default or its profile's limits.pids)"
+}
+
+// withLimit is the summary of a worker that went over a limit: the limit, then what was said besides, if anything.
+func withLimit(why, said string) string {
+	if why == "" {
 		return said
 	}
 
 	if said = strings.TrimSpace(said); said == "" {
-		return oom
+		return why
 	}
 
-	return oom + "\n\n" + said
+	return why + "\n\n" + said
 }
 
 const maxStderrBytes = 64 << 10

@@ -3,6 +3,10 @@ package memlimit
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,27 +53,105 @@ func TestOOMKillsReadsMemoryEvents(t *testing.T) {
 }
 
 // Scenario: a worker runs in a scope of its own inside the workers' slice, which keeps going after the kernel kills
-// one of its processes; a profile's limits.memory becomes the scope's MemoryMax, and none is set without one
-// (issue #1313 rows 1, 4, 5). With the limit off the worker runs as it did.
-func TestScopeRunsTheWorkerInTheSlice(t *testing.T) {
+// one of its processes (issue #1313 rows 1, 4, 5). Every scope gets a TasksMax, and a MemoryMax of half the slice
+// when its profile sets no limits.memory; a profile's own limits.memory and limits.pids win (issue #2576). A slice
+// without a ceiling gives no default MemoryMax. With the limit off the worker runs as it did.
+func TestScopeRunsTheWorkerInTheSliceWithItsLimits(t *testing.T) {
 	t.Parallel()
 
-	on := Limit{SystemdRun: "/usr/bin/systemd-run", Systemctl: "/usr/bin/systemctl", OOMPolicy: true}
+	slice := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(slice, "memory.max"), []byte("15693860864\n"), 0o600))
+	on := Limit{SystemdRun: "/usr/bin/systemd-run", Systemctl: "/usr/bin/systemctl", OOMPolicy: true, Slice: slice}
+	head := []string{
+		"/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=hypomnema-workers.slice",
+		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue",
+	}
 
-	assert.Equal(t, []string{
-		"/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=hypomnema-workers.slice",
-		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue", "--",
-	}, on.Scope("dsp_1", 0))
-	assert.Equal(t, []string{
-		"/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=hypomnema-workers.slice",
-		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue", "--property=MemoryMax=4294967296", "--",
-	}, on.Scope("dsp_1", 4<<30))
+	assert.Equal(t, append(slices.Clone(head), "--property=MemoryMax=7846930432", "--property=TasksMax=4096", "--"),
+		on.Scope("dsp_1", Limits{}), "the defaults: half the slice, 4096 tasks")
+	assert.Equal(t, append(slices.Clone(head), "--property=MemoryMax=4294967296", "--property=TasksMax=16384", "--"),
+		on.Scope("dsp_1", Limits{Memory: 4 << 30, Pids: 16384}), "the profile's own")
+
+	noCeiling := on
+	noCeiling.Slice = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(noCeiling.Slice, "memory.max"), []byte("max\n"), 0o600))
+	assert.Equal(t, append(slices.Clone(head), "--property=TasksMax=4096", "--"), noCeiling.Scope("dsp_1", Limits{}))
 
 	older := on
 	older.OOMPolicy = false
-	assert.NotContains(t, older.Scope("dsp_1", 0), "--property=OOMPolicy=continue")
+	assert.NotContains(t, older.Scope("dsp_1", Limits{}), "--property=OOMPolicy=continue")
 
-	assert.Nil(t, Limit{Reason: "no systemd"}.Scope("dsp_1", 4<<30))
+	assert.Nil(t, Limit{Reason: "no systemd"}.Scope("dsp_1", Limits{Memory: 4 << 30}))
+}
+
+// Scenario (issue #2576): the default MemoryMax is half the slice, at least 4 GiB (OpenHands' --memory 4g), never
+// over the slice; a slice without a ceiling gives none.
+func TestDefaultScopeMemoryIsAShareOfTheSlice(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ slice, want int64 }{
+		{slice: 15693860864, want: 7846930432},  // aioffice-serving
+		{slice: 32623456256, want: 16311728128}, // stc-hy-app
+		{slice: 6 << 30, want: 4 << 30},
+		{slice: 2 << 30, want: 2 << 30},
+		{slice: 0, want: 0},
+	} {
+		assert.Equal(t, tc.want, DefaultScopeMemory(tc.slice), "slice %d", tc.slice)
+	}
+}
+
+// Scenario (issue #2576): a start timed out while another worker filled the slice, or while the kernel killed the
+// starting worker's own processes for memory; the start's error says so. A start that timed out for another cause
+// says nothing of memory, and a scope already gone says nothing of itself.
+func TestPressureSaysWhyAStartTimedOut(t *testing.T) {
+	t.Parallel()
+
+	slice := t.TempDir()
+	scope := filepath.Join(slice, ScopeName("dsp_1"))
+	require.NoError(t, os.MkdirAll(scope, 0o700))
+	write := func(dir, name, content string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	l := Limit{SystemdRun: "systemd-run", Slice: slice}
+
+	write(slice, "memory.max", "15693860864\n")
+	write(slice, "memory.current", "9000000000\n")
+	write(slice, "memory.events.local", "low 0\nhigh 10\nmax 10\noom 2\noom_kill 0\n")
+	write(scope, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	before := l.Pressure("dsp_1")
+	assert.Empty(t, l.Pressure("dsp_1").Since(before), "nothing happened")
+
+	write(slice, "memory.current", "15693860864\n")
+	write(slice, "memory.events.local", "low 0\nhigh 4010\nmax 4010\noom 27\noom_kill 0\n")
+	assert.Equal(t, "the workers' slice hypomnema-workers.slice was full: memory.current 15693860864 of memory.max "+
+		"15693860864 bytes, at its own limit 4000 times and out of memory 25 times while the shim started",
+		l.Pressure("dsp_1").Since(before))
+
+	write(scope, "memory.current", "2147483648\n")
+	write(scope, "memory.max", "4294967296\n")
+	write(scope, "memory.events", "low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\n")
+	assert.True(t, strings.HasPrefix(l.Pressure("dsp_1").Since(before),
+		"the kernel killed 1 process(es) of the worker's scope for memory: memory.current 2147483648 of memory.max "+
+			"4294967296 bytes; the workers' slice"))
+
+	require.NoError(t, os.RemoveAll(scope))
+	write(slice, "memory.current", "9000000000\n")
+	write(slice, "memory.events.local", "low 0\nhigh 10\nmax 10\noom 2\noom_kill 0\n")
+	assert.Empty(t, l.Pressure("dsp_1").Since(before), "the scope is gone and the slice was not full")
+
+	assert.Empty(t, Limit{}.Pressure("dsp_1").Since(before), "no slice")
+}
+
+// Scenario (issue #2576): a scope's pids.events counts the forks refused at its pids.max.
+func TestPidsHitsReadsPidsEvents(t *testing.T) {
+	t.Parallel()
+
+	n, err := PidsHits([]byte("max 71\n"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(71), n)
+
+	_, err = PidsHits([]byte(""))
+	require.Error(t, err)
 }
 
 // Scenario: the node says at hello whether its workers' memory is limited, and why not (issue #1313 row 6).
@@ -132,4 +214,29 @@ func TestCeilingIsAppliedWhenItChanges(t *testing.T) {
 		return nil, nil
 	}}
 	off.Apply(t.Context(), 8<<30)
+}
+
+// Scenario (issue #2576, review round 1): another worker reached its own scope's memory.max while this one started.
+// The kernel adds that scope's events to the slice's hierarchical memory.events, but the slice itself was not full:
+// its memory.events.local did not move, so the start's error does not say the slice was full.
+func TestPressureDoesNotBlameTheSliceForAnotherScopesLimit(t *testing.T) {
+	t.Parallel()
+
+	slice := t.TempDir()
+	scope := filepath.Join(slice, ScopeName("dsp_1"))
+	require.NoError(t, os.MkdirAll(scope, 0o700))
+	write := func(dir, name, content string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	l := Limit{SystemdRun: "systemd-run", Slice: slice}
+
+	write(slice, "memory.max", "32623456256\n")
+	write(slice, "memory.current", "4294967296\n")
+	write(slice, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	write(slice, "memory.events.local", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	write(scope, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	before := l.Pressure("dsp_1")
+
+	write(slice, "memory.events", "low 0\nhigh 0\nmax 40\noom 1\noom_kill 1\n")
+	assert.Empty(t, l.Pressure("dsp_1").Since(before), "another scope's limit is not the slice's")
 }

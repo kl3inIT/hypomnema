@@ -356,7 +356,7 @@ func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string
 		return pids
 	}
 
-	dir, err := s.Memory.Adopt(ctx, w.id, w.offer.MemoryLimit, tree)
+	dir, err := s.Memory.Adopt(ctx, w.id, ownLimits(w.offer), tree)
 	if dir == "" {
 		memlimit.StopHolder(w.dir)
 	}
@@ -364,9 +364,11 @@ func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string
 	return dir, err
 }
 
-// readScope reads the kills for memory in a worker's scope, keeping the largest count seen.
+// readScope reads the kills for memory and the forks refused at the pids limit in a worker's scope, keeping the
+// largest count of each seen.
 func (s *Supervisor) readScope(w *Worker, dir string) {
 	n, err := memlimit.ScopeOOMKills(dir)
+	hits, hitsErr := memlimit.ScopePidsHits(dir)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -375,13 +377,18 @@ func (s *Supervisor) readScope(w *Worker, dir string) {
 	if err == nil && n > w.oomKills {
 		w.oomKills = n
 	}
+
+	if hitsErr == nil && hits > w.pidsHits {
+		w.pidsHits = hits
+	}
 }
 
-// scopeKills is the kills for memory read in the worker's scope, read once more as it ended: an adopted worker's
-// scope is kept by its holder past this read, so a kill its shim did not count is not lost when the worker's last
-// process exits (issue #1313, review round 2). The holder is stopped by the cleanup that proves the worker's stop
-// (issue #1705, I4), or by a release.
-func (s *Supervisor) scopeKills(w *Worker) int64 {
+// scopeCounts are the kills for memory and the forks refused at the pids limit read in the worker's scope, read once
+// more as it ended: an adopted worker's scope is kept by its holder past this read, so a kill its shim did not count
+// is not lost when the worker's last process exits (issue #1313, review round 2), nor is a pids hit that killed the
+// shim itself (a Go shim that cannot make a thread dies, issue #2576). The holder is stopped by the cleanup that
+// proves the worker's stop (issue #1705, I4), or by a release.
+func (s *Supervisor) scopeCounts(w *Worker) (oomKills, pidsHits int64) {
 	w.mu.Lock()
 	dir := w.scope
 	w.mu.Unlock()
@@ -397,5 +404,5 @@ func (s *Supervisor) scopeKills(w *Worker) int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	return w.oomKills
+	return w.oomKills, w.pidsHits
 }

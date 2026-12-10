@@ -218,11 +218,13 @@ type Worker struct {
 	pid      int
 	stopping bool
 	// scope is the cgroup directory of the worker's scope in the workers' slice, once found or made; scopeTried
-	// says it was tried; scopeRead is when its memory.events was read last, and oomKills the count read there.
+	// says it was tried; scopeRead is when its memory.events and pids.events were read last, and oomKills and
+	// pidsHits the counts read there.
 	scope      string
 	scopeTried bool
 	scopeRead  time.Time
 	oomKills   int64
+	pidsHits   int64
 	// uncontained says why an adopted worker could not be put in its scope; it was stopped for it.
 	uncontained string
 	// loopHalted holds the stop reason when the live tool-loop guard halted the worker (issue #1989).

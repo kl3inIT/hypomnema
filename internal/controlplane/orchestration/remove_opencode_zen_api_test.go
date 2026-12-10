@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,11 +29,13 @@ func newZenAgents(t *testing.T) zenAgents {
 	version := migrationVersion(t, "_remove_opencode_zen_provider.sql")
 	db, p := databaseAt(t, version-1)
 	s := New(db, platform.SystemClock{}, platform.NewID)
+	dropLater := laterProfileColumns(t, db)
 
 	profile, _, err := s.Profiles().ApplyProfile(ctx, "",
 		"name: zen-profile\ndescription: d\nruntime: omp\n"+
 			"model: {provider: opencode-go, name: kimi-k3}\nfallbacks: [opencode-go/glm-5.3]\n")
 	require.NoError(t, err)
+	dropLater()
 
 	// The Bot is written as main's API wrote it on that schema, in SQL as the other migration tests seed what an
 	// older schema held (removed_bots_test.go, departments_test.go): this code reads columns added after it. Its
@@ -112,6 +115,7 @@ func zenProfiles(
 	db, p := databaseAt(t, version-1)
 	s = New(db, platform.SystemClock{}, platform.NewID)
 	first = map[string]string{}
+	dropLater := laterProfileColumns(t, db)
 
 	for name, source := range sources {
 		profile, _, err := s.Profiles().ApplyProfile(ctx, "", source)
@@ -125,6 +129,8 @@ func zenProfiles(
 		require.NoError(t, err, name)
 	}
 
+	dropLater()
+
 	for _, stmt := range moves {
 		_, err := db.ExecContext(ctx, stmt)
 		require.NoError(t, err, stmt)
@@ -136,6 +142,23 @@ func zenProfiles(
 		_, err := p.Up(ctx)
 		require.NoError(t, err)
 	}, first
+}
+
+// laterProfileColumns lets this code save a profile on main's schema before Zen went: it adds the profile_versions
+// columns this code writes that a later migration adds (pids_limit, issue #2576), and the func it returns drops them
+// again before that migration runs.
+func laterProfileColumns(t *testing.T, db *sql.DB) func() {
+	t.Helper()
+
+	_, err := db.ExecContext(t.Context(), `ALTER TABLE profile_versions ADD COLUMN pids_limit INTEGER`)
+	require.NoError(t, err)
+
+	return func() {
+		t.Helper()
+
+		_, err := db.ExecContext(t.Context(), `ALTER TABLE profile_versions DROP COLUMN pids_limit`)
+		require.NoError(t, err)
+	}
 }
 
 // zenProvider moves the first versions' own model to Zen, in their columns and their YAML.

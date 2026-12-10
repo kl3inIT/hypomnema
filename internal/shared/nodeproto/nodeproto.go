@@ -1076,8 +1076,11 @@ type Offer struct {
 	// GitHubApp at hello.
 	GitHubApp bool `json:"github_app,omitempty"`
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile's limits.memory (issue #1313): the
-	// node makes it the MemoryMax of the worker's scope. Zero: none of its own, only the node's WorkerSlice.
+	// node makes it the MemoryMax of the worker's scope. Zero: the node's default, a share of WorkerSlice (#2576).
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
+	// PidsLimit is the worker's own limit of tasks (processes and threads), from its profile's limits.pids (issue
+	// #2576): the node makes it the TasksMax of the worker's scope. Zero: the node's default.
+	PidsLimit int64 `json:"pids_limit,omitempty"`
 	// ReadOnly says the worker reviews a fork's pull request on a public repository and runs none of its code
 	// (issues #2262, #2477): Claude Code keeps its shell with --disallowedTools denying code-running commands and
 	// edit tools; Codex denies them via CODEX_HOME/rules/default.rules and blocks edit tools via hooks.json; any
@@ -1367,8 +1370,8 @@ type Exit struct {
 	Kind   string `json:"kind"`
 	Code   *int   `json:"code,omitempty"`
 	Signal string `json:"signal,omitempty"`
-	// Reason is ExitOOMKilled when the kernel killed a process of the worker for memory (issue #1313); empty
-	// otherwise.
+	// Reason is ExitOOMKilled when the kernel killed a process of the worker for memory (issue #1313),
+	// ExitPidsLimited when its scope refused a fork at its limit of tasks (issue #2576); empty otherwise.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -1376,6 +1379,10 @@ type Exit struct {
 // memory.events oom_kill count (issue #1313), as Kubernetes says OOMKilled for a container's (containerd
 // internal/cri/server/helpers.go oomExitReason).
 const ExitOOMKilled = "oom_killed"
+
+// ExitPidsLimited is the Exit reason of a worker whose scope refused a fork at its limit of tasks (TasksMax), from
+// its pids.events max count (issue #2576). No reference reports it; it is said as ExitOOMKilled is.
+const ExitPidsLimited = "pids_limited"
 
 // Usage is what the worker spent.
 type Usage struct {
