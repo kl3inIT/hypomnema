@@ -341,3 +341,9 @@ UPDATE todo_github_calls
 SET closed_revision = @closed_revision, closed_state = @closed_state, closed_reason = @closed_reason,
     closed_evidence = @closed_evidence
 WHERE todo_id = @todo_id AND replied_at IS NULL AND closed_state IS NULL;
+
+-- name: QuestionTodosToClose :many
+-- The open Inbox items of worker questions that are no longer open (issue #2557).
+SELECT t.id, q.id AS question_id, q.status AS question_status, q.answered_by, q.cancel_reason
+FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
+WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open';

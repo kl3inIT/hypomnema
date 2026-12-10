@@ -112,3 +112,12 @@ ORDER BY m.at, q.id;
 -- name: RecordQuestionReminder :exec
 -- The control plane woke the coordinator again about an open question (issue #2091).
 INSERT INTO question_reminders (question_id, at) VALUES (@question_id, @at) ON CONFLICT (question_id) DO NOTHING;
+
+-- name: CoordinatorQuestionsToTell :many
+-- The open questions to the coordinator, of open Runs, asked at or before asked_before, that have no Inbox item yet
+-- (issue #2557): each gets one, given to the owner.
+SELECT q.id, q.task_id, q.run_id, q.header, q.text, r.chat_id FROM questions q JOIN runs r ON r.id = q.run_id
+WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= CAST(@asked_before AS INTEGER)
+  AND r.status = 'open'
+  AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.idempotency_key = 'hypomnema:question:' || q.id)
+ORDER BY q.created_at, q.id;

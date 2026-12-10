@@ -1568,6 +1568,50 @@ func (q *Queries) PutChatDepartment(ctx context.Context, arg PutChatDepartmentPa
 	return err
 }
 
+const questionTodosToClose = `-- name: QuestionTodosToClose :many
+SELECT t.id, q.id AS question_id, q.status AS question_status, q.answered_by, q.cancel_reason
+FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
+WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open'
+`
+
+type QuestionTodosToCloseRow struct {
+	ID             string
+	QuestionID     string
+	QuestionStatus string
+	AnsweredBy     sql.NullString
+	CancelReason   sql.NullString
+}
+
+// The open Inbox items of worker questions that are no longer open (issue #2557).
+func (q *Queries) QuestionTodosToClose(ctx context.Context) ([]QuestionTodosToCloseRow, error) {
+	rows, err := q.db.QueryContext(ctx, questionTodosToClose)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []QuestionTodosToCloseRow{}
+	for rows.Next() {
+		var i QuestionTodosToCloseRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.QuestionID,
+			&i.QuestionStatus,
+			&i.AnsweredBy,
+			&i.CancelReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setGitHubCallsReplied = `-- name: SetGitHubCallsReplied :execrows
 UPDATE todo_github_calls SET replied_at = CAST(?1 AS INTEGER), reply_url = ?2
 WHERE replied_at IS NULL AND delivery IN (SELECT value FROM json_each(CAST(?3 AS TEXT)))

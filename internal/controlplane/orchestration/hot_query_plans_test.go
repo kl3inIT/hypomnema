@@ -32,6 +32,32 @@ func TestHotOrchestrationQueryPlansUseIndexes(t *testing.T) {
 		assert.Contains(t, plan, "SEARCH u USING INDEX gateway_usage_key", plan)
 	})
 
+	// The reaper reads both on each pass with work (issue #2557): open questions by their addressee, and the open
+	// items of questions by state, each question found by its key.
+	t.Run("CoordinatorQuestionsToTell", func(t *testing.T) {
+		t.Parallel()
+
+		rec := &queryRecorder{DB: db}
+		_, err := store.New(rec).CoordinatorQuestionsToTell(ctx, 1)
+		require.NoError(t, err)
+
+		plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+		assert.Contains(t, plan, "SEARCH q USING INDEX questions_addressee_status", plan)
+		assert.Contains(t, plan, "SEARCH t USING COVERING INDEX todos_idempotency", plan)
+	})
+
+	t.Run("QuestionTodosToClose", func(t *testing.T) {
+		t.Parallel()
+
+		rec := &queryRecorder{DB: db}
+		_, err := store.New(rec).QuestionTodosToClose(ctx)
+		require.NoError(t, err)
+
+		plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+		assert.Contains(t, plan, "SEARCH t USING INDEX todos_state_due", plan)
+		assert.NotContains(t, plan, "SCAN q", plan)
+	})
+
 	t.Run("ListPendingApprovals", func(t *testing.T) {
 		t.Parallel()
 
