@@ -41,6 +41,11 @@ const (
 	// GoogleAIUltraQuotaScope is the OAuth scope that meters Gemini requests
 	// against the user's Google AI Ultra plan.
 	GoogleAIUltraQuotaScope = "https://www.googleapis.com/auth/generative-language.peruserquota"
+	// GoogleAIUltraUnpaidTermsNotice is the sign-in notice required by Google's
+	// branding/terms guidance (omp google-ai-ultra.ts:351, opencode google-ai-plan.ts:287,
+	// pi oauth/google-ai-ultra.ts:189).
+	GoogleAIUltraUnpaidTermsNotice = "Requests on the Google AI Ultra plan follow Google's Unpaid Services Terms: " +
+		"Google may log and review prompts, code, and responses to improve its models."
 	// GoogleAIUltraUnpaidTermsURL is Google's Unpaid Services Terms notice URL
 	// required at sign-in by all three references.
 	GoogleAIUltraUnpaidTermsURL = "https://ai.google.dev/gemini-api/terms#unpaid-services"
@@ -204,6 +209,8 @@ func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
 		Runtime:   ProviderGoogleAIUltra,
 		URL:       g.opt.AuthURL + "?" + query.Encode(),
 		Paste:     true,
+		Notice:    GoogleAIUltraUnpaidTermsNotice,
+		NoticeURL: GoogleAIUltraUnpaidTermsURL,
 		ExpiresIn: googleAIUltraLoginTimeout,
 		finish: func(ctx context.Context, pasted string) (Login, error) {
 			if g.clock.Now().Sub(started) > googleAIUltraLoginTimeout {
@@ -507,6 +514,22 @@ func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel,
 	}
 
 	return sortedModels(models), nil
+}
+
+// Limits implements LimitReader: polls :getUsagePerUserQuota for the shared
+// monthly Google AI Ultra allowance (omp usage/google-ai-ultra.ts:12-14,56-68).
+func (g *GoogleAIUltra) Limits(ctx context.Context, token Token) ([]Window, error) {
+	for _, spec := range googleAIUltraCatalog {
+		if remaining, resetsAt, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
+			return []Window{{
+				Name:        WindowMonth,
+				UsedPercent: math.Round((1-remaining)*1000) / 10,
+				ResetsAt:    resetsAt,
+			}}, nil
+		}
+	}
+
+	return nil, errors.New("reading Google AI Ultra allowance: no model returned quota")
 }
 
 type googleAIUltraQuotaResponse struct {

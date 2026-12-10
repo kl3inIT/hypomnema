@@ -12957,7 +12957,7 @@ components:
       required: [id, runtime]
       properties:
         id: { type: string }
-        runtime: { type: string, description: "The account's runtime: claude, codex, antigravity, opencode_go…" }
+        runtime: { type: string, description: "The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…" }
     GatewayKeyList:
       type: object
       required: [data, live_worker_keys]
@@ -13252,7 +13252,7 @@ components:
           description: The model's or the key's name, or the account's label; empty for an account since removed.
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+          description: An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
         base:
           type: string
           description: >-
@@ -13280,7 +13280,7 @@ components:
         account_label: { type: string }
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity).
+          description: An account's runtime (claude, codex, antigravity, google-ai-ultra).
         requests: { type: integer, format: int64 }
         ok: { type: integer, format: int64 }
         failed: { type: integer, format: int64 }
@@ -13749,7 +13749,7 @@ components:
       properties:
         runtime:
           type: string
-          enum: [claude, codex, antigravity]
+          enum: [claude, codex, antigravity, google-ai-ultra]
           description: The kind of subscription.
         label:
           type: string
@@ -13770,6 +13770,12 @@ components:
         user_code:
           type: string
           description: The code the owner enters on the page the link opens, for a sign-in that does not paste.
+        notice:
+          type: string
+          description: Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+        notice_url:
+          type: string
+          description: Link to the vendor terms referenced by notice.
         expires_in_seconds: { type: integer }
     AccountSignInCallback:
       type: object
@@ -13944,11 +13950,12 @@ components:
         Where a value comes from; codex is the window Codex itself gives a Codex
         subscription's model, antigravity the window or largest output
         CLIProxyAPI's registry gives an Antigravity subscription's model,
+        google_ai_ultra the fixed catalog for Google AI Ultra,
         opencode_go the one OpenCode's model list gives an OpenCode Go or
         OpenCode Free model, qoder
         the one a Qoder account's model list gives, else 9router-go's table of
         Qoder's models.
-      enum: [set, models_dev, codex, antigravity, opencode_go, qoder, unknown]
+      enum: [set, models_dev, codex, antigravity, google_ai_ultra, opencode_go, qoder, unknown]
     GatewayModelInputKind:
       type: string
       enum: [text, image]
@@ -15199,6 +15206,7 @@ components:
             - claude_subscription
             - codex_subscription
             - antigravity_subscription
+            - google_ai_ultra_subscription
             - opencode_go
             - opencode_free
             - openrouter

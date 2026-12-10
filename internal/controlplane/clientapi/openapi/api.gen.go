@@ -1250,13 +1250,14 @@ func (e GatewayModelPriceSource) Valid() bool {
 
 // Defines values for GatewayModelSource.
 const (
-	GatewayModelSourceAntigravity GatewayModelSource = "antigravity"
-	GatewayModelSourceCodex       GatewayModelSource = "codex"
-	GatewayModelSourceModelsDev   GatewayModelSource = "models_dev"
-	GatewayModelSourceOpencodeGo  GatewayModelSource = "opencode_go"
-	GatewayModelSourceQoder       GatewayModelSource = "qoder"
-	GatewayModelSourceSet         GatewayModelSource = "set"
-	GatewayModelSourceUnknown     GatewayModelSource = "unknown"
+	GatewayModelSourceAntigravity   GatewayModelSource = "antigravity"
+	GatewayModelSourceCodex         GatewayModelSource = "codex"
+	GatewayModelSourceGoogleAiUltra GatewayModelSource = "google_ai_ultra"
+	GatewayModelSourceModelsDev     GatewayModelSource = "models_dev"
+	GatewayModelSourceOpencodeGo    GatewayModelSource = "opencode_go"
+	GatewayModelSourceQoder         GatewayModelSource = "qoder"
+	GatewayModelSourceSet           GatewayModelSource = "set"
+	GatewayModelSourceUnknown       GatewayModelSource = "unknown"
 )
 
 // Valid indicates whether the value is a known member of the GatewayModelSource enum.
@@ -1265,6 +1266,8 @@ func (e GatewayModelSource) Valid() bool {
 	case GatewayModelSourceAntigravity:
 		return true
 	case GatewayModelSourceCodex:
+		return true
+	case GatewayModelSourceGoogleAiUltra:
 		return true
 	case GatewayModelSourceModelsDev:
 		return true
@@ -2057,9 +2060,10 @@ func (e NewAccountImportRuntime) Valid() bool {
 
 // Defines values for NewAccountSignInRuntime.
 const (
-	NewAccountSignInRuntimeAntigravity NewAccountSignInRuntime = "antigravity"
-	NewAccountSignInRuntimeClaude      NewAccountSignInRuntime = "claude"
-	NewAccountSignInRuntimeCodex       NewAccountSignInRuntime = "codex"
+	NewAccountSignInRuntimeAntigravity   NewAccountSignInRuntime = "antigravity"
+	NewAccountSignInRuntimeClaude        NewAccountSignInRuntime = "claude"
+	NewAccountSignInRuntimeCodex         NewAccountSignInRuntime = "codex"
+	NewAccountSignInRuntimeGoogleAiUltra NewAccountSignInRuntime = "google-ai-ultra"
 )
 
 // Valid indicates whether the value is a known member of the NewAccountSignInRuntime enum.
@@ -2070,6 +2074,8 @@ func (e NewAccountSignInRuntime) Valid() bool {
 	case NewAccountSignInRuntimeClaude:
 		return true
 	case NewAccountSignInRuntimeCodex:
+		return true
+	case NewAccountSignInRuntimeGoogleAiUltra:
 		return true
 	default:
 		return false
@@ -2381,17 +2387,18 @@ func (e ProviderApiType) Valid() bool {
 
 // Defines values for ProviderKind.
 const (
-	ProviderKindAnthropic               ProviderKind = "anthropic"
-	ProviderKindAnthropicCompatible     ProviderKind = "anthropic_compatible"
-	ProviderKindAntigravitySubscription ProviderKind = "antigravity_subscription"
-	ProviderKindClaudeSubscription      ProviderKind = "claude_subscription"
-	ProviderKindCodexSubscription       ProviderKind = "codex_subscription"
-	ProviderKindModelGateway            ProviderKind = "model_gateway"
-	ProviderKindOpenaiCompatible        ProviderKind = "openai_compatible"
-	ProviderKindOpencodeFree            ProviderKind = "opencode_free"
-	ProviderKindOpencodeGo              ProviderKind = "opencode_go"
-	ProviderKindOpenrouter              ProviderKind = "openrouter"
-	ProviderKindQoder                   ProviderKind = "qoder"
+	ProviderKindAnthropic                 ProviderKind = "anthropic"
+	ProviderKindAnthropicCompatible       ProviderKind = "anthropic_compatible"
+	ProviderKindAntigravitySubscription   ProviderKind = "antigravity_subscription"
+	ProviderKindClaudeSubscription        ProviderKind = "claude_subscription"
+	ProviderKindCodexSubscription         ProviderKind = "codex_subscription"
+	ProviderKindGoogleAiUltraSubscription ProviderKind = "google_ai_ultra_subscription"
+	ProviderKindModelGateway              ProviderKind = "model_gateway"
+	ProviderKindOpenaiCompatible          ProviderKind = "openai_compatible"
+	ProviderKindOpencodeFree              ProviderKind = "opencode_free"
+	ProviderKindOpencodeGo                ProviderKind = "opencode_go"
+	ProviderKindOpenrouter                ProviderKind = "openrouter"
+	ProviderKindQoder                     ProviderKind = "qoder"
 )
 
 // Valid indicates whether the value is a known member of the ProviderKind enum.
@@ -2406,6 +2413,8 @@ func (e ProviderKind) Valid() bool {
 	case ProviderKindClaudeSubscription:
 		return true
 	case ProviderKindCodexSubscription:
+		return true
+	case ProviderKindGoogleAiUltraSubscription:
 		return true
 	case ProviderKindModelGateway:
 		return true
@@ -4699,6 +4708,12 @@ type AccountSignInAttempt struct {
 	ExpiresInSeconds int    `json:"expires_in_seconds"`
 	Id               string `json:"id"`
 
+	// Notice Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+	Notice *string `json:"notice,omitempty"`
+
+	// NoticeUrl Link to the vendor terms referenced by notice.
+	NoticeUrl *string `json:"notice_url,omitempty"`
+
 	// Paste Completing needs the address the browser ended on.
 	Paste   bool   `json:"paste"`
 	Runtime string `json:"runtime"`
@@ -6571,7 +6586,7 @@ type GatewayKey struct {
 type GatewayKeyAccount struct {
 	Id string `json:"id"`
 
-	// Runtime The account's runtime: claude, codex, antigravity, opencode_go…
+	// Runtime The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…
 	Runtime string `json:"runtime"`
 }
 
@@ -6658,7 +6673,7 @@ type GatewayModelEffort string
 type GatewayModelEfforts struct {
 	ModelsDev *[]GatewayModelEffort `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource    `json:"source"`
 	Value  *[]GatewayModelEffort `json:"value,omitempty"`
 }
@@ -6667,7 +6682,7 @@ type GatewayModelEfforts struct {
 type GatewayModelInput struct {
 	ModelsDev *[]GatewayModelInputKind `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource       `json:"source"`
 	Value  *[]GatewayModelInputKind `json:"value,omitempty"`
 }
@@ -6706,7 +6721,7 @@ type GatewayModelPriceSource string
 type GatewayModelReasoning struct {
 	ModelsDev *bool `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 	Value  *bool              `json:"value,omitempty"`
 }
@@ -6723,7 +6738,7 @@ type GatewayModelSettings struct {
 	Reasoning *bool                      `json:"reasoning,omitempty"`
 }
 
-// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 type GatewayModelSource string
 
 // GatewayModelTarget defines model for GatewayModelTarget.
@@ -6737,7 +6752,7 @@ type GatewayModelTokens struct {
 	// ModelsDev What models.dev gives, when it gives one.
 	ModelsDev *int64 `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 
 	// Value The number of tokens used; absent when unknown.
@@ -6769,7 +6784,7 @@ type GatewayPerformance struct {
 	Provider  string `json:"provider"`
 	Requests  int64  `json:"requests"`
 
-	// Runtime An account's runtime (claude, codex, antigravity).
+	// Runtime An account's runtime (claude, codex, antigravity, google-ai-ultra).
 	Runtime *string `json:"runtime,omitempty"`
 
 	// SuccessRate The answered share of answered and failed requests, 0 to 1; absent when there is none.
@@ -7150,7 +7165,7 @@ type GatewayUsageGroup struct {
 	// Name The model's or the key's name, or the account's label; empty for an account since removed.
 	Name string `json:"name"`
 
-	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+	// Runtime An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
 	Runtime *string `json:"runtime,omitempty"`
 }
 
