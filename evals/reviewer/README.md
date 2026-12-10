@@ -47,8 +47,8 @@ whose reviewer text and graders are the same):
 | Neon High | 7/8, 7/8 | 12 | ±25 |
 | Opus | 7/8, 6/8 | 19 | ±25 |
 | DeepSeek Flash | 0/8, 0/8 | 100 | ±25 |
-| Codex | 7/8 (fails `hand-built-input-is-p2`); second run partial 2/2 (6 cases usage limit 429, 2026-12-09 ~17:00 UTC) | not measured (one full run) | ±25 |
-| DeepSeek Free | not run (503 circuit open after a 502, 2026-12-09 16:50 UTC) | not measured | ±25 |
+| Codex | 7/8, 7/8 (both fail `hand-built-input-is-p2`); second run 2026-12-10 ~03:12 UTC, issue #945 | 12 | ±25 |
+| DeepSeek Free | not run (503 circuit open, 2026-12-10 ~03:20 UTC) | not measured | ±25 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
