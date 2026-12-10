@@ -9416,7 +9416,7 @@ type Profile struct {
 	// Instructions What the agent is and how it works, written by the owner; it follows the runtime's built-in instructions. A Bot's was its persona and a Profile's its instruction until 2026-11-28.
 	Instructions string `json:"instructions"`
 
-	// MemoryLimitBytes The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, none of its own: only its node's limit for all its workers.
+	// MemoryLimitBytes The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, the node's default (issue #2576): on a node whose workers share a memory limit, half of it and at least 4 GiB, never more than all of it; on a node without one, none.
 	MemoryLimitBytes *int64 `json:"memory_limit_bytes,omitempty"`
 
 	// MemoryRequestBytes What a worker of the profile asks of a node's memory, from its YAML's requests.memory; left out, the default for building work, 3 GiB.
@@ -9474,7 +9474,7 @@ type ProfileOwn struct {
 	// Description What the profile is for; empty for versions applied before descriptions.
 	Description string `json:"description"`
 
-	// MemoryLimitBytes The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, none of its own: only its node's limit for all its workers.
+	// MemoryLimitBytes The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, the node's default (issue #2576): on a node whose workers share a memory limit, half of it and at least 4 GiB, never more than all of it; on a node without one, none.
 	MemoryLimitBytes *int64 `json:"memory_limit_bytes,omitempty"`
 
 	// MemoryRequestBytes What a worker of the profile asks of a node's memory, from its YAML's requests.memory; left out, the default for building work, 3 GiB.

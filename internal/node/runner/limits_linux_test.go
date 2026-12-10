@@ -30,7 +30,7 @@ func TestAShimThatDiedAtThePidsLimitIsSaidPidsLimited(t *testing.T) {
 		scopeTried: true}
 
 	assert.Equal(t, "the shim died: pids_limited: this worker's scope refused 212 forks at its limit of tasks "+
-		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(w, "the shim died"))
+		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(t.Context(), w, "the shim died"))
 
 	sup.ended(t.Context(), w, shim.Exit{Code: -1, Error: "the shim died"})
 	require.Len(t, report.finished, 1)
@@ -52,5 +52,5 @@ func TestAShimThatDiedBeforeItsScopeWasReadIsSaidPidsLimited(t *testing.T) {
 	w := &Worker{id: "dsp_1", dir: t.TempDir(), r: newReporter(), turn: &fakeTurn{}, started: true}
 
 	assert.Equal(t, "the shim died: pids_limited: this worker's scope refused 4 forks at its limit of tasks "+
-		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(w, "the shim died"))
+		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(t.Context(), w, "the shim died"))
 }

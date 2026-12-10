@@ -28,12 +28,14 @@ func TestAStartThatTimesOutSaysTheSliceWasFull(t *testing.T) {
 	}
 	write(slice, "memory.max", "15693860864\n")
 	write(slice, "memory.current", "15600000000\n")
-	write(slice, "memory.events", "low 0\nhigh 90\nmax 90\noom 25\noom_kill 25\n")
+	write(slice, "memory.events.local", "low 0\nhigh 90\nmax 90\noom 25\noom_kill 0\n")
 	limit := memlimit.Limit{SystemdRun: "systemd-run", Slice: slice}
 	before := limit.Pressure("dsp_1")
 
 	write(slice, "memory.current", "15693860864\n")
-	write(slice, "memory.events", "low 0\nhigh 590\nmax 590\noom 26\noom_kill 26\n")
+	write(slice, "memory.events.local", "low 0\nhigh 590\nmax 590\noom 26\noom_kill 0\n")
+	write(scope, "memory.current", "1073741824\n")
+	write(scope, "memory.max", "4294967296\n")
 	write(scope, "memory.events", "low 0\nhigh 0\nmax 0\noom 1\noom_kill 1\n")
 
 	run := t.TempDir()
@@ -41,8 +43,9 @@ func TestAStartThatTimesOutSaysTheSliceWasFull(t *testing.T) {
 	err := waitSocket(t.Context(), run, func() string { return limit.Pressure("dsp_1").Since(before) })
 	require.Error(t, err)
 	assert.Equal(t, "the shim did not open its input socket: the kernel killed 1 process(es) of the worker's scope "+
-		"for memory; the workers' slice hypomnema-workers.slice was full: memory.current 15693860864 of memory.max "+
-		"15693860864 bytes, at its limit 500 times and 1 process(es) killed for memory while the shim started: ",
+		"for memory: memory.current 1073741824 of memory.max 4294967296 bytes; the workers' slice "+
+		"hypomnema-workers.slice was full: memory.current 15693860864 of memory.max 15693860864 bytes, at its own "+
+		"limit 500 times and out of memory 1 times while the shim started: ",
 		err.Error())
 }
 

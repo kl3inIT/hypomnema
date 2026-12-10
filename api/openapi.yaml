@@ -15163,7 +15163,9 @@ components:
           format: int64
           description: >-
             The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node
-            kills a process of a worker over it. Left out, none of its own: only its node's limit for all its workers.
+            kills a process of a worker over it. Left out, the node's default (issue #2576): on a node whose workers
+            share a memory limit, half of it and at least 4 GiB, never more than all of it; on a node without one,
+            none.
         source: { type: string }
         created_at: { type: string, format: date-time }
         available:

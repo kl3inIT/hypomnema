@@ -51,9 +51,6 @@ type Holder struct {
 // StartHolder is never asked off Linux.
 func StartHolder(string) (Holder, error) { return Holder{}, errors.New("cgroups are Linux's") }
 
-// HeldScope is never asked off Linux.
-func HeldScope(string) string { return "" }
-
 // StopHolder has no holder to stop off Linux.
 func StopHolder(string) {}
 

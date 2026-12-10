@@ -116,24 +116,27 @@ func TestPressureSaysWhyAStartTimedOut(t *testing.T) {
 
 	write(slice, "memory.max", "15693860864\n")
 	write(slice, "memory.current", "9000000000\n")
-	write(slice, "memory.events", "low 0\nhigh 10\nmax 10\noom 2\noom_kill 2\n")
+	write(slice, "memory.events.local", "low 0\nhigh 10\nmax 10\noom 2\noom_kill 0\n")
 	write(scope, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
 	before := l.Pressure("dsp_1")
 	assert.Empty(t, l.Pressure("dsp_1").Since(before), "nothing happened")
 
 	write(slice, "memory.current", "15693860864\n")
-	write(slice, "memory.events", "low 0\nhigh 4010\nmax 4010\noom 27\noom_kill 27\n")
+	write(slice, "memory.events.local", "low 0\nhigh 4010\nmax 4010\noom 27\noom_kill 0\n")
 	assert.Equal(t, "the workers' slice hypomnema-workers.slice was full: memory.current 15693860864 of memory.max "+
-		"15693860864 bytes, at its limit 4000 times and 25 process(es) killed for memory while the shim started",
+		"15693860864 bytes, at its own limit 4000 times and out of memory 25 times while the shim started",
 		l.Pressure("dsp_1").Since(before))
 
+	write(scope, "memory.current", "2147483648\n")
+	write(scope, "memory.max", "4294967296\n")
 	write(scope, "memory.events", "low 0\nhigh 0\nmax 3\noom 1\noom_kill 1\n")
 	assert.True(t, strings.HasPrefix(l.Pressure("dsp_1").Since(before),
-		"the kernel killed 1 process(es) of the worker's scope for memory; the workers' slice"))
+		"the kernel killed 1 process(es) of the worker's scope for memory: memory.current 2147483648 of memory.max "+
+			"4294967296 bytes; the workers' slice"))
 
 	require.NoError(t, os.RemoveAll(scope))
 	write(slice, "memory.current", "9000000000\n")
-	write(slice, "memory.events", "low 0\nhigh 10\nmax 10\noom 2\noom_kill 2\n")
+	write(slice, "memory.events.local", "low 0\nhigh 10\nmax 10\noom 2\noom_kill 0\n")
 	assert.Empty(t, l.Pressure("dsp_1").Since(before), "the scope is gone and the slice was not full")
 
 	assert.Empty(t, Limit{}.Pressure("dsp_1").Since(before), "no slice")

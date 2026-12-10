@@ -387,14 +387,16 @@ func (s *Supervisor) readScope(w *Worker, dir string) {
 // more as it ended: an adopted worker's scope is kept by its holder past this read, so a kill its shim did not count
 // is not lost when the worker's last process exits (issue #1313, review round 2), nor is a pids hit that killed the
 // shim itself (a Go shim that cannot make a thread dies, issue #2576). The holder is stopped by the cleanup that
-// proves the worker's stop (issue #1705, I4), or by a release.
-func (s *Supervisor) scopeCounts(w *Worker) (oomKills, pidsHits int64) {
+// proves the worker's stop (issue #1705, I4), or by a release. A shim that died before the daemon first read its
+// scope left no path: the scope, while the worker's other processes keep it, is found as a stop finds it
+// (verifiedScope).
+func (s *Supervisor) scopeCounts(ctx context.Context, w *Worker) (oomKills, pidsHits int64) {
 	w.mu.Lock()
 	dir := w.scope
 	w.mu.Unlock()
 
-	if dir == "" {
-		dir = memlimit.HeldScope(w.dir)
+	if dir == "" && s.scopeOps().on() {
+		dir, _ = s.verifiedScope(ctx, w)
 	}
 
 	if dir != "" {

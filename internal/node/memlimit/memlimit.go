@@ -348,25 +348,29 @@ func PidsHits(events []byte) (int64, error) {
 // start failed (issue #2576): on 2026-12-10 a start in a slice another worker had filled ended with only "the shim
 // did not open its input socket". What could not be read is zero, with its Read false.
 type Pressure struct {
-	SliceRead                bool
-	SliceCurrent, SliceMax   int64
-	SliceAtMax, SliceOOMKill int64
-	ScopeRead                bool
-	ScopeOOMKill             int64
+	SliceRead              bool
+	SliceCurrent, SliceMax int64
+	SliceAtMax, SliceOOM   int64
+	ScopeRead              bool
+	ScopeCurrent, ScopeMax int64
+	ScopeOOMKill           int64
 }
 
-// Pressure reads the slice's memory.current, memory.max and memory.events, and the Dispatch's scope's memory.events.
+// Pressure reads the slice's memory.current, memory.max and memory.events.local, and the Dispatch's scope's
+// memory.current, memory.max and memory.events. The slice's events are its local ones: its memory.events also counts
+// every scope under it reaching its own memory.max, which does not make the slice full; its local max and oom count
+// only its own limit (Documentation/admin-guide/cgroup-v2.rst, "memory.events.local", Linux 5.2 and later).
 func (l Limit) Pressure(dispatchID string) Pressure {
 	var p Pressure
 	if l.Slice == "" {
 		return p
 	}
 
-	events, err := os.ReadFile(filepath.Join(l.Slice, "memory.events"))
+	events, err := os.ReadFile(filepath.Join(l.Slice, "memory.events.local"))
 	if err == nil {
 		p.SliceRead = true
 		p.SliceAtMax, _ = eventCount(events, "max")
-		p.SliceOOMKill, _ = eventCount(events, "oom_kill")
+		p.SliceOOM, _ = eventCount(events, "oom")
 		p.SliceCurrent = cgroupValue(l.Slice, "memory.current")
 		p.SliceMax = cgroupValue(l.Slice, "memory.max")
 	}
@@ -375,13 +379,15 @@ func (l Limit) Pressure(dispatchID string) Pressure {
 	if events, err = os.ReadFile(filepath.Join(scope, "memory.events")); err == nil { //nolint:gosec // the kernel's
 		p.ScopeRead = true
 		p.ScopeOOMKill, _ = eventCount(events, "oom_kill")
+		p.ScopeCurrent = cgroupValue(scope, "memory.current")
+		p.ScopeMax = cgroupValue(scope, "memory.max")
 	}
 
 	return p
 }
 
 // Since says what of p, read when a start timed out, tells why, against before, read as it began: the kernel killed
-// a process of the worker's own scope for memory, or the slice was full (it reached its memory.max, or killed for
+// a process of the worker's own scope for memory, or the slice was full (it reached its own memory.max, or ran out of
 // memory, meanwhile, or holds its memory.max now). Empty when neither: the cause is not memory, as far as the kernel
 // says. The scope is new with the start, so its counts are its own; systemd removes it with its last process, and a
 // scope gone says nothing.
@@ -389,21 +395,31 @@ func (p Pressure) Since(before Pressure) string {
 	var why []string
 
 	if p.ScopeRead && p.ScopeOOMKill > 0 {
-		why = append(why, fmt.Sprintf("the kernel killed %d process(es) of the worker's scope for memory", p.ScopeOOMKill))
+		why = append(why, fmt.Sprintf("the kernel killed %d process(es) of the worker's scope for memory: "+
+			"memory.current %d of memory.max %s", p.ScopeOOMKill, p.ScopeCurrent, maxBytes(p.ScopeMax)))
 	}
 
 	if p.SliceRead && before.SliceRead {
-		atMax, kills := p.SliceAtMax-before.SliceAtMax, p.SliceOOMKill-before.SliceOOMKill
+		atMax, ooms := p.SliceAtMax-before.SliceAtMax, p.SliceOOM-before.SliceOOM
 		full := p.SliceMax > 0 && p.SliceCurrent >= p.SliceMax
 
-		if atMax > 0 || kills > 0 || full {
-			why = append(why, fmt.Sprintf("the workers' slice %s was full: memory.current %d of memory.max %d bytes, "+
-				"at its limit %d times and %d process(es) killed for memory while the shim started",
-				nodeproto.WorkerSlice, p.SliceCurrent, p.SliceMax, max(atMax, 0), max(kills, 0)))
+		if atMax > 0 || ooms > 0 || full {
+			why = append(why, fmt.Sprintf("the workers' slice %s was full: memory.current %d of memory.max %s, "+
+				"at its own limit %d times and out of memory %d times while the shim started",
+				nodeproto.WorkerSlice, p.SliceCurrent, maxBytes(p.SliceMax), max(atMax, 0), max(ooms, 0)))
 		}
 	}
 
 	return strings.Join(why, "; ")
+}
+
+// maxBytes is a memory.max read by cgroupValue, where 0 is "max" or unread.
+func maxBytes(n int64) string {
+	if n <= 0 {
+		return "max"
+	}
+
+	return strconv.FormatInt(n, 10) + " bytes"
 }
 
 // ScopeWorkingSet is the non-cache working-set memory of a cgroup v2 directory now: inactive_anon + active_anon +
