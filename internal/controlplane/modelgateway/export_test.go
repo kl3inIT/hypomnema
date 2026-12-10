@@ -58,3 +58,9 @@ func (s *Server) AntigravityModelRest(account, model string) Rest {
 // ShortenAntigravityRetries makes the waits before a request is sent again on the same Antigravity account d, for
 // tests.
 func (s *Server) ShortenAntigravityRetries(d time.Duration) { s.antigravity.retryBackoff = d }
+
+// ShortenGoogleAIUltraRetries overrides the 403 permission-propagation and 503/504 transient retry schedules for tests.
+func (s *Server) ShortenGoogleAIUltraRetries(prop, transient []time.Duration) {
+	s.googleAIUltra.propagationDelays = prop
+	s.googleAIUltra.transientDelays = transient
+}

@@ -139,6 +139,13 @@ type Config struct {
 	// Antigravity are the addresses of the Antigravity login; zero: Google's.
 	// Tests set them.
 	Antigravity subscription.AntigravityOptions
+	// GoogleAIUltraBaseURL is the Interactions API base URL the gateway serves
+	// Google AI Ultra from, from HYPOMNEMA_GOOGLE_AI_ULTRA_BASE_URL; empty:
+	// Google's /v1beta endpoint. Tests name their own.
+	GoogleAIUltraBaseURL string
+	// GoogleAIUltra configures the Google AI Ultra OAuth vendor (client_id,
+	// client_secret, optional user_agent) from HYPOMNEMA_GOOGLE_AI_ULTRA_*.
+	GoogleAIUltra subscription.GoogleAIUltraOptions
 	// Qoder are the origins Qoder is reached at (issue #1736); zero: its international deployment. Tests name their
 	// own, since adding a Qoder account reads its list at once (issue #1752).
 	Qoder qoder.Endpoints
@@ -198,13 +205,19 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Log:      env.Log(envPrefix),
 		Database: sqlite.FromEnv(env, envPrefix),
 
-		PublicURL:          strings.TrimSuffix(env.String(envPrefix+"_PUBLIC_URL", ""), "/"),
-		NodeReleaseURL:     env.String(envPrefix+"_NODE_RELEASE_URL", ""),
-		CodexIssuer:        env.String(envPrefix+"_CODEX_ISSUER", ""),
-		CodexBaseURL:       env.String(envPrefix+"_CODEX_BASE_URL", ""),
-		ClaudeBaseURL:      env.String(envPrefix+"_CLAUDE_BASE_URL", ""),
-		EgressIPURL:        env.String(envPrefix+"_EGRESS_IP_URL", ""),
-		AntigravityBaseURL: env.String(envPrefix+"_ANTIGRAVITY_BASE_URL", ""),
+		PublicURL:            strings.TrimSuffix(env.String(envPrefix+"_PUBLIC_URL", ""), "/"),
+		NodeReleaseURL:       env.String(envPrefix+"_NODE_RELEASE_URL", ""),
+		CodexIssuer:          env.String(envPrefix+"_CODEX_ISSUER", ""),
+		CodexBaseURL:         env.String(envPrefix+"_CODEX_BASE_URL", ""),
+		ClaudeBaseURL:        env.String(envPrefix+"_CLAUDE_BASE_URL", ""),
+		EgressIPURL:          env.String(envPrefix+"_EGRESS_IP_URL", ""),
+		AntigravityBaseURL:   env.String(envPrefix+"_ANTIGRAVITY_BASE_URL", ""),
+		GoogleAIUltraBaseURL: env.String(envPrefix+"_GOOGLE_AI_ULTRA_BASE_URL", ""),
+		GoogleAIUltra: subscription.GoogleAIUltraOptions{
+			ClientID:     env.String(envPrefix+"_GOOGLE_AI_ULTRA_CLIENT_ID", ""),
+			ClientSecret: env.String(envPrefix+"_GOOGLE_AI_ULTRA_CLIENT_SECRET", ""),
+			UserAgent:    env.String(envPrefix+"_GOOGLE_AI_ULTRA_USER_AGENT", ""),
+		},
 		Claude: subscription.ClaudeOptions{
 			AuthBase:    env.String(envPrefix+"_CLAUDE_AUTH_BASE", ""),
 			TokenBase:   env.String(envPrefix+"_CLAUDE_TOKEN_BASE", ""),
@@ -455,14 +468,16 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	gatewayServer := modelgateway.NewServer(gw.gateway, logger, modelgateway.Config{
 		ChatFallbacks: svc.ChatFallbacks,
 		Subscriptions: gatewayAccounts{subs: gw.subscriptions}, CodexBaseURL: cfg.CodexBaseURL,
-		ClaudeBaseURL:      cfg.ClaudeBaseURL,
-		AntigravityBaseURL: cfg.AntigravityBaseURL,
-		Qoder:              cfg.Qoder,
-		Web:                media.webSearch,
-		Speech:             media.voice,
-		Egress:             egressResolver,
-		EgressRelayProxy:   relayProxy.URL,
-		Agy:                agy,
+		ClaudeBaseURL:          cfg.ClaudeBaseURL,
+		AntigravityBaseURL:     cfg.AntigravityBaseURL,
+		GoogleAIUltraBaseURL:   cfg.GoogleAIUltraBaseURL,
+		GoogleAIUltraUserAgent: cfg.GoogleAIUltra.UserAgent,
+		Qoder:                  cfg.Qoder,
+		Web:                    media.webSearch,
+		Speech:                 media.voice,
+		Egress:                 egressResolver,
+		EgressRelayProxy:       relayProxy.URL,
+		Agy:                    agy,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
