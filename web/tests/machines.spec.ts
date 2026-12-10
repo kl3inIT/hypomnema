@@ -98,6 +98,7 @@ async function fakeServer(
   clis = false,
   others = false,
   startsFailing = false,
+  mac = false,
 ) {
   let nodes = [
     // This one runs agy beside Claude Code, as its workers can since issue #1956.
@@ -192,6 +193,20 @@ async function fakeServer(
         unavailable_reason: "start_failed",
       }),
       nodes[1],
+      nodes[2],
+    ]
+  }
+  if (mac) {
+    nodes = [
+      nodes[0],
+      node("nod_2", "dat-macbook", {
+        system: { ...nodes[0].system, os: "darwin", arch: "arm64" },
+        memory_limit: {
+          on: false,
+          reason: "this system has no cgroups to limit the workers' memory",
+        },
+        temp_isolation: { on: false, reason: "bubblewrap is not available on macOS" },
+      }),
       nodes[2],
     ]
   }
@@ -459,6 +474,33 @@ test("the machines show as cards and as a table", async ({ page }) => {
   await expect(page.getByRole("table")).toBeVisible()
   // The columns chosen are kept too.
   await expect(page.getByRole("columnheader", { name: "Agent" })).toBeVisible()
+})
+
+// Scenario: each card's CPU, Memory and Disk meters fill the card's value column, so their tracks are as wide as each
+// other's, whatever the lines under them say (issue #2511), and the table keeps its columns.
+test("the meters of a card are as wide as each other", async ({ page }) => {
+  await fakeServer(page, false, false, false, false, false, true)
+  await page.goto("/settings/machines")
+  for (const name of ["aioffice-app", "dat-macbook"]) {
+    const card = page.getByRole("article", { name })
+    const widths = await Promise.all(
+      ["CPU", "Memory", "Disk"].map(async (label) => {
+        const box = await card.getByRole("meter", { name: label }).boundingBox()
+        return box!.width
+      }),
+    )
+    expect(Math.abs(widths[0] - widths[1])).toBeLessThanOrEqual(1)
+    expect(Math.abs(widths[0] - widths[2])).toBeLessThanOrEqual(1)
+    // A bar beside only its number was about 60px wide.
+    expect(widths[0]).toBeGreaterThan(80)
+  }
+  await expect(page.getByRole("article", { name: "dat-macbook" })).toContainText(
+    "Temp isolation off",
+  )
+  await shot(page, "machines-mac-grid")
+  await page.getByRole("button", { name: "table" }).click()
+  await expect(page.getByRole("row", { name: /dat-macbook/ })).toBeVisible()
+  await shot(page, "machines-mac-table")
 })
 
 // Scenario: the owner adds a machine and gets its token and install line once; then resumes a drained machine,
