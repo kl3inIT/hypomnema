@@ -245,6 +245,82 @@ test("the Studio lists the generated videos and plays one", async ({ page }) => 
   await shot(page, "generated-playing")
 })
 
+// rangedClip answers the MP4 as the control plane does (http.ServeContent): a Range with its bytes and 206, and keeps
+// the Range each request asked.
+async function rangedClip(page: Page) {
+  const ranges: string[] = []
+
+  await page.route("**/api/v1/video/generations/*/video.mp4", async (route) => {
+    const range = route.request().headers()["range"] ?? ""
+    ranges.push(range)
+    const asked = /^bytes=(\d+)-(\d*)$/.exec(range)
+    if (!asked) return route.fulfill({ status: 200, contentType: "video/mp4", body: clip })
+    const start = Number(asked[1])
+    const end = asked[2] ? Number(asked[2]) : clip.length - 1
+
+    return route
+      .fulfill({
+        status: 206,
+        headers: {
+          "content-type": "video/mp4",
+          "accept-ranges": "bytes",
+          "content-range": `bytes ${start}-${end}/${clip.length}`,
+        },
+        body: clip.subarray(start, end + 1),
+      })
+      .catch(() => undefined)
+  })
+
+  return ranges
+}
+
+// Scenario: the owner plays a generated video on Kibo UI's player (issue #2531) from the keyboard: k plays and pauses,
+// the right arrow seeks forward. The video element is still the browser's, so it reads the MP4 by ranges from the
+// control plane, as the native player did. The poster shows before it plays, and the download stays in the bar.
+test("the player plays and seeks from the keyboard, reading the MP4 by ranges", async ({
+  page,
+}) => {
+  await fakeServer(page, generations)
+  const ranges = await rangedClip(page)
+  await page.goto("/studio/generated/vgen_made")
+
+  const player = page.getByTestId("generated-player")
+  await expect(player).toHaveAttribute(
+    "poster",
+    "/api/v1/video/generations/vgen_made/thumbnail.jpg",
+  )
+  await expect(page.getByRole("button", { name: "Download the video" })).toHaveAttribute(
+    "href",
+    "/api/v1/video/generations/vgen_made/video.mp4",
+  )
+  await expect
+    .poll(() => player.evaluate((v) => (v as unknown as { readyState: number }).readyState))
+    .toBeGreaterThan(0)
+  await shot(page, "generated-player")
+  expect(ranges[0]).toBe("bytes=0-")
+  expect(ranges.every((r) => r.startsWith("bytes="))).toBe(true)
+
+  await player.evaluate((v) => {
+    ;(v as unknown as Media).muted = true
+  })
+  await page.getByRole("button", { name: "play", exact: true }).focus()
+  await page.keyboard.press("k")
+  await expect
+    .poll(() => player.evaluate((v) => (v as unknown as { paused: boolean }).paused))
+    .toBe(false)
+  await page.keyboard.press("k")
+  await expect
+    .poll(() => player.evaluate((v) => (v as unknown as { paused: boolean }).paused))
+    .toBe(true)
+  await player.evaluate((v) => {
+    ;(v as unknown as Media).currentTime = 0
+  })
+  await page.keyboard.press("ArrowRight")
+  await expect
+    .poll(() => player.evaluate((v) => (v as unknown as Media).currentTime))
+    .toBeGreaterThan(2)
+})
+
 // Scenario: a video still at the provider says it is queued or being generated, with no player; one that failed says
 // why the provider refused it.
 test("a generated video queued, running or failed says where it stands", async ({ page }) => {

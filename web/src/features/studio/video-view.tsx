@@ -27,6 +27,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field"
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -40,6 +48,7 @@ import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
 import { ChangeLook } from "./change-look"
+import { LazyStudioPlayer } from "./lazy-studio-player"
 import {
   latest,
   made,
@@ -364,17 +373,12 @@ function Made({
     <div className="@container/video flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/video:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-muted p-3">
-          {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- the captions are burned into the picture */}
-          <video
+          <LazyStudioPlayer
             key={rev.rev}
             src={videoUrl(video.id, rev.rev)}
             poster={posterUrl(video.id, rev.rev)}
-            aria-label={`The video ${video.title}, revision ${rev.rev}`}
-            data-testid="video-player"
-            controls
-            playsInline
-            preload="metadata"
-            className="max-h-full max-w-full rounded-lg bg-black shadow-lg"
+            label={`The video ${video.title}, revision ${rev.rev}`}
+            testId="video-player"
           />
         </div>
         <aside
@@ -418,36 +422,33 @@ function Made({
               })
             }}
           >
-            <fieldset className="flex flex-col gap-2" disabled={!reviewable}>
-              <legend className="pb-1 text-xs font-medium text-muted-foreground">
-                What each scene says
-              </legend>
-              {lines.map((line, i) => (
-                <label key={i} className="flex items-start gap-2 text-sm">
-                  <span className="w-4 shrink-0 pt-2 text-end text-xs text-muted-foreground tabular-nums">
-                    {i + 1}
-                  </span>
-                  <Textarea
-                    aria-label={`Scene ${i + 1}`}
-                    value={line}
-                    maxLength={1000}
-                    rows={1}
-                    onChange={(event) =>
-                      setLines(lines.map((l, k) => (k === i ? event.target.value : l)))
-                    }
-                  />
-                </label>
-              ))}
-            </fieldset>
+            <FieldSet disabled={!reviewable}>
+              <FieldLegend variant="label">What each scene says</FieldLegend>
+              <div className="flex flex-col gap-2">
+                {lines.map((line, i) => (
+                  <label key={i} className="flex items-start gap-2 text-sm">
+                    <span className="w-4 shrink-0 pt-2 text-end text-xs text-muted-foreground tabular-nums">
+                      {i + 1}
+                    </span>
+                    <Textarea
+                      aria-label={`Scene ${i + 1}`}
+                      value={line}
+                      maxLength={1000}
+                      rows={1}
+                      onChange={(event) =>
+                        setLines(lines.map((l, k) => (k === i ? event.target.value : l)))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            </FieldSet>
             {reviewable && (
               <>
-                <div className="flex flex-col gap-1.5 text-sm">
-                  <label
-                    htmlFor={`note-${video.id}-${rev.rev}`}
-                    className="text-xs font-medium text-muted-foreground"
-                  >
+                <Field>
+                  <FieldLabel htmlFor={`note-${video.id}-${rev.rev}`}>
                     Note for the agent
-                  </label>
+                  </FieldLabel>
                   <Textarea
                     id={`note-${video.id}-${rev.rev}`}
                     value={note}
@@ -455,17 +456,13 @@ function Made({
                     placeholder="What to change"
                     onChange={(event) => setNote(event.target.value)}
                   />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {edited
-                    ? "Request changes makes a new revision with your lines; the voice of each line kept is reused."
-                    : "A note alone is kept for the agent and makes no new revision."}
-                </p>
-                {error && (
-                  <p role="alert" className="text-sm text-destructive">
-                    {errorText(error)}
-                  </p>
-                )}
+                  <FieldDescription>
+                    {edited
+                      ? "Request changes makes a new revision with your lines; the voice of each line kept is reused."
+                      : "A note alone is kept for the agent and makes no new revision."}
+                  </FieldDescription>
+                </Field>
+                {error && <FieldError>{errorText(error)}</FieldError>}
                 <div className="flex flex-wrap gap-2">
                   {rev.state === "review" && (
                     <Button
