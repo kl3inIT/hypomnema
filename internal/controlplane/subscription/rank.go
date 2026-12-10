@@ -28,8 +28,9 @@ const (
 	// account (omp usage/claude.ts stickyWarmMs, an hour). A runtime without a
 	// known warm time keeps its conversations on their accounts while they last.
 	claudeWarm = time.Hour
-	// pinsKept is how long a conversation's account is remembered after its last
-	// request (inferred: a day, so the map does not grow without end).
+	// pinsKept is how long a conversation's account is remembered in memory after
+	// its last request (inferred: a day, so the map does not grow without end); a
+	// stored pin is kept longer (pinsStored).
 	pinsKept = 24 * time.Hour
 )
 
@@ -43,10 +44,10 @@ func warmFor(runtime string) time.Duration {
 	return 0
 }
 
-// pin is the account a conversation is on, and when it last used it.
+// pin is the account a conversation is on, when it last used it, and when the pin was last stored.
 type pin struct {
-	account string
-	used    time.Time
+	account     string
+	used, saved time.Time
 }
 
 // standing is what ranks an account: the reserve, a hot five hours, whether
@@ -175,80 +176,141 @@ func compareStanding(a, b standing) int {
 	return cmp.Compare(a.fiveUsed, b.fiveUsed)
 }
 
-// rank orders a runtime's accounts for a request. A conversation whose
-// account is warm keeps it first, unless that account is in reserve and a
-// sibling is not (omp select.ts automaticPinWouldBeEvicted, which also asks
-// the sibling be measured; the reserve here moved a conversation before this
-// ranking, and still does); otherwise the accounts are ranked, ties kept in
-// the order given.
-func (s *Service) rank(runtime, model, session string, ordered []Account, now time.Time) []Account {
+// rank orders a runtime's accounts for a request. A conversation whose account
+// is warm keeps it first; otherwise the accounts are ranked, ties kept in the
+// order given. The conversation is found by its session's pin, or, for a
+// runtime that keeps its warm conversations (keepsWarm), by its prefix when
+// its session has none (pins.go).
+//
+// For such a runtime, Claude's, a warm conversation keeps an account in
+// reserve: it leaves only on a refusal or a used-up window, which rest the
+// account and are seen in tokenAmong, as CLIProxyAPI rebinds a session only on
+// an error (sdk/cliproxy/auth/selector.go:1568-1581). This departs from omp,
+// which evicts a pin in reserve while a measured sibling is not
+// (select.ts:910-956): a move writes the whole conversation again on the new
+// account, 300 k tokens at twice the input price for a long one, more quota
+// than the reserve protects (issue #2547). A new conversation still goes to
+// the ranked account, so the reserve still protects new work. The other
+// runtimes keep omp's eviction.
+func (s *Service) rank(
+	runtime, model, session string, prefix []string, ordered []Account, now time.Time,
+) ([]Account, choice) {
 	standings := make(map[string]standing, len(ordered))
 	for _, a := range ordered {
 		standings[a.ID] = s.standingOf(runtime, a.ID, model, now)
 	}
 
-	if home, ok := s.warmPin(runtime, session, now); ok {
-		at := slices.IndexFunc(ordered, func(a Account) bool { return a.ID == home })
+	ranked := func() []Account {
+		out := slices.Clone(ordered)
+		slices.SortStableFunc(out, func(a, b Account) int { return compareStanding(standings[a.ID], standings[b.ID]) })
 
-		evicted := at >= 0 && standings[home].reserve && slices.ContainsFunc(ordered, func(a Account) bool {
-			return a.ID != home && !standings[a.ID].reserve
-		})
-
-		if at >= 0 && !evicted {
-			out := make([]Account, 0, len(ordered))
-			out = append(out, ordered[at])
-			out = append(out, slices.Delete(slices.Clone(ordered), at, at+1)...)
-
-			return out
-		}
+		return out
 	}
 
-	ranked := slices.Clone(ordered)
-	slices.SortStableFunc(ranked, func(a, b Account) int { return compareStanding(standings[a.ID], standings[b.ID]) })
+	home, reason := s.warmHome(runtime, session, prefix, now)
+	if home == "" {
+		return ranked(), choice{reason: choseNew}
+	}
 
-	return ranked
+	at := slices.IndexFunc(ordered, func(a Account) bool { return a.ID == home })
+	if at < 0 {
+		return ranked(), choice{home: home, reason: choseHomeGone}
+	}
+
+	evicted := !keepsWarm(runtime) && standings[home].reserve && slices.ContainsFunc(ordered, func(a Account) bool {
+		return a.ID != home && !standings[a.ID].reserve
+	})
+	if evicted {
+		return ranked(), choice{home: home, reason: choseReserve}
+	}
+
+	out := make([]Account, 0, len(ordered))
+	out = append(out, ordered[at])
+	out = append(out, slices.Delete(slices.Clone(ordered), at, at+1)...)
+
+	return out, choice{home: home, reason: reason}
 }
 
-func pinKey(runtime, session string) string { return runtime + "\x00" + session }
+func pinKey(runtime, key string) string { return runtime + "\x00" + key }
 
-// warmPin is the account a conversation is on while its cache may be warm.
-func (s *Service) warmPin(runtime, session string, now time.Time) (string, bool) {
-	if session == "" {
-		return "", false
-	}
+// warmHome is the account a conversation is on while its cache may be warm, and how it was found: its session's
+// pin, else the newest of its last prefix digests that a request was served on.
+func (s *Service) warmHome(runtime, session string, prefix []string, now time.Time) (string, string) {
+	warm := func(p pin) bool { w := warmFor(runtime); return w == 0 || now.Sub(p.used) < w }
 
 	s.pinsMu.Lock()
 	defer s.pinsMu.Unlock()
 
-	p, ok := s.pins[pinKey(runtime, session)]
-	if !ok {
-		return "", false
-	}
-
-	if warm := warmFor(runtime); warm > 0 && now.Sub(p.used) >= warm {
-		return "", false
-	}
-
-	return p.account, true
-}
-
-// keepPin remembers the account a conversation was served on now, and forgets
-// conversations idle for a day.
-func (s *Service) keepPin(runtime, session, account string, now time.Time) {
-	if session == "" {
-		return
-	}
-
-	s.pinsMu.Lock()
-	defer s.pinsMu.Unlock()
-
-	for key, p := range s.pins {
-		if now.Sub(p.used) >= pinsKept {
-			delete(s.pins, key)
+	if session != "" {
+		if p, ok := s.pins[pinKey(runtime, session)]; ok && warm(p) {
+			return p.account, chosePinned
 		}
 	}
 
-	s.pins[pinKey(runtime, session)] = pin{account: account, used: now}
+	if !keepsWarm(runtime) {
+		return "", ""
+	}
+
+	for i := len(prefix) - 1; i >= max(0, len(prefix)-prefixLookback); i-- {
+		if p, ok := s.prefixes[pinKey(runtime, prefix[i])]; ok && warm(p) {
+			return p.account, chosePrefix
+		}
+	}
+
+	return "", ""
+}
+
+// keepPin remembers the account a conversation was served on now, by its session and, for a runtime that keeps its
+// warm conversations, by its newest prefix digest, and stores what changed (pins.go). The pins past their time are
+// forgotten.
+func (s *Service) keepPin(runtime, session string, prefix []string, account string, now time.Time) {
+	stores := keepsWarm(runtime) && s.pinQueue != nil
+
+	var saves []StoredPin
+
+	s.pinsMu.Lock()
+
+	if now.Sub(s.pinsPruned) >= pinsPruneEvery || now.Before(s.pinsPruned) {
+		s.pinsPruned = now
+
+		for key, p := range s.pins {
+			if now.Sub(p.used) >= pinsKept {
+				delete(s.pins, key)
+			}
+		}
+
+		for key, p := range s.prefixes {
+			if now.Sub(p.used) >= claudeWarm {
+				delete(s.prefixes, key)
+			}
+		}
+	}
+
+	if session != "" {
+		key := pinKey(runtime, session)
+		p, had := s.pins[key]
+		held := pin{account: account, used: now, saved: p.saved}
+
+		if stores && (!had || p.account != account || now.Sub(p.saved) >= pinSaveEvery) {
+			held.saved = now
+			saves = append(saves, StoredPin{Runtime: runtime, Kind: PinSession, Key: session, AccountID: account, UsedAt: now})
+		}
+
+		s.pins[key] = held
+	}
+
+	if keepsWarm(runtime) && len(prefix) > 0 {
+		newest := prefix[len(prefix)-1]
+		s.prefixes[pinKey(runtime, newest)] = pin{account: account, used: now, saved: now}
+
+		if stores {
+			saves = append(saves, StoredPin{Runtime: runtime, Kind: PinPrefix, Key: newest, AccountID: account, UsedAt: now})
+		}
+	}
+
+	s.pinsMu.Unlock()
+
+	s.savePins(saves)
 }
 
 // latestLimits is the newer of an account's last limits reading and what its

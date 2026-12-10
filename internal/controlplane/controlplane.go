@@ -403,6 +403,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	gw := initGateway(ctx, cfg, pool, svc, secrets, logger)
 	bg.Track(gw.limitHistoryDone)
+	bg.Track(gw.pinsDone)
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.
 	clis := agentclis.New(agentclis.Config{DB: db, Logger: logger})

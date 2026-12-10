@@ -530,6 +530,10 @@ func chatFromMessages(raw []byte, inlineToolImages bool) (chatRequest, error) {
 
 // claudeMessages passes a request to a Claude subscription under its accounts.
 func (s *Server) claudeMessages(ctx context.Context, call *messagesCall, upstreamModel string) (*http.Response, error) {
+	if call.generates {
+		ctx = withConversationPrefix(ctx, call.raw)
+	}
+
 	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
 			resp, stood, err := s.messagesCall(ctx, "", &token, call, upstreamModel)
