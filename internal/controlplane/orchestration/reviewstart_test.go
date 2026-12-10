@@ -1202,12 +1202,13 @@ func TestMixedVerdictRoundsMatchTheReviewCap(t *testing.T) {
 
 // Scenario (issue #2548): a reviewer Task sent a follow-up that records a verdict on a second head produces two rows
 // in review_verdicts under the same task_id. Combined with a second reviewer Task's verdict, the PR has 3 completed
-// review rounds ending incorrect and must be held from starting an automatic 4th review.
+// review rounds ending incorrect: reviewAfterTask must set WaitingForOwner and create the owner Inbox hold item,
+// takeReviewRound must hold the fix round on thirdHead, and startReview must hold an automatic 4th review on fourthHead.
 func TestReviewLimitCountsMultipleHeadsOnSameReviewTask(t *testing.T) {
 	t.Parallel()
 
 	w := newReviewWorld(t)
-	w.author("narrow", "Fix it.")
+	author := w.author("narrow", "Fix it.")
 
 	// Review Task 1 reviews firstHead, then via follow-up reviews secondHead.
 	r1 := w.coordinatorReview(firstHead)
@@ -1229,7 +1230,21 @@ func TestReviewLimitCountsMultipleHeadsOnSameReviewTask(t *testing.T) {
 	r2 := w.coordinatorReview(thirdHead)
 	finishReview(w.world, r2.ID, "Verdict: incorrect\nHead: "+thirdHead+"\n[P1] issue 3.", nil)
 
-	// Drop any Inbox item and clear active stall to exercise reviewLimitReached's verdict count directly.
+	run, err := w.s.GetRun(t.Context(), w.run.ID)
+	require.NoError(t, err)
+	require.NotNil(t, run.ReviewStall)
+	assert.True(t, run.ReviewStall.WaitingForOwner, "round 3 across 2 reviewer Tasks waits for the owner")
+
+	items, err := w.s.read().OpenReviewStallTodosOfRequest(t.Context(), startedPR)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "round 3 creates the owner Inbox hold item")
+
+	w.advance(time.Minute)
+	w.pr = green(thirdHead, "")
+	w.follow()
+	assert.Empty(t, w.continuations(author.ID), "takeReviewRound holds the fix round on thirdHead")
+
+	// Drop the Inbox item and clear active stall to exercise reviewLimitReached's verdict count directly.
 	_, err = w.db.ExecContext(t.Context(), `DELETE FROM review_stall_todos`)
 	require.NoError(t, err)
 	note := w.tasks(NewTask{Ref: "note", Profile: "explorer", Kind: "quick", Spec: "Check."})[0]
@@ -1240,5 +1255,49 @@ func TestReviewLimitCountsMultipleHeadsOnSameReviewTask(t *testing.T) {
 	w.follow()
 
 	assert.Len(t, w.reviews(), 2, "no automatic 4th review past the 3-round cap")
+	assert.Equal(t, 1, w.reviewEscalations(), "the coordinator is told the head is held")
+}
+
+// Scenario (issue #2548): a reviewer Task that first records a blocked verdict with a Head: and later succeeds via
+// follow-up with an incorrect verdict and no Head: still counts as a completed round toward the 3-round hold.
+func TestBlockedVerdictDoesNotSuppressHeadlessFallback(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+
+	// Round 1: blocked with Head:, then follow-up succeeds with Verdict: incorrect and no Head:.
+	r1 := w.coordinatorReview(firstHead)
+	finishReview(w.world, r1.ID, "Verdict: blocked\nHead: "+firstHead+"\nDB failed to start.", nil)
+
+	w.advance(time.Minute)
+	_, err := w.s.FollowUpTask(t.Context(), r1.ID, AddressCoordinator, "Try again.")
+	require.NoError(t, err)
+	next, err := w.create(r1.ID, DispatchSpec{Continue: true})
+	require.NoError(t, err)
+	acc, err := w.s.AcceptDispatch(t.Context(), w.call(next, 0))
+	require.NoError(t, err)
+	call := w.call(next, acc.Epoch)
+	require.NoError(t, w.s.ReportStarted(t.Context(), call, "pid:44@2", "sess_r1_2"))
+	require.NoError(t, w.finish(call, success("Verdict: incorrect\n[P1] issue 1.")))
+
+	// Rounds 2 and 3: two more reviewer Tasks with Head:.
+	for _, head := range []string{secondHead, thirdHead} {
+		w.advance(time.Minute)
+		r := w.coordinatorReview(head)
+		finishReview(w.world, r.ID, "Verdict: incorrect\nHead: "+head+"\n[P1] issue.", nil)
+	}
+
+	// Drop the Inbox item and clear active stall to exercise completedReviewRounds directly.
+	_, err = w.db.ExecContext(t.Context(), `DELETE FROM review_stall_todos`)
+	require.NoError(t, err)
+	note := w.tasks(NewTask{Ref: "note", Profile: "explorer", Kind: "quick", Spec: "Check."})[0]
+	w.succeed(note.ID, "Done.")
+
+	w.advance(time.Minute)
+	w.pr = green(fourthHead, "")
+	w.follow()
+
+	assert.Len(t, w.reviews(), 3, "blocked verdict must not hide the headless fallback round")
 	assert.Equal(t, 1, w.reviewEscalations(), "the coordinator is told the head is held")
 }
