@@ -426,3 +426,82 @@ func TestClaudeSendsTheFullClaudeCodeHeaderSet(t *testing.T) {
 	again, _ := got.last(t)
 	assert.NotEqual(t, id, again.Get("X-Client-Request-Id"), "a fresh id per request")
 }
+
+// Scenario: a Bot's compaction summary sends prompt_cache_options.mode = "explicit"
+// (issue #2551). The upstream Messages body has no cache_control, so the usage row
+// records zero cache writes and bills the prompt as uncached input ($4/M on Opus 5.5)
+// instead of a 1-hour cache write ($8/M); a normal chat turn keeps all three breakpoints.
+func TestCompactionSummarySkipsGatewayCacheBreakpointsAndRecordsUncachedUsage(t *testing.T) {
+	t.Parallel()
+
+	var got *seen
+	var backend *httptest.Server
+	backend, got = claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		_, bodyStr := got.last(t)
+
+		usage := `{"input_tokens":300000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}`
+		if strings.Contains(bodyStr, `"cache_control"`) {
+			usage = `{"input_tokens":100,"cache_creation_input_tokens":299900,` +
+				`"cache_creation":{"ephemeral_1h_input_tokens":299900},"cache_read_input_tokens":0}`
+		}
+
+		stream(
+			event(`{"type":"message_start","message":{"id":"msg_1","usage":`+usage+`}}`),
+			event(`{"type":"content_block_start","index":0,"content_block":{"type":"text"}}`),
+			event(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`),
+			event(`{"type":"content_block_stop","index":0}`),
+			event(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1000}}`),
+			event(`{"type":"message_stop"}`),
+		)(w, r)
+	})
+
+	g := newClaudeGateway(t, backend, &accounts{})
+	_, err := g.svc.ApplyModel(t.Context(),
+		"name: opus\ntargets:\n  - {provider: claude-subscription, model: claude-opus-5-5}\n")
+	require.NoError(t, err)
+	g.chat(t, "cht_compact", "bot_main")
+	_, botKey, err := g.svc.AddChatKey(t.Context(), "cht_compact", "bot_main", "opus")
+	require.NoError(t, err)
+
+	// 1. Normal chat turn: keeps all three breakpoints.
+	normal := `{"model":"opus","stream":true,"messages":[{"role":"system","content":"Be brief."},` +
+		`{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"read"}}]}`
+	status, _, body := g.call(t, botKey, normal)
+	require.Equal(t, http.StatusOK, status, body)
+	_, sentNormal := got.last(t)
+	assert.Equal(t, 3, strings.Count(sentNormal, `"cache_control"`), "normal chat keeps all three breakpoints")
+
+	// 2. Compaction summary: opts out of automatic breakpoints.
+	summary := `{"model":"opus","stream":true,"prompt_cache_options":{"mode":"explicit"},` +
+		`"messages":[{"role":"system","content":"Summarize."},{"role":"user","content":"<conversation>big</conversation>"}]}`
+	status, _, body = g.call(t, botKey, summary)
+	require.Equal(t, http.StatusOK, status, body)
+	_, sentSummary := got.last(t)
+	assert.NotContains(t, sentSummary, `"cache_control"`, "summary request has no cache_control")
+
+	u := g.lastUsage(t)
+	assert.EqualValues(t, 300_000, u.Tokens.Prompt)
+	assert.EqualValues(t, 0, u.Tokens.CacheWrite, "summary writes 0 tokens to the cache")
+	assert.EqualValues(t, 0, u.Tokens.CacheWrite1h, "summary writes 0 tokens to the 1h cache")
+	require.NotNil(t, u.CostMicros)
+	// 300k uncached input @ $4/M = $1.20 (1,200,000 micros) + 1k output @ $20/M = $0.02 (20,000 micros) = 1,220,000.
+	assert.EqualValues(t, 1_220_000, *u.CostMicros, "billed as uncached input ($4/M), not 1h cache write ($8/M)")
+}
+
+// Scenario: a Bot's compaction summary falls back to another OpenAI-compatible provider.
+// prompt_cache_options is stripped before forwarding so strict upstreams do not reject it.
+func TestExplicitCacheOptionStrippedForOtherOpenAIUpstreams(t *testing.T) {
+	t.Parallel()
+
+	upstream, got := provider(t, plain(http.StatusOK, answer))
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+
+	status, _, body := g.call(t, g.key, `{"model":"gpt","prompt_cache_options":{"mode":"explicit"},`+
+		`"messages":[{"role":"user","content":"summarize"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	_, sent := got.last(t)
+	var request map[string]any
+	require.NoError(t, json.Unmarshal([]byte(sent), &request))
+	assert.NotContains(t, request, "prompt_cache_options", "OpenRouter option is not forwarded to other vendors")
+}

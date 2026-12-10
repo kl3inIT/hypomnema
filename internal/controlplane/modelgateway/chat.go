@@ -279,6 +279,7 @@ func parseChatRequest(raw []byte) (chatRequest, error) {
 // signed reasoning is left out: this model is another vendor's (issue #2528).
 func (r chatRequest) forUpstream(model string) ([]byte, error) {
 	fields := maps.Clone(r.fields)
+	delete(fields, "prompt_cache_options")
 
 	if messages, changed := claude.WithoutClaudeReasoning(fields["messages"]); changed {
 		fields["messages"] = messages

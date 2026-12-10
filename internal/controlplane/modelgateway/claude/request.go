@@ -95,6 +95,9 @@ type chatBody struct {
 	Thinking          struct {
 		BlockBinding json.RawMessage `json:"block_binding"`
 	} `json:"thinking"`
+	PromptCacheOptions *struct {
+		Mode string `json:"mode"`
+	} `json:"prompt_cache_options"`
 }
 
 // BuildRequest turns a chat completions body into a Messages body under an
@@ -190,8 +193,15 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	// The prompt-cache breakpoints go on last, over the final tools and system.
+	// OpenRouter's explicit mode opts out of the gateway's automatic breakpoints
+	// so one-off prompts (such as pi's compaction summary) are billed as uncached
+	// input instead of a 1-hour cache write (issue #2551).
 	if !probe {
-		applyCache(body, caller)
+		if in.PromptCacheOptions != nil && in.PromptCacheOptions.Mode == "explicit" {
+			settleCache(body)
+		} else {
+			applyCache(body, caller)
+		}
 	}
 
 	unsigned, err := json.Marshal(body)
