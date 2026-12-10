@@ -43,7 +43,18 @@ func ParseModel(id string) Model {
 // usageOf is a call's usage: the cost the gateway gives (OpenCode's), or else the price book's for the same tokens,
 // as the gateway reckons a subscription's requests (prices.Cost; what the tokens would cost at the API).
 func usageOf(m Model, u chatUsage) Usage {
-	out := Usage{PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens}
+	var write1h int
+	if u.PromptTokensDetails.CacheCreationTokenDetails != nil {
+		write1h = u.PromptTokensDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens
+	}
+
+	out := Usage{
+		PromptTokens:       u.PromptTokens,
+		CompletionTokens:   u.CompletionTokens,
+		CachedTokens:       u.PromptTokensDetails.CachedTokens,
+		CacheWriteTokens:   u.CacheCreationTokens,
+		CacheWrite1hTokens: write1h,
+	}
 	if u.Cost != nil {
 		out.CostUSD = *u.Cost
 
@@ -56,10 +67,11 @@ func usageOf(m Model, u chatUsage) Usage {
 	}
 
 	micros := prices.Cost(price, prices.Tokens{
-		Input:      int64(u.PromptTokens),
-		CacheRead:  int64(u.PromptTokensDetails.CachedTokens),
-		CacheWrite: int64(u.CacheCreationTokens),
-		Output:     int64(u.CompletionTokens),
+		Input:        int64(u.PromptTokens),
+		CacheRead:    int64(u.PromptTokensDetails.CachedTokens),
+		CacheWrite:   int64(u.CacheCreationTokens),
+		CacheWrite1h: int64(write1h),
+		Output:       int64(u.CompletionTokens),
 	})
 	out.CostUSD = float64(micros) / 1e6
 

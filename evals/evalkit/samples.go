@@ -27,9 +27,11 @@ const (
 // issue #945 design row 3). A sample the gateway could not run is not graded; a case none of whose samples could be
 // run is an error, left out of the score.
 type Sampled struct {
-	Outcome string   `json:"outcome"`
-	Samples []Sample `json:"samples"`
-	Usage   Usage    `json:"usage"`
+	Outcome      string   `json:"outcome"`
+	Samples      []Sample `json:"samples"`
+	Usage        Usage    `json:"usage"`
+	Compactions  int      `json:"compactions,omitempty"`
+	SummaryUsage Usage    `json:"summary_usage,omitzero"`
 }
 
 // RunSamples takes n samples of run (2 when n is 0), and one more while the graded ones are evenly split, as t3code
@@ -64,6 +66,8 @@ func RunSamples(ctx context.Context, n int, run func() (Sample, error)) Sampled 
 		if err != nil {
 			out.Usage.Add(s.Transcript.Usage)
 			out.Usage.Add(s.JudgeUsage)
+			out.Compactions += s.Transcript.Compactions
+			out.SummaryUsage.Add(s.Transcript.SummaryUsage)
 
 			s, err = once()
 		}
@@ -74,6 +78,8 @@ func RunSamples(ctx context.Context, n int, run func() (Sample, error)) Sampled 
 
 		out.Usage.Add(s.Transcript.Usage)
 		out.Usage.Add(s.JudgeUsage)
+		out.Compactions += s.Transcript.Compactions
+		out.SummaryUsage.Add(s.Transcript.SummaryUsage)
 		out.Samples = append(out.Samples, s)
 	}
 

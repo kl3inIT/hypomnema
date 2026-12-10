@@ -153,7 +153,10 @@ func Eval(t Texts, cases []Case) evalkit.Eval[Case] {
 		},
 		Samples: 2,
 		Run: func(ctx context.Context, env evalkit.Env, m evalkit.Model, c Case) (evalkit.Sample, error) {
-			tr, err := evalkit.Play(ctx, env.Gateway, m, Scene(t, c, env.Steps))
+			s := Scene(t, c, env.Steps)
+			s.CompactTrigger = env.CompactTrigger
+
+			tr, err := evalkit.Play(ctx, env.Gateway, m, s)
 			if err != nil {
 				return evalkit.Sample{Transcript: tr}, err
 			}

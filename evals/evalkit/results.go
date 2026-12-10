@@ -79,8 +79,11 @@ type Score struct {
 	Passed, Scored   int
 	Errors           int
 	PromptTokens     int
+	CacheWriteTokens int
 	CompletionTokens int
 	CostUSD          float64
+	Compactions      int
+	SummaryCostUSD   float64
 }
 
 // Scores are the report's lines, a model each, in the report's order of models.
@@ -108,8 +111,11 @@ func (r Report) Scores() []Score {
 		}
 
 		s.PromptTokens += res.Usage.PromptTokens
+		s.CacheWriteTokens += res.Usage.CacheWriteTokens
 		s.CompletionTokens += res.Usage.CompletionTokens
 		s.CostUSD += res.Usage.CostUSD
+		s.Compactions += res.Compactions
+		s.SummaryCostUSD += res.SummaryUsage.CostUSD
 	}
 
 	out := make([]Score, 0, len(order))
@@ -125,12 +131,14 @@ func (r Report) Summary() string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "%s %s (%s)\n\n", r.Eval, r.Label, r.Started.UTC().Format(time.RFC3339))
-	b.WriteString("| Model | Passed | Errors | Prompt tokens | Completion tokens | Cost (USD) |\n")
-	b.WriteString("|---|---|---|---|---|---|\n")
+	b.WriteString("| Model | Passed | Errors | Prompt tokens | Completion tokens | Cost (USD) | " +
+		"Cache writes | Compactions | Summary cost (USD) |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|\n")
 
 	for _, s := range r.Scores() {
-		fmt.Fprintf(&b, "| %s | %d/%d | %d | %d | %d | %.4f |\n",
-			s.Model, s.Passed, s.Scored, s.Errors, s.PromptTokens, s.CompletionTokens, s.CostUSD)
+		fmt.Fprintf(&b, "| %s | %d/%d | %d | %d | %d | %.4f | %d | %d | %.4f |\n",
+			s.Model, s.Passed, s.Scored, s.Errors, s.PromptTokens, s.CompletionTokens, s.CostUSD,
+			s.CacheWriteTokens, s.Compactions, s.SummaryCostUSD)
 	}
 
 	b.WriteString("\n| Model | Case | Outcome | Samples |\n|---|---|---|---|\n")
