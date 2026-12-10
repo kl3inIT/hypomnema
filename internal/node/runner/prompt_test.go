@@ -708,3 +708,25 @@ func TestPromptTellsGatewayWorkerAboutOtherModels(t *testing.T) {
 	assert.Less(t, strings.Index(p, want), strings.Index(p, "Task (implementer):"),
 		"the gateway models line comes before the task, for the prompt cache")
 }
+
+// Scenario (issue #2516): an implementer is told that a worker or Bot prompt-surface fix starts as an eval case from
+// the real Run with names replaced, and a text change is kept only when that case and the rest pass on every routed
+// model. The line comes once, before the task (for prompt caching), and read-only workers do not receive write rules.
+func TestPromptTurnsPromptFailureIntoEvalCase(t *testing.T) {
+	t.Parallel()
+
+	const want = "- For a worker or Bot prompt-surface fix, start with an eval case from the real Run (names replaced) " +
+		"and keep a text change only when that case and the rest pass on every routed model.\n"
+
+	impl := offered()
+	p := Prompt(impl)
+	assert.Contains(t, p, want)
+	assert.Equal(t, 1, strings.Count(p, want), "eval-case-first rule appears exactly once")
+	assert.Less(t, strings.Index(p, want), strings.Index(p, "Task (implementer):"),
+		"eval-case-first rule comes before the task, for the prompt cache")
+
+	rev := offered()
+	rev.Offer.RoleRouted = true
+	rev.Offer.Profile = "reviewer"
+	assert.NotContains(t, Prompt(rev), want, "read-only workers do not receive write rules")
+}
