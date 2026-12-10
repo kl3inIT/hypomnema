@@ -155,7 +155,7 @@ test("the Studio table view shows a generated video's model and failure error", 
 
   try {
     await screen.findByRole("article", { name: "A cat surfing at sunset" })
-    await user.click(screen.getByRole("button", { name: "table" }))
+    await user.click(screen.getByRole("button", { name: "Table" }))
 
     const rows = screen.getAllByTestId("studio-item")
     expect(rows).toHaveLength(2)

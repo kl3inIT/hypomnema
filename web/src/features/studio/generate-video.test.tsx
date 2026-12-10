@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, test, vi } from "vitest"
 
@@ -215,6 +215,33 @@ test("an input the model does not take is refused with its reason, never dropped
   expect(generate()).toBeEnabled()
 })
 
+// Kibo UI's dropzone (issue #2531) refuses a file that is not a PNG, JPEG or WebP image by its type, before it is
+// read, and says so with its name; Generate waits until another is chosen or the frame removed.
+test("a first frame that is not an image is refused by its type before it is read", async () => {
+  const user = userEvent.setup({ applyAccept: false })
+  serve(link("doubao-seedance-2-5-260628"))
+  open()
+  const read = vi.fn<() => Promise<{ width: number; height: number; close: () => void }>>(
+    async () => ({ width: 512, height: 512, close: () => undefined }),
+  )
+  vi.stubGlobal("createImageBitmap", read)
+
+  await user.type(await screen.findByRole("textbox", { name: "Prompt" }), "A kite")
+  await user.click(choice("Adaptive"))
+  const pdf = new File(["%PDF-1.7"], "brief.pdf", { type: "application/pdf" })
+  await user.upload(screen.getByLabelText("First frame (optional)"), pdf)
+
+  expect(await screen.findByText("brief.pdf is not a PNG, JPEG or WebP image.")).toBeVisible()
+  expect(read).not.toHaveBeenCalled()
+  expect(generate()).toBeDisabled()
+
+  const png = new File([new Uint8Array([137, 80, 78, 71])], "frame.png", { type: "image/png" })
+  await user.upload(screen.getByLabelText("First frame (optional)"), png)
+  expect(await screen.findByText("frame.png · 512×512")).toBeVisible()
+  expect(screen.queryByText(/is not a PNG/)).toBeNull()
+  expect(generate()).toBeEnabled()
+})
+
 test("Generate waits for the first frame being read, and never sends without it", async () => {
   const user = userEvent.setup()
   const posted = serve(link("doubao-seedance-2-5-260628"))
@@ -331,6 +358,12 @@ test("a refusal of the provider is said in plain words, its answer folded below"
   expect(await screen.findByText("Moderation refused the prompt or image")).toBeVisible()
   expect(screen.getByText("The provider's answer")).toBeVisible()
   expect(screen.getByText(/InputImageSensitiveContentDetected/)).toBeInTheDocument()
+  expect(screen.getByText(/InputImageSensitiveContentDetected/)).not.toBeVisible()
+  // Unfolded, the raw answer is shadcn's code block with its copy button (issue #2531).
+  await user.click(screen.getByRole("button", { name: "The provider's answer" }))
+  const answer = screen.getByRole("region", { name: "The provider's answer" })
+  expect(answer).toHaveTextContent(/InputImageSensitiveContentDetected/)
+  expect(within(answer).getByRole("button", { name: "Copy" })).toBeVisible()
   expect(onMade).not.toHaveBeenCalled()
 })
 

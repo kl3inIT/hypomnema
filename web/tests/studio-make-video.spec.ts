@@ -215,6 +215,16 @@ test("the owner makes a 5 s video and sees it queued, running, then playing", as
 
   await dialog.getByRole("textbox", { name: "Prompt" }).fill(prompt)
   await dialog.getByRole("textbox", { name: "Seed" }).fill("42")
+  // A file that is not an image is refused by its type before it is read (Kibo UI's dropzone, issue #2531).
+  await dialog.getByLabel("First frame (optional)").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("not an image"),
+  })
+  await expect(dialog.getByText("notes.txt is not a PNG, JPEG or WebP image.")).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Generate" })).toBeDisabled()
+  await shot(page, "form-frame-not-image")
+
   await dialog.getByLabel("First frame (optional)").setInputFiles(small)
   await expect(
     dialog.getByText("The image is 192×192; the provider takes 300 to 6000 pixels a side."),
