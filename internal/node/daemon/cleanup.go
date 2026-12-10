@@ -119,6 +119,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
 		r.GoCache = d.cfg.Maintenance.CacheAges(ctx)
 	}
+	d.kept.finishPass(ctx, r)
 	return r
 }
 
@@ -180,9 +181,11 @@ func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Messag
 		}
 
 		for _, task := range listedDirs(runDir, "tsk") {
-			batch = append(batch, nodeproto.WorktreePath{
+			wp := nodeproto.WorktreePath{
 				RunID: run, TaskID: task, Path: filepath.Join(d.cfg.WorktreeRoot, run, task),
-			})
+			}
+			d.kept.markPresent(r.DryRun, ClassWorktree, worktreeID(wp))
+			batch = append(batch, wp)
 			if len(batch) == nodeproto.CleanupBatchSize {
 				if err := d.cleanBatch(ctx, out, acks, batch, r, kept); err != nil {
 					d.cleanupWarning(ctx, root, err)
@@ -394,6 +397,7 @@ func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
+		d.kept.markPresent(r.DryRun, ClassDispatchTemp, id)
 		if slices.ContainsFunc(held, func(h statedb.Dispatch) bool { return h.ID == id && h.State != statedb.StateEnded }) {
 			r.kept(ClassDispatchTemp, id, KeepInUse)
 			continue

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -618,4 +619,468 @@ func TestDryRunReportsBlockedWhenProtectionRequestFails(t *testing.T) {
 	assert.True(t, report.DryRun)
 	assert.True(t, report.Blocked, "dry run must preserve Blocked=true even when protection lookup fails")
 	assert.NotEmpty(t, report.NotLookedAt)
+}
+
+func TestCleanupKeptLoggedOnceAndCountedInSummary(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+	dspID := platform.NewID("dsp")
+	tmpDir := filepath.Join(shimRoot, dspID, "tmp")
+	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	reason := "the shim's recorded identity cannot be read"
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root,
+			ShimRoot: shimRoot,
+			CleanTemp: func(_ context.Context, _ string) error {
+				return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, reason)
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	type logEntry struct {
+		Event  string `json:"event"`
+		Class  string `json:"class"`
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+		Kept   int    `json:"kept"`
+	}
+	runSweep := func() (keptLogs []logEntry, summary logEntry) {
+		t.Helper()
+		logBuf.Reset()
+		d.saveReport(ctx, d.cleanupPass(ctx, out, acks))
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e logEntry
+			require.NoError(t, json.Unmarshal(line, &e))
+			switch e.Event {
+			case "node.cleanup_kept":
+				keptLogs = append(keptLogs, e)
+			case "node.cleanup_report":
+				summary = e
+			}
+		}
+		return keptLogs, summary
+	}
+
+	// Sweep 1: kept item is logged once and counted in the summary.
+	kept, summary := runSweep()
+	require.Len(t, kept, 1)
+	assert.Equal(t, ClassDispatchTemp, kept[0].Class)
+	assert.Equal(t, dspID, kept[0].ID)
+	assert.Contains(t, kept[0].Reason, reason)
+	assert.Equal(t, 1, summary.Kept)
+
+	// Sweep 2: same item and same reason is not logged again, but still counted in the summary.
+	kept, summary = runSweep()
+	assert.Empty(t, kept, "repeated keep with the same reason must not log again")
+	assert.Equal(t, 1, summary.Kept)
+
+	// Sweep 3: when the reason changes, the item is logged again.
+	reason = "run directory is missing"
+	kept, summary = runSweep()
+	require.Len(t, kept, 1)
+	assert.Contains(t, kept[0].Reason, reason)
+	assert.Equal(t, 1, summary.Kept)
+
+	// Sweep 4: item is gone; its remembered entry is dropped.
+	require.NoError(t, os.RemoveAll(tmpDir))
+	kept, summary = runSweep()
+	assert.Empty(t, kept)
+	assert.Equal(t, 0, summary.Kept)
+
+	// Sweep 5: if the item reappears later, it is logged again.
+	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
+	kept, summary = runSweep()
+	require.Len(t, kept, 1)
+	assert.Contains(t, kept[0].Reason, reason)
+	assert.Equal(t, 1, summary.Kept)
+}
+
+func TestCleanupKeptLogBoundedAndKeepsSkippedClass(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+	ids := []string{platform.NewID("dsp"), platform.NewID("dsp"), platform.NewID("dsp")}
+	for _, id := range ids {
+		require.NoError(t, os.MkdirAll(filepath.Join(shimRoot, id, "tmp"), 0o700))
+	}
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root,
+			ShimRoot: shimRoot,
+			CleanTemp: func(_ context.Context, _ string) error {
+				return fmt.Errorf("%w: the shim's recorded identity cannot be read", diskguard.ErrStopUnproven)
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	d.kept.limit = 2
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	var failProtect sync.Mutex
+	omitProtected := false
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					failProtect.Lock()
+					omit := omitProtected
+					failProtect.Unlock()
+					if omit {
+						acks <- nodeproto.CleanupAck{ID: check.ID}
+					} else {
+						acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+					}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	countKeptLogs := func(passCtx context.Context) int {
+		t.Helper()
+		logBuf.Reset()
+		r := d.cleanupPass(passCtx, out, acks)
+		if !r.DryRun {
+			d.saveReport(passCtx, r)
+		}
+		var n int
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e struct {
+				Event string `json:"event"`
+			}
+			require.NoError(t, json.Unmarshal(line, &e))
+			if e.Event == "node.cleanup_kept" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Pass 1: 3 kept items exceed limit=2; all 3 log, map stays bounded at 2.
+	assert.Equal(t, 3, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 2)
+
+	// Pass 2: the 2 tracked items stay suppressed (no thrashing); only the 1 overflow logs.
+	assert.Equal(t, 1, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 2)
+
+	// Remove one tracked item so the overflow item can take its slot.
+	var trackedID string
+	for k := range d.kept.logged {
+		trackedID = k.id
+		break
+	}
+	require.NoError(t, os.RemoveAll(filepath.Join(shimRoot, trackedID, "tmp")))
+
+	// Pass 3: the 3rd item replaces the gone item and logs once; Pass 4 logs 0.
+	assert.Equal(t, 1, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 2)
+	assert.Equal(t, 0, countKeptLogs(ctx))
+
+	// Dry run must not re-log already-tracked items or drop them.
+	assert.Equal(t, 0, countKeptLogs(diskguard.WithDryRun(ctx)))
+	assert.Len(t, d.kept.logged, 2)
+
+	// Pass with missing control-plane protections skips ClassDispatchTemp (NotLookedAt):
+	// existing entries must not be dropped, so the next normal pass still logs 0.
+	failProtect.Lock()
+	omitProtected = true
+	failProtect.Unlock()
+	_ = countKeptLogs(ctx)
+	assert.Len(t, d.kept.logged, 2)
+
+	failProtect.Lock()
+	omitProtected = false
+	failProtect.Unlock()
+	assert.Equal(t, 0, countKeptLogs(ctx))
+}
+
+// Regression (PR #2582 review P1): a kept run directory that stays on disk while total size drops below
+// RunDirMaxBytes must not be forgotten by finishPass and re-logged when total size exceeds the budget again.
+func TestCleanupKeptRunDirNotReloggedAcrossBudgetGap(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	makeRunDir := func(id string, size int, age time.Duration) string {
+		t.Helper()
+		dir := filepath.Join(shimRoot, id)
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		payload := filepath.Join(dir, "payload.bin")
+		require.NoError(t, os.WriteFile(payload, bytes.Repeat([]byte("x"), size), 0o600))
+		ts := now.Add(-age)
+		require.NoError(t, os.Chtimes(payload, ts, ts))
+		require.NoError(t, os.Chtimes(dir, ts, ts))
+		return dir
+	}
+
+	keptID := platform.NewID("dsp")
+	removableID := platform.NewID("dsp")
+	recentID := platform.NewID("dsp")
+	keptDir := makeRunDir(keptID, 400, 3*time.Hour)
+	removableDir := makeRunDir(removableID, 32*1024, 2*time.Hour)
+	recentDir := makeRunDir(recentID, 400, 1*time.Hour)
+	maxBytes := runDirSize(ctx, keptDir) + runDirSize(ctx, recentDir)
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome:       root,
+			ShimRoot:       shimRoot,
+			RunDirMaxBytes: maxBytes,
+			Now:            func() time.Time { return now },
+			CleanRunDir: func(_ context.Context, id string) error {
+				if id == keptID {
+					return fmt.Errorf("%w: the shim's recorded identity cannot be read", diskguard.ErrStopUnproven)
+				}
+				return os.RemoveAll(filepath.Join(shimRoot, id))
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	keptWarnIDs := func() []string {
+		t.Helper()
+		logBuf.Reset()
+		d.saveReport(ctx, d.cleanupPass(ctx, out, acks))
+		var got []string
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e struct {
+				Event string `json:"event"`
+				ID    string `json:"id"`
+			}
+			require.NoError(t, json.Unmarshal(line, &e))
+			if e.Event == "node.cleanup_kept" {
+				got = append(got, e.ID)
+			}
+		}
+		return got
+	}
+
+	// Pass 1: total 1500 > 1000; selects keptID (unproven stop -> WARN) and removableID (removed).
+	assert.Equal(t, []string{keptID}, keptWarnIDs())
+	_, err = os.Lstat(removableDir)
+	require.True(t, os.IsNotExist(err))
+
+	// Pass 2: total 800 <= 1000; keptID is still on disk, just not selected by size budget.
+	assert.Empty(t, keptWarnIDs())
+
+	// Pass 3: another run dir pushes total to 1200 > 1000; keptID is selected again with the same reason.
+	makeRunDir(platform.NewID("dsp"), 400, 30*time.Minute)
+	assert.Empty(t, keptWarnIDs(), "kept run dir that never left disk must not re-log after a budget gap")
+
+	// Pass 4: once keptDir is actually gone from disk, finishPass drops its entry.
+	require.NoError(t, os.RemoveAll(keptDir))
+	assert.Empty(t, keptWarnIDs())
+	assert.Empty(t, d.kept.logged, "removed run dir must be forgotten")
+}
+
+// Regression (PR #2582 review P2): when the kept-log cap is full, a new item visited before existing tracked items
+// must not evict still-present entries and trigger duplicate WARNs in the same sweep.
+func TestCleanupKeptLogEarlyArrivalAtCapDoesNotEvictExisting(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+
+	ids := make([]string, 5)
+	for i := range ids {
+		ids[i] = platform.NewID("dsp")
+	}
+	slices.Sort(ids)
+	earlyID := ids[0]
+	existingIDs := ids[1:]
+	for _, id := range existingIDs {
+		require.NoError(t, os.MkdirAll(filepath.Join(shimRoot, id, "tmp"), 0o700))
+	}
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root,
+			ShimRoot: shimRoot,
+			CleanTemp: func(_ context.Context, _ string) error {
+				return fmt.Errorf("%w: the shim's recorded identity cannot be read", diskguard.ErrStopUnproven)
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	d.kept.limit = len(existingIDs)
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	keptWarnIDs := func() []string {
+		t.Helper()
+		logBuf.Reset()
+		d.saveReport(ctx, d.cleanupPass(ctx, out, acks))
+		var got []string
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e struct {
+				Event string `json:"event"`
+				ID    string `json:"id"`
+			}
+			require.NoError(t, json.Unmarshal(line, &e))
+			if e.Event == "node.cleanup_kept" {
+				got = append(got, e.ID)
+			}
+		}
+		return got
+	}
+
+	// Pass 1: fill the cap with existingIDs.
+	assert.Len(t, keptWarnIDs(), len(existingIDs))
+	assert.Len(t, d.kept.logged, len(existingIDs))
+
+	// Pass 2: earlyID sorts before every existing ID; only earlyID may log, with no eviction cascade.
+	require.NoError(t, os.MkdirAll(filepath.Join(shimRoot, earlyID, "tmp"), 0o700))
+	assert.Equal(t, []string{earlyID}, keptWarnIDs(), "early arrival at cap must not evict still-present entries")
+
+	// Pass 3: remove one existing item; earlyID logs once more and is promoted after finishPass prunes the gone item.
+	require.NoError(t, os.RemoveAll(filepath.Join(shimRoot, existingIDs[len(existingIDs)-1], "tmp")))
+	assert.Equal(t, []string{earlyID}, keptWarnIDs())
+	assert.Len(t, d.kept.logged, len(existingIDs))
+
+	// Pass 4: earlyID is now tracked, so no kept warnings are emitted.
+	assert.Empty(t, keptWarnIDs())
 }

@@ -217,6 +217,8 @@ type Daemon struct {
 	// dryRuns are the requests of `hypomnema-node cleanup --dry-run`, which the maintenance loop of the session
 	// answers between its passes (issue #1472).
 	dryRuns chan chan<- CleanupReport
+	// kept deduplicates per-item node.cleanup_kept warnings across sweeps (issue #2577).
+	kept keptLog
 	// diskBlocked says the last trim of the caches left the worktree volume below its floor (issue #1017).
 	// diskRecoveries counts the heartbeats that found it at or above the floor again, each of which clears
 	// diskBlocked, so that a trim that began before one does not set it. diskMu guards both, so a heartbeat never
