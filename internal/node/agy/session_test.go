@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -256,4 +257,35 @@ func TestServeCanceledTurnStillClosesHeldSession(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 
 	assert.Contains(t, readLog(t, log), "close s-1", "a canceled turn keeps the worker and closes the session")
+}
+
+// A turn arriving while the worker's background refill is mid-session/new waits for that refill and uses its
+// prepared session, rather than racing ahead, leaking the refilled session, and opening another.
+func TestServeWaitsForInFlightRefill(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "session-gate")
+	t.Setenv("FAKE_AGY_SESSION_GATE", gate)
+
+	s, log := newTestService(t, "pool")
+
+	first := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-a", user("first"))))
+	require.Equal(t, "OK:s-1", first)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(readLog(t, log), "session/new s-2")
+	}, 3*time.Second, 5*time.Millisecond, "background refill started session/new")
+
+	done := make(chan []nodeproto.AgyEvent, 1)
+
+	go func() {
+		done <- serve(t, s, t.Context(), sessionTurn(t, "chat-b", user("second")))
+	}()
+
+	assert.Never(t, func() bool {
+		return strings.Contains(readLog(t, log), "session/new s-3")
+	}, 200*time.Millisecond, 5*time.Millisecond, "the next turn must wait for the in-flight refill instead of opening a third session")
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+
+	second := texts(waitTurn(t, done))
+	assert.Equal(t, "OK:s-2", second)
 }

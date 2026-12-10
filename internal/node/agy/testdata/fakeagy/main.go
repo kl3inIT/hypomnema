@@ -406,6 +406,19 @@ func main() {
 			if mode == "stall-session" {
 				stall()
 			}
+			if gate := os.Getenv("FAKE_AGY_SESSION_GATE"); gate != "" && sessions == 2 {
+				go func(reqID, sessionID string) {
+					for {
+						if _, err := os.Stat(gate); err == nil {
+							break
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+					write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, reqID, sessionID)
+				}(id, sid)
+
+				continue
+			}
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":
 			var p struct {
