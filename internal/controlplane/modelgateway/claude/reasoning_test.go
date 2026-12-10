@@ -220,14 +220,14 @@ func TestTheCallersBlockBindingAndBetasAreForwarded(t *testing.T) {
 	assert.Contains(t, built.Wire.Headers["Anthropic-Beta"], "context-management-2025-06-27")
 }
 
-// Scenario: Claude's input_transformations come back to the caller on the last chunk and the whole answer, and the
+// Scenario: Claude's input_transformations come back to the caller on the finish chunk and the whole answer, and the
 // usage counts the thinking blocks it dropped, which the gateway records (#2528 row 3).
 func TestInputTransformationsReturnToTheCaller(t *testing.T) {
 	t.Parallel()
 
 	s := claude.NewStream("chatcmpl-1", 1700000000, "bot-model", claude.Names{})
 
-	var last map[string]any
+	var last, finish map[string]any
 
 	for _, payload := range []string{
 		`{"type":"message_start","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":12},` +
@@ -239,12 +239,17 @@ func TestInputTransformationsReturnToTheCaller(t *testing.T) {
 		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`,
 	} {
 		for _, raw := range s.Event([]byte(payload)) {
+			last = nil
 			require.NoError(t, json.Unmarshal(raw, &last))
+
+			if choices, _ := last["choices"].([]any); len(choices) > 0 && choices[0].(map[string]any)["finish_reason"] != nil {
+				finish = last
+			}
 		}
 	}
 
-	transformations, ok := last["input_transformations"].([]any)
-	require.True(t, ok, "the usage chunk carries input_transformations")
+	transformations, ok := finish["input_transformations"].([]any)
+	require.True(t, ok, "the finish chunk carries input_transformations")
 	assert.Len(t, transformations, 2)
 	usage, ok := last["usage"].(map[string]any)
 	require.True(t, ok)

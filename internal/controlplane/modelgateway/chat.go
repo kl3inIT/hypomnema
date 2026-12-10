@@ -431,7 +431,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req.betas = r.Header.Get("Anthropic-Beta")
+	req.betas = strings.Join(r.Header.Values("Anthropic-Beta"), ",")
 
 	if !key.Allows(req.model) {
 		writeError(w, http.StatusForbidden, typePermission, "model_not_allowed",

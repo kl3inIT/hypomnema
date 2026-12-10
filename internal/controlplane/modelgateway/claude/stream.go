@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -190,7 +191,7 @@ func (s *Stream) Event(data []byte) [][]byte {
 		if e.Delta.StopReason != "" {
 			s.finish = finishReason(e.Delta.StopReason)
 
-			return append(s.chunk(item{}, s.finish), s.usageChunk()...)
+			return append(s.finishChunk(), s.usageChunk()...)
 		}
 
 		return nil
@@ -368,10 +369,6 @@ func (s *Stream) usageChunk() [][]byte {
 		"choices": []any{}, "usage": s.usage,
 	}
 
-	if s.transformations != nil {
-		frame["input_transformations"] = s.transformations
-	}
-
 	out, err := json.Marshal(frame)
 	if err != nil {
 		return nil
@@ -380,9 +377,25 @@ func (s *Stream) usageChunk() [][]byte {
 	return [][]byte{out}
 }
 
+// finishChunk ends the answer and carries Claude's input_transformations: a
+// caller that did not ask for usage never sees the usage chunk, which the
+// gateway drops for it (#2528 row 3).
+func (s *Stream) finishChunk() [][]byte {
+	var extra item
+	if s.transformations != nil {
+		extra = item{"input_transformations": s.transformations}
+	}
+
+	return s.frame(item{}, s.finish, extra)
+}
+
 // chunk is one chat completion chunk with the delta and, at the end, the
 // finish reason.
 func (s *Stream) chunk(delta item, finish string) [][]byte {
+	return s.frame(delta, finish, nil)
+}
+
+func (s *Stream) frame(delta item, finish string, extra item) [][]byte {
 	choice := item{"index": 0, "delta": delta}
 	if finish != "" {
 		choice["finish_reason"] = finish
@@ -390,10 +403,13 @@ func (s *Stream) chunk(delta item, finish string) [][]byte {
 		choice["finish_reason"] = nil
 	}
 
-	out, err := json.Marshal(item{
+	frame := item{
 		"id": s.id, "object": "chat.completion.chunk", "created": s.created, "model": s.model,
 		"choices": []any{choice},
-	})
+	}
+	maps.Copy(frame, extra)
+
+	out, err := json.Marshal(frame)
 	if err != nil {
 		return nil
 	}
