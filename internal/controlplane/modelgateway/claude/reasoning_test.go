@@ -270,3 +270,24 @@ func TestInputTransformationsReturnToTheCaller(t *testing.T) {
 	require.NoError(t, json.Unmarshal(clean.Completion(), &completion))
 	assert.Equal(t, []any{}, completion["input_transformations"])
 }
+
+// Scenario: a target names a Claude alias and Claude answers with the snapshot it resolved to
+// (claude-haiku-4-5 → claude-haiku-4-5-20251001). The thinking that snapshot wrote is the alias's own and comes back.
+func TestAnAliasKeepsTheThinkingOfItsSnapshot(t *testing.T) {
+	t.Parallel()
+
+	chat := `{"model":"m","messages":[{"role":"user","content":"go"},
+		{"role":"assistant","content":"hello","reasoning_details":[
+			{"type":"reasoning.text","text":"t","signature":"sig-1","format":"anthropic-claude-v1",` +
+		`"model":"claude-haiku-4-5-20251001"},
+			{"type":"reasoning.text","text":"o","signature":"sig-2","format":"anthropic-claude-v1",` +
+		`"model":"claude-haiku-4-6-20260101"}]},
+		{"role":"user","content":"next"}]}`
+	built, err := claude.BuildRequest([]byte(chat), claude.Options{Model: "claude-haiku-4-5", Token: "tok"})
+	require.NoError(t, err)
+
+	blocks := blocksOfMessage(t, decode(t, built), 1)
+	require.Len(t, blocks, 2)
+	assert.Equal(t, map[string]any{"type": "thinking", "thinking": "t", "signature": "sig-1"}, blocks[0])
+	assert.Equal(t, "text", blocks[1]["type"])
+}
