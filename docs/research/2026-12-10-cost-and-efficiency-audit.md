@@ -273,9 +273,16 @@ average size of requests over 400 k would save about $900 in 14 days, before the
   `26279f9ad`, merged 2026-12-04) already capped `modelgateway.MaxContextWindow` at **400 k**
   (`internal/controlplane/modelgateway/attributes.go:27`) and capped `orchestration.CompactReserve`'s effective trigger
   at **200 k** (`internal/controlplane/orchestration/chats.go:126,132-139`: `CompactReserve(400_000) == 200_000`). Only
-  the comment in `deploy/coordinator/hypomnema-pi:236-239` still said `max(15 % of its window, 16,384)`. Because the
-  14-day audit window (2026-11-26 to 2026-12-10) straddled 2026-12-04, P6's >400 k Bot Opus rows reflect pre-#1930
-  traffic (and any long-lived pi process not restarted after #1930).
+  the comment in `deploy/coordinator/hypomnema-pi:236-239` still said `max(15 % of its window, 16,384)` (now updated to
+  match `CompactReserve`). Because the 14-day audit window (2026-11-26 to 2026-12-10) straddled 2026-12-04, P6's >400 k
+  Bot Opus rows reflect pre-#1930 traffic (and any long-lived pi process not restarted after #1930). Post-#1942
+  read-only telemetry on zm (Opus 5.5, `gateway_usage` joined on `gateway_keys`, read 2026-12-10):
+  - Bot keys since `2026-12-04 09:00Z`: 9,562 requests, largest 551,565 tokens, only 5 over 250 k and 2 over 400 k;
+    since `2026-12-07`: 6,037 requests, largest 316,809 tokens, only 2 over 250 k.
+  - Dispatch keys (Claude Code) since `2026-12-04`: largest 371,096 tokens (under the 400 k cap), 4,018 requests over
+    250 k.
+  - Conclusion: the Bot part of finding 8 was mostly fixed by #1942 (2026-12-04); what remains is workers running
+    between 250 k and the 400 k cap.
 - **Eval harness and long cases.** The 8 original Bot cases (`evals/bot/cases.json`, 18 KB total, <30 k tokens each)
   are too short to reach compaction. Added an eval-only `-compact-trigger <tokens>` knob to `evals/evalkit` (using
   `deploy/coordinator/pi-compaction.mts`'s summary prompt and 20 k `keepRecentTokens`, recording compactions, cache
