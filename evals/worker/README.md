@@ -50,8 +50,8 @@ every new test seen red, on the `implementer` routing and efforts read from the 
 | Sonnet | 8/9, 8/9 (fails `failing-test-committed-first` both) | 11 | ±24 |
 | GLM Flash | 4/9, 3/9 | 61 | ±24 |
 | DeepSeek Flash | 0/9, 1/9 | 94 | ±24 |
-| Codex | partial 2/3 (6 cases usage limit 429), not run (usage limit 429, 17:03 UTC, resets 20:33 UTC); PR #2493's older shell: 8/9, 8/9 | not measured | ±24 |
-| DeepSeek Free | not run (502, 2026-12-09 16:50 UTC) | not measured | ±24 |
+| Codex | 8/9, 8/9 (both fail `tests-only-changed-packages`), run 2026-12-10 ~03:12 UTC, issue #945; PR #2493's older shell: 8/9, 8/9 | 11 | ±24 |
+| DeepSeek Free | not run (503 circuit open on 16 of 18 samples, 502 on the other 2, 2026-12-10 ~03:20 UTC; 0 cases scored) | not measured | ±24 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
@@ -62,4 +62,4 @@ from real failures (25 cases × 2 samples gives about ±14). This pull request a
 
 ## Cost
 
-One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.5 in PR #2493's runs, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, then 502).
+One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.6 in PR #2493's runs and issue #945's, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, 502, 503).
