@@ -38,6 +38,7 @@ func newSubscriptions(
 
 	return subscription.New(svc, secrets, clock, logger,
 		subscription.NewCodex(cfg.CodexIssuer, clock), subscription.NewAntigravity(cfg.Antigravity, clock),
+		subscription.NewGoogleAIUltra(cfg.GoogleAIUltra, clock),
 		subscription.NewClaude(cfg.Claude, clock), subscription.NewOpenCodeGo("", clock),
 		subscription.NewOpenRouter(), subscription.NewQoder(cfg.Qoder, clock))
 }

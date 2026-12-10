@@ -29,6 +29,9 @@ const (
 	// ProviderAntigravitySubscription is served by the model gateway, and runs agy workers, which sign in with its
 	// accounts themselves from their node (issue #1956): no other worker's CLI runs under an Antigravity account.
 	ProviderAntigravitySubscription = "antigravity_subscription"
+	// ProviderGoogleAIUltraSubscription is Google AI Ultra per-user quota (issue #2533), served by the model gateway
+	// over the Interactions API; completely separate from Antigravity.
+	ProviderGoogleAIUltraSubscription = "google_ai_ultra_subscription"
 	// ProviderOpenCodeGo is OpenCode Go (issue #854), served by the model gateway only under the Go keys the
 	// owner pastes (the root's OpenCodeGoRuntime).
 	ProviderOpenCodeGo = "opencode_go"
@@ -60,8 +63,8 @@ const GatewayAccountRef = "gateway"
 // active connection and CLIProxyAPI's registry fills from its logged-in accounts), so a model chosen under a
 // subscription runs through the gateway: no subscription token leaves the control plane (issue #381).
 var subscriptionKinds = []string{
-	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo,
-	ProviderOpenCodeFree, ProviderQoder,
+	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription,
+	ProviderGoogleAIUltraSubscription, ProviderOpenCodeGo, ProviderOpenCodeFree, ProviderQoder,
 }
 
 // ThroughGateway reports whether a provider of the kind is reached through the model gateway: the gateway itself,
@@ -93,6 +96,7 @@ var providerRuntimes = []providerRuntimeEntry{
 	{kind: ProviderClaudeSubscription, runtime: "claude", subscription: true},
 	{kind: ProviderCodexSubscription, runtime: "codex", subscription: true},
 	{kind: ProviderAntigravitySubscription, runtime: "antigravity", subscription: true},
+	{kind: ProviderGoogleAIUltraSubscription, runtime: "google-ai-ultra", subscription: true},
 	{kind: ProviderOpenCodeGo, runtime: "opencode_go", subscription: true},
 	{kind: ProviderQoder, runtime: "qoder", subscription: true},
 	{kind: ProviderOpenRouter, runtime: "openrouter", subscription: false},
@@ -550,7 +554,8 @@ func padded(v []int, n int) []int {
 func validProvider(in providerSource) error {
 	kinds := []string{
 		ProviderAnthropic, ProviderOpenAICompatible, ProviderAnthropicCompatible, ProviderClaudeSubscription,
-		ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeFree,
+		ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderGoogleAIUltraSubscription,
+		ProviderOpenCodeGo, ProviderOpenCodeFree,
 		ProviderOpenRouter, ProviderQoder,
 		ProviderModelGateway,
 	}

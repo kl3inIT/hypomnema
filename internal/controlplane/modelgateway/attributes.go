@@ -117,7 +117,7 @@ func priceOf(own *ModelPrice, free bool, kind, name, upstream string) (prices.Pr
 	switch {
 	case own != nil:
 		return own.book(name), PriceSet, true
-	case free || kind == openCodeFreeKind:
+	case free || kind == openCodeFreeKind || kind == googleAIUltraKind:
 		return zeroPrice(served), PriceFreeProvider, true
 	}
 
@@ -151,6 +151,9 @@ const (
 	// subscription's model: what Google serves it with (issue #587), else
 	// CLIProxyAPI's registry of them.
 	SourceAntigravity Source = "antigravity"
+	// SourceGoogleAIUltra is the window, output, or capabilities of a Google AI
+	// Ultra subscription model from its fixed 4-model catalog (issue #2533).
+	SourceGoogleAIUltra Source = "google_ai_ultra"
 	// SourceOpenCodeGo is the window or largest output OpenCode's model list gives a model: Go's list a Go model (issue
 	// #854), OpenCode's public list a free one (issue #1764).
 	SourceOpenCodeGo Source = "opencode_go"
@@ -379,8 +382,8 @@ func (s *Service) resolve(
 	// OpenCode Go's list gives each model's window and largest output too (issue #854), as OpenCode's public list
 	// gives a free model's, in the same rows (issue #1764), and so does a Qoder account's (issue #1752).
 	source := map[string]Source{
-		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo,
-		openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
+		"antigravity_subscription": SourceAntigravity, googleAIUltraKind: SourceGoogleAIUltra,
+		openCodeGoKind: SourceOpenCodeGo, openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {
@@ -442,7 +445,19 @@ func resolveAttributes(name string, set Attributes, kind, upstream string, free 
 	// An effort level the backend does not take as its own is not offered.
 	accepted, limited := effortsOf(kind, upstream)
 
+	seedInputs := seed.Inputs
+	seedReasoning := seed.Reasoning
 	seedEfforts := seed.Efforts
+
+	if kind == googleAIUltraKind {
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			seedInputs = []string{InputText, InputImage}
+			reasoningTrue := true
+			seedReasoning = &reasoningTrue
+			seedEfforts = slices.Clone(spec.efforts)
+		}
+	}
+
 	if limited {
 		seedEfforts = slices.DeleteFunc(slices.Clone(seedEfforts), func(e string) bool {
 			return !slices.Contains(accepted, e)
@@ -452,8 +467,8 @@ func resolveAttributes(name string, set Attributes, kind, upstream string, free 
 	out := Resolved{
 		ContextWindow: contextWindowOf(set.ContextWindow, seed.Context, kind, upstream),
 		MaxOutput:     maxOutputOf(set.MaxOutput, seed.MaxOutput, kind, upstream),
-		Input:         resolve(listOf(set.Input), listOf(seed.Inputs)),
-		Reasoning:     resolve(set.Reasoning, seed.Reasoning),
+		Input:         resolve(listOf(set.Input), listOf(seedInputs)),
+		Reasoning:     resolve(set.Reasoning, seedReasoning),
 		Efforts:       resolve(listOf(set.Efforts), listOf(seedEfforts)),
 	}
 
@@ -486,6 +501,11 @@ func contextWindowOf(set, seed *int64, kind, upstream string) Value[int64] {
 		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.window, Source: SourceAntigravity, ModelsDev: seed}
 		}
+	case googleAIUltraKind:
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			w := spec.window
+			return Value[int64]{Value: &w, Source: SourceGoogleAIUltra, ModelsDev: seed}
+		}
 	case qoderKind:
 		if w, _, ok := qoder.StaticLimits(upstream); ok {
 			return Value[int64]{Value: &w, Source: SourceQoder, ModelsDev: seed}
@@ -502,6 +522,13 @@ func maxOutputOf(set, seed *int64, kind, upstream string) Value[int64] {
 	if set == nil && kind == "antigravity_subscription" {
 		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.output, Source: SourceAntigravity, ModelsDev: seed}
+		}
+	}
+
+	if set == nil && kind == googleAIUltraKind {
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			o := spec.output
+			return Value[int64]{Value: &o, Source: SourceGoogleAIUltra, ModelsDev: seed}
 		}
 	}
 
@@ -531,6 +558,12 @@ func effortsOf(kind, upstream string) ([]string, bool) {
 		// effort is in its name (antigravity/request.go thinkingLevel).
 		if strings.HasPrefix(upstream, "gemini-") {
 			return []string{"low", "medium", "high"}, true
+		}
+
+		return nil, true
+	case googleAIUltraKind:
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			return slices.Clone(spec.efforts), true
 		}
 
 		return nil, true

@@ -401,7 +401,7 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 // anthropic_compatible), as 9router-go lists the models of every active connection and compatible node
 // (internal/handlers/chat/models_list.go). The table is left for aliases and fallback combos.
 var subscriptionKinds = []string{
-	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind,
+	"claude_subscription", "codex_subscription", "antigravity_subscription", googleAIUltraKind, openCodeGoKind,
 	openCodeFreeKind, qoderKind, "openai_compatible", "anthropic_compatible",
 }
 
