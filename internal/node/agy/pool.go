@@ -54,6 +54,10 @@ type poolEntry struct {
 	inUse         bool
 	acceptsImages bool            // agentCapabilities.promptCapabilities.image from initialize (issue #2056)
 	sessions      []*sessionState // the conversations' sessions the worker keeps (issue #2277)
+	resume        string          // the ACP method that opens a session agy holds, from initialize; empty when none
+	stored        []storedSession // sessions an earlier worker held, read from the account's home (resume.go)
+	storedLoaded  bool
+	now           func() time.Time
 }
 
 // Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy
@@ -212,7 +216,7 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 	p.nextKey++
 	e := &poolEntry{
 		key: fmt.Sprintf("%s#%d", config, p.nextKey), config: config, dir: dir, credKey: ck, toolsKey: tk,
-		model: model, inUse: true, lastUsed: p.now(),
+		model: model, inUse: true, lastUsed: p.now(), now: p.now,
 	}
 	p.entries[e.key] = e
 	p.mu.Unlock()
@@ -305,7 +309,7 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 		return classifyError(err)
 	}
 
-	acceptsImages, err := compatible(res)
+	acceptsImages, resume, err := compatible(res)
 	if err != nil {
 		client.Close()
 		_ = bridge.Close()
@@ -316,6 +320,7 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 	e.client = client
 	e.bridge = bridge
 	e.acceptsImages = acceptsImages
+	e.resume = resume
 
 	return nil
 }
@@ -323,32 +328,47 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 // compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp)
 // and reads agentCapabilities.promptCapabilities.image (Orca's acp-image-capability.ts:10; verified offline on agy
 // 1.5.24).
-func compatible(res json.RawMessage) (bool, error) {
+func compatible(res json.RawMessage) (acceptsImages bool, resume string, err error) {
 	var init struct {
 		AgentInfo struct {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
 		AgentCapabilities struct {
+			LoadSession        bool `json:"loadSession"`
 			PromptCapabilities struct {
 				Image bool `json:"image"`
 			} `json:"promptCapabilities"`
+			SessionCapabilities struct {
+				Resume json.RawMessage `json:"resume"`
+			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 
 	if err := json.Unmarshal(res, &init); err != nil {
-		return false, fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
+		return false, "", fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
 	}
 
 	if init.AgentInfo.Name != acpServerName {
-		return false, fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
+		return false, "", fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
 	}
 
 	if !versionAtLeast(init.AgentInfo.Version, MinimumVersion) {
-		return false, fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
+		return false, "", fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
 	}
 
-	return init.AgentCapabilities.PromptCapabilities.Image, nil
+	caps := init.AgentCapabilities
+
+	// A session is resumed by session/resume when agy declares it, which replays nothing, else by session/load
+	// (internal/node/acp/runner.go openSession; resume.go).
+	switch {
+	case len(caps.SessionCapabilities.Resume) > 0 && string(caps.SessionCapabilities.Resume) != "null":
+		resume = methodResume
+	case caps.LoadSession:
+		resume = methodLoad
+	}
+
+	return caps.PromptCapabilities.Image, resume, nil
 }
 
 // versionAtLeast compares two dotted versions; a version that does not parse is not at least anything.

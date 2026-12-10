@@ -84,16 +84,28 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Context-window vs rate-limit errors.** `internal/shared/contextwindow` and `context_guard.go` detect prompt-too-long
   errors consistently across gateway adapters and node runtimes so callers compact or fail fast instead of burning
   fallback targets or retries.
-- **agy's prompt cap.** `agy` keeps only the head of a prompt past about 192,000 bytes and says nothing. The node
-  refuses a longer folded prompt as `context_overflow` (`internal/node/agy` `checkPromptSize`, counting the longer of
-  the folds with and without images), and a model served through `agy` reports `AgyContextWindow` as its window, also
-  when nothing else gives it one (`attributes.go`), so clients compact before the cap (issue #2277).
-- **One agy session per conversation.** The cap is on one prompt, not on a session. A node keeps the agy session of
-  each conversation (`AgyRequest.Session`, the gateway's `chatSession`) on the account's warm worker and sends it only
-  the messages after those it holds (`internal/node/agy/session.go`). A history it did not see (compacted, edited), or
-  a session that ended with its worker, is a full fold on a new session, under the cap. The gateway keeps a
-  conversation on one account and sends its turns back to the node that served it last (`agyState.order`).
-- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
+- **agy's prompt cap is on one prompt.** `agy` keeps only the head of one prompt past about 192,000 bytes and says
+  nothing (`agyPromptWhole` in `internal/node/agy/turn.go`, measured, issue #2277). A session takes many prompts each
+  under it, so a folded prompt longer than `agyPromptLimit` is **sent in parts on one session** (issue #2574,
+  `segment.go`, from soyelmismo/hermes-antigravity-subscription `prompt.py`): cut on message boundaries, a message
+  longer than a part cut at line boundaries with continuation markers; parts `1..N-1` ask for a bare `ACK`, which the
+  node reads and drops, and part `N` is the turn, so only its answer and usage reach the client. A prompt of more
+  than `maxSegments` (12) parts is `context_overflow`, as is one agy reports as too long, and the client compacts.
+  The size is counted on the longer of the folds with and without images (`checkPromptSize`).
+- **One agy session per conversation, resumed after its worker.** A node keeps the agy session of each conversation
+  (`AgyRequest.Session`, the gateway's `chatSession`) on the account's warm worker and sends it only the messages
+  after those it holds (`internal/node/agy/session.go`). It also writes each held session (id, model, tool-set digest,
+  digests of the messages it holds, its last reply) to `hypomnema-agy-sessions.json` in the account's home, at most
+  64 in all and 3 per conversation, for 6 hours (`resume.go`, from `session_registry.py`). A worker that ends (idle,
+  a refreshed token, the node's restart) is followed by one that resumes the conversation's session, with
+  `session/resume` where agy declares it, else `session/load` with its replay dropped (as `internal/node/acp`), and
+  sends only the new messages. A resume that fails, names another session, or finds a history that was compacted or
+  edited is a full fold on a new session, in parts when it is long. The gateway keeps a conversation on one account
+  and sends its turns back to the node that served it last (`agyState.order`).
+- **A model served through agy reports its real window.** Capped at `MaxContextWindow`, as every model is, and for a
+  model that is not Gemini at `AgyClaudeContextWindow` (239,000), under agy's own checkpoint summary at 239,616
+  tokens (`attributes.go`, issue #2574; soyelmismo/hermes-antigravity-subscription `README.md:58-60`). This replaced
+  the 63,000 of #2277.- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream
   failures so an aborted client request does not trip circuit breakers or cool a healthy account.

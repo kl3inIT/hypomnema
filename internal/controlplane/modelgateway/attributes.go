@@ -26,13 +26,27 @@ import (
 // keep their real smaller window.
 const MaxContextWindow int64 = 400_000
 
-// AgyContextWindow caps the window of a model served through agy (issue #2277), which keeps only the head of a
-// folded prompt past about 192,000 bytes (internal/node/agy agyPromptWhole, where the measure is). Near that cap agy
-// reported 51,577 prompt tokens for English docs, 62,093 for Go code, 63,447 for a coordinator's chat (every cut
-// request on 2026-12-07) and more for digits or Vietnamese. With pi's reserve, at least 16,384 tokens
-// (orchestration.CompactReserve), a chat compacts at 46,616 tokens, before the cap even for English; a longer prompt
-// is refused as a context_overflow by the node.
-const AgyContextWindow int64 = 63_000
+// AgyClaudeContextWindow caps the window of a model that is not Gemini when it is served through agy (issue #2574).
+// agy answers a long conversation with a summary of its own once the context reaches 239,616 tokens (256k less 16k
+// of output), which loses what the client would have kept: the window is 239,000, so a client compacts first. From
+// soyelmismo/hermes-antigravity-subscription README.md:60,273 and AGENTS.md:12, which declare 239,000 for Claude
+// routes for that reason. A model that is neither Claude nor Gemini takes the same cap: no reference declares one
+// (inference).
+//
+// A Gemini model has no cap of agy's: the same plugin declares 460,000 for Gemini routes (512k less 32k of output and
+// a margin; README.md:58), above MaxContextWindow, which then caps it. agy no longer limits the window to what one
+// prompt holds: a prompt over agyPromptLimit is sent as several on one session and a conversation's session is
+// resumed (internal/node/agy segment.go, resume.go), where #2277 capped it at 63,000.
+const AgyClaudeContextWindow int64 = 239_000
+
+// agyWindowLimit is the largest window reported for an upstream model served through agy.
+func agyWindowLimit(upstream string) int64 {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(upstream)), "gemini") {
+		return MaxContextWindow
+	}
+
+	return AgyClaudeContextWindow
+}
 
 // Inputs a model may take.
 const (
@@ -406,8 +420,8 @@ func (s *Service) resolve(
 
 	out.ContextWindow = capContextWindow(out.ContextWindow, MaxContextWindow)
 
-	// agy cuts a longer prompt whatever the model's own window, or one set on the model, and one whose window nothing
-	// gives (issue #2277).
+	// agy summarizes a conversation of its own past its checkpoint whatever the model's own window, or one set on the
+	// model, and a model whose window nothing gives takes the limit (issue #2574).
 	if kind == "antigravity_subscription" && modes != nil {
 		mode, err := modes(ctx, m.Targets[0].Provider)
 		if err != nil {
@@ -415,17 +429,18 @@ func (s *Service) resolve(
 		}
 
 		if mode == AntigravityAgy {
+			limit := agyWindowLimit(upstream)
+
 			if out.ContextWindow.Value == nil {
-				window := AgyContextWindow
+				window := limit
 				out.ContextWindow = Value[int64]{
 					Value: &window, Source: SourceAntigravity, ModelsDev: out.ContextWindow.ModelsDev,
 				}
 			}
 
-			out.ContextWindow = capContextWindow(out.ContextWindow, AgyContextWindow)
+			out.ContextWindow = capContextWindow(out.ContextWindow, limit)
 		}
 	}
-
 	return out, nil
 }
 

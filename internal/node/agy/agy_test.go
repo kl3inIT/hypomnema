@@ -430,20 +430,21 @@ func TestServeRefusesAModelTheAccountDoesNotOffer(t *testing.T) {
 	assert.Equal(t, nodeproto.AgyErrNoModel, events[0].Error.Kind)
 }
 
-// Issue #2277: agy silently keeps only the head of a prompt past about 192,000 bytes. A folded prompt over the limit
-// fails as an overflow the client compacts on, before agy starts; one under it is served.
-func TestServeRefusesAFoldedPromptOverTheCap(t *testing.T) {
+// Issue #2277: agy silently keeps only the head of a prompt past about 192,000 bytes. Issue #2574: a folded prompt
+// over the limit is sent as several prompts on one session; only one of more than maxSegments parts fails as an
+// overflow the client compacts on, before agy starts.
+func TestServeRefusesAFoldedPromptOverTheParts(t *testing.T) {
 	s, log := newTestService(t, "hello")
 
 	over := serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
-		"role": "user", "content": strings.Repeat("a", 200_000),
+		"role": "user", "content": strings.Repeat("a", agyPromptLimit*maxSegments+1),
 	})))
 
 	require.Len(t, over, 1)
 	require.Equal(t, nodeproto.AgyFailed, over[0].Kind)
 	assert.Equal(t, nodeproto.AgyErrContextOverflow, over[0].Error.Kind)
 	assert.True(t, contextwindow.Exceeded(over[0].Error.Message), over[0].Error.Message)
-	assert.NotContains(t, readLog(t, log), "start ", "agy is not started for a prompt it would cut")
+	assert.NotContains(t, readLog(t, log), "start ", "agy is not started for a prompt it cannot take in parts")
 
 	under := serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
 		"role": "user", "content": strings.Repeat("a", 180_000),
@@ -453,7 +454,8 @@ func TestServeRefusesAFoldedPromptOverTheCap(t *testing.T) {
 }
 
 // Issue #2277: an agy that takes images gets tool-result images framed in more text than the marker an agy without
-// them gets, so the size is checked on the longer of the two folds, whichever the worker turns out to declare.
+// them gets, so the size is checked on the longer of the two folds, whichever the worker turns out to declare; the
+// check is of the parts the fold may be sent in (issue #2574).
 func TestAPromptWithToolImagesIsCheckedAsTheLongerFold(t *testing.T) {
 	img := tinyPNG(t, color.RGBA{G: 255, A: 255})
 
@@ -484,10 +486,11 @@ func TestAPromptWithToolImagesIsCheckedAsTheLongerFold(t *testing.T) {
 	plain, framed := textBytes(base, false), textBytes(base, true)
 	require.Greater(t, framed, plain, "a framed tool image is longer than its marker")
 
-	// Without images the fold is under the limit; framed, agy is sent more than the limit.
-	c := chat(agyPromptLimit - (plain+framed)/2)
-	require.LessOrEqual(t, textBytes(c, false), agyPromptLimit)
-	require.Greater(t, textBytes(c, true), agyPromptLimit)
+	// Without images the fold is under what the parts take; framed, agy is sent more than that.
+	limit := agyPromptLimit * maxSegments
+	c := chat(limit - (plain+framed)/2)
+	require.LessOrEqual(t, textBytes(c, false), limit)
+	require.Greater(t, textBytes(c, true), limit)
 
 	err := checkPromptSize(c.Messages, 0)
 	require.ErrorIs(t, err, ErrContextOverflow)
