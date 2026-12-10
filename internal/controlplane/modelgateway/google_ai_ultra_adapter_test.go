@@ -388,6 +388,179 @@ func TestGoogleAIUltraToolCallAndThoughtSignatureReplay(t *testing.T) {
 	assert.True(t, foundThoughtSig, "cached thought signature must be replayed on subsequent turn")
 }
 
+func TestGoogleAIUltraTwoTurnThoughtReplay(t *testing.T) {
+	t.Parallel()
+
+	const validSig = "Et4CCtsCAWkUfROH5SxXBgsP"
+
+	runReplay := func(t *testing.T, turn1Model, turn2Model string) []map[string]any {
+		t.Helper()
+
+		var (
+			mu       sync.Mutex
+			turn     int
+			secondIn []map[string]any
+		)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+
+			mu.Lock()
+			turn++
+			cur := turn
+			mu.Unlock()
+
+			if cur == 1 {
+				writeUltraSSE(w,
+					`{"event_type":"interaction.created","interaction":{"id":"","status":"in_progress","object":"interaction","model":"gemini-4-hydrogen"}}`,
+					`{"event_type":"step.start","index":0,"step":{"type":"thought"}}`,
+					`{"event_type":"step.delta","index":0,"delta":{"type":"thought_signature","signature":"`+validSig+`"}}`,
+					`{"event_type":"step.stop","index":0}`,
+					`{"event_type":"step.start","index":1,"step":{"id":"call_14541487277061560791","type":"function_call","name":"read_file","arguments":{}}}`,
+					`{"event_type":"step.delta","index":1,"delta":{"type":"arguments_delta","arguments":"{\"path\":\"src/auth.py\"}"}}`,
+					`{"event_type":"step.stop","index":1}`,
+					`{"event_type":"interaction.completed","interaction":{"id":"","status":"requires_action","object":"interaction"}}`,
+				)
+
+				return
+			}
+
+			var body struct {
+				Input []map[string]any `json:"input"`
+			}
+			if assert.NoError(t, json.Unmarshal(raw, &body)) {
+				mu.Lock()
+				secondIn = body.Input
+				mu.Unlock()
+			}
+
+			writeUltraSSE(w,
+				`{"event_type":"step.start","index":0,"step":{"type":"model_output"}}`,
+				`{"event_type":"step.delta","index":0,"delta":{"type":"text","text":"done"}}`,
+				`{"event_type":"step.stop","index":0}`,
+				`{"event_type":"interaction.completed","interaction":{"id":"int_2","status":"completed"}}`,
+			)
+		}))
+		t.Cleanup(backend.Close)
+
+		gw := newGoogleAIUltraGateway(t, platform.SystemClock{}, backend, newUltraAccounts())
+
+		turn1Body, err := json.Marshal(map[string]any{
+			"model": turn1Model,
+			"messages": []any{
+				map[string]any{"role": "user", "content": "What is in src/auth.py?"},
+			},
+			"tools": []any{map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name": "read_file",
+					"parameters": map[string]any{
+						"type":       "object",
+						"properties": map[string]any{"path": map[string]any{"type": "string"}},
+					},
+				},
+			}},
+		})
+		require.NoError(t, err)
+
+		res1 := postChat(t, gw, string(turn1Body))
+		require.Equal(t, http.StatusOK, res1.Code)
+
+		var completion struct {
+			Model   string `json:"model"`
+			Choices []struct {
+				Message map[string]any `json:"message"`
+			} `json:"choices"`
+		}
+		require.NoError(t, json.Unmarshal(res1.Body.Bytes(), &completion))
+		assert.Equal(t, turn1Model, completion.Model)
+		require.Len(t, completion.Choices, 1)
+
+		turn2Body, err := json.Marshal(map[string]any{
+			"model": turn2Model,
+			"messages": []any{
+				map[string]any{"role": "user", "content": "What is in src/auth.py?"},
+				completion.Choices[0].Message,
+				map[string]any{
+					"role":         "tool",
+					"tool_call_id": "call_14541487277061560791",
+					"name":         "read_file",
+					"content":      "ok",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		res2 := postChat(t, gw, string(turn2Body))
+		require.Equal(t, http.StatusOK, res2.Code)
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		return secondIn
+	}
+
+	t.Run("same model via provider-prefixed name replays signed thought", func(t *testing.T) {
+		t.Parallel()
+
+		steps := runReplay(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen",
+			"google-ai-ultra-subscription/gemini-4-hydrogen",
+		)
+		require.Len(t, steps, 4)
+		assert.Equal(t, "user_input", steps[0]["type"])
+		assert.Equal(t, map[string]any{
+			"type":      "thought",
+			"signature": validSig,
+		}, steps[1])
+		assert.Equal(t, map[string]any{
+			"type":      "function_call",
+			"id":        "call_14541487277061560791",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "src/auth.py"},
+		}, steps[2])
+		assert.Equal(t, "function_result", steps[3]["type"])
+	})
+
+	t.Run("same model via gateway alias replays signed thought", func(t *testing.T) {
+		t.Parallel()
+
+		steps := runReplay(t, "ultra-hydrogen", "ultra-hydrogen")
+		require.Len(t, steps, 4)
+		assert.Equal(t, "user_input", steps[0]["type"])
+		assert.Equal(t, map[string]any{
+			"type":      "thought",
+			"signature": validSig,
+		}, steps[1])
+		assert.Equal(t, map[string]any{
+			"type":      "function_call",
+			"id":        "call_14541487277061560791",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "src/auth.py"},
+		}, steps[2])
+		assert.Equal(t, "function_result", steps[3]["type"])
+	})
+
+	t.Run("cross-model switch does not replay cached signature from previous model", func(t *testing.T) {
+		t.Parallel()
+
+		steps := runReplay(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen",
+			"google-ai-ultra-subscription/gemini-4-carbon",
+		)
+		require.Len(t, steps, 3)
+		assert.Equal(t, "user_input", steps[0]["type"])
+		assert.Equal(t, map[string]any{
+			"type":      "function_call",
+			"id":        "call_14541487277061560791",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "src/auth.py"},
+			"signature": googleinteractions.SkipSignature,
+		}, steps[1])
+		assert.Equal(t, "function_result", steps[2]["type"])
+	})
+}
+
 func TestGoogleAIUltra429ThreeWayAndAccountWideCooldown(t *testing.T) {
 	t.Parallel()
 

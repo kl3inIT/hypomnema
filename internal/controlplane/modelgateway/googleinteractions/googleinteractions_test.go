@@ -303,8 +303,8 @@ func TestBuildRequest_ThoughtSignatureReplayAndSentinelFallback(t *testing.T) {
 
 	req, err := BuildRequest([]byte(chat), Options{
 		Model: "gemini-4-neon",
-		Signatures: func(callID string) string {
-			if callID == "call_2" {
+		Signatures: func(model, callID string) string {
+			if model == "gemini-4-neon" && callID == "call_2" {
 				return validCallSig
 			}
 
@@ -360,8 +360,8 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 
 	kept := map[string]string{}
 	stream := NewStream("chatcmpl-1", 1700000000, "gemini-4-hydrogen", Names{"mcp_read": "mcp.read"})
-	stream.KeepSignatures(func(callID, signature string) {
-		kept[callID] = signature
+	stream.KeepSignatures(func(model, callID, signature string) {
+		kept[model+":"+callID] = signature
 	})
 
 	events := []string{
@@ -398,34 +398,45 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 	assert.True(t, stream.Finished())
 	assert.Nil(t, stream.Failed())
 	assert.Equal(t, "int_abc", stream.InteractionID())
-	assert.Equal(t, map[string]string{"fc_1": "YWJjZGVm"}, kept)
+	assert.Equal(t, map[string]string{"gemini-4-hydrogen:fc_1": "YWJjZGVm"}, kept)
 
-	// Expect chunks: reasoning, text, tool start, args delta 1, args delta 2, finish, usage.
-	require.Len(t, chunks, 7)
+	// Expect chunks: reasoning, reasoning_details, text, tool start, args delta 1, args delta 2, finish, usage.
+	require.Len(t, chunks, 8)
 
 	// First chunk sets role: assistant and reasoning_content.
 	firstDelta := asMap(t, asMap(t, asSlice(t, chunks[0]["choices"])[0])["delta"])
 	assert.Equal(t, "assistant", firstDelta["role"])
 	assert.Equal(t, "Let me check.", firstDelta["reasoning_content"])
 
-	// Second chunk has content without repeating role.
-	secondDelta := asMap(t, asMap(t, asSlice(t, chunks[1]["choices"])[0])["delta"])
-	_, hasRole := secondDelta["role"]
-	assert.False(t, hasRole)
-	assert.Equal(t, "Reading file...", secondDelta["content"])
+	// Second chunk emits reasoning_details on step.stop with the accumulated signature.
+	detailsDelta := asMap(t, asMap(t, asSlice(t, chunks[1]["choices"])[0])["delta"])
+	assert.Equal(t, []any{map[string]any{
+		"type":      "reasoning.text",
+		"text":      "Let me check.",
+		"signature": "YWJjZGVm",
+		"format":    ReasoningDetailFormat,
+		"model":     "gemini-4-hydrogen",
+		"index":     float64(0),
+	}}, detailsDelta["reasoning_details"])
 
-	// Third chunk opens tool call with original un-sanitized name.
-	toolStartDelta := asMap(t, asMap(t, asSlice(t, chunks[2]["choices"])[0])["delta"])
+	// Third chunk has content without repeating role.
+	thirdDelta := asMap(t, asMap(t, asSlice(t, chunks[2]["choices"])[0])["delta"])
+	_, hasRole := thirdDelta["role"]
+	assert.False(t, hasRole)
+	assert.Equal(t, "Reading file...", thirdDelta["content"])
+
+	// Fourth chunk opens tool call with original un-sanitized name.
+	toolStartDelta := asMap(t, asMap(t, asSlice(t, chunks[3]["choices"])[0])["delta"])
 	tc0 := asMap(t, asSlice(t, toolStartDelta["tool_calls"])[0])
 	assert.Equal(t, "fc_1", tc0["id"])
 	assert.Equal(t, "mcp.read", asMap(t, tc0["function"])["name"])
 
 	// Finish chunk has finish_reason: tool_calls.
-	finishChoice := asMap(t, asSlice(t, chunks[5]["choices"])[0])
+	finishChoice := asMap(t, asSlice(t, chunks[6]["choices"])[0])
 	assert.Equal(t, "tool_calls", finishChoice["finish_reason"])
 
 	// Final usage chunk.
-	usageChunk := chunks[6]
+	usageChunk := chunks[7]
 	assert.Empty(t, usageChunk["choices"])
 	usage := asMap(t, usageChunk["usage"])
 	assert.InDelta(t, float64(1000), usage["prompt_tokens"], 1e-9)
@@ -443,6 +454,14 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 	msg := asMap(t, choice["message"])
 	assert.Equal(t, "Reading file...", msg["content"])
 	assert.Equal(t, "Let me check.", msg["reasoning_content"])
+	assert.Equal(t, []any{map[string]any{
+		"type":      "reasoning.text",
+		"text":      "Let me check.",
+		"signature": "YWJjZGVm",
+		"format":    ReasoningDetailFormat,
+		"model":     "gemini-4-hydrogen",
+		"index":     float64(0),
+	}}, msg["reasoning_details"])
 	toolCalls := asSlice(t, msg["tool_calls"])
 	require.Len(t, toolCalls, 1)
 	fn := asMap(t, asMap(t, toolCalls[0])["function"])
@@ -450,6 +469,278 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 	fnArgs, ok := fn["arguments"].(string)
 	require.True(t, ok)
 	assert.JSONEq(t, `{"path":"main.go"}`, fnArgs)
+}
+
+func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
+	t.Parallel()
+
+	// Recorded Interactions SSE payloads from omp (can1357/oh-my-pi @ 925afcc839,
+	// packages/ai/test/google-interactions.test.ts:13-14,45-99), captured from the
+	// live per-user quota endpoint with truncated valid-base64 signatures.
+	const (
+		sigCall    = "Et4CCtsCAWkUfROH5SxXBgsP"
+		sigSummary = "Es8KCswKAWkUfRNkTU24eSaE"
+	)
+
+	toolCallTurn := []string{
+		`{"interaction":{"id":"","status":"in_progress","object":"interaction","model":"gemini-4-hydrogen"},"event_type":"interaction.created"}`,
+		`{"interaction_id":"","status":"in_progress","event_type":"interaction.status_update"}`,
+		`{"index":0,"step":{"type":"thought"},"event_type":"step.start"}`,
+		`{"index":0,"delta":{"signature":"` + sigCall + `","type":"thought_signature"},"event_type":"step.delta"}`,
+		`{"index":0,"event_type":"step.stop"}`,
+		`{"index":1,"step":{"id":"call_14541487277061560791","type":"function_call","name":"read_file","arguments":{}},"event_type":"step.start"}`,
+		`{"index":1,"delta":{"arguments":"{\"path\":\"src/auth.py\"}","type":"arguments_delta"},"event_type":"step.delta"}`,
+		`{"index":1,"event_type":"step.stop"}`,
+		`{"interaction":{"id":"","status":"requires_action","usage":{"total_tokens":184,"total_input_tokens":110,"total_cached_tokens":0,"total_output_tokens":26,"total_thought_tokens":48},"object":"interaction"},"event_type":"interaction.completed"}`,
+		`[DONE]`,
+	}
+
+	summaryTurn := []string{
+		`{"interaction":{"id":"","status":"in_progress","object":"interaction","model":"gemini-4-hydrogen"},"event_type":"interaction.created"}`,
+		`{"index":0,"step":{"type":"thought"},"event_type":"step.start"}`,
+		`{"index":0,"delta":{"content":{"text":"**Listing Prime Numbers**\n\n","type":"text"},"type":"thought_summary"},"event_type":"step.delta"}`,
+		`{"index":0,"delta":{"signature":"` + sigSummary + `","type":"thought_signature"},"event_type":"step.delta"}`,
+		`{"index":0,"event_type":"step.stop"}`,
+		`{"index":1,"step":{"type":"model_output"},"event_type":"step.start"}`,
+		`{"index":1,"delta":{"text":"17","type":"text"},"event_type":"step.delta"}`,
+		`{"index":1,"event_type":"step.stop"}`,
+		`{"interaction":{"id":"","status":"completed","usage":{"total_tokens":602,"total_input_tokens":50,"total_cached_tokens":20,"total_output_tokens":6,"total_thought_tokens":546},"object":"interaction"},"event_type":"interaction.completed"}`,
+		`[DONE]`,
+	}
+
+	runTurn1 := func(
+		t *testing.T, clientModel, upstreamModel string, frames []string,
+	) (assistantMsg map[string]any, kept map[string]string, streamedDetails []any) {
+		t.Helper()
+
+		kept = map[string]string{}
+		stream := NewStream("chatcmpl-replay", 1700000000, clientModel, nil)
+		if upstreamModel != "" {
+			stream.WithUpstreamModel(upstreamModel)
+		}
+
+		stream.KeepSignatures(func(model, callID, signature string) {
+			kept[model+":"+callID] = signature
+		})
+
+		for _, frame := range frames {
+			for _, rawChunk := range stream.Event([]byte(frame)) {
+				var chunk map[string]any
+				require.NoError(t, json.Unmarshal(rawChunk, &chunk))
+
+				choices := asSlice(t, chunk["choices"])
+				if len(choices) == 0 {
+					continue
+				}
+
+				delta := asMap(t, asMap(t, choices[0])["delta"])
+				if details, ok := delta["reasoning_details"]; ok {
+					streamedDetails = append(streamedDetails, asSlice(t, details)...)
+				}
+			}
+		}
+
+		require.True(t, stream.Finished())
+		require.Nil(t, stream.Failed())
+
+		var completion map[string]any
+		require.NoError(t, json.Unmarshal(stream.Completion(), &completion))
+
+		choice := asMap(t, asSlice(t, completion["choices"])[0])
+
+		return asMap(t, choice["message"]), kept, streamedDetails
+	}
+
+	t.Run("tool call turn replays user_input thought(signed) function_call function_result", func(t *testing.T) {
+		t.Parallel()
+
+		assistantMsg, kept, streamedDetails := runTurn1(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen", "gemini-4-hydrogen", toolCallTurn)
+		assert.Len(t, streamedDetails, 1, "SSE stream must emit reasoning_details for signed thought")
+
+		turn2Chat, err := json.Marshal(map[string]any{
+			"messages": []any{
+				map[string]any{"role": "user", "content": "What is in src/auth.py?"},
+				assistantMsg,
+				map[string]any{
+					"role":         "tool",
+					"tool_call_id": "call_14541487277061560791",
+					"name":         "read_file",
+					"content":      "ok",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		req, err := BuildRequest(turn2Chat, Options{
+			Model: "gemini-4-hydrogen",
+			Signatures: func(model, callID string) string {
+				return kept[model+":"+callID]
+			},
+		})
+		require.NoError(t, err)
+
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(req.Body, &body))
+
+		steps := asSlice(t, body["input"])
+		require.Len(t, steps, 4)
+
+		assert.Equal(t, map[string]any{
+			"type":    "user_input",
+			"content": []any{map[string]any{"type": "text", "text": "What is in src/auth.py?"}},
+		}, steps[0])
+		assert.Equal(t, map[string]any{
+			"type":      "thought",
+			"signature": sigCall,
+		}, steps[1])
+		assert.Equal(t, map[string]any{
+			"type":      "function_call",
+			"id":        "call_14541487277061560791",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "src/auth.py"},
+		}, steps[2])
+		assert.Equal(t, map[string]any{
+			"type":     "function_result",
+			"call_id":  "call_14541487277061560791",
+			"name":     "read_file",
+			"result":   "ok",
+			"is_error": false,
+		}, steps[3])
+	})
+
+	t.Run("text-only turn replays user_input thought(signed, summary) model_output user_input", func(t *testing.T) {
+		t.Parallel()
+
+		assistantMsg, _, streamedDetails := runTurn1(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen", "gemini-4-hydrogen", summaryTurn)
+		assert.Len(t, streamedDetails, 1, "SSE stream must emit reasoning_details for signed thought")
+
+		turn2Chat, err := json.Marshal(map[string]any{
+			"messages": []any{
+				map[string]any{"role": "user", "content": "What is the 7th prime?"},
+				assistantMsg,
+				map[string]any{"role": "user", "content": "And the 8th?"},
+			},
+		})
+		require.NoError(t, err)
+
+		req, err := BuildRequest(turn2Chat, Options{Model: "gemini-4-hydrogen"})
+		require.NoError(t, err)
+
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(req.Body, &body))
+
+		steps := asSlice(t, body["input"])
+		require.Len(t, steps, 4)
+
+		assert.Equal(t, "user_input", asMap(t, steps[0])["type"])
+		assert.Equal(t, map[string]any{
+			"type":      "thought",
+			"signature": sigSummary,
+			"summary":   []any{map[string]any{"type": "text", "text": "**Listing Prime Numbers**\n\n"}},
+		}, steps[1])
+		assert.Equal(t, map[string]any{
+			"type":    "model_output",
+			"content": []any{map[string]any{"type": "text", "text": "17"}},
+		}, steps[2])
+		assert.Equal(t, "user_input", asMap(t, steps[3])["type"])
+	})
+
+	t.Run("signature from another model is not replayed", func(t *testing.T) {
+		t.Parallel()
+
+		assistantMsg, kept, _ := runTurn1(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen", "gemini-4-hydrogen", toolCallTurn)
+
+		turn2Chat, err := json.Marshal(map[string]any{
+			"messages": []any{
+				map[string]any{"role": "user", "content": "What is in src/auth.py?"},
+				assistantMsg,
+				map[string]any{
+					"role":         "tool",
+					"tool_call_id": "call_14541487277061560791",
+					"name":         "read_file",
+					"content":      "ok",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		req, err := BuildRequest(turn2Chat, Options{
+			Model: "gemini-4-carbon",
+			Signatures: func(model, callID string) string {
+				return kept[model+":"+callID]
+			},
+		})
+		require.NoError(t, err)
+
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(req.Body, &body))
+
+		steps := asSlice(t, body["input"])
+		require.Len(t, steps, 3)
+		assert.Equal(t, "user_input", asMap(t, steps[0])["type"])
+		assert.Equal(t, map[string]any{
+			"type":      "function_call",
+			"id":        "call_14541487277061560791",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "src/auth.py"},
+			"signature": SkipSignature,
+		}, steps[1])
+		assert.Equal(t, "function_result", asMap(t, steps[2])["type"])
+	})
+
+	t.Run("unsigned thought is not sent as signed", func(t *testing.T) {
+		t.Parallel()
+
+		unsignedTurn := []string{
+			`{"interaction":{"id":"","status":"in_progress","object":"interaction","model":"gemini-4-hydrogen"},"event_type":"interaction.created"}`,
+			`{"index":0,"step":{"type":"thought"},"event_type":"step.start"}`,
+			`{"index":0,"delta":{"content":{"text":"Thinking without signature","type":"text"},"type":"thought_summary"},"event_type":"step.delta"}`,
+			`{"index":0,"event_type":"step.stop"}`,
+			`{"index":1,"step":{"id":"call_unsigned","type":"function_call","name":"read_file","arguments":{}},"event_type":"step.start"}`,
+			`{"index":1,"delta":{"arguments":"{\"path\":\"a.go\"}","type":"arguments_delta"},"event_type":"step.delta"}`,
+			`{"index":1,"event_type":"step.stop"}`,
+			`{"interaction":{"id":"","status":"requires_action","object":"interaction"},"event_type":"interaction.completed"}`,
+			`[DONE]`,
+		}
+
+		assistantMsg, _, streamedDetails := runTurn1(t, "gemini-4-hydrogen", "", unsignedTurn)
+		assert.Empty(t, streamedDetails)
+
+		turn2Chat, err := json.Marshal(map[string]any{
+			"messages": []any{
+				map[string]any{"role": "user", "content": "Read a.go"},
+				assistantMsg,
+				map[string]any{
+					"role":         "tool",
+					"tool_call_id": "call_unsigned",
+					"name":         "read_file",
+					"content":      "ok",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		req, err := BuildRequest(turn2Chat, Options{Model: "gemini-4-hydrogen"})
+		require.NoError(t, err)
+
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(req.Body, &body))
+
+		steps := asSlice(t, body["input"])
+		require.Len(t, steps, 3)
+		assert.Equal(t, "user_input", asMap(t, steps[0])["type"])
+		assert.Equal(t, map[string]any{
+			"type":      "function_call",
+			"id":        "call_unsigned",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "a.go"},
+			"signature": SkipSignature,
+		}, steps[1])
+		assert.Equal(t, "function_result", asMap(t, steps[2])["type"])
+	})
 }
 
 func TestStream_IncompleteAndErrors(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/googleinteractions"
@@ -103,6 +104,23 @@ func newGoogleAIUltraState(userAgent string, now func() time.Time) *googleAIUltr
 	}
 }
 
+func ultraSignatureKey(model, callID string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" || callID == "" {
+		return ""
+	}
+
+	return m + "\x00" + callID
+}
+
+func (u *googleAIUltraState) keepSignature(model, callID, signature string) {
+	u.signatures.Keep(ultraSignatureKey(model, callID), signature)
+}
+
+func (u *googleAIUltraState) signature(model, callID string) string {
+	return u.signatures.Signature(ultraSignatureKey(model, callID))
+}
+
 // googleAIUltraSubscription serves chat from Google's Interactions API.
 type googleAIUltraSubscription struct{}
 
@@ -135,7 +153,7 @@ func (s *Server) googleAIUltraAttempt(
 
 	built, err := googleinteractions.BuildRequest(call.req.raw, googleinteractions.Options{
 		Model:      model,
-		Signatures: s.googleAIUltra.signatures.Signature,
+		Signatures: s.googleAIUltra.signature,
 	})
 	if err != nil {
 		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
@@ -228,8 +246,9 @@ func (s *Server) googleAIUltraTranslate(
 ) (*http.Response, error) {
 	s.readQuota(ctx, token.AccountID)
 
-	stream := googleinteractions.NewStream(s.svc.newID("chatcmpl"), s.svc.clock.Now().Unix(), call.model, built.Names)
-	stream.KeepSignatures(s.googleAIUltra.signatures.Keep)
+	stream := googleinteractions.NewStream(s.svc.newID("chatcmpl"), s.svc.clock.Now().Unix(), call.model, built.Names).
+		WithUpstreamModel(call.upstream.Model)
+	stream.KeepSignatures(s.googleAIUltra.keepSignature)
 
 	return s.translated(ctx, call, resp, translation{
 		event:      stream.Event,
