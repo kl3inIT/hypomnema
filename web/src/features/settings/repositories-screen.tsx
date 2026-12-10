@@ -243,7 +243,7 @@ function RepoRow({ repo }: { repo: Repo }) {
       </ItemMedia>
       <ItemContent>
         <ItemTitle>
-          {repo.name}
+          <span className="min-w-0 break-all">{repo.name}</span>
           <Badge variant="outline">{repo.ssh_url ? "SSH" : "HTTPS"}</Badge>
           {!repo.review_status && <Badge variant="secondary">Review status off</Badge>}
           {repo.merge_outside_on_correct && (

@@ -1665,6 +1665,14 @@ type SubscriptionLimitReading struct {
 	ReadAt      int64
 }
 
+type SubscriptionPin struct {
+	Runtime   string
+	Kind      string
+	PinKey    string
+	AccountID string
+	UsedAt    int64
+}
+
 type Task struct {
 	ID                string
 	RunID             string

@@ -407,9 +407,10 @@ func TestAClaudeSessionDetoursWhileItsHomeCools(t *testing.T) {
 }
 
 // Scenario: an account whose vendor says a tenth of its quota or less is left
-// is kept in reserve. A session leaves it for an account that has more, though
-// it is the session's home; it still serves when no other can; and once the
-// reading is too old to trust, it is used as any other again.
+// is kept in reserve. A new conversation goes to an account that has more, though
+// it hashes to the reserve; the reserve still serves when no other can; and once
+// the reading is too old to trust, it is used as any other again. A warm
+// conversation stays on it (issue #2547, TestAnAccountInReserveKeepsItsWarmConversation).
 func TestAClaudeAccountNearItsQuotaIsUsedLast(t *testing.T) {
 	t.Parallel()
 
@@ -422,20 +423,24 @@ func TestAClaudeAccountNearItsQuotaIsUsedLast(t *testing.T) {
 		other = ids[1]
 	}
 
+	w.clock.advance(claudeCold)
 	w.subs.NoteQuota(home, 0.05)
 
-	assert.Equal(t, other, w.account("conversation-1"), "the session moves to the account with quota left")
+	assert.Equal(t, other, w.account("conversation-1"), "the cold session goes to the account with quota left")
 	assert.Equal(t, other, w.account(""), "a request with no session takes it too")
 	assert.Equal(t, other, w.account(""), "every time")
-	assert.Equal(t, home, w.account("conversation-1", other), "the reserve serves when the other cannot")
+	assert.Equal(t, home, w.account("conversation-2", other), "the reserve serves when the other cannot")
 
 	require.NoError(t, w.subs.CoolDown(t.Context(), "claude", other, w.clock.Now().Add(10*time.Minute), "rate_limit",
 		"test"))
-	assert.Equal(t, home, w.account("conversation-1"), "and while the other cools down")
+	assert.Equal(t, home, w.account("conversation-3"), "and while the other cools down")
 
-	w.clock.advance(31 * time.Minute)
+	w.clock.advance(claudeCold)
 	assert.Equal(t, home, w.account("conversation-1"), "an old reading is not trusted: the session is home again")
 }
+
+// claudeCold is past the hour a Claude conversation's cache is held warm.
+const claudeCold = 61 * time.Minute
 
 // Scenario: a session's home keeps the session while it has quota left, and an
 // account no reading was taken of is used: only a known, nearly used up

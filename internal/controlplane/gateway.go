@@ -69,6 +69,32 @@ func gatewayLimitReadings(gateway *modelgateway.Service) subscription.LimitReadi
 	}
 }
 
+// gatewayPins keeps the subscriptions' pins of conversations in the gateway's store (issue #2547), as
+// gatewayLimitReadings keeps their limits, without coupling the two packages.
+type gatewayPins struct{ gateway *modelgateway.Service }
+
+func (g gatewayPins) LoadPins(ctx context.Context) ([]subscription.StoredPin, error) {
+	pins, err := g.gateway.SubscriptionPins(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]subscription.StoredPin, 0, len(pins))
+	for _, p := range pins {
+		out = append(out, subscription.StoredPin(p))
+	}
+
+	return out, nil
+}
+
+func (g gatewayPins) SavePin(ctx context.Context, p subscription.StoredPin) error {
+	return g.gateway.SaveSubscriptionPin(ctx, modelgateway.SubscriptionPin(p))
+}
+
+func (g gatewayPins) ForgetPins(ctx context.Context, kind string, before time.Time) error {
+	return g.gateway.ForgetSubscriptionPins(ctx, kind, before)
+}
+
 // gatewayAccounts gives the gateway's built-in providers the accounts logged
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
@@ -97,6 +123,10 @@ func (g gatewayAccounts) TokenFor(
 func keyAccounts(ctx context.Context) context.Context {
 	if modelgateway.FreeModel(ctx) {
 		ctx = subscription.WithFreeModel(ctx)
+	}
+
+	if prefix := modelgateway.ConversationPrefix(ctx); len(prefix) > 0 {
+		ctx = subscription.WithPrefix(ctx, prefix)
 	}
 
 	if ids, ok := modelgateway.KeyAccounts(ctx); ok {
