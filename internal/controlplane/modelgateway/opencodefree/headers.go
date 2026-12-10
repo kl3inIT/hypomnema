@@ -23,6 +23,10 @@ const (
 	// path kept (OmniRoute opencodeRelay.ts freeTierDispatchBase and opencodeFreeTierContract.ts:248
 	// FREE_TIER_INFERENCE_BASE_URL).
 	Path = "/inference/v1/chat/completions"
+	// ResponsesPath is where a model served on the Responses wire is sent (issue #2580): the model's own base_url in
+	// OpenCode's public list, https://opencode.ai/inference/openai/v1 (OpenCode packages/ai/script/catalog.ts:23,
+	// 9router-go provider_opencode.go opencodeInferenceBase), under the relay's origin like Path.
+	ResponsesPath = "/inference/openai/v1/responses"
 
 	// client and project are the CLI's x-opencode-client and x-opencode-project (OmniRoute
 	// utils/opencodeHeaders.ts resolveOpencodeCliDefaults, 9Router opencode-zen.js:280-281).

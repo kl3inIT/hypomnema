@@ -36,10 +36,20 @@ const freeList = `{"object":"list","data":[
   "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
  {"id":"jev-1.13-free","type":"decision","api":{"systemone":{}},
   "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
- {"id":"muse-free","type":"chat","api":{"responses":{}},
+ {"id":"muse-ember-1.1-free","name":"Muse Ember 1.1 Free","type":"chat",
+  "api":{"responses":{"base_url":"https://opencode.ai/inference/openai/v1"}},
+  "limit":{"context":1048576,"output":270000},"cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+ {"id":"both-free","type":"chat","api":{"responses":{},"chat-completions":{}},
+  "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+ {"id":"muse-spark-1.3","type":"chat","api":{"responses":{}},
+  "cost":{"text":{"input":{"price":1.25},"output":{"price":4.25}}}},
+ {"id":"claude-free","type":"chat","api":{"messages":{}},
   "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
  {"id":"unpriced","type":"chat","api":{"chat-completions":{}}}
 ]}`
+
+// servedFreeIDs are the models of freeList the relay serves.
+var servedFreeIDs = []string{"big-pickle", "both-free", "free-nolimit", "hy4-flash-free", "muse-ember-1.1-free"}
 
 // publicList stands in for opencode.ai: it answers the list and keeps what each request carried.
 type publicList struct {
@@ -74,9 +84,10 @@ func (p *publicList) serve(t *testing.T) string {
 }
 
 // Scenario: issue #1706, decision 2. OpenCode Free's models are those of OpenCode's public list, read with no key,
-// that are chat models on the chat completions wire, priced 0 in and out and not deprecated: a paid model, one free
-// only one way, a deprecated one, jev-1.13-free on systemone (issue #1216), one on Responses and one with no price
-// are left out.
+// that are chat models on the chat completions or Responses wire (issue #2580: muse-ember-1.1-free is on Responses
+// alone; a model on both is kept on chat), priced 0 in and out and not deprecated: a paid model, one free only one
+// way, a deprecated one, jev-1.13-free on systemone (issue #1216), a free one on Messages and one with no price are
+// left out.
 func TestOpenCodeFreeListsTheFreeChatModels(t *testing.T) {
 	t.Parallel()
 
@@ -87,8 +98,13 @@ func TestOpenCodeFreeListsTheFreeChatModels(t *testing.T) {
 
 	assert.Equal(t, []ServedModel{
 		{Name: "big-pickle", Remaining: -1, Window: 200000, Output: 32000, Wire: WireChat, Free: true},
+		{Name: "both-free", Remaining: -1, Wire: WireChat, Free: true},
 		{Name: "free-nolimit", Remaining: -1, Wire: WireChat, Free: true},
 		{Name: "hy4-flash-free", Remaining: -1, Window: 1048576, Output: 65536, Wire: WireChat, Free: true},
+		{
+			Name: "muse-ember-1.1-free", Remaining: -1, Window: 1048576, Output: 270000, Wire: WireResponses, Free: true,
+			DisplayName: "Muse Ember 1.1 Free",
+		},
 	}, models)
 	assert.Equal(t, []string{"/zen/v1/models"}, list.paths)
 	assert.Empty(t, list.headers[0].Get("Authorization"), "the list is public: no key is sent")
@@ -149,6 +165,33 @@ func TestOpenCodeFreeGivesTheWindowItsListGives(t *testing.T) {
 	assert.False(t, ok, "a paid model is not OpenCode Free's")
 }
 
+// Scenario: issue #2580. The gateway asks which wire a free model is served on: Responses for muse-ember-1.1-free,
+// chat for one on both, nothing for a paid one, a free one on Messages, or before any read.
+func TestOpenCodeFreeGivesTheWireItsListGives(t *testing.T) {
+	t.Parallel()
+
+	free := NewOpenCodeFree((&publicList{body: freeList}).serve(t))
+
+	_, ok := free.ServedWire(t.Context(), "muse-ember-1.1-free")
+	assert.False(t, ok, "nothing is known before the list is read")
+
+	_, err := free.Models(t.Context())
+	require.NoError(t, err)
+
+	for model, want := range map[string]string{
+		"muse-ember-1.1-free": WireResponses, "big-pickle": WireChat, "both-free": WireChat,
+	} {
+		wire, ok := free.ServedWire(t.Context(), model)
+		assert.True(t, ok, model)
+		assert.Equal(t, want, wire, model)
+	}
+
+	for _, model := range []string{"muse-spark-1.3", "claude-free", "old-free", "jev-1.13-free", "nobody"} {
+		_, ok := free.ServedWire(t.Context(), model)
+		assert.False(t, ok, model)
+	}
+}
+
 // paidOnly is OpenCode's public list on a day the free tier gives nothing: an answer, with no free chat model in it.
 const paidOnly = `{"object":"list","data":[{"id":"glm-5.3","type":"chat","api":{"chat-completions":{}},
   "cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}]}`
@@ -188,20 +231,20 @@ func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 		WithFreeModels(NewOpenCodeFree(list.serve(t)).Models)
 
 	v.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "free-nolimit", "hy4-flash-free"}, models(),
+	assert.ElementsMatch(t, servedFreeIDs, models(),
 		"the list is the free tier's now, though a Bot used iceman-free")
 
 	list.mu.Lock()
 	list.status, list.body = http.StatusBadGateway, `{"error":"down"}`
 	list.mu.Unlock()
 	v.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "free-nolimit", "hy4-flash-free"}, models(),
+	assert.ElementsMatch(t, servedFreeIDs, models(),
 		"an unread list changes nothing")
 
 	failing := NewVendorModels(fakeServed{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
 		WithFreeModels(func(context.Context) ([]ServedModel, error) { return nil, errors.New("offline") })
 	failing.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "free-nolimit", "hy4-flash-free"}, models())
+	assert.ElementsMatch(t, servedFreeIDs, models())
 
 	list.mu.Lock()
 	list.status, list.body = http.StatusOK, paidOnly
