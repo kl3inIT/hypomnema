@@ -1,5 +1,15 @@
 import { Link } from "@tanstack/react-router"
-import { Clapperboard, Film, Globe, Search, Smartphone, Sparkles } from "lucide-react"
+import {
+  CircleAlert,
+  Clapperboard,
+  Film,
+  Globe,
+  LayoutGrid,
+  Rows3,
+  Search,
+  Smartphone,
+  Sparkles,
+} from "lucide-react"
 import { useDeferredValue, useState } from "react"
 
 import type { StudioItem } from "@/api/generated/types.gen"
@@ -7,6 +17,14 @@ import { PageHeader, PageHeading } from "@/components/page-header"
 import { TableSkeleton } from "@/components/screen-skeleton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -19,6 +37,7 @@ import {
 } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clock, sourceName } from "@/features/takes/take-state"
+import { errorText } from "@/lib/server-error"
 import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
@@ -93,20 +112,22 @@ export function StudioScreen() {
               Make a video
             </Button>
           )}
-          <fieldset className="m-0 inline-flex gap-0.5 rounded-lg border border-solid bg-muted p-0.5">
-            <legend className="sr-only">Layout</legend>
-            {(["grid", "table"] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={layout === l}
-                onClick={() => choose(l)}
-                className="rounded-md px-2.5 py-1 text-xs text-muted-foreground capitalize aria-pressed:bg-foreground/9 aria-pressed:text-foreground"
-              >
-                {l}
-              </button>
-            ))}
-          </fieldset>
+          <ToggleGroup
+            aria-label="Layout"
+            value={[layout]}
+            onValueChange={(next: string[]) => next[0] && choose(next[0] as Layout)}
+            variant="outline"
+            size="sm"
+          >
+            <ToggleGroupItem value="grid">
+              <LayoutGrid />
+              Grid
+            </ToggleGroupItem>
+            <ToggleGroupItem value="table">
+              <Rows3 />
+              Table
+            </ToggleGroupItem>
+          </ToggleGroup>
         </PageHeading>
         <div className="mb-4 flex flex-col gap-3">
           <InputGroup>
@@ -157,29 +178,60 @@ export function StudioScreen() {
           </div>
         </div>
         {studio.error ? (
-          <p className="py-10 text-center text-sm text-destructive">
-            The Studio could not be read.
-          </p>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleAlert />
+              </EmptyMedia>
+              <EmptyTitle>The Studio could not be read</EmptyTitle>
+              <EmptyDescription>{errorText(studio.error)}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : studio.isPending ? (
           <TableSkeleton rows={5} columns={6} />
         ) : items.length === 0 ? (
           kind === "generated" && group === undefined && q === "" ? (
-            <div className="mx-auto flex max-w-sm flex-col items-center gap-4 py-16 text-center text-sm text-muted-foreground">
-              <p>
-                No generated videos yet. Make one from a prompt here; when a Bot, or hypomnema video
-                generate, asks for one, it shows here too while it is made.
-              </p>
-              <Button onClick={() => setMaking(true)}>
-                <Sparkles />
-                Make a video
-              </Button>
-            </div>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Sparkles />
+                </EmptyMedia>
+                <EmptyTitle>No generated videos yet</EmptyTitle>
+                <EmptyDescription>
+                  Make one from a prompt here; when a Bot, or hypomnema video generate, asks for
+                  one, it shows here too while it is made.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button onClick={() => setMaking(true)}>
+                  <Sparkles />
+                  Make a video
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : filtered ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Search />
+                </EmptyMedia>
+                <EmptyTitle>Nothing matches</EmptyTitle>
+                <EmptyDescription>Change the search, the kind or the state.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : (
-            <p className="mx-auto max-w-sm py-16 text-center text-sm text-muted-foreground">
-              {filtered
-                ? "Nothing matches."
-                : "Nothing yet. When an agent films the phone or a page of the browser with its video tools, the take shows here."}
-            </p>
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Clapperboard />
+                </EmptyMedia>
+                <EmptyTitle>Nothing yet</EmptyTitle>
+                <EmptyDescription>
+                  When an agent films the phone or a page of the browser with its video tools, the
+                  take shows here.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           )
         ) : layout === "table" ? (
           <StudioTable items={items} />
