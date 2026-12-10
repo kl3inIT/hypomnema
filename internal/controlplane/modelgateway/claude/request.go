@@ -48,6 +48,8 @@ type Options struct {
 	// body is the translation alone, for a Messages API that is not a Claude
 	// subscription (OpenCode Go, issue #854).
 	Plain bool
+	// Betas is the caller's anthropic-beta header, forwarded beside the gateway's own (issue #2528).
+	Betas string
 }
 
 // Request is a Messages body with what is needed to read its answer.

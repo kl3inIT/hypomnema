@@ -48,6 +48,9 @@ type Tokens struct {
 	CacheWrite   int64
 	CacheWrite1h int64
 	Reasoning    int64
+	// ThinkingDropped counts the earlier thinking blocks Claude left unread because the history before them changed
+	// (its input_transformations' thinking_dropped entries; issue #2528).
+	ThinkingDropped int64
 	// Estimated says the provider reported none and the counts are bytes
 	// divided by four, as 9router-go estimates
 	// (internal/handlers/chat/usage.go): a rough size, not a bill.
