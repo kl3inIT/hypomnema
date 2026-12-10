@@ -41,6 +41,7 @@ const (
 type openStep struct {
 	kind      openStepKind
 	signature string
+	summary   strings.Builder
 	callIndex int
 }
 
@@ -62,17 +63,18 @@ type Stream struct {
 	names         Names
 	interactionID string
 
-	roleSent      bool
-	open          map[int]*openStep
-	calls         []*streamedToolCall
-	usedCallIDs   map[string]bool
-	content       strings.Builder
-	reasoning     strings.Builder
-	finish        string
-	usage         *Usage
-	failure       *Failure
-	keep          func(callID, signature string)
-	lastSignature string
+	roleSent         bool
+	open             map[int]*openStep
+	calls            []*streamedToolCall
+	usedCallIDs      map[string]bool
+	content          strings.Builder
+	reasoning        strings.Builder
+	reasoningDetails []reasoningDetail
+	finish           string
+	usage            *Usage
+	failure          *Failure
+	keep             func(callID, signature string)
+	lastSignature    string
 }
 
 // NewStream returns a translator for one Interactions API stream.
@@ -201,9 +203,7 @@ func (s *Stream) Event(data []byte) [][]byte {
 			return nil
 		}
 
-		s.handleStop(*ev.Index)
-
-		return nil
+		return s.handleStop(*ev.Index)
 	case "interaction.completed":
 		return s.handleCompleted(ev)
 	case "error":
@@ -234,6 +234,7 @@ func (s *Stream) handleStart(index int, step *streamedStep) [][]byte {
 
 		for _, part := range step.Summary {
 			if part.Text != "" {
+				open.summary.WriteString(part.Text)
 				s.reasoning.WriteString(part.Text)
 				out = append(out, s.chunk(object{"reasoning_content": part.Text}, ""))
 			}
@@ -347,6 +348,7 @@ func (s *Stream) handleDelta(index int, delta *streamedDelta) [][]byte {
 	switch delta.Type {
 	case "thought_summary":
 		if open.kind == stepThought && delta.Content != nil && delta.Content.Text != "" {
+			open.summary.WriteString(delta.Content.Text)
 			s.reasoning.WriteString(delta.Content.Text)
 			out = append(out, s.chunk(object{"reasoning_content": delta.Content.Text}, ""))
 		}
@@ -393,22 +395,47 @@ func inferStepType(deltaType string) string {
 	}
 }
 
-func (s *Stream) handleStop(index int) {
+func (s *Stream) handleStop(index int) [][]byte {
 	open, exists := s.open[index]
 	if !exists {
-		return
+		return nil
 	}
 
 	delete(s.open, index)
 
-	if open.kind == stepCall {
+	switch open.kind {
+	case stepThought:
+		return s.finalizeThought(open)
+	case stepText:
+		return nil
+	case stepCall:
 		s.finalizeCall(s.calls[open.callIndex])
 	}
+
+	return nil
 }
 
-func (s *Stream) closeAll() {
+func (s *Stream) finalizeThought(step *openStep) [][]byte {
+	if !IsValidThoughtSignature(step.signature) {
+		return nil
+	}
+
+	detail := reasoningDetail{
+		Type:      "reasoning.text",
+		Text:      step.summary.String(),
+		Signature: step.signature,
+		Format:    ReasoningDetailFormat,
+		Model:     s.model,
+		Index:     len(s.reasoningDetails),
+	}
+	s.reasoningDetails = append(s.reasoningDetails, detail)
+
+	return [][]byte{s.chunk(object{"reasoning_details": []reasoningDetail{detail}}, "")}
+}
+
+func (s *Stream) closeAll() [][]byte {
 	if len(s.open) == 0 {
-		return
+		return nil
 	}
 
 	indices := make([]int, 0, len(s.open))
@@ -418,9 +445,12 @@ func (s *Stream) closeAll() {
 
 	slices.Sort(indices)
 
+	var out [][]byte
 	for _, idx := range indices {
-		s.handleStop(idx)
+		out = append(out, s.handleStop(idx)...)
 	}
+
+	return out
 }
 
 func (s *Stream) finalizeCall(call *streamedToolCall) {
@@ -444,7 +474,7 @@ func (s *Stream) finalizeCall(call *streamedToolCall) {
 }
 
 func (s *Stream) handleCompleted(ev sseEvent) [][]byte {
-	s.closeAll()
+	out := s.closeAll()
 
 	if ev.Interaction == nil {
 		s.failure = &Failure{
@@ -509,8 +539,6 @@ func (s *Stream) handleCompleted(ev sseEvent) [][]byte {
 	for _, call := range s.calls {
 		s.finalizeCall(call)
 	}
-
-	var out [][]byte
 
 	out = append(out, s.chunk(object{}, s.finish))
 
@@ -583,6 +611,10 @@ func (s *Stream) Completion() []byte {
 
 	if s.reasoning.Len() > 0 {
 		message["reasoning_content"] = s.reasoning.String()
+	}
+
+	if len(s.reasoningDetails) > 0 {
+		message["reasoning_details"] = s.reasoningDetails
 	}
 
 	if len(s.calls) > 0 {

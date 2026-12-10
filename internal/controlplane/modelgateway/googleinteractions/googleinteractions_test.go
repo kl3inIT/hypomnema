@@ -400,32 +400,43 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 	assert.Equal(t, "int_abc", stream.InteractionID())
 	assert.Equal(t, map[string]string{"fc_1": "YWJjZGVm"}, kept)
 
-	// Expect chunks: reasoning, text, tool start, args delta 1, args delta 2, finish, usage.
-	require.Len(t, chunks, 7)
+	// Expect chunks: reasoning, reasoning_details, text, tool start, args delta 1, args delta 2, finish, usage.
+	require.Len(t, chunks, 8)
 
 	// First chunk sets role: assistant and reasoning_content.
 	firstDelta := asMap(t, asMap(t, asSlice(t, chunks[0]["choices"])[0])["delta"])
 	assert.Equal(t, "assistant", firstDelta["role"])
 	assert.Equal(t, "Let me check.", firstDelta["reasoning_content"])
 
-	// Second chunk has content without repeating role.
-	secondDelta := asMap(t, asMap(t, asSlice(t, chunks[1]["choices"])[0])["delta"])
-	_, hasRole := secondDelta["role"]
-	assert.False(t, hasRole)
-	assert.Equal(t, "Reading file...", secondDelta["content"])
+	// Second chunk emits reasoning_details on step.stop with the accumulated signature.
+	detailsDelta := asMap(t, asMap(t, asSlice(t, chunks[1]["choices"])[0])["delta"])
+	assert.Equal(t, []any{map[string]any{
+		"type":      "reasoning.text",
+		"text":      "Let me check.",
+		"signature": "YWJjZGVm",
+		"format":    ReasoningDetailFormat,
+		"model":     "gemini-4-hydrogen",
+		"index":     float64(0),
+	}}, detailsDelta["reasoning_details"])
 
-	// Third chunk opens tool call with original un-sanitized name.
-	toolStartDelta := asMap(t, asMap(t, asSlice(t, chunks[2]["choices"])[0])["delta"])
+	// Third chunk has content without repeating role.
+	thirdDelta := asMap(t, asMap(t, asSlice(t, chunks[2]["choices"])[0])["delta"])
+	_, hasRole := thirdDelta["role"]
+	assert.False(t, hasRole)
+	assert.Equal(t, "Reading file...", thirdDelta["content"])
+
+	// Fourth chunk opens tool call with original un-sanitized name.
+	toolStartDelta := asMap(t, asMap(t, asSlice(t, chunks[3]["choices"])[0])["delta"])
 	tc0 := asMap(t, asSlice(t, toolStartDelta["tool_calls"])[0])
 	assert.Equal(t, "fc_1", tc0["id"])
 	assert.Equal(t, "mcp.read", asMap(t, tc0["function"])["name"])
 
 	// Finish chunk has finish_reason: tool_calls.
-	finishChoice := asMap(t, asSlice(t, chunks[5]["choices"])[0])
+	finishChoice := asMap(t, asSlice(t, chunks[6]["choices"])[0])
 	assert.Equal(t, "tool_calls", finishChoice["finish_reason"])
 
 	// Final usage chunk.
-	usageChunk := chunks[6]
+	usageChunk := chunks[7]
 	assert.Empty(t, usageChunk["choices"])
 	usage := asMap(t, usageChunk["usage"])
 	assert.InDelta(t, float64(1000), usage["prompt_tokens"], 1e-9)
@@ -443,6 +454,14 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 	msg := asMap(t, choice["message"])
 	assert.Equal(t, "Reading file...", msg["content"])
 	assert.Equal(t, "Let me check.", msg["reasoning_content"])
+	assert.Equal(t, []any{map[string]any{
+		"type":      "reasoning.text",
+		"text":      "Let me check.",
+		"signature": "YWJjZGVm",
+		"format":    ReasoningDetailFormat,
+		"model":     "gemini-4-hydrogen",
+		"index":     float64(0),
+	}}, msg["reasoning_details"])
 	toolCalls := asSlice(t, msg["tool_calls"])
 	require.Len(t, toolCalls, 1)
 	fn := asMap(t, asMap(t, toolCalls[0])["function"])
@@ -489,7 +508,9 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 		`[DONE]`,
 	}
 
-	runTurn1 := func(t *testing.T, model string, frames []string) (assistantMsg map[string]any, kept map[string]string, streamedDetails []any) {
+	runTurn1 := func(
+		t *testing.T, model string, frames []string,
+	) (assistantMsg map[string]any, kept map[string]string, streamedDetails []any) {
 		t.Helper()
 
 		kept = map[string]string{}

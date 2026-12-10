@@ -34,6 +34,10 @@ const (
 	// function call whose turn has no valid thought signature
 	// (omp google-interactions.ts:52, pi google-interactions.ts:246, opencode google-interactions.ts:34).
 	SkipSignature = "skip_thought_signature_validator"
+	// ReasoningDetailFormat tags signed Interactions thought steps inside OpenAI
+	// Chat Completions `reasoning_details` entries so pi and omp preserve them
+	// verbatim across turns while filtering out other vendors' reasoning entries.
+	ReasoningDetailFormat = "google-interactions-v1"
 	// MaxOutputTokens is the maximum output token limit for the Google AI Ultra catalog
 	// (omp google-ai-ultra.kdl, pi catalog/providers/google-ai-ultra.ts).
 	MaxOutputTokens = 65536
@@ -102,16 +106,26 @@ type chatToolCall struct {
 	} `json:"function"`
 }
 
+type reasoningDetail struct {
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Signature string `json:"signature,omitempty"`
+	Format    string `json:"format,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Index     int    `json:"index"`
+}
+
 type chatMessage struct {
-	Role             string          `json:"role"`
-	Content          json.RawMessage `json:"content"`
-	ReasoningContent string          `json:"reasoning_content"`
-	Reasoning        string          `json:"reasoning"`
-	ThoughtSignature string          `json:"thought_signature"`
-	Name             string          `json:"name"`
-	ToolCallID       string          `json:"tool_call_id"`
-	IsError          bool            `json:"is_error"`
-	ToolCalls        []chatToolCall  `json:"tool_calls"`
+	Role             string            `json:"role"`
+	Content          json.RawMessage   `json:"content"`
+	ReasoningContent string            `json:"reasoning_content"`
+	Reasoning        string            `json:"reasoning"`
+	ReasoningDetails []reasoningDetail `json:"reasoning_details"`
+	ThoughtSignature string            `json:"thought_signature"`
+	Name             string            `json:"name"`
+	ToolCallID       string            `json:"tool_call_id"`
+	IsError          bool              `json:"is_error"`
+	ToolCalls        []chatToolCall    `json:"tool_calls"`
 }
 
 type chatTool struct {
@@ -156,7 +170,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	names := buildSentNames(in)
-	steps, systemPrompts := convertSteps(in, names, opt.Signatures)
+	steps, systemPrompts := convertSteps(in, opt.Model, names, opt.Signatures)
 
 	payload := object{
 		"model":  opt.Model,
@@ -193,6 +207,7 @@ type openCall struct {
 
 func convertSteps(
 	in chatBody,
+	model string,
 	names sentNames,
 	signatures func(callID string) string,
 ) (steps []object, systemPrompts []string) {
@@ -213,7 +228,7 @@ func convertSteps(
 				steps = append(steps, object{"type": "user_input", "content": content})
 			}
 		case "assistant":
-			steps, open = appendAssistantSteps(steps, open, usedIDs, i, msg, names, signatures)
+			steps, open = appendAssistantSteps(steps, open, usedIDs, i, msg, model, names, signatures)
 		case "tool":
 			answered := openCall{id: msg.ToolCallID, name: msg.Name}
 
@@ -249,15 +264,44 @@ func appendAssistantSteps(
 	usedIDs map[string]int,
 	msgIndex int,
 	msg chatMessage,
+	model string,
 	names sentNames,
 	signatures func(callID string) string,
 ) ([]object, []openCall) {
 	signed := false
 
-	// Replay a signed thought step if the assistant message carries a valid signature
-	// (omp google-interactions.ts:242-252). Unsigned thoughts are not replayed because
-	// Gemini validates the signature, not the summary.
-	if IsValidThoughtSignature(msg.ThoughtSignature) {
+	// Replay signed thought steps emitted by Stream in `reasoning_details`, preserving
+	// order and skipping unsigned entries or entries from other formats/models
+	// (omp google-interactions.ts:242-252, pi google-interactions.ts:260-272).
+	for _, detail := range msg.ReasoningDetails {
+		if detail.Type != "reasoning.text" || detail.Format != ReasoningDetailFormat {
+			continue
+		}
+
+		if detail.Model != "" && !strings.EqualFold(detail.Model, model) {
+			continue
+		}
+
+		if !IsValidThoughtSignature(detail.Signature) {
+			continue
+		}
+
+		signed = true
+		thoughtStep := object{
+			"type":      "thought",
+			"signature": detail.Signature,
+		}
+
+		if strings.TrimSpace(detail.Text) != "" {
+			thoughtStep["summary"] = []object{{"type": "text", "text": detail.Text}}
+		}
+
+		steps = append(steps, thoughtStep)
+	}
+
+	// Fallback for callers that pass a message-level thought_signature directly
+	// without reasoning_details.
+	if !signed && IsValidThoughtSignature(msg.ThoughtSignature) {
 		signed = true
 		thoughtStep := object{
 			"type":      "thought",
@@ -299,7 +343,7 @@ func appendAssistantSteps(
 			"arguments": parseArguments(call.Function.Arguments),
 		}
 
-		sig := resolveCallSignature(call, signatures)
+		sig := resolveCallSignature(call, signatures, signed)
 		if sig != "" {
 			step["signature"] = sig
 			signed = true
@@ -317,7 +361,7 @@ func appendAssistantSteps(
 	return steps, open
 }
 
-func resolveCallSignature(call chatToolCall, signatures func(callID string) string) string {
+func resolveCallSignature(call chatToolCall, signatures func(callID string) string, signed bool) string {
 	if IsValidThoughtSignature(call.ThoughtSignature) {
 		return call.ThoughtSignature
 	}
@@ -327,7 +371,7 @@ func resolveCallSignature(call chatToolCall, signatures func(callID string) stri
 		return call.ExtraContent.Google.ThoughtSignature
 	}
 
-	if signatures != nil && call.ID != "" {
+	if !signed && signatures != nil && call.ID != "" {
 		if cached := signatures(call.ID); IsValidThoughtSignature(cached) {
 			return cached
 		}
