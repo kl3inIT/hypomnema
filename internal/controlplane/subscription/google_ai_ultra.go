@@ -111,6 +111,10 @@ type GoogleAIUltra struct {
 	client      *http.Client
 	clock       platform.Clock
 	clockOffset atomic.Int64 // seconds to add to local clock after Date-header skew retry
+
+	// forceConsent is set when Google omitted a refresh token, so the next
+	// sign-in sends prompt=consent (omp google-ai-ultra.ts:342-346,370).
+	forceConsent atomic.Bool
 }
 
 // NewGoogleAIUltra returns the Vendor for Google AI Ultra.
@@ -205,6 +209,10 @@ func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
 		"state":                 {state},
 	}
 
+	if g.forceConsent.Load() {
+		query.Set("prompt", "consent")
+	}
+
 	return &Attempt{
 		Runtime:   ProviderGoogleAIUltra,
 		URL:       g.opt.AuthURL + "?" + query.Encode(),
@@ -286,10 +294,14 @@ func (g *GoogleAIUltra) exchangeCode(ctx context.Context, code, verifier, nonce 
 	}
 
 	if tokens.RefreshToken == "" {
+		g.forceConsent.Store(true)
+
 		return Login{}, errors.New(
-			"google gave no refresh token; revoke prior access in Google account settings and sign in again",
+			"google gave no refresh token; sign in again and Google will ask for consent",
 		)
 	}
+
+	g.forceConsent.Store(false)
 
 	if !slices.Contains(strings.Fields(tokens.Scope), GoogleAIUltraQuotaScope) {
 		return Login{}, errors.New("google did not grant the generative-language.peruserquota scope")

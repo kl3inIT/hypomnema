@@ -322,7 +322,7 @@ export function AccountSignInDialog({
                 {started && (
                   <Field>
                     <FieldLabel>1. Sign in on {name}&apos;s page</FieldLabel>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {/* A link that looks like a button: it leaves this page, so it is an anchor, not a button. */}
                       <a
                         href={started.url}
