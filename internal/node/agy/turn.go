@@ -158,13 +158,8 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 	switch {
 	case held != nil:
 		sid = held.id
-
-		if l.sid != "" {
-			// The prepared session stays for a later turn that needs one.
-			l.entry.sid, l.entry.preparedFor = l.sid, model
-		}
 	case l.sid != "":
-		sid = l.sid
+		sid, l.sid, l.preparedFor = l.sid, "", ""
 	default:
 		sid, err = l.newSession(ctx, model)
 		if err != nil {
