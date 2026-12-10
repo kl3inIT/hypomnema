@@ -53,6 +53,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`subscription.keepExhaustedRest`), so the scheduler and `accounts list` show what the page and the gateway use.
   A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
   now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
+- **A warm Claude conversation stays on its account** (issue #2547). Its account leaves it only on a refusal or a
+  used-up window; the reserve steers only new conversations (`subscription/rank.go`; other runtimes keep omp's
+  reserve eviction). Its pin, by session and by the digest of its newest prefix, is stored in `subscription_pins`
+  (`subscription/pins.go`), so a restart, or a resumed Bot chat under a new pi key, finds the account by session or
+  by prefix (`modelgateway/prefix.go`). Each choice logs `subscription.account_chosen` with its reason.
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.

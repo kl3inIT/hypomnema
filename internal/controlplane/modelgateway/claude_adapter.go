@@ -55,7 +55,8 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 	}
 
 	resp, err := s.underModelAccounts(
-		ctx, claudeAccountRuntime, unlistedModel(call.upstream.Model), session, nil, nil,
+		withConversationPrefix(ctx, call.req.raw), claudeAccountRuntime, unlistedModel(call.upstream.Model), session,
+		nil, nil,
 		func(token AccountToken) (*http.Response, error) {
 			built, err := claude.BuildRequest(call.req.raw, claude.Options{
 				Model: call.upstream.Model, Token: token.AccessToken, AccountID: token.AccountID, Session: session,
