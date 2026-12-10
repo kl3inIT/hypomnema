@@ -287,8 +287,9 @@ func TestARestartLongerThanTheLeaseEndsWithAReattach(t *testing.T) {
 	assert.Equal(t, FailureLost, w.dispatchOf(gone.ID).FailureClass)
 }
 
-// Scenario: the implementer's profile caps each worker at 4 GiB (issue #1313 row 5). Its Dispatch's offer carries the
-// limit, which the node makes the worker's scope's MemoryMax; a profile without one offers none.
+// Scenario: the implementer's profile caps each worker at 4 GiB and 8192 tasks (issue #1313 row 5, issue #2576). Its
+// Dispatch's offer carries the limits, which the node makes the worker's scope's MemoryMax and TasksMax; a profile
+// without them offers none, and the node gives its defaults.
 func TestAProfilesMemoryLimitIsOffered(t *testing.T) {
 	t.Parallel()
 
@@ -297,7 +298,7 @@ func TestAProfilesMemoryLimitIsOffered(t *testing.T) {
 	plain := w.dispatch(tasks[0].ID)
 
 	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "",
-		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\nlimits: {memory: 4Gi}\n")
+		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\nlimits: {memory: 4Gi, pids: 8192}\n")
 	require.NoError(t, err)
 
 	more := w.tasks(specs(1)...)
@@ -306,10 +307,10 @@ func TestAProfilesMemoryLimitIsOffered(t *testing.T) {
 	p, err := w.s.NodePending(t.Context(), w.node.ID)
 	require.NoError(t, err)
 
-	limits := map[string]int64{}
+	limits := map[string][2]int64{}
 	for _, o := range p.Offers {
-		limits[o.DispatchID] = o.MemoryLimit
+		limits[o.DispatchID] = [2]int64{o.MemoryLimit, o.PidsLimit}
 	}
 
-	assert.Equal(t, map[string]int64{plain.ID: 0, capped.ID: 4 << 30}, limits)
+	assert.Equal(t, map[string][2]int64{plain.ID: {0, 0}, capped.ID: {4 << 30, 8192}}, limits)
 }

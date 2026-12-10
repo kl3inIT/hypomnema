@@ -12,13 +12,28 @@ import (
 //
 //	limits:
 //	  memory: 4Gi
+//	  pids: 8192
 //
-// The node makes it the MemoryMax of the worker's own systemd scope, inside the slice that holds all its workers
-// under the node's allocatable memory. Left out, a worker has no ceiling of its own, as a Kubernetes or Coder
-// container's limits are optional (Coder examples/templates/kubernetes/main.tf:298-306): one build can take 2.7 GiB
-// with a CLI beside it. Only memory is limited: CPU is elastic, and its overload slows a machine without hanging it.
+// The node makes memory the MemoryMax of the worker's own systemd scope, inside the slice that holds all its workers
+// under the node's allocatable memory, and pids its TasksMax: the processes and threads it may hold at once, as
+// Docker's --pids-limit. Left out, each takes the node's default (memlimit.ScopeLimits, issue #2576): half the slice
+// for memory, 4096 tasks, so one worker's fork storm cannot fill the slice the others share. CPU is not limited: it is
+// elastic, and its overload slows a machine without hanging it.
 type limitsSource struct {
 	Memory string `yaml:"memory"`
+	Pids   *int64 `yaml:"pids"`
+}
+
+// pids reads limits.pids; left out, 0, the node's default. Written, it is more than 0, as limits.memory is.
+func (s limitsSource) pids() (int64, error) {
+	switch {
+	case s.Pids == nil:
+		return 0, nil
+	case *s.Pids <= 0:
+		return 0, fmt.Errorf("%w: limits.pids %d is a number of tasks, more than 0", storeerr.ErrInvalid, *s.Pids)
+	}
+
+	return *s.Pids, nil
 }
 
 // parse reads the limit; 0 is none. A memory request larger than the limit is refused, and a profile with a limit

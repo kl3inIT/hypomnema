@@ -10,7 +10,7 @@
 // kill inside the slice never takes the daemon down. This is Buildkite's
 // Elastic CI Stack, which runs its agent's jobs in buildkite-agent.slice
 // with MemoryHigh, MemoryMax and MemorySwapMax
-// (packer/linux/stack/conf/bin/bk-install-elastic-stack.sh:732-777), with
+// (packer/linux/stack/conf/bin/bk-install-elastic-stack.sh:732-776 at 3780df0), with
 // the slice's MemoryMax set to the node's allocatable memory, which the
 // control plane computes (Kubernetes' allocatable, issue #731) and sends at
 // hello and with each heartbeat's acknowledgement. MemoryHigh is the same
@@ -18,10 +18,10 @@
 // 477-494): a live check found that with MemoryHigh at 90% a worker growing
 // past it stays throttled between the two for 15 minutes and more, never
 // killed, while with both equal the kernel kills it within a second (the
-// owner chose that, 2026-11-28). MemorySwapMax is 0. A worker's own scope gets a MemoryMax
-// only when its profile sets limits.memory, as a Kubernetes or Coder
-// container's limits are optional (Coder
-// examples/templates/kubernetes/main.tf:298-306).
+// owner chose that, 2026-11-28). MemorySwapMax is 0. A worker's own scope gets
+// its profile's limits.memory and limits.pids as MemoryMax and TasksMax, or
+// defaults when the profile sets none (ScopeLimits, issue #2576), so one
+// worker's fork storm cannot fill the slice the others share.
 //
 // The shim reads its scope's memory.events when its worker exits: an
 // oom_kill there is a process of this worker the kernel killed for memory,
@@ -210,10 +210,82 @@ func ScopeProcs(dir string) ([]int, error) {
 	return pids, nil
 }
 
+// Limits are a worker's own scope's limits, from its profile's limits.memory and limits.pids; 0 takes the default.
+type Limits struct {
+	// Memory is the scope's MemoryMax in bytes.
+	Memory int64
+	// Pids is the scope's TasksMax: the processes and threads its cgroup may hold at once (pids.max counts tasks).
+	Pids int64
+}
+
+// DefaultTasksMax is a worker scope's TasksMax when its profile sets no limits.pids (issue #2576). OpenHands gives
+// each agent container --pids-limit 512 (openhands-agent-server/openhands/agent_server/config.py:467 and
+// docker_runtime/registry.py:734-736 at ba2d18e), and Kubernetes lets the kubelet cap a pod with podPidsLimit
+// (node_container_manager_linux.go:247-249). 512 would break a normal build here, as pids.current counts threads: on
+// 2026-12-10 a stc-hy-app scope held 662 tasks for a gradle build; the scopes there peaked at 67, 306 and 385 (a Go
+// test run) over 25 minutes of pids.current sampled every 2 s (Linux 5.15 has no pids.peak), and aioffice-serving's
+// at 114 and 58 (pids.peak). 4096 is six times the highest, and still stops a fork storm long before the slice fills:
+// the storm of 2026-12-10 made 9,324 processes of about 1.6 MB each, so 4096 of them is about 6.5 GB, under
+// DefaultScopeMemory of aioffice-serving's 15.6 GB slice, and the storm meets the pids wall, where forks fail with
+// EAGAIN and nothing is killed, before the memory one. The shim shares the scope and counts in it too.
+const DefaultTasksMax = 4096
+
+// scopeMemoryFloor is DefaultScopeMemory's least: OpenHands' default per agent container, --memory 4g
+// (config.py:465 at ba2d18e), above Coder's kubernetes template's default 2 GB (main.tf:59-75).
+const scopeMemoryFloor = 4 << 30
+
+// DefaultScopeMemory is a worker scope's MemoryMax when its profile sets no limits.memory, from the slice's MemoryMax
+// (issue #2576): half of it, so one worker never takes the whole slice from the others (on 2026-12-10 one worker's
+// storm did, and killed its own shim and every start beside it), but a big build still fits; at least
+// scopeMemoryFloor, and never more than the slice. A 15.6 GB slice (aioffice-serving) gives 7.8 GB, stc-hy-app's
+// 32.6 GB gives 16.3 GB, a 6 GB one 4 GiB. A slice without a ceiling (0) gives none. The share is inference: OpenHands
+// and Coder give a fixed value, which would fit neither a 6 GB node nor a 32 GB one.
+func DefaultScopeMemory(sliceMax int64) int64 {
+	if sliceMax <= 0 {
+		return 0
+	}
+
+	return max(sliceMax/2, min(scopeMemoryFloor, sliceMax))
+}
+
+// ScopeLimits are the limits a Dispatch's scope gets: the profile's own where it sets them, else the defaults, the
+// memory one from the slice's memory.max as the kernel has it now. Every way a scope is made (Scope, Adopt) takes
+// its limits here.
+func (l Limit) ScopeLimits(own Limits) Limits {
+	if own.Pids <= 0 {
+		own.Pids = DefaultTasksMax
+	}
+
+	if own.Memory <= 0 {
+		own.Memory = DefaultScopeMemory(cgroupMax(l.Slice, "memory.max"))
+	}
+
+	return own
+}
+
+// cgroupMax is a cgroup's limit file, such as memory.max, in bytes; 0 for "max", none, or a directory not given.
+func cgroupMax(dir, file string) int64 {
+	if dir == "" {
+		return 0
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, file)) //nolint:gosec // the kernel's file
+	if err != nil {
+		return 0
+	}
+
+	n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+
+	return n
+}
+
 // Scope is the command that runs the argv after it in the Dispatch's scope inside WorkerSlice: systemd-run moves
-// itself into the new scope and then executes the argv, which keeps its pid. memoryMax, when more than 0, is the
-// worker's own MemoryMax, from its profile's limits.memory. Nil when the limit is off.
-func (l Limit) Scope(dispatchID string, memoryMax int64) []string {
+// itself into the new scope and then executes the argv, which keeps its pid. The scope gets ScopeLimits of own.
+// Nil when the limit is off.
+func (l Limit) Scope(dispatchID string, own Limits) []string {
 	if !l.On() {
 		return nil
 	}
@@ -225,9 +297,13 @@ func (l Limit) Scope(dispatchID string, memoryMax int64) []string {
 	if l.OOMPolicy {
 		args = append(args, "--property=OOMPolicy=continue")
 	}
-	if memoryMax > 0 {
-		args = append(args, "--property=MemoryMax="+strconv.FormatInt(memoryMax, 10))
+
+	limits := l.ScopeLimits(own)
+	if limits.Memory > 0 {
+		args = append(args, "--property=MemoryMax="+strconv.FormatInt(limits.Memory, 10))
 	}
+
+	args = append(args, "--property=TasksMax="+strconv.FormatInt(limits.Pids, 10))
 
 	return append(args, "--")
 }
@@ -254,6 +330,80 @@ func OOMKills(events []byte) (int64, error) {
 	}
 
 	return n, nil
+}
+
+// PidsHits is the max count of a cgroup's pids.events: how many forks it refused because it, or a cgroup under it,
+// was at its pids.max (Documentation/admin-guide/cgroup-v2.rst, "pids.events"). The kernel kills nothing there: the
+// fork fails with EAGAIN.
+func PidsHits(events []byte) (int64, error) {
+	n, err := eventCount(events, "max")
+	if err != nil {
+		return 0, fmt.Errorf("pids.events: %w", err)
+	}
+
+	return n, nil
+}
+
+// Pressure is what the workers' slice and a Dispatch's scope said of their memory at one moment, read to tell why a
+// start failed (issue #2576): on 2026-12-10 a start in a slice another worker had filled ended with only "the shim
+// did not open its input socket". What could not be read is zero, with its Read false.
+type Pressure struct {
+	SliceRead                bool
+	SliceCurrent, SliceMax   int64
+	SliceAtMax, SliceOOMKill int64
+	ScopeRead                bool
+	ScopeAtMax, ScopeOOMKill int64
+}
+
+// Pressure reads the slice's memory.current, memory.max and memory.events, and the Dispatch's scope's memory.events.
+func (l Limit) Pressure(dispatchID string) Pressure {
+	var p Pressure
+	if l.Slice == "" {
+		return p
+	}
+
+	if events, err := os.ReadFile(filepath.Join(l.Slice, "memory.events")); err == nil { //nolint:gosec // the kernel's file
+		p.SliceRead = true
+		p.SliceAtMax, _ = eventCount(events, "max")
+		p.SliceOOMKill, _ = eventCount(events, "oom_kill")
+		p.SliceCurrent = cgroupMax(l.Slice, "memory.current")
+		p.SliceMax = cgroupMax(l.Slice, "memory.max")
+	}
+
+	scope := filepath.Join(l.Slice, ScopeName(dispatchID))
+	if events, err := os.ReadFile(filepath.Join(scope, "memory.events")); err == nil { //nolint:gosec // the kernel's file
+		p.ScopeRead = true
+		p.ScopeAtMax, _ = eventCount(events, "max")
+		p.ScopeOOMKill, _ = eventCount(events, "oom_kill")
+	}
+
+	return p
+}
+
+// Since says what of p, read when a start timed out, tells why, against before, read as it began: the kernel killed
+// a process of the worker's own scope for memory, or the slice was full (it reached its memory.max, or killed for
+// memory, meanwhile, or holds its memory.max now). Empty when neither: the cause is not memory, as far as the kernel
+// says. The scope is new with the start, so its counts are its own; systemd removes it with its last process, and a
+// scope gone says nothing.
+func (p Pressure) Since(before Pressure) string {
+	var why []string
+
+	if p.ScopeRead && p.ScopeOOMKill > 0 {
+		why = append(why, fmt.Sprintf("the kernel killed %d process(es) of the worker's scope for memory", p.ScopeOOMKill))
+	}
+
+	if p.SliceRead && before.SliceRead {
+		atMax, kills := p.SliceAtMax-before.SliceAtMax, p.SliceOOMKill-before.SliceOOMKill
+		full := p.SliceMax > 0 && p.SliceCurrent >= p.SliceMax
+
+		if atMax > 0 || kills > 0 || full {
+			why = append(why, fmt.Sprintf("the workers' slice %s was full: memory.current %d of memory.max %d bytes, "+
+				"at its limit %d times and %d process(es) killed for memory while the shim started",
+				nodeproto.WorkerSlice, p.SliceCurrent, p.SliceMax, max(atMax, 0), max(kills, 0)))
+		}
+	}
+
+	return strings.Join(why, "; ")
 }
 
 // ScopeWorkingSet is the non-cache working-set memory of a cgroup v2 directory now: inactive_anon + active_anon +

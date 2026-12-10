@@ -124,6 +124,9 @@ type Exit struct {
 	// OOMKills is how many processes of the worker the kernel killed for memory while it ran, from its scope's
 	// memory.events (issue #1313); 0 outside a scope.
 	OOMKills int64 `json:"oom_kills,omitempty"`
+	// PidsLimited is how many forks the worker's scope refused at its limit of tasks while it ran, from its
+	// pids.events max count (issue #2576); 0 outside a scope.
+	PidsLimited int64 `json:"pids_limited,omitempty"`
 	// Reaped says the shim, its worker's subreaper on Linux, killed and reaped what was left of the worker's tree
 	// until the kernel said it had no child left (ECHILD) before it wrote this record (issue #1705, D1). It is a
 	// diagnostic only: it proves nothing about a process that left the shim's tree.
@@ -247,7 +250,8 @@ func Main(ctx context.Context, socketDir string) error {
 	}
 	stopReaping := reapOrphans(cmd.Process.Pid)
 	defer stopReaping()
-	oom := countOOM(spec.MemoryScope)
+	oom := countEvents(spec.MemoryScope, memlimit.OwnOOMKills)
+	pids := countEvents(spec.MemoryScope, memlimit.OwnPidsHits)
 	res := trackResources(spec.MemoryScope)
 	defer res.Stop()
 
@@ -255,7 +259,7 @@ func Main(ctx context.Context, socketDir string) error {
 	stopping := make(chan string, 1)
 	go accept(ln, in, stopping)
 	finished := make(chan Exit, 1)
-	go func() { finished <- ended(cmd, spec.Bwrap, oom, res, stop, out) }()
+	go func() { finished <- ended(cmd, spec.Bwrap, oom, pids, res, stop, out) }()
 
 	select {
 	case exit := <-finished:
@@ -289,9 +293,11 @@ const outputWait = time.Second
 // is killed and reaped to ECHILD, so no process the worker started still writes to its stdout, and the journal gets
 // all that is left in the pipe and is synced. Only then may the record be written: the reader reads one more batch
 // after it.
-func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, res *memlimit.ResourceTracker, stop workerStop, out *output) Exit {
+func ended(cmd *exec.Cmd, bwrap bool, oom, pids eventCount, res *memlimit.ResourceTracker, stop workerStop,
+	out *output,
+) Exit {
 	exit := exitOf(cmd, bwrap, cmd.Wait())
-	exit.OOMKills = oom.since()
+	exit.OOMKills, exit.PidsLimited = oom.since(), pids.since()
 	exit.Reaped = stop.drain()
 	// Read once the tree is drained, so the CPU time of what the worker left behind counts too, and before the shim
 	// exits: the scope's cgroup goes with its last process.
@@ -401,35 +407,36 @@ func (e Exit) with(err error) Exit {
 	return e
 }
 
-// oomCount is the shim's scope's oom_kill count when its worker started, to tell the kills of this worker's run.
-type oomCount struct {
-	on   bool
+// eventCount is a count of the shim's scope's, such as memory.events oom_kill or pids.events max, when its worker
+// started, to tell what happened in this worker's run.
+type eventCount struct {
+	read func() (int64, error)
 	base int64
 }
 
-// countOOM reads the count now, in a scope of the shim's own; outside one, or when it cannot be read, nothing is
+// countEvents reads the count now, in a scope of the shim's own; outside one, or when it cannot be read, nothing is
 // counted.
-func countOOM(scope bool) oomCount {
+func countEvents(scope bool, read func() (int64, error)) eventCount {
 	if !scope {
-		return oomCount{}
+		return eventCount{}
 	}
 
-	n, err := memlimit.OwnOOMKills()
+	n, err := read()
 	if err != nil {
-		return oomCount{}
+		return eventCount{}
 	}
 
-	return oomCount{on: true, base: n}
+	return eventCount{read: read, base: n}
 }
 
-// since is the kills since the count was taken, read before the shim exits: its scope, and the cgroup that holds the
-// count, go with its last process (containerd internal/cri/server/events.go:211-225).
-func (c oomCount) since() int64 {
-	if !c.on {
+// since is the count's growth since it was taken, read before the shim exits: its scope, and the cgroup that holds
+// the count, go with its last process (containerd internal/cri/server/events.go:211-225).
+func (c eventCount) since() int64 {
+	if c.read == nil {
 		return 0
 	}
 
-	if n, err := memlimit.OwnOOMKills(); err == nil && n > c.base {
+	if n, err := c.read(); err == nil && n > c.base {
 		return n - c.base
 	}
 

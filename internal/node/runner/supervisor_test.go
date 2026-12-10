@@ -1553,7 +1553,8 @@ func TestAWorkerKilledForMemoryEndsOOMKilled(t *testing.T) {
 	assert.Equal(t, "worker_error", f.Class)
 	assert.Equal(t, nodeproto.Exit{Kind: "signaled", Signal: "killed", Reason: "oom_killed"}, f.Exit)
 	assert.Equal(t, "oom_killed: the kernel killed a process of this worker for memory, at the limit of the node's "+
-		"workers (hypomnema-workers.slice) or of its profile's limits.memory", f.Summary)
+		"workers (hypomnema-workers.slice) or of its own scope (its profile's limits.memory, or the node's default)",
+		f.Summary)
 
 	// The same exit without a kill for memory is an unknown outcome, as before.
 	plain := newReporter()
@@ -1628,7 +1629,8 @@ func TestAFinishedWorkerKilledForMemoryFails(t *testing.T) {
 	assert.Equal(t, "worker_error", f.Class)
 	assert.Equal(t, "oom_killed", f.Exit.Reason)
 	assert.Equal(t, "oom_killed: the kernel killed 2 processes of this worker for memory, at the limit of the node's "+
-		"workers (hypomnema-workers.slice) or of its profile's limits.memory\n\nthe tests pass", f.Summary)
+		"workers (hypomnema-workers.slice) or of its own scope (its profile's limits.memory, or the node's default)"+
+		"\n\nthe tests pass", f.Summary)
 	assert.Equal(t, []nodeproto.Evidence{{Kind: "commit", Ref: "abc"}}, f.Evidence)
 	assert.Nil(t, f.Gate)
 }
@@ -1792,7 +1794,8 @@ func TestAWorkerRunsInItsScopeInTheWorkersSlice(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"--user", "--scope", "--quiet", "--collect", "--slice=hypomnema-workers.slice",
-		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue", "--property=MemoryMax=4294967296", "--",
+		"--unit=hypomnema-worker-dsp_1.scope", "--property=OOMPolicy=continue", "--property=MemoryMax=4294967296",
+		"--property=TasksMax=4096", "--",
 		g.sup.Exe, "shim", "--dir", g.sup.dir("dsp_1"),
 	}, strings.Split(strings.TrimSpace(string(raw)), "\n"))
 

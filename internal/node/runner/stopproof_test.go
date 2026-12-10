@@ -335,7 +335,7 @@ func TestARealScopeWithOnlyItsHolderProvesTheStop(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
 
 	// The scope's one process plays the holder: systemd-run executes sleep under its own pid.
-	argv := append(limit.Scope(id, 0), "sleep", "60")
+	argv := append(limit.Scope(id, memlimit.Limits{}), "sleep", "60")
 	holder := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
 	require.NoError(t, holder.Start())
 	t.Cleanup(func() { _ = holder.Process.Kill() })

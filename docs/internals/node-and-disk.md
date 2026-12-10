@@ -72,6 +72,13 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   plane's `worker_memory_max` (allocatable memory) ensures fast kernel OOM kills.
 - **Zero allocatable never lifts the ceiling.** A `worker_memory_max` of 0 (or missing) keeps the last applied limit
   instead of resetting to `infinity`.
+- **Each worker's scope has its own limits (issue #2576).** `memlimit.ScopeLimits` gives every scope, started or
+  adopted, `TasksMax` (profile `limits.pids`, default 4096) and `MemoryMax` (profile `limits.memory`, default half the
+  slice's `memory.max`, at least 4 GiB, at most the slice), so one worker's fork storm cannot fill the slice. The shim
+  shares the scope today, so a storm at `TasksMax` can kill a Go shim (`newosproc`); the daemon then reads the
+  scope's `pids.events` and names the pids limit in the shim's death. A `max` in `pids.events` marks the Dispatch
+  `worker_error` (`pids_limited`), as `oom_kill` does. A start whose shim never opens its socket says whether the
+  slice was full or its scope was killed for memory (`memlimit.Pressure`).
 - **OOM attribution and adoption.** Before a scope disappears with its last process, the shim (and a `sleep infinity`
   holder process for adopted workers) reads `memory.events` (`oom_kill`). Any `oom_kill` in the scope marks the
   Dispatch `worker_error` (`oom_killed`) even if the worker exited 0. Adopted workers from an older daemon are moved

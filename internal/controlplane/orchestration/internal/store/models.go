@@ -1250,6 +1250,7 @@ type ProfileVersion struct {
 	MemoryRequestBytes sql.NullInt64
 	Preset             string
 	MemoryLimitBytes   sql.NullInt64
+	PidsLimit          sql.NullInt64
 }
 
 type Provider struct {

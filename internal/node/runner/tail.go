@@ -83,7 +83,7 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 		// made up while a process of the worker may live.
 		if !forceStopping && n == 0 && ctx.Err() == nil && !w.isConfirming() {
 			if gone, why := shimGone(w); gone {
-				w.Report(ctx, s.stopShim(ctx, w, why))
+				w.Report(ctx, s.stopShim(ctx, w, s.whyGone(w, why)))
 				w.confirm()
 
 				continue
@@ -116,6 +116,16 @@ func shimGone(w *Worker) (bool, string) {
 	}
 
 	return w.pid > 0 && !shim.Alive(w.pid), "the shim died"
+}
+
+// whyGone adds to why a shim is gone the pids hits read in its scope: a Go shim that cannot make a thread at its
+// scope's pids limit dies (newosproc, issue #2576), and its Dispatch is then told so rather than an unexplained death.
+func (s *Supervisor) whyGone(w *Worker, why string) string {
+	if _, hits := s.scopeCounts(w); hits > 0 {
+		return why + ": " + pidsSummary(hits)
+	}
+
+	return why
 }
 
 // readFrom hands every complete line after offset to the turn and returns
