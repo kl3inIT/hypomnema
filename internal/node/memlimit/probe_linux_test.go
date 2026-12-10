@@ -147,7 +147,8 @@ func TestARealScopeCountsAnOOMKill(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	argv := append(l.Scope("test-"+filepath.Base(t.TempDir()), Limits{Memory: 32 << 20}), exe, "-test.run=^TestOOMKillHelper$")
+	argv := append(l.Scope("test-"+filepath.Base(t.TempDir()), Limits{Memory: 32 << 20}), exe,
+		"-test.run=^TestOOMKillHelper$")
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test binary
 	cmd.Env = append(os.Environ(), "HYPOMNEMA_OOM_HELPER=1")
 	out, err := cmd.CombinedOutput()

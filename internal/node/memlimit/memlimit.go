@@ -257,14 +257,14 @@ func (l Limit) ScopeLimits(own Limits) Limits {
 	}
 
 	if own.Memory <= 0 {
-		own.Memory = DefaultScopeMemory(cgroupMax(l.Slice, "memory.max"))
+		own.Memory = DefaultScopeMemory(cgroupValue(l.Slice, "memory.max"))
 	}
 
 	return own
 }
 
-// cgroupMax is a cgroup's limit file, such as memory.max, in bytes; 0 for "max", none, or a directory not given.
-func cgroupMax(dir, file string) int64 {
+// cgroupValue is a cgroup file of one number, such as memory.max or memory.current; 0 for "max", none, or no directory.
+func cgroupValue(dir, file string) int64 {
 	if dir == "" {
 		return 0
 	}
@@ -352,7 +352,7 @@ type Pressure struct {
 	SliceCurrent, SliceMax   int64
 	SliceAtMax, SliceOOMKill int64
 	ScopeRead                bool
-	ScopeAtMax, ScopeOOMKill int64
+	ScopeOOMKill             int64
 }
 
 // Pressure reads the slice's memory.current, memory.max and memory.events, and the Dispatch's scope's memory.events.
@@ -362,18 +362,18 @@ func (l Limit) Pressure(dispatchID string) Pressure {
 		return p
 	}
 
-	if events, err := os.ReadFile(filepath.Join(l.Slice, "memory.events")); err == nil { //nolint:gosec // the kernel's file
+	events, err := os.ReadFile(filepath.Join(l.Slice, "memory.events"))
+	if err == nil {
 		p.SliceRead = true
 		p.SliceAtMax, _ = eventCount(events, "max")
 		p.SliceOOMKill, _ = eventCount(events, "oom_kill")
-		p.SliceCurrent = cgroupMax(l.Slice, "memory.current")
-		p.SliceMax = cgroupMax(l.Slice, "memory.max")
+		p.SliceCurrent = cgroupValue(l.Slice, "memory.current")
+		p.SliceMax = cgroupValue(l.Slice, "memory.max")
 	}
 
 	scope := filepath.Join(l.Slice, ScopeName(dispatchID))
-	if events, err := os.ReadFile(filepath.Join(scope, "memory.events")); err == nil { //nolint:gosec // the kernel's file
+	if events, err = os.ReadFile(filepath.Join(scope, "memory.events")); err == nil { //nolint:gosec // the kernel's
 		p.ScopeRead = true
-		p.ScopeAtMax, _ = eventCount(events, "max")
 		p.ScopeOOMKill, _ = eventCount(events, "oom_kill")
 	}
 
