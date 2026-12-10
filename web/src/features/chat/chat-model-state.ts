@@ -16,6 +16,7 @@ const piKinds = [
   "claude_subscription",
   "codex_subscription",
   "antigravity_subscription",
+  "google_ai_ultra_subscription",
   "opencode_go",
   "qoder",
   "model_gateway",

@@ -139,6 +139,10 @@ type Attempt struct {
 	UserCode string
 	// Paste says Complete needs the address the browser ended on.
 	Paste bool
+	// Notice and NoticeURL carry an optional vendor terms notice shown to the
+	// owner before signing in (e.g. Google Unpaid Services Terms for Google AI Ultra).
+	Notice    string
+	NoticeURL string
 	// ExpiresIn is how long the vendor keeps the attempt open.
 	ExpiresIn time.Duration
 

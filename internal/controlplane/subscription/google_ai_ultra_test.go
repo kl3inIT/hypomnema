@@ -206,6 +206,8 @@ func TestGoogleAIUltraBeginAndExchangeWithDPoPAndOIDC(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, attempt.Paste)
 	assert.Equal(t, subscription.ProviderGoogleAIUltra, attempt.Runtime)
+	assert.Equal(t, subscription.GoogleAIUltraUnpaidTermsNotice, attempt.Notice)
+	assert.Equal(t, subscription.GoogleAIUltraUnpaidTermsURL, attempt.NoticeURL)
 
 	authURL, err := url.Parse(attempt.URL)
 	require.NoError(t, err)
@@ -637,4 +639,11 @@ func TestGoogleAIUltraModelsFixedRosterAndUsagePolling(t *testing.T) {
 
 	assert.InDelta(t, 0.425, byName["gemini-3.5-flash-lite"].Remaining, 1e-6)
 	assert.Equal(t, resetTime, byName["gemini-3.5-flash-lite"].ResetsAt)
+
+	windows, err := v.Limits(t.Context(), subscription.Token{AccessToken: "at-live"})
+	require.NoError(t, err)
+	require.Len(t, windows, 1)
+	assert.Equal(t, subscription.WindowMonth, windows[0].Name)
+	assert.InDelta(t, 57.5, windows[0].UsedPercent, 1e-6)
+	assert.Equal(t, resetTime, windows[0].ResetsAt)
 }
