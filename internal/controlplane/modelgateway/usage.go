@@ -121,6 +121,11 @@ type Usage struct {
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
+	// PrefixDivergedAt is the 0-based index of the first message whose hash differed from the previous Claude chat
+	// request on the same key and account within the hour (issue #2549); nil when there was no prior request or the
+	// shared prefix was identical. PromptMessages is the number of messages in that request.
+	PrefixDivergedAt *int64
+	PromptMessages   *int64
 	// Source says who reported the row (issue #2118): UsageSourceGateway for a request the gateway served, UsageSourceWorker for
 	// a turn of a worker that called its model from its node.
 	Source UsageSource
@@ -219,6 +224,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
 			Effort: nullableText(u.Effort), ThinkingDropped: nullable(u.Tokens.ThinkingDropped),
+			PrefixDivergedAt: nullable(u.PrefixDivergedAt), PromptMessages: nullable(u.PromptMessages),
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -422,21 +428,23 @@ func usageOf(r store.ListGatewayUsageRow, kind string) Usage {
 			CacheWrite: r.CacheWriteTokens, CacheWrite1h: r.CacheWrite1hTokens, Reasoning: r.ReasoningTokens,
 			Estimated: r.Estimated == 1, ThinkingDropped: fromNullable(r.ThinkingDropped),
 		},
-		Audio:         time.Duration(r.AudioMs) * time.Millisecond,
-		Characters:    r.Characters,
-		VideoID:       r.VideoID,
-		VideoRev:      int(r.VideoRev),
-		WebSearches:   r.WebSearches,
-		Images:        r.Images,
-		Duration:      time.Duration(r.DurationMs) * time.Millisecond,
-		TTFT:          ttftOf(r.TtftMs),
-		CoolingCode:   CoolingCode(r.CoolingCode),
-		MovedOnReason: r.MovedOnReason,
-		Refusal:       r.Refusal,
-		Effort:        usageEffort(kind, r.Effort.String, r.UpstreamModel, r.Model),
-		ModelBase:     modelBase,
-		Source:        UsageSource(r.Source),
-		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
+		Audio:            time.Duration(r.AudioMs) * time.Millisecond,
+		Characters:       r.Characters,
+		VideoID:          r.VideoID,
+		VideoRev:         int(r.VideoRev),
+		WebSearches:      r.WebSearches,
+		Images:           r.Images,
+		Duration:         time.Duration(r.DurationMs) * time.Millisecond,
+		TTFT:             ttftOf(r.TtftMs),
+		CoolingCode:      CoolingCode(r.CoolingCode),
+		MovedOnReason:    r.MovedOnReason,
+		Refusal:          r.Refusal,
+		Effort:           usageEffort(kind, r.Effort.String, r.UpstreamModel, r.Model),
+		ModelBase:        modelBase,
+		PrefixDivergedAt: fromNullable(r.PrefixDivergedAt),
+		PromptMessages:   fromNullable(r.PromptMessages),
+		Source:           UsageSource(r.Source),
+		CreatedAt:        time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }
 

@@ -271,7 +271,7 @@ func (s *Server) claudeAnswer(
 	now := s.svc.clock.Now()
 	stream := claude.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
 
-	return s.translated(ctx, call, resp, translation{
+	out, err := s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed: func() bool { return stream.Failed() != nil },
 		opened: func() { s.accountState.served(token.AccountID) },
@@ -301,6 +301,15 @@ func (s *Server) claudeAnswer(
 			return claudeRefusal(failure, now)
 		},
 	})
+	if err == nil && out != nil && out.StatusCode == http.StatusOK {
+		if diverged, count, ok := s.claudePrefixes.observe(
+			call.keyID, token.AccountID, call.req.fields["messages"], now,
+		); ok {
+			notePrefix(ctx, diverged, count)
+		}
+	}
+
+	return out, err
 }
 
 // claudeRefusal is an error of the backend as an answer in OpenAI's shape.

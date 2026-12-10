@@ -15,19 +15,20 @@ import (
 // They follow `-args` on `go test`'s command line, as in
 // `go test ./evals/worker -run TestLive -count=1 -timeout 3h -args -live -samples 2`.
 type Options struct {
-	Live        bool
-	Models      []string
-	Cases       []string
-	Samples     int
-	Baseline    string
-	Out         string
-	Routing     string
-	Bots        string
-	BotPersona  string
-	Judge       string
-	Steps       int
-	Concurrency int
-	Label       string
+	Live           bool
+	Models         []string
+	Cases          []string
+	Samples        int
+	Baseline       string
+	Out            string
+	Routing        string
+	Bots           string
+	BotPersona     string
+	Judge          string
+	Steps          int
+	Concurrency    int
+	Label          string
+	CompactTrigger int
 }
 
 type listFlag struct{ v *[]string }
@@ -68,6 +69,8 @@ func Flags(fs *flag.FlagSet) *Options {
 	fs.IntVar(&o.Steps, "steps", 0, "model turns a run may take; default: the eval's")
 	fs.IntVar(&o.Concurrency, "concurrency", 4, "runs at the same time")
 	fs.StringVar(&o.Label, "label", "", "a name for this run, kept in the results (such as baseline-1)")
+	fs.IntVar(&o.CompactTrigger, "compact-trigger", 0,
+		"eval-only: compact a scene's history once context tokens reach this trigger (0 disables)")
 
 	return o
 }
