@@ -65,11 +65,13 @@ worker itself.
   notices in both chats. Stored `text` keeps Run/chat IDs and CLI instructions for `pi`, while `display_text` holds
   plain copy with no internal IDs; `clientapi/chat_notice.go` prefers `display_text` when set and falls back to
   `humanizeSystemWakeNotice` for pre-migration rows whose `display_text` is `NULL`.
-- **Placement and role routing.** `scheduler.go`, `placement.go`, and `role_routing.go` match ready Tasks to eligible,
-  non-drained nodes with fresh disk/resource samples, respecting profile fallbacks, account cooldowns, and concurrency
-  limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
-  and model take when the routing is applied and lowered to the nearest level they take when it runs
-  (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **Placement and role routing.** `scheduler.go`, `placement.go`, `load.go`, `vpa.go`, and `role_routing.go` match
+  ready Tasks to eligible, non-drained nodes with fresh disk/resource samples, respecting profile fallbacks, account
+  cooldowns, concurrency limits, and VPA `Initial` auto-sized requests (`p90 × 1.15` over 8-day/24h-half-life decayed
+  finished-Dispatch history per `(profile, git host, repo)` -> `profile` -> `25m / 250 MiB` floor, with OOM bump `×1.2`
+  / min `+100 MiB` and explicit YAML `requests` as override; issue #2287). Each role chain entry runs with its own effort,
+  else its role's default, checked against what its runtime and model take when the routing is applied and lowered to
+  the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
 - **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with
   cooling code `auth` (agy's ban, a disabled or unverified account) cools its account for `auth` and takes that one
   account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, and

@@ -98,8 +98,8 @@ type Profile struct {
 	Version     int
 	Runtime     string
 	// CPURequestMillis and MemoryRequestBytes are what a worker of the profile
-	// asks of a node, from the YAML's requests (issue #731); 0 is the default
-	// for building work, DefaultCPURequestMillis or DefaultMemoryRequest.
+	// asks of a node, from the YAML's requests (issue #731); 0 lets placement
+	// size the worker automatically with VPA Initial (issue #2287).
 	CPURequestMillis   int64
 	MemoryRequestBytes int64
 	// MemoryLimitBytes is each worker's own memory ceiling, from the YAML's limits.memory (issue #1313; limits.go):

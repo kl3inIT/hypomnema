@@ -256,29 +256,47 @@ func OOMKills(events []byte) (int64, error) {
 	return n, nil
 }
 
-// ScopeResources is what a cgroup directory used over its life (issue #2287), as VPA's recommender reads a container's
-// peak usage: memory.peak, the most memory it held at once (Documentation/admin-guide/cgroup-v2.rst, since Linux
-// 5.19), and cpu.stat's usage_usec, user_usec and system_usec. Each value that cannot be read is left out, and nil
-// is returned when none could be: the Dispatch then records nothing rather than a guess.
+// ScopeWorkingSet is the non-cache working-set memory of a cgroup v2 directory now: inactive_anon + active_anon +
+// unevictable from memory.stat (Koordinator's MemoryStatRaw.Usage at pkg/koordlet/util/system/cgroup.go:68-71 and
+// cgroup2.go:185-234, matching SliceUsage; VPA's recommender likewise sizes from working-set rather than total
+// page-cache usage at pkg/recommender/config/config.go:149). Exists on every cgroup v2 kernel, including 5.15,
+// unlike memory.peak.
+func ScopeWorkingSet(dir string) (int64, error) {
+	memStat, err := os.ReadFile(filepath.Join(dir, "memory.stat")) //nolint:gosec // the kernel's file
+	if err != nil {
+		return 0, err
+	}
+
+	return workingSetBytes(memStat)
+}
+
+func workingSetBytes(memStat []byte) (int64, error) {
+	var total int64
+	for _, key := range []string{"inactive_anon", "active_anon", "unevictable"} {
+		n, err := eventCount(memStat, key)
+		if err != nil {
+			return 0, fmt.Errorf("memory.stat: %w", err)
+		}
+
+		total += n
+	}
+
+	return total, nil
+}
+
+// ScopeResources is what a cgroup directory uses (issue #2287): its working-set memory (inactive_anon + active_anon +
+// unevictable from memory.stat, excluding reclaimable page cache) and cpu.stat's usage_usec, user_usec and
+// system_usec. Both files exist on every cgroup v2 kernel, including 5.15 (unlike memory.peak, added in 5.19). Each
+// value that cannot be read is left out, and nil is returned when none could be: the Dispatch then records nothing
+// rather than a guess.
 func ScopeResources(dir string) *nodeproto.Resources {
 	var out nodeproto.Resources
 
-	read := func(name string) []byte {
-		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the kernel's file
-		if err != nil {
-			return nil
-		}
-
-		return raw
+	if ws, err := ScopeWorkingSet(dir); err == nil {
+		out.MemoryPeakBytes = &ws
 	}
 
-	if raw := read("memory.peak"); raw != nil {
-		if n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); err == nil && n >= 0 {
-			out.MemoryPeakBytes = &n
-		}
-	}
-
-	if stat := read("cpu.stat"); stat != nil {
+	if stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat")); err == nil { //nolint:gosec // the kernel's file
 		for key, field := range map[string]**int64{
 			"usage_usec": &out.CPUUsec, "user_usec": &out.CPUUserUsec, "system_usec": &out.CPUSystemUsec,
 		} {
@@ -293,6 +311,130 @@ func ScopeResources(dir string) *nodeproto.Resources {
 	}
 
 	return &out
+}
+
+// DefaultSampleInterval is how often a ResourceTracker samples a scope's memory.stat while a worker runs
+// (issue #2287). One second catches short build/test working-set spikes with negligible overhead.
+const DefaultSampleInterval = time.Second
+
+// ResourceTracker periodically samples a cgroup v2 directory's working-set memory (inactive_anon + active_anon +
+// unevictable from memory.stat) while a worker runs, and reports the peak observed working-set (at the sampling
+// interval, plus initial and final reads; brief spikes between ticks can be missed) alongside cpu.stat when the
+// worker ends (issue #2287). A nil receiver is a safe no-op.
+type ResourceTracker struct {
+	dir      string
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+	stopOnce sync.Once
+
+	mu      sync.Mutex
+	peak    int64
+	hasPeak bool
+}
+
+// StartResourceTracker starts sampling dir's working-set memory every interval (DefaultSampleInterval when
+// interval <= 0) and takes an initial sample synchronously so even a short-lived worker records a reading. Call
+// Finish or Stop when done to stop the background goroutine.
+func StartResourceTracker(dir string, interval time.Duration) *ResourceTracker {
+	if interval <= 0 {
+		interval = DefaultSampleInterval
+	}
+
+	t := &ResourceTracker{
+		dir:    dir,
+		stopCh: make(chan struct{}),
+		doneCh: make(chan struct{}),
+	}
+	t.sample()
+
+	go t.run(interval)
+
+	return t
+}
+
+func (t *ResourceTracker) run(interval time.Duration) {
+	defer close(t.doneCh)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-t.stopCh:
+			return
+		case <-ticker.C:
+			t.sample()
+		}
+	}
+}
+
+func (t *ResourceTracker) sample() {
+	ws, err := ScopeWorkingSet(t.dir)
+	if err != nil {
+		return
+	}
+
+	t.mu.Lock()
+	if !t.hasPeak || ws > t.peak {
+		t.peak = ws
+		t.hasPeak = true
+	}
+	t.mu.Unlock()
+}
+
+// PeakBytes returns the highest working-set sample observed so far and whether any sample succeeded.
+func (t *ResourceTracker) PeakBytes() (int64, bool) {
+	if t == nil {
+		return 0, false
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.peak, t.hasPeak
+}
+
+// Stop stops the background sampler and waits for it to exit. Safe to call on a nil receiver or more than once.
+func (t *ResourceTracker) Stop() {
+	if t == nil {
+		return
+	}
+
+	t.stopOnce.Do(func() {
+		close(t.stopCh)
+	})
+	<-t.doneCh
+}
+
+// Finish stops the sampler, takes one final read of memory.stat and cpu.stat, and returns the scope's peak
+// working-set memory and cumulative CPU time, or nil when nothing could be read. Safe to call on a nil receiver.
+func (t *ResourceTracker) Finish() *nodeproto.Resources {
+	if t == nil {
+		return nil
+	}
+
+	t.Stop()
+	t.sample()
+
+	res := ScopeResources(t.dir)
+
+	t.mu.Lock()
+	hasPeak, peak := t.hasPeak, t.peak
+	t.mu.Unlock()
+
+	if !hasPeak {
+		return res
+	}
+
+	if res == nil {
+		return &nodeproto.Resources{MemoryPeakBytes: &peak}
+	}
+
+	if res.MemoryPeakBytes == nil || peak > *res.MemoryPeakBytes {
+		res.MemoryPeakBytes = &peak
+	}
+
+	return res
 }
 
 // SlicePath is a systemd slice's cgroup path under its manager: each dash of its name nests it in the slice named by
@@ -331,18 +473,9 @@ func SliceUsage(dir string) (cpuUsec, memoryBytes int64, err error) {
 		return 0, 0, err
 	}
 
-	memStat, err := os.ReadFile(filepath.Join(dir, "memory.stat")) //nolint:gosec // the kernel's file
+	memoryBytes, err = ScopeWorkingSet(dir)
 	if err != nil {
 		return 0, 0, err
-	}
-
-	for _, key := range []string{"inactive_anon", "active_anon", "unevictable"} {
-		n, err := eventCount(memStat, key)
-		if err != nil {
-			return 0, 0, fmt.Errorf("memory.stat: %w", err)
-		}
-
-		memoryBytes += n
 	}
 
 	return cpuUsec, memoryBytes, nil

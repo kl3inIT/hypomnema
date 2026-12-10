@@ -1,0 +1,668 @@
+package subscription
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+)
+
+// The Google AI Ultra subscription vendor (issue #2533): Desktop OAuth with
+// loopback /oauth2callback, PKCE S256, OIDC nonce validation, and RFC 9449
+// DPoP-bound refresh tokens. Completely separate from Antigravity.
+//
+// Read on 2026-12-10:
+//   - omp (can1357/oh-my-pi, commit 925afcc839):
+//     packages/ai/src/registry/oauth/google-ai-ultra.ts,
+//     packages/ai/src/usage/google-ai-ultra.ts,
+//     packages/catalog/src/compat/rules/providers/google-ai-ultra.kdl;
+//   - opencode (anomalyco/opencode, commit ed4b4676):
+//     packages/core/src/plugin/provider/google-ai-plan.ts;
+//   - pi (badlogic/pi-mono, commit b097416cc):
+//     packages/ai/src/auth/oauth/google-ai-ultra.ts,
+//     packages/ai/catalog/providers/google-ai-ultra.ts.
+
+const (
+	// ProviderGoogleAIUltra is the subscription runtime name for Google AI Ultra.
+	ProviderGoogleAIUltra = "google-ai-ultra"
+	// GoogleAIUltraQuotaScope is the OAuth scope that meters Gemini requests
+	// against the user's Google AI Ultra plan.
+	GoogleAIUltraQuotaScope = "https://www.googleapis.com/auth/generative-language.peruserquota"
+	// GoogleAIUltraUnpaidTermsNotice is the sign-in notice required by Google's
+	// branding/terms guidance (omp google-ai-ultra.ts:351, opencode google-ai-plan.ts:287,
+	// pi oauth/google-ai-ultra.ts:189).
+	GoogleAIUltraUnpaidTermsNotice = "Requests on the Google AI Ultra plan follow Google's Unpaid Services Terms: " +
+		"Google may log and review prompts, code, and responses to improve its models."
+	// GoogleAIUltraUnpaidTermsURL is Google's Unpaid Services Terms notice URL
+	// required at sign-in by all three references.
+	GoogleAIUltraUnpaidTermsURL = "https://ai.google.dev/gemini-api/terms#unpaid-services"
+
+	googleAIUltraScopes = "openid email profile " + GoogleAIUltraQuotaScope
+
+	googleAIUltraDefaultAuthURL = "https://accounts.google.com/o/oauth2/v2/auth"
+	//nolint:gosec // OAuth token endpoint URL, not a credential.
+	googleAIUltraDefaultTokenURL     = "https://oauth2.googleapis.com/token"
+	googleAIUltraDefaultRevokeURL    = "https://oauth2.googleapis.com/revoke"
+	googleAIUltraDefaultUsageBaseURL = "https://generativelanguage.googleapis.com"
+	// googleAIUltraDefaultRedirect is a loopback /oauth2callback address.
+	// Nothing listens there; the owner copies the final URL and pastes it back.
+	googleAIUltraDefaultRedirect = "http://127.0.0.1:51122/oauth2callback"
+	googleAIUltraDefaultUA       = "hypomnema/0.1.0"
+
+	// googleAIUltraLoginTimeout matches omp/pi's 10-minute callback timeout
+	// (room for the consent screen and a plan upgrade checkout).
+	googleAIUltraLoginTimeout = 10 * time.Minute
+	// googleAIUltraRefreshLead follows omp and pi (5 minutes before ~1h expiry).
+	googleAIUltraRefreshLead = 5 * time.Minute
+	// googleAIUltraRefreshSpacing matches Antigravity's conservative spacing.
+	googleAIUltraRefreshSpacing = 12 * time.Second
+	googleAIUltraHTTPTimeout    = 30 * time.Second
+	googleAIUltraIDTokenSkewS   = 60
+
+	googleAIUltraContextWindow = 1_048_576
+	googleAIUltraMaxOutput     = 65_536
+)
+
+type googleAIUltraModelSpec struct {
+	id          string
+	displayName string
+}
+
+// googleAIUltraCatalog is the fixed 4-model roster served on the per-user quota
+// scope (models.list returns 403 on this scope; omp/pi/opencode).
+var googleAIUltraCatalog = []googleAIUltraModelSpec{
+	{id: "gemini-3.5-flash-lite", displayName: "Gemini 3.5 Flash-Lite"},
+	{id: "gemini-4-carbon", displayName: "Gemini 4 Carbon"},
+	{id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen"},
+	{id: "gemini-4-neon", displayName: "Gemini 4 Neon"},
+}
+
+// GoogleAIUltraOptions configures the Google AI Ultra vendor. ClientID and
+// ClientSecret must be supplied by the control plane environment (no third-party
+// OAuth client is hardcoded, as in pi). Endpoint URLs default to Google's and
+// are overridden only in tests.
+type GoogleAIUltraOptions struct {
+	ClientID     string
+	ClientSecret string
+	UserAgent    string
+	AuthURL      string
+	TokenURL     string
+	RevokeURL    string
+	UsageBaseURL string
+	RedirectURI  string
+}
+
+// GoogleAIUltra is the Vendor for Google AI Ultra subscriptions.
+type GoogleAIUltra struct {
+	opt         GoogleAIUltraOptions
+	client      *http.Client
+	clock       platform.Clock
+	clockOffset atomic.Int64 // seconds to add to local clock after Date-header skew retry
+}
+
+// NewGoogleAIUltra returns the Vendor for Google AI Ultra.
+func NewGoogleAIUltra(opt GoogleAIUltraOptions, clock platform.Clock) *GoogleAIUltra {
+	if opt.AuthURL == "" {
+		opt.AuthURL = googleAIUltraDefaultAuthURL
+	}
+
+	if opt.TokenURL == "" {
+		opt.TokenURL = googleAIUltraDefaultTokenURL
+	}
+
+	if opt.RevokeURL == "" {
+		opt.RevokeURL = googleAIUltraDefaultRevokeURL
+	}
+
+	if opt.UsageBaseURL == "" {
+		opt.UsageBaseURL = googleAIUltraDefaultUsageBaseURL
+	}
+
+	opt.UsageBaseURL = strings.TrimRight(opt.UsageBaseURL, "/")
+
+	if opt.RedirectURI == "" {
+		opt.RedirectURI = googleAIUltraDefaultRedirect
+	}
+
+	if opt.UserAgent == "" {
+		opt.UserAgent = googleAIUltraDefaultUA
+	}
+
+	return &GoogleAIUltra{
+		opt:    opt,
+		client: &http.Client{Timeout: googleAIUltraHTTPTimeout},
+		clock:  clock,
+	}
+}
+
+// setTransport puts the vendor's calls behind the egress transport (issue #1825).
+func (g *GoogleAIUltra) setTransport(rt http.RoundTripper) { g.client.Transport = rt }
+
+// Runtime implements Vendor.
+func (g *GoogleAIUltra) Runtime() string { return ProviderGoogleAIUltra }
+
+// RefreshLead implements Vendor.
+func (g *GoogleAIUltra) RefreshLead() time.Duration { return googleAIUltraRefreshLead }
+
+// RefreshSpacing implements Vendor.
+func (g *GoogleAIUltra) RefreshSpacing() time.Duration { return googleAIUltraRefreshSpacing }
+
+// Identify implements Vendor by decoding the stored OIDC id_token claims.
+func (g *GoogleAIUltra) Identify(_ context.Context, tokens vault.Payload) (Identity, error) {
+	idToken := tokens[vault.KeyIDToken]
+	if idToken == "" {
+		return Identity{}, errors.New("a Google AI Ultra token set has no id_token")
+	}
+
+	var claims googleIDTokenClaims
+	if err := jwtClaims(idToken, &claims); err != nil {
+		return Identity{}, fmt.Errorf("reading Google AI Ultra id_token: %w", err)
+	}
+
+	if claims.Sub == "" {
+		return Identity{}, errors.New("google ai ultra id_token has no subject")
+	}
+
+	return Identity{ExternalID: claims.Sub, Email: claims.Email}, nil
+}
+
+// Begin implements Vendor: Desktop OAuth with loopback /oauth2callback, PKCE
+// S256, state, and OIDC nonce. The owner opens URL in a browser and pastes the
+// final callback URL back to Complete.
+func (g *GoogleAIUltra) Begin(context.Context) (*Attempt, error) {
+	if err := g.checkClientConfigured(); err != nil {
+		return nil, err
+	}
+
+	verifier := base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	challenge := sha256.Sum256([]byte(verifier))
+	state := base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	nonce := base64.RawURLEncoding.EncodeToString(randomBytes(32))
+	started := g.clock.Now()
+
+	query := url.Values{
+		"access_type":           {"offline"},
+		"client_id":             {g.opt.ClientID},
+		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
+		"code_challenge_method": {"S256"},
+		"nonce":                 {nonce},
+		"redirect_uri":          {g.opt.RedirectURI},
+		"response_type":         {"code"},
+		"scope":                 {googleAIUltraScopes},
+		"state":                 {state},
+	}
+
+	return &Attempt{
+		Runtime:   ProviderGoogleAIUltra,
+		URL:       g.opt.AuthURL + "?" + query.Encode(),
+		Paste:     true,
+		Notice:    GoogleAIUltraUnpaidTermsNotice,
+		NoticeURL: GoogleAIUltraUnpaidTermsURL,
+		ExpiresIn: googleAIUltraLoginTimeout,
+		finish: func(ctx context.Context, pasted string) (Login, error) {
+			if g.clock.Now().Sub(started) > googleAIUltraLoginTimeout {
+				return Login{}, errors.New("the login was started too long ago; start it again")
+			}
+
+			code, err := CallbackCode(pasted, state)
+			if err != nil {
+				return Login{}, err
+			}
+
+			return g.exchangeCode(ctx, code, verifier, nonce)
+		},
+	}, nil
+}
+
+type googleAIUltraTokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	IDToken      string `json:"id_token"`
+	Scope        string `json:"scope"`
+	ExpiresIn    int64  `json:"expires_in"`
+}
+
+type googleIDTokenClaims struct {
+	Iss   string `json:"iss"`
+	Aud   string `json:"aud"`
+	Exp   int64  `json:"exp"`
+	Nonce string `json:"nonce"`
+	Sub   string `json:"sub"`
+	Email string `json:"email"`
+}
+
+// exchangeCode redeems the single-use authorization code with a fresh DPoP key
+// and deterministic jti = base64url(SHA-256(code)). Never retried.
+func (g *GoogleAIUltra) exchangeCode(ctx context.Context, code, verifier, nonce string) (Login, error) {
+	dpopKey, privJWK, err := GenerateDPoPKey()
+	if err != nil {
+		return Login{}, err
+	}
+
+	proof, err := SignDPoPProof(dpopKey, DPoPClaims{
+		HTM: http.MethodPost,
+		HTU: g.dpopHTU(),
+		JTI: DPoPCodeJTI(code),
+		IAT: g.nowUnix(),
+	})
+	if err != nil {
+		return Login{}, err
+	}
+
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {g.opt.RedirectURI},
+		"client_id":     {g.opt.ClientID},
+		"client_secret": {g.opt.ClientSecret},
+	}
+
+	status, body, _, err := g.postForm(ctx, g.opt.TokenURL, form, proof)
+	if err != nil {
+		return Login{}, fmt.Errorf("exchanging the code for tokens: %w", err)
+	}
+
+	if status != http.StatusOK {
+		return Login{}, statusError("exchanging the code for tokens", status, body)
+	}
+
+	var tokens googleAIUltraTokenResponse
+	if err := json.Unmarshal(body, &tokens); err != nil || tokens.AccessToken == "" {
+		return Login{}, errors.New("exchanging the code for tokens: the answer lacks an access token")
+	}
+
+	if tokens.RefreshToken == "" {
+		return Login{}, errors.New(
+			"google gave no refresh token; revoke prior access in Google account settings and sign in again",
+		)
+	}
+
+	if !slices.Contains(strings.Fields(tokens.Scope), GoogleAIUltraQuotaScope) {
+		return Login{}, errors.New("google did not grant the generative-language.peruserquota scope")
+	}
+
+	claims, err := g.verifyIDToken(tokens.IDToken, nonce)
+	if err != nil {
+		return Login{}, err
+	}
+
+	dpopKeyJSON, err := MarshalDPoPPrivateJWK(privJWK)
+	if err != nil {
+		return Login{}, err
+	}
+
+	payload := vault.Payload{
+		vault.KeyAccessToken:  tokens.AccessToken,
+		vault.KeyRefreshToken: tokens.RefreshToken,
+		vault.KeyIDToken:      tokens.IDToken,
+		vault.KeyDPoPKey:      dpopKeyJSON,
+	}
+	if tokens.Scope != "" {
+		payload[vault.KeyScope] = tokens.Scope
+	}
+
+	return Login{
+		Identity: Identity{
+			ExternalID: claims.Sub,
+			Email:      claims.Email,
+		},
+		Tokens: vault.Refreshed{
+			Payload:              payload,
+			AccessTokenExpiresAt: g.expiry(tokens.ExpiresIn),
+		},
+	}, nil
+}
+
+// verifyIDToken checks the OIDC id_token returned over TLS from Google's token
+// endpoint (OIDC Core §3.1.3.7): issuer, audience, expiry (60s skew), nonce,
+// and subject.
+func (g *GoogleAIUltra) verifyIDToken(idToken, expectedNonce string) (googleIDTokenClaims, error) {
+	if idToken == "" {
+		return googleIDTokenClaims{}, errors.New("google returned no ID token")
+	}
+
+	var claims googleIDTokenClaims
+	if err := jwtClaims(idToken, &claims); err != nil {
+		return googleIDTokenClaims{}, fmt.Errorf("google returned an unreadable ID token: %w", err)
+	}
+
+	if claims.Iss != "https://accounts.google.com" && claims.Iss != "accounts.google.com" {
+		return googleIDTokenClaims{}, errors.New("google returned an ID token with an unexpected issuer")
+	}
+
+	if claims.Aud != g.opt.ClientID {
+		return googleIDTokenClaims{}, errors.New("google returned an ID token with an unexpected audience")
+	}
+
+	if claims.Exp+googleAIUltraIDTokenSkewS < g.clock.Now().Unix() {
+		return googleIDTokenClaims{}, errors.New("google returned an expired ID token")
+	}
+
+	if claims.Nonce != expectedNonce {
+		return googleIDTokenClaims{}, errors.New("google returned an ID token with a mismatched nonce")
+	}
+
+	if claims.Sub == "" {
+		return googleIDTokenClaims{}, errors.New("google returned an ID token without a subject")
+	}
+
+	return claims, nil
+}
+
+// Refresh implements Vendor. Signs each request with the stored DPoP key and a
+// fresh 24-byte random jti; retries once on use_dpop_nonce and once on
+// clock-skew invalid_dpop_proof using the response Date header. A 7-day
+// expired or revoked grant (invalid_grant / unauthorized_client) wraps
+// vault.ErrLoginRejected.
+func (g *GoogleAIUltra) Refresh(ctx context.Context, current vault.Payload) (vault.Refreshed, error) {
+	if err := g.checkClientConfigured(); err != nil {
+		return vault.Refreshed{}, err
+	}
+
+	rawKey := current[vault.KeyDPoPKey]
+	if rawKey == "" {
+		return vault.Refreshed{}, fmt.Errorf("%w: Google AI Ultra token set has no DPoP key", vault.ErrLoginRejected)
+	}
+
+	dpopKey, err := ParseDPoPPrivateJWK(rawKey)
+	if err != nil {
+		return vault.Refreshed{}, fmt.Errorf("%w: invalid DPoP key: %w", vault.ErrLoginRejected, err)
+	}
+
+	nonce := current[vault.KeyDPoPNonce]
+	nonceRetried := false
+	clockRetried := false
+
+	for {
+		proof, err := SignDPoPProof(dpopKey, DPoPClaims{
+			HTM:   http.MethodPost,
+			HTU:   g.dpopHTU(),
+			JTI:   RandomDPoPJTI(),
+			Nonce: nonce,
+			IAT:   g.nowUnix(),
+		})
+		if err != nil {
+			return vault.Refreshed{}, err
+		}
+
+		form := url.Values{
+			"grant_type":    {"refresh_token"},
+			"refresh_token": {current[vault.KeyRefreshToken]},
+			"client_id":     {g.opt.ClientID},
+			"client_secret": {g.opt.ClientSecret},
+		}
+
+		status, body, header, err := g.postForm(ctx, g.opt.TokenURL, form, proof)
+		if err != nil {
+			return vault.Refreshed{}, fmt.Errorf("refreshing the tokens: %w", err)
+		}
+
+		respNonce := header.Get("DPoP-Nonce")
+		if respNonce != "" {
+			nonce = respNonce
+		}
+
+		if status == http.StatusOK {
+			var tokens googleAIUltraTokenResponse
+			if err := json.Unmarshal(body, &tokens); err != nil || tokens.AccessToken == "" {
+				return vault.Refreshed{}, errors.New("refreshing the tokens: the answer lacks an access token")
+			}
+
+			payload := vault.Payload{
+				vault.KeyAccessToken:  tokens.AccessToken,
+				vault.KeyRefreshToken: firstNonEmpty(tokens.RefreshToken, current[vault.KeyRefreshToken]),
+				vault.KeyDPoPKey:      rawKey,
+			}
+			if idToken := firstNonEmpty(tokens.IDToken, current[vault.KeyIDToken]); idToken != "" {
+				payload[vault.KeyIDToken] = idToken
+			}
+
+			if scope := firstNonEmpty(tokens.Scope, current[vault.KeyScope]); scope != "" {
+				payload[vault.KeyScope] = scope
+			}
+
+			if nonce != "" {
+				payload[vault.KeyDPoPNonce] = nonce
+			}
+
+			return vault.Refreshed{
+				Payload:              payload,
+				AccessTokenExpiresAt: g.expiry(tokens.ExpiresIn),
+			}, nil
+		}
+
+		code := errorCode(body)
+		if status == http.StatusBadRequest && code == "use_dpop_nonce" && respNonce != "" && !nonceRetried {
+			nonceRetried = true
+			continue
+		}
+
+		if status == http.StatusBadRequest && code == "invalid_dpop_proof" && !clockRetried {
+			if serverTime, err := http.ParseTime(header.Get("Date")); err == nil {
+				offset := int64(math.Round(serverTime.Sub(g.clock.Now()).Seconds()))
+				g.clockOffset.Store(offset)
+				clockRetried = true
+				continue
+			}
+		}
+
+		reqErr := statusError("refreshing the tokens", status, body)
+		if code == "invalid_grant" || code == "unauthorized_client" {
+			return vault.Refreshed{}, fmt.Errorf("%w: %w", vault.ErrLoginRejected, reqErr)
+		}
+
+		return vault.Refreshed{}, reqErr
+	}
+}
+
+// Revoke revokes a Google AI Ultra refresh token at Google's revocation
+// endpoint without a DPoP proof (as omp and opencode do).
+func (g *GoogleAIUltra) Revoke(ctx context.Context, refreshToken string) error {
+	if refreshToken == "" {
+		return errors.New("revoking Google AI Ultra sign-in: refresh token is empty")
+	}
+
+	form := url.Values{"token": {refreshToken}}
+
+	status, body, _, err := g.postForm(ctx, g.opt.RevokeURL, form, "")
+	if err != nil {
+		return fmt.Errorf("revoking Google AI Ultra sign-in: %w", err)
+	}
+
+	if status != http.StatusOK {
+		return statusError("revoking Google AI Ultra sign-in", status, body)
+	}
+
+	return nil
+}
+
+// Models implements ModelLister: returns the fixed 4-model Google AI Ultra
+// catalog (1M context / 65536 max output) enriched with remaining quota from
+// GET /v1alpha/models/{model}:getUsagePerUserQuota (omp usage/google-ai-ultra.ts).
+func (g *GoogleAIUltra) Models(ctx context.Context, token Token) ([]ServedModel, error) {
+	models := make([]ServedModel, 0, len(googleAIUltraCatalog))
+
+	for _, spec := range googleAIUltraCatalog {
+		model := ServedModel{
+			Name:        spec.id,
+			DisplayName: spec.displayName,
+			Remaining:   -1,
+			Window:      googleAIUltraContextWindow,
+			Output:      googleAIUltraMaxOutput,
+		}
+
+		if remaining, resetsAt, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
+			model.Remaining = remaining
+			model.ResetsAt = resetsAt
+		}
+
+		models = append(models, model)
+	}
+
+	return sortedModels(models), nil
+}
+
+// Limits implements LimitReader: polls :getUsagePerUserQuota for the shared
+// monthly Google AI Ultra allowance (omp usage/google-ai-ultra.ts:12-14,56-68).
+func (g *GoogleAIUltra) Limits(ctx context.Context, token Token) ([]Window, error) {
+	for _, spec := range googleAIUltraCatalog {
+		if remaining, resetsAt, ok := g.fetchModelQuota(ctx, token.AccessToken, spec.id); ok {
+			return []Window{{
+				Name:        WindowMonth,
+				UsedPercent: math.Round((1-remaining)*1000) / 10,
+				ResetsAt:    resetsAt,
+			}}, nil
+		}
+	}
+
+	return nil, errors.New("reading Google AI Ultra allowance: no model returned quota")
+}
+
+type googleAIUltraQuotaResponse struct {
+	QuotaItems []struct {
+		Type                string   `json:"type"`
+		ResetTime           string   `json:"resetTime"`
+		RemainingPercentage *float64 `json:"remainingPercentage"`
+	} `json:"quotaItems"`
+}
+
+func (g *GoogleAIUltra) fetchModelQuota(
+	ctx context.Context, accessToken, modelID string,
+) (remaining float64, resetsAt time.Time, ok bool) {
+	if accessToken == "" {
+		return -1, time.Time{}, false
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, limitsTimeout)
+	defer cancel()
+
+	endpoint := g.opt.UsageBaseURL + "/v1alpha/models/" + url.PathEscape(modelID) + ":getUsagePerUserQuota"
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return -1, time.Time{}, false
+	}
+
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("User-Agent", g.opt.UserAgent)
+
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return -1, time.Time{}, false
+	}
+	defer resp.Body.Close() //nolint:errcheck // read only
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxLimitsBytes))
+		return -1, time.Time{}, false
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLimitsBytes))
+	if err != nil {
+		return -1, time.Time{}, false
+	}
+
+	var parsed googleAIUltraQuotaResponse
+	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.QuotaItems) == 0 {
+		return -1, time.Time{}, false
+	}
+
+	// Pick the TOKENS item if present, else the first item; proto3 JSON omits
+	// zero values so a nil remainingPercentage means 0% remaining.
+	chosen := parsed.QuotaItems[0]
+	for _, item := range parsed.QuotaItems[1:] {
+		if strings.EqualFold(item.Type, "TOKENS") {
+			chosen = item
+			break
+		}
+	}
+
+	pct := 0.0
+	if chosen.RemainingPercentage != nil && !math.IsNaN(*chosen.RemainingPercentage) &&
+		!math.IsInf(*chosen.RemainingPercentage, 0) {
+		pct = *chosen.RemainingPercentage
+	}
+
+	frac := math.Max(0, math.Min(1, pct/100.0))
+
+	return frac, parseResetRFC3339(chosen.ResetTime), true
+}
+
+func (g *GoogleAIUltra) checkClientConfigured() error {
+	if g.opt.ClientID == "" || g.opt.ClientSecret == "" {
+		return errors.New("google ai ultra OAuth client_id and client_secret are not configured")
+	}
+
+	return nil
+}
+
+func (g *GoogleAIUltra) nowUnix() int64 {
+	return g.clock.Now().Unix() + g.clockOffset.Load()
+}
+
+// dpopHTU returns the token endpoint URI without query or fragment (RFC 9449 §4.2).
+func (g *GoogleAIUltra) dpopHTU() string {
+	u, err := url.Parse(g.opt.TokenURL)
+	if err != nil {
+		return g.opt.TokenURL
+	}
+
+	u.RawQuery = ""
+	u.Fragment = ""
+
+	return u.String()
+}
+
+func (g *GoogleAIUltra) expiry(expiresIn int64) time.Time {
+	if expiresIn <= 0 {
+		return time.Time{}
+	}
+
+	return g.clock.Now().Add(time.Duration(expiresIn) * time.Second)
+}
+
+func (g *GoogleAIUltra) postForm(
+	ctx context.Context, endpoint string, form url.Values, dpopProof string,
+) (status int, body []byte, header http.Header, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("building the request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", g.opt.UserAgent)
+
+	if dpopProof != "" {
+		// Exact "DPoP" header casing per RFC 9449 without triggering canonicalheader.
+		req.Header["DPoP"] = []string{dpopProof}
+	}
+
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck // read only
+
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes))
+	if err != nil {
+		return 0, nil, nil, fmt.Errorf("reading the answer: %w", err)
+	}
+
+	return resp.StatusCode, body, resp.Header, nil
+}

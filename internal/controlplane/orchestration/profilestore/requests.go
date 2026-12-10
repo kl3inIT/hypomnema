@@ -17,8 +17,8 @@ import (
 //	  cpu: 500m      # or 0.5: half a core
 //	  memory: 512Mi  # or Gi, Ki, M, G, k, or bytes
 //
-// Left out, each is the default for building work (DefaultCPURequestMillis,
-// DefaultMemoryRequest).
+// Left out, each part is sized automatically at placement time by VPA Initial
+// (issue #2287).
 type requestsSource struct {
 	CPU    string `yaml:"cpu"`
 	Memory string `yaml:"memory"`

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Sparkles } from "lucide-react"
+import { Sparkles, Upload } from "lucide-react"
 import { useId, useRef, useState } from "react"
 
 import "@/api/client"
@@ -14,8 +14,8 @@ import type {
   VideoRatio,
   VideoResolution,
 } from "@/api/generated/types.gen"
-import { DropFile } from "@/components/drop-file"
 import { ByteDanceIcon } from "@/components/icons/brand-icons"
+import { Dropzone, DropzoneContent, DropzoneEmptyState } from "@/components/kibo-ui/dropzone"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -119,6 +119,13 @@ export function GenerateVideo({
       </DialogContent>
     </Dialog>
   )
+}
+
+// The images a provider takes as a first frame; react-dropzone refuses another before it is read.
+const frameTypes = {
+  "image/png": [".png"],
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/webp": [".webp"],
 }
 
 // firstReady is the provider a form starts on: the one asked, else the first that is ready, else the first.
@@ -242,21 +249,38 @@ function Form({
           {c.first_frame && (
             <Field data-invalid={reason("frame") || unreadable ? true : undefined}>
               <FieldLabel htmlFor={`${formId}-frame`}>First frame (optional)</FieldLabel>
-              <DropFile
+              <Dropzone
                 id={`${formId}-frame`}
-                accept="image/png,image/jpeg,image/webp"
-                file={frame?.file ?? null}
-                onFile={(file) => void choose(file)}
-                invalid={Boolean(reason("frame") || unreadable)}
-                empty={<p>Drop an image the video starts from</p>}
-                chosen={
-                  frame && (
-                    <span>
-                      {frame.file.name} · {frame.width}×{frame.height}
-                    </span>
-                  )
-                }
-              />
+                accept={frameTypes}
+                src={frame ? [frame.file] : undefined}
+                onDrop={(files) => files[0] && void choose(files[0])}
+                onDropRejected={(rejected) => {
+                  const name = rejected[0]?.file.name ?? "The file"
+                  remove()
+                  setUnreadable(`${name} is not a PNG, JPEG or WebP image.`)
+                }}
+              >
+                <DropzoneEmptyState>
+                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                    <Upload aria-hidden />
+                    <p className="text-wrap">Drop an image the video starts from, or choose one</p>
+                    <p className="text-xs text-wrap">PNG, JPEG or WebP</p>
+                  </div>
+                </DropzoneEmptyState>
+                <DropzoneContent>
+                  {frame && (
+                    <div className="flex min-w-0 flex-col items-center gap-2">
+                      <Upload aria-hidden className="text-muted-foreground" />
+                      <p className="max-w-full truncate">
+                        {frame.file.name} · {frame.width}×{frame.height}
+                      </p>
+                      <p className="text-xs text-wrap text-muted-foreground">
+                        Drop or choose another to replace it
+                      </p>
+                    </div>
+                  )}
+                </DropzoneContent>
+              </Dropzone>
               {!frame && keptFrame && (
                 <FieldDescription>
                   The first frame of the video made before is not kept; choose it again.

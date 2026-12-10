@@ -60,4 +60,24 @@ func isolateCacheEnv(t *testing.T, home string) {
 	t.Setenv("GOMODCACHE", filepath.Join(home, "modules"))
 	t.Setenv("GOENV", "off")
 	t.Setenv("GOLANGCI_LINT_CACHE", "")
+	disableGoTelemetry(t)
+}
+
+// disableGoTelemetry writes the telemetry mode file the go command reads from os.UserConfigDir()/go/telemetry,
+// so the go command and its detached upload child write nothing under the test's TempDir that cleanup races with.
+// No environment variable selects the mode: cmd/vendor/golang.org/x/telemetry/internal/telemetry/dir.go
+// (Dir.Mode reads <dir>/mode; "off" suppresses all writes).
+func disableGoTelemetry(t *testing.T) {
+	t.Helper()
+	cfg, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cfg, "go", "telemetry")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("off"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

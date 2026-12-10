@@ -26,6 +26,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
     translation.
   - `modelgateway/antigravity`, `internal/controlplane/cloudcode`, `agy_adapter.go`: Antigravity / Cloud Code format,
     schema cleaning, quota-group tracking (`antigravity_quota_group.go`), and 429 guards.
+  - `modelgateway/googleinteractions`, `google_ai_ultra_adapter.go`: Google AI Ultra per-user quota Interactions API
+    (`/v1beta/interactions:createPerUserQuota`), RFC 9449 DPoP-bound refresh tokens (`subscription/dpop.go`,
+    `subscription/google_ai_ultra.go`), 3-way 429 allowance cooldown, and fixed 4-model catalog (separate from
+    Antigravity).
   - `modelgateway/opencodefree`, `opencode_adapter.go`, `qoder_adapter.go`, `anthropic_compatible.go`: OpenAI- and
     Anthropic-compatible providers.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/cloudcode"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/googleinteractions"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/speech"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
@@ -45,6 +46,11 @@ type Config struct {
 	// empty: Google's. Tests name their own.
 	AntigravityBaseURL     string
 	AntigravityManifestURL string
+	// GoogleAIUltraBaseURL is the Interactions API base URL; empty: Google's
+	// /v1beta endpoint. GoogleAIUltraUserAgent overrides the default UA. Tests
+	// may override GoogleAIUltraBaseURL.
+	GoogleAIUltraBaseURL   string
+	GoogleAIUltraUserAgent string
 	// OpenCodeGoBaseURL is OpenCode Go's inference root; empty: opencode.ai's.
 	// Tests name their own.
 	OpenCodeGoBaseURL string
@@ -90,6 +96,12 @@ type Server struct {
 	// of Antigravity accounts while the gateway runs.
 	antigravityURL string
 	antigravity    *antigravityState
+	// googleAIUltraURL is the Interactions API base URL; googleAIUltra holds
+	// its thought-signature cache and retry delays; googleAIUltraClient uses
+	// Google's 60-minute header timeout.
+	googleAIUltraURL    string
+	googleAIUltra       *googleAIUltraState
+	googleAIUltraClient *http.Client
 	// goURL is OpenCode Go's inference root (issue #854).
 	goURL string
 	// openRouterURL is OpenRouter's API root, for its decision models (issue #1216).
@@ -163,6 +175,9 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	imageTransport := transport.Clone()
 	imageTransport.ResponseHeaderTimeout = imageHeaderTimeout
 
+	googleAIUltraTransport := transport.Clone()
+	googleAIUltraTransport.ResponseHeaderTimeout = googleAIUltraTimeout
+
 	var allowPrivate func() bool
 	if svc != nil {
 		allowPrivate = svc.privateProvidersAllowed
@@ -203,6 +218,10 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.AntigravityBaseURL = cloudcode.DailyHost
 	}
 
+	if cfg.GoogleAIUltraBaseURL == "" {
+		cfg.GoogleAIUltraBaseURL = googleinteractions.DefaultBaseURL
+	}
+
 	return &Server{
 		chatFallbacks: cfg.ChatFallbacks,
 		svc:           svc, logger: logger, client: &http.Client{Transport: transport}, idleTimeout: cfg.StreamIdleTimeout,
@@ -210,6 +229,9 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		claudeURL:                 strings.TrimRight(cfg.ClaudeBaseURL, "/"),
 		antigravityURL:            strings.TrimRight(cfg.AntigravityBaseURL, "/"),
 		antigravity:               newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
+		googleAIUltraURL:          strings.TrimRight(cfg.GoogleAIUltraBaseURL, "/"),
+		googleAIUltra:             newGoogleAIUltraState(cfg.GoogleAIUltraUserAgent, svc.clock.Now),
+		googleAIUltraClient:       &http.Client{Transport: googleAIUltraTransport},
 		goURL:                     strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
 		openRouterURL:             strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
 		freeDecisionURL:           strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),

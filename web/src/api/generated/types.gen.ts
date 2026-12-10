@@ -548,7 +548,7 @@ export type Dispatch = {
    */
   activity?: string;
   /**
-   * The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS, Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+   * Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon + unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS, Windows), for a node before #2287, and while the worker runs.
    */
   memory_peak_bytes?: number;
   /**
@@ -4743,7 +4743,7 @@ export type GatewayKey = {
 export type GatewayKeyAccount = {
   id: string;
   /**
-   * The account's runtime: claude, codex, antigravity, opencode_go…
+   * The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…
    */
   runtime: string;
 };
@@ -5000,7 +5000,7 @@ export type GatewayUsageGroup = {
    */
   name: string;
   /**
-   * An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+   * An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
    */
   runtime?: string;
   /**
@@ -5026,7 +5026,7 @@ export type GatewayPerformance = {
   account_id?: string;
   account_label?: string;
   /**
-   * An account's runtime (claude, codex, antigravity).
+   * An account's runtime (claude, codex, antigravity, google-ai-ultra).
    */
   runtime?: string;
   requests: number;
@@ -5426,7 +5426,7 @@ export type NewAccountSignIn = {
   /**
    * The kind of subscription.
    */
-  runtime: 'claude' | 'codex' | 'antigravity';
+  runtime: 'claude' | 'codex' | 'antigravity' | 'google-ai-ultra';
   /**
    * The account's name for the owner; its e-mail when left out. Kept by an account signed in again.
    */
@@ -5448,6 +5448,14 @@ export type AccountSignInAttempt = {
    * The code the owner enters on the page the link opens, for a sign-in that does not paste.
    */
   user_code?: string;
+  /**
+   * Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+   */
+  notice?: string;
+  /**
+   * Link to the vendor terms referenced by notice.
+   */
+  notice_url?: string;
   expires_in_seconds: number;
 };
 
@@ -5590,9 +5598,9 @@ export type GatewayModelAttributes = {
 };
 
 /**
- * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+ * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
  */
-export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'opencode_go' | 'qoder' | 'unknown';
+export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'google_ai_ultra' | 'opencode_go' | 'qoder' | 'unknown';
 
 export type GatewayModelInputKind = 'text' | 'image';
 
@@ -6701,7 +6709,7 @@ export type ProfileList = {
 
 export type Provider = {
   name: string;
-  kind: 'anthropic' | 'openai_compatible' | 'anthropic_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
+  kind: 'anthropic' | 'openai_compatible' | 'anthropic_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'google_ai_ultra_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
   base_url?: string;
   /**
    * Where the API key is kept, by name; never the key.

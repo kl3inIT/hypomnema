@@ -14,6 +14,7 @@ import { since } from "@/lib/time"
 
 import { dollars, tokenCount } from "./generate-state"
 import { GenerateVideo } from "./generate-video"
+import { LazyStudioPlayer } from "./lazy-studio-player"
 import { ProviderError } from "./provider-error"
 import {
   generatedPosterUrl,
@@ -86,16 +87,11 @@ export function GeneratedView({ id }: { id: string }) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/video:flex-row">
             <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-muted p-3">
               {made ? (
-                // oxlint-disable-next-line jsx-a11y/media-has-caption -- a generated video has no captions to give
-                <video
+                <LazyStudioPlayer
                   src={generatedVideoUrl(id)}
                   poster={g.thumbnail ? generatedPosterUrl(id) : undefined}
-                  aria-label={`The video generated from: ${g.prompt}`}
-                  data-testid="generated-player"
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="max-h-full max-w-full rounded-lg bg-black shadow-lg"
+                  label={`The video generated from: ${g.prompt}`}
+                  testId="generated-player"
                 />
               ) : (
                 <Progress g={g} />

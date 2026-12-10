@@ -105,6 +105,7 @@ var chatAdapters = map[string]chatAdapter{
 	"anthropic_compatible":     anthropicCompatible{},
 	"codex_subscription":       codexSubscription{},
 	"antigravity_subscription": antigravitySubscription{},
+	googleAIUltraKind:          googleAIUltraSubscription{},
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeFreeKind:           openCodeFree{},

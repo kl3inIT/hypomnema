@@ -1569,8 +1569,10 @@ func TestAWorkerKilledForMemoryEndsOOMKilled(t *testing.T) {
 func TestAWorkersEndReportsWhatItsScopeUsed(t *testing.T) {
 	t.Parallel()
 
-	peak, cpu := int64(2899102720), int64(9123456)
-	used := &nodeproto.Resources{MemoryPeakBytes: &peak, CPUUsec: &cpu}
+	peak, cpu, user, sys := int64(2899102720), int64(9123456), int64(7000000), int64(2123456)
+	used := &nodeproto.Resources{
+		MemoryPeakBytes: &peak, CPUUsec: &cpu, CPUUserUsec: &user, CPUSystemUsec: &sys,
+	}
 	sup := newTestSupervisor(t, &Supervisor{})
 
 	finished := newReporter()

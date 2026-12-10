@@ -85,6 +85,7 @@ const providerMarks: Record<string, Mark> = {
   anthropic: ClaudeMark,
   codex_subscription: CodexMark,
   antigravity_subscription: AntigravityIcon,
+  google_ai_ultra_subscription: GeminiIcon,
   opencode_go: OpenCodeMark,
   opencode_free: OpenCodeMark,
   openrouter: OpenRouterIcon,

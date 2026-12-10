@@ -26,6 +26,7 @@ function providerTitle(provider: string, kind: string) {
   if (kind === "claude_subscription") return "Claude subscription"
   if (kind === "codex_subscription") return "Codex subscription"
   if (kind === "antigravity_subscription") return "Antigravity"
+  if (kind === "google_ai_ultra_subscription") return "Google AI Ultra"
   if (kind === "opencode_go") return "OpenCode Go"
   if (kind === "opencode_free") return "OpenCode Free"
   if (kind === "openrouter") return "OpenRouter"
@@ -100,6 +101,7 @@ const runtimeNames: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   antigravity: "Antigravity",
+  "google-ai-ultra": "Google AI Ultra",
   opencode_go: "OpenCode Go",
   openrouter: "OpenRouter",
   qoder: "Qoder",

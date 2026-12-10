@@ -47,7 +47,7 @@ PR #2493:
 | Neon High | 8/8, 8/8 | 0 | ±25 |
 | DeepSeek Flash | 7/8, 7/8 | 13 | ±25 |
 | Codex | 6/8, 6/8 | 25 | ±25 |
-| DeepSeek Free | not run (503 circuit open, 2026-12-09 16:51 UTC; issue #2515) | not measured | ±25 |
+| DeepSeek Free | not run (no `hypomnema bots` CLI on the worker's node; the model answered 502 at 2026-12-10 03:34 UTC; issue #945) | not measured | ±25 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two

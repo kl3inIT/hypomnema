@@ -1,0 +1,369 @@
+package modelgateway
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/googleinteractions"
+)
+
+// The Google AI Ultra subscription adapter (issue #2533): serves Gemini models
+// on the user's Google AI Ultra plan over Google's Interactions API
+// (POST /v1beta/interactions:createPerUserQuota) with plain Bearer auth (no
+// DPoP on model calls), a 60-minute request timeout, thought-signature replay,
+// and Google's 3-way 429 / 4-way 403 / 5xx error matrix. Completely separate
+// from Antigravity.
+//
+// Primary references read on 2026-12-10
+// (docs/research/2026-12-10-google-ai-ultra-provider.md):
+//   - omp (can1357/oh-my-pi, 925afcc839):
+//     packages/ai/src/providers/google-interactions.ts,
+//     packages/catalog/src/compat/rules/providers/google-ai-ultra.kdl;
+//   - opencode (anomalyco/opencode, ed4b4676):
+//     packages/core/src/plugin/provider/google-ai-plan.ts;
+//   - pi (badlogic/pi-mono, b097416cc):
+//     packages/ai/src/api/google-interactions.ts,
+//     packages/ai/src/api/google-interactions-errors.ts,
+//     packages/ai/catalog/providers/google-ai-ultra.ts.
+
+const (
+	googleAIUltraKind    = "google_ai_ultra_subscription"
+	googleAIUltraRuntime = "google-ai-ultra"
+
+	// googleAIUltraTimeout is the 60-minute request timeout Google requires
+	// clients to allow for Interactions API calls (opencode google-ai-plan.ts:140-141).
+	googleAIUltraTimeout   = 60 * time.Minute
+	googleAIUltraDefaultUA = "hypomnema/0.1.0"
+
+	googleAIUltraContextWindow int64 = 1_048_576
+	googleAIUltraMaxOutput     int64 = googleinteractions.MaxOutputTokens
+)
+
+type googleAIUltraModelSpec struct {
+	window  int64
+	output  int64
+	efforts []string
+}
+
+// googleAIUltraCatalog is the fixed 4-model roster for Google AI Ultra
+// (omp providers/google-ai-ultra.kdl, pi catalog/providers/google-ai-ultra.ts,
+// opencode google-ai-plan.ts).
+var googleAIUltraCatalog = map[string]googleAIUltraModelSpec{
+	"gemini-4-hydrogen": {
+		window:  googleAIUltraContextWindow,
+		output:  googleAIUltraMaxOutput,
+		efforts: []string{"low", "medium", "high", "xhigh"},
+	},
+	"gemini-4-neon": {
+		window:  googleAIUltraContextWindow,
+		output:  googleAIUltraMaxOutput,
+		efforts: []string{"low", "medium", "high", "xhigh"},
+	},
+	"gemini-4-carbon": {
+		window:  googleAIUltraContextWindow,
+		output:  googleAIUltraMaxOutput,
+		efforts: []string{"low", "medium", "high"},
+	},
+	"gemini-3.5-flash-lite": {
+		window:  googleAIUltraContextWindow,
+		output:  googleAIUltraMaxOutput,
+		efforts: []string{"minimal", "low", "medium", "high"},
+	},
+}
+
+func googleAIUltraModelSpecOf(upstream string) (googleAIUltraModelSpec, bool) {
+	spec, ok := googleAIUltraCatalog[upstream]
+	return spec, ok
+}
+
+// googleAIUltraState holds in-memory state for Google AI Ultra requests: the
+// thought-signature replay cache, User-Agent, and retry delay schedules.
+type googleAIUltraState struct {
+	userAgent         string
+	signatures        *antigravitySignatures
+	propagationDelays []time.Duration
+	transientDelays   []time.Duration
+}
+
+func newGoogleAIUltraState(userAgent string, now func() time.Time) *googleAIUltraState {
+	if userAgent == "" {
+		userAgent = googleAIUltraDefaultUA
+	}
+
+	return &googleAIUltraState{
+		userAgent:         userAgent,
+		signatures:        newAntigravitySignatures(now),
+		propagationDelays: googleinteractions.PermissionPropagationDelays,
+		transientDelays:   googleinteractions.TransientRetryDelays,
+	}
+}
+
+func ultraSignatureKey(model, callID string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if m == "" || callID == "" {
+		return ""
+	}
+
+	return m + "\x00" + callID
+}
+
+func (u *googleAIUltraState) keepSignature(model, callID, signature string) {
+	u.signatures.Keep(ultraSignatureKey(model, callID), signature)
+}
+
+func (u *googleAIUltraState) signature(model, callID string) string {
+	return u.signatures.Signature(ultraSignatureKey(model, callID))
+}
+
+// googleAIUltraSubscription serves chat from Google's Interactions API.
+type googleAIUltraSubscription struct{}
+
+func (googleAIUltraSubscription) declared() bool { return false }
+
+func (googleAIUltraSubscription) do(ctx context.Context, s *Server, call chatCall) (*http.Response, error) {
+	if s.accounts == nil {
+		return nil, fmt.Errorf("%w: provider %q has no accounts to run under", ErrNoAccount, call.upstream.Provider)
+	}
+
+	model := call.upstream.Model
+	now := s.svc.clock.Now()
+	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
+
+	resp, err := s.underModelAccounts(ctx, googleAIUltraRuntime, forModel{}, "", nearQuota, nil,
+		func(token AccountToken) (*http.Response, error) {
+			return s.googleAIUltraAttempt(ctx, call, token)
+		})
+	if err != nil {
+		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)
+	}
+
+	return resp, nil
+}
+
+func (s *Server) googleAIUltraAttempt(
+	ctx context.Context, call chatCall, token AccountToken,
+) (*http.Response, error) {
+	model := call.upstream.Model
+
+	built, err := googleinteractions.BuildRequest(call.req.raw, googleinteractions.Options{
+		Model:      model,
+		Signatures: s.googleAIUltra.signature,
+	})
+	if err != nil {
+		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
+	}
+
+	var (
+		propTry      int
+		transientTry int
+	)
+
+	for {
+		resp, err := s.googleAIUltraPost(ctx, call.upstream.Provider, token, built.Body)
+		if err == nil && resp.StatusCode == http.StatusUnauthorized {
+			resp, err = s.retryRefusedAccount(ctx, resp, &token, forModel{}, true,
+				func(fresh AccountToken) (*http.Response, error) {
+					return s.googleAIUltraPost(ctx, call.upstream.Provider, fresh, built.Body)
+				})
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		if resp.StatusCode == http.StatusOK {
+			return s.googleAIUltraTranslate(ctx, call, token, built, resp)
+		}
+
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+		_ = resp.Body.Close()
+
+		failure := googleinteractions.ClassifyErrorAt(resp.StatusCode, resp.Header, body, model, s.svc.clock.Now())
+
+		// 403 permission propagation: retry in-place [2s, 4s, 8s, 15s, 30s] (omp google-interactions.ts:323).
+		if failure.Class == googleinteractions.ClassPermissionPropagation &&
+			propTry < len(s.googleAIUltra.propagationDelays) {
+			delay := s.googleAIUltra.propagationDelays[propTry]
+			propTry++
+
+			if !waitFor(ctx, delay) {
+				return nil, fmt.Errorf("calling Google AI Ultra: %w", ctx.Err())
+			}
+
+			continue
+		}
+
+		// 503/504 transient: at most 2 retries [2s, 4s] because admitted requests are charged
+		// (omp google-interactions.ts:325, opencode google-ai-plan.ts:223-233).
+		if failure.Class == googleinteractions.ClassTransient &&
+			transientTry < len(s.googleAIUltra.transientDelays) {
+			delay := s.googleAIUltra.transientDelays[transientTry]
+			transientTry++
+
+			if !waitFor(ctx, delay) {
+				return nil, fmt.Errorf("calling Google AI Ultra: %w", ctx.Err())
+			}
+
+			continue
+		}
+
+		return s.googleAIUltraRefused(ctx, token, failure)
+	}
+}
+
+func (s *Server) googleAIUltraPost(
+	ctx context.Context, provider string, token AccountToken, body []byte,
+) (*http.Response, error) {
+	address := s.googleAIUltraURL + googleinteractions.PerUserQuotaPath
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("building the request to Google AI Ultra: %w", err)
+	}
+
+	// Plain Bearer auth (no DPoP on model calls) and plain <harness>/<semver> User-Agent.
+	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("User-Agent", s.googleAIUltra.userAgent)
+
+	resp, err := s.doAccount(ctx, provider, googleAIUltraRuntime, token, s.googleAIUltraClient, req)
+	if err != nil {
+		return nil, fmt.Errorf("calling Google AI Ultra: %w", err)
+	}
+
+	return resp, nil
+}
+
+func (s *Server) googleAIUltraTranslate(
+	ctx context.Context, call chatCall, token AccountToken, built googleinteractions.Request, resp *http.Response,
+) (*http.Response, error) {
+	s.readQuota(ctx, token.AccountID)
+
+	stream := googleinteractions.NewStream(s.svc.newID("chatcmpl"), s.svc.clock.Now().Unix(), call.model, built.Names).
+		WithUpstreamModel(call.upstream.Model)
+	stream.KeepSignatures(s.googleAIUltra.keepSignature)
+
+	return s.translated(ctx, call, resp, translation{
+		event:      stream.Event,
+		finished:   stream.Finished,
+		completion: stream.Completion,
+		failed:     func() bool { return stream.Failed() != nil },
+		opened:     func() { s.accountState.served(token.AccountID) },
+		refusal: func(rest bool) *http.Response {
+			failure := stream.Failed()
+			if failure == nil {
+				failure = &googleinteractions.Failure{
+					Status:  http.StatusBadGateway,
+					Code:    "upstream_truncated",
+					Message: "Google AI Ultra ended its answer early",
+					Class:   googleinteractions.ClassUpstream,
+				}
+			}
+
+			if !rest {
+				return openAIError(failure.Status, typeServer, failure.Code, failure.Message, 0)
+			}
+
+			ans, err := s.googleAIUltraRefused(ctx, token, failure)
+			if err != nil {
+				if stop, ok := errors.AsType[*accountRetryStopError](err); ok {
+					return stop.resp
+				}
+
+				return openAIError(failure.Status, typeServer, failure.Code, failure.Message, 0)
+			}
+
+			return ans
+		},
+	})
+}
+
+// googleAIUltraRefused applies Google's partner error matrix for cooldowns and
+// returns an OpenAI-formatted error response (or accountRetryStopError for
+// terminal non-rotating failures like unavailable quota or client kill switch).
+func (s *Server) googleAIUltraRefused(
+	ctx context.Context, token AccountToken, f *googleinteractions.Failure,
+) (*http.Response, error) {
+	now := s.svc.clock.Now()
+
+	switch f.Class {
+	case googleinteractions.ClassQuotaUnavailable:
+		// Zero quota / not-on-plan: fail fast, do NOT cool the account.
+		return nil, &accountRetryStopError{
+			resp: openAIRequestScopedError(http.StatusTooManyRequests, "quota_unavailable", f.Message),
+		}
+
+	case googleinteractions.ClassQuotaAllowance:
+		// Monthly allowance pool exhausted: cool the whole account until reset (>= 300s).
+		wait := quotaCooldown
+		if f.RetryAfter >= googleinteractions.MinResetCountdown {
+			wait = f.RetryAfter
+		}
+
+		s.park(ctx, googleAIUltraRuntime, token, now.Add(wait), CoolingUsageLimit, f.Message)
+
+		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "allowance_exhausted", f.Message, wait), nil
+
+	case googleinteractions.ClassQuotaBurst:
+		// Per-minute burst limit: short cooldown (15s default).
+		wait := f.RetryAfter
+		if wait <= 0 {
+			wait = googleinteractions.DefaultBurstRetryAfter
+		}
+
+		s.park(ctx, googleAIUltraRuntime, token, now.Add(wait), CoolingRateLimit, f.Message)
+
+		return openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", f.Message, wait), nil
+
+	case googleinteractions.ClassClientKillSwitch:
+		// OAuth client disabled / unauthorized: stop immediately, do not refresh or rotate.
+		return nil, &accountRetryStopError{
+			resp: openAIRequestScopedError(http.StatusForbidden, "client_not_authorized", f.Message),
+		}
+
+	case googleinteractions.ClassScopeReconsent:
+		s.cool(ctx, googleAIUltraRuntime, token, http.StatusForbidden, false, time.Time{}, CoolingAuth, f.Message)
+
+		return openAIError(http.StatusForbidden, typeInvalidRequest, "scope_reconsent_required", f.Message, 0), nil
+
+	case googleinteractions.ClassPlanIneligible:
+		status := f.Status
+		if status != http.StatusPaymentRequired && status != http.StatusForbidden {
+			status = http.StatusForbidden
+		}
+
+		s.cool(ctx, googleAIUltraRuntime, token, status, false, time.Time{}, CoolingBilling, f.Message)
+
+		return openAIError(status, typeInvalidRequest, "plan_ineligible", f.Message, 0), nil
+
+	case googleinteractions.ClassUnsupportedLocation, googleinteractions.ClassModelUnsupported:
+		return openAIRequestScopedError(http.StatusBadRequest, string(f.Class), f.Message), nil
+
+	case googleinteractions.ClassTransient:
+		s.cool(ctx, googleAIUltraRuntime, token, f.Status, false, time.Time{}, CoolingOverloaded, f.Message)
+
+		return openAIError(f.Status, typeServer, f.Code, f.Message, 0), nil
+
+	case googleinteractions.ClassUnauthorized:
+		s.cool(ctx, googleAIUltraRuntime, token, http.StatusUnauthorized, false, time.Time{}, CoolingAuth, f.Message)
+
+		return openAIError(http.StatusUnauthorized, typeInvalidRequest, "unauthorized", f.Message, 0), nil
+
+	default:
+		if f.Status >= http.StatusInternalServerError {
+			code := classifyFailure(f.Status, []string{f.Code, f.Reason}, f.Message)
+			s.cool(ctx, googleAIUltraRuntime, token, f.Status, false, time.Time{}, code, f.Message)
+
+			return openAIError(f.Status, typeServer, f.Code, f.Message, 0), nil
+		}
+
+		return openAIError(f.Status, typeInvalidRequest, f.Code, f.Message, 0), nil
+	}
+}

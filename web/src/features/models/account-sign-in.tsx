@@ -38,9 +38,14 @@ export type SignInRuntime =
   | "claude"
   | "codex"
   | "antigravity"
+  | "google-ai-ultra"
   | "opencode_go"
   | "openrouter"
   | "qoder"
+
+const googleAIUltraUnpaidTermsNotice =
+  "Requests on the Google AI Ultra plan follow Google's Unpaid Services Terms: Google may log and review prompts, code, and responses to improve its models."
+const googleAIUltraUnpaidTermsUrl = "https://ai.google.dev/gemini-api/terms#unpaid-services"
 
 type Way = "sign-in" | "token" | "file"
 
@@ -288,6 +293,26 @@ export function AccountSignInDialog({
 
             {way === "sign-in" && (
               <FieldGroup>
+                {(started?.notice || runtime === "google-ai-ultra") && (
+                  <div
+                    role="note"
+                    className="rounded-md border bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground"
+                  >
+                    <p>{started?.notice ?? googleAIUltraUnpaidTermsNotice}</p>
+                    {(started?.notice_url || runtime === "google-ai-ultra") && (
+                      <a
+                        href={started?.notice_url ?? googleAIUltraUnpaidTermsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 underline underline-offset-4 hover:text-foreground"
+                      >
+                        Google Unpaid Services Terms
+                        <ExternalLink className="size-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
                 {begin.isPending && (
                   <p className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Spinner />
@@ -333,7 +358,9 @@ export function AccountSignInDialog({
                         placeholder={
                           runtime === "claude"
                             ? "The code the page shows"
-                            : "http://localhost:…/callback?code=…"
+                            : runtime === "google-ai-ultra"
+                              ? "http://127.0.0.1:…/oauth2callback?code=…"
+                              : "http://localhost:…/callback?code=…"
                         }
                         description={
                           runtime === "claude"

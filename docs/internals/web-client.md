@@ -41,6 +41,15 @@ TanStack Form + zod, TanStack Table, Tailwind CSS, and shadcn/ui on Base UI.
   never raw Tailwind palette colors or `dark:` overrides, and never restyle primitives from callers
   (`@shadcn/lint`: `no-raw-colors`, `no-restyle`, `no-unknown-classes`, `require-static-classes`). Use `Select`, never
   `NativeSelect` (linted).
+- **Registry first (owner, 2026-12-10, issue #2531).** Before a UI part is written by hand, search the shadcn
+  registry index (`https://ui.shadcn.com/r/registries.json`; `pnpm dlx shadcn@latest search @<registry> -q <word>`)
+  and the registries `web/components.json` names. Take a matching item when its license allows: install it with
+  `shadcn add`, keep its notice (a header in the file and an entry in `web/THIRD_PARTY_NOTICES.md`), and adapt it to
+  the house theme's tokens. Prefer an item built on Base UI (the `base-nova` style) or on the primitives in
+  `web/src/components/ui`; one that pulls in Radix primitives the app does not use is a cost. The PR says which
+  registry item each part came from; a part is written by hand only when none fits, and the PR says why. Vendored
+  registry items live under `web/src/components/<registry>/` (`reui`, `kibo-ui`), kept as the registry gives them,
+  outside oxlint; a change to one is named in its header.
 - **Bot-scoped New chat.** General New chat is removed from the sidebar and the pane `+` menu (#2156, owner 2026-12-05);
   a new chat starts only from a Bot (Bot row when it has no chat, Bot row menu "New chat", or Bot page "New chat",
   opening `/?bot=<id>`). Opening `/` without `?bot=` resumes the last place or opens the main Bot's main chat (or
