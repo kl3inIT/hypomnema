@@ -8,6 +8,7 @@ export const node = (id: string, m: Partial<Node> = {}): Node => ({
   id,
   name: id,
   status: "active",
+  named_only: false,
   max_dispatches: 4,
   reserved: { cpu_millis: 0, memory_bytes: 0 },
   allocatable: { cpu_millis: 4000, memory_bytes: 15 * GiB },

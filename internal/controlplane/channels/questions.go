@@ -53,8 +53,9 @@ func (cn *conn) syncQuestions(ctx context.Context) error {
 	store := cn.all.store
 
 	ch, err := store.Channel(ctx, cn.name)
-	if err != nil || !ch.Enabled {
-		// A Channel that was switched off or removed sends nothing.
+	if err != nil || !ch.Enabled || cn.caps.Unquoted || ch.OwnerID == "" {
+		// A Channel that was switched off or removed sends nothing, nor one where no reply could answer, nor one
+		// whose owner is not named yet.
 		return nil
 	}
 

@@ -21,16 +21,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
-func TestMain(tests *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == ScopedSubcommand {
-		if err := ScopedExec(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-	}
-	os.Exit(tests.Run())
-}
-
 func realTempDir(t *testing.T) string {
 	t.Helper()
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -197,6 +187,7 @@ func TestGoCachePressureTrimsWhenWorktreeRootIsASymlink(t *testing.T) {
 	t.Setenv("GOCACHE", "")
 	t.Setenv("GOMODCACHE", filepath.Join(home, "modules"))
 	t.Setenv("GOENV", "off")
+	t.Setenv("GOLANGCI_LINT_CACHE", "")
 	caches := Caches{
 		Policy: Policy{FloorBytes: 1}, WorktreeRoot: link, UserHome: home, Logger: slog.New(slog.DiscardHandler),
 	}
@@ -330,7 +321,7 @@ func TestTrimTakesYoungEntriesOfGoAndLintCachesOnlyWhileStillLow(t *testing.T) {
 	var young, recent []string
 	for index, root := range []string{build, lint} {
 		young = append(young, writeCacheEntry(t, root, 2*index, 24*time.Hour))
-		recent = append(recent, writeCacheEntry(t, root, 2*index+1, time.Hour))
+		recent = append(recent, writeCacheEntry(t, root, 2*index+1, 5*time.Minute))
 	}
 	caches := Caches{
 		Policy: Policy{FloorBytes: 1}, WorktreeRoot: home, UserHome: home, Logger: slog.New(slog.DiscardHandler),
@@ -418,8 +409,14 @@ func TestYoungPassKeepsAnEntryUsedInTheLastTwoHoursWhoseMtimeIsOlder(t *testing.
 	t.Setenv("GOLANGCI_LINT_CACHE", "")
 	usedRecently := writeCacheEntry(t, build, 0, 2*time.Hour+15*time.Minute)
 	unused := writeCacheEntry(t, build, 1, 3*time.Hour+time.Minute)
+	const floor, threshold, target = 50, 100, 200
+	free := int64(75)
 	caches := Caches{
-		Policy: Policy{FloorBytes: 1<<63 - 1}, WorktreeRoot: home, UserHome: home, Logger: slog.New(slog.DiscardHandler),
+		WorktreeRoot: home, UserHome: home, Logger: slog.New(slog.DiscardHandler),
+		measure: func(context.Context) (nodeproto.DiskSpace, int64) {
+			measured := free
+			return nodeproto.DiskSpace{FreeBytes: &measured, FloorBytes: floor, TrimBytes: threshold}, target
+		},
 	}
 	caches.Trim(t.Context(), func(func()) {})
 	assert.FileExists(t, usedRecently)
@@ -529,6 +526,7 @@ func TestTrimTrimsNodeSharedGoAndLintCachesWhileProtectingGoModAndState(t *testi
 	markCache(t, sharedLint, testLintReadme)
 	markCache(t, sharedMod, testGoReadme)
 
+	isolateCacheEnv(t, home)
 	t.Setenv("GOCACHE", sharedBuild)
 	t.Setenv("GOMODCACHE", sharedMod)
 	t.Setenv("GOENV", "off")
@@ -599,4 +597,38 @@ func TestSharedCacheDirIsProtectedFromUnrelatedDeletions(t *testing.T) {
 
 	// Targeted trim/prune with allowed naming the cache directory is permitted.
 	require.NoError(t, Protect(t.Context(), sharedGoBuild, nodeHome, sharedGoBuild))
+}
+
+func TestEmergencyPassEvictsRecentGoCacheOnlyBelowFloor(t *testing.T) {
+	home := realTempDir(t)
+	build := defaultCacheDir(t, home, "go-build")
+	t.Setenv("GOCACHE", "")
+	t.Setenv("GOMODCACHE", filepath.Join(home, "modules"))
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOLANGCI_LINT_CACHE", "")
+	markCache(t, build, testGoReadme)
+
+	young := writeCacheEntry(t, build, 0, 24*time.Hour)
+	hourOld := writeCacheEntry(t, build, 1, time.Hour)
+	inFlight := writeCacheEntry(t, build, 2, 5*time.Minute)
+
+	const floor, threshold, target = 50, 100, 200
+	free := int64(75) // above floor, below trim threshold
+	caches := Caches{
+		WorktreeRoot: home, UserHome: home, Logger: slog.New(slog.DiscardHandler),
+		measure: func(context.Context) (nodeproto.DiskSpace, int64) {
+			measured := free
+			return nodeproto.DiskSpace{FreeBytes: &measured, FloorBytes: floor, TrimBytes: threshold}, target
+		},
+	}
+
+	assert.False(t, caches.Trim(t.Context(), func(func()) {}))
+	assert.NoFileExists(t, young, "above floor, youngCacheAge still trims >3h entries")
+	assert.FileExists(t, hourOld, "above floor, emergency pass does not touch <3h entries")
+	assert.FileExists(t, inFlight)
+
+	free = 10 // below floor: node is blocked on nodes_low_disk
+	assert.True(t, caches.Trim(t.Context(), func(func()) {}))
+	assert.NoFileExists(t, hourOld, "below floor, emergency pass evicts >15m entries oldest-first")
+	assert.FileExists(t, inFlight, "in-flight <15m entries survive emergency eviction")
 }

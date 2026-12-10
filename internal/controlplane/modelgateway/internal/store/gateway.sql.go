@@ -480,6 +480,135 @@ func (q *Queries) DispatchKeysEnded(ctx context.Context, dispatchID string) (int
 	return count, err
 }
 
+const firstRequestsOfChats = `-- name: FirstRequestsOfChats :many
+WITH fresh AS (
+    SELECT ch.id, CAST(ch.bot_id AS TEXT) AS bot_id, CAST(COALESCE(b.name, '') AS TEXT) AS bot
+    FROM chats ch LEFT JOIN bots b ON b.id = ch.bot_id
+    WHERE ch.created_at >= ?1 AND ch.bot_id IS NOT NULL
+),
+firsts AS (
+    SELECT f.id, u.model, u.prompt_tokens, u.cached_tokens, u.cache_write_tokens,
+           ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY u.created_at - u.duration_ms, u.id) AS rn
+    FROM fresh f
+    JOIN gateway_keys k ON k.chat_id = f.id
+    JOIN gateway_usage u ON u.key_id = k.id
+    WHERE k.bot_id IS NOT NULL AND u.outcome = 'ok' AND u.source = 'gateway' AND u.prompt_tokens >= 1000
+)
+SELECT f.bot_id, f.bot, CAST(COALESCE(x.model, '') AS TEXT) AS model, x.prompt_tokens, x.cached_tokens,
+       x.cache_write_tokens
+FROM fresh f LEFT JOIN firsts x ON x.id = f.id AND x.rn = 1
+ORDER BY f.id
+`
+
+type FirstRequestsOfChatsRow struct {
+	BotID            string
+	Bot              string
+	Model            string
+	PromptTokens     sql.NullInt64
+	CachedTokens     sql.NullInt64
+	CacheWriteTokens sql.NullInt64
+}
+
+func (q *Queries) FirstRequestsOfChats(ctx context.Context, since int64) ([]FirstRequestsOfChatsRow, error) {
+	rows, err := q.db.QueryContext(ctx, firstRequestsOfChats, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FirstRequestsOfChatsRow{}
+	for rows.Next() {
+		var i FirstRequestsOfChatsRow
+		if err := rows.Scan(
+			&i.BotID,
+			&i.Bot,
+			&i.Model,
+			&i.PromptTokens,
+			&i.CachedTokens,
+			&i.CacheWriteTokens,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const firstRequestsOfDispatches = `-- name: FirstRequestsOfDispatches :many
+
+WITH fresh AS (
+    SELECT d.id, t.profile, CAST(COALESCE(conv.runtime, '') AS TEXT) AS runtime,
+           CAST(COALESCE(d.model, '') AS TEXT) AS model
+    FROM dispatches d
+    JOIN tasks t ON t.id = d.task_id
+    LEFT JOIN conversations conv ON conv.id = d.conversation_id
+    WHERE d.created_at >= ?1 AND d.follow_up_id IS NULL AND d.handoff = 0 AND d.recovery = 0
+      AND t.continues IS NULL
+),
+firsts AS (
+    SELECT f.id, u.prompt_tokens, u.cached_tokens, u.cache_write_tokens,
+           ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY u.created_at - u.duration_ms, u.id) AS rn
+    FROM fresh f
+    JOIN gateway_keys k ON k.dispatch_id = f.id
+    JOIN gateway_usage u ON u.key_id = k.id
+    WHERE u.outcome = 'ok' AND u.source = 'gateway' AND u.prompt_tokens >= 1000
+      AND (f.model = '' OR (u.upstream_model != '' AND instr(f.model, u.upstream_model) > 0))
+)
+SELECT f.profile AS role, f.runtime, f.model, x.prompt_tokens, x.cached_tokens, x.cache_write_tokens
+FROM fresh f LEFT JOIN firsts x ON x.id = f.id AND x.rn = 1
+ORDER BY f.id
+`
+
+type FirstRequestsOfDispatchesRow struct {
+	Role             string
+	Runtime          string
+	Model            string
+	PromptTokens     sql.NullInt64
+	CachedTokens     sql.NullInt64
+	CacheWriteTokens sql.NullInt64
+}
+
+// The first request of each new Dispatch and Bot chat (issue #2518), as the starting-cost query of
+// docs/research/2026-12-09-starting-cost.md (issue #2497) takes it: in start order (created_at - duration_ms),
+// answered, sent through the gateway, on the Dispatch's own model, and carrying the prompt (at least 1,000 prompt
+// tokens: omp first sends four ~44-token side calls). A new Dispatch is no follow-up, handoff or recovery, of a Task
+// that continues none; a new chat is one created in the period (a later key of an older chat resumes its history).
+// One row a Dispatch or chat, its sizes NULL when it has no such request.
+func (q *Queries) FirstRequestsOfDispatches(ctx context.Context, since int64) ([]FirstRequestsOfDispatchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, firstRequestsOfDispatches, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FirstRequestsOfDispatchesRow{}
+	for rows.Next() {
+		var i FirstRequestsOfDispatchesRow
+		if err := rows.Scan(
+			&i.Role,
+			&i.Runtime,
+			&i.Model,
+			&i.PromptTokens,
+			&i.CachedTokens,
+			&i.CacheWriteTokens,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gatewayKeyLastUsed = `-- name: GatewayKeyLastUsed :one
 SELECT created_at FROM gateway_usage WHERE key_id = ?1 ORDER BY created_at DESC LIMIT 1
 `
@@ -895,12 +1024,14 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, moved_on_reason, effort, created_at)
+                           refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at, prompt_messages,
+                           created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14, ?15,
         ?16, ?17, ?18, ?19, ?20, ?21,
         ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
-        ?30, ?31, ?32, ?33)
+        ?30, ?31, ?32, ?33,
+        ?34, ?35, ?36)
 `
 
 type InsertGatewayUsageParams struct {
@@ -936,6 +1067,9 @@ type InsertGatewayUsageParams struct {
 	Refusal            string
 	MovedOnReason      string
 	Effort             sql.NullString
+	ThinkingDropped    sql.NullInt64
+	PrefixDivergedAt   sql.NullInt64
+	PromptMessages     sql.NullInt64
 	Now                int64
 }
 
@@ -973,6 +1107,9 @@ func (q *Queries) InsertGatewayUsage(ctx context.Context, arg InsertGatewayUsage
 		arg.Refusal,
 		arg.MovedOnReason,
 		arg.Effort,
+		arg.ThinkingDropped,
+		arg.PrefixDivergedAt,
+		arg.PromptMessages,
 		arg.Now,
 	)
 	return err
@@ -1545,7 +1682,7 @@ func (q *Queries) ListGatewaySearchUsage(ctx context.Context, since string) ([]G
 }
 
 const listGatewayUsage = `-- name: ListGatewayUsage :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?1
 `
 
@@ -1584,6 +1721,9 @@ type ListGatewayUsageRow struct {
 	MovedOnReason      string
 	Source             string
 	Effort             sql.NullString
+	ThinkingDropped    sql.NullInt64
+	PrefixDivergedAt   sql.NullInt64
+	PromptMessages     sql.NullInt64
 	KeyName            string
 }
 
@@ -1631,6 +1771,9 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 			&i.MovedOnReason,
 			&i.Source,
 			&i.Effort,
+			&i.ThinkingDropped,
+			&i.PrefixDivergedAt,
+			&i.PromptMessages,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -1708,10 +1851,45 @@ func (q *Queries) ListGatewayUsageDaily(ctx context.Context, since int64) ([]Gat
 	return items, nil
 }
 
+const listGatewayVideoProviders = `-- name: ListGatewayVideoProviders :many
+SELECT provider, off, position, model, updated_at FROM gateway_video_providers ORDER BY provider
+`
+
+// What the owner set for each video provider (issue #2474, row 1).
+func (q *Queries) ListGatewayVideoProviders(ctx context.Context) ([]GatewayVideoProvider, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayVideoProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GatewayVideoProvider{}
+	for rows.Next() {
+		var i GatewayVideoProvider
+		if err := rows.Scan(
+			&i.Provider,
+			&i.Off,
+			&i.Position,
+			&i.Model,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPerformanceSamples = `-- name: ListPerformanceSamples :many
 SELECT provider, upstream_model, account_id, outcome, duration_ms, ttft_ms, completion_tokens, estimated, cost_micros
 FROM gateway_usage
 WHERE created_at >= ?1 AND model NOT LIKE 'web/%' AND model NOT LIKE 'audio/%' AND model NOT LIKE 'image/%'
+  AND model NOT LIKE 'video/%'
 ORDER BY created_at
 `
 
@@ -2008,7 +2186,7 @@ func (q *Queries) ListUsageByTask(ctx context.Context, arg ListUsageByTaskParams
 }
 
 const listUsageRequests = `-- name: ListUsageRequests :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
   AND (
@@ -2085,6 +2263,9 @@ type ListUsageRequestsRow struct {
 	MovedOnReason      string
 	Source             string
 	Effort             sql.NullString
+	ThinkingDropped    sql.NullInt64
+	PrefixDivergedAt   sql.NullInt64
+	PromptMessages     sql.NullInt64
 	KeyName            string
 }
 
@@ -2144,6 +2325,9 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 			&i.MovedOnReason,
 			&i.Source,
 			&i.Effort,
+			&i.ThinkingDropped,
+			&i.PrefixDivergedAt,
+			&i.PromptMessages,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -2600,6 +2784,215 @@ type SetGatewaySearchPositionParams struct {
 func (q *Queries) SetGatewaySearchPosition(ctx context.Context, arg SetGatewaySearchPositionParams) error {
 	_, err := q.db.ExecContext(ctx, setGatewaySearchPosition, arg.Provider, arg.Position, arg.Now)
 	return err
+}
+
+const setGatewayVideoModel = `-- name: SetGatewayVideoModel :exec
+INSERT INTO gateway_video_providers (provider, model, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET model = excluded.model, updated_at = excluded.updated_at
+`
+
+type SetGatewayVideoModelParams struct {
+	Provider string
+	Model    string
+	Now      int64
+}
+
+func (q *Queries) SetGatewayVideoModel(ctx context.Context, arg SetGatewayVideoModelParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayVideoModel, arg.Provider, arg.Model, arg.Now)
+	return err
+}
+
+const setGatewayVideoOff = `-- name: SetGatewayVideoOff :exec
+INSERT INTO gateway_video_providers (provider, off, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET off = excluded.off, updated_at = excluded.updated_at
+`
+
+type SetGatewayVideoOffParams struct {
+	Provider string
+	Off      int64
+	Now      int64
+}
+
+func (q *Queries) SetGatewayVideoOff(ctx context.Context, arg SetGatewayVideoOffParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayVideoOff, arg.Provider, arg.Off, arg.Now)
+	return err
+}
+
+const setGatewayVideoPosition = `-- name: SetGatewayVideoPosition :exec
+INSERT INTO gateway_video_providers (provider, position, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET position = excluded.position, updated_at = excluded.updated_at
+`
+
+type SetGatewayVideoPositionParams struct {
+	Provider string
+	Position sql.NullInt64
+	Now      int64
+}
+
+func (q *Queries) SetGatewayVideoPosition(ctx context.Context, arg SetGatewayVideoPositionParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayVideoPosition, arg.Provider, arg.Position, arg.Now)
+	return err
+}
+
+const tokenClassesByBot = `-- name: TokenClassesByBot :many
+SELECT CAST(k.bot_id AS TEXT) AS bot_id, CAST(COALESCE(b.name, '') AS TEXT) AS bot, u.model,
+       CAST(COUNT(*) AS INTEGER) AS requests,
+       CAST(SUM(u.source = 'worker') AS INTEGER) AS reported,
+       CAST(SUM(u.estimated) AS INTEGER) AS estimated,
+       CAST(SUM(MAX(u.prompt_tokens - CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END
+                    - u.cache_write_tokens, 0)) AS INTEGER) AS input,
+       CAST(SUM(u.cache_write_tokens - u.cache_write_1h_tokens) AS INTEGER) AS cache_write_5m,
+       CAST(SUM(u.cache_write_1h_tokens) AS INTEGER) AS cache_write_1h,
+       CAST(SUM(CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END) AS INTEGER) AS cache_read,
+       CAST(SUM(u.completion_tokens) AS INTEGER) AS output,
+       CAST(SUM(u.reasoning_tokens) AS INTEGER) AS reasoning,
+       CAST(COALESCE(SUM(u.cost_micros), 0) AS INTEGER) AS cost_micros,
+       CAST(SUM(u.cost_micros IS NULL) AS INTEGER) AS unpriced
+FROM gateway_usage u
+JOIN gateway_keys k ON k.id = u.key_id
+LEFT JOIN bots b ON b.id = k.bot_id
+WHERE u.created_at >= ?1 AND k.bot_id IS NOT NULL AND u.prompt_tokens + u.completion_tokens > 0
+GROUP BY k.bot_id, u.model
+ORDER BY b.name, k.bot_id, u.model
+`
+
+type TokenClassesByBotRow struct {
+	BotID        string
+	Bot          string
+	Model        string
+	Requests     int64
+	Reported     int64
+	Estimated    int64
+	Input        int64
+	CacheWrite5m int64
+	CacheWrite1h int64
+	CacheRead    int64
+	Output       int64
+	Reasoning    int64
+	CostMicros   int64
+	Unpriced     int64
+}
+
+func (q *Queries) TokenClassesByBot(ctx context.Context, since int64) ([]TokenClassesByBotRow, error) {
+	rows, err := q.db.QueryContext(ctx, tokenClassesByBot, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TokenClassesByBotRow{}
+	for rows.Next() {
+		var i TokenClassesByBotRow
+		if err := rows.Scan(
+			&i.BotID,
+			&i.Bot,
+			&i.Model,
+			&i.Requests,
+			&i.Reported,
+			&i.Estimated,
+			&i.Input,
+			&i.CacheWrite5m,
+			&i.CacheWrite1h,
+			&i.CacheRead,
+			&i.Output,
+			&i.Reasoning,
+			&i.CostMicros,
+			&i.Unpriced,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const tokenClassesByRole = `-- name: TokenClassesByRole :many
+
+SELECT t.profile AS role, CAST(COALESCE(conv.runtime, '') AS TEXT) AS runtime, u.model,
+       CAST(COUNT(*) AS INTEGER) AS requests,
+       CAST(SUM(u.source = 'worker') AS INTEGER) AS reported,
+       CAST(SUM(u.estimated) AS INTEGER) AS estimated,
+       CAST(SUM(MAX(u.prompt_tokens - CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END
+                    - u.cache_write_tokens, 0)) AS INTEGER) AS input,
+       CAST(SUM(u.cache_write_tokens - u.cache_write_1h_tokens) AS INTEGER) AS cache_write_5m,
+       CAST(SUM(u.cache_write_1h_tokens) AS INTEGER) AS cache_write_1h,
+       CAST(SUM(CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END) AS INTEGER) AS cache_read,
+       CAST(SUM(u.completion_tokens) AS INTEGER) AS output,
+       CAST(SUM(u.reasoning_tokens) AS INTEGER) AS reasoning,
+       CAST(COALESCE(SUM(u.cost_micros), 0) AS INTEGER) AS cost_micros,
+       CAST(SUM(u.cost_micros IS NULL) AS INTEGER) AS unpriced
+FROM gateway_usage u
+JOIN gateway_keys k ON k.id = u.key_id
+JOIN dispatches d ON d.id = k.dispatch_id
+JOIN tasks t ON t.id = d.task_id
+LEFT JOIN conversations conv ON conv.id = d.conversation_id
+WHERE u.created_at >= ?1 AND u.prompt_tokens + u.completion_tokens > 0
+GROUP BY t.profile, conv.runtime, u.model
+ORDER BY t.profile, conv.runtime, u.model
+`
+
+type TokenClassesByRoleRow struct {
+	Role         string
+	Runtime      string
+	Model        string
+	Requests     int64
+	Reported     int64
+	Estimated    int64
+	Input        int64
+	CacheWrite5m int64
+	CacheWrite1h int64
+	CacheRead    int64
+	Output       int64
+	Reasoning    int64
+	CostMicros   int64
+	Unpriced     int64
+}
+
+// Tokens by billing class (issue #2518), from the request rows still kept: input is the prompt less what was read
+// from and written to the cache (prompt_tokens includes both, usage.go's Tokens); an estimated row's cached count is
+// not a reading, as in ListUsageByTask. Rows a worker's node reported (source worker, the native agy worker, issue
+// #2118) count too, since the gateway saw none of their requests. Rows without tokens (search, audio) are left out.
+func (q *Queries) TokenClassesByRole(ctx context.Context, since int64) ([]TokenClassesByRoleRow, error) {
+	rows, err := q.db.QueryContext(ctx, tokenClassesByRole, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TokenClassesByRoleRow{}
+	for rows.Next() {
+		var i TokenClassesByRoleRow
+		if err := rows.Scan(
+			&i.Role,
+			&i.Runtime,
+			&i.Model,
+			&i.Requests,
+			&i.Reported,
+			&i.Estimated,
+			&i.Input,
+			&i.CacheWrite5m,
+			&i.CacheWrite1h,
+			&i.CacheRead,
+			&i.Output,
+			&i.Reasoning,
+			&i.CostMicros,
+			&i.Unpriced,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const touchGatewayKey = `-- name: TouchGatewayKey :exec

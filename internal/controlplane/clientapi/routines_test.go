@@ -11,6 +11,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
 
@@ -444,6 +445,75 @@ func TestOnlyTheOwnerSetsWhereARoutineDelivers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, cleared.StatusCode(), string(cleared.Body))
 	assert.Nil(t, cleared.JSON200.Deliver)
+}
+
+// Scenario (issue #2416): a zalo-channel destination names a Zalo Channel of the Routine's own Bot, never an owner
+// Connection. Setting one for the Routine's Bot's Zalo Channel succeeds; an unknown Channel, a Channel of another
+// kind, and a Zalo Channel of another Bot are refused.
+func TestRoutineDeliverZaloChannel(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+
+	otherBot, err := w.svc.PutBot(ctx, orchestration.Bot{
+		Name:      "other",
+		AgentSpec: orchestration.AgentSpec{Instructions: "Other bot."},
+	})
+	require.NoError(t, err)
+
+	_, err = w.svc.Channels().SetChannel(ctx, channelstore.Channel{
+		Name: "main-zalo", Kind: channelstore.KindZalo, Bot: orchestration.DefaultBotID,
+		Mode: channelstore.ChannelOwner, AppID: "1001", Secret: "zalo-main", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	_, err = w.svc.Channels().SetChannel(ctx, channelstore.Channel{
+		Name: "other-zalo", Kind: channelstore.KindZalo, Bot: otherBot.ID,
+		Mode: channelstore.ChannelOwner, AppID: "1002", Secret: "zalo-other", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	_, err = w.svc.Channels().SetChannel(ctx, channelstore.Channel{
+		Name: "main-lark", Kind: channelstore.KindLark, Bot: orchestration.DefaultBotID,
+		Mode: channelstore.ChannelOwner, AppID: "cli_main", Secret: "lark-main", OwnerID: "ou_owner", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	script, text, minutes := "report.py", "print('ok')\n", 1440
+	base := openapi.RoutineSettings{
+		Kind: openapi.Script, Script: &script, ScriptText: &text, EveryMinutes: &minutes,
+	}
+
+	unknown := []string{"zalo-channel:missing:zgr-1"}
+	spec := base
+	spec.Deliver = &unknown
+	resp, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "zalo-report", spec)
+	require.NoError(t, err)
+	assert.Equal(t, openapi.NotFound, errorCode(t, resp.Body, resp.StatusCode(), http.StatusNotFound))
+
+	wrongKind := []string{"zalo-channel:main-lark:zgr-1"}
+	spec.Deliver = &wrongKind
+	resp, err = owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "zalo-report", spec)
+	require.NoError(t, err)
+	assert.Equal(t, openapi.NotFound, errorCode(t, resp.Body, resp.StatusCode(), http.StatusNotFound))
+
+	otherBotChan := []string{"zalo-channel:other-zalo:zgr-1"}
+	spec.Deliver = &otherBotChan
+	resp, err = owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "zalo-report", spec)
+	require.NoError(t, err)
+	assert.Equal(t, openapi.InvalidRequest, errorCode(t, resp.Body, resp.StatusCode(), http.StatusBadRequest))
+
+	ownChan := []string{"zalo-channel:main-zalo:zgr-1"}
+	spec.Deliver = &ownChan
+	made, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "zalo-report", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, made.StatusCode(), string(made.Body))
+	require.NotNil(t, made.JSON200.Deliver)
+	assert.Equal(t, ownChan, *made.JSON200.Deliver)
+	require.NotNil(t, made.JSON200.DeliverApproved)
+	assert.True(t, *made.JSON200.DeliverApproved)
 }
 
 func TestRoutineEventTriggers(t *testing.T) {

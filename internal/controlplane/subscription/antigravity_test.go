@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	ideSecret   = "ide-secret-never-printed"
+	ideSecret   = subscription.AntigravityClientSecret
 	googleEmail = "owner@gmail.example"
 )
 
@@ -372,7 +372,7 @@ type antigravityWorld struct {
 	vendor *subscription.Antigravity
 }
 
-func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
+func newAntigravityWorld(t *testing.T) *antigravityWorld {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -391,7 +391,7 @@ func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
 
 	base := w.google.srv.URL
 	vendor := subscription.NewAntigravity(subscription.AntigravityOptions{
-		ClientSecret: secret, AuthURL: base + "/auth", TokenURL: base + "/token", UserInfoURL: base + "/userinfo",
+		AuthURL: base + "/auth", TokenURL: base + "/token", UserInfoURL: base + "/userinfo",
 		CodeAssistHosts: []string{base + "/daily", base + "/prod"}, ManifestURL: base + "/manifest.yml",
 	}, w.clock)
 	vendor.PollWithoutWaiting()
@@ -432,7 +432,7 @@ func (w *antigravityWorld) loginWithContext(ctx context.Context) (subscription.A
 func TestOwnerLogsAnAntigravityAccountIn(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	attempt, err := w.subs.Begin(t.Context(), "antigravity")
 	require.NoError(t, err)
@@ -480,7 +480,7 @@ func TestOwnerLogsAnAntigravityAccountIn(t *testing.T) {
 func TestAnAccountWithNoProjectGetsOneOrIsToldToVerify(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.google.set(func(g *google) { g.project = "" })
 
 	a, err := w.login()
@@ -488,7 +488,7 @@ func TestAnAccountWithNoProjectGetsOneOrIsToldToVerify(t *testing.T) {
 	assert.Equal(t, "made-for-you-77", a.Project)
 	assert.Equal(t, "free-tier", a.Plan)
 
-	blocked := newAntigravityWorld(t, ideSecret)
+	blocked := newAntigravityWorld(t)
 	blocked.google.set(func(g *google) { g.verify = "https://accounts.google.com/verify?x=1" })
 
 	_, err = blocked.login()
@@ -508,7 +508,7 @@ func TestAnAccountWithNoProjectGetsOneOrIsToldToVerify(t *testing.T) {
 func TestTheProjectIsFoundOnTheOtherHost(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.google.set(func(g *google) { g.dailyRefuses = true })
 
 	a, err := w.login()
@@ -520,12 +520,11 @@ func TestTheProjectIsFoundOnTheOtherHost(t *testing.T) {
 
 // Scenario: an Antigravity token is refreshed. Google keeps the refresh
 // token, so the same one is stored again; when Google has revoked it the
-// account asks for a new login. Without the IDE's client secret in the
-// configuration no login can start, and the error says what to set.
+// account asks for a new login.
 func TestAnAntigravityTokenIsRefreshedUntilGoogleRevokesIt(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -549,12 +548,6 @@ func TestAnAntigravityTokenIsRefreshedUntilGoogleRevokesIt(t *testing.T) {
 	assert.Equal(t, subscription.StateLoginRequired, after.State)
 	assert.Contains(t, after.Refresh.Error, "invalid_grant")
 	assert.Equal(t, "bright-wave-1234", after.Project, "what the login found stays")
-
-	unset := newAntigravityWorld(t, "")
-
-	_, err = unset.subs.Begin(t.Context(), "antigravity")
-	require.ErrorContains(t, err, "HYPOMNEMA_ANTIGRAVITY_CLIENT_SECRET")
-	assert.NotContains(t, err.Error(), ideSecret)
 }
 
 // Scenario: the owner asks which models Google serves the account. The
@@ -563,7 +556,7 @@ func TestAnAntigravityTokenIsRefreshedUntilGoogleRevokesIt(t *testing.T) {
 func TestOwnerSeesTheModelsAnAccountIsServed(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -580,12 +573,45 @@ func TestOwnerSeesTheModelsAnAccountIsServed(t *testing.T) {
 	}, models)
 }
 
+// Scenario (issue #2529): Google's fetchAvailableModels returns a bogus maxTokens (63000) at or below
+// maxOutputTokens (128000 / 262144 / 65536). Models drops Window to 0 so modelgateway falls back to its
+// static limits, while keeping the valid maxOutputTokens and preserving valid windows (> maxOutputTokens).
+func TestAntigravityDropsWindowAtOrBelowMaxOutput(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t)
+	w.google.set(func(g *google) {
+		g.rosters[g.user] = `{"models":{
+		  "claude-opus-5-5-high":{"maxTokens":63000,"maxOutputTokens":128000},
+		  "gemini-4-carbon-high":{"maxTokens":63000,"maxOutputTokens":262144},
+		  "gemini-3.8-flash-high":{"maxTokens":65536,"maxOutputTokens":65536},
+		  "claude-sonnet-4-6":{"maxTokens":200000,"maxOutputTokens":64000}}}`
+	})
+
+	a, err := w.login()
+	require.NoError(t, err)
+
+	models, err := w.subs.Models(t.Context(), a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []subscription.ServedModel{
+		{Name: "claude-opus-5-5-high", Remaining: -1, Window: 0, Output: 128000},
+		{Name: "claude-sonnet-4-6", Remaining: -1, Window: 200000, Output: 64000},
+		{Name: "gemini-3.8-flash-high", Remaining: -1, Window: 0, Output: 65536},
+		{Name: "gemini-4-carbon-high", Remaining: -1, Window: 0, Output: 262144},
+	}, models)
+
+	window, output, ok := w.subs.ServedLimits(t.Context(), "antigravity", "gemini-4-carbon-high")
+	require.True(t, ok)
+	assert.Equal(t, int64(0), window, "bogus 63K window dropped")
+	assert.Equal(t, int64(262144), output, "valid maxOutputTokens preserved")
+}
+
 // Scenario: the owner asks to see every row of the account's list, to learn why a model is not served (issue
 // #814). The rows the served list leaves out are there too, each with the mark it is left out for, in order.
 func TestOwnerSeesEveryRowOfAnAccountsList(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -607,7 +633,7 @@ func TestOwnerSeesEveryRowOfAnAccountsList(t *testing.T) {
 func TestAntigravityRefreshDoesNotPublishTabModels(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.google.set(func(g *google) {
 		g.rosters[g.user] = `{"models":{
 		  "gemini-4-hydrogen-sonar":{},
@@ -638,7 +664,7 @@ func TestAntigravityRefreshDoesNotPublishTabModels(t *testing.T) {
 func TestTheWindowsAnAntigravityAccountIsServedAreKept(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	window, output, ok := w.subs.ServedLimits(t.Context(), "antigravity", "claude-sonnet-5-5")
 	assert.False(t, ok, "no account yet")
@@ -669,7 +695,7 @@ func TestTheWindowsAnAntigravityAccountIsServedAreKept(t *testing.T) {
 func TestAccountsAreRefreshedOneAfterAnother(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	_, err := w.login()
 	require.NoError(t, err)
@@ -702,7 +728,7 @@ func TestAccountsAreRefreshedOneAfterAnother(t *testing.T) {
 func TestAnAntigravityWindowIsACutoffAtTwoPercentRemaining(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -759,7 +785,7 @@ func TestAnAntigravityWindowIsACutoffAtTwoPercentRemaining(t *testing.T) {
 func TestAnAntigravityAccountSaysItsGroupsLimits(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)

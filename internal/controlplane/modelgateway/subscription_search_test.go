@@ -110,6 +110,31 @@ func TestACodexAccountSearchesTheWeb(t *testing.T) {
 	assert.Contains(t, err.Error(), "Codex web search failed")
 }
 
+// Scenario (issue #1698, #1445): codexSearch calls codexCall, so a 401 safety-policy refusal on the search route
+// skips token refresh, makes no second call, and cools no account.
+func TestACodexSearchPolicyRefusal401SkipsRefresh(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{
+		"typed":      `{"error":` + cyberError + `}`,
+		"words only": `{"error":{"message":"` + cyberWords + `"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			backend, got := codexBackend(t, plain(http.StatusUnauthorized, body))
+			subs := &accounts{}
+			search := searchGateway(t, modelgateway.Config{Subscriptions: subs, CodexBaseURL: backend.URL})
+
+			_, err := search.Search(t.Context(), websearch.ProviderCodex, "go 1.27", 5)
+			require.Error(t, err)
+			assert.Equal(t, 1, got.calls(), "no second call after a 401 safety refusal")
+			assert.Zero(t, subs.refreshCount(), "the account's sign-in is not refreshed")
+			assert.Empty(t, subs.waited("acc_1"), "the account does not rest")
+		})
+	}
+}
+
 // Scenario: the Codex account has reached its usage limit. The search fails
 // with a 429, so the web search rests Codex's search: the next one is not
 // sent. The account is not cooled down: its chat goes on. With no account

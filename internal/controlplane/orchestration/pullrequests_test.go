@@ -190,8 +190,9 @@ func TestABranchWithoutAPullRequestIsLookedUpWithinTheWindowThenDropped(t *testi
 
 // Scenario (issue #1053): a conflict comes before a failed check, as pstack's babysit orders them; a follow-up the
 // control plane cannot send (the worker's conversation is closed) is said to the coordinator instead, with how
-// to continue. A pull request without auto-merge armed (a review comes first) is left to its review: a conflict
-// sends nothing. A review Task is not followed.
+// to continue. A pull request without auto-merge armed (a review comes first) is not settled: a conflict sends its
+// author no follow-up (its full SHA head gets a Task continuing it instead, issue #2370). A review Task is not
+// followed.
 func TestAConflictedPullRequestWhoseAuthorIsGoneWakesTheCoordinator(t *testing.T) {
 	t.Parallel()
 

@@ -40,10 +40,35 @@ type ChannelKind string
 // kind is one, as the column's default says. KindWhatsApp is a WhatsApp
 // number of the bot's own, linked as a device by QR (issue #2153): never the
 // owner's number, which is the Integration whatsapp (messaging/whatsapp).
+// KindZalo is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and
+// named by its token (issue #2267): never the owner's personal Zalo, which is
+// the Integration zalo (messaging/zalo).
 const (
 	KindLark     ChannelKind = "lark"
 	KindWhatsApp ChannelKind = "whatsapp"
+	KindZalo     ChannelKind = "zalo"
 )
+
+// maxZaloID bounds the id of a person or a bot at Zalo.
+const maxZaloID = 64
+
+// ValidZaloID says whether id can name a person, a group or a bot at Zalo:
+// one word of letters, digits, dashes, underscores and dots, as the ids the
+// Bot API gives are (MemoryOS MEM-263: a group's id reads zgr-...).
+func ValidZaloID(id string) bool {
+	if id == "" || len(id) > maxZaloID {
+		return false
+	}
+
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' ||
+			r == '.') {
+			return false
+		}
+	}
+
+	return true
+}
 
 // WhatsAppUserServer ends the id of a person at WhatsApp by their number:
 // <digits>@s.whatsapp.net, whatsmeow's types.DefaultUserServer.
@@ -72,11 +97,22 @@ const (
 	ChannelAllowlist ChannelMode = "allowlist"
 	// ChannelEveryone: every member of the app's Lark organization.
 	ChannelEveryone ChannelMode = "everyone"
+	// ChannelGroups: the owner and current members of the Channel's switched-on groups (WhatsApp only, issue #2283).
+	ChannelGroups ChannelMode = "groups"
 )
 
-// ValidChannelMode says whether m is a mode.
+// ValidChannelMode says whether m is a mode every kind accepts.
 func ValidChannelMode(m ChannelMode) bool {
 	return m == ChannelOwner || m == ChannelAllowlist || m == ChannelEveryone
+}
+
+// ValidChannelModeFor says whether m is a mode a Channel of kind accepts.
+func ValidChannelModeFor(kind ChannelKind, m ChannelMode) bool {
+	if ValidChannelMode(m) {
+		return true
+	}
+
+	return kind == KindWhatsApp && m == ChannelGroups
 }
 
 // MaxChannelName is the most characters of a Channel's name: the vault
@@ -93,10 +129,10 @@ func ValidChannelName(name string) bool {
 type Channel struct {
 	Name string
 	Kind ChannelKind
-	// AppID is the Lark app's id, or the device a WhatsApp Channel's number
-	// is linked as; Secret names the vault secret with a Lark app's secret,
-	// and is empty for WhatsApp, whose keys are in its own sessions file. One
-	// app is one Channel.
+	// AppID is the Lark app's id, the device a WhatsApp Channel's number is
+	// linked as, or a Zalo bot's id; Secret names the vault secret with a
+	// Lark app's secret or a Zalo bot's token, and is empty for WhatsApp,
+	// whose keys are in its own sessions file. One app is one Channel.
 	AppID  string
 	Secret string
 	// Bot is the Bot a chat opened through the Channel talks with. Several
@@ -104,7 +140,8 @@ type Channel struct {
 	Bot  string
 	Mode ChannelMode
 	// OwnerID is the owner's id at the service: at Lark his open_id, in the
-	// app's own namespace; at WhatsApp his number, <digits>@s.whatsapp.net.
+	// app's own namespace; at WhatsApp his number, <digits>@s.whatsapp.net;
+	// at Zalo his user id, empty until he names it.
 	OwnerID string
 	// Enabled says the Channel answers. One that is off takes no message.
 	Enabled bool
@@ -220,6 +257,11 @@ func (s *Store) SetChannel(ctx context.Context, c Channel) (Channel, error) {
 				storeerr.ErrConflict, c.AppID, other.Name)
 		}
 
+		if err == nil && other.Name != c.Name && c.Kind == KindZalo {
+			return fmt.Errorf("%w: the Zalo bot %s is the bot of channel %s; one bot is one channel",
+				storeerr.ErrConflict, c.AppID, other.Name)
+		}
+
 		if err == nil && other.Name != c.Name {
 			return fmt.Errorf("%w: the Lark app %s is the app of channel %s; one app is one channel",
 				storeerr.ErrConflict, c.AppID, other.Name)
@@ -249,7 +291,12 @@ func validChannel(c Channel) error {
 			"with a letter, at most %d characters", storeerr.ErrInvalid, MaxChannelName)
 	case c.Bot == "":
 		return fmt.Errorf("%w: a channel names the bot it talks to", storeerr.ErrInvalid)
-	case !ValidChannelMode(c.Mode):
+	case !ValidChannelModeFor(c.Kind, c.Mode):
+		if c.Kind == KindWhatsApp {
+			return fmt.Errorf("%w: the mode is %s, %s, %s or %s", storeerr.ErrInvalid, ChannelOwner,
+				ChannelAllowlist, ChannelGroups, ChannelEveryone)
+		}
+
 		return fmt.Errorf("%w: the mode is %s, %s or %s", storeerr.ErrInvalid, ChannelOwner,
 			ChannelAllowlist, ChannelEveryone)
 	}
@@ -272,8 +319,17 @@ func validChannel(c Channel) error {
 			return fmt.Errorf("%w: the owner is named by his WhatsApp number, <digits>%s",
 				storeerr.ErrInvalid, WhatsAppUserServer)
 		}
+	case KindZalo:
+		// The owner may be named later: his Zalo id is told him when he first writes to the bot.
+		switch {
+		case !ValidZaloID(c.AppID) || c.Secret == "":
+			return fmt.Errorf("%w: a Zalo channel needs its bot's id and token", storeerr.ErrInvalid)
+		case c.OwnerID != "" && !ValidZaloID(c.OwnerID):
+			return fmt.Errorf("%w: the owner is named by his Zalo user id", storeerr.ErrInvalid)
+		}
 	default:
-		return fmt.Errorf("%w: a channel's kind is %s or %s", storeerr.ErrInvalid, KindLark, KindWhatsApp)
+		return fmt.Errorf("%w: a channel's kind is %s, %s or %s", storeerr.ErrInvalid, KindLark, KindWhatsApp,
+			KindZalo)
 	}
 
 	return nil
@@ -344,12 +400,15 @@ func (s *Store) AddChannelPerson(ctx context.Context, channel string, p ChannelP
 			return storeutil.NotFound(err, "channel", channel)
 		}
 
-		// A person is named as the Channel's kind names one: at Lark by an open_id, at WhatsApp by a number.
-		switch {
-		case ChannelKind(ch.Kind) == KindWhatsApp && !ValidWhatsAppPerson(p.PersonID):
+		// A person is named as the Channel's kind names one: at Lark by an open_id, at WhatsApp by a number, at
+		// Zalo by a user id.
+		switch kind := ChannelKind(ch.Kind); {
+		case kind == KindWhatsApp && !ValidWhatsAppPerson(p.PersonID):
 			return fmt.Errorf("%w: a person is named by a WhatsApp number, <digits>%s", storeerr.ErrInvalid,
 				WhatsAppUserServer)
-		case ChannelKind(ch.Kind) != KindWhatsApp && !strings.HasPrefix(p.PersonID, "ou_"):
+		case kind == KindZalo && !ValidZaloID(p.PersonID):
+			return fmt.Errorf("%w: a person is named by their Zalo user id", storeerr.ErrInvalid)
+		case kind == KindLark && !strings.HasPrefix(p.PersonID, "ou_"):
 			return fmt.Errorf("%w: a person is named by a Lark open_id, which starts with ou_", storeerr.ErrInvalid)
 		}
 

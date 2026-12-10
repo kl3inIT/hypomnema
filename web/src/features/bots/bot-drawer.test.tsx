@@ -46,6 +46,7 @@ const sampleBot = (m: Partial<Bot> = {}): Bot => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   repos: ["kl3inIT/hypomnema"],
   tool_display: "on",

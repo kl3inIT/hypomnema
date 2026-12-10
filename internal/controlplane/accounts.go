@@ -22,7 +22,7 @@ import (
 // its tokens are in the vault and the control plane refreshes them.
 
 const accountsUsage = "accounts add <runtime> <label> [--token FILE|-] | " +
-	"accounts login codex|antigravity|claude [--label L] | " +
+	"accounts login codex|antigravity|google-ai-ultra|claude [--label L] | " +
 	"accounts list | accounts disable <account> | accounts enable <account> | accounts models <account> [--all] | accounts limits <account> | " +
 	"accounts refresh <account> | accounts rm <account>"
 
@@ -38,6 +38,7 @@ func newSubscriptions(
 
 	return subscription.New(svc, secrets, clock, logger,
 		subscription.NewCodex(cfg.CodexIssuer, clock), subscription.NewAntigravity(cfg.Antigravity, clock),
+		subscription.NewGoogleAIUltra(cfg.GoogleAIUltra, clock),
 		subscription.NewClaude(cfg.Claude, clock), subscription.NewOpenCodeGo("", clock),
 		subscription.NewOpenRouter(), subscription.NewQoder(cfg.Qoder, clock))
 }
@@ -186,6 +187,14 @@ func (o *owner) accountsLogin(ctx context.Context, runtime string, args []string
 	attempt, err := o.subscriptions.Begin(ctx, runtime)
 	if err != nil {
 		return err
+	}
+
+	if attempt.Notice != "" {
+		if attempt.NoticeURL != "" {
+			o.printf("Notice: %s\n  %s\n\n", attempt.Notice, attempt.NoticeURL)
+		} else {
+			o.printf("Notice: %s\n\n", attempt.Notice)
+		}
 	}
 
 	var pasted string

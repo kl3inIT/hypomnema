@@ -32,10 +32,15 @@ func TestAShimDoesNotOutliveItsTest(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			t.Parallel()
 
+			// A short dir owned by the parent: t.TempDir includes the test name, which would exceed the Unix
+			// socket path limit when the child's socketTestHome creates a dir under TMPDIR (issue #1659).
+			childTmp, err := os.MkdirTemp("", "hy-child-") //nolint:usetesting // short path for child's socketTestHome
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = os.RemoveAll(childTmp) })
 			report := filepath.Join(t.TempDir(), "home")
 			args := []string{"-test.run=^TestShimFixture$", "-test.count=1", "-test.v"}
 			child := exec.Command(os.Args[0], args...) //nolint:gosec,noctx // the test binary, killed below
-			child.Env = append(os.Environ(), fixtureEndEnv+"="+end, fixtureHomeEnv+"="+report)
+			child.Env = append(tempEnv(os.Environ(), childTmp), fixtureEndEnv+"="+end, fixtureHomeEnv+"="+report)
 			var out strings.Builder
 			child.Stdout, child.Stderr = &out, &out
 			require.NoError(t, child.Start())

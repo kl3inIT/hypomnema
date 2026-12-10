@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +199,13 @@ func TestDisposableWorktreeCannotContainNodeHome(t *testing.T) {
 	state := filepath.Join(home, "state.db")
 	require.NoError(t, os.WriteFile(state, []byte("must survive"), 0o600))
 	maker := Maker{Root: home}
-	require.ErrorContains(t, maker.Clean(t.Context(), target, false, func() bool { return true }), "protected path")
+	err := maker.Clean(t.Context(), target, false, func() bool { return true })
+	if runtime.GOOS == "windows" {
+		// Without mount identity the cleanup refuses every path before it reaches the protected ones.
+		require.ErrorContains(t, err, "mount identity is unavailable")
+	} else {
+		require.ErrorContains(t, err, "protected path")
+	}
 	assert.FileExists(t, state)
 }
 

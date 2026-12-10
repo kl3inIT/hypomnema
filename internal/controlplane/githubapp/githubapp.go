@@ -399,7 +399,9 @@ func (t Token) String() string { return "installation token until " + t.ExpiresA
 // gives a token of every repository the installation covers. It keeps every permission the installation was
 // granted, without Omnara's narrowing: a worker's gh and git need all of them. Only the listing of an
 // installation's repositories, which no one is given, asks for none.
-func (c Client) mint(ctx context.Context, cred Credential, installation int64, repositoryIDs []int64) (Token, error) {
+func (c Client) mint(ctx context.Context, cred Credential, installation int64, repositoryIDs []int64,
+	permissions map[string]string,
+) (Token, error) {
 	jwt, err := c.jwt(cred)
 	if err != nil {
 		return Token{}, err
@@ -411,8 +413,19 @@ func (c Client) mint(ctx context.Context, cred Credential, installation int64, r
 	}
 
 	var body any
+
+	asked := map[string]any{}
 	if len(repositoryIDs) > 0 {
-		body = map[string]any{"repository_ids": repositoryIDs}
+		asked["repository_ids"] = repositoryIDs
+	}
+
+	// Fewer permissions than the App's own, as GitHub's "Create an installation access token for an app" takes them.
+	if len(permissions) > 0 {
+		asked["permissions"] = permissions
+	}
+
+	if len(asked) > 0 {
+		body = asked
 	}
 
 	path := "/app/installations/" + strconv.FormatInt(installation, 10) + "/access_tokens"
@@ -473,7 +486,7 @@ func (c Client) Installations(ctx context.Context, cred Credential) ([]Installat
 	}
 
 	for n := range out {
-		token, err := c.mint(ctx, cred, out[n].ID, nil)
+		token, err := c.mint(ctx, cred, out[n].ID, nil, nil)
 		if err != nil {
 			return nil, err
 		}

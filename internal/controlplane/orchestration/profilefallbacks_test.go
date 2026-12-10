@@ -280,3 +280,51 @@ func TestAWaitingTaskTakesAFallbackAddedToItsProfile(t *testing.T) {
 	assert.Equal(t, []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}, w.chainModels(next.ID))
 	assert.NotEqual(t, first.ProfileVersionID, next.ProfileVersionID, "the profile's current version")
 }
+
+// Scenario (issue #1715): an omp profile whose primary OpenCode Free model left the list skips the retired primary
+// and schedules on its served backup instead of waiting; when every model in the chain is gone, the Task waits.
+func TestTheSchedulerSkipsARetiredFreePrimaryWhenABackupIsServed(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newSeedWorld(t)
+	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
+	w.node = w.addNode("node_omp", 8, "omp")
+
+	const freeProfile = "name: free-worker\ndescription: d\nruntime: omp\n" +
+		"model: {provider: opencode-free, name: hy4-flash-free}\n" +
+		"fallbacks: [opencode-free/iceman-free]\n"
+	_, _, err := w.s.Profiles().ApplyProfile(ctx, "", freeProfile)
+	require.NoError(t, err)
+
+	_, removed, err := w.s.Profiles().ReplaceProviderModels(ctx, "opencode-free", []string{"iceman-free"})
+	require.NoError(t, err)
+	require.Contains(t, removed, "hy4-flash-free")
+
+	first := w.tasks(NewTask{Ref: "a", Profile: "free-worker", Spec: "a"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1, "wait: %s", w.task(first.ID).WaitingReason)
+
+	d := w.dispatchOf(created[0])
+	assert.Equal(t, "opencode-free/iceman-free", d.Model)
+	require.NotNil(t, d.ChainEntry)
+	assert.Equal(t, 2, *d.ChainEntry)
+	assert.Equal(t, []string{"hy4-flash-free", "iceman-free"}, w.chainModels(d.ID))
+
+	// When the backup is cooling too, a brand-new Task with no prior Dispatch waits cleanly instead of failing.
+	w.gatewayCooling("/v1/chat/completions", "opencode-free/iceman-free", w.clock.Now().Add(time.Hour))
+	cooling := w.tasks(NewTask{Ref: "cooling", Profile: "free-worker", Spec: "cooling"})[0]
+	assert.Empty(t, w.schedule().Created)
+	assert.Equal(t, TaskReady, w.task(cooling.ID).Status)
+	assert.Contains(t, w.task(cooling.ID).WaitingReason, "opencode-free/iceman-free")
+
+	// When the backup leaves the list too, no entry is served and a new Task waits.
+	_, removed, err = w.s.Profiles().ReplaceProviderModels(ctx, "opencode-free", []string{"other-free"})
+	require.NoError(t, err)
+	require.Contains(t, removed, "iceman-free")
+
+	second := w.tasks(NewTask{Ref: "b", Profile: "free-worker", Spec: "b"})[0]
+	assert.Empty(t, w.schedule().Created)
+	assert.Equal(t, TaskReady, w.task(second.ID).Status)
+	assert.Contains(t, w.task(second.ID).WaitingReason, "hy4-flash-free")
+}

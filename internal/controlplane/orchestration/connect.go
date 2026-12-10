@@ -325,8 +325,10 @@ type Offer struct {
 	Base   string `json:"base,omitempty"`
 	// PushBranch is the branch publish_branch pushes the Task's commits to, when it is not the Task's own hyp/<id>:
 	// the branch of the Task it continues. StartFrom is the branch its worktree starts from and PRBase the base of
-	// the pull request it opens, when they are not Base (issue #690).
+	// the pull request it opens, when they are not Base (issue #690). PushRepo is the repository that holds StartFrom
+	// and PushBranch when the pull request comes from a fork; empty for Repo (issue #2278).
 	PushBranch     string `json:"push_branch,omitempty"`
+	PushRepo       string `json:"push_repo,omitempty"`
 	StartFrom      string `json:"start_from,omitempty"`
 	PRBase         string `json:"pr_base,omitempty"`
 	ConversationID string `json:"conversation_id"`
@@ -353,6 +355,13 @@ type Offer struct {
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile version's limits.memory (issue
 	// #1313); 0 for none.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
+	// ReadOnly says the Task reviews a fork's pull request on a public repository and runs none of its code
+	// (issues #2262, #2477): the node applies the untrusted-PR command deny list, keeps edit tools off, and refuses
+	// it on a runtime that cannot enforce them.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// ForkReview says the Task reviews a pull request from a fork, on either a public or private repository
+	// (issue #2477, rows 3 and 6): the node sets GH_TOKEN from the read-only App token.
+	ForkReview bool `json:"fork_review,omitempty"`
 }
 
 // StopRequest is a stop asked of a Dispatch on the node.
@@ -523,11 +532,12 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		Spec:       spec,
 		Repo:       run.Repo.String, RepoHost: host, RepoKind: kind, RepoSSHURL: sshURL,
 		Base: run.Base.String, ConversationID: conv.ID, Worktree: conv.Worktree,
-		PushBranch: task.PushBranch.String, StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
+		PushBranch: task.PushBranch.String, PushRepo: task.PushRepo.String,
+		StartFrom: task.StartFrom.String, PRBase: task.PrBase.String,
 		Runtime: conv.Runtime, AccountRef: conv.AccountRef, CLISessionRef: conv.CliSessionRef.String,
 		Model: d.Model.String, Effort: d.Effort.String, Uses: uses, Skills: skills,
 		Memory: datedMemory(memory.Entries), OwnerMemory: datedMemory(owner.Entries), MemoryNotes: notes,
-		MemoryLimit: limit,
+		MemoryLimit: limit, ReadOnly: task.ReadOnly == 1, ForkReview: task.ForkReview == 1,
 	}, nil
 }
 

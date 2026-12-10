@@ -52,6 +52,96 @@ func (l AllowList) stored() sql.NullString {
 	return sql.NullString{String: strings.Join(l.Names, ","), Valid: true}
 }
 
+// PeerList is the Bots a Bot may ask (issue #2250). Its zero value is none, which is what a Bot has until the owner
+// sets it, so it is stored as ” and NULL means every Bot: the other way round from AllowList, whose zero value is
+// every one. It is one-way: a Bot on another's list does not reach it back.
+type PeerList struct {
+	// Every says the Bot may ask every other Bot; Names are ignored then.
+	Every bool `json:"every,omitempty"`
+	// Names are the ids of the Bots it may ask.
+	Names []string `json:"names,omitempty"`
+}
+
+// Allows says whether a Bot of this id may be asked by the one that holds the list. A Bot never asks itself.
+func (l PeerList) Allows(self, id string) bool {
+	return id != self && (l.Every || slices.Contains(l.Names, id))
+}
+
+func peerListOf(stored sql.NullString) PeerList {
+	if !stored.Valid {
+		return PeerList{Every: true}
+	}
+
+	return PeerList{Names: splitNames(stored.String)}
+}
+
+func (l PeerList) stored() sql.NullString {
+	if l.Every {
+		return sql.NullString{}
+	}
+
+	return sql.NullString{String: strings.Join(l.Names, ","), Valid: true}
+}
+
+func samePeers(a, b PeerList) bool {
+	if a.Every || b.Every {
+		return a.Every == b.Every
+	}
+
+	return slices.Equal(a.Names, b.Names)
+}
+
+// peersKept is a list as a Bot's settings keep it: nil for the default, none, so a Bot's revision from before the
+// list was a setting stays the same (issue #2250).
+func peersKept(l PeerList) *PeerList {
+	if !l.Every && len(l.Names) == 0 {
+		return nil
+	}
+
+	return &l
+}
+
+func peersOf(kept *PeerList) PeerList {
+	if kept == nil {
+		return PeerList{}
+	}
+
+	return *kept
+}
+
+// checkPeers checks a Bot's list: each id once, and an id the Bot did not have before must be a Bot, not the Bot itself.
+func checkPeers(ctx context.Context, q *store.Queries, self string, l *PeerList, had PeerList) error {
+	if l.Every {
+		l.Names = nil
+
+		return nil
+	}
+
+	seen := map[string]bool{}
+
+	for _, id := range l.Names {
+		if id == "" || seen[id] || strings.ContainsAny(id, ", ") {
+			return fmt.Errorf("%w: bots: %q is not a bot's id, or is named twice", ErrInvalid, id)
+		}
+
+		seen[id] = true
+
+		if id == self {
+			return fmt.Errorf("%w: bots: a bot never asks itself", ErrInvalid)
+		}
+
+		if slices.Contains(had.Names, id) {
+			continue
+		}
+
+		if _, err := q.GetBot(ctx, id); err != nil {
+			return notFound(err, "bot", id)
+		}
+	}
+
+	return nil
+}
+
 // ConnectionScope is what a Bot may reach of one Connection it may use (issue
 // #562): of a Superset Connection, the dashboards it may read, by number; of a
 // github.com Connection, the repositories its gh reaches, owner/name in lower

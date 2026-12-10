@@ -187,6 +187,10 @@ func readLineBounded(t testing.TB, r *bufio.Reader, cmd *exec.Cmd, d time.Durati
 func writeDelayedShim(t *testing.T, g *rig, dir string) string {
 	t.Helper()
 
+	if runtime.GOOS == "windows" {
+		t.Skip("the delayed shim is a shell script")
+	}
+
 	realExe := g.sup.Exe
 	wrapper := filepath.Join(g.sup.Home, "delayed-shim")
 	proceed := filepath.Join(dir, "proceed")

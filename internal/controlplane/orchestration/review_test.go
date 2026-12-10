@@ -402,6 +402,75 @@ func TestAFollowUpOnTheSameReviewTaskReplacesItsVerdictAtTheSameHead(t *testing.
 	assert.Equal(t, review.ID+" correct", verdicts, "the follow-up's verdict replaces the first")
 }
 
+// Scenario (review round 1 of PR #2507, P1 1): a review of head 0c6ca51b found a doubled retry and missing evidence,
+// each given an id its line comment carries. The author fixed the Verification section without a commit, and the
+// review Task was sent a follow-up to review the same head again. The follow-up gives the reviewer the open findings
+// with their ids; its new verdict says the evidence one is fixed and the retry still open. The retry keeps the id
+// its thread carries, so a later round's "fixed" finds that thread and no other.
+func TestAFollowUpReviewOfTheSameHeadKeepsTheIdsOfItsFindings(t *testing.T) {
+	t.Parallel()
+
+	const spec = reviewSpec + "\nHead: 0c6ca51b"
+	world := newWorld(t)
+	ctx := t.Context()
+	review := world.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: spec})[0]
+	finishReview(world, review.ID, "Verdict: incorrect\nHead: 0c6ca51b\n\n## Findings\n"+
+		"- [P1] `internal/x/retry.go:42` the retry doubles the request.\n"+
+		"- [P1] `docs/ci.md:3` evidence missing: the test's output.\n", nil)
+
+	first, err := reviewLedger(ctx, world.s.read(), reviewPR, review.ID)
+	require.NoError(t, err)
+	require.Len(t, first.findings, 2)
+	retry, evidence := first.findings[0].ID, first.findings[1].ID
+
+	_, err = world.s.FollowUpTask(ctx, review.ID, AddressCoordinator, "The Verification section now has the output.")
+	require.NoError(t, err)
+	notes, err := world.s.ListFollowUps(ctx, review.ID)
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Contains(t, notes[0].Note, "## Open findings", "the reviewer of the same head gets the open findings")
+	assert.Contains(t, notes[0].Note, "`"+retry+"`")
+
+	next, err := world.create(review.ID, DispatchSpec{Continue: true})
+	require.NoError(t, err)
+	acc, err := world.s.AcceptDispatch(ctx, world.call(next, 0))
+	require.NoError(t, err)
+	call := world.call(next, acc.Epoch)
+	require.NoError(t, world.s.ReportStarted(ctx, call, "pid:43@2", "sess_1"))
+	require.NoError(t, world.finish(call, success("Verdict: incorrect\nHead: 0c6ca51b\n\n## Earlier findings\n"+
+		"- `"+evidence+"`: fixed 0c6ca51b\n- `"+retry+"`: open\n\n## Findings\n"+
+		"- [P2] `internal/x/log.go:7` the log line repeats.\n")))
+
+	l, err := reviewLedger(ctx, world.s.read(), reviewPR, review.ID)
+	require.NoError(t, err)
+
+	var open []string
+	for _, f := range l.open() {
+		open = append(open, f.ID+" "+f.Path)
+	}
+
+	require.Len(t, open, 2)
+	assert.Equal(t, retry+" internal/x/retry.go", open[0], "the retry keeps the id its thread carries")
+	assert.NotContains(t, []string{retry, evidence}, l.open()[1].ID, "a new finding gets an id of its own")
+	assert.Equal(t, "internal/x/log.go", l.open()[1].Path)
+}
+
+// Scenario (review round 1 of PR #2507, P1 2): after a review with a finding, the coordinator creates the next
+// review Task by hand, as when the owner allows one more round. Its spec lists the open finding with its id, as the
+// automatic round's does.
+func TestAReviewCreatedByHandIsGivenTheOpenFindings(t *testing.T) {
+	t.Parallel()
+
+	world := newWorld(t)
+	first := world.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: 0c6ca51b"})[0]
+	finishReview(world, first.ID, "Verdict: incorrect\nHead: 0c6ca51b\n\n## Findings\n"+
+		"- [P1] `internal/x/retry.go:42` the retry doubles the request.\n", nil)
+
+	later := world.tasks(NewTask{Ref: "later", Profile: "reviewer", Spec: reviewSpec + "\nHead: d45b955b"})[0]
+	assert.Regexp(t, "## Open findings\n(?s:.*)\n- `[0-9a-f]{8}` P1 `internal/x/retry.go:42`, found at `0c6ca51b`: "+
+		"\\[P1\\] `internal/x/retry.go:42` the retry doubles the request.\n", later.Spec)
+}
+
 func TestBlockedReviewOfAHeadMayRunAgain(t *testing.T) {
 	t.Parallel()
 

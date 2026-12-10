@@ -38,6 +38,8 @@ import (
 //     pi in its Bot's main chat only, while there is a Connection to ask for;
 //   - inbox_* (inbox.go, issue #1004): a Bot's pi only, as routines;
 //   - chat_search (chats.go, issue #805): a Bot's pi only, outside a Routine's read run;
+//   - ask_bot (botasks.go, issue #2250): a Bot's pi with Bots on its list, in a chat with the owner; a work chat that
+//     answers another Bot's question is listed only the reads of consultList;
 //   - meeting_list, meeting_get (meetings.go, issue #1023): a Bot's pi, and the check script of its read Routine;
 //   - the browser's: a worker and a Bot's pi (issue #536, step 4), each in its
 //     own tab (agent.key: a worker's its Dispatch's, a pi's its chat's);
@@ -67,6 +69,12 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	if t, ok := memoryTool(a); ok && s.memoryOfferedNow(ctx, a) {
 		out = append(out, t)
 	}
+
+	// A work chat that answers another Bot's question reads and nothing else, before any other rule (issue #2250).
+	if a.consult {
+		return s.consultList(ctx, a, out)
+	}
+
 	out = append(out, secretTools(s, a)...)
 
 	if a.readRun {
@@ -87,6 +95,10 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	}
 
 	if t, ok := chatSearchTool(a); ok {
+		out = append(out, t)
+	}
+
+	if t, ok := s.askBotTool(ctx, a); ok {
 		out = append(out, t)
 	}
 
@@ -117,6 +129,10 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 
 	if s.hasVideoTools(a) {
 		out = append(out, videoToolList()...)
+	}
+
+	if s.hasTregTools(a) {
+		out = append(out, tregToolList()...)
 	}
 
 	if !s.hasBrowser(a) {
@@ -271,6 +287,8 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		s.nodeCall(w, r, a, asked)
 	case slices.Contains(videoToolNames, asked.Tool) && s.hasVideoTools(a):
 		s.videoCall(w, r, a, asked)
+	case slices.Contains(tregToolNames, asked.Tool) && s.hasTregTools(a):
+		s.tregCall(w, r, a, asked)
 	case slices.Contains(browserTakeTools, asked.Tool) && s.hasBrowserTakes(a):
 		s.browserTakeCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolShowArtifact && showsArtifacts(a):
@@ -281,6 +299,10 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		s.chatSearchCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolChatSearch:
 		// Not the browser's: an agent that is no Bot's pi has none.
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+	case asked.Tool == agenttool.ToolAskBot && asksBots(a):
+		s.askBotCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolAskBot:
 		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
 	case asked.Tool == agenttool.ToolRequestConnection && asksConnections(a):
 		s.requestConnectionCall(w, r, a, asked)
@@ -346,6 +368,11 @@ func (s *Server) narrowed(ctx context.Context, a agent, tools []agenttool.Browse
 }
 
 func (a agent) allowsTool(switches agenttool.ToolSwitches, tool string) bool {
+	// First, so no later rule widens it: a remote MCP tool is let through below (issue #2250).
+	if a.consult && !agenttool.ConsultAllows(tool) {
+		return false
+	}
+
 	if a.readRun && !agenttool.ReadRunAllows(tool) {
 		return false
 	}
@@ -366,6 +393,12 @@ func (a agent) allowsTool(switches agenttool.ToolSwitches, tool string) bool {
 // switchedOff refuses a call of a tool the agent's switches take away, with
 // the answer a tool it was never given gets, and says so.
 func (s *Server) switchedOff(w http.ResponseWriter, r *http.Request, a agent, tool string) bool {
+	if a.consult && !agenttool.ConsultAllows(tool) {
+		answerTool(w, agenttool.ConsultRefusal, true)
+
+		return true
+	}
+
 	if a.readRun && !agenttool.ReadRunAllows(tool) {
 		answerTool(w, agenttool.ReadRunRefusal, true)
 

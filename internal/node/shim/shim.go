@@ -31,6 +31,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // File names inside a shim's directory.
@@ -127,6 +128,10 @@ type Exit struct {
 	// until the kernel said it had no child left (ECHILD) before it wrote this record (issue #1705, D1). It is a
 	// diagnostic only: it proves nothing about a process that left the shim's tree.
 	Reaped bool `json:"reaped,omitempty"`
+	// Resources is what the shim's scope, its worker's tree and itself, used over the run (peak working-set memory
+	// sampled from memory.stat and cumulative cpu.stat read as the worker ended, issue #2287); nil outside a scope
+	// of its own, or when nothing could be read.
+	Resources *nodeproto.Resources `json:"resources,omitempty"`
 }
 
 // WriteSpec writes the spec a shim will run into dir, private to the owner.
@@ -243,12 +248,14 @@ func Main(ctx context.Context, socketDir string) error {
 	stopReaping := reapOrphans(cmd.Process.Pid)
 	defer stopReaping()
 	oom := countOOM(spec.MemoryScope)
+	res := trackResources(spec.MemoryScope)
+	defer res.Stop()
 
 	in := &input{w: stdin}
 	stopping := make(chan string, 1)
 	go accept(ln, in, stopping)
 	finished := make(chan Exit, 1)
-	go func() { finished <- ended(cmd, spec.Bwrap, oom, stop, out) }()
+	go func() { finished <- ended(cmd, spec.Bwrap, oom, res, stop, out) }()
 
 	select {
 	case exit := <-finished:
@@ -264,7 +271,7 @@ func Main(ctx context.Context, socketDir string) error {
 		}
 		// The stop's record, too, waits for the drain: nothing the worker started outlives it.
 		actual := <-finished
-		exit.Code, exit.Reaped = actual.Code, actual.Reaped
+		exit.Code, exit.Reaped, exit.Resources = actual.Code, actual.Reaped, actual.Resources
 		if actual.Signal != "" {
 			exit.Signal = actual.Signal
 		}
@@ -282,10 +289,13 @@ const outputWait = time.Second
 // is killed and reaped to ECHILD, so no process the worker started still writes to its stdout, and the journal gets
 // all that is left in the pipe and is synced. Only then may the record be written: the reader reads one more batch
 // after it.
-func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *output) Exit {
+func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, res *memlimit.ResourceTracker, stop workerStop, out *output) Exit {
 	exit := exitOf(cmd, bwrap, cmd.Wait())
 	exit.OOMKills = oom.since()
 	exit.Reaped = stop.drain()
+	// Read once the tree is drained, so the CPU time of what the worker left behind counts too, and before the shim
+	// exits: the scope's cgroup goes with its last process.
+	exit.Resources = res.Finish()
 	return exit.with(out.finish())
 }
 
@@ -347,9 +357,13 @@ func (o *output) copy() error {
 // before it looks at the pipe, and by then the pipe holds the rest of what the worker wrote.
 func (o *output) copyReady(buf []byte) error {
 	if err := o.read.SetReadDeadline(time.Time{}); err != nil {
-		return nil //nolint:nilerr // a pipe that cannot take a deadline never had one
+		return fmt.Errorf("clearing output pipe deadline: %w", err)
 	}
-	for left := readyBytes(o.read); left > 0; {
+	left, err := readyBytes(o.read)
+	if err != nil {
+		return err
+	}
+	for left > 0 {
 		n, err := o.read.Read(buf[:min(left, len(buf))])
 		if n > 0 {
 			if _, werr := o.journal.Write(buf[:n]); werr != nil {
@@ -420,6 +434,16 @@ func (c oomCount) since() int64 {
 	}
 
 	return 0
+}
+
+// trackResources starts sampling the shim's scope's working-set memory when it runs in a scope of its own; outside
+// one, or off Linux, it returns nil with zero overhead (issue #2287).
+func trackResources(scope bool) *memlimit.ResourceTracker {
+	if !scope {
+		return nil
+	}
+
+	return memlimit.TrackOwnResources()
 }
 
 // input serializes writes to the worker's stdin from every client and deduplicates keyed lines sent with SendOnce
@@ -810,7 +834,12 @@ func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 }
 
 // replaceExit records an exit a stop proved, in place of an unconfirmed one, through a temporary file of its own.
+// replaceExit writes exit as ExitFile, keeping any already-confirmed exit record intact so a real exit written by
+// the shim during proofWait is never overwritten (issue #1716).
 func replaceExit(root *os.Root, exit Exit) error {
+	if confirmedExit(root) {
+		return nil
+	}
 	raw, err := json.Marshal(exit)
 	if err != nil {
 		return err
@@ -818,6 +847,18 @@ func replaceExit(root *os.Root, exit Exit) error {
 	temp := ExitFile + "." + rand.Text()
 	if err := root.WriteFile(temp, raw, 0o600); err != nil {
 		return err
+	}
+	// Try atomic non-overwriting Link first so we never clobber a real exit written concurrently by the shim.
+	if err := root.Link(temp, ExitFile); err == nil {
+		_ = root.Remove(temp)
+		return nil
+	} else if !errors.Is(err, os.ErrExist) {
+		_ = root.Remove(temp)
+		return err
+	}
+	if confirmedExit(root) {
+		_ = root.Remove(temp)
+		return nil
 	}
 	if err := root.Rename(temp, ExitFile); err != nil {
 		_ = root.Remove(temp)
@@ -878,12 +919,25 @@ func send(ctx context.Context, dir string, identity os.FileInfo, lines ...[]byte
 	}
 
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetWriteDeadline(deadline)
+		_ = conn.SetDeadline(deadline)
 	}
 
 	for _, l := range lines {
 		if _, err := conn.Write(append(append([]byte(nil), l...), '\n')); err != nil {
 			return fmt.Errorf("writing to the shim: %w", err)
+		}
+	}
+
+	// Half-close and wait for the shim to close its end after writing every line to the child's stdin,
+	// so sequential Send calls reach the child strictly in FIFO order (issue #2499).
+	if uc, ok := conn.(*net.UnixConn); ok {
+		if err := uc.CloseWrite(); err != nil {
+			return fmt.Errorf("flushing write to the shim: %w", err)
+		}
+
+		var buf [1]byte
+		if _, err := conn.Read(buf[:]); err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("waiting for shim delivery: %w", err)
 		}
 	}
 
@@ -1100,10 +1154,7 @@ func Start(exe, dir string, scope ...string) (int, error) {
 
 	argv := append(append([]string(nil), scope...), exe, "shim", "--dir", dir)
 
-	//nolint:noctx // the shim must outlive every context of the daemon
-	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the node's own binary, in systemd's scope
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, devnull, devnull
-	detach(cmd)
+	stderr := io.Writer(devnull)
 
 	if len(scope) > 0 {
 		if runDir, err := realShimDir(dir); err == nil {
@@ -1111,12 +1162,19 @@ func Start(exe, dir string, scope ...string) (int, error) {
 			//nolint:gosec // the daemon's own run directory
 			if log, err := os.OpenFile(filepath.Join(runDir, StderrFile), flags, 0o600); err == nil {
 				defer log.Close() //nolint:errcheck // the child has its own copy
-				cmd.Stderr = log
+				stderr = log
 			}
 		}
 	}
 
-	if err := cmd.Start(); err != nil {
+	cmd, err := startDetached(func() *exec.Cmd {
+		//nolint:noctx // the shim must outlive every context of the daemon
+		cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the node's own binary, in systemd's scope
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, devnull, stderr
+
+		return cmd
+	})
+	if err != nil {
 		return 0, fmt.Errorf("starting the shim: %w", err)
 	}
 

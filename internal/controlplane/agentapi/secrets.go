@@ -20,7 +20,7 @@ import (
 // owner's own tools. There is no grant per Run or per secret. Each read is recorded before it is answered, with who
 // read it and where, and the value is masked from then on wherever the control plane keeps agents' output (the
 // control plane's wiring registers it). A Routine's script and the coordinator token have no tools here and get
-// none.
+// none: a script gets only the secrets the owner granted its Routine, as environment variables (issue #2422).
 
 // Secrets is how the agent API reaches the vault, which it may not import (issue #66): the control plane's own
 // wiring implements it.
@@ -50,8 +50,11 @@ func (s *Server) WithSecrets(v Secrets, mask *secretmask.Masker) *Server {
 
 // readsSecrets says whether the agent gets the secrets' tools: every agent with tools, a Bot's pi in any chat, a
 // worker and the owner. A Routine's read run, which may not reach outside (no web_fetch, no node_exec), is refused
-// them by its own rule (agenttool.ReadRunAllows), as every tool it has no use for.
-func (s *Server) readsSecrets(a agent) bool { return s.secrets != nil && a.hasAgentTools() }
+// them by its own rule (agenttool.ReadRunAllows), as every tool it has no use for. The reviewer of a fork's pull
+// request gets none: a secret could write where its read-only GitHub token cannot (issue #2262).
+func (s *Server) readsSecrets(a agent) bool {
+	return s.secrets != nil && a.hasAgentTools() && !a.readOnly
+}
 
 func secretTools(s *Server, a agent) []agenttool.BrowserTool {
 	if !s.readsSecrets(a) {

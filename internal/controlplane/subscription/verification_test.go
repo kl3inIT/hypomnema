@@ -55,7 +55,7 @@ func (w *antigravityWorld) credential(ctx context.Context, id string) subscripti
 func TestAnAccountGoogleWantsVerifiedRestsOnAGrowingSchedule(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	marked, err := w.login()
 	require.NoError(t, err)
@@ -136,7 +136,7 @@ func TestAnAccountGoogleWantsVerifiedRestsOnAGrowingSchedule(t *testing.T) {
 func TestTheGatewayMarksAndClearsAnAccountToVerify(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestTheGatewayMarksAndClearsAnAccountToVerify(t *testing.T) {
 func TestSigningInAgainClearsTheMark(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestSigningInAgainClearsTheMark(t *testing.T) {
 func TestTheRetryAfterARefusalWaitsForTheNextTry(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -233,7 +233,7 @@ func TestTheRetryAfterARefusalWaitsForTheNextTry(t *testing.T) {
 func TestReview826MarkDuringRefreshMustBlockToken(t *testing.T) {
 	t.Parallel()
 
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	account, err := world.login()
 	require.NoError(t, err)
 
@@ -259,7 +259,7 @@ func TestReview826MarkDuringRefreshMustBlockToken(t *testing.T) {
 func TestReview826MarkedAccountMustNotRefreshBeforeGate(t *testing.T) {
 	t.Parallel()
 
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	_, err := world.login()
 	require.NoError(t, err)
 
@@ -329,7 +329,7 @@ func TestReview826MarkDuringRefreshStopsTokenAndReads(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			world := newAntigravityWorld(t, ideSecret)
+			world := newAntigravityWorld(t)
 			account, err := world.login()
 			require.NoError(t, err)
 			world.clock.advance(time.Hour)
@@ -353,7 +353,7 @@ func TestReview826MarkDuringRefreshStopsTokenAndReads(t *testing.T) {
 func TestReview826MarkDuringFailedRefreshWinsAfterRefusal(t *testing.T) {
 	t.Parallel()
 
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	account, err := world.login()
 	require.NoError(t, err)
 	refused, err := world.subs.Token(t.Context(), "antigravity", "")
@@ -389,7 +389,7 @@ func TestReview826MarkedAccountDoesNotRefreshThroughAnyEntryPoint(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			world := newAntigravityWorld(t, ideSecret)
+			world := newAntigravityWorld(t)
 			account, err := world.login()
 			require.NoError(t, err)
 			world.clock.advance(time.Hour)
@@ -419,7 +419,7 @@ func TestReview826MarkedAccountDoesNotReachSecondHost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			world := newAntigravityWorld(t, ideSecret)
+			world := newAntigravityWorld(t)
 			account, err := world.login()
 			require.NoError(t, err)
 			world.google.set(func(fake *google) { fake.onDailyRead = markDuringCall(t, world, account.ID) })
@@ -436,7 +436,7 @@ func TestReview826MarkedAccountDoesNotReachSecondHost(t *testing.T) {
 func TestReview826RetryClaimsSlotBeforeFirstHost(t *testing.T) {
 	t.Parallel()
 
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	account, err := world.login()
 	require.NoError(t, err)
 	markDuringCall(t, world, account.ID)(t.Context())
@@ -474,7 +474,7 @@ func TestReview826OldSignInCannotChangeVerification(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			world := newAntigravityWorld(t, ideSecret)
+			world := newAntigravityWorld(t)
 			account, err := world.login()
 			require.NoError(t, err)
 			if oldSuccess {
@@ -514,7 +514,7 @@ func TestReview826OldSignInCannotChangeVerification(t *testing.T) {
 
 func TestReview826OldLimitsRefusalDoesNotReturnVerifyLink(t *testing.T) {
 	t.Parallel()
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	account, err := world.login()
 	require.NoError(t, err)
 	world.google.set(func(fake *google) {
@@ -535,7 +535,7 @@ func TestReview826OldLimitsRefusalDoesNotReturnVerifyLink(t *testing.T) {
 
 func TestReview826ManualRefreshDoesNotClaimDueRetry(t *testing.T) {
 	t.Parallel()
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	account, err := world.login()
 	require.NoError(t, err)
 	markDuringCall(t, world, account.ID)(t.Context())
@@ -550,7 +550,7 @@ func TestReview826ManualRefreshDoesNotClaimDueRetry(t *testing.T) {
 
 func TestReview826RejectedDueRetryDoesNotStopAccountSelection(t *testing.T) {
 	t.Parallel()
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	marked, err := world.login()
 	require.NoError(t, err)
 	markDuringCall(t, world, marked.ID)(t.Context())
@@ -570,7 +570,7 @@ func TestReview826RejectedDueRetryDoesNotStopAccountSelection(t *testing.T) {
 func TestReview826ClaimSurvives401Refresh(t *testing.T) {
 	t.Parallel()
 
-	world := newAntigravityWorld(t, ideSecret)
+	world := newAntigravityWorld(t)
 	account, err := world.login()
 	require.NoError(t, err)
 	credential := world.credential(t.Context(), account.ID)

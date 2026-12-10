@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,6 +84,22 @@ func TestOwnerSetsUpANodeAndAnAccount(t *testing.T) {
 	out, err = command(t, cfg, "nodes", "set", "zm", "--reserve-cpu", "1")
 	require.NoError(t, err)
 	assert.Contains(t, out, "reserved 1.0 CPU 2.0 GiB", "the memory left out is kept")
+
+	// The owner's computer takes only Tasks that name it (issue #2297), until the owner turns it off.
+	out, err = command(t, cfg, "nodes", "set", "zm", "--named-only", "on")
+	require.NoError(t, err)
+	assert.Contains(t, out, "reserved 1.0 CPU 2.0 GiB, allocatable 0.0 CPU 0.0 GiB, takes only Tasks that name it")
+
+	out, err = command(t, cfg, "nodes", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tzm\tactive,named-only\toffline\t")
+
+	_, err = command(t, cfg, "nodes", "set", "zm", "--named-only", "yes")
+	require.ErrorIs(t, err, ErrUsage)
+
+	out, err = command(t, cfg, "nodes", "set", "zm", "--named-only", "off")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "name it")
 
 	_, err = command(t, cfg, "nodes", "set", "zm")
 	require.ErrorIs(t, err, ErrUsage, "a change names the cap or the reserve")
@@ -227,4 +244,34 @@ func TestOwnerMakesTheWebsUser(t *testing.T) {
 
 	_, err = run("", "users", "add")
 	require.ErrorIs(t, err, ErrUsage)
+}
+
+// Scenario: issue #2261, case 11. A node marked for failed starts says so in nodes list ("starts failing"), and the
+// owner's resume lets it take work again.
+func TestNodesListSaysANodeWhoseStartsFail(t *testing.T) {
+	t.Parallel()
+
+	cfg := migratedConfig(t)
+	_, err := command(t, cfg, "nodes", "add", "zm")
+	require.NoError(t, err)
+
+	db, err := sqlitetest.Open(t.Context(), cfg.Database)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	now := time.Now().UnixMilli()
+	_, err = db.ExecContext(t.Context(), `UPDATE nodes SET last_seen_at = ?, unavailable_at = ?,
+		unavailable_reason = 'start_failed' WHERE name = 'zm'`, now, now)
+	require.NoError(t, err)
+
+	out, err := command(t, cfg, "nodes", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tzm\tactive\tstarts failing\t")
+
+	_, err = command(t, cfg, "nodes", "resume", "zm")
+	require.NoError(t, err)
+
+	out, err = command(t, cfg, "nodes", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tzm\tactive\tconnected\t")
 }

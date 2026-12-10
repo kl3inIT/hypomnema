@@ -76,6 +76,10 @@ func (s *Service) QueueChatMessage(ctx context.Context, chatID string, m NewChat
 			return notFound(err, "chat", chatID)
 		}
 
+		if err := refuseWhileAsked(ctx, q, chatID); err != nil {
+			return err
+		}
+
 		files, err := keptAttachments(m.Attachments)
 		if err != nil {
 			return err
@@ -188,6 +192,13 @@ func (s *Service) TakeChatQueue(ctx context.Context, chatID string) (int, error)
 	var n int
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		// A work chat with an open ask keeps its queue until the ask settles (issue #2250).
+		if err := refuseWhileAsked(ctx, q, chatID); errors.Is(err, ErrConflict) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+
 		rows, err := q.ListChatQueue(ctx, chatID)
 		if err != nil {
 			return err
@@ -213,6 +224,10 @@ func (s *Service) TakeChatQueue(ctx context.Context, chatID string) (int, error)
 // unqueueTx moves one queued row into the chat as a person's message pi has not had yet, with its sender and source.
 // The text is masked again on dequeue in case a secret was read while the message waited in the queue (issue #2020).
 func (s *Service) unqueueTx(ctx context.Context, q *store.Queries, r store.ChatQueue, now int64) (int64, error) {
+	if err := refuseWhileAsked(ctx, q, r.ChatID); err != nil {
+		return 0, err
+	}
+
 	text := s.mask.String(r.Text)
 
 	seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{

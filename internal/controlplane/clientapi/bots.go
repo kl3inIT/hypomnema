@@ -131,16 +131,11 @@ func (s *Server) PutBot(ctx context.Context, req openapi.PutBotRequestObject) (o
 
 // withSettings is a Bot with the settings given: its model and instructions as given, and its skills, lists and
 // tool display as given or, left out, as it had them, so that a client that does not know them does not take them
-// away. persona, the instructions' name until 2026-11-28, is read for one release when instructions is left out
-// (issue #1336).
+// away.
 func withSettings(had orchestration.Bot, in openapi.BotSettings) orchestration.Bot {
 	bot := had
 	bot.Provider, bot.Model, bot.Effort = val(in.Provider), val(in.Model), val(in.Effort)
-
-	bot.Instructions = val(in.Persona)
-	if in.Instructions != nil {
-		bot.Instructions = *in.Instructions
-	}
+	bot.Instructions = val(in.Instructions)
 
 	if in.Fallbacks != nil {
 		bot.Fallbacks = *in.Fallbacks
@@ -172,6 +167,10 @@ func withSettings(had orchestration.Bot, in openapi.BotSettings) orchestration.B
 
 	if l := in.Workers; l != nil {
 		bot.Workers = fromAllowList(*l)
+	}
+
+	if l := in.Bots; l != nil {
+		bot.Peers = fromPeerList(*l)
 	}
 
 	if sc := in.Scopes; sc != nil {
@@ -376,68 +375,6 @@ func botMemory(b orchestration.Bot) openapi.Memory {
 	}
 }
 
-// ListBotVersions returns a Bot's versions, newest first (issue #1336), to the tokens that read the Bot.
-func (s *Server) ListBotVersions(ctx context.Context, req openapi.ListBotVersionsRequestObject,
-) (openapi.ListBotVersionsResponseObject, error) {
-	if err := botReadable(principal(ctx), req.BotId); err != nil {
-		return nil, err
-	}
-
-	versions, err := s.svc.ListBotVersions(ctx, req.BotId)
-	if err != nil {
-		return nil, err
-	}
-
-	out := openapi.ListBotVersions200JSONResponse{Data: make([]openapi.BotVersion, 0, len(versions))}
-	for _, v := range versions {
-		out.Data = append(out.Data, toBotVersion(v))
-	}
-
-	return out, nil
-}
-
-// RestoreBotVersion saves one of a Bot's versions again: the owner, or the main Bot from its chat, as PutBot.
-func (s *Server) RestoreBotVersion(ctx context.Context, req openapi.RestoreBotVersionRequestObject,
-) (openapi.RestoreBotVersionResponseObject, error) {
-	chat, err := setupChat(principal(ctx))
-	if err != nil {
-		return nil, err
-	}
-
-	var b orchestration.Bot
-	if chat == "" {
-		b, err = s.svc.RestoreBotVersion(ctx, req.BotId, req.VersionId)
-	} else {
-		b, err = s.svc.RestoreBotVersionFromChat(ctx, chat, req.BotId, req.VersionId)
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	return openapi.RestoreBotVersion200JSONResponse(toBot(b)), nil
-}
-
-func toBotVersion(v orchestration.BotVersion) openapi.BotVersion {
-	b := v.Bot
-
-	return openapi.BotVersion{
-		Id: v.ID, Version: v.Version, Source: openapi.BotVersionSource(v.Source),
-		SavedBy: ptr(openapi.BotVersionSavedBy(v.SavedBy)), ChatId: ptr(v.ChatID), RestoredFrom: ptr(v.RestoredFrom),
-		CreatedAt: v.CreatedAt,
-		Settings: openapi.BotSettings{
-			Provider: ptr(b.Provider), Model: ptr(b.Model), Effort: ptr(b.Effort), Instructions: &b.Instructions,
-			Fallbacks: new(append([]string{}, b.Fallbacks...)), Skills: new(append([]string{}, b.Skills...)),
-			SkillsOff: new(append([]string{}, b.SkillsOff...)), Preset: new(openapi.ToolPreset(b.Preset)),
-			Tools: new(append([]string{}, b.Tools...)), ToolsOff: new(append([]string{}, b.ToolsOff...)),
-			Connections: new(toAllowList(b.Connections)), Workers: new(toAllowList(b.Workers)),
-			Scopes: new(toScopes(b.Scopes)), ToolDisplay: new(openapi.ToolDisplay(b.ToolDisplay)),
-			GuaranteedDispatches: new(b.Guarantee()),
-			OwnerAccounts:        new(openapi.OwnerAccounts(cmp.Or(b.OwnerAccounts, orchestration.OwnerAccountsUse))),
-		},
-	}
-}
-
 // SetBotRepos replaces the repositories whose work a Bot owns (issue #1334).
 func (s *Server) SetBotRepos(ctx context.Context, req openapi.SetBotReposRequestObject,
 ) (openapi.SetBotReposResponseObject, error) {
@@ -452,14 +389,14 @@ func (s *Server) SetBotRepos(ctx context.Context, req openapi.SetBotReposRequest
 func toBot(b orchestration.Bot) openapi.Bot {
 	return openapi.Bot{
 		Id: b.ID, Name: b.Name, Main: b.Main(), Provider: ptr(b.Provider), Model: ptr(b.Model), Effort: ptr(b.Effort),
-		Fallbacks: append([]string{}, b.Fallbacks...),
-		// persona is the instructions under their name until 2026-11-28, given for one release (issue #1336).
-		Instructions: b.Instructions, Persona: &b.Instructions, Memory: b.Memory, MemoryLimit: orchestration.MaxMemory,
+		Fallbacks:    append([]string{}, b.Fallbacks...),
+		Instructions: b.Instructions, Memory: b.Memory, MemoryLimit: orchestration.MaxMemory,
 		MemoryEntries: toMemoryEntries(b.MemoryEntries),
 		Skills:        append([]string{}, b.Skills...), SkillsOff: append([]string{}, b.SkillsOff...),
 		Preset: openapi.ToolPreset(b.Preset), Tools: append([]string{}, b.Tools...),
 		ToolsOff:    append([]string{}, b.ToolsOff...),
-		Connections: toAllowList(b.Connections), Workers: toAllowList(b.Workers), Scopes: toScopes(b.Scopes),
+		Connections: toAllowList(b.Connections), Workers: toAllowList(b.Workers), Bots: toPeerList(b.Peers),
+		Scopes:      toScopes(b.Scopes),
 		ToolDisplay: openapi.ToolDisplay(b.ToolDisplay), GuaranteedDispatches: b.Guarantee(),
 		OwnerAccounts: new(openapi.OwnerAccounts(cmp.Or(b.OwnerAccounts, orchestration.OwnerAccountsUse))),
 		Position:      b.Position, Department: opt(b.Department), MainChat: opt(b.MainChat),
@@ -510,4 +447,22 @@ func fromAllowList(l openapi.AllowList) orchestration.AllowList {
 	}
 
 	return orchestration.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
+}
+
+// toPeerList is the Bots a Bot may ask as the API gives them: not limited is every Bot, as an AllowList reads.
+func toPeerList(l orchestration.PeerList) openapi.AllowList {
+	if l.Every {
+		return openapi.AllowList{Names: []string{}}
+	}
+
+	return openapi.AllowList{Limited: true, Names: append([]string{}, l.Names...)}
+}
+
+// fromPeerList reads the Bots a Bot may ask from an AllowList: not limited is every Bot.
+func fromPeerList(l openapi.AllowList) orchestration.PeerList {
+	if !l.Limited {
+		return orchestration.PeerList{Every: true}
+	}
+
+	return orchestration.PeerList{Names: append([]string{}, l.Names...)}
 }

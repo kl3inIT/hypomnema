@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	deployprofiles "github.com/kl3inIT/hypomnema/deploy/profiles"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
@@ -25,6 +26,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
@@ -47,6 +49,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
@@ -81,6 +84,9 @@ type Config struct {
 	// bound to its chat and Bot (issue #260): the Runs it creates are this
 	// token's.
 	CoordinatorToken string
+	// TregToken enables the optional, opt-in treg.to integration (issue #2392),
+	// from HYPOMNEMA_TREG_TOKEN; empty leaves treg off.
+	TregToken string
 	// RoutineCommand runs a script Routine for the Bot's name and the
 	// Routine's id appended to it, from HYPOMNEMA_ROUTINE_COMMAND as a JSON
 	// array; empty: a script Routine's run fails, saying so (issue #211).
@@ -130,11 +136,16 @@ type Config struct {
 	// Antigravity subscription from, from HYPOMNEMA_ANTIGRAVITY_BASE_URL;
 	// empty: Google's daily host. Tests name their own.
 	AntigravityBaseURL string
-	// Antigravity configures the Antigravity login: the OAuth secret of the
-	// IDE's client, from HYPOMNEMA_ANTIGRAVITY_CLIENT_SECRET, which is never
-	// in the source; empty: no Antigravity account can be logged in or
-	// refreshed. Tests set its addresses.
+	// Antigravity are the addresses of the Antigravity login; zero: Google's.
+	// Tests set them.
 	Antigravity subscription.AntigravityOptions
+	// GoogleAIUltraBaseURL is the Interactions API base URL the gateway serves
+	// Google AI Ultra from, from HYPOMNEMA_GOOGLE_AI_ULTRA_BASE_URL; empty:
+	// Google's /v1beta endpoint. Tests name their own.
+	GoogleAIUltraBaseURL string
+	// GoogleAIUltra configures the Google AI Ultra OAuth vendor (client_id,
+	// client_secret, optional user_agent) from HYPOMNEMA_GOOGLE_AI_ULTRA_*.
+	GoogleAIUltra subscription.GoogleAIUltraOptions
 	// Qoder are the origins Qoder is reached at (issue #1736); zero: its international deployment. Tests name their
 	// own, since adding a Qoder account reads its list at once (issue #1752).
 	Qoder qoder.Endpoints
@@ -194,20 +205,23 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Log:      env.Log(envPrefix),
 		Database: sqlite.FromEnv(env, envPrefix),
 
-		PublicURL:          strings.TrimSuffix(env.String(envPrefix+"_PUBLIC_URL", ""), "/"),
-		NodeReleaseURL:     env.String(envPrefix+"_NODE_RELEASE_URL", ""),
-		CodexIssuer:        env.String(envPrefix+"_CODEX_ISSUER", ""),
-		CodexBaseURL:       env.String(envPrefix+"_CODEX_BASE_URL", ""),
-		ClaudeBaseURL:      env.String(envPrefix+"_CLAUDE_BASE_URL", ""),
-		EgressIPURL:        env.String(envPrefix+"_EGRESS_IP_URL", ""),
-		AntigravityBaseURL: env.String(envPrefix+"_ANTIGRAVITY_BASE_URL", ""),
+		PublicURL:            strings.TrimSuffix(env.String(envPrefix+"_PUBLIC_URL", ""), "/"),
+		NodeReleaseURL:       env.String(envPrefix+"_NODE_RELEASE_URL", ""),
+		CodexIssuer:          env.String(envPrefix+"_CODEX_ISSUER", ""),
+		CodexBaseURL:         env.String(envPrefix+"_CODEX_BASE_URL", ""),
+		ClaudeBaseURL:        env.String(envPrefix+"_CLAUDE_BASE_URL", ""),
+		EgressIPURL:          env.String(envPrefix+"_EGRESS_IP_URL", ""),
+		AntigravityBaseURL:   env.String(envPrefix+"_ANTIGRAVITY_BASE_URL", ""),
+		GoogleAIUltraBaseURL: env.String(envPrefix+"_GOOGLE_AI_ULTRA_BASE_URL", ""),
+		GoogleAIUltra: subscription.GoogleAIUltraOptions{
+			ClientID:     env.String(envPrefix+"_GOOGLE_AI_ULTRA_CLIENT_ID", ""),
+			ClientSecret: env.String(envPrefix+"_GOOGLE_AI_ULTRA_CLIENT_SECRET", ""),
+			UserAgent:    env.String(envPrefix+"_GOOGLE_AI_ULTRA_USER_AGENT", ""),
+		},
 		Claude: subscription.ClaudeOptions{
 			AuthBase:    env.String(envPrefix+"_CLAUDE_AUTH_BASE", ""),
 			TokenBase:   env.String(envPrefix+"_CLAUDE_TOKEN_BASE", ""),
 			ProfileBase: env.String(envPrefix+"_CLAUDE_PROFILE_BASE", ""),
-		},
-		Antigravity: subscription.AntigravityOptions{
-			ClientSecret: env.String(envPrefix+"_ANTIGRAVITY_CLIENT_SECRET", ""),
 		},
 		BrowserDir:       env.String(envPrefix+"_BROWSER_DIR", ""),
 		MeetingsDir:      env.String(envPrefix+"_MEETINGS_DIR", ""),
@@ -232,6 +246,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 
 	cfg.CoordinatorToken = env.String(envPrefix+"_COORDINATOR_TOKEN", "pi-coordinator")
+	cfg.TregToken = strings.TrimSpace(env.String(envPrefix+"_TREG_TOKEN", ""))
 
 	var cmdErr error
 	if raw := env.String(envPrefix+"_COORDINATOR_COMMAND", ""); raw != "" {
@@ -338,6 +353,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
 		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)
+	seedDefaultProfiles(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
 	ctx, bg := newLifecycleRunner(ctx, logger)
@@ -367,6 +383,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return err
 		})
 	tokens.app = app
+	svc.WithRepoAccess(tokens)
 	// GitHub's deliveries, signed with the App's secret, which is their only credential.
 	mux.HandleFunc("POST "+githubapp.EventsPath, app.ServeEvents)
 	sshKey := &gitSSHKey{vault: secrets}
@@ -386,6 +403,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	gw := initGateway(ctx, cfg, pool, svc, secrets, logger)
 	bg.Track(gw.limitHistoryDone)
+	bg.Track(gw.pinsDone)
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.
 	clis := agentclis.New(agentclis.Config{DB: db, Logger: logger})
@@ -410,7 +428,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	svc.WithWorktreeDiffRPC(nodes)
 	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
 	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
-	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
+	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes, logger)
 	if err != nil {
 		return err
 	}
@@ -422,6 +440,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	gw.subscriptions.WithAgyUsage(agyUsage{
 		agyNodes: agy, subs: gw.subscriptions, providerOf: egressProviderOf(svc), logger: logger,
 	})
+	// Every read of a value by an agent or a Routine's script is recorded and masked (agentSecrets).
+	vaultReader := agentSecrets{vault: secrets, svc: svc, mask: mask}
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -429,7 +449,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return agentapi.Token{
 			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, ClientID: token.ClientID,
 		}, err
-	}, logger).WithSecrets(agentSecrets{vault: secrets, svc: svc, mask: mask}, mask)
+	}, logger).WithSecrets(vaultReader, mask)
 	// A worker's offer names the tools it gets, for the "Tools" block of its rules (issue #723).
 	nodes.WithToolNames(agents.WorkerTools)
 
@@ -449,14 +469,16 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	gatewayServer := modelgateway.NewServer(gw.gateway, logger, modelgateway.Config{
 		ChatFallbacks: svc.ChatFallbacks,
 		Subscriptions: gatewayAccounts{subs: gw.subscriptions}, CodexBaseURL: cfg.CodexBaseURL,
-		ClaudeBaseURL:      cfg.ClaudeBaseURL,
-		AntigravityBaseURL: cfg.AntigravityBaseURL,
-		Qoder:              cfg.Qoder,
-		Web:                media.webSearch,
-		Speech:             media.voice,
-		Egress:             egressResolver,
-		EgressRelayProxy:   relayProxy.URL,
-		Agy:                agy,
+		ClaudeBaseURL:          cfg.ClaudeBaseURL,
+		AntigravityBaseURL:     cfg.AntigravityBaseURL,
+		GoogleAIUltraBaseURL:   cfg.GoogleAIUltraBaseURL,
+		GoogleAIUltraUserAgent: cfg.GoogleAIUltra.UserAgent,
+		Qoder:                  cfg.Qoder,
+		Web:                    media.webSearch,
+		Speech:                 media.voice,
+		Egress:                 egressResolver,
+		EgressRelayProxy:       relayProxy.URL,
+		Agy:                    agy,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
@@ -477,6 +499,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Background: cfg.BackgroundCommand,
 	})
 	agents.WithBackground(sup)
+
+	// Videos made from a prompt (issue #2474), each written to the usage of the asking chat's key.
+	if media.videoGen, err = openVideoGen(cfg, pool, secrets, gw.gateway, sup, svc, media.ffmpegTools,
+		logger); err != nil {
+		return err
+	}
 
 	// Every worker's and every Bot's pi's web tools, generate_image and speech tools (issues #354, #492, #723), each
 	// call recorded on its Dispatch's key or on the key of the chat's running pi; before anything is served.
@@ -505,7 +533,11 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithAudio(agentAudio{
 			worker: modelgateway.WorkerAudio{Speech: media.voice, Gateway: gw.gateway, Logger: logger},
 			bot:    modelgateway.BotAudio{Speech: media.voice, Gateway: gw.gateway, Chats: sup, Logger: logger},
-		})
+		}).
+		WithVideoGeneration(media.videoGen)
+	if cfg.TregToken != "" {
+		agents.WithTreg(treg.New(treg.Config{Token: cfg.TregToken, Logger: logger}))
+	}
 
 	// The Channels (issues #136, #169 and #404): one runtime for every kind, each kind's Channel found in the
 	// registry, which refuses a kind given twice; each account's secret is opened from the vault to connect.
@@ -518,8 +550,15 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 	defer waSessions.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
 
+	// A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's own Zalo: its updates come to
+	// the webhook served here at the public address, or by polling when there is none.
+	zaloChannel := zalochannel.New(zalochannel.Config{
+		PublicURL: cfg.PublicURL, HTTP: &http.Client{}, Logger: logger,
+	})
+	zaloChannel.Register(mux)
+
 	registry, err := channels.NewRegistry(larkchannel.LarkChannel{},
-		wachannel.New(wachannel.Sessions{Sessions: waSessions}))
+		wachannel.New(wachannel.Sessions{Sessions: waSessions}), zaloChannel)
 	if err != nil {
 		return fmt.Errorf("registering the channels: %w", err)
 	}
@@ -536,13 +575,20 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		runtime.WithFiles(bots)
 	}
 
+	runtime.WithVideos(generatedVideos{svc: media.videoGen})
+
 	larkSettings := larkchannel.NewService(channels.NewService(channelData, secrets, runtime))
+	zaloSettings := zalochannel.NewService(channels.NewService(channelData, secrets, runtime), zaloChannel)
 	whatsAppSettings := wachannel.NewService(channels.NewService(channelData, secrets, runtime), waSessions,
 		platform.SystemClock{}, platform.NewID)
 
 	// A node still out of disk after trimming its caches, and its recovery, are told to the owner as a failing
 	// Routine is (issue #1017).
 	nodes.WithDiskAlerts(tellDiskAlert(svc, runtime, logger))
+
+	// So is a node marked for failed starts, and the mark clearing (issue #2261); told apart from the node's report or
+	// hello, which do not wait for a channel, while keeping one node's notices in order (issue #2374).
+	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
@@ -553,7 +599,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	routineRunner := initRoutines(ctx, cfg, svc, integrations, gatewayServer, proxyInbox.proxy,
-		sup, runtime, bots, proxyInbox.larkToken, logger)
+		sup, runtime, bots, proxyInbox.larkToken, vaultReader, mask, logger)
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)
 
@@ -595,8 +641,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		cfg: cfg, svc: svc, secrets: secrets, referrers: referrers, sup: sup, gw: gw, gatewayServer: gatewayServer,
 		tokens: tokens, sshKey: sshKey, app: app, machineMgr: machineMgr, nodes: nodes, bots: bots,
 		integrations: integrations, proxyInbox: proxyInbox, agents: agents, larkSettings: larkSettings,
-		whatsAppSettings: whatsAppSettings, routineRunner: routineRunner, looks: looks, meetingWork: meetingWork,
-		media: media, listen: listen,
+		whatsAppSettings: whatsAppSettings, zaloSettings: zaloSettings, routineRunner: routineRunner, looks: looks,
+		meetingWork: meetingWork, media: media, listen: listen,
 		clis: clis, coordSync: coordSync, alerts: alerts, egressResolver: egressResolver, pusher: pusher,
 		logger: logger,
 	}); err != nil {
@@ -891,4 +937,23 @@ func (a appReviews) AppReviewed(ctx context.Context, r serviceproxy.AppReview) {
 
 	a.logger.InfoContext(ctx, "the GitHub App made a review", slog.String("event", "githubapp.reviewed"),
 		slog.String("repository", r.Repository), slog.Int("number", r.Number), slog.Bool("recorded", recorded))
+}
+
+// seedDefaultProfiles gives a new deployment the profiles of deploy/profiles (issue #2438). A failure is logged and
+// the control plane serves on, as publishBuiltinSkills does.
+func seedDefaultProfiles(ctx context.Context, svc *orchestration.Service, logger *slog.Logger) {
+	applied, err := svc.Profiles().SeedDefaults(ctx, deployprofiles.Files)
+	for _, p := range applied {
+		logger.InfoContext(ctx, "default profile applied",
+			slog.String("event", "controlplane.default_profile"),
+			slog.String("profile", p.Name),
+			slog.String("version_id", p.VersionID),
+			slog.Int("profile_version", p.Version),
+			slog.String("source", "system"))
+	}
+
+	if err != nil {
+		logger.ErrorContext(ctx, "applying the default profiles failed",
+			slog.String("event", "controlplane.default_profiles_failed"), slog.String("error", err.Error()))
+	}
 }

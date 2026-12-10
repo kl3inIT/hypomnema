@@ -28,8 +28,13 @@ import (
 // zeros too: the record's tokens once the handler received them, never estimated (issue #2106).
 type served struct {
 	id, refusal string
-	untokened   bool
-	agy         *agyReport
+	// code is why the attempt's provider refused, when an adapter reads headers
+	// or details that are not in the response body it returns (issue #2307).
+	code             CoolingCode
+	untokened        bool
+	agy              *agyReport
+	prefixDivergedAt *int64
+	promptMessages   *int64
 }
 
 // agyReport holds the tokens an agy turn reported. The translation's goroutine stores them while the handler may be
@@ -49,8 +54,38 @@ func withServed(r *http.Request) (*http.Request, *served) {
 // subscription, so an earlier target's account is not kept.
 func noteServed(ctx context.Context, id string) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
-		s.id, s.refusal, s.untokened, s.agy = id, "", false, nil
+		s.id, s.refusal, s.code, s.untokened, s.agy = id, "", "", false, nil
+		s.prefixDivergedAt, s.promptMessages = nil, nil
 	}
+}
+
+// notePrefix notes the prefix-divergence index (nil when identical or no prior request) and message count
+// for a Claude chat request (issue #2549).
+func notePrefix(ctx context.Context, divergedAt *int64, messages int64) {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		s.prefixDivergedAt = divergedAt
+		s.promptMessages = &messages
+	}
+}
+
+// noteRefusalCode records the cooling code an adapter classified for the
+// attempt's refusal, so targetMovesOn keeps header- or adapter-specific
+// classifications (such as Claude's unified usage-limit header) instead of
+// losing them when re-reading the response body (issue #2307).
+func noteRefusalCode(ctx context.Context, code CoolingCode) {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		s.code = code
+	}
+}
+
+// refusalCodeOf returns the cooling code the current attempt's adapter noted,
+// or empty when none was noted.
+func refusalCodeOf(ctx context.Context) CoolingCode {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		return s.code
+	}
+
+	return ""
 }
 
 // noteUntokened notes that the attempt's backend reports no tokens: agy on a
@@ -91,6 +126,8 @@ func noteTokened(ctx context.Context) {
 // #2001's review) (issue #2106).
 func (s *served) fill(record *Usage) {
 	record.AccountID = s.id
+	record.PrefixDivergedAt = s.prefixDivergedAt
+	record.PromptMessages = s.promptMessages
 
 	if s.agy != nil && !s.untokened {
 		if reported := s.agy.tokens.Load(); reported != nil {

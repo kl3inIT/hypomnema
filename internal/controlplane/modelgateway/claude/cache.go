@@ -27,6 +27,14 @@ func applyCache(body item, caller []item) {
 	markSystem(body, caller)
 	markLast(body["tools"])
 	markLastMessage(body["messages"])
+	settleCache(body)
+}
+
+// settleCache enforces the breakpoint cap and TTL ordering on any breakpoints
+// the client itself placed, without adding the gateway's own. Used when a chat
+// request opts out of automatic caching via OpenRouter's explicit mode
+// (prompt_cache_options.mode = "explicit", issue #2551).
+func settleCache(body item) {
 	limitBreakpoints(body)
 	settleTTLs(body)
 }

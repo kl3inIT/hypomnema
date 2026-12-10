@@ -1,10 +1,10 @@
 -- name: InsertRoutine :exec
 INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, every_minutes, anchor_at,
                       cron, timezone, timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by,
-                      undo, created_at, updated_at, access, deliver, deliver_revision)
+                      undo, created_at, updated_at, access, deliver, deliver_revision, secrets)
 VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @builtin_check, @every_minutes, @anchor_at, @cron,
         @timezone, @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now,
-        @now, @access, @deliver, 1);
+        @now, @access, @deliver, 1, @secrets);
 
 -- name: UpdateRoutine :exec
 -- What a Routine runs, when, and where its result goes; its state and its count of failures stay.
@@ -13,7 +13,7 @@ SET kind = @kind, prompt = @prompt, script = @script, script_text = @script_text
     every_minutes = @every_minutes, anchor_at = @anchor_at, cron = @cron, timezone = @timezone,
     timeout_seconds = @timeout_seconds, revision = @revision, summary = @summary, chat_id = @chat_id,
     announce = @announce, next_run_at = @next_run_at, undo = @undo, updated_at = @now, access = @access,
-    deliver = @deliver, deliver_revision = @deliver_revision
+    deliver = @deliver, deliver_revision = @deliver_revision, secrets = @secrets
 WHERE id = @id;
 
 -- name: SetRoutineAccess :exec

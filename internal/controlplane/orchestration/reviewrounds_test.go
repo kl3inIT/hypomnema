@@ -2,7 +2,11 @@ package orchestration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -372,4 +376,251 @@ func TestALateReviewOfAnOlderHeadKeepsTheCurrentHeadsStep(t *testing.T) {
 	w.followWith(w.restarted())
 	w.follow()
 	assert.Len(t, w.followUps(author.ID), 1, "the head read keeps its own verdict's step")
+}
+
+// fakeGitHubPR answers GitHub GraphQL pull request reads and empty branch-PR lookups for a single pull request,
+// including cross-repository (contributor fork) pull requests (issue #2278, case 4).
+type fakeGitHubPR struct {
+	head     string
+	branch   string
+	headRepo string
+}
+
+func (g *fakeGitHubPR) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet {
+		// Branch lookup: GET /repos/:owner/:repo/pulls?head=...&state=open -> none on the Task's own branch.
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader("[]")),
+		}, nil
+	}
+
+	pr := map[string]any{
+		"state":       "OPEN",
+		"mergeable":   "MERGEABLE",
+		"headRefOid":  g.head,
+		"headRefName": g.branch,
+		"baseRefName": "main",
+		"commits": map[string]any{
+			"nodes": []map[string]any{{
+				"commit": map[string]any{
+					"statusCheckRollup": map[string]any{
+						"contexts": map[string]any{
+							"nodes": []map[string]any{{
+								"__typename":  "CheckRun",
+								"name":        "Required",
+								"status":      "COMPLETED",
+								"conclusion":  "SUCCESS",
+								"completedAt": t0.UTC().Format(time.RFC3339),
+								"isRequired":  true,
+							}},
+						},
+					},
+				},
+			}},
+		},
+	}
+	if g.headRepo != "" {
+		pr["headRepository"] = map[string]any{"nameWithOwner": g.headRepo}
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"data": map[string]any{
+			"repository": map[string]any{
+				"pullRequest": pr,
+			},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(strings.NewReader(string(body))),
+	}, nil
+}
+
+// Scenario (issue #2278, case 4; PR #2251): an author Task without continues pushes to another branch — either a
+// worker-named branch of the Run's repository or a contributor fork's branch — and its followed pull request gets an
+// incorrect verdict below the limit. The automatic fix round must start on and push back to the pull request's real
+// head branch (in the fork's repository when it is a fork), never on hyp/<author>. A normal author whose pull request
+// head is its own branch keeps today's behavior.
+func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("same-repo worker-named branch", func(t *testing.T) {
+		t.Parallel()
+
+		const workerBranch = "docs/bi-design"
+
+		w := newGitLabWorld(t)
+		mr := mrURL(cdpRepo, 43)
+		w.host.set(cdpRepo, 43, fakeMR{branch: workerBranch, head: firstHead, state: "opened", pipeline: "success"})
+
+		author := w.tasks(NewTask{Ref: "bi", Profile: "implementer", Kind: "narrow", Spec: "Write the BI design."})[0]
+		_, c := w.start(author.ID)
+		require.NoError(t, w.finish(c, withPR(success("Opened MR !43 on docs/bi-design."), mr)))
+
+		review := w.tasks(NewTask{
+			Ref: "review", Profile: "reviewer", Kind: "narrow",
+			Spec: "Review pull request: " + mr + "\nHead: " + firstHead,
+		})[0]
+		finishReview(w.world, review.ID, fixFinding, nil)
+
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1, "one fix round")
+		fix := fixes[0]
+		assert.Equal(t, workerBranch, fix.StartFrom, "fix round starts on the MR's real source branch")
+		assert.Equal(t, workerBranch, fix.PushBranch, "fix round pushes back to the MR's real source branch")
+		assert.Empty(t, fix.PushRepo, "same-repo MR keeps the Run's repository")
+		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.StartFrom)
+		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.PushBranch)
+
+		// While the fix round is unfinished, another read of the author's MR sees it pushing to workerBranch and
+		// starts neither another fix round nor a review on a newer head.
+		w.host.set(cdpRepo, 43, fakeMR{branch: workerBranch, head: secondHead, state: "opened", pipeline: "success"})
+		w.follow()
+		assert.Len(t, w.continuations(author.ID), 1, "no duplicate fix round while the fix Task is open")
+		assert.Equal(t, 0, w.reviewsOf(mr, secondHead), "author's read yields while the fix Task pushes to workerBranch")
+	})
+
+	t.Run("contributor fork branch", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			forkRepo   = "nhuxuanviet/hypomnema"
+			forkBranch = "hyp/tsk_5h23ktr6lla2kb5zpommc4o6iy"
+			forkPR     = "https://github.com/kl3inIT/hypomnema/pull/2251"
+		)
+
+		w := newReviewWorld(t)
+		w.branchHello(w.node.ID, true)
+		gh := &fakeGitHubPR{head: firstHead, branch: forkBranch, headRepo: forkRepo}
+		client := &http.Client{Transport: gh}
+		followGH := func() {
+			read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+				return githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, "gh-token")
+			}
+			require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+		}
+
+		author := w.tasks(NewTask{Ref: "fork-fix", Profile: "implementer", Kind: "narrow", Spec: "Update fork PR #2251."})[0]
+		_, c := w.start(author.ID)
+		require.NoError(t, w.finish(c, withPR(success("Pushed to contributor fork PR #2251."), forkPR)))
+
+		review := w.tasks(NewTask{
+			Ref: "review", Profile: "reviewer", Kind: "narrow",
+			Spec: "Review pull request: " + forkPR + "\nHead: " + firstHead,
+		})[0]
+		finishReview(w.world, review.ID, fixFinding, nil)
+
+		followGH()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1, "one fix round")
+		fix := fixes[0]
+		assert.Equal(t, forkBranch, fix.StartFrom, "fix round starts on the fork PR's real head branch")
+		assert.Equal(t, forkBranch, fix.PushBranch, "fix round pushes back to the fork PR's real head branch")
+		assert.Equal(t, forkRepo, fix.PushRepo, "fix round targets the fork repository")
+		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.StartFrom)
+		assert.NotEqual(t, TaskPushBranch(author.ID, ""), fix.PushBranch)
+
+		offer := w.offerOfTask(fix.ID)
+		assert.Equal(t, "kl3inIT/hypomnema", offer.Repo)
+		assert.Equal(t, forkRepo, offer.PushRepo, "offer carries the fork repository to the node")
+		assert.Equal(t, forkBranch, offer.StartFrom)
+		assert.Equal(t, forkBranch, offer.PushBranch)
+
+		// The fix round starts; a read of author's PR begins before fix pushes secondHead to forkBranch and is
+		// then canceled. Because the push on forkBranch happened after f.readAt, pushedSinceRead treats the read as
+		// stale and starts no review of the stale head.
+		fc := w.accept(Dispatch{ID: offer.DispatchID, NodeID: w.node.ID})
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(fc), "pid:42@1", "sess_fork"))
+		pushed := false
+		staleRead := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+			r, st, err := githost.FindRequest(ctx, client, f.Kind, f.Repo, f.Branch, f.Hint, "gh-token")
+			if !pushed {
+				pushed = true
+				w.advance(time.Minute)
+				pushCall := fc
+				pushCall.RequestID = "req_push_fork_branch"
+				require.NoError(t, w.s.RecordPublishedHead(ctx, pushCall, PublishedHead{Branch: forkBranch, SHA: secondHead}))
+				require.NoError(t, w.s.CancelTask(ctx, fix.ID))
+			}
+			st.Head = thirdHead
+
+			return r, st, err
+		}
+		require.NoError(t, w.s.FollowPullRequests(t.Context(), staleRead, true))
+		assert.Len(t, w.reviews(), 1, "a stale read of author after a push to forkBranch starts no review")
+	})
+
+	t.Run("normal author on its own branch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("narrow", "Fix the retry.")
+		ownBranch := TaskPushBranch(author.ID, "")
+		w.verdict(firstHead, fixFinding)
+
+		w.pr = green(firstHead, "")
+		w.pr.Branch = ownBranch
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1, "one fix round")
+		assert.Equal(t, ownBranch, fixes[0].StartFrom)
+		assert.Equal(t, ownBranch, fixes[0].PushBranch)
+		assert.Empty(t, fixes[0].PushRepo)
+	})
+
+	t.Run("same branch name on another repo does not block or mark stale", func(t *testing.T) {
+		t.Parallel()
+
+		const sharedBranch = "fix/shared-branch"
+
+		w := newReviewWorld(t)
+		w.branchHello(w.node.ID, true)
+
+		// Author in the main repo (kl3inIT/hypomnema) opened a PR from sharedBranch.
+		author := w.author("narrow", "Fix in main repo.")
+		w.verdict(firstHead, fixFinding)
+
+		// Another open Run on a different repository has an active Task pushing to the exact same branch name.
+		otherRun, err := w.s.CreateRun(t.Context(), NewRun{
+			Objective: "Work in other repo", CreatedBy: "owner", Repo: "other/repo", Base: "main",
+		})
+		require.NoError(t, err)
+		otherTasks, err := w.s.CreateTasks(t.Context(), otherRun.ID, []NewTask{
+			{Ref: "other", Profile: "implementer", Kind: "narrow", Spec: "Work in other repo."},
+		})
+		require.NoError(t, err)
+		_, err = w.db.ExecContext(t.Context(), `UPDATE tasks SET push_branch = ? WHERE id = ?`,
+			sharedBranch, otherTasks[0].ID)
+		require.NoError(t, err)
+
+		// The other repo's Task is actively running and even pushes to sharedBranch after author's read begins.
+		_, otherCall := w.start(otherTasks[0].ID)
+
+		w.pr = green(firstHead, "")
+		w.pr.Branch = sharedBranch
+		w.pr.HeadRepo = "kl3inIT/hypomnema"
+
+		readAndPushOther := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+			w.advance(time.Minute)
+			pushCall := otherCall
+			pushCall.RequestID = "req_push_other_repo"
+			require.NoError(t, w.s.RecordPublishedHead(ctx, pushCall, PublishedHead{Branch: sharedBranch, SHA: secondHead}))
+
+			return *f.Hint, w.pr, nil
+		}
+		require.NoError(t, w.s.FollowPullRequests(t.Context(), readAndPushOther, true))
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1, "active task and push on another repo with the same branch name must not block fix round")
+		assert.Equal(t, sharedBranch, fixes[0].PushBranch)
+	})
 }

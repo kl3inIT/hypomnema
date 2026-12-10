@@ -176,7 +176,17 @@ export async function summarize(event: SessionBeforeCompactEvent, ctx: Extension
   const conversation = serializeConversation(convertToLlm(messages));
   const deadline = AbortSignal.timeout(deadlineMs);
   const signal = event.signal ? AbortSignal.any([event.signal, deadline]) : deadline;
-  const options: Record<string, unknown> = { signal, cacheRetention: "none", sessionId: crypto.randomUUID() };
+  const options: Record<string, unknown> = {
+    signal,
+    cacheRetention: "none",
+    sessionId: crypto.randomUUID(),
+    // pi's openai-completions route sends no wire signal for cacheRetention: "none" on a custom provider,
+    // so send OpenRouter's explicit cache mode to opt out of the gateway's Claude cache breakpoints (issue #2551).
+    onPayload: (payload: unknown, payloadModel: { api?: string }) =>
+      payloadModel.api === "openai-completions" && payload && typeof payload === "object"
+        ? { ...(payload as Record<string, unknown>), prompt_cache_options: { mode: "explicit" } }
+        : payload,
+  };
   if (model.reasoning && ctx.thinkingLevel && ctx.thinkingLevel !== "off") options.reasoning = ctx.thinkingLevel;
 
   const request = ctx.modelRegistry

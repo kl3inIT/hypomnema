@@ -30,8 +30,28 @@ var (
 	prompts   int
 	cancels   = map[string]chan struct{}{}
 	permResps = map[string]chan permOutcome{}
+	steers    = map[string]chan steerIncoming{}
 	mu        sync.Mutex
 )
+
+type steerIncoming struct {
+	id   string
+	text string
+	done chan struct{}
+}
+
+func steerChan(sid string) chan steerIncoming {
+	mu.Lock()
+	defer mu.Unlock()
+
+	ch, ok := steers[sid]
+	if !ok {
+		ch = make(chan steerIncoming, 4)
+		steers[sid] = ch
+	}
+
+	return ch
+}
 
 type permOutcome struct {
 	Outcome  string `json:"outcome"`
@@ -291,7 +311,8 @@ func main() {
 
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
 		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
-		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
+		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " TOOLS_GATEWAY=" + os.Getenv("HYPOMNEMA_GATEWAY_URL") + "," +
+		os.Getenv("HYPOMNEMA_GATEWAY_KEY") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
 
 	sessions := 0
 	tools := map[string]string{}
@@ -329,7 +350,7 @@ func main() {
 		case "initialize":
 			if mode == "stall-init" {
 				logLine("initialize")
-				select {}
+				stall()
 			}
 
 			version := fakeVersion(mode)
@@ -383,7 +404,7 @@ func main() {
 
 			logLine(fmt.Sprintf("session/new %s cwd=%s tools=%s mcp=%d", sid, p.Cwd, tools[sid], len(p.MCPServers)))
 			if mode == "stall-session" {
-				select {}
+				stall()
 			}
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":
@@ -394,7 +415,7 @@ func main() {
 			_ = json.Unmarshal(m.Params, &p)
 			logLine("set_model " + p.ModelID)
 			if mode == "stall-model" {
-				select {}
+				stall()
 			}
 
 			if mode == "unknown-model" {
@@ -424,7 +445,7 @@ func main() {
 
 			logLine(m.Method + " " + p.SessionID)
 			if mode == "stall-session" {
-				select {}
+				stall()
 			}
 
 			if errMsg := os.Getenv("FAKE_AGY_RESUME_ERROR"); errMsg != "" {
@@ -445,6 +466,14 @@ func main() {
 				}
 			}
 
+			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
+		case "session/close":
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+			logLine("close " + p.SessionID)
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/cancel":
 			var p struct {
@@ -549,6 +578,9 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 	cancelled chan struct{},
 ) {
 	switch mode {
+	case "steer-in-place", "steer-refuse", "steer-out-of-order", "steer-burst":
+		promptSteer(mode, id, sid, text, n, toolsDir, cancelled)
+		return
 	case "worker-ask":
 		promptWorkerAsk(id, sid, text, n, toolsDir, mcp, cancelled)
 		return
@@ -576,7 +608,7 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 
 			if resp.Outcome != "selected" && ignoreCancel {
 				logLine("permission cancel ignored")
-				select {}
+				stall()
 			}
 
 			if resp.Outcome == "selected" {
@@ -597,7 +629,7 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 
 			if ignoreCancel {
 				logLine("permission cancel ignored")
-				select {}
+				stall()
 			}
 
 			end(id, "cancelled")
@@ -1244,5 +1276,137 @@ func promptWorkerAsk(id, sid, text string, n int, toolsDir string, srv mcpServer
 	case <-cancelled:
 		closeMCP()
 		end(id, "cancelled")
+	}
+}
+
+// stall blocks until the process is killed. A sleep, not an empty select: with every goroutine blocked on channels
+// Go may end the program as deadlocked, as it did on the Windows runner (issue #2364).
+func stall() {
+	for {
+		time.Sleep(time.Hour)
+	}
+}
+
+func promptSteer(mode, id, sid, text string, n int, toolsDir string, cancelled chan struct{}) {
+	ch := steerChan(sid)
+
+	switch mode {
+	case "steer-in-place":
+		if n == 1 {
+			if os.Getenv("FAKE_AGY_STEER_BG") == "1" {
+				write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,`+
+					`"update":{"sessionUpdate":"tool_call","toolCallId":"call_bg","name":"run_command",`+
+					`"kind":"execute","status":"in_progress","rawInput":{"CommandLine":"sleep 10"}}}}`, sid)
+			}
+
+			select {
+			case st := <-ch:
+				logLine(fmt.Sprintf("yield %s for %s", id, st.id))
+				end(id, "end_turn")
+				close(st.done)
+			case <-cancelled:
+				end(id, "cancelled")
+			}
+
+			return
+		}
+
+		done := make(chan struct{})
+		ch <- steerIncoming{id: id, text: text, done: done}
+
+		select {
+		case <-done:
+		case <-cancelled:
+			end(id, "cancelled")
+
+			return
+		}
+
+		chunk(sid, "agent_message_chunk", "steered: "+text)
+		if os.Getenv("FAKE_AGY_STEER_BG") == "1" {
+			write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,`+
+				`"update":{"sessionUpdate":"tool_call_update","toolCallId":"call_bg","status":"completed"}}}`, sid)
+		}
+		_ = bridge.Finish(toolsDir, bridge.Final{Summary: "steered: " + text})
+		end(id, "end_turn")
+
+	case "steer-refuse":
+		if n == 1 {
+			select {
+			case st := <-ch:
+				<-st.done
+				_ = bridge.Finish(toolsDir, bridge.Final{Summary: "active survived refusal"})
+				end(id, "end_turn")
+			case <-cancelled:
+				end(id, "cancelled")
+			}
+
+			return
+		}
+
+		done := make(chan struct{})
+		ch <- steerIncoming{id: id, text: text, done: done}
+		write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid prompt"}}`, id)
+		close(done)
+
+	case "steer-out-of-order":
+		if n == 1 {
+			select {
+			case st := <-ch:
+				<-st.done
+				end(id, "end_turn")
+			case <-cancelled:
+				end(id, "cancelled")
+			}
+
+			return
+		}
+
+		done := make(chan struct{})
+		ch <- steerIncoming{id: id, text: text, done: done}
+		_ = bridge.Finish(toolsDir, bridge.Final{Summary: "out-of-order: " + text})
+		end(id, "end_turn")
+		close(done)
+
+	case "steer-burst":
+		if n == 1 {
+			select {
+			case st := <-ch:
+				logLine(fmt.Sprintf("yield %s for %s", id, st.id))
+				end(id, "end_turn")
+				close(st.done)
+			case <-cancelled:
+				end(id, "cancelled")
+			}
+
+			return
+		}
+
+		done := make(chan struct{})
+		ch <- steerIncoming{id: id, text: text, done: done}
+
+		select {
+		case <-done:
+		case <-cancelled:
+			end(id, "cancelled")
+
+			return
+		}
+
+		if n == 2 {
+			select {
+			case st := <-ch:
+				logLine(fmt.Sprintf("yield %s for %s", id, st.id))
+				end(id, "end_turn")
+				close(st.done)
+			case <-cancelled:
+				end(id, "cancelled")
+			}
+
+			return
+		}
+
+		_ = bridge.Finish(toolsDir, bridge.Final{Summary: "burst: " + text})
+		end(id, "end_turn")
 	}
 }

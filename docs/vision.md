@@ -49,27 +49,23 @@ Two deployables, all Go:
 - **Nodes dial out.** No machine opens an inbound port. SSH is only how the owner installs a node (a one-time token,
   as Omnara's installer); no work runs over SSH.
 - **Credentials are per Dispatch.** An Integration's token stays in the control plane, behind its service proxy; a
-  worker's Claude and git host tokens go to its Dispatch alone, as environment, with no proxy on the node
+  worker's gateway key and git host token go to its Dispatch alone, as environment, with no proxy on the node
   ([decision, 2026-11-13](decisions/2026-11-13-worker-credentials-in-the-environment.md): until then a proxy as
   Infisical's Agent Vault). The vault lives in the control plane; it moves to its own host only when the control
   plane has to run somewhere less trusted.
-- **A worker that is a vendor's CLI talks to its vendor directly** (Claude Code, Codex), with its subscription and
-  a token the control plane hands it for the Dispatch, as Orca, Omnigent and OpenHands run theirs. Its usage comes
-  from the CLI's own report, and the account's quota from the vendor's usage endpoint. Until 2026-11-10 the intent
-  was that this traffic also passed through the gateway.
-- **One model gateway** in the control plane serves everything else: pi, workers that are not a vendor's CLI and the
-  owner's own tools ([decision](decisions/2026-11-10-model-gateway.md)). It is an OpenAI-compatible API over a
-  declared model table, with one adapter per kind of provider, translation through one hub format when the upstream
-  speaks another, an account pinned per session, and usage recorded per key.
-- **One store of accounts, two uses.** The owner adds an API key or a subscription (Claude, Codex, Antigravity) once
+- **One model gateway** in the control plane serves every model call: pi, every worker, a vendor's CLI included
+  (Claude Code through `ANTHROPIC_BASE_URL`, issue #381; Codex as its model provider, issue #107), and the owner's
+  own tools ([decision](decisions/2026-11-10-model-gateway.md)); between that decision and those issues a vendor's
+  CLI was meant to talk to its vendor directly. It is an OpenAI-compatible API over a declared model table, with
+  one adapter per kind of provider, translation through one hub format when the upstream speaks another,
+  an account pinned per session, and usage recorded per key.
+- **One store of accounts.** The owner adds an API key or a subscription (Claude, Codex, Antigravity) once
   in the web client; the secret is kept by the vault, and only the control plane refreshes a subscription's refresh
-  token. An account can be handed to workers that run a vendor CLI directly (Codex through `codex app-server` with
-  tokens the control plane refreshes), served by the gateway through an adapter that builds the request as the
-  vendor's client does, or both. A Claude subscription is only served by the gateway: a Claude Code worker calls it
-  with its Dispatch's key, and the token never leaves the control plane
-  ([decision](decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md)). The owner is the only user and accepts that
-  a vendor may block an account used this way; until 2026-11-10 the intent was that a Claude subscription is used
-  only by Claude Code and that the gateway never builds a request with a subscription.
+  token. An account is served only by the gateway, through an adapter that builds the request as the vendor's client
+  does; a worker calls it with its Dispatch's key, and no subscription token leaves the control plane
+  ([decision](decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md) for Claude Code). The owner is
+  the only user and accepts that a vendor may block an account used this way; until 2026-11-10 the intent was that
+  a Claude subscription is used only by Claude Code and that the gateway never builds a request with a subscription.
 - **One machine is enough to start**, with three OS users that each hold only their own: `hypomnema` (control plane
   and vault, the root key), `coordinator` (pi with all its tools, each chat's pi in a bubblewrap box of its own, as
   OpenMausBot's bot box), `agent` (a node running workers). More machines only add nodes. The coordinator spawns

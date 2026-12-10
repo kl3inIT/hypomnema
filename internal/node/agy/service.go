@@ -89,6 +89,13 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 		return err
 	}
 
+	// A fold agy would cut is refused before a worker is taken, unless a session of the conversation may hold its
+	// start; runTurn decides then.
+	if err := checkPromptSize(chat.Messages, 0); err != nil &&
+		!s.pool.mayContinue(root, req.Session, req.Model, chat.Messages) {
+		return err
+	}
+
 	// The account's one worker first, then a place on the node: a turn waiting for its account takes no place
 	// another account's turn could use.
 	// Both waits share the Manager's one waiter slot and one deadline.
@@ -114,7 +121,7 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 	opts := TurnOptions{
 		AccountRoot: root, Credentials: req.Credentials,
 		MCPTools:   ToolsFromOpenAI(chat.Tools),
-		FallbackNC: s.NodeExe,
+		FallbackNC: s.NodeExe, Conversation: req.Session,
 	}
 
 	var (
@@ -327,6 +334,8 @@ func failure(err error) *nodeproto.AgyError {
 		kind = nodeproto.AgyErrBusy
 	case errors.Is(err, ErrBinary):
 		kind = nodeproto.AgyErrUnavailable
+	case errors.Is(err, ErrContextOverflow):
+		kind = nodeproto.AgyErrContextOverflow
 	}
 
 	message := err.Error()

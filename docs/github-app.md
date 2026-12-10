@@ -10,8 +10,8 @@ Needs: a control plane of a release with #1262, reachable over HTTPS at `HYPOMNE
 App's events there), and a vault key (`HYPOMNEMA_VAULT_KEYS`). Do the steps in one browser signed in to both
 Hypomnema and GitHub as the owner.
 
-1. **Register.** Open `https://<control plane>/api/v1/integrations/github/app/setup` and press **Create GitHub
-   App**. GitHub shows the App it will make (private, on your account, with the permissions and events Hypomnema
+1. **Register.** Open `https://<control plane>/api/v1/integrations/github/app/setup` (in the Mac app, choose
+   **GitHub App…** from its menu or its menu bar item) and press **Create GitHub App**. GitHub shows the App it will make (private, on your account, with the permissions and events Hypomnema
    uses); give it a name and confirm. GitHub sends you back, and the page says the App is registered. Its private
    key and webhook secret went straight into the vault (secret `github-app`) and are never shown. Finish within an
    hour of opening the page, and without restarting the control plane in between; otherwise open it again.

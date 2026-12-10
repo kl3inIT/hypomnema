@@ -98,13 +98,26 @@ type Task struct {
 	// is not ready, or that no pass has looked at yet (issue #660).
 	WaitingReason string
 	// Continues is the Task whose branch it works on and PushBranch that branch, which its publish_branch pushes
-	// to, empty for its own hyp/<id>; StartFrom is the branch its worktree starts from and PRBase the base of the
-	// pull request it opens, empty for the Run's base (issue #690).
+	// to, empty for its own hyp/<id>; PushRepo is the repository that holds it when the pull request comes from a
+	// fork, empty for the Run's repository (issue #2278). StartFrom is the branch its worktree starts from and PRBase
+	// the base of the pull request it opens, empty for the Run's base (issue #690).
 	Continues  string
 	PushBranch string
+	PushRepo   string
 	StartFrom  string
 	PRBase     string
+	// NodeID is the node the Task names, empty for none: a Task that names a node runs only there, and one that
+	// names none never runs on a NamedOnly node (issue #2297).
+	NodeID string
+	// ReadOnly says it reviews a fork's pull request on a public repository and runs none of its code (issues #2262, #2477).
+	ReadOnly bool
+	// ForkReview says it reviews a fork's pull request on either a public or private repository (issue #2477).
+	ForkReview bool
 }
+
+// Reviewer says whether a Task of the profile is a reviewer, whose worker gets a token that writes nothing (issue
+// #2262).
+func Reviewer(profile string) bool { return reviewerProfile(profile) }
 
 // NewTask describes a Task to create. Ref names it within one CreateTasks
 // call; DependsOn lists Refs of earlier Tasks in the same call or ids of
@@ -124,9 +137,15 @@ type NewTask struct {
 	// into, so that Task's pull request takes its commits (issue #690). StartFrom is a branch the worktree starts
 	// from instead of the Run's base; PRBase, PRBaseStartFrom (the default with StartFrom) or PRBaseRunBase, is the
 	// base of the pull request it opens.
-	Continues string `json:",omitempty"`
-	StartFrom string `json:",omitempty"`
-	PRBase    string `json:",omitempty"`
+	Continues     string `json:",omitempty"`
+	StartFrom     string `json:",omitempty"`
+	PRBase        string `json:",omitempty"`
+	pushBranch    string // internal override for fix rounds whose author pushed to another branch (issue #2278)
+	pushRepo      string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
+	outsideReview bool   // internal marker for a pull request no worker made, which has no review_of (issue #2468)
+	// Node is the node, by its id or name, that the Task runs on and nowhere else (issue #2297); empty for any node
+	// that is not NamedOnly.
+	Node string `json:",omitempty"`
 }
 
 // NewRun is a Run to create. Repo is a registered repository's name,

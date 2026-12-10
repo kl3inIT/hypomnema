@@ -20,12 +20,14 @@ import { MachineActions } from "./machine-actions"
 import { Meter } from "@/components/meter"
 import {
   Amount,
+  CpuCell,
   DiskCell,
   GpuRows,
   IndicatorDot,
   LoadDot,
   MachineProblem,
   MemoryCell,
+  NamedOnlyText,
   StateText,
 } from "./machine-cells"
 import { RuntimeList } from "./runtime-list"
@@ -85,6 +87,7 @@ export const columns: Column[] = [
           {node.name}
         </span>
         <StateText node={node} />
+        <NamedOnlyText node={node} />
         <MachineProblem node={node} className="max-w-64 truncate" />
       </span>
     ),
@@ -92,19 +95,14 @@ export const columns: Column[] = [
   {
     id: "cpu",
     name: "CPU",
-    hint: "The share of all CPUs in use since the last heartbeat.",
+    hint: "The share of all CPUs in use since the last heartbeat, and what of it other processes use.",
     Icon: Cpu,
-    cell: (node) =>
-      node.stats ? (
-        <Meter label="CPU" value={node.stats.cpu_percent} connected={node.connected} />
-      ) : (
-        none
-      ),
+    cell: (node) => <CpuCell node={node} />,
   },
   {
     id: "memory",
     name: "Memory",
-    hint: "Memory in use, of the machine's total.",
+    hint: "Memory in use, of the machine's total, and what of it other processes use.",
     Icon: MemoryStick,
     cell: (node) => <MemoryCell node={node} />,
   },

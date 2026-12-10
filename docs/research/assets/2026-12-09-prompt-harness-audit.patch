@@ -1,0 +1,268 @@
+# Proposed diff of docs/research/2026-12-09-prompt-harness-audit.md (issue #2498). Not applied.
+# Hunk set 1 (finding P1, behavioral): effort per kind in the coordinator guide. Applies to main a7d3828cd.
+# Hunk set 2 (finding P2, behavioral): issue numbers and sources out of model-read text into docs/role-routing.md. Apply after set 1 (adjacent lines).
+# Hunk set 3 (finding P3, behavioral): the GitHub rate-limit paragraph. Applies to main on its own.
+# Each set: git apply <file>; checked with go test ./internal/node/runner -run 'Prompt|Gate|Follow|Repo|Memory|Rate' and go test ./internal/controlplane/clientcli.
+diff --git a/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md b/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md
+index ed67bbb..cc90d46 100644
+--- a/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md
++++ b/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md
+@@ -82,18 +82,13 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
+ 
+ - `implementer` investigates and edits in one Task. Set `kind` on every Task and say in one line how open the
+   work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
+-  Effort follows the kind; architect and reviewer use high. The rubric is learned from Gemini CLI's classifier
+-  (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,
+-  bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
+-  oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
+-  (`packages/model-core/src/category-model-requirements.ts:111-160`;
+-  `packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:147`, commit e47b8eef, says when to pick each).
+-  - `quick` (low): a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
++  The effort comes from the role, the kind and the chain entry; `hypomnema roles routing --chains` shows it.
++  - `quick`: a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
+     one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."
+-  - `narrow` (medium): a planned change with a clear scope: a reproduced bug, review findings, a red CI run, tests
++  - `narrow`: a planned change with a clear scope: a reproduced bug, review findings, a red CI run, tests
+     for existing code, or a small feature whose design is approved. "Fix the reproduced duplicate retry; preserve
+     the response shape."
+-  - `broad` (high): work that needs 4+ dependent steps across modules, a new design, debugging an unknown cause
++  - `broad`: work that needs 4+ dependent steps across modules, a new design, debugging an unknown cause
+     from symptoms, or a wide refactor. "The API can take several shapes; refactor its callers and add regression
+     tests."
+ - `architect` designs across the whole system (new systems, new modules, changes across many parts) without changing
+diff --git a/deploy/coordinator/AGENTS.md b/deploy/coordinator/AGENTS.md
+index 87d16dc..a3ffd72 100644
+--- a/deploy/coordinator/AGENTS.md
++++ b/deploy/coordinator/AGENTS.md
+@@ -10,8 +10,8 @@ are for is said after these rules, with your memory; these rules hold for every
+ - What sends, changes or deletes in Google, Lark, GitHub or GitLab, and what changes something in Superset or runs
+   SQL there, is held for the owner's approval, which he gives on a card in this chat: run the command you mean, and
+   when it answers that it waits for approval, say so in one line and end your turn.
+-- Follow the coordinator skill's CodeRabbit step when an important GitHub pull request is ready for review
+-  (issue #1339). That review request has the owner's standing approval.
++- Follow the coordinator skill's CodeRabbit step when an important GitHub pull request is ready for review.
++  That review request has the owner's standing approval.
+ 
+ ## Tools and the owner
+ 
+diff --git a/deploy/profiles/reviewer.yaml b/deploy/profiles/reviewer.yaml
+index d327f4c..50f1eb4 100644
+--- a/deploy/profiles/reviewer.yaml
++++ b/deploy/profiles/reviewer.yaml
+@@ -25,7 +25,7 @@ instructions: |
+   Run the checks and tests that touch the diff, and each finding's repro; do not run the whole suite, which CI runs.
+   For a pull request or merge request review, its body's Verification section is part of every spec's bar. `correct` only when it says what was run and what was seen (commands with their result, the scenario exercised), matches the diff and is enough for it: a bug fix shows its test failing on the base and passing with the fix, or why no cheap test reaches the bug and the closest check; a UI change embeds desktop and phone screenshots of each changed screen and state. A planned check is not a result. Otherwise report a P1 `evidence missing: <what>`, whose proof is the body at the head; it blocks.
+   For a plan, review the plan from the spec. Verify only that its cited code exists, the work is executable and the verification steps can demonstrate the result. Report no risk that no cited code shows.
+-  The coordinator handles CodeRabbit requests and waits before dispatch (issue #1339). CodeRabbit is never a merge condition. Do not request a CodeRabbit review or poll its check from the reviewer Task.
++  The coordinator handles CodeRabbit requests and waits before dispatch. CodeRabbit is never a merge condition. Do not request a CodeRabbit review or poll its check from the reviewer Task.
+   When a review is available, read what CodeRabbit (`coderabbitai[bot]`) left: its reviews and their bodies (`gh api repos/<repo>/pulls/<n>/reviews`), inline comments (`gh api repos/<repo>/pulls/<n>/comments --paginate`) and comments (`gh api repos/<repo>/issues/<n>/comments`). Report each Critical or Major finding against the head as fixed, wrong with evidence, or still open (a P1 of yours, which blocks as line 4 says). List Minor findings as follow-ups.
+   Start the summary with three lines, one field each: `Verdict: correct` (or `incorrect` or `blocked`), `Head: <sha>` (the commit the verdict covers) and `Evidence: <level>` (ran-live, test-verified, typecheck-only, which never backs `correct` for a change of behavior, blocked: you could not run it, never a pass; or failed). For a pull request or merge request review, three more follow, read just before reporting: `Merge state: <mergeStateStatus>`, `Mergeable: <mergeable>` and `Checks: <PASSING|FAILING|PENDING|UNKNOWN>` (`gh pr view <url> --json mergeable,mergeStateStatus`, `gh pr checks <url> --required --json name,bucket`; exclude `hypomnema/review` from `Checks`; failing or canceled checks win over pending, a nonempty set of successful or skipped required checks is PASSING, UNKNOWN when a read fails or no check is required; on GitLab, the equivalent states, UNKNOWN for what you cannot verify). Then list under Execution each command you ran and its outcome, then the findings.
+   Return the verdict (correct, incorrect, or blocked when you could not run what it needs, saying what stopped you), findings and evidence using finish; do not open a pull request. For a pull request or merge request review, put the reviewed pull request or merge request in the evidence, not an earlier one the spec mentions.
+diff --git a/docs/role-routing.md b/docs/role-routing.md
+index 3607022..94f80a0 100644
+--- a/docs/role-routing.md
++++ b/docs/role-routing.md
+@@ -263,6 +263,13 @@ keyed by the file, its section and the rule's first words. The reviewer's own ru
+ | `review.md` | Review | "A verdict of `blocked` is not a pass …" | orchestrate skills/orchestrate/references/handoffs.md:137 ("Re-spawn the verifier once the env is healthy, or escalate. Don't count as verified"); prompts/verifier.md:27 (issue #952) |
+ | `review.md` | Review | "Size the review to the change. Round 1 …" | pstack skills/poteto-mode/playbooks/autopilot-full.md:5,14 (one full swarm at the code-ready head; a rebase, a conflict resolution or a minor fix gets a single verifier, a wording-only change none); playbooks/shipping.md:7 (a verdict covers a patch, and an older one holds only after its `git patch-id` is compared) (issue #952). pstack supports no review for wording only. A clean merge of the base, a `make migration-fix` rename or wording gets a review of that diff only, pstack's single verifier for a rebase, since the `review` commit status is of one head (claude-code-action agent-approval-check; issue #1279, owner, 2026-11-27); until then issues #952 and #1051 had it need green CI only |
+ | `review.md` | Review | "After round 3, if any blocking finding …" | Three rounds: Codex codex-rs/ext/guardian-reviewer/src/lib.rs:87 (MAX_REVIEW_ATTEMPTS = 3) and oh-my-opencode packages/memory-core/src/reflection/completion-validation.ts:127 (MAX_REPAIR_ROUNDS = 3, then stop); both run their rounds with no human approval in between. Hermes agent/background_review.py:249 caps the iterations inside one review, not the rounds. The owner chose a report without a question (2026-11-18, issue #871) and moved it to the Inbox with the usual replies (2026-11-28, issue #1331), following the owner-assigned items in `agentapi/inbox.go` and the comment and wake-up path in `inboxstore/handoff.go` (issue #1111). |
++| `guide.md` | Recipe | "Do not finish the Run yourself: the control plane finishes it …" | issue #1802 |
++| `guide.md` | Choosing a role and kind | "When unsure, use `narrow`"; the kinds' rubric | owner, 2026-12-03; Gemini CLI packages/core/src/routing/strategies/classifierStrategy.ts:36-46; oh-my-opencode packages/model-core/src/category-model-requirements.ts:111-160 and packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:147 (e47b8eef) |
++| `guide.md` | Choosing a role and kind | "A model is always named with its provider …" | issue #1002 |
++| `guide.md` | Waiting, Questions | "the control plane takes the next step itself …", "A question to you left unanswered for an hour …" | issue #2091 |
++| `review.md` | Review | "Otherwise the control plane sends the fix round itself …" and "After round 3 …" | owner, 2026-11-18, issues #871, #1331, #2091; pushes into the same branch: issue #690 |
++| `review.md` | Review | "When that follow-up is refused … tell the owner in one line …" | omnigent examples/polly/skills/cross-review/SKILL.md:60-61 (Polly stops and escalates with specifics) |
++| `recovery.md` | Flaky tests and repeat runs | "Run one package's repeats at a time …" | owner, 2026-11-28, issue #1313 |
+ | `recovery.md` | A failed Task | "Offer a retry that fits the last cause …" | orchestrate skills/orchestrate/references/handoffs.md:61-67: retry by failure mode, and after two retries abandon rather than make a third attempt (issue #952) |
+ | `investigate.md` | Investigate and plan | "Use `explorer` for a standalone answer when the …" | omp packages/coding-agent/src/prompts/tools/task.md:28-46; prompts/agents/scout.md:38-65 |
+ | `investigate.md` | Investigate and plan | "Use `architect` for whole-system architecture design …" | oh-my-opencode docs/guide/overview.md:122, docs/guide/agent-model-matching.md:149; Claude Code's Plan agent; omp packages/coding-agent/src/prompts/tools/task.md:33-46; no reference for approval flow (owner, 2026-11-18, 2026-12-05) |
+diff --git a/internal/controlplane/clientcli/clientcli_test.go b/internal/controlplane/clientcli/clientcli_test.go
+index 6d937bb..03a478c 100644
+--- a/internal/controlplane/clientcli/clientcli_test.go
++++ b/internal/controlplane/clientcli/clientcli_test.go
+@@ -1198,7 +1198,7 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
+ 			"open until it lands (issue #1053)")
+ 	}
+ 
+-	assert.Contains(t, out, "Do not finish the Run\n   yourself: the control plane finishes it (issue #1802)",
++	assert.Contains(t, out, "Do not finish the Run\n   yourself: the control plane finishes it once",
+ 		"the control plane finishes a Run, the coordinator reports")
+ 	assert.NotContains(t, out, "finish the Run with `hypomnema runs finish <run_id> --json` as soon as")
+ 
+diff --git a/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md b/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md
+index cc90d46..65e66c7 100644
+--- a/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md
++++ b/internal/controlplane/clientcli/skills/hypomnema-coordinator/guide.md
+@@ -62,11 +62,11 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
+ 3. In a Bot chat: handle each wake-up (Waiting, below) until every Task has ended: succeeded, failed or
+    canceled. A blocked Task has not ended.
+ 4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left. Do not finish the Run
+-   yourself: the control plane finishes it (issue #1802) once every Task has ended, every pull request found for its
++   yourself: the control plane finishes it once every Task has ended, every pull request found for its
+    Tasks is merged or closed, no question to the owner is open, no review stall is active, and the Run has been quiet
+    for 5 minutes. A Task whose worker turned auto-merge on
+    has ended only once a `pull_request` wake says its pull request
+-   merged, was closed, or is not followed (Results, below; issue #1053). To keep the Run open for a
++   merged, was closed, or is not followed (Results, below). To keep the Run open for a
+    follow-up, a fix round, a review Task or a wait you have planned, create that Task or send that follow-up within
+    the 5 minutes: it is an event of the Run and starts the wait again. A finished Run takes no new Tasks. You can
+    still finish or cancel a Run by hand (`hypomnema runs finish <run_id> --json`).
+@@ -81,7 +81,7 @@ Read `hypomnema profiles list --json` to confirm the roles exist. A role has no
+ availability: these depend on the kind and the accounts. Do not dispatch a retired vendor copy instead.
+ 
+ - `implementer` investigates and edits in one Task. Set `kind` on every Task and say in one line how open the
+-  work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
++  work is. Pick the kind by the work, not by its importance. When unsure, use `narrow`.
+   The effort comes from the role, the kind and the chain entry; `hypomnema roles routing --chains` shows it.
+   - `quick`: a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
+     one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."
+@@ -114,7 +114,7 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
+ - Never name a `runtime` or `model` unless the owner asks. Report an unavailable entry instead of substituting
+   another yourself. While accounts cool, the scheduler walks the remaining chain. A Task with the owner's
+   explicit runtime or model waits instead. Report fallbacks from the Dispatch's model and `chain_entry`.
+-- A model is always named with its provider, `<provider>/<model>`, as `hypomnema models list` prints it; a bare name is refused (issue #1002). Take the name from
++- A model is always named with its provider, `<provider>/<model>`, as `hypomnema models list` prints it; a bare name is refused. Take the name from
+   `hypomnema models list` or the Dispatch's model.
+ - A started Task and its follow-ups stay on their vendor unless its accounts run out. The next chain entry
+   can then take over in the same worktree through the existing handoff. It is not handed off after an approved
+@@ -185,7 +185,7 @@ In a Bot chat, on a wake-up:
+   incorrect. Only the owner can assign legacy Runs with `runs adopt`; leave Runs in other chats alone.
+ - On a review wake, read the Run again and load the `review` reference. The wake names the verdict, the pull
+   request and the command that reads the findings. For a pull request it follows, the control plane takes the next
+-  step itself (issue #2091): after an incorrect verdict below the round limit it creates the fix round, a Task
++  step itself: after an incorrect verdict below the round limit it creates the fix round, a Task
+   continuing the author's with the findings; after a correct one with green checks and auto-merge off it asks the
+   author to turn auto-merge on. A `review_round` wake then says what it did, to know, not to act; act only on what
+   that wake says was refused. The verdict and PR state in the wake
+@@ -234,7 +234,7 @@ question with `hypomnema questions show <question_id> --json`.
+ - `hypomnema questions --to coordinator --run <run_id> --json` lists the questions still open for you; without
+   `--to coordinator` it lists the owner's.
+ - A question to you left unanswered for an hour wakes you once more; one still open an hour after that is forwarded
+-  to the owner by the control plane, and appears in the owner's Inbox (issue #2091). Once forwarded it is the
++  to the owner by the control plane, and appears in the owner's Inbox. Once forwarded it is the
+   owner's, as one you forward.
+ 
+ ## Results
+diff --git a/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/recovery.md b/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/recovery.md
+index 173627b..8c5f16c 100644
+--- a/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/recovery.md
++++ b/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/recovery.md
+@@ -4,8 +4,7 @@ Act only on what `hypomnema tasks show <task_id> --json` and `hypomnema runs sho
+ 
+ ## Flaky tests and repeat runs
+ 
+-Copy these rules into any Task spec about a flaky test or asking for repeated test runs (owner, 2026-11-28,
+-issue #1313):
++Copy these rules into any Task spec about a flaky test or asking for repeated test runs:
+ 
+ > Run one package's repeats at a time. For Go, set `GOMAXPROCS=4` and pass `-p 2` to `go test`. For Playwright,
+ > pass `--workers=2`. Do not start a busy-loop load generator. Run `free -g` between runs. If available memory
+diff --git a/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md b/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md
+index c2717b0..6ea94d6 100644
+--- a/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md
++++ b/internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md
+@@ -23,7 +23,7 @@ wait at least one minute before resuming. Report the limit and the wait in your
+ 1. Start from a Task that succeeded with a pull request in its evidence (`hypomnema tasks show <task_id> --json`).
+    Look at its checks first (`gh pr checks <url>`).
+    Do not rerun a failing test to get a green check. Hold the merge until the failure is fixed or, for a flaky
+-   test, the test is quarantined with an issue and a note visible to the owner (issue #1281).
++   test, the test is quarantined with an issue and a note visible to the owner.
+    When a review or fix Task investigates a flaky test or asks for repeated test runs, load the `recovery`
+    reference and copy its [test repeat rules](recovery.md#flaky-tests-and-repeat-runs) into the Task's spec.
+    Ask CodeRabbit only for an important GitHub pull request after its author Task succeeds. An important pull
+@@ -96,7 +96,7 @@ wait at least one minute before resuming. Report the limit and the wait in your
+    leave the Run open. If auto-merge is already armed, leave it armed and wait for the merge wake.
+    With a correct verdict and green CI on a mergeable PR with auto-merge off, the control plane tells the author
+    that review passed and asks it to turn on auto-merge if the spec permits it, as a follow-up on its Task, once
+-   per head, and wakes you with a `review_round` escalation that names the follow-up (issue #2091). Do not send it
++   per head, and wakes you with a `review_round` escalation that names the follow-up. Do not send it
+    again. Only when that wake says the follow-up was refused, create the Task with `"continues"` it names, whose
+    spec asks for the same; for a pull request the control plane does not follow (a wake said "not followed"),
+    send the follow-up yourself:
+@@ -105,17 +105,16 @@ wait at least one minute before resuming. Report the limit and the wait in your
+    ```
+    Report the pull request as reviewed, then report what the author says: merged, auto-merge on, or what the
+    repository lacks for it, which the owner settles. You never merge nor turn on auto-merge yourself.
+-   Auto-merge on is not merged: the control plane follows it and wakes you, as the guide's Results say (issue #1053).
++   Auto-merge on is not merged: the control plane follows it and wakes you, as the guide's Results say.
+    CodeRabbit is never a condition of its own: its findings count through the verdict, which the reviewer
+    profile says how to reach.
+ 6. Findings that make the change incorrect: if `review_stall.waiting_for_owner` is true, use the stop rule below.
+    Only a finding that blocks by the reviewer profile's rule makes it incorrect; an `incorrect` verdict where
+    none does is handled as `blocked` (below), never as a pass.
+-   Otherwise the control plane sends the fix round itself, at once, without asking the owner (owner, 2026-11-18,
+-   issue #871; issue #2091): on its next read of the pull request it creates one Task with
++   Otherwise the control plane sends the fix round itself, at once, without asking the owner: on its next read of the pull request it creates one Task with
+    `"continues": "<task_id>"`, the author's profile, kind and routing, whose spec is the findings word for word, the
+    head they are of and the standing rules (fix every P1, test first, merge the base on a conflict, regenerate
+-   generated files, do not merge). It pushes into the same branch and pull request (issue #690), and its new head
++   generated files, do not merge). It pushes into the same branch and pull request, and its new head
+    gets its review once green (step 7). You are woken with a `review_round` escalation naming the fix Task, to know,
+    not to act: do not send the findings again. It does nothing while a Task of an open Run already works on the
+    pull request, so a fix you sent first is never doubled. Send the proven findings yourself only when that wake
+@@ -138,9 +137,7 @@ wait at least one minute before resuming. Report the limit and the wait in your
+    When that follow-up is refused (the review's conversation was closed, the Run was already closed, or the review Task
+    did not succeed), do not create a new review Task nor a `continues` Task for that head: the head already has a
+    verdict, so a new review of it is refused too. Tell the owner in one line that the head's review cannot be run again
+-   and why, and leave the pull request open with auto-merge off (and the Run open if it is still open; Polly stops and
+-   escalates to the user with specifics when it cannot go on, omnigent
+-   `examples/polly/skills/cross-review/SKILL.md:60-61`). Step 7's new review Task is for a head that moved.
++   and why, and leave the pull request open with auto-merge off (and the Run open if it is still open). Step 7's new review Task is for a head that moved.
+ 
+    A verdict of `blocked` is not a pass and not a fix round. When its cause is gone, create one new review Task
+    with the same spec and `## Blocked review (Task <review_task_id>)`, that review's summary word for word. When
+@@ -166,7 +163,7 @@ wait at least one minute before resuming. Report the limit and the wait in your
+    or wording needs only a review of that diff, at `"effort": "medium"`, for its review status. Every verdict
+    names the head it covers.
+    After round 3, if any blocking finding remains, the control plane reports the verdict and remaining blockers in
+-   the owner's Inbox (issues #871 and #1331). Use `inbox_comment` on the item named in the wake-up to post your own
++   the owner's Inbox. Use `inbox_comment` on the item named in the wake-up to post your own
+    recommendation and why. The owner can reply in the item's comments or in this chat with “one more round”,
+    “merge as is and open an issue for the rest”, or “stop”. End your turn without waiting for a reply. Leave the
+    Run and pull request open with auto-merge off and add no Task.
+diff --git a/internal/node/runner/prompt.go b/internal/node/runner/prompt.go
+index f9046d8..9b1f62b 100644
+--- a/internal/node/runner/prompt.go
++++ b/internal/node/runner/prompt.go
+@@ -573,11 +573,9 @@ func repoBrief(o nodeproto.Offer, readOnly bool, here string) string {
+ 
+ 	// Issue #1259 follows GitHub's REST API rate limit guidance for all repository roles.
+ 	if githost.Kind(o.RepoKind) == githost.GitHub {
+-		b.WriteString("\nIf GitHub reports a rate limit, run `gh api rate_limit` on the affected host. " +
+-			"This call does not count against the primary limit. " +
+-			"Wait until the exhausted quota resets (`X-RateLimit-Reset`) before resuming. " +
+-			"For a secondary limit, honor `Retry-After` if present. If neither delay is given for a secondary limit, " +
+-			"wait at least one minute before resuming. Report the limit and the wait in your summary.\n")
++		b.WriteString("\nIf GitHub reports a rate limit, read `gh api rate_limit` on that host (it does not count " +
++			"against the limit) and wait for the reset before resuming: `X-RateLimit-Reset`, or for a secondary " +
++			"limit `Retry-After`, else at least a minute. Report the limit and the wait in your summary.\n")
+ 	}
+ 
+ 	own, push, base := worktree.Branch(o.TaskID), pushBranch(o), prBase(o)
+diff --git a/internal/node/runner/prompt_test.go b/internal/node/runner/prompt_test.go
+index e931558..2690a07 100644
+--- a/internal/node/runner/prompt_test.go
++++ b/internal/node/runner/prompt_test.go
+@@ -46,7 +46,7 @@ func TestRoutedReadOnlyPromptsDoNotAskForPullRequests(t *testing.T) {
+ 		assert.NotContains(t, prompt, "is a flake", "a read-only worker fixes no check")
+ 		assert.NotContains(t, prompt, "gh pr create")
+ 		assert.NotContains(t, prompt, "publish_branch")
+-		assert.Contains(t, prompt, "If GitHub reports a rate limit, run `gh api rate_limit`",
++		assert.Contains(t, prompt, "If GitHub reports a rate limit, read `gh api rate_limit`",
+ 			"a %s shares the GitHub quota too (issue #1259)", role)
+ 		assert.NotContains(t, prompt, "Do not end your turn on a plan")
+ 		assert.NotContains(t, prompt, "never a polling loop", "a read-only worker pushes nothing")
+@@ -354,10 +354,9 @@ func TestPromptTurnsOnTheHostsAutoMerge(t *testing.T) {
+ 	p := Prompt(d)
+ 
+ 	for _, want := range []string{
+-		"If GitHub reports a rate limit, run `gh api rate_limit`",
+-		"does not count against the primary limit",
+-		"Wait until the exhausted quota resets (`X-RateLimit-Reset`) before resuming.",
+-		"For a secondary limit, honor `Retry-After`",
++		"If GitHub reports a rate limit, read `gh api rate_limit`",
++		"does not count against the limit",
++		"`X-RateLimit-Reset`, or for a secondary limit `Retry-After`, else at least a minute.",
+ 		"Report the limit and the wait in your summary.",
+ 		"never merge it directly",
+ 		"When the task says a review comes first, that the owner merges, or to ask before merging, skip this",

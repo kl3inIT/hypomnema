@@ -1,6 +1,7 @@
 import {
   Brain,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   Code,
@@ -31,10 +32,13 @@ import { RunCard, SetUpCard } from "@/features/routines/chat-cards"
 import { cn } from "@/lib/utils"
 
 import { ApprovalRow } from "./approval-row"
+import { BotAskRow } from "./bot-ask-row"
 import { failed, type ChatItem, type Step } from "./chat-state"
+import { useGroupChoice } from "./group-choice"
 import Markdown from "./markdown"
 import { mediaOf } from "./media"
 import { humanizeSystemNotice } from "./notice"
+import { useOverflow } from "./use-overflow"
 import { MessageFiles } from "./message-files"
 import { ReplyFiles } from "./reply-files"
 import {
@@ -87,6 +91,8 @@ export function ChatItemView({
       return <ArtifactCard card={item.artifact} />
     case "approval":
       return <ApprovalRow approval={item.approval} />
+    case "bot-ask":
+      return <BotAskRow ask={item.ask} chat={item.chat} />
     case "reply":
       return (
         <Reply
@@ -233,6 +239,8 @@ function Notice({ message }: { message: ChatMessage }) {
   const wake = message.kind === "wake"
   const [label, detail] = splitNotice(message.display_text || humanizeSystemNotice(message.text))
   const Icon = danger ? CircleAlert : Info
+  const [open, setOpen] = useState(false)
+  const { ref, overflows } = useOverflow<HTMLSpanElement>(open)
 
   return (
     <div
@@ -247,7 +255,28 @@ function Notice({ message }: { message: ChatMessage }) {
       <span className="chat-plain-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
-        {detail && <span className="max-w-80 truncate text-faint-foreground">·&nbsp;{detail}</span>}
+        {detail && (
+          <span
+            ref={ref}
+            className={cn(
+              "min-w-0 text-faint-foreground",
+              open ? "max-w-full break-words whitespace-pre-wrap" : "max-w-80 truncate",
+            )}
+          >
+            ·&nbsp;{detail}
+          </span>
+        )}
+        {(overflows || open) && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? "Show less of the notice" : "Show the whole notice"}
+            onClick={() => setOpen(!open)}
+            className="-my-1 shrink-0 rounded-full p-1 hover:bg-accent hover:text-foreground"
+          >
+            <ChevronDown aria-hidden="true" className={cn("size-3", open && "rotate-180")} />
+          </button>
+        )}
       </span>
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
     </div>
@@ -281,10 +310,15 @@ function splitNotice(text: string): [string, string] {
 }
 
 // Activity is pi's work between replies. One step is one row; several are a group whose header counts them, open
-// while pi works in it.
+// while pi works in it until the owner opens or closes it; their choice then stays, as t3code's work group opens
+// and closes only on the owner's toggle while the turn runs (MessagesTimeline.logic.ts; issue #2453). The choice is
+// kept by the group's tool calls outside Activity, which mounts anew when the group's key turns from `live` into a
+// kept message's seq as its first tool finishes.
 function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
-  const [open, setOpen] = useState(false)
-  const expanded = live || open
+  const [open, setOpen] = useGroupChoice(
+    all.flatMap((s) => (s.kind === "tool" && s.call ? [s.call] : [])),
+  )
+  const expanded = open ?? live
   // The app of an MCP server's tool shows under the work, open, as a page the Bot opened does (issue #1772).
   const steps = all.filter((s) => s.kind !== "app")
   const apps = all.flatMap((s) =>
@@ -333,7 +367,7 @@ function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
       <WorkLogBlock layout="group-header">
         <WorkLogButton
           aria-expanded={expanded}
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => setOpen(!expanded)}
           icon={<ListChecks className="size-4 stroke-2 text-icon-muted" />}
           label={
             <span className="tabular-nums">

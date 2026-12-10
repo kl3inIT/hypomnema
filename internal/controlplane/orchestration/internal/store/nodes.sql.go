@@ -99,6 +99,25 @@ func (q *Queries) ClearAccountVerification(ctx context.Context, arg ClearAccount
 	return result.RowsAffected()
 }
 
+const clearNodeStartFailedMark = `-- name: ClearNodeStartFailedMark :execrows
+UPDATE nodes SET updated_at = ?1, unavailable_at = NULL, unavailable_reason = NULL
+WHERE id = ?2 AND unavailable_reason = 'start_failed'
+`
+
+type ClearNodeStartFailedMarkParams struct {
+	Now int64
+	ID  string
+}
+
+// A worker started on the node: a mark for failed starts no longer holds (issue #2261).
+func (q *Queries) ClearNodeStartFailedMark(ctx context.Context, arg ClearNodeStartFailedMarkParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearNodeStartFailedMark, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const conversationAnswered = `-- name: ConversationAnswered :one
 SELECT EXISTS (
     SELECT 1 FROM dispatches d
@@ -316,6 +335,34 @@ func (q *Queries) DeleteNode(ctx context.Context, arg DeleteNodeParams) (int64, 
 	return result.RowsAffected()
 }
 
+const findLiveNode = `-- name: FindLiveNode :many
+SELECT id FROM nodes WHERE status <> 'deleted' AND (id = ?1 OR name = ?1) ORDER BY id
+`
+
+// The nodes not removed whose id or name is ref (issue #2297): a Task names its node by either.
+func (q *Queries) FindLiveNode(ctx context.Context, ref string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, findLiveNode, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAccount = `-- name: GetAccount :one
 SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_reason, off_at, off_code FROM accounts WHERE id = ?1
 `
@@ -421,7 +468,7 @@ func (q *Queries) GetLiveNodeTokenByHash(ctx context.Context, tokenHash string) 
 }
 
 const getNode = `-- name: GetNode :one
-SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id FROM nodes WHERE id = ?1
+SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only, unavailable_reason, workers_cpu_percent, workers_memory_bytes, recent_stats FROM nodes WHERE id = ?1
 `
 
 func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
@@ -480,6 +527,11 @@ func (q *Queries) GetNode(ctx context.Context, id string) (Node, error) {
 		&i.MemoryLimit,
 		&i.MemoryLimitReason,
 		&i.BootID,
+		&i.NamedOnly,
+		&i.UnavailableReason,
+		&i.WorkersCpuPercent,
+		&i.WorkersMemoryBytes,
+		&i.RecentStats,
 	)
 	return i, err
 }
@@ -981,7 +1033,7 @@ func (q *Queries) ListNodeTokens(ctx context.Context, nodeID string) ([]NodeToke
 }
 
 const listNodes = `-- name: ListNodes :many
-SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id FROM nodes WHERE status <> 'deleted' ORDER BY name
+SELECT id, name, status, worktree_root, runtimes, daemon_version, os, arch, cpus, memory_bytes, disk_bytes, last_seen_at, unavailable_at, deleted_at, created_at, updated_at, cpu_percent, memory_used_bytes, disk_used_bytes, load1, stats_at, provider_id, provider_resource_id, region, size, machine_state, machine_error, machine_attempts, machine_retry_at, git_hosts, machine_power, tools, terminal, gpus, device, kvm, max_dispatches, reserved_cpu_millis, reserved_memory_bytes, disk_policy, disk_free_bytes, disk_floor_bytes, disk_trim_bytes, disk_sample_at, temp_isolation, temp_isolation_reason, task_branches, disk_alert, disk_alert_until, memory_limit, memory_limit_reason, boot_id, named_only, unavailable_reason, workers_cpu_percent, workers_memory_bytes, recent_stats FROM nodes WHERE status <> 'deleted' ORDER BY name
 `
 
 // Every node that has not been removed.
@@ -1047,6 +1099,69 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 			&i.MemoryLimit,
 			&i.MemoryLimitReason,
 			&i.BootID,
+			&i.NamedOnly,
+			&i.UnavailableReason,
+			&i.WorkersCpuPercent,
+			&i.WorkersMemoryBytes,
+			&i.RecentStats,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecentActiveDispatches = `-- name: ListRecentActiveDispatches :many
+SELECT node_id, created_at, cpu_millis, memory_bytes
+FROM dispatches WHERE created_at > ?1 AND status IN (/*SLICE:statuses*/?)
+`
+
+type ListRecentActiveDispatchesParams struct {
+	Since    int64
+	Statuses []string
+}
+
+type ListRecentActiveDispatchesRow struct {
+	NodeID      string
+	CreatedAt   int64
+	CpuMillis   int64
+	MemoryBytes int64
+}
+
+// The unsettled Dispatches made since a time, with their requests (issue #2287 part 5): placement counts each at its
+// estimate until its node has measured a whole StatsWindow after it was made.
+func (q *Queries) ListRecentActiveDispatches(ctx context.Context, arg ListRecentActiveDispatchesParams) ([]ListRecentActiveDispatchesRow, error) {
+	query := listRecentActiveDispatches
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.Statuses) > 0 {
+		for _, v := range arg.Statuses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:statuses*/?", strings.Repeat(",?", len(arg.Statuses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:statuses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentActiveDispatchesRow{}
+	for rows.Next() {
+		var i ListRecentActiveDispatchesRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.CreatedAt,
+			&i.CpuMillis,
+			&i.MemoryBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -1184,25 +1299,30 @@ func (q *Queries) MarkAccountFreed(ctx context.Context, arg MarkAccountFreedPara
 	return err
 }
 
-const markNodeUnavailable = `-- name: MarkNodeUnavailable :exec
-UPDATE nodes SET updated_at = ?1, unavailable_at = ?1 WHERE id = ?2 AND unavailable_at IS NULL
+const markNodeUnavailable = `-- name: MarkNodeUnavailable :execrows
+UPDATE nodes SET updated_at = ?1, unavailable_at = ?1, unavailable_reason = ?2
+WHERE id = ?3 AND unavailable_at IS NULL
 `
 
 type MarkNodeUnavailableParams struct {
-	Now int64
-	ID  string
+	Now    int64
+	Reason sql.NullString
+	ID     string
 }
 
-func (q *Queries) MarkNodeUnavailable(ctx context.Context, arg MarkNodeUnavailableParams) error {
-	_, err := q.db.ExecContext(ctx, markNodeUnavailable, arg.Now, arg.ID)
-	return err
+func (q *Queries) MarkNodeUnavailable(ctx context.Context, arg MarkNodeUnavailableParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markNodeUnavailable, arg.Now, arg.Reason, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const nodeHello = `-- name: NodeHello :execrows
 UPDATE nodes
 SET updated_at = ?1, last_seen_at = ?1, worktree_root = ?2, runtimes = ?3,
     daemon_version = ?4, os = ?5, arch = ?6, cpus = ?7, memory_bytes = ?8,
-    disk_bytes = ?9, unavailable_at = NULL, terminal = ?10,
+    disk_bytes = ?9, unavailable_at = NULL, unavailable_reason = NULL, terminal = ?10,
     device = ?11, kvm = ?12, task_branches = ?13,
     temp_isolation = ?14, temp_isolation_reason = ?15,
     memory_limit = ?16, memory_limit_reason = ?17,
@@ -1283,7 +1403,8 @@ func (q *Queries) RenameNode(ctx context.Context, arg RenameNodeParams) (int64, 
 }
 
 const resumeNode = `-- name: ResumeNode :execrows
-UPDATE nodes SET updated_at = ?1, status = 'active', unavailable_at = NULL WHERE id = ?2 AND status <> 'deleted'
+UPDATE nodes SET updated_at = ?1, status = 'active', unavailable_at = NULL, unavailable_reason = NULL
+WHERE id = ?2 AND status <> 'deleted'
 `
 
 type ResumeNodeParams struct {
@@ -1629,6 +1750,25 @@ func (q *Queries) SetNodeMaxDispatches(ctx context.Context, arg SetNodeMaxDispat
 	return result.RowsAffected()
 }
 
+const setNodeNamedOnly = `-- name: SetNodeNamedOnly :execrows
+UPDATE nodes SET updated_at = ?1, named_only = ?2 WHERE id = ?3 AND status <> 'deleted'
+`
+
+type SetNodeNamedOnlyParams struct {
+	Now       int64
+	NamedOnly int64
+	ID        string
+}
+
+// Whether a node takes only work that names it (issue #2297).
+func (q *Queries) SetNodeNamedOnly(ctx context.Context, arg SetNodeNamedOnlyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setNodeNamedOnly, arg.Now, arg.NamedOnly, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setNodeReserved = `-- name: SetNodeReserved :execrows
 UPDATE nodes SET updated_at = ?1, reserved_cpu_millis = ?2,
     reserved_memory_bytes = ?3
@@ -1677,18 +1817,22 @@ func (q *Queries) SetNodeRuntimes(ctx context.Context, arg SetNodeRuntimesParams
 const setNodeStats = `-- name: SetNodeStats :execrows
 UPDATE nodes
 SET cpu_percent = ?1, memory_used_bytes = ?2, disk_used_bytes = ?3,
-    load1 = ?4, gpus = ?5, stats_at = ?6
-WHERE id = ?7 AND status <> 'deleted'
+    load1 = ?4, gpus = ?5, stats_at = ?6, workers_cpu_percent = ?7,
+    workers_memory_bytes = ?8, recent_stats = ?9
+WHERE id = ?10 AND status <> 'deleted'
 `
 
 type SetNodeStatsParams struct {
-	CpuPercent      sql.NullFloat64
-	MemoryUsedBytes sql.NullInt64
-	DiskUsedBytes   sql.NullInt64
-	Load1           sql.NullFloat64
-	Gpus            sql.NullString
-	Now             sql.NullInt64
-	ID              string
+	CpuPercent         sql.NullFloat64
+	MemoryUsedBytes    sql.NullInt64
+	DiskUsedBytes      sql.NullInt64
+	Load1              sql.NullFloat64
+	Gpus               sql.NullString
+	Now                sql.NullInt64
+	WorkersCpuPercent  sql.NullFloat64
+	WorkersMemoryBytes sql.NullInt64
+	RecentStats        sql.NullString
+	ID                 string
 }
 
 func (q *Queries) SetNodeStats(ctx context.Context, arg SetNodeStatsParams) (int64, error) {
@@ -1699,6 +1843,9 @@ func (q *Queries) SetNodeStats(ctx context.Context, arg SetNodeStatsParams) (int
 		arg.Load1,
 		arg.Gpus,
 		arg.Now,
+		arg.WorkersCpuPercent,
+		arg.WorkersMemoryBytes,
+		arg.RecentStats,
 		arg.ID,
 	)
 	if err != nil {
@@ -1795,6 +1942,39 @@ func (q *Queries) TakeAccountOff(ctx context.Context, arg TakeAccountOffParams) 
 		arg.Runtime,
 		arg.SecretName,
 		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const takeAccountOffSince = `-- name: TakeAccountOffSince :execrows
+UPDATE accounts
+SET updated_at = ?1, status = 'disabled', off_code = ?2, off_reason = ?3, off_at = ?1
+WHERE accounts.id = ?4 AND accounts.runtime = ?5 AND accounts.off_code IS NULL AND accounts.status = 'active'
+  AND (accounts.freed_at IS NULL OR accounts.freed_at <= ?6)
+`
+
+type TakeAccountOffSinceParams struct {
+	Now       int64
+	OffCode   sql.NullString
+	OffReason sql.NullString
+	ID        string
+	Runtime   string
+	Since     sql.NullInt64
+}
+
+// A worker's run found its account refused for good (issue #2401): it alone is taken out of use with why, unless a
+// cause already took it off, or the owner signed it in again or turned it on since the run began (freed_at).
+func (q *Queries) TakeAccountOffSince(ctx context.Context, arg TakeAccountOffSinceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeAccountOffSince,
+		arg.Now,
+		arg.OffCode,
+		arg.OffReason,
+		arg.ID,
+		arg.Runtime,
+		arg.Since,
 	)
 	if err != nil {
 		return 0, err

@@ -531,48 +531,6 @@ func (e BlockedReason) Valid() bool {
 	}
 }
 
-// Defines values for BotVersionSavedBy.
-const (
-	SavedByMainBot BotVersionSavedBy = "main_bot"
-	SavedByOwner   BotVersionSavedBy = "owner"
-)
-
-// Valid indicates whether the value is a known member of the BotVersionSavedBy enum.
-func (e BotVersionSavedBy) Valid() bool {
-	switch e {
-	case SavedByMainBot:
-		return true
-	case SavedByOwner:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BotVersionSource.
-const (
-	BotVersionBeforeVersions BotVersionSource = "before_versions"
-	BotVersionRestore        BotVersionSource = "restore"
-	BotVersionSave           BotVersionSource = "save"
-	BotVersionUndo           BotVersionSource = "undo"
-)
-
-// Valid indicates whether the value is a known member of the BotVersionSource enum.
-func (e BotVersionSource) Valid() bool {
-	switch e {
-	case BotVersionBeforeVersions:
-		return true
-	case BotVersionRestore:
-		return true
-	case BotVersionSave:
-		return true
-	case BotVersionUndo:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BrowserTabKind.
 const (
 	BrowserTabKindCoordinator BrowserTabKind = "coordinator"
@@ -612,6 +570,30 @@ func (e ChatApprovalScope) Valid() bool {
 	case ChatApprovalScopeRoutine:
 		return true
 	case ChatApprovalScopeSession:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChatBotAskState.
+const (
+	ChatBotAskStateAnswered ChatBotAskState = "answered"
+	ChatBotAskStateFailed   ChatBotAskState = "failed"
+	ChatBotAskStatePending  ChatBotAskState = "pending"
+	ChatBotAskStateStopped  ChatBotAskState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the ChatBotAskState enum.
+func (e ChatBotAskState) Valid() bool {
+	switch e {
+	case ChatBotAskStateAnswered:
+		return true
+	case ChatBotAskStateFailed:
+		return true
+	case ChatBotAskStatePending:
+		return true
+	case ChatBotAskStateStopped:
 		return true
 	default:
 		return false
@@ -1242,15 +1224,40 @@ func (e GatewayModelInputKind) Valid() bool {
 	}
 }
 
+// Defines values for GatewayModelPriceSource.
+const (
+	GatewayModelPriceSourceFreeModel    GatewayModelPriceSource = "free_model"
+	GatewayModelPriceSourceFreeProvider GatewayModelPriceSource = "free_provider"
+	GatewayModelPriceSourceModelsDev    GatewayModelPriceSource = "models_dev"
+	GatewayModelPriceSourceSet          GatewayModelPriceSource = "set"
+)
+
+// Valid indicates whether the value is a known member of the GatewayModelPriceSource enum.
+func (e GatewayModelPriceSource) Valid() bool {
+	switch e {
+	case GatewayModelPriceSourceFreeModel:
+		return true
+	case GatewayModelPriceSourceFreeProvider:
+		return true
+	case GatewayModelPriceSourceModelsDev:
+		return true
+	case GatewayModelPriceSourceSet:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayModelSource.
 const (
-	GatewayModelSourceAntigravity GatewayModelSource = "antigravity"
-	GatewayModelSourceCodex       GatewayModelSource = "codex"
-	GatewayModelSourceModelsDev   GatewayModelSource = "models_dev"
-	GatewayModelSourceOpencodeGo  GatewayModelSource = "opencode_go"
-	GatewayModelSourceQoder       GatewayModelSource = "qoder"
-	GatewayModelSourceSet         GatewayModelSource = "set"
-	GatewayModelSourceUnknown     GatewayModelSource = "unknown"
+	GatewayModelSourceAntigravity   GatewayModelSource = "antigravity"
+	GatewayModelSourceCodex         GatewayModelSource = "codex"
+	GatewayModelSourceGoogleAiUltra GatewayModelSource = "google_ai_ultra"
+	GatewayModelSourceModelsDev     GatewayModelSource = "models_dev"
+	GatewayModelSourceOpencodeGo    GatewayModelSource = "opencode_go"
+	GatewayModelSourceQoder         GatewayModelSource = "qoder"
+	GatewayModelSourceSet           GatewayModelSource = "set"
+	GatewayModelSourceUnknown       GatewayModelSource = "unknown"
 )
 
 // Valid indicates whether the value is a known member of the GatewayModelSource enum.
@@ -1259,6 +1266,8 @@ func (e GatewayModelSource) Valid() bool {
 	case GatewayModelSourceAntigravity:
 		return true
 	case GatewayModelSourceCodex:
+		return true
+	case GatewayModelSourceGoogleAiUltra:
 		return true
 	case GatewayModelSourceModelsDev:
 		return true
@@ -2051,9 +2060,10 @@ func (e NewAccountImportRuntime) Valid() bool {
 
 // Defines values for NewAccountSignInRuntime.
 const (
-	NewAccountSignInRuntimeAntigravity NewAccountSignInRuntime = "antigravity"
-	NewAccountSignInRuntimeClaude      NewAccountSignInRuntime = "claude"
-	NewAccountSignInRuntimeCodex       NewAccountSignInRuntime = "codex"
+	NewAccountSignInRuntimeAntigravity   NewAccountSignInRuntime = "antigravity"
+	NewAccountSignInRuntimeClaude        NewAccountSignInRuntime = "claude"
+	NewAccountSignInRuntimeCodex         NewAccountSignInRuntime = "codex"
+	NewAccountSignInRuntimeGoogleAiUltra NewAccountSignInRuntime = "google-ai-ultra"
 )
 
 // Valid indicates whether the value is a known member of the NewAccountSignInRuntime enum.
@@ -2064,6 +2074,8 @@ func (e NewAccountSignInRuntime) Valid() bool {
 	case NewAccountSignInRuntimeClaude:
 		return true
 	case NewAccountSignInRuntimeCodex:
+		return true
+	case NewAccountSignInRuntimeGoogleAiUltra:
 		return true
 	default:
 		return false
@@ -2190,6 +2202,24 @@ func (e NodeStatus) Valid() bool {
 	case NodeStatusActive:
 		return true
 	case NodeStatusDrained:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeUnavailableReason.
+const (
+	NodeUnavailableReasonExpired     NodeUnavailableReason = "expired"
+	NodeUnavailableReasonStartFailed NodeUnavailableReason = "start_failed"
+)
+
+// Valid indicates whether the value is a known member of the NodeUnavailableReason enum.
+func (e NodeUnavailableReason) Valid() bool {
+	switch e {
+	case NodeUnavailableReasonExpired:
+		return true
+	case NodeUnavailableReasonStartFailed:
 		return true
 	default:
 		return false
@@ -2357,17 +2387,18 @@ func (e ProviderApiType) Valid() bool {
 
 // Defines values for ProviderKind.
 const (
-	ProviderKindAnthropic               ProviderKind = "anthropic"
-	ProviderKindAnthropicCompatible     ProviderKind = "anthropic_compatible"
-	ProviderKindAntigravitySubscription ProviderKind = "antigravity_subscription"
-	ProviderKindClaudeSubscription      ProviderKind = "claude_subscription"
-	ProviderKindCodexSubscription       ProviderKind = "codex_subscription"
-	ProviderKindModelGateway            ProviderKind = "model_gateway"
-	ProviderKindOpenaiCompatible        ProviderKind = "openai_compatible"
-	ProviderKindOpencodeFree            ProviderKind = "opencode_free"
-	ProviderKindOpencodeGo              ProviderKind = "opencode_go"
-	ProviderKindOpenrouter              ProviderKind = "openrouter"
-	ProviderKindQoder                   ProviderKind = "qoder"
+	ProviderKindAnthropic                 ProviderKind = "anthropic"
+	ProviderKindAnthropicCompatible       ProviderKind = "anthropic_compatible"
+	ProviderKindAntigravitySubscription   ProviderKind = "antigravity_subscription"
+	ProviderKindClaudeSubscription        ProviderKind = "claude_subscription"
+	ProviderKindCodexSubscription         ProviderKind = "codex_subscription"
+	ProviderKindGoogleAiUltraSubscription ProviderKind = "google_ai_ultra_subscription"
+	ProviderKindModelGateway              ProviderKind = "model_gateway"
+	ProviderKindOpenaiCompatible          ProviderKind = "openai_compatible"
+	ProviderKindOpencodeFree              ProviderKind = "opencode_free"
+	ProviderKindOpencodeGo                ProviderKind = "opencode_go"
+	ProviderKindOpenrouter                ProviderKind = "openrouter"
+	ProviderKindQoder                     ProviderKind = "qoder"
 )
 
 // Valid indicates whether the value is a known member of the ProviderKind enum.
@@ -2382,6 +2413,8 @@ func (e ProviderKind) Valid() bool {
 	case ProviderKindClaudeSubscription:
 		return true
 	case ProviderKindCodexSubscription:
+		return true
+	case ProviderKindGoogleAiUltraSubscription:
 		return true
 	case ProviderKindModelGateway:
 		return true
@@ -2969,13 +3002,16 @@ func (e SpeakRequestFormat) Valid() bool {
 
 // Defines values for StudioItemKind.
 const (
-	StudioItemKindTake  StudioItemKind = "take"
-	StudioItemKindVideo StudioItemKind = "video"
+	StudioItemKindGenerated StudioItemKind = "generated"
+	StudioItemKindTake      StudioItemKind = "take"
+	StudioItemKindVideo     StudioItemKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the StudioItemKind enum.
 func (e StudioItemKind) Valid() bool {
 	switch e {
+	case StudioItemKindGenerated:
+		return true
 	case StudioItemKindTake:
 		return true
 	case StudioItemKindVideo:
@@ -3789,6 +3825,51 @@ func (e VideoChrome) Valid() bool {
 	}
 }
 
+// Defines values for VideoGenerationState.
+const (
+	VideoGenerationStateFailed    VideoGenerationState = "failed"
+	VideoGenerationStateQueued    VideoGenerationState = "queued"
+	VideoGenerationStateRunning   VideoGenerationState = "running"
+	VideoGenerationStateSucceeded VideoGenerationState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the VideoGenerationState enum.
+func (e VideoGenerationState) Valid() bool {
+	switch e {
+	case VideoGenerationStateFailed:
+		return true
+	case VideoGenerationStateQueued:
+		return true
+	case VideoGenerationStateRunning:
+		return true
+	case VideoGenerationStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoImageRole.
+const (
+	FirstFrame     VideoImageRole = "first_frame"
+	LastFrame      VideoImageRole = "last_frame"
+	ReferenceImage VideoImageRole = "reference_image"
+)
+
+// Valid indicates whether the value is a known member of the VideoImageRole enum.
+func (e VideoImageRole) Valid() bool {
+	switch e {
+	case FirstFrame:
+		return true
+	case LastFrame:
+		return true
+	case ReferenceImage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VideoPreviewCard.
 const (
 	VideoPreviewCardEnd   VideoPreviewCard = "end"
@@ -3801,6 +3882,96 @@ func (e VideoPreviewCard) Valid() bool {
 	case VideoPreviewCardEnd:
 		return true
 	case VideoPreviewCardTitle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoProvider.
+const (
+	Seedance VideoProvider = "seedance"
+)
+
+// Valid indicates whether the value is a known member of the VideoProvider enum.
+func (e VideoProvider) Valid() bool {
+	switch e {
+	case Seedance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoProviderLinkState.
+const (
+	VideoProviderLinkStateNotSetUp VideoProviderLinkState = "not_set_up"
+	VideoProviderLinkStateOff      VideoProviderLinkState = "off"
+	VideoProviderLinkStateReady    VideoProviderLinkState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the VideoProviderLinkState enum.
+func (e VideoProviderLinkState) Valid() bool {
+	switch e {
+	case VideoProviderLinkStateNotSetUp:
+		return true
+	case VideoProviderLinkStateOff:
+		return true
+	case VideoProviderLinkStateReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoRatio.
+const (
+	Adaptive VideoRatio = "adaptive"
+	N11      VideoRatio = "1:1"
+	N169     VideoRatio = "16:9"
+	N219     VideoRatio = "21:9"
+	N34      VideoRatio = "3:4"
+	N43      VideoRatio = "4:3"
+	N916     VideoRatio = "9:16"
+)
+
+// Valid indicates whether the value is a known member of the VideoRatio enum.
+func (e VideoRatio) Valid() bool {
+	switch e {
+	case Adaptive:
+		return true
+	case N11:
+		return true
+	case N169:
+		return true
+	case N219:
+		return true
+	case N34:
+		return true
+	case N43:
+		return true
+	case N916:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoResolution.
+const (
+	N1080p VideoResolution = "1080p"
+	N480p  VideoResolution = "480p"
+	N720p  VideoResolution = "720p"
+)
+
+// Valid indicates whether the value is a known member of the VideoResolution enum.
+func (e VideoResolution) Valid() bool {
+	switch e {
+	case N1080p:
+		return true
+	case N480p:
+		return true
+	case N720p:
 		return true
 	default:
 		return false
@@ -4042,6 +4213,7 @@ func (e WebSearchRest) Valid() bool {
 const (
 	WhatsAppChannelModeAllowlist WhatsAppChannelMode = "allowlist"
 	WhatsAppChannelModeEveryone  WhatsAppChannelMode = "everyone"
+	WhatsAppChannelModeGroups    WhatsAppChannelMode = "groups"
 	WhatsAppChannelModeOwner     WhatsAppChannelMode = "owner"
 )
 
@@ -4051,6 +4223,8 @@ func (e WhatsAppChannelMode) Valid() bool {
 	case WhatsAppChannelModeAllowlist:
 		return true
 	case WhatsAppChannelModeEveryone:
+		return true
+	case WhatsAppChannelModeGroups:
 		return true
 	case WhatsAppChannelModeOwner:
 		return true
@@ -4110,6 +4284,27 @@ func (e WorkspaceEntryType) Valid() bool {
 	case WorkspaceEntryTypeDirectory:
 		return true
 	case WorkspaceEntryTypeFile:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ZaloChannelMode.
+const (
+	ZaloChannelModeAllowlist ZaloChannelMode = "allowlist"
+	ZaloChannelModeEveryone  ZaloChannelMode = "everyone"
+	ZaloChannelModeOwner     ZaloChannelMode = "owner"
+)
+
+// Valid indicates whether the value is a known member of the ZaloChannelMode enum.
+func (e ZaloChannelMode) Valid() bool {
+	switch e {
+	case ZaloChannelModeAllowlist:
+		return true
+	case ZaloChannelModeEveryone:
+		return true
+	case ZaloChannelModeOwner:
 		return true
 	default:
 		return false
@@ -4227,6 +4422,27 @@ func (e ListGatewayUsageTasksParamsPeriod) Valid() bool {
 	}
 }
 
+// Defines values for GetGatewayTokenAccountingParamsPeriod.
+const (
+	GetGatewayTokenAccountingParamsPeriodN24h GetGatewayTokenAccountingParamsPeriod = "24h"
+	GetGatewayTokenAccountingParamsPeriodN30d GetGatewayTokenAccountingParamsPeriod = "30d"
+	GetGatewayTokenAccountingParamsPeriodN7d  GetGatewayTokenAccountingParamsPeriod = "7d"
+)
+
+// Valid indicates whether the value is a known member of the GetGatewayTokenAccountingParamsPeriod enum.
+func (e GetGatewayTokenAccountingParamsPeriod) Valid() bool {
+	switch e {
+	case GetGatewayTokenAccountingParamsPeriodN24h:
+		return true
+	case GetGatewayTokenAccountingParamsPeriodN30d:
+		return true
+	case GetGatewayTokenAccountingParamsPeriodN7d:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetSupersetChartDataParamsFormat.
 const (
 	Csv  GetSupersetChartDataParamsFormat = "csv"
@@ -4298,13 +4514,16 @@ func (e ListMeetingActionsParamsState) Valid() bool {
 
 // Defines values for ListStudioItemsParamsKind.
 const (
-	ListStudioItemsParamsKindTake  ListStudioItemsParamsKind = "take"
-	ListStudioItemsParamsKindVideo ListStudioItemsParamsKind = "video"
+	ListStudioItemsParamsKindGenerated ListStudioItemsParamsKind = "generated"
+	ListStudioItemsParamsKindTake      ListStudioItemsParamsKind = "take"
+	ListStudioItemsParamsKindVideo     ListStudioItemsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListStudioItemsParamsKind enum.
 func (e ListStudioItemsParamsKind) Valid() bool {
 	switch e {
+	case ListStudioItemsParamsKindGenerated:
+		return true
 	case ListStudioItemsParamsKindTake:
 		return true
 	case ListStudioItemsParamsKindVideo:
@@ -4365,7 +4584,7 @@ type Account struct {
 	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
 
-	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
 	OffCode *AccountOffCode `json:"off_code,omitempty"`
 
 	// OffReason The provider's code and short message for it, without secrets, with off_code.
@@ -4388,7 +4607,7 @@ type Account struct {
 	Workspace *string `json:"workspace,omitempty"`
 }
 
-// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
 type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
@@ -4488,6 +4707,12 @@ type AccountMoveDirection string
 type AccountSignInAttempt struct {
 	ExpiresInSeconds int    `json:"expires_in_seconds"`
 	Id               string `json:"id"`
+
+	// Notice Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+	Notice *string `json:"notice,omitempty"`
+
+	// NoticeUrl Link to the vendor terms referenced by notice.
+	NoticeUrl *string `json:"notice_url,omitempty"`
 
 	// Paste Completing needs the address the browser ended on.
 	Paste   bool   `json:"paste"`
@@ -5099,6 +5324,9 @@ type BlockedReason string
 
 // Bot defines model for Bot.
 type Bot struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5140,10 +5368,6 @@ type Bot struct {
 
 	// OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 	OwnerAccounts *OwnerAccounts `json:"owner_accounts,omitempty"`
-
-	// Persona The Bot's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Persona *string `json:"persona,omitempty"`
 
 	// Position The Bot's place in the order the owner sets, 0 first (issue #470); the main Bot is first.
 	Position int `json:"position"`
@@ -5206,6 +5430,9 @@ type BotOrder struct {
 
 // BotOwn What a Bot has that a Profile does not.
 type BotOwn struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots AllowList `json:"bots"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections AllowList `json:"connections"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -5240,10 +5467,6 @@ type BotOwn struct {
 	// OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 	OwnerAccounts *OwnerAccounts `json:"owner_accounts,omitempty"`
 
-	// Persona The Bot's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Persona *string `json:"persona,omitempty"`
-
 	// Position The Bot's place in the order the owner sets, 0 first (issue #470); the main Bot is first.
 	Position int `json:"position"`
 
@@ -5269,6 +5492,9 @@ type BotRepos struct {
 
 // BotSettings defines model for BotSettings.
 type BotSettings struct {
+	// Bots What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
+	Bots *AllowList `json:"bots,omitempty"`
+
 	// Connections What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Connections *AllowList `json:"connections,omitempty"`
 	Effort      *string    `json:"effort,omitempty"`
@@ -5279,16 +5505,12 @@ type BotSettings struct {
 	// GuaranteedDispatches The Bot's guaranteed share in Dispatches; left out, the Bot keeps it, 4 for a new one.
 	GuaranteedDispatches *int `json:"guaranteed_dispatches,omitempty"`
 
-	// Instructions What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
+	// Instructions What the Bot is and how it behaves; left out, it is cleared.
 	Instructions *string `json:"instructions,omitempty"`
 	Model        *string `json:"model,omitempty"`
 
 	// OwnerAccounts What the Bot may do with the owner's own accounts (issue #1023): use, as any Bot; read, by which each write and send through his Lark sign-in, his Google, his Zalo and his WhatsApp is refused at once, in every chat and Routine of the Bot, whatever his approvals say, and reads stay. Only the owner changes it.
 	OwnerAccounts *OwnerAccounts `json:"owner_accounts,omitempty"`
-
-	// Persona The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions is left out.
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Persona *string `json:"persona,omitempty"`
 
 	// Preset Full is every family except phone. Report includes memory, artifacts, routines, web and Superset.
 	Preset   *ToolPreset `json:"preset,omitempty"`
@@ -5314,36 +5536,6 @@ type BotSettings struct {
 
 	// Workers What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
 	Workers *AllowList `json:"workers,omitempty"`
-}
-
-// BotVersion defines model for BotVersion.
-type BotVersion struct {
-	// ChatId With main_bot, the chat it was saved from.
-	ChatId    *string   `json:"chat_id,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	Id        string    `json:"id"`
-
-	// RestoredFrom With restore, the id of the version it brought back.
-	RestoredFrom *string `json:"restored_from,omitempty"`
-
-	// SavedBy Who saved it; absent for before_versions.
-	SavedBy  *BotVersionSavedBy `json:"saved_by,omitempty"`
-	Settings BotSettings        `json:"settings"`
-
-	// Source How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
-	Source  BotVersionSource `json:"source"`
-	Version int              `json:"version"`
-}
-
-// BotVersionSavedBy Who saved it; absent for before_versions.
-type BotVersionSavedBy string
-
-// BotVersionSource How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
-type BotVersionSource string
-
-// BotVersionList defines model for BotVersionList.
-type BotVersionList struct {
-	Data []BotVersion `json:"data"`
 }
 
 // Browser defines model for Browser.
@@ -5445,6 +5637,9 @@ type Chat struct {
 	Title     string    `json:"title"`
 	UpdatedAt time.Time `json:"updated_at"`
 
+	// Work A work chat (issue #2250): the chat a Bot answers another Bot's question in. It is never its Bot's main chat, the sidebar does not list it and a chat search leaves it out; the owner opens it from the asking chat or the Bot's page.
+	Work bool `json:"work"`
+
 	// Working The coordinator is working on a turn of this chat.
 	Working bool `json:"working"`
 }
@@ -5482,7 +5677,32 @@ type ChatBackground struct {
 	Id string `json:"id"`
 }
 
-// ChatChange A change of the model and effort a chat runs with; a field left out stays as it is.
+// ChatBotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+type ChatBotAsk struct {
+	// Answer The answer once answered, else the reason it failed or stopped; absent while pending.
+	Answer *string `json:"answer,omitempty"`
+
+	// FromBot The id of the Bot that asked.
+	FromBot string `json:"from_bot"`
+
+	// FromChat The chat the question was asked in.
+	FromChat  string          `json:"from_chat"`
+	Id        string          `json:"id"`
+	Question  string          `json:"question"`
+	SettledAt *time.Time      `json:"settled_at,omitempty"`
+	State     ChatBotAskState `json:"state"`
+
+	// ToBot The id of the Bot asked.
+	ToBot string `json:"to_bot"`
+
+	// WorkChat The chat the asked Bot answers in; empty once that chat was deleted.
+	WorkChat string `json:"work_chat"`
+}
+
+// ChatBotAskState defines model for ChatBotAsk.State.
+type ChatBotAskState string
+
+// ChatChange A change of the model and effort a chat runs with, or of its title; a field left out stays as it is.
 type ChatChange struct {
 	// Effort The effort, one of none, minimal, low, medium, high, xhigh and max; empty for its Bot's.
 	Effort *string `json:"effort,omitempty"`
@@ -5492,6 +5712,9 @@ type ChatChange struct {
 
 	// Provider Where the model is found, given with the model, which needs it (issue
 	Provider *string `json:"provider,omitempty"`
+
+	// Title The chat's new title, 1 to 80 characters after trimming (issue
+	Title *string `json:"title,omitempty"`
 }
 
 // ChatContextUsage How full the chat's context window is, as pi last reported it after a turn or a compaction (issue #384; pi's get_session_stats). Absent from a chat before pi first reported it.
@@ -5549,8 +5772,11 @@ type ChatMessage struct {
 
 	// Attachments The files of an owner message; absent for other messages.
 	Attachments *[]ChatAttachment `json:"attachments,omitempty"`
-	ChatId      string            `json:"chat_id"`
-	CreatedAt   time.Time         `json:"created_at"`
+
+	// BotAsk A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+	BotAsk    *ChatBotAsk `json:"bot_ask,omitempty"`
+	ChatId    string      `json:"chat_id"`
+	CreatedAt time.Time   `json:"created_at"`
 
 	// DeliveredAt When the coordinator got an owner message or a wake-up.
 	DeliveredAt *time.Time `json:"delivered_at,omitempty"`
@@ -5626,7 +5852,9 @@ type ChatRole string
 
 // ChatState defines model for ChatState.
 type ChatState struct {
-	Working bool `json:"working"`
+	// StartedAt When the turn the coordinator works on started, by the control plane's clock; present while working is true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	Working   bool       `json:"working"`
 }
 
 // ChatToolActivity A tool started (with its name and arguments) or ended.
@@ -5847,6 +6075,15 @@ type CreatedNode struct {
 	Token *string `json:"token,omitempty"`
 }
 
+// CreatedNodeToken defines model for CreatedNodeToken.
+type CreatedNodeToken struct {
+	Id   string `json:"id"`
+	Name string `json:"name"`
+
+	// Token The token itself. It is shown only here; only its hash is kept.
+	Token string `json:"token"`
+}
+
 // Credentials defines model for Credentials.
 type Credentials struct {
 	Password string `json:"password"`
@@ -6027,7 +6264,16 @@ type Dispatch struct {
 	Activity *string `json:"activity,omitempty"`
 
 	// ChainEntry One-based position in the Task's effective routing chain.
-	ChainEntry   *int      `json:"chain_entry,omitempty"`
+	ChainEntry *int `json:"chain_entry,omitempty"`
+
+	// CpuSystemUsec The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+	CpuSystemUsec *int64 `json:"cpu_system_usec,omitempty"`
+
+	// CpuUsec The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+	CpuUsec *int64 `json:"cpu_usec,omitempty"`
+
+	// CpuUserUsec The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+	CpuUserUsec  *int64    `json:"cpu_user_usec,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	Effort       *string   `json:"effort,omitempty"`
 	Epoch        int       `json:"epoch"`
@@ -6040,10 +6286,13 @@ type Dispatch struct {
 	FallbackUntil *time.Time `json:"fallback_until,omitempty"`
 
 	// Handoff With `fallback_for`: this Dispatch took over a Task whose worker had begun and met a usage limit. It ran in the same worktree with a session of its own, and its worker was given the Task again, a note and the end of the previous worker's transcript.
-	Handoff *bool   `json:"handoff,omitempty"`
-	Id      string  `json:"id"`
-	Model   *string `json:"model,omitempty"`
-	NodeId  string  `json:"node_id"`
+	Handoff *bool  `json:"handoff,omitempty"`
+	Id      string `json:"id"`
+
+	// MemoryPeakBytes Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon + unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS, Windows), for a node before #2287, and while the worker runs.
+	MemoryPeakBytes *int64  `json:"memory_peak_bytes,omitempty"`
+	Model           *string `json:"model,omitempty"`
+	NodeId          string  `json:"node_id"`
 
 	// ProfileVersionId The profile version it ran with; absent for Dispatches from before profiles.
 	ProfileVersionId *string         `json:"profile_version_id,omitempty"`
@@ -6131,6 +6380,41 @@ type GatewayAntigravityModeChoice struct {
 
 // GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
 type GatewayAntigravityModeChoiceMode string
+
+// GatewayBotTokens defines model for GatewayBotTokens.
+type GatewayBotTokens struct {
+	// Bot The Bot's name; empty for a Bot no longer kept.
+	Bot          string `json:"bot"`
+	BotId        string `json:"bot_id"`
+	CacheRead    int64  `json:"cache_read"`
+	CacheWrite1h int64  `json:"cache_write_1h"`
+	CacheWrite5m int64  `json:"cache_write_5m"`
+
+	// CostMicros The recorded cost at the vendor's API price.
+	CostMicros int64 `json:"cost_micros"`
+
+	// Estimated Of those, the requests whose provider reported no tokens, counted from their size.
+	Estimated int64 `json:"estimated"`
+
+	// Input Input tokens neither read from nor written to the cache.
+	Input int64  `json:"input"`
+	Model string `json:"model"`
+
+	// Output Output tokens, reasoning included.
+	Output int64 `json:"output"`
+
+	// Reasoning The part of output the model reasoned with.
+	Reasoning int64 `json:"reasoning"`
+
+	// Reported Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+	Reported int64 `json:"reported"`
+
+	// Requests Requests with tokens.
+	Requests int64 `json:"requests"`
+
+	// Unpriced Requests the price book had no price for.
+	Unpriced int64 `json:"unpriced"`
+}
 
 // GatewayBreaker defines model for GatewayBreaker.
 type GatewayBreaker struct {
@@ -6240,6 +6524,22 @@ type GatewayError struct {
 	} `json:"error"`
 }
 
+// GatewayFirstRequests Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+type GatewayFirstRequests struct {
+	Bot              *string `json:"bot,omitempty"`
+	BotId            *string `json:"bot_id,omitempty"`
+	Measured         int     `json:"measured"`
+	Median           int64   `json:"median"`
+	MedianCacheRead  int64   `json:"median_cache_read"`
+	MedianCacheWrite int64   `json:"median_cache_write"`
+	Model            string  `json:"model"`
+	P25              int64   `json:"p25"`
+	P75              int64   `json:"p75"`
+	Role             *string `json:"role,omitempty"`
+	Runtime          *string `json:"runtime,omitempty"`
+	Unmeasured       int     `json:"unmeasured"`
+}
+
 // GatewayKey defines model for GatewayKey.
 type GatewayKey struct {
 	// Accounts The only accounts it may use (issue #1277), each with its runtime; absent when it may use every account. Its requests go only to these, in their order among them; a provider none of them is of is not used.
@@ -6286,7 +6586,7 @@ type GatewayKey struct {
 type GatewayKeyAccount struct {
 	Id string `json:"id"`
 
-	// Runtime The account's runtime: claude, codex, antigravity, opencode_go…
+	// Runtime The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…
 	Runtime string `json:"runtime"`
 }
 
@@ -6373,7 +6673,7 @@ type GatewayModelEffort string
 type GatewayModelEfforts struct {
 	ModelsDev *[]GatewayModelEffort `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource    `json:"source"`
 	Value  *[]GatewayModelEffort `json:"value,omitempty"`
 }
@@ -6382,7 +6682,7 @@ type GatewayModelEfforts struct {
 type GatewayModelInput struct {
 	ModelsDev *[]GatewayModelInputKind `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource       `json:"source"`
 	Value  *[]GatewayModelInputKind `json:"value,omitempty"`
 }
@@ -6401,13 +6701,27 @@ type GatewayModelPrice struct {
 	CacheWrite *float64 `json:"cache_write,omitempty"`
 	Input      float64  `json:"input"`
 	Output     float64  `json:"output"`
+
+	// Source Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+	Source GatewayModelPriceSource `json:"source"`
 }
+
+// GatewayModelPriceSettings The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+type GatewayModelPriceSettings struct {
+	CacheRead  *float64 `json:"cache_read,omitempty"`
+	CacheWrite *float64 `json:"cache_write,omitempty"`
+	Input      float64  `json:"input"`
+	Output     float64  `json:"output"`
+}
+
+// GatewayModelPriceSource Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+type GatewayModelPriceSource string
 
 // GatewayModelReasoning defines model for GatewayModelReasoning.
 type GatewayModelReasoning struct {
 	ModelsDev *bool `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 	Value  *bool              `json:"value,omitempty"`
 }
@@ -6418,10 +6732,13 @@ type GatewayModelSettings struct {
 	Efforts       *[]GatewayModelEffort    `json:"efforts,omitempty"`
 	Input         *[]GatewayModelInputKind `json:"input,omitempty"`
 	MaxOutput     *int64                   `json:"max_output,omitempty"`
-	Reasoning     *bool                    `json:"reasoning,omitempty"`
+
+	// Price The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+	Price     *GatewayModelPriceSettings `json:"price,omitempty"`
+	Reasoning *bool                      `json:"reasoning,omitempty"`
 }
 
-// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 type GatewayModelSource string
 
 // GatewayModelTarget defines model for GatewayModelTarget.
@@ -6435,7 +6752,7 @@ type GatewayModelTokens struct {
 	// ModelsDev What models.dev gives, when it gives one.
 	ModelsDev *int64 `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 
 	// Value The number of tokens used; absent when unknown.
@@ -6467,7 +6784,7 @@ type GatewayPerformance struct {
 	Provider  string `json:"provider"`
 	Requests  int64  `json:"requests"`
 
-	// Runtime An account's runtime (claude, codex, antigravity).
+	// Runtime An account's runtime (claude, codex, antigravity, google-ai-ultra).
 	Runtime *string `json:"runtime,omitempty"`
 
 	// SuccessRate The answered share of answered and failed requests, 0 to 1; absent when there is none.
@@ -6530,7 +6847,7 @@ type GatewayRequest struct {
 	// ModelBase The base name of the model asked for when it is an Antigravity effort variant, such as gemini-4-neon for gemini-4-neon-high (issue #2174); absent for any other model.
 	ModelBase *string `json:"model_base,omitempty"`
 
-	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+	// MovedOnReason Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
 	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
 	Outcome       GatewayRequestOutcome `json:"outcome"`
 
@@ -6579,6 +6896,44 @@ type GatewayRequestList struct {
 
 // GatewayRequestSource Who recorded the row (issue #2118): gateway for a request the model gateway served; worker for a turn of a worker that called its model from its node with no gateway between (the native agy worker), whose node reported its consumption when the turn ended. A turn's tokens are consumption summed over the worker's own model calls, not a context's size.
 type GatewayRequestSource string
+
+// GatewayRoleTokens defines model for GatewayRoleTokens.
+type GatewayRoleTokens struct {
+	CacheRead    int64 `json:"cache_read"`
+	CacheWrite1h int64 `json:"cache_write_1h"`
+	CacheWrite5m int64 `json:"cache_write_5m"`
+
+	// CostMicros The recorded cost at the vendor's API price.
+	CostMicros int64 `json:"cost_micros"`
+
+	// Estimated Of those, the requests whose provider reported no tokens, counted from their size.
+	Estimated int64 `json:"estimated"`
+
+	// Input Input tokens neither read from nor written to the cache.
+	Input int64 `json:"input"`
+
+	// Model The model the requests named.
+	Model string `json:"model"`
+
+	// Output Output tokens, reasoning included.
+	Output int64 `json:"output"`
+
+	// Reasoning The part of output the model reasoned with.
+	Reasoning int64 `json:"reasoning"`
+
+	// Reported Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+	Reported int64 `json:"reported"`
+
+	// Requests Requests with tokens.
+	Requests int64 `json:"requests"`
+
+	// Role The Task's profile.
+	Role    string `json:"role"`
+	Runtime string `json:"runtime"`
+
+	// Unpriced Requests the price book had no price for.
+	Unpriced int64 `json:"unpriced"`
+}
 
 // GatewayTaskUsage defines model for GatewayTaskUsage.
 type GatewayTaskUsage struct {
@@ -6655,6 +7010,47 @@ type GatewayTaskUsageList struct {
 
 	// HasMore Older Dispatches or chats of the period follow.
 	HasMore bool `json:"has_more"`
+}
+
+// GatewayTokenAccounting defines model for GatewayTokenAccounting.
+type GatewayTokenAccounting struct {
+	Bots                 []GatewayBotTokens     `json:"bots"`
+	FirstRequestsBots    []GatewayFirstRequests `json:"first_requests_bots"`
+	FirstRequestsWorkers []GatewayFirstRequests `json:"first_requests_workers"`
+	Roles                []GatewayRoleTokens    `json:"roles"`
+	Since                time.Time              `json:"since"`
+	Until                time.Time              `json:"until"`
+}
+
+// GatewayTokenClasses A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read + cache_write_5m + cache_write_1h.
+type GatewayTokenClasses struct {
+	CacheRead    int64 `json:"cache_read"`
+	CacheWrite1h int64 `json:"cache_write_1h"`
+	CacheWrite5m int64 `json:"cache_write_5m"`
+
+	// CostMicros The recorded cost at the vendor's API price.
+	CostMicros int64 `json:"cost_micros"`
+
+	// Estimated Of those, the requests whose provider reported no tokens, counted from their size.
+	Estimated int64 `json:"estimated"`
+
+	// Input Input tokens neither read from nor written to the cache.
+	Input int64 `json:"input"`
+
+	// Output Output tokens, reasoning included.
+	Output int64 `json:"output"`
+
+	// Reasoning The part of output the model reasoned with.
+	Reasoning int64 `json:"reasoning"`
+
+	// Reported Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+	Reported int64 `json:"reported"`
+
+	// Requests Requests with tokens.
+	Requests int64 `json:"requests"`
+
+	// Unpriced Requests the price book had no price for.
+	Unpriced int64 `json:"unpriced"`
 }
 
 // GatewayTool A tool that can be configured from the Connect a tool button on Gateway keys.
@@ -6769,7 +7165,7 @@ type GatewayUsageGroup struct {
 	// Name The model's or the key's name, or the account's label; empty for an account since removed.
 	Name string `json:"name"`
 
-	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+	// Runtime An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
 	Runtime *string `json:"runtime,omitempty"`
 }
 
@@ -8109,10 +8505,6 @@ type MeetingWordsUpdate struct {
 
 // Memory A memory, one shape for a Bot's, a profile's and the one about the owner (issue #1336): a Bot's is kept on the Bot, a profile's in the notes store, beside the notes each has.
 type Memory struct {
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *string `json:"agent,omitempty"`
-
 	// Bot The id of the Bot whose memory it is.
 	Bot *string `json:"bot,omitempty"`
 
@@ -8535,6 +8927,9 @@ type NewNode struct {
 	MaxDispatches *int   `json:"max_dispatches,omitempty"`
 	Name          string `json:"name"`
 
+	// NamedOnly The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+	NamedOnly *bool `json:"named_only,omitempty"`
+
 	// Provider A machine provider's name. With it a machine is created at the provider; left out, the owner installs the node on a machine of their own.
 	Provider *string `json:"provider,omitempty"`
 
@@ -8547,6 +8942,12 @@ type NewNode struct {
 
 // NewNodeDevice With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
 type NewNodeDevice string
+
+// NewNodeToken defines model for NewNodeToken.
+type NewNodeToken struct {
+	// Name What the token is for, as `hypomnema nodes token list` shows it.
+	Name string `json:"name"`
+}
 
 // NewPushSubscription defines model for NewPushSubscription.
 type NewPushSubscription struct {
@@ -8570,8 +8971,14 @@ type NewRepo struct {
 	// Connection The label of a Connection of the repository's host.
 	Connection *string `json:"connection,omitempty"`
 
+	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+	MergeOutsideOnCorrect *bool `json:"merge_outside_on_correct,omitempty"`
+
 	// Repo owner/name on GitHub, or the URL of a repository on a known host.
 	Repo string `json:"repo"`
+
+	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+	ReviewStatus *bool `json:"review_status,omitempty"`
 
 	// SshHostKey The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
 	SshHostKey *string `json:"ssh_host_key,omitempty"`
@@ -8638,6 +9045,9 @@ type NewTask struct {
 
 	// Model The model instead of the profile's, named with its provider as <provider>/<model>, such as opencode-go/deepseek-v4-pro (issue #1002); a name without its provider is refused.
 	Model *string `json:"model,omitempty"`
+
+	// Node The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs on any node that is not named_only. Refused when no node has that id or name.
+	Node *string `json:"node,omitempty"`
 
 	// PrBase With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the Run's base.
 	PrBase *NewTaskPrBase `json:"pr_base,omitempty"`
@@ -8737,6 +9147,12 @@ type NewWhatsAppChannelPerson struct {
 	Who string `json:"who"`
 }
 
+// NewZaloChannelPerson defines model for NewZaloChannelPerson.
+type NewZaloChannelPerson struct {
+	// Who Their Zalo user id, which the bot tells them when they write to it.
+	Who string `json:"who"`
+}
+
 // Node defines model for Node.
 type Node struct {
 	// Active Its Dispatches that have not settled.
@@ -8769,6 +9185,9 @@ type Node struct {
 	MemoryLimit *NodeMemoryLimit `json:"memory_limit,omitempty"`
 	Name        string           `json:"name"`
 
+	// NamedOnly The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however free it is.
+	NamedOnly bool `json:"named_only"`
+
 	// Requested An amount of CPU and memory (issue
 	Requested Resources `json:"requested"`
 
@@ -8790,9 +9209,14 @@ type Node struct {
 	Terminal *bool `json:"terminal,omitempty"`
 
 	// Tools What the node has of the tools the control plane told it to have, such as gws for Google. Absent for a node that has not said.
-	Tools         *[]NodeTool `json:"tools,omitempty"`
-	UnavailableAt *time.Time  `json:"unavailable_at,omitempty"`
-	WorktreeRoot  *string     `json:"worktree_root,omitempty"`
+	Tools *[]NodeTool `json:"tools,omitempty"`
+
+	// UnavailableAt When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+	UnavailableAt *time.Time `json:"unavailable_at,omitempty"`
+
+	// UnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+	UnavailableReason *NodeUnavailableReason `json:"unavailable_reason,omitempty"`
+	WorktreeRoot      *string                `json:"worktree_root,omitempty"`
 }
 
 // NodeDevice The device the node said at its last connect that it holds, as its own configuration names it. Left out for a node that holds none.
@@ -8801,11 +9225,17 @@ type NodeDevice string
 // NodeStatus defines model for Node.Status.
 type NodeStatus string
 
+// NodeUnavailableReason Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+type NodeUnavailableReason string
+
 // NodeChange What changes of a node; what is left out stays.
 type NodeChange struct {
 	// MaxDispatches The node's optional cap on the Dispatches it runs at once (issues #660, #731); 0 for none. The next scheduling pass places by it; Dispatches it already runs over a lower number go on.
 	MaxDispatches *int    `json:"max_dispatches,omitempty"`
 	Name          *string `json:"name,omitempty"`
+
+	// NamedOnly Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries, hand-offs and recovery never go there. What it runs goes on.
+	NamedOnly *bool `json:"named_only,omitempty"`
 
 	// Reserved An amount of CPU and memory (issue
 	Reserved *Resources `json:"reserved,omitempty"`
@@ -8891,6 +9321,12 @@ type NodeStats struct {
 	// Load1 The one-minute load average; zero where the system has none.
 	Load1           float32 `json:"load1"`
 	MemoryUsedBytes int64   `json:"memory_used_bytes"`
+
+	// OthersCpuPercent The share of all CPUs the machine's processes other than its Hypomnema workers use, 0 to 100: the CPU in use less what the workers' slice used (issue #2287). Left out for a node that does not measure its workers.
+	OthersCpuPercent *float32 `json:"others_cpu_percent,omitempty"`
+
+	// OthersMemoryBytes The memory the machine's processes other than its Hypomnema workers use: the memory in use less the workers' slice's, never below 0 (issue #2287). Left out for a node that does not measure its workers.
+	OthersMemoryBytes *int64 `json:"others_memory_bytes,omitempty"`
 }
 
 // NodeSystem What the node said about itself at its last connect. A field it could not find is left out.
@@ -8977,10 +9413,6 @@ type Profile struct {
 	// Fallbacks Ordered models, each provider/model, tried in turn when the agent's own model cannot be served now, as OpenClaw's model fallbacks (src/config/zod-schema.agent-model.ts). A Bot's are served by the gateway, tried when the inherited model's last target refuses with a cooling code that moves on (usage_limit, rate_limit, billing, auth, overloaded) or its accounts all rest; a Profile's run on its own runtime.
 	Fallbacks []string `json:"fallbacks"`
 
-	// Instruction The profile's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Instruction *string `json:"instruction,omitempty"`
-
 	// Instructions What the agent is and how it works, written by the owner; it follows the runtime's built-in instructions. A Bot's was its persona and a Profile's its instruction until 2026-11-28.
 	Instructions string `json:"instructions"`
 
@@ -9042,10 +9474,6 @@ type ProfileOwn struct {
 	// Description What the profile is for; empty for versions applied before descriptions.
 	Description string `json:"description"`
 
-	// Instruction The profile's instructions under their name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Instruction *string `json:"instruction,omitempty"`
-
 	// MemoryLimitBytes The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, none of its own: only its node's limit for all its workers.
 	MemoryLimitBytes *int64 `json:"memory_limit_bytes,omitempty"`
 
@@ -9076,6 +9504,9 @@ type Provider struct {
 	// CustomHeaders Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
 	CustomHeaders *map[string]string `json:"custom_headers,omitempty"`
 
+	// Free The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every model it serves at 0, unless the model sets its own price.
+	Free bool `json:"free"`
+
 	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
 	HiddenModels []string     `json:"hidden_models"`
 	Kind         ProviderKind `json:"kind"`
@@ -9090,6 +9521,11 @@ type ProviderApiType string
 
 // ProviderKind defines model for Provider.Kind.
 type ProviderKind string
+
+// ProviderFree defines model for ProviderFree.
+type ProviderFree struct {
+	Free bool `json:"free"`
+}
 
 // ProviderList defines model for ProviderList.
 type ProviderList struct {
@@ -9245,8 +9681,14 @@ type Repo struct {
 	Connection *string   `json:"connection,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Host       string    `json:"host"`
-	Name       string    `json:"name"`
-	Path       string    `json:"path"`
+
+	// MergeOutsideOnCorrect Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
+	MergeOutsideOnCorrect bool   `json:"merge_outside_on_correct"`
+	Name                  string `json:"name"`
+	Path                  string `json:"path"`
+
+	// ReviewStatus Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+	ReviewStatus bool `json:"review_status"`
 
 	// SshHostKey The SSH host's public keys the owner confirmed, one "<type> <base64>" a line; nodes trust the host under them alone.
 	SshHostKey *string `json:"ssh_host_key,omitempty"`
@@ -9374,7 +9816,7 @@ type Routine struct {
 	CreatedBy string  `json:"created_by"`
 	Cron      *string `json:"cron,omitempty"`
 
-	// Deliver Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+	// Deliver Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>, or zalo-channel:<channel>:<chat id> from the bot of a Zalo Channel of the Routine's Bot (issue #2267); absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
 	Deliver *[]string `json:"deliver,omitempty"`
 
 	// DeliverApproved The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and when, has not changed since. When false, nothing is delivered until he sets it again.
@@ -9411,6 +9853,9 @@ type Routine struct {
 
 	// ScriptText What the script's file holds.
 	ScriptText *string `json:"script_text,omitempty"`
+
+	// Secrets The names of the vault secrets the owner granted the Routine's script (issue #2422), which it gets as HYPOMNEMA_SECRET_<NAME> environment variables at each run; never a value. Absent for none. A change of the script by anyone but the owner clears them.
+	Secrets *[]string `json:"secrets,omitempty"`
 
 	// Sentence One sentence that restates the schedule and the work.
 	Sentence string `json:"sentence"`
@@ -9649,7 +10094,10 @@ type RoutineSettings struct {
 	// Script A file name, never a path or a command line. With a prompt, the script runs first: when it prints nothing, or its last line is {"wakeAgent": false}, the run ends succeeded with no chat; otherwise the Bot is woken with what it printed before the prompt.
 	Script     *string `json:"script,omitempty"`
 	ScriptText *string `json:"script_text,omitempty"`
-	Summary    *string `json:"summary,omitempty"`
+
+	// Secrets Only the owner may set this field (issue #2422). The names of the vault secrets a script Routine's script gets as environment variables at each run; an item may join several with commas. An empty list, or none alone, grants none. Absent keeps what the Routine has.
+	Secrets *[]string `json:"secrets,omitempty"`
+	Summary *string   `json:"summary,omitempty"`
 
 	// TimeoutSeconds How long a script, or a prompt's check, may run; 600 when absent. A prompt run works for at most an hour.
 	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
@@ -9824,6 +10272,12 @@ type SecretRead struct {
 	DispatchId string `json:"dispatch_id"`
 	Id         int64  `json:"id"`
 
+	// RoutineId The Routine whose script it was given to; absent otherwise.
+	RoutineId *string `json:"routine_id,omitempty"`
+
+	// RoutineRunId The run of that Routine it was read for; absent otherwise.
+	RoutineRunId *string `json:"routine_run_id,omitempty"`
+
 	// RunId The Run of the Dispatch that read it; empty otherwise.
 	RunId  string `json:"run_id"`
 	Secret string `json:"secret"`
@@ -9831,7 +10285,7 @@ type SecretRead struct {
 	// TokenId The owner's token or session, the Bot's pi, the Dispatch, or "host".
 	TokenId string `json:"token_id"`
 
-	// Tool Read through the agents' secret tool; its value is masked from then on.
+	// Tool Read through the agents' secret tool, or for a Routine's script; its value is masked from then on.
 	Tool bool `json:"tool"`
 }
 
@@ -10183,16 +10637,22 @@ type SpeakerSuggestion struct {
 	Track MeetingTrack `json:"track"`
 }
 
-// StudioItem A take or a video as the Studio's card shows it (issue
+// StudioItem A take, a video or a generated video as the Studio's card shows it (issue #818, row 12; issue #2474, row 7).
 type StudioItem struct {
-	// Bot The agent that filmed the take
-	Bot       string         `json:"bot"`
-	CreatedAt time.Time      `json:"created_at"`
-	Id        string         `json:"id"`
-	Kind      StudioItemKind `json:"kind"`
+	// Bot The agent that filmed the take, as the logs name agents; for a generated video, the Bot that asked by its name (its id once it is deleted), or owner.
+	Bot       string    `json:"bot"`
+	CreatedAt time.Time `json:"created_at"`
 
-	// LengthMs A take's length; a video's latest revision's, 0 until made.
+	// Error Why a generated video failed.
+	Error *string        `json:"error,omitempty"`
+	Id    string         `json:"id"`
+	Kind  StudioItemKind `json:"kind"`
+
+	// LengthMs A take's length; a video's latest revision's, 0 until made; a generated video's as its provider made it, 0 until made.
 	LengthMs int64 `json:"length_ms"`
+
+	// Model A generated video's model: a model's name or an Ark endpoint id.
+	Model *string `json:"model,omitempty"`
 
 	// Rev A video's latest revision.
 	Rev *int `json:"rev,omitempty"`
@@ -10200,15 +10660,20 @@ type StudioItem struct {
 	// Source Where a take, or a video's take, was filmed (issue #1189); absent for a video whose take is gone.
 	Source *StudioItemSource `json:"source,omitempty"`
 
-	// State A take's state, or the state of a video's latest revision.
+	// State A take's state, the state of a video's latest revision, or a generated video's (queued, running, succeeded, failed).
 	State string `json:"state"`
 
 	// Take A video's take.
 	Take *string `json:"take,omitempty"`
 
-	// Thumbnail Where its first frame is read, under /api/v1/ (owner only): an available take's, or the latest made revision's of a video. Absent while there is none.
+	// Thumbnail Where its first frame is read, under /api/v1/: an available take's or the latest made revision's of a video (owner only), or a generated video's once made. Absent while there is none.
 	Thumbnail *string `json:"thumbnail,omitempty"`
-	Title     string  `json:"title"`
+
+	// Title A take's or a video's title; a generated video's prompt.
+	Title string `json:"title"`
+
+	// Tokens The tokens a generated video's provider billed, once it ended.
+	Tokens *int64 `json:"tokens,omitempty"`
 }
 
 // StudioItemKind defines model for StudioItem.Kind.
@@ -10438,6 +10903,9 @@ type Task struct {
 	Kind         TaskKind   `json:"kind"`
 	Model        *string    `json:"model,omitempty"`
 
+	// NodeId The node the Task names and runs only on (issue
+	NodeId *string `json:"node_id,omitempty"`
+
 	// NotBefore No new Dispatch starts before it (a back-off or a rate limit).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Position  int        `json:"position"`
@@ -10458,7 +10926,7 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -10533,6 +11001,9 @@ type TaskDetail struct {
 	LatestDispatch *Dispatch   `json:"latest_dispatch,omitempty"`
 	Model          *string     `json:"model,omitempty"`
 
+	// NodeId The node the Task names and runs only on (issue
+	NodeId *string `json:"node_id,omitempty"`
+
 	// NotBefore No new Dispatch starts before it (a back-off or a rate limit).
 	NotBefore *time.Time `json:"not_before,omitempty"`
 	Position  int        `json:"position"`
@@ -10557,7 +11028,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -11226,6 +11697,131 @@ type VideoFrameInput struct {
 	Shadow *bool `json:"shadow,omitempty"`
 }
 
+// VideoGeneration defines model for VideoGeneration.
+type VideoGeneration struct {
+	Audio *bool `json:"audio,omitempty"`
+
+	// ChatId The chat that asked.
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// CompletionTokens What the provider billed.
+	CompletionTokens int64 `json:"completion_tokens"`
+
+	// CostUsd What the tokens billed cost in dollars, where the model's price is known.
+	CostUsd   *float64  `json:"cost_usd,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Duration The seconds asked for.
+	Duration *int `json:"duration,omitempty"`
+
+	// Error Why it failed; while it is open, why the last poll failed.
+	Error *string `json:"error,omitempty"`
+
+	// ExpiresAt When the provider gives it up.
+	ExpiresAt  time.Time  `json:"expires_at"`
+	FileBytes  int64      `json:"file_bytes"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Id         string     `json:"id"`
+
+	// Images The reference images sent, without their bytes.
+	Images []VideoGenerationImage `json:"images"`
+
+	// Model The model asked
+	Model string `json:"model"`
+
+	// PollFailures The polls that failed in a row; at 20 it fails.
+	PollFailures int           `json:"poll_failures"`
+	Prompt       string        `json:"prompt"`
+	Provider     VideoProvider `json:"provider"`
+
+	// Ratio The ratio asked for.
+	Ratio *string `json:"ratio,omitempty"`
+
+	// RequestedBy The owner
+	RequestedBy string `json:"requested_by"`
+
+	// RequestedSeed The seed asked for; absent for a random one.
+	RequestedSeed *int64 `json:"requested_seed,omitempty"`
+
+	// Resolution The resolution asked for.
+	Resolution *string `json:"resolution,omitempty"`
+
+	// Seed The seed the provider made it with.
+	Seed  *int64               `json:"seed,omitempty"`
+	State VideoGenerationState `json:"state"`
+
+	// TaskId The provider's task.
+	TaskId string `json:"task_id"`
+
+	// Thumbnail Whether it has a thumbnail.
+	Thumbnail       bool      `json:"thumbnail"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	VideoRatio      *string   `json:"video_ratio,omitempty"`
+	VideoResolution *string   `json:"video_resolution,omitempty"`
+
+	// VideoSeconds The video's length
+	VideoSeconds *int `json:"video_seconds,omitempty"`
+}
+
+// VideoGenerationState defines model for VideoGeneration.State.
+type VideoGenerationState string
+
+// VideoGenerationImage defines model for VideoGenerationImage.
+type VideoGenerationImage struct {
+	Bytes    int    `json:"bytes"`
+	MimeType string `json:"mime_type"`
+
+	// Role first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+	Role VideoImageRole `json:"role"`
+}
+
+// VideoGenerationRequest defines model for VideoGenerationRequest.
+type VideoGenerationRequest struct {
+	// Audio Whether it has a sound track; the model's default when left out.
+	Audio *bool `json:"audio,omitempty"`
+
+	// Duration The seconds asked for; the model's default when left out.
+	Duration   *int               `json:"duration,omitempty"`
+	Images     *[]VideoImageInput `json:"images,omitempty"`
+	Prompt     string             `json:"prompt"`
+	Provider   *VideoProvider     `json:"provider,omitempty"`
+	Ratio      *VideoRatio        `json:"ratio,omitempty"`
+	Resolution *VideoResolution   `json:"resolution,omitempty"`
+
+	// Seed The same seed and request make the same video; a random one when left out.
+	Seed *int64 `json:"seed,omitempty"`
+}
+
+// VideoImageInput defines model for VideoImageInput.
+type VideoImageInput struct {
+	// Data The image's bytes, base64, at most 10 MB.
+	Data []byte `json:"data"`
+
+	// MimeType Read from the bytes when left out.
+	MimeType *string `json:"mime_type,omitempty"`
+
+	// Role first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+	Role VideoImageRole `json:"role"`
+}
+
+// VideoImageRole first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+type VideoImageRole string
+
+// VideoKey defines model for VideoKey.
+type VideoKey struct {
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
+	// Name The vault secret that holds the key.
+	Name string `json:"name"`
+}
+
+// VideoKeyAdded defines model for VideoKeyAdded.
+type VideoKeyAdded struct {
+	// Name The vault secret the key is kept under.
+	Name  string         `json:"name"`
+	Video VideoProviders `json:"video"`
+}
+
 // VideoList defines model for VideoList.
 type VideoList struct {
 	Data []Video `json:"data"`
@@ -11303,6 +11899,37 @@ type VideoMake struct {
 	Voice *string `json:"voice,omitempty"`
 }
 
+// VideoModelCapabilities What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+type VideoModelCapabilities struct {
+	// Audio Whether it makes a sound track.
+	Audio bool `json:"audio"`
+
+	// FirstFrame Whether it starts from an image.
+	FirstFrame bool `json:"first_frame"`
+
+	// FrameRatios The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
+	FrameRatios []VideoRatio `json:"frame_ratios"`
+	Known       bool         `json:"known"`
+	MaxDuration int          `json:"max_duration"`
+	MinDuration int          `json:"min_duration"`
+
+	// Name The model's name for people, such as Seedance 2.5; the model when unknown.
+	Name string `json:"name"`
+
+	// Prices Dollars a million output tokens cost at each resolution, where the price is known; a second of video is width × height × 24 / 1024 tokens.
+	Prices      []VideoPrice      `json:"prices"`
+	Ratios      []VideoRatio      `json:"ratios"`
+	Resolutions []VideoResolution `json:"resolutions"`
+
+	// Seed Whether it takes a seed.
+	Seed bool `json:"seed"`
+}
+
+// VideoModelChoice defines model for VideoModelChoice.
+type VideoModelChoice struct {
+	Model string `json:"model"`
+}
+
 // VideoMusic The music a revision is made with, as a snapshot of the track when it was chosen; absent: none. A track taken from the default or another revision that was deleted is none, with fell_back_from.
 type VideoMusic struct {
 	// FellBackFrom A track a look named.
@@ -11359,6 +11986,16 @@ type VideoMusicTrack struct {
 	Name    string `json:"name"`
 }
 
+// VideoNewKey defines model for VideoNewKey.
+type VideoNewKey struct {
+	Key *string `json:"key,omitempty"`
+}
+
+// VideoOrder defines model for VideoOrder.
+type VideoOrder struct {
+	Providers []VideoProvider `json:"providers"`
+}
+
 // VideoPreset defines model for VideoPreset.
 type VideoPreset struct {
 	Id string `json:"id"`
@@ -11392,11 +12029,62 @@ type VideoPreview struct {
 // VideoPreviewCard A card of the look to draw in place of the take's picture, as the video shows it between its fades; absent: the picture. A look without that card is refused with conflict. Send in look.cards only the card shown: the contract checks every card sent, so another card without its title yet is refused (400) before the sample is drawn, and the sample draws the card shown alone.
 type VideoPreviewCard string
 
+// VideoPrice defines model for VideoPrice.
+type VideoPrice struct {
+	Resolution          VideoResolution `json:"resolution"`
+	UsdPerMillionTokens float64         `json:"usd_per_million_tokens"`
+}
+
 // VideoProgress While a revision is voiced, composed or captioned: how many of its scenes that stage has done, as aidemo's job status counts them. Absent in any other state.
 type VideoProgress struct {
 	ScenesDone  int `json:"scenes_done"`
 	ScenesTotal int `json:"scenes_total"`
 }
+
+// VideoProvider defines model for VideoProvider.
+type VideoProvider string
+
+// VideoProviderChange defines model for VideoProviderChange.
+type VideoProviderChange struct {
+	On bool `json:"on"`
+}
+
+// VideoProviderLink defines model for VideoProviderLink.
+type VideoProviderLink struct {
+	// Capabilities What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+	Capabilities VideoModelCapabilities `json:"capabilities"`
+
+	// DefaultModel The model it is asked with when the owner set none.
+	DefaultModel string `json:"default_model"`
+
+	// Keys Its keys, in the order a request asks them now.
+	Keys []VideoKey `json:"keys"`
+
+	// Model The model it is asked with, a model's name or an Ark endpoint id (ep-…): the owner's choice, else the default.
+	Model string `json:"model"`
+
+	// On The owner's switch for the provider.
+	On       bool          `json:"on"`
+	Provider VideoProvider `json:"provider"`
+
+	// State ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+	State VideoProviderLinkState `json:"state"`
+}
+
+// VideoProviderLinkState ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+type VideoProviderLinkState string
+
+// VideoProviders defines model for VideoProviders.
+type VideoProviders struct {
+	// Providers The video providers, in the order a request that names none asks them.
+	Providers []VideoProviderLink `json:"providers"`
+}
+
+// VideoRatio defines model for VideoRatio.
+type VideoRatio string
+
+// VideoResolution defines model for VideoResolution.
+type VideoResolution string
 
 // VideoRevision One make of the video, never changed once made: queued, then voicing, composing and captioning (skipped without captions) as the runner makes it, then review; approved or changes_requested by the owner; failed at a stage with its cause, interrupted when the control plane stopped while it was made.
 type VideoRevision struct {
@@ -11706,7 +12394,7 @@ type WhatsAppChannel struct {
 	// LastError Why the last attempt to connect failed.
 	LastError *string `json:"last_error,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode WhatsAppChannelMode `json:"mode"`
 
 	// Name The Channel's name.
@@ -11766,7 +12454,7 @@ type WhatsAppChannelList struct {
 	Data []WhatsAppChannel `json:"data"`
 }
 
-// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+// WhatsAppChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 type WhatsAppChannelMode string
 
 // WhatsAppChannelPerson defines model for WhatsAppChannelPerson.
@@ -11786,7 +12474,7 @@ type WhatsAppChannelSettings struct {
 	Bot     *string `json:"bot,omitempty"`
 	Enabled *bool   `json:"enabled,omitempty"`
 
-	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
 	Mode *WhatsAppChannelMode `json:"mode,omitempty"`
 
 	// Owner The owner's own WhatsApp number, with its country code; needed to link a new Channel.
@@ -11976,6 +12664,105 @@ type WorkspaceWrite struct {
 	Path         string  `json:"path"`
 }
 
+// ZaloChannel A Zalo Channel as the owner set it up, and whether it is connected: a bot of the Zalo Bot Platform, never the owner's own Zalo.
+type ZaloChannel struct {
+	// Bot The id of the Bot a chat opened through the Channel talks with.
+	Bot string `json:"bot"`
+
+	// BotId The Zalo bot's id
+	BotId string `json:"bot_id"`
+
+	// Connected Whether the bot's updates are being taken.
+	Connected bool `json:"connected"`
+
+	// ConnectedBotId The bot the connection was opened as, when the Channel's token was changed since: the control plane must start again to use the new one.
+	ConnectedBotId *string   `json:"connected_bot_id,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+
+	// Enabled Whether the Channel takes messages.
+	Enabled bool `json:"enabled"`
+
+	// Groups The Zalo groups someone named the bot in, the most recently asked first.
+	Groups []ZaloChannelGroup `json:"groups"`
+
+	// LastError Why the last attempt to connect failed.
+	LastError *string `json:"last_error,omitempty"`
+
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the bot. In a group that is on, the same choice applies to each member.
+	Mode ZaloChannelMode `json:"mode"`
+
+	// Name The Channel's name.
+	Name string `json:"name"`
+
+	// Owner The owner's Zalo user id, by which his messages are known; empty until he names it.
+	Owner     string              `json:"owner"`
+	People    []ZaloChannelPerson `json:"people"`
+	UpdatedAt time.Time           `json:"updated_at"`
+
+	// WebLink Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group never has one.
+	WebLink bool `json:"web_link"`
+
+	// Webhook Whether updates come by a webhook at the control plane's public address; false: by polling, as the control plane has no public address.
+	Webhook bool `json:"webhook"`
+}
+
+// ZaloChannelGroup A Zalo group someone named the Channel's bot in; Zalo's Bot API lists no groups.
+type ZaloChannelGroup struct {
+	// AskedAt When someone last asked the bot in the group; absent when nobody has.
+	AskedAt *time.Time `json:"asked_at,omitempty"`
+
+	// ChatId The group's id at Zalo.
+	ChatId    string    `json:"chat_id"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Enabled Whether the bot answers in the group. A group is off until the owner switches it on.
+	Enabled bool `json:"enabled"`
+
+	// Name The group's name; empty
+	Name string `json:"name"`
+}
+
+// ZaloChannelGroupSettings defines model for ZaloChannelGroupSettings.
+type ZaloChannelGroupSettings struct {
+	Enabled bool `json:"enabled"`
+}
+
+// ZaloChannelList defines model for ZaloChannelList.
+type ZaloChannelList struct {
+	Data []ZaloChannel `json:"data"`
+}
+
+// ZaloChannelMode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the bot. In a group that is on, the same choice applies to each member.
+type ZaloChannelMode string
+
+// ZaloChannelPerson defines model for ZaloChannelPerson.
+type ZaloChannelPerson struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Name Their name as their messages gave it; empty when none was seen.
+	Name string `json:"name"`
+
+	// UserId Their Zalo user id.
+	UserId string `json:"user_id"`
+}
+
+// ZaloChannelSettings defines model for ZaloChannelSettings.
+type ZaloChannelSettings struct {
+	// Bot The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+	Bot     *string `json:"bot,omitempty"`
+	Enabled *bool   `json:"enabled,omitempty"`
+
+	// Mode Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the bot. In a group that is on, the same choice applies to each member.
+	Mode *ZaloChannelMode `json:"mode,omitempty"`
+
+	// Owner The owner's Zalo user id, which the bot tells him when he writes to it.
+	Owner *string `json:"owner,omitempty"`
+
+	// Token The bot's token from Zalo Bot Creator; needed for a new Channel.
+	Token   *string `json:"token,omitempty"`
+	WebLink *bool   `json:"web_link,omitempty"`
+}
+
 // AccountID defines model for AccountID.
 type AccountID = string
 
@@ -12009,6 +12796,9 @@ type ConnectionLabel = string
 // DepartmentID defines model for DepartmentID.
 type DepartmentID = string
 
+// GenerationID defines model for GenerationID.
+type GenerationID = string
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
@@ -12023,9 +12813,6 @@ type MCPAppID = string
 
 // MeetingID defines model for MeetingID.
 type MeetingID = string
-
-// MemoryOfAgent defines model for MemoryOfAgent.
-type MemoryOfAgent = string
 
 // MemoryOfBot defines model for MemoryOfBot.
 type MemoryOfBot = string
@@ -12371,6 +13158,14 @@ type ListGatewayUsageTasksParams struct {
 // ListGatewayUsageTasksParamsPeriod defines parameters for ListGatewayUsageTasks.
 type ListGatewayUsageTasksParamsPeriod string
 
+// GetGatewayTokenAccountingParams defines parameters for GetGatewayTokenAccounting.
+type GetGatewayTokenAccountingParams struct {
+	Period GetGatewayTokenAccountingParamsPeriod `form:"period" json:"period"`
+}
+
+// GetGatewayTokenAccountingParamsPeriod defines parameters for GetGatewayTokenAccounting.
+type GetGatewayTokenAccountingParamsPeriod string
+
 // ListTodosParams defines parameters for ListTodos.
 type ListTodosParams struct {
 	// State Only these states.
@@ -12551,10 +13346,6 @@ type ListMemoryNotesParams struct {
 
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
-
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
 }
 
 // DeleteMemoryNoteParams defines parameters for DeleteMemoryNote.
@@ -12564,10 +13355,6 @@ type DeleteMemoryNoteParams struct {
 
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
-
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
 
 	// Path The note's path, under /memories.
 	Path string `form:"path" json:"path"`
@@ -12581,10 +13368,6 @@ type GetMemoryNoteParams struct {
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
 
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
-
 	// Path The note's path, under /memories.
 	Path string `form:"path" json:"path"`
 }
@@ -12596,10 +13379,6 @@ type PutMemoryNoteParams struct {
 
 	// Profile A profile's memory, by its name; give this or bot.
 	Profile *MemoryOfProfile `form:"profile,omitempty" json:"profile,omitempty"`
-
-	// Agent The profile under its name until 2026-11-28 (issue
-	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
-	Agent *MemoryOfAgent `form:"agent,omitempty" json:"agent,omitempty"`
 
 	// Path The note's path, under /memories.
 	Path string `form:"path" json:"path"`
@@ -12712,10 +13491,10 @@ type SearchSkillsParams struct {
 type ListStudioItemsParams struct {
 	Kind *ListStudioItemsParamsKind `form:"kind,omitempty" json:"kind,omitempty"`
 
-	// State A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made), review (a revision awaiting review), approved, or failed (a take or revision that failed, and a revision changes were asked of).
+	// State A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made; a generated video queued or running at its provider), review (a revision awaiting review), approved, or failed (a take, revision or generated video that failed, and a revision changes were asked of).
 	State *ListStudioItemsParamsState `form:"state,omitempty" json:"state,omitempty"`
 
-	// Q Words the title or the Bot's name holds, in any case.
+	// Q Words the title (a generated video's prompt) or the Bot's name holds, in any case.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// Cursor The next_cursor of the previous page.
@@ -12765,6 +13544,11 @@ type GetTaskDiffParams struct {
 
 	// MaxBytes Maximum unified patch bytes to return before truncating.
 	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+}
+
+// ReadVideoGenerationFileParams defines parameters for ReadVideoGenerationFile.
+type ReadVideoGenerationFileParams struct {
+	Range *string `json:"Range,omitempty"`
 }
 
 // MakeVideoParams defines parameters for MakeVideo.
@@ -12887,6 +13671,15 @@ type BeginWhatsAppChannelLinkJSONRequestBody = WhatsAppChannelSettings
 
 // AddWhatsAppChannelPersonJSONRequestBody defines body for AddWhatsAppChannelPerson for application/json ContentType.
 type AddWhatsAppChannelPersonJSONRequestBody = NewWhatsAppChannelPerson
+
+// PutZaloChannelJSONRequestBody defines body for PutZaloChannel for application/json ContentType.
+type PutZaloChannelJSONRequestBody = ZaloChannelSettings
+
+// SetZaloChannelGroupJSONRequestBody defines body for SetZaloChannelGroup for application/json ContentType.
+type SetZaloChannelGroupJSONRequestBody = ZaloChannelGroupSettings
+
+// AddZaloChannelPersonJSONRequestBody defines body for AddZaloChannelPerson for application/json ContentType.
+type AddZaloChannelPersonJSONRequestBody = NewZaloChannelPerson
 
 // CreateChatJSONRequestBody defines body for CreateChat for application/json ContentType.
 type CreateChatJSONRequestBody = NewChat
@@ -13013,6 +13806,18 @@ type CheckMuseSignInJSONRequestBody = MuseSignInCheck
 
 // SetMuseToolsJSONRequestBody defines body for SetMuseTools for application/json ContentType.
 type SetMuseToolsJSONRequestBody = MuseSwitch
+
+// SetVideoOrderJSONRequestBody defines body for SetVideoOrder for application/json ContentType.
+type SetVideoOrderJSONRequestBody = VideoOrder
+
+// SetVideoProviderJSONRequestBody defines body for SetVideoProvider for application/json ContentType.
+type SetVideoProviderJSONRequestBody = VideoProviderChange
+
+// AddVideoKeyJSONRequestBody defines body for AddVideoKey for application/json ContentType.
+type AddVideoKeyJSONRequestBody = VideoNewKey
+
+// SetVideoModelJSONRequestBody defines body for SetVideoModel for application/json ContentType.
+type SetVideoModelJSONRequestBody = VideoModelChoice
 
 // SetWebSearchOrderJSONRequestBody defines body for SetWebSearchOrder for application/json ContentType.
 type SetWebSearchOrderJSONRequestBody = WebSearchOrder
@@ -13155,6 +13960,9 @@ type UpdateNodeJSONRequestBody = NodeChange
 // OpenNodeTerminalJSONRequestBody defines body for OpenNodeTerminal for application/json ContentType.
 type OpenNodeTerminalJSONRequestBody = NewTerminal
 
+// CreateNodeTokenJSONRequestBody defines body for CreateNodeToken for application/json ContentType.
+type CreateNodeTokenJSONRequestBody = NewNodeToken
+
 // ChangeOwnerMemoryJSONRequestBody defines body for ChangeOwnerMemory for application/json ContentType.
 type ChangeOwnerMemoryJSONRequestBody = MemoryChange
 
@@ -13175,6 +13983,9 @@ type ValidateProviderJSONRequestBody = ValidateProviderRequest
 
 // ApplyProviderJSONRequestBody defines body for ApplyProvider for application/json ContentType.
 type ApplyProviderJSONRequestBody = Source
+
+// SetProviderFreeJSONRequestBody defines body for SetProviderFree for application/json ContentType.
+type SetProviderFreeJSONRequestBody = ProviderFree
 
 // PutPushSubscriptionJSONRequestBody defines body for PutPushSubscription for application/json ContentType.
 type PutPushSubscriptionJSONRequestBody = NewPushSubscription
@@ -13229,6 +14040,9 @@ type SendTaskMessageJSONRequestBody = SendTaskMessageRequest
 
 // RewindTaskJSONRequestBody defines body for RewindTask for application/json ContentType.
 type RewindTaskJSONRequestBody = RewindTaskRequest
+
+// GenerateVideoJSONRequestBody defines body for GenerateVideo for application/json ContentType.
+type GenerateVideoJSONRequestBody = VideoGenerationRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -14110,20 +14924,6 @@ type ClientInterface interface {
 	// Corresponds with GET /bots/{bot_id}/tools (the `ListBotTools` operationId).
 	ListBotTools(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListBotVersions A Bot's saved settings, newest first
-	//
-	// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-	//
-	// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-	ListBotVersions(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	//
-	// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-	//
-	// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-	RestoreBotVersion(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	//
 	// Corresponds with GET /browser (the `GetBrowser` operationId).
@@ -14323,6 +15123,80 @@ type ClientInterface interface {
 	// Corresponds with DELETE /channels/whatsapp/{channel}/people/{person} (the `RemoveWhatsAppChannelPerson` operationId).
 	RemoveWhatsAppChannelPerson(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListZaloChannels The Zalo Channels, the oldest first; only the owner
+	//
+	// A Zalo Channel is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and named by its token, and who may talk through it (issue #2267). It is never the owner's own Zalo, which is the Integration zalo. A person's direct message to the bot is a message of a chat with the Channel's Bot. A token is never in the answer.
+	//
+	// Corresponds with GET /channels/zalo (the `ListZaloChannels` operationId).
+	ListZaloChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteZaloChannel Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+	//
+	// The chats that were opened through it stay.
+	//
+	// Corresponds with DELETE /channels/zalo/{channel} (the `DeleteZaloChannel` operationId).
+	DeleteZaloChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetZaloChannel A Zalo Channel, who may talk through it and whether it is connected; only the owner
+	//
+	// Corresponds with GET /channels/zalo/{channel} (the `GetZaloChannel` operationId).
+	GetZaloChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutZaloChannelWithBody Set a Zalo Channel up, or change it; only the owner
+	//
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+	PutZaloChannelWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutZaloChannel Set a Zalo Channel up, or change it; only the owner
+	//
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+	PutZaloChannel(ctx context.Context, channel LarkChannelName, body PutZaloChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetZaloChannelGroupWithBody Switch a Zalo group of a Channel on or off; only the owner
+	//
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+	SetZaloChannelGroupWithBody(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetZaloChannelGroup Switch a Zalo group of a Channel on or off; only the owner
+	//
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+	SetZaloChannelGroup(ctx context.Context, channel LarkChannelName, group string, body SetZaloChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddZaloChannelPersonWithBody Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+	AddZaloChannelPersonWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddZaloChannelPerson Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+	AddZaloChannelPerson(ctx context.Context, channel LarkChannelName, body AddZaloChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveZaloChannelPerson Take someone off a Zalo Channel's list; only the owner
+	//
+	// Corresponds with DELETE /channels/zalo/{channel}/people/{person} (the `RemoveZaloChannelPerson` operationId).
+	RemoveZaloChannelPerson(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListChats The owner's chats with the coordinator, the most recently active first
 	//
 	// Corresponds with GET /chats (the `ListChats` operationId).
@@ -14376,18 +15250,18 @@ type ClientInterface interface {
 	// Corresponds with GET /chats/{chat_id} (the `GetChat` operationId).
 	GetChat(ctx context.Context, chatId ChatID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChatWithBody Choose the model and effort the chat runs with
+	// UpdateChatWithBody Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /chats/{chat_id} (the `UpdateChat` operationId).
 	UpdateChatWithBody(ctx context.Context, chatId ChatID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateChat Choose the model and effort the chat runs with
+	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -15339,6 +16213,95 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 	ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	//
+	// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+	//
+	// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+	GetGatewayTokenAccounting(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+	//
+	// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+	//
+	// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+	GetVideoProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoOrderWithBody Set the order a request asks the video providers in; only the owner
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoOrder Set the order a request asks the video providers in; only the owner
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrder(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoProviderWithBody Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProviderWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoProvider Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProvider(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddVideoKeyWithBody Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKeyWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKey(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+	//
+	// A key that is not there is removed already. A video it is making is then read with no key and fails.
+	//
+	// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+	RemoveVideoKey(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoModelWithBody Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModelWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetVideoModel Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModel(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
@@ -16407,14 +17370,14 @@ type ClientInterface interface {
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
 	RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateNodeWithBody Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /nodes/{node_id} (the `UpdateNode` operationId).
 	UpdateNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16464,6 +17427,20 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 	OpenNodeTerminal(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateNodeTokenWithBody One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeToken(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	//
@@ -16640,6 +17617,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
 	DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetProviderFreeWithBody Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFreeWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetProviderFree Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFree(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	//
@@ -17140,9 +18135,9 @@ type ClientInterface interface {
 	// Corresponds with GET /skills/{skill}/revisions/{revision}/files (the `ListSkillFiles` operationId).
 	ListSkillFiles(ctx context.Context, skill SkillName, revision int, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	//
-	// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+	// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 	//
 	// Corresponds with GET /studio/items (the `ListStudioItems` operationId).
 	ListStudioItems(ctx context.Context, params *ListStudioItemsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -17295,6 +18290,41 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /tools (the `ListTools` operationId).
 	ListTools(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateVideoWithBody Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideoWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideo(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetVideoGeneration A generated video's state and what the provider answered
+	//
+	// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+	GetVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+	//
+	// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+	ReadVideoGenerationThumbnail(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadVideoGenerationFile A generated video's MP4, to play or download
+	//
+	// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+	//
+	// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+	ReadVideoGenerationFile(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListVideos The videos made of takes, the newest first, each with its revisions (owner only; issue
 	//
@@ -18803,40 +19833,6 @@ func (c *Client) ListBotTools(ctx context.Context, botId BotID, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// ListBotVersions A Bot's saved settings, newest first
-//
-// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-//
-// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-func (c *Client) ListBotVersions(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListBotVersionsRequest(c.Server, botId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-//
-// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-//
-// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-func (c *Client) RestoreBotVersion(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRestoreBotVersionRequest(c.Server, botId, versionId)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 //
 // Corresponds with GET /browser (the `GetBrowser` operationId).
@@ -19306,6 +20302,180 @@ func (c *Client) RemoveWhatsAppChannelPerson(ctx context.Context, channel LarkCh
 	return c.Client.Do(req)
 }
 
+// ListZaloChannels The Zalo Channels, the oldest first; only the owner
+//
+// A Zalo Channel is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and named by its token, and who may talk through it (issue #2267). It is never the owner's own Zalo, which is the Integration zalo. A person's direct message to the bot is a message of a chat with the Channel's Bot. A token is never in the answer.
+//
+// Corresponds with GET /channels/zalo (the `ListZaloChannels` operationId).
+func (c *Client) ListZaloChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListZaloChannelsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteZaloChannel Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+//
+// The chats that were opened through it stay.
+//
+// Corresponds with DELETE /channels/zalo/{channel} (the `DeleteZaloChannel` operationId).
+func (c *Client) DeleteZaloChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteZaloChannelRequest(c.Server, channel)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetZaloChannel A Zalo Channel, who may talk through it and whether it is connected; only the owner
+//
+// Corresponds with GET /channels/zalo/{channel} (the `GetZaloChannel` operationId).
+func (c *Client) GetZaloChannel(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetZaloChannelRequest(c.Server, channel)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutZaloChannelWithBody Set a Zalo Channel up, or change it; only the owner
+//
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+func (c *Client) PutZaloChannelWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutZaloChannelRequestWithBody(c.Server, channel, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutZaloChannel Set a Zalo Channel up, or change it; only the owner
+//
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+func (c *Client) PutZaloChannel(ctx context.Context, channel LarkChannelName, body PutZaloChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutZaloChannelRequest(c.Server, channel, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetZaloChannelGroupWithBody Switch a Zalo group of a Channel on or off; only the owner
+//
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+func (c *Client) SetZaloChannelGroupWithBody(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetZaloChannelGroupRequestWithBody(c.Server, channel, group, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetZaloChannelGroup Switch a Zalo group of a Channel on or off; only the owner
+//
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+func (c *Client) SetZaloChannelGroup(ctx context.Context, channel LarkChannelName, group string, body SetZaloChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetZaloChannelGroupRequest(c.Server, channel, group, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddZaloChannelPersonWithBody Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+func (c *Client) AddZaloChannelPersonWithBody(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddZaloChannelPersonRequestWithBody(c.Server, channel, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddZaloChannelPerson Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+func (c *Client) AddZaloChannelPerson(ctx context.Context, channel LarkChannelName, body AddZaloChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddZaloChannelPersonRequest(c.Server, channel, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveZaloChannelPerson Take someone off a Zalo Channel's list; only the owner
+//
+// Corresponds with DELETE /channels/zalo/{channel}/people/{person} (the `RemoveZaloChannelPerson` operationId).
+func (c *Client) RemoveZaloChannelPerson(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveZaloChannelPersonRequest(c.Server, channel, person)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListChats The owner's chats with the coordinator, the most recently active first
 //
 // Corresponds with GET /chats (the `ListChats` operationId).
@@ -19429,9 +20599,9 @@ func (c *Client) GetChat(ctx context.Context, chatId ChatID, reqEditors ...Reque
 	return c.Client.Do(req)
 }
 
-// UpdateChatWithBody Choose the model and effort the chat runs with
+// UpdateChatWithBody Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes any type of body and a specified content type.
 //
@@ -19448,9 +20618,9 @@ func (c *Client) UpdateChatWithBody(ctx context.Context, chatId ChatID, contentT
 	return c.Client.Do(req)
 }
 
-// UpdateChat Choose the model and effort the chat runs with
+// UpdateChat Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21703,6 +22873,205 @@ func (c *Client) ListGatewayRequests(ctx context.Context, params *ListGatewayReq
 // Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 func (c *Client) ListGatewayUsageTasks(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListGatewayUsageTasksRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+//
+// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+//
+// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+func (c *Client) GetGatewayTokenAccounting(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetGatewayTokenAccountingRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+//
+// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+//
+// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+func (c *Client) GetVideoProviders(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVideoProvidersRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoOrderWithBody Set the order a request asks the video providers in; only the owner
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *Client) SetVideoOrderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoOrderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoOrder Set the order a request asks the video providers in; only the owner
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *Client) SetVideoOrder(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoOrderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoProviderWithBody Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *Client) SetVideoProviderWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoProviderRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoProvider Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *Client) SetVideoProvider(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoProviderRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddVideoKeyWithBody Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *Client) AddVideoKeyWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddVideoKeyRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *Client) AddVideoKey(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddVideoKeyRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+//
+// A key that is not there is removed already. A video it is making is then read with no key and fails.
+//
+// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+func (c *Client) RemoveVideoKey(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveVideoKeyRequest(c.Server, provider, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoModelWithBody Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *Client) SetVideoModelWithBody(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoModelRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetVideoModel Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *Client) SetVideoModel(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetVideoModelRequest(c.Server, provider, body)
 	if err != nil {
 		return nil, err
 	}
@@ -24150,7 +25519,7 @@ func (c *Client) RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// UpdateNodeWithBody Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes any type of body and a specified content type.
 //
@@ -24167,7 +25536,7 @@ func (c *Client) UpdateNodeWithBody(ctx context.Context, nodeId NodeID, contentT
 	return c.Client.Do(req)
 }
 
-// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes a body of the `application/json` content type.
 //
@@ -24298,6 +25667,40 @@ func (c *Client) OpenNodeTerminalWithBody(ctx context.Context, nodeId NodeID, co
 // Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 func (c *Client) OpenNodeTerminal(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOpenNodeTerminalRequest(c.Server, nodeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateNodeTokenWithBody One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *Client) CreateNodeTokenWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateNodeTokenRequestWithBody(c.Server, nodeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *Client) CreateNodeToken(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateNodeTokenRequest(c.Server, nodeId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -24714,6 +26117,44 @@ func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProvide
 // Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
 func (c *Client) DiscoverProviderModels(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDiscoverProviderModelsRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetProviderFreeWithBody Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *Client) SetProviderFreeWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetProviderFreeRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetProviderFree Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *Client) SetProviderFree(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetProviderFreeRequest(c.Server, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -25953,9 +27394,9 @@ func (c *Client) ListSkillFiles(ctx context.Context, skill SkillName, revision i
 	return c.Client.Do(req)
 }
 
-// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 //
-// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 //
 // Corresponds with GET /studio/items (the `ListStudioItems` operationId).
 func (c *Client) ListStudioItems(ctx context.Context, params *ListStudioItemsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -26319,6 +27760,91 @@ func (c *Client) RewindTask(ctx context.Context, taskId TaskID, body RewindTaskJ
 // Corresponds with GET /tools (the `ListTools` operationId).
 func (c *Client) ListTools(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListToolsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GenerateVideoWithBody Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *Client) GenerateVideoWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateVideoRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *Client) GenerateVideo(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateVideoRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetVideoGeneration A generated video's state and what the provider answered
+//
+// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+func (c *Client) GetVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetVideoGenerationRequest(c.Server, generationId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+//
+// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+func (c *Client) ReadVideoGenerationThumbnail(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadVideoGenerationThumbnailRequest(c.Server, generationId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadVideoGenerationFile A generated video's MP4, to play or download
+//
+// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+//
+// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+func (c *Client) ReadVideoGenerationFile(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadVideoGenerationFileRequest(c.Server, generationId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -29015,81 +30541,6 @@ func NewListBotToolsRequest(server string, botId BotID) (*http.Request, error) {
 	return req, nil
 }
 
-// NewListBotVersionsRequest constructs an http.Request for the ListBotVersions method
-func NewListBotVersionsRequest(server string, botId BotID) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/bots/%s/versions", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewRestoreBotVersionRequest constructs an http.Request for the RestoreBotVersion method
-func NewRestoreBotVersionRequest(server string, botId BotID, versionId string) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "version_id", versionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/bots/%s/versions/%s/restore", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetBrowserRequest constructs an http.Request for the GetBrowser method
 func NewGetBrowserRequest(server string) (*http.Request, error) {
 	var err error
@@ -29858,6 +31309,290 @@ func NewRemoveWhatsAppChannelPersonRequest(server string, channel LarkChannelNam
 	}
 
 	operationPath := fmt.Sprintf("/channels/whatsapp/%s/people/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListZaloChannelsRequest constructs an http.Request for the ListZaloChannels method
+func NewListZaloChannelsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteZaloChannelRequest constructs an http.Request for the DeleteZaloChannel method
+func NewDeleteZaloChannelRequest(server string, channel LarkChannelName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetZaloChannelRequest constructs an http.Request for the GetZaloChannel method
+func NewGetZaloChannelRequest(server string, channel LarkChannelName) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutZaloChannelRequest calls the generic PutZaloChannel builder with application/json body
+func NewPutZaloChannelRequest(server string, channel LarkChannelName, body PutZaloChannelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutZaloChannelRequestWithBody(server, channel, "application/json", bodyReader)
+}
+
+// NewPutZaloChannelRequestWithBody constructs an http.Request for the PutZaloChannel method, with any body, and a specified content type
+func NewPutZaloChannelRequestWithBody(server string, channel LarkChannelName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetZaloChannelGroupRequest calls the generic SetZaloChannelGroup builder with application/json body
+func NewSetZaloChannelGroupRequest(server string, channel LarkChannelName, group string, body SetZaloChannelGroupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetZaloChannelGroupRequestWithBody(server, channel, group, "application/json", bodyReader)
+}
+
+// NewSetZaloChannelGroupRequestWithBody constructs an http.Request for the SetZaloChannelGroup method, with any body, and a specified content type
+func NewSetZaloChannelGroupRequestWithBody(server string, channel LarkChannelName, group string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "group", group, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo/%s/groups/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAddZaloChannelPersonRequest calls the generic AddZaloChannelPerson builder with application/json body
+func NewAddZaloChannelPersonRequest(server string, channel LarkChannelName, body AddZaloChannelPersonJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddZaloChannelPersonRequestWithBody(server, channel, "application/json", bodyReader)
+}
+
+// NewAddZaloChannelPersonRequestWithBody constructs an http.Request for the AddZaloChannelPerson method, with any body, and a specified content type
+func NewAddZaloChannelPersonRequestWithBody(server string, channel LarkChannelName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo/%s/people", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveZaloChannelPersonRequest constructs an http.Request for the RemoveZaloChannelPerson method
+func NewRemoveZaloChannelPersonRequest(server string, channel LarkChannelName, person string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "channel", channel, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "person", person, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/channels/zalo/%s/people/%s", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -34651,6 +36386,305 @@ func NewListGatewayUsageTasksRequest(server string, params *ListGatewayUsageTask
 	return req, nil
 }
 
+// NewGetGatewayTokenAccountingRequest constructs an http.Request for the GetGatewayTokenAccounting method
+func NewGetGatewayTokenAccountingRequest(server string, params *GetGatewayTokenAccountingParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/usage/tokens")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "period", params.Period, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetVideoProvidersRequest constructs an http.Request for the GetVideoProviders method
+func NewGetVideoProvidersRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetVideoOrderRequest calls the generic SetVideoOrder builder with application/json body
+func NewSetVideoOrderRequest(server string, body SetVideoOrderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetVideoOrderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetVideoOrderRequestWithBody constructs an http.Request for the SetVideoOrder method, with any body, and a specified content type
+func NewSetVideoOrderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/order")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetVideoProviderRequest calls the generic SetVideoProvider builder with application/json body
+func NewSetVideoProviderRequest(server string, provider VideoProvider, body SetVideoProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetVideoProviderRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetVideoProviderRequestWithBody constructs an http.Request for the SetVideoProvider method, with any body, and a specified content type
+func NewSetVideoProviderRequestWithBody(server string, provider VideoProvider, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewAddVideoKeyRequest calls the generic AddVideoKey builder with application/json body
+func NewAddVideoKeyRequest(server string, provider VideoProvider, body AddVideoKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddVideoKeyRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewAddVideoKeyRequestWithBody constructs an http.Request for the AddVideoKey method, with any body, and a specified content type
+func NewAddVideoKeyRequestWithBody(server string, provider VideoProvider, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s/keys", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRemoveVideoKeyRequest constructs an http.Request for the RemoveVideoKey method
+func NewRemoveVideoKeyRequest(server string, provider VideoProvider, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s/keys/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetVideoModelRequest calls the generic SetVideoModel builder with application/json body
+func NewSetVideoModelRequest(server string, provider VideoProvider, body SetVideoModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetVideoModelRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetVideoModelRequestWithBody constructs an http.Request for the SetVideoModel method, with any body, and a specified content type
+func NewSetVideoModelRequestWithBody(server string, provider VideoProvider, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/video/providers/%s/model", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetWebSearchRequest constructs an http.Request for the GetWebSearch method
 func NewGetWebSearchRequest(server string) (*http.Request, error) {
 	var err error
@@ -38913,18 +40947,6 @@ func NewListMemoryNotesRequest(server string, params *ListMemoryNotesParams) (*h
 
 		}
 
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -38982,18 +41004,6 @@ func NewDeleteMemoryNoteRequest(server string, params *DeleteMemoryNoteParams) (
 		if params.Profile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile", *params.Profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -39068,18 +41078,6 @@ func NewGetMemoryNoteRequest(server string, params *GetMemoryNoteParams) (*http.
 		if params.Profile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile", *params.Profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -39165,18 +41163,6 @@ func NewPutMemoryNoteRequestWithBody(server string, params *PutMemoryNoteParams,
 		if params.Profile != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "profile", *params.Profile, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Agent != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "agent", *params.Agent, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -39617,6 +41603,53 @@ func NewOpenNodeTerminalRequestWithBody(server string, nodeId NodeID, contentTyp
 	}
 
 	operationPath := fmt.Sprintf("/nodes/%s/terminal", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCreateNodeTokenRequest calls the generic CreateNodeToken builder with application/json body
+func NewCreateNodeTokenRequest(server string, nodeId NodeID, body CreateNodeTokenJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateNodeTokenRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewCreateNodeTokenRequestWithBody constructs an http.Request for the CreateNodeToken method, with any body, and a specified content type
+func NewCreateNodeTokenRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "node_id", nodeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/nodes/%s/tokens", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -40266,6 +42299,53 @@ func NewDiscoverProviderModelsRequest(server string, name Name) (*http.Request, 
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewSetProviderFreeRequest calls the generic SetProviderFree builder with application/json body
+func NewSetProviderFreeRequest(server string, name Name, body SetProviderFreeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetProviderFreeRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewSetProviderFreeRequestWithBody constructs an http.Request for the SetProviderFree method, with any body, and a specified content type
+func NewSetProviderFreeRequestWithBody(server string, name Name, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/free", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -43665,6 +45745,163 @@ func NewListToolsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGenerateVideoRequest calls the generic GenerateVideo builder with application/json body
+func NewGenerateVideoRequest(server string, body GenerateVideoJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewGenerateVideoRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewGenerateVideoRequestWithBody constructs an http.Request for the GenerateVideo method, with any body, and a specified content type
+func NewGenerateVideoRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetVideoGenerationRequest constructs an http.Request for the GetVideoGeneration method
+func NewGetVideoGenerationRequest(server string, generationId GenerationID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewReadVideoGenerationThumbnailRequest constructs an http.Request for the ReadVideoGenerationThumbnail method
+func NewReadVideoGenerationThumbnailRequest(server string, generationId GenerationID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/thumbnail.jpg", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewReadVideoGenerationFileRequest constructs an http.Request for the ReadVideoGenerationFile method
+func NewReadVideoGenerationFileRequest(server string, generationId GenerationID, params *ReadVideoGenerationFileParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/video.mp4", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.Range != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Range", *params.Range, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Range", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewListVideosRequest constructs an http.Request for the ListVideos method
 func NewListVideosRequest(server string) (*http.Request, error) {
 	var err error
@@ -45109,24 +47346,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /bots/{bot_id}/tools (the `ListBotTools` operationId).
 	ListBotToolsWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*ListBotToolsResponse, error)
 
-	// ListBotVersionsWithResponse A Bot's saved settings, newest first
-	//
-	// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-	ListBotVersionsWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*ListBotVersionsResponse, error)
-
-	// RestoreBotVersionWithResponse Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	//
-	// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-	RestoreBotVersionWithResponse(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*RestoreBotVersionResponse, error)
-
 	// GetBrowserWithResponse The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -45352,6 +47571,88 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /channels/whatsapp/{channel}/people/{person} (the `RemoveWhatsAppChannelPerson` operationId).
 	RemoveWhatsAppChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*RemoveWhatsAppChannelPersonResponse, error)
 
+	// ListZaloChannelsWithResponse The Zalo Channels, the oldest first; only the owner
+	//
+	// A Zalo Channel is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and named by its token, and who may talk through it (issue #2267). It is never the owner's own Zalo, which is the Integration zalo. A person's direct message to the bot is a message of a chat with the Channel's Bot. A token is never in the answer.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /channels/zalo (the `ListZaloChannels` operationId).
+	ListZaloChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListZaloChannelsResponse, error)
+
+	// DeleteZaloChannelWithResponse Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+	//
+	// The chats that were opened through it stay.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /channels/zalo/{channel} (the `DeleteZaloChannel` operationId).
+	DeleteZaloChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*DeleteZaloChannelResponse, error)
+
+	// GetZaloChannelWithResponse A Zalo Channel, who may talk through it and whether it is connected; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /channels/zalo/{channel} (the `GetZaloChannel` operationId).
+	GetZaloChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*GetZaloChannelResponse, error)
+
+	// PutZaloChannelWithBodyWithResponse Set a Zalo Channel up, or change it; only the owner
+	//
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+	PutZaloChannelWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutZaloChannelResponse, error)
+
+	// PutZaloChannelWithResponse Set a Zalo Channel up, or change it; only the owner
+	//
+	// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+	PutZaloChannelWithResponse(ctx context.Context, channel LarkChannelName, body PutZaloChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*PutZaloChannelResponse, error)
+
+	// SetZaloChannelGroupWithBodyWithResponse Switch a Zalo group of a Channel on or off; only the owner
+	//
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+	SetZaloChannelGroupWithBodyWithResponse(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetZaloChannelGroupResponse, error)
+
+	// SetZaloChannelGroupWithResponse Switch a Zalo group of a Channel on or off; only the owner
+	//
+	// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+	SetZaloChannelGroupWithResponse(ctx context.Context, channel LarkChannelName, group string, body SetZaloChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*SetZaloChannelGroupResponse, error)
+
+	// AddZaloChannelPersonWithBodyWithResponse Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+	AddZaloChannelPersonWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddZaloChannelPersonResponse, error)
+
+	// AddZaloChannelPersonWithResponse Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+	AddZaloChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, body AddZaloChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*AddZaloChannelPersonResponse, error)
+
+	// RemoveZaloChannelPersonWithResponse Take someone off a Zalo Channel's list; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /channels/zalo/{channel}/people/{person} (the `RemoveZaloChannelPerson` operationId).
+	RemoveZaloChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*RemoveZaloChannelPersonResponse, error)
+
 	// ListChatsWithResponse The owner's chats with the coordinator, the most recently active first
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -45411,18 +47712,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /chats/{chat_id} (the `GetChat` operationId).
 	GetChatWithResponse(ctx context.Context, chatId ChatID, reqEditors ...RequestEditorFn) (*GetChatResponse, error)
 
-	// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with
+	// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /chats/{chat_id} (the `UpdateChat` operationId).
 	UpdateChatWithBodyWithResponse(ctx context.Context, chatId ChatID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateChatResponse, error)
 
-	// UpdateChatWithResponse Choose the model and effort the chat runs with
+	// UpdateChatWithResponse Choose the model and effort the chat runs with, or rename it
 	//
-	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+	// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -46478,6 +48779,101 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /gateway/usage/tasks (the `ListGatewayUsageTasks` operationId).
 	ListGatewayUsageTasksWithResponse(ctx context.Context, params *ListGatewayUsageTasksParams, reqEditors ...RequestEditorFn) (*ListGatewayUsageTasksResponse, error)
+
+	// GetGatewayTokenAccountingWithResponse Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	//
+	// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+	GetGatewayTokenAccountingWithResponse(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*GetGatewayTokenAccountingResponse, error)
+
+	// GetVideoProvidersWithResponse The video providers in the order a request asks them, each with its switch, model and keys
+	//
+	// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+	GetVideoProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVideoProvidersResponse, error)
+
+	// SetVideoOrderWithBodyWithResponse Set the order a request asks the video providers in; only the owner
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error)
+
+	// SetVideoOrderWithResponse Set the order a request asks the video providers in; only the owner
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+	SetVideoOrderWithResponse(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error)
+
+	// SetVideoProviderWithBodyWithResponse Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProviderWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error)
+
+	// SetVideoProviderWithResponse Switch a video provider on or off; only the owner
+	//
+	// A provider that is off is neither asked nor may be named, from the next request on.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+	SetVideoProviderWithResponse(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error)
+
+	// AddVideoKeyWithBodyWithResponse Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKeyWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error)
+
+	// AddVideoKeyWithResponse Keep one more API key of a video provider in the vault; only the owner
+	//
+	// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+	AddVideoKeyWithResponse(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error)
+
+	// RemoveVideoKeyWithResponse Remove one of a video provider's keys from the vault; only the owner
+	//
+	// A key that is not there is removed already. A video it is making is then read with no key and fails.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+	RemoveVideoKeyWithResponse(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*RemoveVideoKeyResponse, error)
+
+	// SetVideoModelWithBodyWithResponse Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModelWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error)
+
+	// SetVideoModelWithResponse Set the model a video provider is asked with; only the owner
+	//
+	// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+	SetVideoModelWithResponse(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error)
 
 	// GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	//
@@ -47638,14 +50034,14 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
 	RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error)
 
-	// UpdateNodeWithBodyWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /nodes/{node_id} (the `UpdateNode` operationId).
 	UpdateNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateNodeResponse, error)
 
-	// UpdateNodeWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNodeWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -47707,6 +50103,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/terminal (the `OpenNodeTerminal` operationId).
 	OpenNodeTerminalWithResponse(ctx context.Context, nodeId NodeID, body OpenNodeTerminalJSONRequestBody, reqEditors ...RequestEditorFn) (*OpenNodeTerminalResponse, error)
+
+	// CreateNodeTokenWithBodyWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error)
+
+	// CreateNodeTokenWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+	CreateNodeTokenWithResponse(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error)
 
 	// GetOwnerMemoryWithResponse The memory about the owner, which every worker and Bot gets
 	//
@@ -47903,6 +50313,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /providers/{name}/discover-models (the `DiscoverProviderModels` operationId).
 	DiscoverProviderModelsWithResponse(ctx context.Context, name Name, reqEditors ...RequestEditorFn) (*DiscoverProviderModelsResponse, error)
+
+	// SetProviderFreeWithBodyWithResponse Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFreeWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error)
+
+	// SetProviderFreeWithResponse Mark a provider free, or not; only the owner
+	//
+	// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+	SetProviderFreeWithResponse(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error)
 
 	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
 	//
@@ -48487,9 +50915,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /skills/{skill}/revisions/{revision}/files (the `ListSkillFiles` operationId).
 	ListSkillFilesWithResponse(ctx context.Context, skill SkillName, revision int, reqEditors ...RequestEditorFn) (*ListSkillFilesResponse, error)
 
-	// ListStudioItemsWithResponse The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItemsWithResponse The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	//
-	// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+	// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -48674,6 +51102,47 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /tools (the `ListTools` operationId).
 	ListToolsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListToolsResponse, error)
+
+	// GenerateVideoWithBodyWithResponse Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideoWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error)
+
+	// GenerateVideoWithResponse Ask for a video made from a prompt; any token, a Bot's included
+	//
+	// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+	GenerateVideoWithResponse(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error)
+
+	// GetVideoGenerationWithResponse A generated video's state and what the provider answered
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+	GetVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*GetVideoGenerationResponse, error)
+
+	// ReadVideoGenerationThumbnailWithResponse A generated video's first frame, as a JPEG, when ffmpeg made one
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+	ReadVideoGenerationThumbnailWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*ReadVideoGenerationThumbnailResponse, error)
+
+	// ReadVideoGenerationFileWithResponse A generated video's MP4, to play or download
+	//
+	// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+	ReadVideoGenerationFileWithResponse(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*ReadVideoGenerationFileResponse, error)
 
 	// ListVideosWithResponse The videos made of takes, the newest first, each with its revisions (owner only; issue
 	//
@@ -51354,102 +53823,6 @@ func (r ListBotToolsResponse) ContentType() string {
 	return ""
 }
 
-type ListBotVersionsResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *BotVersionList
-	// JSONDefault the response for an HTTP default `application/json` response
-	JSONDefault *Error
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListBotVersionsResponse) GetJSON200() *BotVersionList {
-	return r.JSON200
-}
-
-// GetJSONDefault returns the response for an HTTP default `application/json` response
-func (r ListBotVersionsResponse) GetJSONDefault() *Error {
-	return r.JSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r ListBotVersionsResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ListBotVersionsResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListBotVersionsResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ListBotVersionsResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type RestoreBotVersionResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *Bot
-	// JSONDefault the response for an HTTP default `application/json` response
-	JSONDefault *Error
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r RestoreBotVersionResponse) GetJSON200() *Bot {
-	return r.JSON200
-}
-
-// GetJSONDefault returns the response for an HTTP default `application/json` response
-func (r RestoreBotVersionResponse) GetJSONDefault() *Error {
-	return r.JSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r RestoreBotVersionResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RestoreBotVersionResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RestoreBotVersionResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RestoreBotVersionResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
 type GetBrowserResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -52376,6 +54749,328 @@ func (r RemoveWhatsAppChannelPersonResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RemoveWhatsAppChannelPersonResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListZaloChannelsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ZaloChannelList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListZaloChannelsResponse) GetJSON200() *ZaloChannelList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListZaloChannelsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListZaloChannelsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListZaloChannelsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListZaloChannelsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListZaloChannelsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteZaloChannelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteZaloChannelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteZaloChannelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteZaloChannelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteZaloChannelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteZaloChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetZaloChannelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ZaloChannel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetZaloChannelResponse) GetJSON200() *ZaloChannel {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetZaloChannelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetZaloChannelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetZaloChannelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetZaloChannelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetZaloChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutZaloChannelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ZaloChannel
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutZaloChannelResponse) GetJSON200() *ZaloChannel {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PutZaloChannelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutZaloChannelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutZaloChannelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutZaloChannelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutZaloChannelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetZaloChannelGroupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ZaloChannelGroup
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetZaloChannelGroupResponse) GetJSON200() *ZaloChannelGroup {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetZaloChannelGroupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetZaloChannelGroupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetZaloChannelGroupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetZaloChannelGroupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetZaloChannelGroupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddZaloChannelPersonResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ZaloChannelPerson
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AddZaloChannelPersonResponse) GetJSON200() *ZaloChannelPerson {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddZaloChannelPersonResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddZaloChannelPersonResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddZaloChannelPersonResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddZaloChannelPersonResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddZaloChannelPersonResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveZaloChannelPersonResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveZaloChannelPersonResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveZaloChannelPersonResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveZaloChannelPersonResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveZaloChannelPersonResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveZaloChannelPersonResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -56955,6 +59650,342 @@ func (r ListGatewayUsageTasksResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListGatewayUsageTasksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetGatewayTokenAccountingResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayTokenAccounting
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetGatewayTokenAccountingResponse) GetJSON200() *GatewayTokenAccounting {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetGatewayTokenAccountingResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetGatewayTokenAccountingResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetGatewayTokenAccountingResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetGatewayTokenAccountingResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetGatewayTokenAccountingResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetVideoProvidersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVideoProvidersResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetVideoProvidersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetVideoProvidersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVideoProvidersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVideoProvidersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetVideoProvidersResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetVideoOrderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetVideoOrderResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetVideoOrderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetVideoOrderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetVideoOrderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetVideoOrderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetVideoOrderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetVideoProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetVideoProviderResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetVideoProviderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetVideoProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetVideoProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetVideoProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetVideoProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddVideoKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *VideoKeyAdded
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddVideoKeyResponse) GetJSON201() *VideoKeyAdded {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddVideoKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddVideoKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddVideoKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddVideoKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddVideoKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveVideoKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RemoveVideoKeyResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveVideoKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveVideoKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveVideoKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveVideoKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveVideoKeyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetVideoModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoProviders
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetVideoModelResponse) GetJSON200() *VideoProviders {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetVideoModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetVideoModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetVideoModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetVideoModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetVideoModelResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -61711,6 +64742,54 @@ func (r OpenNodeTerminalResponse) ContentType() string {
 	return ""
 }
 
+type CreateNodeTokenResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *CreatedNodeToken
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateNodeTokenResponse) GetJSON201() *CreatedNodeToken {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CreateNodeTokenResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateNodeTokenResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateNodeTokenResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateNodeTokenResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateNodeTokenResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetOwnerMemoryResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -62521,6 +65600,54 @@ func (r DiscoverProviderModelsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r DiscoverProviderModelsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetProviderFreeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetProviderFreeResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetProviderFreeResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetProviderFreeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetProviderFreeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetProviderFreeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetProviderFreeResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -66146,6 +69273,184 @@ func (r ListToolsResponse) ContentType() string {
 	return ""
 }
 
+type GenerateVideoResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *VideoGeneration
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r GenerateVideoResponse) GetJSON201() *VideoGeneration {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GenerateVideoResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GenerateVideoResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GenerateVideoResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GenerateVideoResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GenerateVideoResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetVideoGenerationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoGeneration
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetVideoGenerationResponse) GetJSON200() *VideoGeneration {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetVideoGenerationResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetVideoGenerationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetVideoGenerationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetVideoGenerationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetVideoGenerationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReadVideoGenerationThumbnailResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReadVideoGenerationThumbnailResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReadVideoGenerationThumbnailResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReadVideoGenerationThumbnailResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReadVideoGenerationThumbnailResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReadVideoGenerationThumbnailResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReadVideoGenerationFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReadVideoGenerationFileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReadVideoGenerationFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReadVideoGenerationFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReadVideoGenerationFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReadVideoGenerationFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListVideosResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -68050,36 +71355,6 @@ func (c *ClientWithResponses) ListBotToolsWithResponse(ctx context.Context, botI
 	return ParseListBotToolsResponse(rsp)
 }
 
-// ListBotVersionsWithResponse A Bot's saved settings, newest first
-//
-// Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts). Its name and memory are not part of a version. A Bot saved before versions has none until its next save, which keeps what it had as its first.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /bots/{bot_id}/versions (the `ListBotVersions` operationId).
-func (c *ClientWithResponses) ListBotVersionsWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*ListBotVersionsResponse, error) {
-	rsp, err := c.ListBotVersions(ctx, botId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListBotVersionsResponse(rsp)
-}
-
-// RestoreBotVersionWithResponse Save one of a Bot's versions again; the owner, or the main Bot from its chat
-//
-// Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it names that is gone since, such as a model no provider offers, is refused and changes nothing.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /bots/{bot_id}/versions/{version_id}/restore (the `RestoreBotVersion` operationId).
-func (c *ClientWithResponses) RestoreBotVersionWithResponse(ctx context.Context, botId BotID, versionId string, reqEditors ...RequestEditorFn) (*RestoreBotVersionResponse, error) {
-	rsp, err := c.RestoreBotVersion(ctx, botId, versionId, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRestoreBotVersionResponse(rsp)
-}
-
 // GetBrowserWithResponse The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 //
 // Returns a wrapper object for the known response body format(s).
@@ -68467,6 +71742,148 @@ func (c *ClientWithResponses) RemoveWhatsAppChannelPersonWithResponse(ctx contex
 	return ParseRemoveWhatsAppChannelPersonResponse(rsp)
 }
 
+// ListZaloChannelsWithResponse The Zalo Channels, the oldest first; only the owner
+//
+// A Zalo Channel is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and named by its token, and who may talk through it (issue #2267). It is never the owner's own Zalo, which is the Integration zalo. A person's direct message to the bot is a message of a chat with the Channel's Bot. A token is never in the answer.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /channels/zalo (the `ListZaloChannels` operationId).
+func (c *ClientWithResponses) ListZaloChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListZaloChannelsResponse, error) {
+	rsp, err := c.ListZaloChannels(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListZaloChannelsResponse(rsp)
+}
+
+// DeleteZaloChannelWithResponse Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+//
+// The chats that were opened through it stay.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /channels/zalo/{channel} (the `DeleteZaloChannel` operationId).
+func (c *ClientWithResponses) DeleteZaloChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*DeleteZaloChannelResponse, error) {
+	rsp, err := c.DeleteZaloChannel(ctx, channel, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteZaloChannelResponse(rsp)
+}
+
+// GetZaloChannelWithResponse A Zalo Channel, who may talk through it and whether it is connected; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /channels/zalo/{channel} (the `GetZaloChannel` operationId).
+func (c *ClientWithResponses) GetZaloChannelWithResponse(ctx context.Context, channel LarkChannelName, reqEditors ...RequestEditorFn) (*GetZaloChannelResponse, error) {
+	rsp, err := c.GetZaloChannel(ctx, channel, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetZaloChannelResponse(rsp)
+}
+
+// PutZaloChannelWithBodyWithResponse Set a Zalo Channel up, or change it; only the owner
+//
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+func (c *ClientWithResponses) PutZaloChannelWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutZaloChannelResponse, error) {
+	rsp, err := c.PutZaloChannelWithBody(ctx, channel, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutZaloChannelResponse(rsp)
+}
+
+// PutZaloChannelWithResponse Set a Zalo Channel up, or change it; only the owner
+//
+// The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come by a webhook at the control plane's public address, or by polling when it has none.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/zalo/{channel} (the `PutZaloChannel` operationId).
+func (c *ClientWithResponses) PutZaloChannelWithResponse(ctx context.Context, channel LarkChannelName, body PutZaloChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*PutZaloChannelResponse, error) {
+	rsp, err := c.PutZaloChannel(ctx, channel, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutZaloChannelResponse(rsp)
+}
+
+// SetZaloChannelGroupWithBodyWithResponse Switch a Zalo group of a Channel on or off; only the owner
+//
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+func (c *ClientWithResponses) SetZaloChannelGroupWithBodyWithResponse(ctx context.Context, channel LarkChannelName, group string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetZaloChannelGroupResponse, error) {
+	rsp, err := c.SetZaloChannelGroupWithBody(ctx, channel, group, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetZaloChannelGroupResponse(rsp)
+}
+
+// SetZaloChannelGroupWithResponse Switch a Zalo group of a Channel on or off; only the owner
+//
+// Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes one of its messages: Zalo posts nothing else of a group.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /channels/zalo/{channel}/groups/{group} (the `SetZaloChannelGroup` operationId).
+func (c *ClientWithResponses) SetZaloChannelGroupWithResponse(ctx context.Context, channel LarkChannelName, group string, body SetZaloChannelGroupJSONRequestBody, reqEditors ...RequestEditorFn) (*SetZaloChannelGroupResponse, error) {
+	rsp, err := c.SetZaloChannelGroup(ctx, channel, group, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetZaloChannelGroupResponse(rsp)
+}
+
+// AddZaloChannelPersonWithBodyWithResponse Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+func (c *ClientWithResponses) AddZaloChannelPersonWithBodyWithResponse(ctx context.Context, channel LarkChannelName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddZaloChannelPersonResponse, error) {
+	rsp, err := c.AddZaloChannelPersonWithBody(ctx, channel, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddZaloChannelPersonResponse(rsp)
+}
+
+// AddZaloChannelPersonWithResponse Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /channels/zalo/{channel}/people (the `AddZaloChannelPerson` operationId).
+func (c *ClientWithResponses) AddZaloChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, body AddZaloChannelPersonJSONRequestBody, reqEditors ...RequestEditorFn) (*AddZaloChannelPersonResponse, error) {
+	rsp, err := c.AddZaloChannelPerson(ctx, channel, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddZaloChannelPersonResponse(rsp)
+}
+
+// RemoveZaloChannelPersonWithResponse Take someone off a Zalo Channel's list; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /channels/zalo/{channel}/people/{person} (the `RemoveZaloChannelPerson` operationId).
+func (c *ClientWithResponses) RemoveZaloChannelPersonWithResponse(ctx context.Context, channel LarkChannelName, person string, reqEditors ...RequestEditorFn) (*RemoveZaloChannelPersonResponse, error) {
+	rsp, err := c.RemoveZaloChannelPerson(ctx, channel, person, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveZaloChannelPersonResponse(rsp)
+}
+
 // ListChatsWithResponse The owner's chats with the coordinator, the most recently active first
 //
 // Returns a wrapper object for the known response body format(s).
@@ -68568,9 +71985,9 @@ func (c *ClientWithResponses) GetChatWithResponse(ctx context.Context, chatId Ch
 	return ParseGetChatResponse(rsp)
 }
 
-// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with
+// UpdateChatWithBodyWithResponse Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -68583,9 +72000,9 @@ func (c *ClientWithResponses) UpdateChatWithBodyWithResponse(ctx context.Context
 	return ParseUpdateChatResponse(rsp)
 }
 
-// UpdateChatWithResponse Choose the model and effort the chat runs with
+// UpdateChatWithResponse Choose the model and effort the chat runs with, or rename it
 //
-// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own.
+// Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80 characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the chat's model as it is (issue #2455).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -70426,6 +73843,167 @@ func (c *ClientWithResponses) ListGatewayUsageTasksWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseListGatewayUsageTasksResponse(rsp)
+}
+
+// GetGatewayTokenAccountingWithResponse Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+//
+// Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/usage/tokens (the `GetGatewayTokenAccounting` operationId).
+func (c *ClientWithResponses) GetGatewayTokenAccountingWithResponse(ctx context.Context, params *GetGatewayTokenAccountingParams, reqEditors ...RequestEditorFn) (*GetGatewayTokenAccountingResponse, error) {
+	rsp, err := c.GetGatewayTokenAccounting(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetGatewayTokenAccountingResponse(rsp)
+}
+
+// GetVideoProvidersWithResponse The video providers in the order a request asks them, each with its switch, model and keys
+//
+// Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least recently used first. A request asks the first provider in the owner's order that is on; it can be asked while it has a key. A key's value is never in this answer.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/video (the `GetVideoProviders` operationId).
+func (c *ClientWithResponses) GetVideoProvidersWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVideoProvidersResponse, error) {
+	rsp, err := c.GetVideoProviders(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVideoProvidersResponse(rsp)
+}
+
+// SetVideoOrderWithBodyWithResponse Set the order a request asks the video providers in; only the owner
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *ClientWithResponses) SetVideoOrderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error) {
+	rsp, err := c.SetVideoOrderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoOrderResponse(rsp)
+}
+
+// SetVideoOrderWithResponse Set the order a request asks the video providers in; only the owner
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/order (the `SetVideoOrder` operationId).
+func (c *ClientWithResponses) SetVideoOrderWithResponse(ctx context.Context, body SetVideoOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoOrderResponse, error) {
+	rsp, err := c.SetVideoOrder(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoOrderResponse(rsp)
+}
+
+// SetVideoProviderWithBodyWithResponse Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *ClientWithResponses) SetVideoProviderWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error) {
+	rsp, err := c.SetVideoProviderWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoProviderResponse(rsp)
+}
+
+// SetVideoProviderWithResponse Switch a video provider on or off; only the owner
+//
+// A provider that is off is neither asked nor may be named, from the next request on.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider} (the `SetVideoProvider` operationId).
+func (c *ClientWithResponses) SetVideoProviderWithResponse(ctx context.Context, provider VideoProvider, body SetVideoProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoProviderResponse, error) {
+	rsp, err := c.SetVideoProvider(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoProviderResponse(rsp)
+}
+
+// AddVideoKeyWithBodyWithResponse Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *ClientWithResponses) AddVideoKeyWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error) {
+	rsp, err := c.AddVideoKeyWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddVideoKeyResponse(rsp)
+}
+
+// AddVideoKeyWithResponse Keep one more API key of a video provider in the vault; only the owner
+//
+// The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with the lowest free number, and never returned. A request uses it from the next one on.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/video/providers/{provider}/keys (the `AddVideoKey` operationId).
+func (c *ClientWithResponses) AddVideoKeyWithResponse(ctx context.Context, provider VideoProvider, body AddVideoKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddVideoKeyResponse, error) {
+	rsp, err := c.AddVideoKey(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddVideoKeyResponse(rsp)
+}
+
+// RemoveVideoKeyWithResponse Remove one of a video provider's keys from the vault; only the owner
+//
+// A key that is not there is removed already. A video it is making is then read with no key and fails.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /gateway/video/providers/{provider}/keys/{name} (the `RemoveVideoKey` operationId).
+func (c *ClientWithResponses) RemoveVideoKeyWithResponse(ctx context.Context, provider VideoProvider, name string, reqEditors ...RequestEditorFn) (*RemoveVideoKeyResponse, error) {
+	rsp, err := c.RemoveVideoKey(ctx, provider, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveVideoKeyResponse(rsp)
+}
+
+// SetVideoModelWithBodyWithResponse Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *ClientWithResponses) SetVideoModelWithBodyWithResponse(ctx context.Context, provider VideoProvider, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error) {
+	rsp, err := c.SetVideoModelWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoModelResponse(rsp)
+}
+
+// SetVideoModelWithResponse Set the model a video provider is asked with; only the owner
+//
+// A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/video/providers/{provider}/model (the `SetVideoModel` operationId).
+func (c *ClientWithResponses) SetVideoModelWithResponse(ctx context.Context, provider VideoProvider, body SetVideoModelJSONRequestBody, reqEditors ...RequestEditorFn) (*SetVideoModelResponse, error) {
+	rsp, err := c.SetVideoModel(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetVideoModelResponse(rsp)
 }
 
 // GetWebSearchWithResponse The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
@@ -72409,7 +75987,7 @@ func (c *ClientWithResponses) RemoveNodeWithResponse(ctx context.Context, nodeId
 	return ParseRemoveNodeResponse(rsp)
 }
 
-// UpdateNodeWithBodyWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -72422,7 +76000,7 @@ func (c *ClientWithResponses) UpdateNodeWithBodyWithResponse(ctx context.Context
 	return ParseUpdateNodeResponse(rsp)
 }
 
-// UpdateNodeWithResponse Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+// UpdateNodeWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -72537,6 +76115,32 @@ func (c *ClientWithResponses) OpenNodeTerminalWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseOpenNodeTerminalResponse(rsp)
+}
+
+// CreateNodeTokenWithBodyWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *ClientWithResponses) CreateNodeTokenWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error) {
+	rsp, err := c.CreateNodeTokenWithBody(ctx, nodeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateNodeTokenResponse(rsp)
+}
+
+// CreateNodeTokenWithResponse One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/tokens (the `CreateNodeToken` operationId).
+func (c *ClientWithResponses) CreateNodeTokenWithResponse(ctx context.Context, nodeId NodeID, body CreateNodeTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateNodeTokenResponse, error) {
+	rsp, err := c.CreateNodeToken(ctx, nodeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateNodeTokenResponse(rsp)
 }
 
 // GetOwnerMemoryWithResponse The memory about the owner, which every worker and Bot gets
@@ -72877,6 +76481,36 @@ func (c *ClientWithResponses) DiscoverProviderModelsWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseDiscoverProviderModelsResponse(rsp)
+}
+
+// SetProviderFreeWithBodyWithResponse Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *ClientWithResponses) SetProviderFreeWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error) {
+	rsp, err := c.SetProviderFreeWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetProviderFreeResponse(rsp)
+}
+
+// SetProviderFreeWithResponse Mark a provider free, or not; only the owner
+//
+// A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
+func (c *ClientWithResponses) SetProviderFreeWithResponse(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error) {
+	rsp, err := c.SetProviderFree(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetProviderFreeResponse(rsp)
 }
 
 // ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
@@ -73900,9 +77534,9 @@ func (c *ClientWithResponses) ListSkillFilesWithResponse(ctx context.Context, sk
 	return ParseListSkillFilesResponse(rsp)
 }
 
-// ListStudioItemsWithResponse The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+// ListStudioItemsWithResponse The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 //
-// A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take.
+// A summary of each take, each video and each video generated from a prompt, in a stable order: the newest first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page goes on after the last item of the one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A generated video's title is its prompt and its Bot the one that asked, or owner.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -74218,6 +77852,77 @@ func (c *ClientWithResponses) ListToolsWithResponse(ctx context.Context, reqEdit
 		return nil, err
 	}
 	return ParseListToolsResponse(rsp)
+}
+
+// GenerateVideoWithBodyWithResponse Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *ClientWithResponses) GenerateVideoWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error) {
+	rsp, err := c.GenerateVideoWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGenerateVideoResponse(rsp)
+}
+
+// GenerateVideoWithResponse Ask for a video made from a prompt; any token, a Bot's included
+//
+// The request is sent at once to the first video provider in the owner's order that is on, with its keys least recently used first, and answered as a queued generation; the control plane asks the provider for it every 10 seconds until it ends, and downloads the video when it succeeds. Read it with GET /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations (the `GenerateVideo` operationId).
+func (c *ClientWithResponses) GenerateVideoWithResponse(ctx context.Context, body GenerateVideoJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateVideoResponse, error) {
+	rsp, err := c.GenerateVideo(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGenerateVideoResponse(rsp)
+}
+
+// GetVideoGenerationWithResponse A generated video's state and what the provider answered
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
+func (c *ClientWithResponses) GetVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*GetVideoGenerationResponse, error) {
+	rsp, err := c.GetVideoGeneration(ctx, generationId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetVideoGenerationResponse(rsp)
+}
+
+// ReadVideoGenerationThumbnailWithResponse A generated video's first frame, as a JPEG, when ffmpeg made one
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id}/thumbnail.jpg (the `ReadVideoGenerationThumbnail` operationId).
+func (c *ClientWithResponses) ReadVideoGenerationThumbnailWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*ReadVideoGenerationThumbnailResponse, error) {
+	rsp, err := c.ReadVideoGenerationThumbnail(ctx, generationId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReadVideoGenerationThumbnailResponse(rsp)
+}
+
+// ReadVideoGenerationFileWithResponse A generated video's MP4, to play or download
+//
+// Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id}/video.mp4 (the `ReadVideoGenerationFile` operationId).
+func (c *ClientWithResponses) ReadVideoGenerationFileWithResponse(ctx context.Context, generationId GenerationID, params *ReadVideoGenerationFileParams, reqEditors ...RequestEditorFn) (*ReadVideoGenerationFileResponse, error) {
+	rsp, err := c.ReadVideoGenerationFile(ctx, generationId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReadVideoGenerationFileResponse(rsp)
 }
 
 // ListVideosWithResponse The videos made of takes, the newest first, each with its revisions (owner only; issue
@@ -76271,72 +79976,6 @@ func ParseListBotToolsResponse(rsp *http.Response) (*ListBotToolsResponse, error
 	return response, nil
 }
 
-// ParseListBotVersionsResponse parses an HTTP response from a ListBotVersionsWithResponse call
-func ParseListBotVersionsResponse(rsp *http.Response) (*ListBotVersionsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListBotVersionsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest BotVersionList
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Error
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRestoreBotVersionResponse parses an HTTP response from a RestoreBotVersionWithResponse call
-func ParseRestoreBotVersionResponse(rsp *http.Response) (*RestoreBotVersionResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RestoreBotVersionResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Bot
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Error
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseGetBrowserResponse parses an HTTP response from a GetBrowserWithResponse call
 func ParseGetBrowserResponse(rsp *http.Response) (*GetBrowserResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -76961,6 +80600,229 @@ func ParseRemoveWhatsAppChannelPersonResponse(rsp *http.Response) (*RemoveWhatsA
 	}
 
 	response := &RemoveWhatsAppChannelPersonResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListZaloChannelsResponse parses an HTTP response from a ListZaloChannelsWithResponse call
+func ParseListZaloChannelsResponse(rsp *http.Response) (*ListZaloChannelsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListZaloChannelsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ZaloChannelList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteZaloChannelResponse parses an HTTP response from a DeleteZaloChannelWithResponse call
+func ParseDeleteZaloChannelResponse(rsp *http.Response) (*DeleteZaloChannelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteZaloChannelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetZaloChannelResponse parses an HTTP response from a GetZaloChannelWithResponse call
+func ParseGetZaloChannelResponse(rsp *http.Response) (*GetZaloChannelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetZaloChannelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ZaloChannel
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutZaloChannelResponse parses an HTTP response from a PutZaloChannelWithResponse call
+func ParsePutZaloChannelResponse(rsp *http.Response) (*PutZaloChannelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutZaloChannelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ZaloChannel
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetZaloChannelGroupResponse parses an HTTP response from a SetZaloChannelGroupWithResponse call
+func ParseSetZaloChannelGroupResponse(rsp *http.Response) (*SetZaloChannelGroupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetZaloChannelGroupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ZaloChannelGroup
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddZaloChannelPersonResponse parses an HTTP response from a AddZaloChannelPersonWithResponse call
+func ParseAddZaloChannelPersonResponse(rsp *http.Response) (*AddZaloChannelPersonResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddZaloChannelPersonResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ZaloChannelPerson
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveZaloChannelPersonResponse parses an HTTP response from a RemoveZaloChannelPersonWithResponse call
+func ParseRemoveZaloChannelPersonResponse(rsp *http.Response) (*RemoveZaloChannelPersonResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveZaloChannelPersonResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -80139,6 +84001,237 @@ func ParseListGatewayUsageTasksResponse(rsp *http.Response) (*ListGatewayUsageTa
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest GatewayTaskUsageList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetGatewayTokenAccountingResponse parses an HTTP response from a GetGatewayTokenAccountingWithResponse call
+func ParseGetGatewayTokenAccountingResponse(rsp *http.Response) (*GetGatewayTokenAccountingResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetGatewayTokenAccountingResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayTokenAccounting
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetVideoProvidersResponse parses an HTTP response from a GetVideoProvidersWithResponse call
+func ParseGetVideoProvidersResponse(rsp *http.Response) (*GetVideoProvidersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVideoProvidersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetVideoOrderResponse parses an HTTP response from a SetVideoOrderWithResponse call
+func ParseSetVideoOrderResponse(rsp *http.Response) (*SetVideoOrderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetVideoOrderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetVideoProviderResponse parses an HTTP response from a SetVideoProviderWithResponse call
+func ParseSetVideoProviderResponse(rsp *http.Response) (*SetVideoProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetVideoProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddVideoKeyResponse parses an HTTP response from a AddVideoKeyWithResponse call
+func ParseAddVideoKeyResponse(rsp *http.Response) (*AddVideoKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddVideoKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VideoKeyAdded
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveVideoKeyResponse parses an HTTP response from a RemoveVideoKeyWithResponse call
+func ParseRemoveVideoKeyResponse(rsp *http.Response) (*RemoveVideoKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveVideoKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetVideoModelResponse parses an HTTP response from a SetVideoModelWithResponse call
+func ParseSetVideoModelResponse(rsp *http.Response) (*SetVideoModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetVideoModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoProviders
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -83424,6 +87517,39 @@ func ParseOpenNodeTerminalResponse(rsp *http.Response) (*OpenNodeTerminalRespons
 	return response, nil
 }
 
+// ParseCreateNodeTokenResponse parses an HTTP response from a CreateNodeTokenWithResponse call
+func ParseCreateNodeTokenResponse(rsp *http.Response) (*CreateNodeTokenResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateNodeTokenResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest CreatedNodeToken
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetOwnerMemoryResponse parses an HTTP response from a GetOwnerMemoryWithResponse call
 func ParseGetOwnerMemoryResponse(rsp *http.Response) (*GetOwnerMemoryResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -83974,6 +88100,39 @@ func ParseDiscoverProviderModelsResponse(rsp *http.Response) (*DiscoverProviderM
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest DiscoverModelsResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetProviderFreeResponse parses an HTTP response from a SetProviderFreeWithResponse call
+func ParseSetProviderFreeResponse(rsp *http.Response) (*SetProviderFreeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetProviderFreeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -86509,6 +90668,124 @@ func ParseListToolsResponse(rsp *http.Response) (*ListToolsResponse, error) {
 	return response, nil
 }
 
+// ParseGenerateVideoResponse parses an HTTP response from a GenerateVideoWithResponse call
+func ParseGenerateVideoResponse(rsp *http.Response) (*GenerateVideoResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GenerateVideoResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VideoGeneration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetVideoGenerationResponse parses an HTTP response from a GetVideoGenerationWithResponse call
+func ParseGetVideoGenerationResponse(rsp *http.Response) (*GetVideoGenerationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetVideoGenerationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoGeneration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReadVideoGenerationThumbnailResponse parses an HTTP response from a ReadVideoGenerationThumbnailWithResponse call
+func ParseReadVideoGenerationThumbnailResponse(rsp *http.Response) (*ReadVideoGenerationThumbnailResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReadVideoGenerationThumbnailResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReadVideoGenerationFileResponse parses an HTTP response from a ReadVideoGenerationFileWithResponse call
+func ParseReadVideoGenerationFileResponse(rsp *http.Response) (*ReadVideoGenerationFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReadVideoGenerationFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListVideosResponse parses an HTTP response from a ListVideosWithResponse call
 func ParseListVideosResponse(rsp *http.Response) (*ListVideosResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -87225,12 +91502,6 @@ type ServerInterface interface {
 	// ListBotTools The names of the tools a Bot's pi gets in any chat, after the Bot's switches
 	// (GET /bots/{bot_id}/tools)
 	ListBotTools(w http.ResponseWriter, r *http.Request, botId BotID)
-	// ListBotVersions A Bot's saved settings, newest first
-	// (GET /bots/{bot_id}/versions)
-	ListBotVersions(w http.ResponseWriter, r *http.Request, botId BotID)
-	// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	// (POST /bots/{bot_id}/versions/{version_id}/restore)
-	RestoreBotVersion(w http.ResponseWriter, r *http.Request, botId BotID, versionId string)
 	// GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	// (GET /browser)
 	GetBrowser(w http.ResponseWriter, r *http.Request)
@@ -87291,6 +91562,27 @@ type ServerInterface interface {
 	// RemoveWhatsAppChannelPerson Take someone off a WhatsApp Channel's list; only the owner
 	// (DELETE /channels/whatsapp/{channel}/people/{person})
 	RemoveWhatsAppChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName, person string)
+	// ListZaloChannels The Zalo Channels, the oldest first; only the owner
+	// (GET /channels/zalo)
+	ListZaloChannels(w http.ResponseWriter, r *http.Request)
+	// DeleteZaloChannel Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+	// (DELETE /channels/zalo/{channel})
+	DeleteZaloChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// GetZaloChannel A Zalo Channel, who may talk through it and whether it is connected; only the owner
+	// (GET /channels/zalo/{channel})
+	GetZaloChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// PutZaloChannel Set a Zalo Channel up, or change it; only the owner
+	// (PUT /channels/zalo/{channel})
+	PutZaloChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// SetZaloChannelGroup Switch a Zalo group of a Channel on or off; only the owner
+	// (PUT /channels/zalo/{channel}/groups/{group})
+	SetZaloChannelGroup(w http.ResponseWriter, r *http.Request, channel LarkChannelName, group string)
+	// AddZaloChannelPerson Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+	// (POST /channels/zalo/{channel}/people)
+	AddZaloChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName)
+	// RemoveZaloChannelPerson Take someone off a Zalo Channel's list; only the owner
+	// (DELETE /channels/zalo/{channel}/people/{person})
+	RemoveZaloChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName, person string)
 	// ListChats The owner's chats with the coordinator, the most recently active first
 	// (GET /chats)
 	ListChats(w http.ResponseWriter, r *http.Request, params ListChatsParams)
@@ -87306,7 +91598,7 @@ type ServerInterface interface {
 	// GetChat A chat, and whether the coordinator is working on it
 	// (GET /chats/{chat_id})
 	GetChat(w http.ResponseWriter, r *http.Request, chatId ChatID)
-	// UpdateChat Choose the model and effort the chat runs with
+	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	// (PATCH /chats/{chat_id})
 	UpdateChat(w http.ResponseWriter, r *http.Request, chatId ChatID)
 	// AbortChat Stop the coordinator's current turn in this chat; nothing happens when it is idle
@@ -87582,6 +91874,27 @@ type ServerInterface interface {
 	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
 	// (GET /gateway/usage/tasks)
 	ListGatewayUsageTasks(w http.ResponseWriter, r *http.Request, params ListGatewayUsageTasksParams)
+	// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	// (GET /gateway/usage/tokens)
+	GetGatewayTokenAccounting(w http.ResponseWriter, r *http.Request, params GetGatewayTokenAccountingParams)
+	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+	// (GET /gateway/video)
+	GetVideoProviders(w http.ResponseWriter, r *http.Request)
+	// SetVideoOrder Set the order a request asks the video providers in; only the owner
+	// (PUT /gateway/video/order)
+	SetVideoOrder(w http.ResponseWriter, r *http.Request)
+	// SetVideoProvider Switch a video provider on or off; only the owner
+	// (PUT /gateway/video/providers/{provider})
+	SetVideoProvider(w http.ResponseWriter, r *http.Request, provider VideoProvider)
+	// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+	// (POST /gateway/video/providers/{provider}/keys)
+	AddVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider)
+	// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+	// (DELETE /gateway/video/providers/{provider}/keys/{name})
+	RemoveVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider, name string)
+	// SetVideoModel Set the model a video provider is asked with; only the owner
+	// (PUT /gateway/video/providers/{provider}/model)
+	SetVideoModel(w http.ResponseWriter, r *http.Request, provider VideoProvider)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(w http.ResponseWriter, r *http.Request)
@@ -87858,7 +92171,7 @@ type ServerInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
 	RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// StartNodeDevice Ask a node to start the Android phone it holds (owner only). The node installs the emulator and the phone image at the first start, then boots the phone, which takes minutes; `GET /device` shows how it goes. Refused with 409 for a node that holds no phone and 503 for one that is not connected
@@ -87882,6 +92195,9 @@ type ServerInterface interface {
 	// OpenNodeTerminal A ticket for a terminal on a node (owner only). The ticket opens the WebSocket `/api/v1/terminals/{ticket}` once, within a short time; there the client sends JSON, `{data}` for what is typed and `{height, width}` for a resize, and receives the shell's bytes in binary frames
 	// (POST /nodes/{node_id}/terminal)
 	OpenNodeTerminal(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	// (POST /nodes/{node_id}/tokens)
+	CreateNodeToken(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	// (GET /owner-memory)
 	GetOwnerMemory(w http.ResponseWriter, r *http.Request)
@@ -87933,6 +92249,9 @@ type ServerInterface interface {
 	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
 	// (POST /providers/{name}/discover-models)
 	DiscoverProviderModels(w http.ResponseWriter, r *http.Request, name Name)
+	// SetProviderFree Mark a provider free, or not; only the owner
+	// (PUT /providers/{name}/free)
+	SetProviderFree(w http.ResponseWriter, r *http.Request, name Name)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
@@ -88107,7 +92426,7 @@ type ServerInterface interface {
 	// ListSkillFiles The files of one revision of a skill, by path
 	// (GET /skills/{skill}/revisions/{revision}/files)
 	ListSkillFiles(w http.ResponseWriter, r *http.Request, skill SkillName, revision int)
-	// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	// (GET /studio/items)
 	ListStudioItems(w http.ResponseWriter, r *http.Request, params ListStudioItemsParams)
 	// ListTakes The takes agents filmed of the phone, the newest first (owner only; issue
@@ -88164,6 +92483,18 @@ type ServerInterface interface {
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(w http.ResponseWriter, r *http.Request)
+	// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+	// (POST /video/generations)
+	GenerateVideo(w http.ResponseWriter, r *http.Request)
+	// GetVideoGeneration A generated video's state and what the provider answered
+	// (GET /video/generations/{generation_id})
+	GetVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+	// (GET /video/generations/{generation_id}/thumbnail.jpg)
+	ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// ReadVideoGenerationFile A generated video's MP4, to play or download
+	// (GET /video/generations/{generation_id}/video.mp4)
+	ReadVideoGenerationFile(w http.ResponseWriter, r *http.Request, generationId GenerationID, params ReadVideoGenerationFileParams)
 	// ListVideos The videos made of takes, the newest first, each with its revisions (owner only; issue
 	// (GET /videos)
 	ListVideos(w http.ResponseWriter, r *http.Request)
@@ -89640,67 +93971,6 @@ func (siw *ServerInterfaceWrapper) ListBotTools(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
-// ListBotVersions operation middleware
-func (siw *ServerInterfaceWrapper) ListBotVersions(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "bot_id" -------------
-	var botId BotID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListBotVersions(w, r, botId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RestoreBotVersion operation middleware
-func (siw *ServerInterfaceWrapper) RestoreBotVersion(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "bot_id" -------------
-	var botId BotID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "version_id" -------------
-	var versionId string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "version_id", r.PathValue("version_id"), &versionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "version_id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RestoreBotVersion(w, r, botId, versionId)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetBrowser operation middleware
 func (siw *ServerInterfaceWrapper) GetBrowser(w http.ResponseWriter, r *http.Request) {
 
@@ -90218,6 +94488,194 @@ func (siw *ServerInterfaceWrapper) RemoveWhatsAppChannelPerson(w http.ResponseWr
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RemoveWhatsAppChannelPerson(w, r, channel, person)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListZaloChannels operation middleware
+func (siw *ServerInterfaceWrapper) ListZaloChannels(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListZaloChannels(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteZaloChannel operation middleware
+func (siw *ServerInterfaceWrapper) DeleteZaloChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteZaloChannel(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetZaloChannel operation middleware
+func (siw *ServerInterfaceWrapper) GetZaloChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetZaloChannel(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutZaloChannel operation middleware
+func (siw *ServerInterfaceWrapper) PutZaloChannel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutZaloChannel(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetZaloChannelGroup operation middleware
+func (siw *ServerInterfaceWrapper) SetZaloChannelGroup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "group" -------------
+	var group string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "group", r.PathValue("group"), &group, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetZaloChannelGroup(w, r, channel, group)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddZaloChannelPerson operation middleware
+func (siw *ServerInterfaceWrapper) AddZaloChannelPerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddZaloChannelPerson(w, r, channel)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveZaloChannelPerson operation middleware
+func (siw *ServerInterfaceWrapper) RemoveZaloChannelPerson(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "channel" -------------
+	var channel LarkChannelName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", r.PathValue("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channel", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "person" -------------
+	var person string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "person", r.PathValue("person"), &person, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "person", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveZaloChannelPerson(w, r, channel, person)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -93399,6 +97857,180 @@ func (siw *ServerInterfaceWrapper) ListGatewayUsageTasks(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// GetGatewayTokenAccounting operation middleware
+func (siw *ServerInterfaceWrapper) GetGatewayTokenAccounting(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetGatewayTokenAccountingParams
+
+	// ------------- Required query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGatewayTokenAccounting(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVideoProviders operation middleware
+func (siw *ServerInterfaceWrapper) GetVideoProviders(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVideoProviders(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetVideoOrder operation middleware
+func (siw *ServerInterfaceWrapper) SetVideoOrder(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetVideoOrder(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetVideoProvider operation middleware
+func (siw *ServerInterfaceWrapper) SetVideoProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetVideoProvider(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddVideoKey operation middleware
+func (siw *ServerInterfaceWrapper) AddVideoKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddVideoKey(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveVideoKey operation middleware
+func (siw *ServerInterfaceWrapper) RemoveVideoKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveVideoKey(w, r, provider, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetVideoModel operation middleware
+func (siw *ServerInterfaceWrapper) SetVideoModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider VideoProvider
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetVideoModel(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetWebSearch operation middleware
 func (siw *ServerInterfaceWrapper) GetWebSearch(w http.ResponseWriter, r *http.Request) {
 
@@ -96292,19 +100924,6 @@ func (siw *ServerInterfaceWrapper) ListMemoryNotes(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
-		}
-		return
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListMemoryNotes(w, r, params)
 	}))
@@ -96347,19 +100966,6 @@ func (siw *ServerInterfaceWrapper) DeleteMemoryNote(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profile"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
 		}
 		return
 	}
@@ -96423,19 +101029,6 @@ func (siw *ServerInterfaceWrapper) GetMemoryNote(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
-		}
-		return
-	}
-
 	// ------------- Required query parameter "path" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -96491,19 +101084,6 @@ func (siw *ServerInterfaceWrapper) PutMemoryNote(w http.ResponseWriter, r *http.
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "profile"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "profile", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "agent" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "agent", r.URL.Query(), &params.Agent, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "agent"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
 		}
 		return
 	}
@@ -96799,6 +101379,32 @@ func (siw *ServerInterfaceWrapper) OpenNodeTerminal(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.OpenNodeTerminal(w, r, nodeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateNodeToken operation middleware
+func (siw *ServerInterfaceWrapper) CreateNodeToken(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "node_id" -------------
+	var nodeId NodeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node_id", r.PathValue("node_id"), &nodeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNodeToken(w, r, nodeId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -97178,6 +101784,32 @@ func (siw *ServerInterfaceWrapper) DiscoverProviderModels(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DiscoverProviderModels(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetProviderFree operation middleware
+func (siw *ServerInterfaceWrapper) SetProviderFree(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetProviderFree(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -99564,6 +104196,122 @@ func (siw *ServerInterfaceWrapper) ListTools(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GenerateVideo operation middleware
+func (siw *ServerInterfaceWrapper) GenerateVideo(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GenerateVideo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVideoGeneration operation middleware
+func (siw *ServerInterfaceWrapper) GetVideoGeneration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVideoGeneration(w, r, generationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadVideoGenerationThumbnail operation middleware
+func (siw *ServerInterfaceWrapper) ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadVideoGenerationThumbnail(w, r, generationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadVideoGenerationFile operation middleware
+func (siw *ServerInterfaceWrapper) ReadVideoGenerationFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadVideoGenerationFileParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Range" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Range")]; found {
+		var Range string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Range", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Range", valueList[0], &Range, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Range", Err: err})
+			return
+		}
+
+		params.Range = &Range
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadVideoGenerationFile(w, r, generationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListVideos operation middleware
 func (siw *ServerInterfaceWrapper) ListVideos(w http.ResponseWriter, r *http.Request) {
 
@@ -100304,6 +105052,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machine-providers", wrapper.ListMachineProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/nodes/{node_id}", wrapper.RemoveNode)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/nodes/{node_id}", wrapper.UpdateNode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/tokens", wrapper.CreateNodeToken)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/drain", wrapper.DrainNode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/terminal", wrapper.OpenNodeTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/stop", wrapper.StopNodeMachine)
@@ -100374,6 +105123,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/whatsapp/{channel}/people", wrapper.AddWhatsAppChannelPerson)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/whatsapp/{channel}/people/{person}", wrapper.RemoveWhatsAppChannelPerson)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/whatsapp/{channel}/groups/{group}", wrapper.SetWhatsAppChannelGroup)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/zalo", wrapper.ListZaloChannels)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/zalo/{channel}", wrapper.DeleteZaloChannel)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/zalo/{channel}", wrapper.GetZaloChannel)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/zalo/{channel}", wrapper.PutZaloChannel)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/zalo/{channel}/people", wrapper.AddZaloChannelPerson)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/zalo/{channel}/people/{person}", wrapper.RemoveZaloChannelPerson)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/zalo/{channel}/groups/{group}", wrapper.SetZaloChannelGroup)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/integrations/{integration}/connections/{label}/chats", wrapper.ListMessagingChats)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/integrations/{integration}/connections/{label}/messages", wrapper.ListMessagingMessages)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/integrations/{integration}/connections/{label}/messages/{chat}/{message}/media", wrapper.ReadMessagingMedia)
@@ -100436,6 +105192,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage", wrapper.GetGatewayUsage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/requests", wrapper.ListGatewayRequests)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/tasks", wrapper.ListGatewayUsageTasks)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/usage/tokens", wrapper.GetGatewayTokenAccounting)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/breakers", wrapper.ListGatewayBreakers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/breakers/reset", wrapper.ResetGatewayBreakers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/web-search", wrapper.GetWebSearch)
@@ -100475,6 +105232,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/audio/models", wrapper.ListAudioModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/audio/voices", wrapper.ListAudioVoices)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/audio/order/{kind}", wrapper.SetAudioOrder)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/video", wrapper.GetVideoProviders)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/video/providers/{provider}", wrapper.SetVideoProvider)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/video/providers/{provider}/model", wrapper.SetVideoModel)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/video/providers/{provider}/keys", wrapper.AddVideoKey)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/video/providers/{provider}/keys/{name}", wrapper.RemoveVideoKey)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/video/order", wrapper.SetVideoOrder)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots", wrapper.ListBots)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots", wrapper.CreateBot)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/bots/order", wrapper.ReorderBots)
@@ -100496,8 +105259,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.GetBotMemory)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.ChangeBotMemory)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.SetBotMemory)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/versions", wrapper.ListBotVersions)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots/{bot_id}/versions/{version_id}/restore", wrapper.RestoreBotVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/artifacts", wrapper.ListArtifacts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/artifacts", wrapper.ShowArtifact)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/artifacts/{artifact_id}", wrapper.GetArtifact)
@@ -100562,6 +105323,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{name}/discover-models", wrapper.DiscoverProviderModels)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/free", wrapper.SetProviderFree)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
@@ -100572,6 +105334,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/web/fetch", wrapper.FetchWeb)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/images/generations", wrapper.GenerateImages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/audio/transcriptions", wrapper.TranscribeAudio)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/video/generations", wrapper.GenerateVideo)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}", wrapper.GetVideoGeneration)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/video.mp4", wrapper.ReadVideoGenerationFile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/thumbnail.jpg", wrapper.ReadVideoGenerationThumbnail)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/audio/speech", wrapper.SpeakAudio)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meetings", wrapper.ListMeetings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/meetings", wrapper.UploadMeeting)
@@ -102709,85 +107475,6 @@ func (response ListBotToolsdefaultJSONResponse) VisitListBotToolsResponse(w http
 	return err
 }
 
-type ListBotVersionsRequestObject struct {
-	BotId BotID `json:"bot_id"`
-}
-
-type ListBotVersionsResponseObject interface {
-	VisitListBotVersionsResponse(w http.ResponseWriter) error
-}
-
-type ListBotVersions200JSONResponse BotVersionList
-
-func (response ListBotVersions200JSONResponse) VisitListBotVersionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListBotVersionsdefaultJSONResponse struct {
-	Body       Error
-	StatusCode int
-}
-
-func (response ListBotVersionsdefaultJSONResponse) VisitListBotVersionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RestoreBotVersionRequestObject struct {
-	BotId     BotID  `json:"bot_id"`
-	VersionId string `json:"version_id"`
-}
-
-type RestoreBotVersionResponseObject interface {
-	VisitRestoreBotVersionResponse(w http.ResponseWriter) error
-}
-
-type RestoreBotVersion200JSONResponse Bot
-
-func (response RestoreBotVersion200JSONResponse) VisitRestoreBotVersionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type RestoreBotVersiondefaultJSONResponse struct {
-	Body       Error
-	StatusCode int
-}
-
-func (response RestoreBotVersiondefaultJSONResponse) VisitRestoreBotVersionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetBrowserRequestObject struct {
 }
 
@@ -103542,6 +108229,271 @@ type RemoveWhatsAppChannelPersondefaultJSONResponse struct {
 }
 
 func (response RemoveWhatsAppChannelPersondefaultJSONResponse) VisitRemoveWhatsAppChannelPersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListZaloChannelsRequestObject struct {
+}
+
+type ListZaloChannelsResponseObject interface {
+	VisitListZaloChannelsResponse(w http.ResponseWriter) error
+}
+
+type ListZaloChannels200JSONResponse ZaloChannelList
+
+func (response ListZaloChannels200JSONResponse) VisitListZaloChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListZaloChannelsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListZaloChannelsdefaultJSONResponse) VisitListZaloChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteZaloChannelRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+}
+
+type DeleteZaloChannelResponseObject interface {
+	VisitDeleteZaloChannelResponse(w http.ResponseWriter) error
+}
+
+type DeleteZaloChannel204Response struct {
+}
+
+func (response DeleteZaloChannel204Response) VisitDeleteZaloChannelResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteZaloChanneldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response DeleteZaloChanneldefaultJSONResponse) VisitDeleteZaloChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetZaloChannelRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+}
+
+type GetZaloChannelResponseObject interface {
+	VisitGetZaloChannelResponse(w http.ResponseWriter) error
+}
+
+type GetZaloChannel200JSONResponse ZaloChannel
+
+func (response GetZaloChannel200JSONResponse) VisitGetZaloChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetZaloChanneldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetZaloChanneldefaultJSONResponse) VisitGetZaloChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutZaloChannelRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Body    *PutZaloChannelJSONRequestBody
+}
+
+type PutZaloChannelResponseObject interface {
+	VisitPutZaloChannelResponse(w http.ResponseWriter) error
+}
+
+type PutZaloChannel200JSONResponse ZaloChannel
+
+func (response PutZaloChannel200JSONResponse) VisitPutZaloChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutZaloChanneldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PutZaloChanneldefaultJSONResponse) VisitPutZaloChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetZaloChannelGroupRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Group   string          `json:"group"`
+	Body    *SetZaloChannelGroupJSONRequestBody
+}
+
+type SetZaloChannelGroupResponseObject interface {
+	VisitSetZaloChannelGroupResponse(w http.ResponseWriter) error
+}
+
+type SetZaloChannelGroup200JSONResponse ZaloChannelGroup
+
+func (response SetZaloChannelGroup200JSONResponse) VisitSetZaloChannelGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetZaloChannelGroupdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetZaloChannelGroupdefaultJSONResponse) VisitSetZaloChannelGroupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddZaloChannelPersonRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Body    *AddZaloChannelPersonJSONRequestBody
+}
+
+type AddZaloChannelPersonResponseObject interface {
+	VisitAddZaloChannelPersonResponse(w http.ResponseWriter) error
+}
+
+type AddZaloChannelPerson200JSONResponse ZaloChannelPerson
+
+func (response AddZaloChannelPerson200JSONResponse) VisitAddZaloChannelPersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddZaloChannelPersondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AddZaloChannelPersondefaultJSONResponse) VisitAddZaloChannelPersonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveZaloChannelPersonRequestObject struct {
+	Channel LarkChannelName `json:"channel"`
+	Person  string          `json:"person"`
+}
+
+type RemoveZaloChannelPersonResponseObject interface {
+	VisitRemoveZaloChannelPersonResponse(w http.ResponseWriter) error
+}
+
+type RemoveZaloChannelPerson204Response struct {
+}
+
+func (response RemoveZaloChannelPerson204Response) VisitRemoveZaloChannelPersonResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveZaloChannelPersondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RemoveZaloChannelPersondefaultJSONResponse) VisitRemoveZaloChannelPersonResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -107367,6 +112319,282 @@ type ListGatewayUsageTasksdefaultJSONResponse struct {
 }
 
 func (response ListGatewayUsageTasksdefaultJSONResponse) VisitListGatewayUsageTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGatewayTokenAccountingRequestObject struct {
+	Params GetGatewayTokenAccountingParams
+}
+
+type GetGatewayTokenAccountingResponseObject interface {
+	VisitGetGatewayTokenAccountingResponse(w http.ResponseWriter) error
+}
+
+type GetGatewayTokenAccounting200JSONResponse GatewayTokenAccounting
+
+func (response GetGatewayTokenAccounting200JSONResponse) VisitGetGatewayTokenAccountingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGatewayTokenAccountingdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetGatewayTokenAccountingdefaultJSONResponse) VisitGetGatewayTokenAccountingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoProvidersRequestObject struct {
+}
+
+type GetVideoProvidersResponseObject interface {
+	VisitGetVideoProvidersResponse(w http.ResponseWriter) error
+}
+
+type GetVideoProviders200JSONResponse VideoProviders
+
+func (response GetVideoProviders200JSONResponse) VisitGetVideoProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoProvidersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetVideoProvidersdefaultJSONResponse) VisitGetVideoProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoOrderRequestObject struct {
+	Body *SetVideoOrderJSONRequestBody
+}
+
+type SetVideoOrderResponseObject interface {
+	VisitSetVideoOrderResponse(w http.ResponseWriter) error
+}
+
+type SetVideoOrder200JSONResponse VideoProviders
+
+func (response SetVideoOrder200JSONResponse) VisitSetVideoOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoOrderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetVideoOrderdefaultJSONResponse) VisitSetVideoOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoProviderRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Body     *SetVideoProviderJSONRequestBody
+}
+
+type SetVideoProviderResponseObject interface {
+	VisitSetVideoProviderResponse(w http.ResponseWriter) error
+}
+
+type SetVideoProvider200JSONResponse VideoProviders
+
+func (response SetVideoProvider200JSONResponse) VisitSetVideoProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoProviderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetVideoProviderdefaultJSONResponse) VisitSetVideoProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVideoKeyRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Body     *AddVideoKeyJSONRequestBody
+}
+
+type AddVideoKeyResponseObject interface {
+	VisitAddVideoKeyResponse(w http.ResponseWriter) error
+}
+
+type AddVideoKey201JSONResponse VideoKeyAdded
+
+func (response AddVideoKey201JSONResponse) VisitAddVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddVideoKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response AddVideoKeydefaultJSONResponse) VisitAddVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVideoKeyRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Name     string        `json:"name"`
+}
+
+type RemoveVideoKeyResponseObject interface {
+	VisitRemoveVideoKeyResponse(w http.ResponseWriter) error
+}
+
+type RemoveVideoKey200JSONResponse VideoProviders
+
+func (response RemoveVideoKey200JSONResponse) VisitRemoveVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveVideoKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RemoveVideoKeydefaultJSONResponse) VisitRemoveVideoKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoModelRequestObject struct {
+	Provider VideoProvider `json:"provider"`
+	Body     *SetVideoModelJSONRequestBody
+}
+
+type SetVideoModelResponseObject interface {
+	VisitSetVideoModelResponse(w http.ResponseWriter) error
+}
+
+type SetVideoModel200JSONResponse VideoProviders
+
+func (response SetVideoModel200JSONResponse) VisitSetVideoModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetVideoModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetVideoModeldefaultJSONResponse) VisitSetVideoModelResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -111341,6 +116569,46 @@ func (response OpenNodeTerminaldefaultJSONResponse) VisitOpenNodeTerminalRespons
 	return err
 }
 
+type CreateNodeTokenRequestObject struct {
+	NodeId NodeID `json:"node_id"`
+	Body   *CreateNodeTokenJSONRequestBody
+}
+
+type CreateNodeTokenResponseObject interface {
+	VisitCreateNodeTokenResponse(w http.ResponseWriter) error
+}
+
+type CreateNodeToken201JSONResponse CreatedNodeToken
+
+func (response CreateNodeToken201JSONResponse) VisitCreateNodeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeTokendefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CreateNodeTokendefaultJSONResponse) VisitCreateNodeTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOwnerMemoryRequestObject struct {
 }
 
@@ -112011,6 +117279,46 @@ type DiscoverProviderModelsdefaultJSONResponse struct {
 }
 
 func (response DiscoverProviderModelsdefaultJSONResponse) VisitDiscoverProviderModelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetProviderFreeRequestObject struct {
+	Name Name `json:"name"`
+	Body *SetProviderFreeJSONRequestBody
+}
+
+type SetProviderFreeResponseObject interface {
+	VisitSetProviderFreeResponse(w http.ResponseWriter) error
+}
+
+type SetProviderFree200JSONResponse Provider
+
+func (response SetProviderFree200JSONResponse) VisitSetProviderFreeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetProviderFreedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetProviderFreedefaultJSONResponse) VisitSetProviderFreeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -115069,6 +120377,195 @@ func (response ListToolsdefaultJSONResponse) VisitListToolsResponse(w http.Respo
 	return err
 }
 
+type GenerateVideoRequestObject struct {
+	Body *GenerateVideoJSONRequestBody
+}
+
+type GenerateVideoResponseObject interface {
+	VisitGenerateVideoResponse(w http.ResponseWriter) error
+}
+
+type GenerateVideo201JSONResponse VideoGeneration
+
+func (response GenerateVideo201JSONResponse) VisitGenerateVideoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GenerateVideodefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GenerateVideodefaultJSONResponse) VisitGenerateVideoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoGenerationRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+}
+
+type GetVideoGenerationResponseObject interface {
+	VisitGetVideoGenerationResponse(w http.ResponseWriter) error
+}
+
+type GetVideoGeneration200JSONResponse VideoGeneration
+
+func (response GetVideoGeneration200JSONResponse) VisitGetVideoGenerationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVideoGenerationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetVideoGenerationdefaultJSONResponse) VisitGetVideoGenerationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadVideoGenerationThumbnailRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+}
+
+type ReadVideoGenerationThumbnailResponseObject interface {
+	VisitReadVideoGenerationThumbnailResponse(w http.ResponseWriter) error
+}
+
+type ReadVideoGenerationThumbnail200ImagejpegResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationThumbnail200ImagejpegResponse) VisitReadVideoGenerationThumbnailResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "image/jpeg")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationThumbnaildefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ReadVideoGenerationThumbnaildefaultJSONResponse) VisitReadVideoGenerationThumbnailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadVideoGenerationFileRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+	Params       ReadVideoGenerationFileParams
+}
+
+type ReadVideoGenerationFileResponseObject interface {
+	VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error
+}
+
+type ReadVideoGenerationFile200Videomp4Response struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationFile200Videomp4Response) VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "video/mp4")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationFile206Videomp4Response struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationFile206Videomp4Response) VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "video/mp4")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(206)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationFiledefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ReadVideoGenerationFiledefaultJSONResponse) VisitReadVideoGenerationFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListVideosRequestObject struct {
 }
 
@@ -115993,12 +121490,6 @@ type StrictServerInterface interface {
 	// ListBotTools The names of the tools a Bot's pi gets in any chat, after the Bot's switches
 	// (GET /bots/{bot_id}/tools)
 	ListBotTools(ctx context.Context, request ListBotToolsRequestObject) (ListBotToolsResponseObject, error)
-	// ListBotVersions A Bot's saved settings, newest first
-	// (GET /bots/{bot_id}/versions)
-	ListBotVersions(ctx context.Context, request ListBotVersionsRequestObject) (ListBotVersionsResponseObject, error)
-	// RestoreBotVersion Save one of a Bot's versions again; the owner, or the main Bot from its chat
-	// (POST /bots/{bot_id}/versions/{version_id}/restore)
-	RestoreBotVersion(ctx context.Context, request RestoreBotVersionRequestObject) (RestoreBotVersionResponseObject, error)
 	// GetBrowser The browser every agent shares (owner only): whether it is installed and running, whether the owner holds it, and its tabs
 	// (GET /browser)
 	GetBrowser(ctx context.Context, request GetBrowserRequestObject) (GetBrowserResponseObject, error)
@@ -116059,6 +121550,27 @@ type StrictServerInterface interface {
 	// RemoveWhatsAppChannelPerson Take someone off a WhatsApp Channel's list; only the owner
 	// (DELETE /channels/whatsapp/{channel}/people/{person})
 	RemoveWhatsAppChannelPerson(ctx context.Context, request RemoveWhatsAppChannelPersonRequestObject) (RemoveWhatsAppChannelPersonResponseObject, error)
+	// ListZaloChannels The Zalo Channels, the oldest first; only the owner
+	// (GET /channels/zalo)
+	ListZaloChannels(ctx context.Context, request ListZaloChannelsRequestObject) (ListZaloChannelsResponseObject, error)
+	// DeleteZaloChannel Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+	// (DELETE /channels/zalo/{channel})
+	DeleteZaloChannel(ctx context.Context, request DeleteZaloChannelRequestObject) (DeleteZaloChannelResponseObject, error)
+	// GetZaloChannel A Zalo Channel, who may talk through it and whether it is connected; only the owner
+	// (GET /channels/zalo/{channel})
+	GetZaloChannel(ctx context.Context, request GetZaloChannelRequestObject) (GetZaloChannelResponseObject, error)
+	// PutZaloChannel Set a Zalo Channel up, or change it; only the owner
+	// (PUT /channels/zalo/{channel})
+	PutZaloChannel(ctx context.Context, request PutZaloChannelRequestObject) (PutZaloChannelResponseObject, error)
+	// SetZaloChannelGroup Switch a Zalo group of a Channel on or off; only the owner
+	// (PUT /channels/zalo/{channel}/groups/{group})
+	SetZaloChannelGroup(ctx context.Context, request SetZaloChannelGroupRequestObject) (SetZaloChannelGroupResponseObject, error)
+	// AddZaloChannelPerson Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+	// (POST /channels/zalo/{channel}/people)
+	AddZaloChannelPerson(ctx context.Context, request AddZaloChannelPersonRequestObject) (AddZaloChannelPersonResponseObject, error)
+	// RemoveZaloChannelPerson Take someone off a Zalo Channel's list; only the owner
+	// (DELETE /channels/zalo/{channel}/people/{person})
+	RemoveZaloChannelPerson(ctx context.Context, request RemoveZaloChannelPersonRequestObject) (RemoveZaloChannelPersonResponseObject, error)
 	// ListChats The owner's chats with the coordinator, the most recently active first
 	// (GET /chats)
 	ListChats(ctx context.Context, request ListChatsRequestObject) (ListChatsResponseObject, error)
@@ -116074,7 +121586,7 @@ type StrictServerInterface interface {
 	// GetChat A chat, and whether the coordinator is working on it
 	// (GET /chats/{chat_id})
 	GetChat(ctx context.Context, request GetChatRequestObject) (GetChatResponseObject, error)
-	// UpdateChat Choose the model and effort the chat runs with
+	// UpdateChat Choose the model and effort the chat runs with, or rename it
 	// (PATCH /chats/{chat_id})
 	UpdateChat(ctx context.Context, request UpdateChatRequestObject) (UpdateChatResponseObject, error)
 	// AbortChat Stop the coordinator's current turn in this chat; nothing happens when it is idle
@@ -116350,6 +121862,27 @@ type StrictServerInterface interface {
 	// ListGatewayUsageTasks Usage aggregated per Dispatch or Bot chat over the retained period, newest last-active first; only the owner
 	// (GET /gateway/usage/tasks)
 	ListGatewayUsageTasks(ctx context.Context, request ListGatewayUsageTasksRequestObject) (ListGatewayUsageTasksResponseObject, error)
+	// GetGatewayTokenAccounting Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and chat; only the owner
+	// (GET /gateway/usage/tokens)
+	GetGatewayTokenAccounting(ctx context.Context, request GetGatewayTokenAccountingRequestObject) (GetGatewayTokenAccountingResponseObject, error)
+	// GetVideoProviders The video providers in the order a request asks them, each with its switch, model and keys
+	// (GET /gateway/video)
+	GetVideoProviders(ctx context.Context, request GetVideoProvidersRequestObject) (GetVideoProvidersResponseObject, error)
+	// SetVideoOrder Set the order a request asks the video providers in; only the owner
+	// (PUT /gateway/video/order)
+	SetVideoOrder(ctx context.Context, request SetVideoOrderRequestObject) (SetVideoOrderResponseObject, error)
+	// SetVideoProvider Switch a video provider on or off; only the owner
+	// (PUT /gateway/video/providers/{provider})
+	SetVideoProvider(ctx context.Context, request SetVideoProviderRequestObject) (SetVideoProviderResponseObject, error)
+	// AddVideoKey Keep one more API key of a video provider in the vault; only the owner
+	// (POST /gateway/video/providers/{provider}/keys)
+	AddVideoKey(ctx context.Context, request AddVideoKeyRequestObject) (AddVideoKeyResponseObject, error)
+	// RemoveVideoKey Remove one of a video provider's keys from the vault; only the owner
+	// (DELETE /gateway/video/providers/{provider}/keys/{name})
+	RemoveVideoKey(ctx context.Context, request RemoveVideoKeyRequestObject) (RemoveVideoKeyResponseObject, error)
+	// SetVideoModel Set the model a video provider is asked with; only the owner
+	// (PUT /gateway/video/providers/{provider}/model)
+	SetVideoModel(ctx context.Context, request SetVideoModelRequestObject) (SetVideoModelResponseObject, error)
 	// GetWebSearch The web search chain, every provider in the order a search tries them, with its source, switch, state, keys and usage
 	// (GET /gateway/web-search)
 	GetWebSearch(ctx context.Context, request GetWebSearchRequestObject) (GetWebSearchResponseObject, error)
@@ -116626,7 +122159,7 @@ type StrictServerInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
 	RemoveNode(ctx context.Context, request RemoveNodeRequestObject) (RemoveNodeResponseObject, error)
-	// UpdateNode Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it runs stay
+	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(ctx context.Context, request UpdateNodeRequestObject) (UpdateNodeResponseObject, error)
 	// StartNodeDevice Ask a node to start the Android phone it holds (owner only). The node installs the emulator and the phone image at the first start, then boots the phone, which takes minutes; `GET /device` shows how it goes. Refused with 409 for a node that holds no phone and 503 for one that is not connected
@@ -116650,6 +122183,9 @@ type StrictServerInterface interface {
 	// OpenNodeTerminal A ticket for a terminal on a node (owner only). The ticket opens the WebSocket `/api/v1/terminals/{ticket}` once, within a short time; there the client sends JSON, `{data}` for what is typed and `{height, width}` for a resize, and receives the shell's bytes in binary frames
 	// (POST /nodes/{node_id}/terminal)
 	OpenNodeTerminal(ctx context.Context, request OpenNodeTerminalRequestObject) (OpenNodeTerminalResponseObject, error)
+	// CreateNodeToken One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+	// (POST /nodes/{node_id}/tokens)
+	CreateNodeToken(ctx context.Context, request CreateNodeTokenRequestObject) (CreateNodeTokenResponseObject, error)
 	// GetOwnerMemory The memory about the owner, which every worker and Bot gets
 	// (GET /owner-memory)
 	GetOwnerMemory(ctx context.Context, request GetOwnerMemoryRequestObject) (GetOwnerMemoryResponseObject, error)
@@ -116701,6 +122237,9 @@ type StrictServerInterface interface {
 	// DiscoverProviderModels Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
 	// (POST /providers/{name}/discover-models)
 	DiscoverProviderModels(ctx context.Context, request DiscoverProviderModelsRequestObject) (DiscoverProviderModelsResponseObject, error)
+	// SetProviderFree Mark a provider free, or not; only the owner
+	// (PUT /providers/{name}/free)
+	SetProviderFree(ctx context.Context, request SetProviderFreeRequestObject) (SetProviderFreeResponseObject, error)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
@@ -116875,7 +122414,7 @@ type StrictServerInterface interface {
 	// ListSkillFiles The files of one revision of a skill, by path
 	// (GET /skills/{skill}/revisions/{revision}/files)
 	ListSkillFiles(ctx context.Context, request ListSkillFilesRequestObject) (ListSkillFilesResponseObject, error)
-	// ListStudioItems The takes and videos of the Studio, the newest first, one page at a time (owner only; issue
+	// ListStudioItems The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only; issues #818, #2474)
 	// (GET /studio/items)
 	ListStudioItems(ctx context.Context, request ListStudioItemsRequestObject) (ListStudioItemsResponseObject, error)
 	// ListTakes The takes agents filmed of the phone, the newest first (owner only; issue
@@ -116932,6 +122471,18 @@ type StrictServerInterface interface {
 	// ListTools Hypomnema's tools by family, the names a profile's or a Bot's tools and tools_off take (issue #536)
 	// (GET /tools)
 	ListTools(ctx context.Context, request ListToolsRequestObject) (ListToolsResponseObject, error)
+	// GenerateVideo Ask for a video made from a prompt; any token, a Bot's included
+	// (POST /video/generations)
+	GenerateVideo(ctx context.Context, request GenerateVideoRequestObject) (GenerateVideoResponseObject, error)
+	// GetVideoGeneration A generated video's state and what the provider answered
+	// (GET /video/generations/{generation_id})
+	GetVideoGeneration(ctx context.Context, request GetVideoGenerationRequestObject) (GetVideoGenerationResponseObject, error)
+	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
+	// (GET /video/generations/{generation_id}/thumbnail.jpg)
+	ReadVideoGenerationThumbnail(ctx context.Context, request ReadVideoGenerationThumbnailRequestObject) (ReadVideoGenerationThumbnailResponseObject, error)
+	// ReadVideoGenerationFile A generated video's MP4, to play or download
+	// (GET /video/generations/{generation_id}/video.mp4)
+	ReadVideoGenerationFile(ctx context.Context, request ReadVideoGenerationFileRequestObject) (ReadVideoGenerationFileResponseObject, error)
 	// ListVideos The videos made of takes, the newest first, each with its revisions (owner only; issue
 	// (GET /videos)
 	ListVideos(ctx context.Context, request ListVideosRequestObject) (ListVideosResponseObject, error)
@@ -118518,59 +124069,6 @@ func (sh *strictHandler) ListBotTools(w http.ResponseWriter, r *http.Request, bo
 	}
 }
 
-// ListBotVersions operation middleware
-func (sh *strictHandler) ListBotVersions(w http.ResponseWriter, r *http.Request, botId BotID) {
-	var request ListBotVersionsRequestObject
-
-	request.BotId = botId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListBotVersions(ctx, request.(ListBotVersionsRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListBotVersions")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListBotVersionsResponseObject); ok {
-		if err := validResponse.VisitListBotVersionsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// RestoreBotVersion operation middleware
-func (sh *strictHandler) RestoreBotVersion(w http.ResponseWriter, r *http.Request, botId BotID, versionId string) {
-	var request RestoreBotVersionRequestObject
-
-	request.BotId = botId
-	request.VersionId = versionId
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.RestoreBotVersion(ctx, request.(RestoreBotVersionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RestoreBotVersion")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RestoreBotVersionResponseObject); ok {
-		if err := validResponse.VisitRestoreBotVersionResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // GetBrowser operation middleware
 func (sh *strictHandler) GetBrowser(w http.ResponseWriter, r *http.Request) {
 	var request GetBrowserRequestObject
@@ -119131,6 +124629,209 @@ func (sh *strictHandler) RemoveWhatsAppChannelPerson(w http.ResponseWriter, r *h
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveWhatsAppChannelPersonResponseObject); ok {
 		if err := validResponse.VisitRemoveWhatsAppChannelPersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListZaloChannels operation middleware
+func (sh *strictHandler) ListZaloChannels(w http.ResponseWriter, r *http.Request) {
+	var request ListZaloChannelsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListZaloChannels(ctx, request.(ListZaloChannelsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListZaloChannels")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListZaloChannelsResponseObject); ok {
+		if err := validResponse.VisitListZaloChannelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteZaloChannel operation middleware
+func (sh *strictHandler) DeleteZaloChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request DeleteZaloChannelRequestObject
+
+	request.Channel = channel
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteZaloChannel(ctx, request.(DeleteZaloChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteZaloChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteZaloChannelResponseObject); ok {
+		if err := validResponse.VisitDeleteZaloChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetZaloChannel operation middleware
+func (sh *strictHandler) GetZaloChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request GetZaloChannelRequestObject
+
+	request.Channel = channel
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetZaloChannel(ctx, request.(GetZaloChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetZaloChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetZaloChannelResponseObject); ok {
+		if err := validResponse.VisitGetZaloChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutZaloChannel operation middleware
+func (sh *strictHandler) PutZaloChannel(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request PutZaloChannelRequestObject
+
+	request.Channel = channel
+
+	var body PutZaloChannelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutZaloChannel(ctx, request.(PutZaloChannelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutZaloChannel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutZaloChannelResponseObject); ok {
+		if err := validResponse.VisitPutZaloChannelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetZaloChannelGroup operation middleware
+func (sh *strictHandler) SetZaloChannelGroup(w http.ResponseWriter, r *http.Request, channel LarkChannelName, group string) {
+	var request SetZaloChannelGroupRequestObject
+
+	request.Channel = channel
+	request.Group = group
+
+	var body SetZaloChannelGroupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetZaloChannelGroup(ctx, request.(SetZaloChannelGroupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetZaloChannelGroup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetZaloChannelGroupResponseObject); ok {
+		if err := validResponse.VisitSetZaloChannelGroupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddZaloChannelPerson operation middleware
+func (sh *strictHandler) AddZaloChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName) {
+	var request AddZaloChannelPersonRequestObject
+
+	request.Channel = channel
+
+	var body AddZaloChannelPersonJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddZaloChannelPerson(ctx, request.(AddZaloChannelPersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddZaloChannelPerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddZaloChannelPersonResponseObject); ok {
+		if err := validResponse.VisitAddZaloChannelPersonResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveZaloChannelPerson operation middleware
+func (sh *strictHandler) RemoveZaloChannelPerson(w http.ResponseWriter, r *http.Request, channel LarkChannelName, person string) {
+	var request RemoveZaloChannelPersonRequestObject
+
+	request.Channel = channel
+	request.Person = person
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveZaloChannelPerson(ctx, request.(RemoveZaloChannelPersonRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveZaloChannelPerson")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveZaloChannelPersonResponseObject); ok {
+		if err := validResponse.VisitRemoveZaloChannelPersonResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -121934,6 +127635,213 @@ func (sh *strictHandler) ListGatewayUsageTasks(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListGatewayUsageTasksResponseObject); ok {
 		if err := validResponse.VisitListGatewayUsageTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGatewayTokenAccounting operation middleware
+func (sh *strictHandler) GetGatewayTokenAccounting(w http.ResponseWriter, r *http.Request, params GetGatewayTokenAccountingParams) {
+	var request GetGatewayTokenAccountingRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetGatewayTokenAccounting(ctx, request.(GetGatewayTokenAccountingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGatewayTokenAccounting")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGatewayTokenAccountingResponseObject); ok {
+		if err := validResponse.VisitGetGatewayTokenAccountingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVideoProviders operation middleware
+func (sh *strictHandler) GetVideoProviders(w http.ResponseWriter, r *http.Request) {
+	var request GetVideoProvidersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVideoProviders(ctx, request.(GetVideoProvidersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVideoProviders")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVideoProvidersResponseObject); ok {
+		if err := validResponse.VisitGetVideoProvidersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetVideoOrder operation middleware
+func (sh *strictHandler) SetVideoOrder(w http.ResponseWriter, r *http.Request) {
+	var request SetVideoOrderRequestObject
+
+	var body SetVideoOrderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetVideoOrder(ctx, request.(SetVideoOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetVideoOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetVideoOrderResponseObject); ok {
+		if err := validResponse.VisitSetVideoOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetVideoProvider operation middleware
+func (sh *strictHandler) SetVideoProvider(w http.ResponseWriter, r *http.Request, provider VideoProvider) {
+	var request SetVideoProviderRequestObject
+
+	request.Provider = provider
+
+	var body SetVideoProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetVideoProvider(ctx, request.(SetVideoProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetVideoProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetVideoProviderResponseObject); ok {
+		if err := validResponse.VisitSetVideoProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddVideoKey operation middleware
+func (sh *strictHandler) AddVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider) {
+	var request AddVideoKeyRequestObject
+
+	request.Provider = provider
+
+	var body AddVideoKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddVideoKey(ctx, request.(AddVideoKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddVideoKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddVideoKeyResponseObject); ok {
+		if err := validResponse.VisitAddVideoKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveVideoKey operation middleware
+func (sh *strictHandler) RemoveVideoKey(w http.ResponseWriter, r *http.Request, provider VideoProvider, name string) {
+	var request RemoveVideoKeyRequestObject
+
+	request.Provider = provider
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveVideoKey(ctx, request.(RemoveVideoKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveVideoKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveVideoKeyResponseObject); ok {
+		if err := validResponse.VisitRemoveVideoKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetVideoModel operation middleware
+func (sh *strictHandler) SetVideoModel(w http.ResponseWriter, r *http.Request, provider VideoProvider) {
+	var request SetVideoModelRequestObject
+
+	request.Provider = provider
+
+	var body SetVideoModelJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetVideoModel(ctx, request.(SetVideoModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetVideoModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetVideoModelResponseObject); ok {
+		if err := validResponse.VisitSetVideoModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -124867,6 +130775,39 @@ func (sh *strictHandler) OpenNodeTerminal(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// CreateNodeToken operation middleware
+func (sh *strictHandler) CreateNodeToken(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+	var request CreateNodeTokenRequestObject
+
+	request.NodeId = nodeId
+
+	var body CreateNodeTokenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateNodeToken(ctx, request.(CreateNodeTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNodeToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNodeTokenResponseObject); ok {
+		if err := validResponse.VisitCreateNodeTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetOwnerMemory operation middleware
 func (sh *strictHandler) GetOwnerMemory(w http.ResponseWriter, r *http.Request) {
 	var request GetOwnerMemoryRequestObject
@@ -125340,6 +131281,39 @@ func (sh *strictHandler) DiscoverProviderModels(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DiscoverProviderModelsResponseObject); ok {
 		if err := validResponse.VisitDiscoverProviderModelsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetProviderFree operation middleware
+func (sh *strictHandler) SetProviderFree(w http.ResponseWriter, r *http.Request, name Name) {
+	var request SetProviderFreeRequestObject
+
+	request.Name = name
+
+	var body SetProviderFreeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetProviderFree(ctx, request.(SetProviderFreeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetProviderFree")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetProviderFreeResponseObject); ok {
+		if err := validResponse.VisitSetProviderFreeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -127454,6 +133428,116 @@ func (sh *strictHandler) ListTools(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListToolsResponseObject); ok {
 		if err := validResponse.VisitListToolsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GenerateVideo operation middleware
+func (sh *strictHandler) GenerateVideo(w http.ResponseWriter, r *http.Request) {
+	var request GenerateVideoRequestObject
+
+	var body GenerateVideoJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GenerateVideo(ctx, request.(GenerateVideoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GenerateVideo")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GenerateVideoResponseObject); ok {
+		if err := validResponse.VisitGenerateVideoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVideoGeneration operation middleware
+func (sh *strictHandler) GetVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID) {
+	var request GetVideoGenerationRequestObject
+
+	request.GenerationId = generationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVideoGeneration(ctx, request.(GetVideoGenerationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVideoGeneration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVideoGenerationResponseObject); ok {
+		if err := validResponse.VisitGetVideoGenerationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadVideoGenerationThumbnail operation middleware
+func (sh *strictHandler) ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request, generationId GenerationID) {
+	var request ReadVideoGenerationThumbnailRequestObject
+
+	request.GenerationId = generationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadVideoGenerationThumbnail(ctx, request.(ReadVideoGenerationThumbnailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadVideoGenerationThumbnail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadVideoGenerationThumbnailResponseObject); ok {
+		if err := validResponse.VisitReadVideoGenerationThumbnailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadVideoGenerationFile operation middleware
+func (sh *strictHandler) ReadVideoGenerationFile(w http.ResponseWriter, r *http.Request, generationId GenerationID, params ReadVideoGenerationFileParams) {
+	var request ReadVideoGenerationFileRequestObject
+
+	request.GenerationId = generationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadVideoGenerationFile(ctx, request.(ReadVideoGenerationFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadVideoGenerationFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadVideoGenerationFileResponseObject); ok {
+		if err := validResponse.VisitReadVideoGenerationFileResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

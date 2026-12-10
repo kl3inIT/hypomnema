@@ -17,7 +17,8 @@ import (
 // at that SHA before it posts. GitHub requires hypomnema/review after the owner enables the branch
 // rule (issue #1937). An open worker head starts pending. A correct verdict passes it, an incorrect
 // verdict fails it, and a blocked review leaves it pending. Quick Tasks are exempt on the heads
-// they reported publishing. The GitHub App observes owner and worker PRs on open, push and reopen.
+// they reported publishing. The GitHub App observes every PR on open, push and reopen, and a PR no worker made is
+// reviewed too (issue #2262, reviewoutside.go).
 // reviewStatusWindow is how long a queued status is tried before it is dropped, as a branch without a pull
 // request is dropped after its lookup window (lookUpWindow; Coder's NoPRRetryWindow).
 const reviewStatusWindow = 24 * time.Hour
@@ -59,16 +60,56 @@ type ReviewStatusHost struct {
 	Find ReadPullRequest
 	Read func(ctx context.Context, kind githost.Kind, r githost.Request) (githost.RequestState, error)
 	Post func(ctx context.Context, s ReviewStatus) error
+	// Review posts a verdict's summary and line comments on a GitHub pull request (issue #2262), with the GitHub
+	// App's token; ErrCannotFollow when the App does not cover its repository. Nil posts none.
+	Review func(ctx context.Context, c ReviewComments) error
+	// AutoMerge turns the host's auto-merge on or off for a pull request no worker made (issue #2510), with the
+	// GitHub App's token on GitHub; ErrCannotFollow when it holds none. Nil turns none on.
+	AutoMerge func(ctx context.Context, a AutoMergeChange) (githost.AutoMergeResult, error)
 }
 
 // fullSHA is a whole commit SHA, lowercase hex, as a host names a head.
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// reviewStatusEnabled reports whether the control plane posts its review commit status on pull or merge requests
+// of repo (issue #2265). A registered repository uses its configured switch; an unregistered one defaults to on on
+// GitHub and off on GitLab.
+func reviewStatusEnabled(ctx context.Context, q *store.Queries, kind githost.Kind, repo githost.Repo) (bool, error) {
+	on, err := q.ReviewStatusOfRepo(ctx, store.ReviewStatusOfRepoParams{Host: repo.Host, Path: repo.Path})
+	if errors.Is(err, sql.ErrNoRows) {
+		return kind != githost.GitLab, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("reading the review status setting of %s/%s: %w", repo.Host, repo.Path, err)
+	}
+
+	return on != 0, nil
+}
 
 // queueVerdictStatus queues the status of a verdict on head, replacing what that head had; an abbreviated head is
 // not queued.
 func queueVerdictStatus(ctx context.Context, q *store.Queries, now int64, taskID, pr, head, verdict string) error {
 	if !fullSHA.MatchString(head) {
 		return nil
+	}
+
+	kind := githost.GitHub
+	kindOf := registeredKind(ctx, q)
+	if request, ok := githost.ParseRequest(pr, func(h string) (githost.Kind, bool) {
+		resolved, known := kindOf(h)
+		kind = resolved
+
+		return resolved, known
+	}); ok {
+		enabled, err := reviewStatusEnabled(ctx, q, kind, request.Repo)
+		if err != nil {
+			return err
+		}
+
+		if !enabled {
+			return nil
+		}
 	}
 
 	if err := q.QueueReviewVerdictStatus(ctx, store.QueueReviewVerdictStatusParams{
@@ -100,6 +141,15 @@ func keepNoReview(ctx context.Context, q *store.Queries, now int64, task store.T
 	hint := ""
 
 	if host, err := gitHostOf(ctx, q, repo.Host); err == nil {
+		enabled, err := reviewStatusEnabled(ctx, q, host.Kind, repo)
+		if err != nil {
+			return err
+		}
+
+		if !enabled {
+			return nil
+		}
+
 		d, err := q.LastDispatchOfTask(ctx, task.ID)
 
 		switch {
@@ -213,6 +263,15 @@ func (s *Service) findNoReview(ctx context.Context, q *store.Queries, host Revie
 	}
 
 	repo := githost.Repo{Host: row.RepoHost, Path: row.Repo}
+	enabled, err := reviewStatusEnabled(ctx, q, registered.Kind, repo)
+	if err != nil {
+		return false, err
+	}
+
+	if !enabled {
+		return true, nil
+	}
+
 	f := FollowedRequest{TaskID: row.TaskID, Kind: registered.Kind, Repo: repo, Branch: row.Branch}
 
 	if row.PullRequest != "" {
@@ -329,6 +388,15 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		return statusUnfollowed, nil
 	}
 
+	enabled, err := reviewStatusEnabled(ctx, q, kind, request.Repo)
+	if err != nil {
+		return "", err
+	}
+
+	if !enabled {
+		return statusUnfollowed, nil
+	}
+
 	st, err := host.Read(ctx, kind, request)
 
 	switch {
@@ -376,6 +444,26 @@ func (s *Service) postReviewStatus(ctx context.Context, q *store.Queries, host R
 		}
 	}
 
+	// Re-check right before posting in case the switch was turned off while host.Read was in flight (issue #2284).
+	enabled, err = reviewStatusEnabled(ctx, q, kind, request.Repo)
+	if err != nil {
+		return "", err
+	}
+
+	if !enabled {
+		return statusUnfollowed, nil
+	}
+
+	// Auto-merge goes before the status: a status that passes the head may let the host merge it at once.
+	merge, err := s.outsideAutoMerge(ctx, q, host, kind, request, row, st, task)
+	if err != nil {
+		return "", err
+	}
+
+	// The comments go first: a status posted is not posted again, and comments that failed are tried on the next pass.
+	if err := postReviewComments(ctx, q, host, kind, row, request, head, task, merge); err != nil {
+		return "", err
+	}
 	state, description := reviewStatusOf(kind, row.Reason, task)
 
 	err = host.Post(ctx, ReviewStatus{
@@ -401,7 +489,8 @@ func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.
 	case "quick":
 		return githost.StatusSuccess, "no review needed: quick Task " + task.ID
 	case "unreviewed":
-		return githost.StatusSuccess, "no review needed"
+		// No reviewer Task could be made for it (issue #2262): it waits, never passes unreviewed.
+		return githost.StatusPending, "waiting for review: none could start"
 	case "pending":
 		return githost.StatusPending, "waiting for review"
 	}
@@ -417,6 +506,39 @@ func reviewStatusOf(kind githost.Kind, reason string, task store.Task) (githost.
 	}
 
 	return state, reason + ": " + finding
+}
+
+// postReviewComments posts a verdict's comments on a GitHub pull request, with merge, what was done of its auto-merge,
+// in its summary; a repository the GitHub App does not cover gets none.
+func postReviewComments(ctx context.Context, q *store.Queries, host ReviewStatusHost, kind githost.Kind,
+	row store.ReviewStatus,
+	request githost.Request, head string, task store.Task, merge string,
+) error {
+	switch {
+	case host.Review == nil || kind != githost.GitHub || !reviewerProfile(task.Profile):
+		return nil
+	case row.Reason != "correct" && row.Reason != "incorrect" && row.Reason != "blocked":
+		return nil
+	}
+
+	ledger, err := reviewLedger(ctx, q, row.PullRequest, task.ID)
+	if err != nil {
+		return err
+	}
+
+	c := reviewCommentsOf(row.PullRequest, request, head, row.Reason, task, ledger)
+	c.Summary = withAutoMerge(c.Summary, merge)
+
+	err = host.Review(ctx, c)
+	if errors.Is(err, ErrCannotFollow) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("posting the review of task %s: %w", task.ID, err)
+	}
+
+	return nil
 }
 
 // The fields a reviewer's summary starts with (deploy/profiles/reviewer.yaml), which are not findings.

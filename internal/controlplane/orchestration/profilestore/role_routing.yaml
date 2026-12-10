@@ -5,21 +5,48 @@
 implementer:
   broad: &opus_first
     - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-medium}
     - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
-  narrow:
-    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
-    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
+  narrow: &neon_first
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-medium}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
   quick: &flash_trial
     - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
     - {runtime: omp, provider: opencode-go, model: glm-5.3-flash}
-architect: {broad: *opus_first, narrow: *opus_first, quick: *opus_first}
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
+architect:
+  broad: &fable_planner
+    - {runtime: claude, provider: claude-subscription, model: claude-fable-5-2, effort: high}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5, effort: high}
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-medium}
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol, effort: high}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
+  narrow: *fable_planner
+  quick:
+    - {runtime: claude, provider: claude-subscription, model: claude-fable-5-2}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-medium}
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
 explorer: {broad: *flash_trial, narrow: *flash_trial, quick: *flash_trial}
 reviewer:
   broad: &independent
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol, effort: high}
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-high}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5, effort: high}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}
+  narrow: *independent
+  quick:
     - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: agy, provider: antigravity-subscription, model: gemini-4-neon-high}
     - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
-    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}
-  narrow: *independent
-  quick: *independent
+    - {runtime: omp, provider: opencode-free, model: deepseek-v4.1-flash-free}

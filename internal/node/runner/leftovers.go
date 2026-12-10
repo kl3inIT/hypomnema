@@ -96,17 +96,32 @@ func (s *Supervisor) Leftovers(ctx context.Context, live func(id string) bool) d
 		}
 
 		left := daemon.DispatchLeftovers{ID: id}
-		var inScope []daemon.LeftoverProcess
+		var (
+			inScope  []daemon.LeftoverProcess
+			scopeErr error
+		)
 		if on {
 			scope, holder, err := s.verifiedScopeOf(ctx, id, s.dir(id), !freshLaunch(s.dir(id)))
 			if err == nil {
 				left.Scope = filepath.Base(scope)
-				inScope, err = scopeProcesses(scope, holder)
-				if err != nil {
-					count.Uncounted = append(count.Uncounted, fmt.Sprintf("the scope of %s: it cannot be read: %s", id,
-						diskguard.FailureReason(err)))
-				}
+				inScope, scopeErr = scopeProcesses(scope, holder)
 			}
+		}
+
+		// Re-check worker state and the emptying mark just before recording a result so a Dispatch that appeared or
+		// started emptying after the initial candidate snapshot is not listed as a leftover (issue #1756).
+		switch {
+		case s.get(id) != nil || live(id):
+			continue
+		case s.isEmptying(id):
+			count.Uncounted = append(count.Uncounted, id+": "+emptyingReason)
+
+			continue
+		}
+
+		if scopeErr != nil {
+			count.Uncounted = append(count.Uncounted, fmt.Sprintf("the scope of %s: it cannot be read: %s", id,
+				diskguard.FailureReason(scopeErr)))
 		}
 
 		left.Processes = append(inScope, taggedOutside(inScope, tagged[id])...)

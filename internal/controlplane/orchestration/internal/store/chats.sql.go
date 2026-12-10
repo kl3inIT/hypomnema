@@ -423,7 +423,7 @@ func (q *Queries) DetachRunsFromChat(ctx context.Context, chatID string) error {
 }
 
 const getChat = `-- name: GetChat :one
-SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at, last_turn_at FROM chats WHERE id = ?1
+SELECT id, title, created_at, updated_at, bot_id, channel_group, provider, model, effort, context_tokens, context_window, context_percent, turn_started_at, turn_token, turn_attempts, turn_cut_at, last_turn_at, consult FROM chats WHERE id = ?1
 `
 
 func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
@@ -447,6 +447,7 @@ func (q *Queries) GetChat(ctx context.Context, id string) (Chat, error) {
 		&i.TurnAttempts,
 		&i.TurnCutAt,
 		&i.LastTurnAt,
+		&i.Consult,
 	)
 	return i, err
 }
@@ -469,13 +470,15 @@ SELECT
             WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NULL
               AND substr(m.text, 1, length('[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'))
                   = '[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'
-        )) AS INTEGER) AS channel
+        )) AS INTEGER) AS channel,
+    c.consult AS work
 FROM chats c WHERE c.id = ?1
 `
 
 type GetChatMarksRow struct {
 	Routine int64
 	Channel int64
+	Work    int64
 }
 
 // What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
@@ -488,11 +491,12 @@ type GetChatMarksRow struct {
 // opens with the label the Channel put on another person's direct message then, "[Lark message from <name>, who is
 // not the owner. ...]" (channels/channels.go before commit 49050bf6, unchanged since issue #136). The label is asked
 // too, since the web titles a chat by its first line and the owner may begin one with "Lark: ". The label is
-// compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. ListChats reads the same marks by the same rules.
+// compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. work: the chat answers another
+// Bot's question (chats.consult, issue #2250), set when it was made. ListChats reads the same marks by the same rules.
 func (q *Queries) GetChatMarks(ctx context.Context, id string) (GetChatMarksRow, error) {
 	row := q.db.QueryRowContext(ctx, getChatMarks, id)
 	var i GetChatMarksRow
-	err := row.Scan(&i.Routine, &i.Channel)
+	err := row.Scan(&i.Routine, &i.Channel, &i.Work)
 	return i, err
 }
 
@@ -773,6 +777,30 @@ func (q *Queries) IsReadRun(ctx context.Context, chatID string) (bool, error) {
 	return exists, err
 }
 
+const lastChatReplyAt = `-- name: LastChatReplyAt :one
+SELECT CAST(coalesce(MAX(created_at), 0) AS INTEGER) AS replied_at
+FROM chat_messages
+WHERE chat_id = ?1
+  AND (
+      role = 'tool'
+      OR (
+          role = 'coordinator'
+          AND parts IS NOT NULL
+          AND json_extract(parts, '$[0].type') IN ('text', 'thinking')
+      )
+  )
+`
+
+// When pi last answered or ran a tool in the chat: the stand-in for last_turn_at on a chat whose turn never settled
+// since that column was added (issue #2550). Excludes non-pi coordinator notices written by TellChat (parts IS NULL or
+// type = 'routine_run'); pi replies always carry text or thinking parts (coordinator/activity.go:keepReply).
+func (q *Queries) LastChatReplyAt(ctx context.Context, chatID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lastChatReplyAt, chatID)
+	var replied_at int64
+	err := row.Scan(&replied_at)
+	return replied_at, err
+}
+
 const lastTurnInput = `-- name: LastTurnInput :one
 WITH candidate AS (
     SELECT role, sender_id, wake_by, wake_todo, 1 AS pending, 0 AS delivered_at, seq
@@ -1041,7 +1069,16 @@ SELECT chat_messages.seq, chat_messages.chat_id, chat_messages.role, chat_messag
        CAST(coalesce(mcp_apps.id, '') AS TEXT)           AS mcp_app_id,
        CAST(coalesce(mcp_apps.label, '') AS TEXT)        AS mcp_app_label,
        CAST(coalesce(mcp_apps.tool, '') AS TEXT)         AS mcp_app_tool,
-       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title
+       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title,
+       CAST(coalesce(bot_asks.id, '') AS TEXT)           AS bot_ask_id,
+       CAST(coalesce(bot_asks.from_bot, '') AS TEXT)     AS bot_ask_from_bot,
+       CAST(coalesce(bot_asks.from_chat, '') AS TEXT)    AS bot_ask_from_chat,
+       CAST(coalesce(bot_asks.to_bot, '') AS TEXT)       AS bot_ask_to_bot,
+       CAST(coalesce(bot_asks.work_chat, '') AS TEXT)    AS bot_ask_work_chat,
+       CAST(coalesce(bot_asks.state, '') AS TEXT)        AS bot_ask_state,
+       CAST(coalesce(bot_asks.question, '') AS TEXT)     AS bot_ask_question,
+       CAST(coalesce(bot_asks.answer, '') AS TEXT)       AS bot_ask_answer,
+       bot_asks.settled_at                               AS bot_ask_settled_at
 FROM chat_messages
 LEFT JOIN events ON chat_messages.kind = 'wake' AND events.seq = chat_messages.event_seq
 LEFT JOIN artifacts ON chat_messages.kind = 'artifact' AND artifacts.message_seq = chat_messages.seq
@@ -1049,6 +1086,11 @@ LEFT JOIN artifact_revisions ON artifact_revisions.artifact_id = artifacts.id
     AND artifact_revisions.revision = artifacts.revision
 LEFT JOIN approvals ON chat_messages.kind = 'approval' AND approvals.id = chat_messages.approval_id
 LEFT JOIN mcp_apps ON chat_messages.kind = 'mcp_app' AND mcp_apps.message_seq = chat_messages.seq
+LEFT JOIN bot_asks ON chat_messages.kind = 'wake' AND chat_messages.role = 'system' AND chat_messages.event_seq IS NULL
+    AND ((bot_asks.from_chat = chat_messages.chat_id AND bot_asks.row_seq = chat_messages.seq)
+      OR (bot_asks.work_chat = chat_messages.chat_id AND bot_asks.asked_seq = chat_messages.seq)
+      OR (bot_asks.notice_seq = chat_messages.seq
+          AND bot_asks.to_bot = (SELECT chats.bot_id FROM chats WHERE chats.id = chat_messages.chat_id)))
 WHERE chat_messages.chat_id = ?1 AND chat_messages.seq > ?2 AND chat_messages.seq < ?3
 ORDER BY chat_messages.seq
 LIMIT ?4
@@ -1083,12 +1125,21 @@ type ListChatMessagesRow struct {
 	McpAppLabel        string
 	McpAppTool         string
 	McpAppTitle        string
+	BotAskID           string
+	BotAskFromBot      string
+	BotAskFromChat     string
+	BotAskToBot        string
+	BotAskWorkChat     string
+	BotAskState        string
+	BotAskQuestion     string
+	BotAskAnswer       string
+	BotAskSettledAt    sql.NullInt64
 }
 
 // Each wake-up with the event it reports (issue #303): the event never changes, so it is read here rather than kept
 // on the row. Other rows have empty event columns. An answered Approval's row is read with its Approval, which no
 // longer changes once answered (issue #465). A page of older history is the rows between ChatPageStart and @before
-// (issue #502).
+// (issue #502). A Bot's question and its row in the asking chat come with their ask (issue #2250).
 func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesParams) ([]ListChatMessagesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listChatMessages,
 		arg.ChatID,
@@ -1144,6 +1195,15 @@ func (q *Queries) ListChatMessages(ctx context.Context, arg ListChatMessagesPara
 			&i.McpAppLabel,
 			&i.McpAppTool,
 			&i.McpAppTitle,
+			&i.BotAskID,
+			&i.BotAskFromBot,
+			&i.BotAskFromChat,
+			&i.BotAskToBot,
+			&i.BotAskWorkChat,
+			&i.BotAskState,
+			&i.BotAskQuestion,
+			&i.BotAskAnswer,
+			&i.BotAskSettledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1264,7 +1324,7 @@ func (q *Queries) ListChatTurnHistory(ctx context.Context, arg ListChatTurnHisto
 }
 
 const listChats = `-- name: ListChats :many
-SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at, chats.last_turn_at,
+SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, chats.channel_group, chats.provider, chats.model, chats.effort, chats.context_tokens, chats.context_window, chats.context_percent, chats.turn_started_at, chats.turn_token, chats.turn_attempts, chats.turn_cut_at, chats.last_turn_at, chats.consult,
        CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = chats.id)
            OR EXISTS (
                SELECT 1 FROM chat_messages m
@@ -1283,6 +1343,7 @@ SELECT chats.id, chats.title, chats.created_at, chats.updated_at, chats.bot_id, 
                  AND substr(m.text, 1, length('[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'))
                      = '[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'
            )) AS INTEGER) AS channel,
+       chats.consult AS work,
        CAST(coalesce((
            SELECT substr(m.text, 1, 400) FROM chat_messages m
            WHERE m.chat_id = chats.id AND m.role IN ('owner', 'coordinator') AND trim(m.text) <> ''
@@ -1304,6 +1365,7 @@ WHERE (CAST(?1 AS TEXT) = '' OR chats.bot_id = CAST(?1 AS TEXT))
             SELECT (
                 SELECT l.id FROM chats l
                 WHERE l.bot_id = b.id
+                  AND l.consult = 0
                   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
                   AND NOT EXISTS (
                       SELECT 1 FROM chat_messages m
@@ -1329,6 +1391,7 @@ type ListChatsRow struct {
 	Chat     Chat
 	Routine  int64
 	Channel  int64
+	Work     int64
 	LastText string
 }
 
@@ -1365,8 +1428,10 @@ func (q *Queries) ListChats(ctx context.Context, arg ListChatsParams) ([]ListCha
 			&i.Chat.TurnAttempts,
 			&i.Chat.TurnCutAt,
 			&i.Chat.LastTurnAt,
+			&i.Chat.Consult,
 			&i.Routine,
 			&i.Channel,
+			&i.Work,
 			&i.LastText,
 		); err != nil {
 			return nil, err
@@ -1557,6 +1622,21 @@ type MarkChatTurnParams struct {
 // continued turn keeps its count. A new turn is not cut yet (issue #1162).
 func (q *Queries) MarkChatTurn(ctx context.Context, arg MarkChatTurnParams) error {
 	_, err := q.db.ExecContext(ctx, markChatTurn, arg.Now, arg.Token, arg.ID)
+	return err
+}
+
+const renameChat = `-- name: RenameChat :exec
+UPDATE chats SET title = ?1 WHERE id = ?2
+`
+
+type RenameChatParams struct {
+	Title string
+	ID    string
+}
+
+// The owner's new title for a chat (issue #2455); updated_at stays, as it orders the list by what was said.
+func (q *Queries) RenameChat(ctx context.Context, arg RenameChatParams) error {
+	_, err := q.db.ExecContext(ctx, renameChat, arg.Title, arg.ID)
 	return err
 }
 

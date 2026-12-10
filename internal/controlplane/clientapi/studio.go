@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
 )
@@ -25,7 +27,9 @@ import (
 // and a page goes on after the last item of the page before, as the Runs'
 // cursor does (convert.go), so an item made between two pages is not read
 // twice and none is skipped. The takes and videos are few (an owner's), and
-// read whole at each page, as GET /takes and GET /videos read them.
+// read whole at each page, as GET /takes and GET /videos read them. The
+// videos generated from a prompt (issue #2474, row 7), which Bots ask for,
+// are paged by their own index from the cursor instead (studioGenerated).
 
 const (
 	studioLimit    = 50
@@ -71,6 +75,44 @@ func revisionGroup(state string) string {
 	default:
 		return groupFailed
 	}
+}
+
+// generatedGroup is a generated video's state group: queued or running is in progress; failed is failed; one made is
+// in none, as an available take is.
+func generatedGroup(state string) string {
+	switch state {
+	case videogen.Queued, videogen.Running:
+		return groupInProgress
+	case videogen.Failed:
+		return groupFailed
+	default:
+		return ""
+	}
+}
+
+// generatedItem is a generated video as the Studio lists it: its prompt as its title, the Bot that asked by its name.
+func generatedItem(j videogen.Job, botNames map[string]string) studioItem {
+	item := studioItem{
+		StudioItem: openapi.StudioItem{
+			Kind: openapi.StudioItemKindGenerated, Id: j.ID, Title: j.Prompt, Bot: cmp.Or(botNames[j.By], j.By),
+			CreatedAt: j.CreatedAt.UTC(), LengthMs: int64(j.Duration) * 1000, State: j.State, Model: ptr(j.Model),
+		},
+		group: generatedGroup(j.State),
+	}
+
+	if j.CompletionTokens > 0 {
+		item.Tokens = ptr(j.CompletionTokens)
+	}
+
+	if j.State == videogen.Succeeded && j.Thumbnail {
+		item.Thumbnail = ptr("/api/v1/video/generations/" + url.PathEscape(j.ID) + "/thumbnail.jpg")
+	}
+
+	if j.State == videogen.Failed && j.Error != "" {
+		item.Error = ptr(j.Error)
+	}
+
+	return item
 }
 
 // madeState says whether a revision in a state has its files.
@@ -179,19 +221,39 @@ type studioFilter struct {
 	limit int
 }
 
+// keeps says whether an item is on a page the filter asks for: of its kind, in its state group, holding its words, and
+// after its cursor.
+func (f studioFilter) keeps(it studioItem) bool {
+	q := strings.ToLower(strings.TrimSpace(f.q))
+
+	switch {
+	case f.kind != "" && string(it.Kind) != f.kind:
+	case f.group != "" && it.group != f.group:
+	case q != "" && !strings.Contains(strings.ToLower(it.Title), q) && !strings.Contains(strings.ToLower(it.Bot), q):
+	case f.after != nil && compareStudio(cursorOf(it.StudioItem), *f.after) <= 0:
+	default:
+		return true
+	}
+
+	return false
+}
+
+// pageLimit is how many items a page holds.
+func (f studioFilter) pageLimit() int {
+	if f.limit <= 0 {
+		return studioLimit
+	}
+
+	return min(f.limit, studioMaxLimit)
+}
+
 // studioPage is one page of the items: filtered and searched, put in order,
 // then cut after the cursor. next is set when more items follow.
 func studioPage(items []studioItem, f studioFilter) ([]openapi.StudioItem, *studioCursor) {
-	q := strings.ToLower(strings.TrimSpace(f.q))
 	kept := make([]studioItem, 0, len(items))
 
 	for _, it := range items {
-		switch {
-		case f.kind != "" && string(it.Kind) != f.kind:
-		case f.group != "" && it.group != f.group:
-		case q != "" && !strings.Contains(strings.ToLower(it.Title), q) && !strings.Contains(strings.ToLower(it.Bot), q):
-		case f.after != nil && compareStudio(cursorOf(it.StudioItem), *f.after) <= 0:
-		default:
+		if f.keeps(it) {
 			kept = append(kept, it)
 		}
 	}
@@ -200,12 +262,7 @@ func studioPage(items []studioItem, f studioFilter) ([]openapi.StudioItem, *stud
 		return compareStudio(cursorOf(a.StudioItem), cursorOf(b.StudioItem))
 	})
 
-	limit := f.limit
-	if limit <= 0 {
-		limit = studioLimit
-	}
-
-	limit = min(limit, studioMaxLimit)
+	limit := f.pageLimit()
 
 	var next *studioCursor
 
@@ -223,7 +280,55 @@ func studioPage(items []studioItem, f studioFilter) ([]openapi.StudioItem, *stud
 	return out, next
 }
 
-// ListStudioItems lists a page of the takes and videos.
+// studioGenerated are the generated videos a page of the Studio may hold: read from the cursor on, a page of the
+// List at a time in the Studio's own order, until more match the filter than the page holds or none is left. The
+// page is then cut from them and the takes and videos, as from those alone.
+func (s *Server) studioGenerated(ctx context.Context, f studioFilter) ([]studioItem, error) {
+	if s.videoGen == nil || (f.kind != "" && f.kind != string(openapi.StudioItemKindGenerated)) {
+		return nil, nil
+	}
+
+	bots, err := s.svc.ListBots(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the Bots' names: %w", err)
+	}
+
+	names := make(map[string]string, len(bots))
+	for _, b := range bots {
+		names[b.ID] = b.Name
+	}
+
+	limit := f.pageLimit()
+
+	var after *videogen.Cursor
+	if f.after != nil {
+		after = &videogen.Cursor{CreatedAt: time.UnixMilli(f.after.at), ID: f.after.id}
+	}
+
+	var out []studioItem
+
+	for {
+		jobs, err := s.videoGen.List(ctx, after, limit+1)
+		if err != nil {
+			return nil, videoGenerationError(err)
+		}
+
+		for _, j := range jobs {
+			if it := generatedItem(j, names); f.keeps(it) {
+				out = append(out, it)
+			}
+		}
+
+		if len(out) > limit || len(jobs) <= limit {
+			return out, nil
+		}
+
+		last := jobs[len(jobs)-1]
+		after = &videogen.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+}
+
+// ListStudioItems lists a page of the takes, the videos and the generated videos.
 func (s *Server) ListStudioItems(ctx context.Context, req openapi.ListStudioItemsRequestObject,
 ) (openapi.ListStudioItemsResponseObject, error) {
 	if s.takes == nil {
@@ -257,7 +362,12 @@ func (s *Server) ListStudioItems(ctx context.Context, req openapi.ListStudioItem
 		}
 	}
 
-	data, next := studioPage(studioItems(s.takes.List(), vids), f)
+	generated, err := s.studioGenerated(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+
+	data, next := studioPage(append(studioItems(s.takes.List(), vids), generated...), f)
 
 	out := openapi.ListStudioItems200JSONResponse{Data: data}
 	if next != nil {

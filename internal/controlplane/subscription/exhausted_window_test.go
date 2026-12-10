@@ -23,7 +23,7 @@ func TestAUsedUpWeekIsShownOnTheAccountUntilItsReset(t *testing.T) {
 	now := w.clock.Now()
 	weekReset := now.Add(4 * 24 * time.Hour)
 
-	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
 
 	resting, err := w.subs.Get(t.Context(), ids[0])
 	require.NoError(t, err)
@@ -48,7 +48,7 @@ func TestAUsedUpFiveHourWindowRestsAClaudeAccountUntilItResets(t *testing.T) {
 	ids := w.loginN(1)
 	now := w.clock.Now()
 
-	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 1, 2*time.Hour, 0.3, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], claudeWindows(now, 1, 2*time.Hour, 0.3, 4*24*time.Hour))
 
 	_, err := w.subs.Token(t.Context(), "claude", "")
 	var cooling *subscription.CoolingError
@@ -71,7 +71,7 @@ func TestAUsedUpWindowWithoutAResetBlocksNothing(t *testing.T) {
 	h := http.Header{}
 	h.Set("Anthropic-Ratelimit-Unified-7d-Utilization", "1")
 
-	w.subs.NoteAnswer("claude", ids[0], h)
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], h)
 	assert.Equal(t, ids[0], w.account(""), "a window with no reset is not exhausted")
 
 	past := http.Header{}
@@ -79,7 +79,7 @@ func TestAUsedUpWindowWithoutAResetBlocksNothing(t *testing.T) {
 	past.Set("Anthropic-Ratelimit-Unified-7d-Reset", strconv.FormatInt(now.Add(-time.Minute).Unix(), 10))
 
 	w.clock.advance(time.Minute)
-	w.subs.NoteAnswer("claude", ids[0], past)
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], past)
 	assert.Equal(t, ids[0], w.account(""), "a reset that has passed is not exhausted")
 }
 
@@ -101,7 +101,7 @@ func TestAUsedUpWeekRestsACodexAccountUntilItResets(t *testing.T) {
 	h.Set("X-Codex-Secondary-Used-Percent", "100")
 	h.Set("X-Codex-Secondary-Window-Minutes", "10080")
 	h.Set("X-Codex-Secondary-Reset-At", strconv.FormatInt(reset.Unix(), 10))
-	w.subs.NoteAnswer("codex", a.ID, h)
+	w.subs.NoteAnswer(t.Context(), "codex", a.ID, h)
 
 	_, err := w.subs.Token(t.Context(), "codex", "")
 	var cooling *subscription.CoolingError
@@ -153,7 +153,7 @@ func TestOverlappingLimitsAnswerRanksByObservationTime(t *testing.T) {
 	<-inFlight
 	w.clock.advance(time.Second)
 	headerAt := w.clock.Now()
-	w.subs.NoteAnswer("claude", id, claudeWindows(headerAt, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", id, claudeWindows(headerAt, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
 
 	w.clock.advance(time.Second)
 	answerAt := w.clock.Now()
@@ -167,7 +167,7 @@ func TestOverlappingLimitsAnswerRanksByObservationTime(t *testing.T) {
 	// Now a newer header arrives after Limits answered: it must block the account.
 	w.clock.advance(time.Second)
 	newerHeaderAt := w.clock.Now()
-	w.subs.NoteAnswer("claude", id, claudeWindows(newerHeaderAt, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", id, claudeWindows(newerHeaderAt, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
 
 	_, err := w.subs.Token(t.Context(), "claude", "")
 	var cooling *subscription.CoolingError
@@ -231,7 +231,7 @@ func TestModelsCardShowsWeeklyReasonWhenStoredCooldownMatchesReset(t *testing.T)
 
 	require.NoError(t, w.orch.CoolAccount(t.Context(), "claude", ids[0], weekReset,
 		"usage_limit", "This request would exceed your account's rate limit"))
-	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 0.2, 2*time.Hour, 1, weekReset.Sub(now)))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], claudeWindows(now, 0.2, 2*time.Hour, 1, weekReset.Sub(now)))
 
 	got, err := w.subs.Get(t.Context(), ids[0])
 	require.NoError(t, err)

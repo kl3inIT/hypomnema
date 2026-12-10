@@ -90,7 +90,7 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 	case "response":
 		p.mu.Lock()
 		ch := p.waiting[rec.ID]
-		lateSeqs, late := p.answeredResponse(rec, ch != nil)
+		seqs, carried := p.answeredResponse(rec, ch != nil)
 		p.mu.Unlock()
 
 		// Apply working-state acknowledgements in stdout order, before a fast turn can settle (issue #1965):
@@ -102,10 +102,18 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 			p.setWorking(true)
 		}
 
+		// Mark accepted non-queued prompts delivered in stdout order, before any subsequent event of the turn
+		// (agent_start, message_end, tool_execution_end, agent_settled) is processed and before waking the
+		// caller. Queued steers wait for message_start / agent_settled (steers.go).
+		if carried && rec.Success && dispositionOf(rec.Data) != "queued" {
+			p.s.recallRead(p.chatID)
+			p.markRead(ctx, seqs)
+		}
+
 		if ch != nil {
 			ch <- response{Success: rec.Success, Error: rec.Error, Data: rec.Data}
-		} else if late {
-			p.handleLatePrompt(ctx, rec, lateSeqs)
+		} else if carried && !rec.Success {
+			p.handleLatePromptFailure(ctx, rec)
 		}
 	case "agent_start":
 		p.setWorking(true)
@@ -161,29 +169,18 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 	}
 }
 
-// handleLatePrompt settles a prompt whose caller timed out before pi answered (issue #1965).
-func (p *proc) handleLatePrompt(ctx context.Context, rec record, seqs []int64) {
-	if !rec.Success {
-		p.s.cfg.Logger.WarnContext(ctx, "timed-out prompt was refused by pi",
-			slog.String("event", "coordinator.late_prompt_failed"), slog.String("chat_id", p.chatID),
-			slog.String("error", rec.Error))
+// handleLatePromptFailure settles a refused prompt whose caller timed out before pi answered (issue #1965).
+func (p *proc) handleLatePromptFailure(ctx context.Context, rec record) {
+	p.s.cfg.Logger.WarnContext(ctx, "timed-out prompt was refused by pi",
+		slog.String("event", "coordinator.late_prompt_failed"), slog.String("chat_id", p.chatID),
+		slog.String("error", rec.Error))
 
-		// pi resets _isAgentRunActive = false without emitting agent_settled when _prepareRun throws
-		// (pi agent-session.ts:1964-1970). Clear working unless pi refused because another turn is running.
-		if !isAlreadyProcessing(rec.Error) {
-			p.setWorking(false)
-			p.s.settled()
-		}
-
-		return
+	// pi resets _isAgentRunActive = false without emitting agent_settled when _prepareRun throws
+	// (pi agent-session.ts:1964-1970). Clear working unless pi refused because another turn is running.
+	if !isAlreadyProcessing(rec.Error) {
+		p.setWorking(false)
+		p.s.settled()
 	}
-
-	if dispositionOf(rec.Data) == "queued" {
-		return
-	}
-
-	p.s.recallRead(p.chatID)
-	p.markRead(ctx, seqs)
 }
 
 // keepCompactionFailure keeps, as a failed row, why a compaction pi ran by itself failed (issue #675): above all its

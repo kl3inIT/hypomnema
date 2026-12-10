@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -68,7 +69,7 @@ func TestInputLineOnceDeduplicatesByKey(t *testing.T) {
 func TestSendOnceDeduplicatesAcrossSocketConnections(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
+	dir := shimTestDir(t)
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, SocketFile))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -91,4 +92,29 @@ func TestSendOnceDeduplicatesAcrossSocketConnections(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1001}`,
 		`{"jsonrpc":"2.0","id":1002}`,
 	}, buf.lines())
+}
+
+func TestSendPreservesFIFOOrder(t *testing.T) {
+	t.Parallel()
+
+	dir := shimTestDir(t)
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, SocketFile))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var buf syncBuf
+	in := &input{w: &buf}
+	stopping := make(chan string, 1)
+	go accept(ln, in, stopping)
+
+	const total = 20
+	want := make([]string, 0, total)
+	for i := range total {
+		line := `{"seq":` + strconv.Itoa(i) + `}`
+		want = append(want, line)
+		require.NoError(t, Send(t.Context(), dir, []byte(line)))
+	}
+
+	// Each Send waits for the shim to write its lines before returning, so all lines are already in buf in exact order.
+	assert.Equal(t, want, buf.lines())
 }

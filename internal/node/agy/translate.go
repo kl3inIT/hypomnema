@@ -311,121 +311,44 @@ func appendMarker(sb *strings.Builder, marker string) {
 // acceptsImages is false or an image is invalid or oversized, a short text marker is emitted instead. Text-only chats
 // produce a single text block byte-identical to before image support (issue #2056).
 func BuildPrompt(req *ChatRequest, acceptsImages bool) []PromptBlock {
+	return foldMessages(req.Messages, 0, acceptsImages)
+}
+
+// foldMessages folds messages[from:] as BuildPrompt folds them all: an agy session that holds the earlier ones is
+// sent only the rest (issue #2277). A tool result's name is looked up in every message.
+func foldMessages(messages []ChatMessage, from int, acceptsImages bool) []PromptBlock {
 	var pb promptBuilder
 
 	pb.writeText(gatewayPreamble)
 	pb.writeText("\n\n")
 
-	names := toolCallNames(req.Messages)
+	names := toolCallNames(messages)
 
-	for _, m := range req.Messages {
-		parts := messageParts(m.Content)
+	for _, m := range messages[from:] {
+		writeMessage(&pb, m, names, acceptsImages)
+	}
 
-		if m.Role == "tool" {
-			name := m.Name
-			if name == "" {
-				name = names[m.ToolCallID]
-			}
+	pb.writeText("\n\n" + continuationInstruction)
 
-			var (
-				body          strings.Builder
-				images        []PromptBlock
-				lastWasMarker bool
-			)
+	return pb.finish()
+}
 
-			for _, part := range parts {
-				if part.kind == partText {
-					if part.text == "" {
-						continue
-					}
+// writeMessage folds one message into pb: its label and text, its images at their place, an assistant's calls as
+// <tool_call> frames, or a tool result as a <message role="tool">. A message with no content writes nothing.
+func writeMessage(pb *promptBuilder, m ChatMessage, names map[string]string, acceptsImages bool) {
+	parts := messageParts(m.Content)
 
-					if lastWasMarker && !strings.HasPrefix(part.text, "\n") {
-						body.WriteByte('\n')
-					}
-
-					body.WriteString(part.text)
-					lastWasMarker = false
-
-					continue
-				}
-
-				blk, marker := resolveImage(part, acceptsImages)
-				if marker != "" {
-					appendMarker(&body, marker)
-					lastWasMarker = true
-
-					continue
-				}
-
-				images = append(images, blk)
-			}
-
-			if len(images) > 0 {
-				// omp packages/ai/src/providers/antigravity-cli/tool-result-image-reference.md:1.
-				ref := fmt.Sprintf("[Images delivered in the matching <tool_result id=%q name=%q> prompt block]",
-					m.ToolCallID, name)
-				appendMarker(&body, ref)
-			}
-
-			pb.writeText(fmt.Sprintf("\n\n<message role=\"tool\" tool_call_id=%q name=%q>\n%s\n</message>",
-				m.ToolCallID, name, body.String()))
-
-			if len(images) > 0 {
-				// omp packages/ai/src/providers/antigravity-cli/tool-result-images.md:1 and reconcile.ts:171-187.
-				pb.writeText(fmt.Sprintf("\n\n<tool_result id=%q name=%q>", m.ToolCallID, name))
-				for _, img := range images {
-					pb.addImage(img)
-				}
-				pb.writeText("</tool_result>")
-			}
-
-			continue
+	if m.Role == "tool" {
+		name := m.Name
+		if name == "" {
+			name = names[m.ToolCallID]
 		}
 
-		var toolCallSuffix strings.Builder
-		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
-			var calls []struct {
-				ID       string `json:"id"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			}
-
-			if json.Unmarshal(m.ToolCalls, &calls) == nil {
-				for _, c := range calls {
-					fmt.Fprintf(&toolCallSuffix, "\n<tool_call id=%q name=%q>%s</tool_call>", c.ID, c.Function.Name,
-						c.Function.Arguments)
-				}
-			}
-		}
-
-		hasContent := toolCallSuffix.Len() > 0
-		for _, part := range parts {
-			if part.kind == partImage || strings.TrimSpace(part.text) != "" {
-				hasContent = true
-
-				break
-			}
-		}
-
-		if !hasContent {
-			continue
-		}
-
-		label := "User"
-
-		switch m.Role {
-		case "system", "developer":
-			label = "System"
-		case "assistant":
-			label = "Assistant"
-		}
-
-		pb.writeText("\n\n[" + label + "]\n")
-
-		wroteInMessage := false
-		lastWasMarker := false
+		var (
+			body          strings.Builder
+			images        []PromptBlock
+			lastWasMarker bool
+		)
 
 		for _, part := range parts {
 			if part.kind == partText {
@@ -434,11 +357,10 @@ func BuildPrompt(req *ChatRequest, acceptsImages bool) []PromptBlock {
 				}
 
 				if lastWasMarker && !strings.HasPrefix(part.text, "\n") {
-					pb.writeText("\n")
+					body.WriteByte('\n')
 				}
 
-				pb.writeText(part.text)
-				wroteInMessage = true
+				body.WriteString(part.text)
 				lastWasMarker = false
 
 				continue
@@ -446,30 +368,120 @@ func BuildPrompt(req *ChatRequest, acceptsImages bool) []PromptBlock {
 
 			blk, marker := resolveImage(part, acceptsImages)
 			if marker != "" {
-				if wroteInMessage && !pb.endsWithNewline() {
-					pb.writeText("\n")
-				}
-
-				pb.writeText(marker)
-				wroteInMessage = true
+				appendMarker(&body, marker)
 				lastWasMarker = true
 
 				continue
 			}
 
-			pb.addImage(blk)
-			wroteInMessage = false
-			lastWasMarker = false
+			images = append(images, blk)
 		}
 
-		if toolCallSuffix.Len() > 0 {
-			pb.writeText(toolCallSuffix.String())
+		if len(images) > 0 {
+			// omp packages/ai/src/providers/antigravity-cli/tool-result-image-reference.md:1.
+			ref := fmt.Sprintf("[Images delivered in the matching <tool_result id=%q name=%q> prompt block]",
+				m.ToolCallID, name)
+			appendMarker(&body, ref)
+		}
+
+		pb.writeText(fmt.Sprintf("\n\n<message role=\"tool\" tool_call_id=%q name=%q>\n%s\n</message>",
+			m.ToolCallID, name, body.String()))
+
+		if len(images) > 0 {
+			// omp packages/ai/src/providers/antigravity-cli/tool-result-images.md:1 and reconcile.ts:171-187.
+			pb.writeText(fmt.Sprintf("\n\n<tool_result id=%q name=%q>", m.ToolCallID, name))
+			for _, img := range images {
+				pb.addImage(img)
+			}
+			pb.writeText("</tool_result>")
+		}
+
+		return
+	}
+
+	var toolCallSuffix strings.Builder
+	if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+		var calls []struct {
+			ID       string `json:"id"`
+			Function struct {
+				Name      string `json:"name"`
+				Arguments string `json:"arguments"`
+			} `json:"function"`
+		}
+
+		if json.Unmarshal(m.ToolCalls, &calls) == nil {
+			for _, c := range calls {
+				fmt.Fprintf(&toolCallSuffix, "\n<tool_call id=%q name=%q>%s</tool_call>", c.ID, c.Function.Name,
+					c.Function.Arguments)
+			}
 		}
 	}
 
-	pb.writeText("\n\n" + continuationInstruction)
+	hasContent := toolCallSuffix.Len() > 0
+	for _, part := range parts {
+		if part.kind == partImage || strings.TrimSpace(part.text) != "" {
+			hasContent = true
 
-	return pb.finish()
+			break
+		}
+	}
+
+	if !hasContent {
+		return
+	}
+
+	label := "User"
+
+	switch m.Role {
+	case "system", "developer":
+		label = "System"
+	case "assistant":
+		label = "Assistant"
+	}
+
+	pb.writeText("\n\n[" + label + "]\n")
+
+	wroteInMessage := false
+	lastWasMarker := false
+
+	for _, part := range parts {
+		if part.kind == partText {
+			if part.text == "" {
+				continue
+			}
+
+			if lastWasMarker && !strings.HasPrefix(part.text, "\n") {
+				pb.writeText("\n")
+			}
+
+			pb.writeText(part.text)
+			wroteInMessage = true
+			lastWasMarker = false
+
+			continue
+		}
+
+		blk, marker := resolveImage(part, acceptsImages)
+		if marker != "" {
+			if wroteInMessage && !pb.endsWithNewline() {
+				pb.writeText("\n")
+			}
+
+			pb.writeText(marker)
+			wroteInMessage = true
+			lastWasMarker = true
+
+			continue
+		}
+
+		pb.addImage(blk)
+		wroteInMessage = false
+		lastWasMarker = false
+	}
+
+	if toolCallSuffix.Len() > 0 {
+		pb.writeText(toolCallSuffix.String())
+	}
 }
 
 // toolCallNames maps each tool call's id to its tool's name, for a result that does not carry the name.

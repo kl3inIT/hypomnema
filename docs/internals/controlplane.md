@@ -37,6 +37,8 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   they need.
 - **Agent vault reads are audited and masked.** Every Bot and worker may read vault secrets through its secret tool or
   `hypomnema secret` ([ADR](../decisions/2026-12-03-agents-read-the-vault.md)); coordinator tokens and nodes may not.
+  A script Routine's script gets only the secrets the owner granted it, as environment variables at each run
+  ([Routines](messaging-and-bots.md#routines-internalcontrolplaneroutines)).
   Every read is recorded, and `internal/controlplane/secretmask` masks read values as `***` across kept chat messages,
   transcripts, live frames, and logs. Never log or commit secret values.
 
@@ -59,7 +61,9 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   Connection's token (issue #2237). Bots have no git on github.com; workers get theirs below.
 - **Git hosts bypass the proxy.** Git tokens (or short-lived GitHub App installation tokens from `githubapp`) are
   scoped to the Dispatch's repositories without merge rights and passed to the worker environment; git traffic is not
-  proxied ([ADR](../decisions/2026-11-13-worker-credentials-in-the-environment.md)).
+  proxied ([ADR](../decisions/2026-11-13-worker-credentials-in-the-environment.md)). A reviewer's App token is minted
+  with read permissions only (`githubapp.ReviewPermissions`), and a fork's read-only review never gets a Connection's
+  token; the control plane posts the review itself (issue #2262, [CI runbook](../ci.md#the-hypomnemareview-status)).
 - **Remote MCP servers (`mcpclient`).** Outbound connections pass through SSRF/egress guards (`egress` / `safedial`)
   so untrusted tool endpoints cannot reach private or link-local addresses. OAuth sign-in discovery probes
   `server/discover` (`2026-07-28`), falls back on `400`/`404`/`405`/`406` to legacy `initialize` (`2025-11-25`, then

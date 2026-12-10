@@ -47,6 +47,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -212,6 +213,10 @@ type Item struct {
 	body string
 	// parentsURL says its URL is its parent's, a TikTok comment's: the dedupe knows it by its native id only.
 	parentsURL bool
+	// copies holds each other source's copy folded into this item by Dedupe, so withoutOff can re-credit a
+	// surviving source with its own copy (id, native_id, backend, text, engagement) if the first source was
+	// switched off during the search (issue #1673).
+	copies []Item
 }
 
 // Answer is what a search found, and what it could not read.
@@ -286,6 +291,9 @@ type Service struct {
 	mu sync.Mutex
 	// resting is each backend's rest, by "<platform>/<backend>", and each path's, by "path:<path>".
 	resting map[string]*SourceError
+	// routeOthers records whether another backend was asked beside a TikTok route refusal, by "<platform>/<backend>"
+	// (issue #1697), so keptFix omits "Its other backends serve meanwhile." after a pinned plan.
+	routeOthers map[string]bool
 	// pathOwner is the source whose search rested a path, whose test clears it.
 	pathOwner map[string]string
 	// keys counts each keyed backend's keys saved, by "<platform>/<backend>" (keys.go).
@@ -321,8 +329,9 @@ func New(cfg Config) *Service {
 		platforms: cfg.Platforms, now: cfg.Now, pacer: NewPacer(cfg.Now, cfg.Sleep), logger: cfg.Logger,
 		db: cfg.DB, tell: cfg.Tell, reviewModel: cfg.ReviewModel, readModel: cfg.ReadModel,
 		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now),
-		resting: map[string]*SourceError{}, pathOwner: map[string]string{}, health: map[string]*Health{},
-		keys: map[string]int{},
+		resting: map[string]*SourceError{}, routeOthers: map[string]bool{}, pathOwner: map[string]string{},
+		health: map[string]*Health{},
+		keys:   map[string]int{},
 		acc: accounts{
 			browser: cfg.Browser, secrets: cfg.Secrets, secretName: cfg.SecretName,
 			checking: map[string]bool{}, checked: map[string]verification{}, tabs: map[string]chan struct{}{},
@@ -532,19 +541,53 @@ func (s *Service) offMeanwhile(ctx context.Context, a *Answer, topic string) {
 }
 
 // withoutOff is items without what the switched-off sources alone found. Dedupe folded each address's copies into
-// the first and noted the others' sources in SeenIn, so an item a source left on also found stays, as that source's:
-// the first on source of its SeenIn takes the place of a switched-off Source, and no switched-off source stays in
-// SeenIn (issue #1530).
+// the first and kept each other source's own copy in copies, so an item a source left on also found stays as that
+// surviving source's own copy (its id, native_id, backend, title, text, author, container and engagement), and no
+// switched-off source stays in SeenIn (issues #1530, #1673).
 func withoutOff(items []Item, off map[string]bool) []Item {
 	out := items[:0]
 
 	for _, it := range items {
-		var on []string
+		var (
+			on     []string
+			anyOff = off[it.Source]
+		)
 
 		for _, src := range it.SeenIn {
-			if !off[src] {
+			if off[src] {
+				anyOff = true
+			} else {
 				on = append(on, src)
 			}
+		}
+
+		if anyOff && len(it.copies) > 0 {
+			var onCopies []Item
+			for _, cp := range it.copies {
+				if !off[cp.Source] {
+					onCopies = append(onCopies, cp)
+				}
+			}
+
+			if len(onCopies) == 0 {
+				continue
+			}
+
+			chosen := onCopies[0]
+			for _, cp := range onCopies[1:] {
+				chosen = merge(chosen, cp, true)
+			}
+
+			chosen.copies = nil
+			chosen.Cluster = it.Cluster
+			chosen.Score = it.Score
+			chosen.Provenance = it.Provenance
+			chosen.Reason = it.Reason
+			chosen.Fit = it.Fit
+			chosen.FitReason = it.FitReason
+			out = append(out, chosen)
+
+			continue
 		}
 
 		if off[it.Source] {
@@ -560,6 +603,7 @@ func withoutOff(items []Item, off map[string]bool) []Item {
 		}
 
 		it.SeenIn = on
+		it.copies = nil
 		out = append(out, it)
 	}
 
@@ -664,7 +708,7 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 			return Plan{}, err
 		}
 
-		if w <= 0 {
+		if math.IsNaN(w) || math.IsInf(w, 0) || w <= 0 {
 			return Plan{}, fmt.Errorf("%w: a source's weight is above 0", ErrInvalid)
 		}
 	}
@@ -708,7 +752,7 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 			return Plan{}, fmt.Errorf("%w: subquery %s has no query", ErrInvalid, sq.Label)
 		case labels[sq.Label]:
 			return Plan{}, fmt.Errorf("%w: two subqueries are labeled %s", ErrInvalid, sq.Label)
-		case sq.Weight < 0:
+		case math.IsNaN(sq.Weight) || math.IsInf(sq.Weight, 0) || sq.Weight < 0:
 			return Plan{}, fmt.Errorf("%w: subquery %s's weight is above 0", ErrInvalid, sq.Label)
 		case len(sq.Sources) == 0:
 			return Plan{}, fmt.Errorf("%w: subquery %s reads no source; the sources are %s", ErrInvalid, sq.Label,

@@ -35,12 +35,17 @@ type proc struct {
 	// another model when the chat's choice changes (model.go).
 	keys gatewayKey
 	// model is the model and effort pi was started or last set with.
-	model      orchestration.ChatModel
-	working    bool
-	lastActive time.Time
-	nextID     int
-	waiting    map[string]chan response
-	stderr     []string
+	model   orchestration.ChatModel
+	working bool
+	// workingSince is when working last turned true, zero while pi does not work: the start of the turn the web
+	// counts "Working for" from (issue #2452).
+	workingSince time.Time
+	// leftWorking says pi exited while it worked on a turn (issue #2250).
+	leftWorking bool
+	lastActive  time.Time
+	nextID      int
+	waiting     map[string]chan response
+	stderr      []string
 	// calls holds the arguments of running tool calls by id, until they end.
 	calls map[string]json.RawMessage
 	// streams mask the live text and thinking of the reply being written, one a block, so that a value an agent
@@ -87,9 +92,12 @@ type gatewayKey struct {
 // pi's stdout and stderr are copied by os/exec, and the command is waited for
 // from its start: once it exits, what it wrote is read to the end, and pipes
 // that something it left behind still holds, such as a child of an owner's
-// own launcher, are given up after WaitDelay (os/exec Cmd.WaitDelay, as
-// routines.go runs a Routine's script; issue #1570). The default launcher's
-// box ends with it (deploy/coordinator/hypomnema-pi --die-with-parent).
+// own launcher, are closed after WaitDelay (os/exec Cmd.WaitDelay, as
+// routines.go runs a Routine's script; issue #1570). If the stdout handler
+// stalls past WaitDelay at exit, WaitDelay closes the OS pipe (dropping unread
+// buffered bytes) and cmd.Wait finishes once the in-flight io.Pipe write
+// returns (issue #1703). The default launcher's box ends with it
+// (deploy/coordinator/hypomnema-pi --die-with-parent).
 func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string, key gatewayKey) (*proc, error) {
 	argv := append(append(append([]string{}, s.cfg.Command...), chatID), modelArgs...)
 	//nolint:gosec // the owner's configured command
@@ -172,9 +180,9 @@ func (s *Supervisor) promptTimeout() time.Duration {
 
 // send gives pi a message carrying the chat rows seqs: a prompt when idle, a steer while it works, which pi reads
 // after the tool calls that run and before its next model call (rpc-commands.md): the supervisor sends only what the
-// owner sent now while pi works (issue #497). It says whether pi has read it: a steer pi queued is read later
-// (steers.go).
-func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error) {
+// owner sent now while pi works (issue #497). Accepted non-queued prompts are marked delivered in stdout order by
+// activity.go before waking send; a steer pi queued is read later (steers.go).
+func (p *proc) send(ctx context.Context, text string, seqs []int64) error {
 	working := p.isWorking()
 
 	cmd := map[string]any{"type": "prompt", "message": text}
@@ -186,7 +194,7 @@ func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error
 
 	r, id, timedOut, err := p.exchange(ctx, cmd, timeout, seqs)
 	if err == nil {
-		return dispositionOf(r.Data) != "queued", nil
+		return nil
 	}
 
 	// pi authoritatively reports isStreaming via this refusal when our local working state lagged behind
@@ -198,14 +206,14 @@ func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error
 			slog.String("event", "coordinator.working_reconciled"), slog.String("chat_id", p.chatID))
 		p.s.settled()
 
-		return false, nil
+		return nil
 	}
 
 	if timedOut {
-		return false, p.reconcilePromptTimeout(ctx, id, timeout, err)
+		return p.reconcilePromptTimeout(ctx, id, timeout, err)
 	}
 
-	return false, err
+	return err
 }
 
 // reconcilePromptTimeout checks pi's actual state after a prompt timed out (issue #1965): pi's _startRun sets
@@ -350,6 +358,7 @@ func (p *proc) read(ctx context.Context, stdout io.Reader) {
 
 		// Exited before not working, so that a pi that exited during a turn never reads as Idle.
 		close(p.done)
+		p.noteLeftWorking()
 		p.setWorking(false)
 		p.s.exitedMidTurn(ctx, p)
 		p.s.revoke(ctx, p.chatID, p.gatewayKey())
@@ -421,15 +430,35 @@ func (p *proc) stderrTail() string {
 	return strings.Join(p.stderr, " | ")
 }
 
+// setWorking records whether pi works on a turn and, when that changed, tells the chat's watchers; a turn that
+// starts carries its start, so that a page opened later counts from it too (issue #2452).
 func (p *proc) setWorking(w bool) {
+	now := time.Now()
+
 	p.mu.Lock()
 	changed := p.working != w
-	p.working, p.lastActive = w, time.Now()
-	p.mu.Unlock()
+	p.working, p.lastActive = w, now
 
 	if changed {
-		p.s.publish(p.chatID, Frame{Event: FrameState, Data: map[string]any{"working": w}})
+		p.workingSince = time.Time{}
+		if w {
+			p.workingSince = now.UTC()
+		}
 	}
+
+	since := p.workingSince
+	p.mu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	data := map[string]any{"working": w}
+	if w {
+		data["started_at"] = since
+	}
+
+	p.s.publish(p.chatID, Frame{Event: FrameState, Data: data})
 }
 
 // askStop marks the turn that runs as stopped by the owner and says whether
@@ -473,11 +502,35 @@ func (p *proc) gatewayKey() gatewayKey {
 	return p.keys
 }
 
+// noteLeftWorking records, as pi exits, that it was in the middle of a turn.
+func (p *proc) noteLeftWorking() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.leftWorking = p.working
+}
+
+// leftMidTurn says pi exited while it worked on a turn.
+func (p *proc) leftMidTurn() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.leftWorking
+}
+
 func (p *proc) isWorking() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	return p.working
+}
+
+// workingStart returns when the turn pi works on started, and false while pi does not work.
+func (p *proc) workingStart() (time.Time, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.workingSince, p.working
 }
 
 func (p *proc) idleFor() time.Duration {
@@ -501,8 +554,9 @@ func (p *proc) exited() bool {
 }
 
 // stop closes pi's stdin, which asks it to finish and exit (rpc.md), and
-// kills it after stopTimeout. It returns once pi's output was read: at most
-// WaitDelay after pi exited, when something left behind holds it (start).
+// kills it after stopTimeout. It returns once pi's output was read; when a
+// leftover child holds the pipe and the stdout handler is not stalled,
+// WaitDelay bounds that wait after pi exits (start, issue #1703).
 func (p *proc) stop() {
 	_ = p.stdin.Close()
 

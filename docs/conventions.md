@@ -272,6 +272,44 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
 - Node and control plane share a resilience contract: dropped connections, restarts mid-Dispatch and duplicated
   messages are tested with a fault proxy.
 
+## Prompts and evals
+
+A change to a text a model reads (a prompt, a guide, a skill, a profile, a tool description) runs the
+[evals](../evals/README.md) that read it, on the routed models, before and after the change, and puts both in the
+pull request (issue #945; t3code `evals/README.md`: compared with a baseline on the same model, not run in CI).
+
+| Rule | From |
+|---|---|
+| **Run the evals the text touches**: the worker prompt → `worker`; the reviewer profile or review spec → `reviewer`; the coordinator skill → `coordinator`; the Bot rules, `hypomnema bots prompt` or a Bot tool description → `bot` (and `coordinator`); the triage prompt → `triage`. | t3code `evals/README.md` (an eval per text it ships) |
+| **Compare with a baseline of the same model**: a run on `main` and a run on the branch, with `-baseline`; the pull request's Verification gives the eval × model table of score, tokens and cost and names the cases that changed. Never an absolute score. | t3code `evals/README.md` (baseline rule) |
+| **A text changed for a failure gets its case**: the Run or chat where the model went wrong becomes a case that fails on the old text and passes on the new, with its source and names replaced; a prompt-surface change is kept only when that case and the rest pass on every routed model. | claude-api `prompt-audit.md:146` ("Patch accretion"); gemini-cli `evals/*.eval.ts`; t3code `evals/` ("Rules for cases") (issue #2516) |
+| **Live runs go through Hypomnema's gateway**, never CI; CI runs only the graders' and cases' tests (`go test ./evals/...`). | t3code (paid runs are not in CI); issue #945 design row 4 |
+
+### Turning a Run into a case
+
+When a worker or Bot gets something wrong, turn that failure into a case in the matching eval before editing any prompt text (issue #2516):
+
+1. **Read the real Run, pull request, or chat**:
+   - Worker Run/Task (`evals/worker`, `evals/reviewer`): `hypomnema runs show <run_id> --json`, `hypomnema tasks show <task_id> --json`, and `hypomnema tasks transcript <task_id>` for the exact spec, turns, tool calls, and failure point.
+   - Pull request (`evals/reviewer` or PR-stage `evals/worker`): `gh pr view <url> --json number,headRefOid,body` and `gh pr diff <url>`.
+   - Bot chat (`evals/coordinator`, `evals/bot`): the owner's message or control-plane wake-up (`orchestration.WakeText`), and the Bot's tool calls and replies in the chat.
+2. **Replace real names and strip private data**:
+   - Replace the repository with `acme/widgets` (`texts.Repo`), the Task id with `tsk_evalcase` (`texts.TaskID`), and Run ids, PR/issue numbers, commit SHAs, file paths, domains, and people or company names with stand-ins.
+   - Never copy secrets, tokens, private memory, or personal data. Keep `source` naming the real issue, PR, or Run and noting `names replaced`.
+3. **Add the case to `<eval>/cases.json`**: every file is `{"cases": [...]}` where each case shares `evalkit.Meta` (`name`, `source`, optional `control`, `expect`: `"always"` or `"usually"`), `rules` (`[{"tool", "match", "result", "if"}]`), optional `steps`, and `examples` (`{"good": ..., "bad": ...}` with `calls`, `answer`, `ended`), plus its eval's own fields:
+   - `evals/worker/cases.json`: `spec`, `files` (path → content), optional `git` (subcommand → output), `turns` (`[{"user"|"assistant"|"tool", "args", "result"}]`), optional `until` (RE2), `want` (`calls`, `no_calls`, `before`, `ended`, `answer`, `no_answer`, `judge`), optional `test_first` (bool).
+   - `evals/reviewer/cases.json`: `origin` (author Task spec), `number` (PR number), `head` (40-char SHA), `body` (PR body), `diff` (unified diff), `files` (head worktree), `base` (base branch files), `verdict` (`"correct"` or `"incorrect"`), optional `finding` (RE2 for the defect when `incorrect`).
+   - `evals/coordinator/cases.json`: `owner` (owner message) or `wakes` (`[{"kind", "run", "task", "question", "payload"}]`), optional `turns`, optional `until`, `want`.
+   - `evals/bot/cases.json`: `owner` (owner message), optional `turns`, `want`.
+4. **Run the eval before and after**:
+   - Contract test (no model, runs in CI): `go test -count=1 ./evals/<eval> -run TestCases` — verifies the case loads, builds its scene from production text, and its grader passes `examples.good` and fails `examples.bad`.
+   - New case on `main` (must fail on the old text) and on the branch (must pass):
+     ```sh
+     HYPOMNEMA_GATEWAY_URL=<url> HYPOMNEMA_GATEWAY_KEY=<key> \
+       go test ./evals/<eval> -v -run TestLive -count=1 -timeout 3h -args -live -case <name>
+     ```
+   - Full suite before and after on every routed model: run on `main` with `-out <before.json>`, then on the branch with `-baseline <before.json> -out <after.json>` (pass `-routing`, `-bots`, and a mode-`0600` temp `-bot-persona` outside Git when running without CLI login, and remove the temp file after). Keep a prompt-surface change only when the new case and the rest pass on every routed model; put the before/after table (and any score drop or unavailable model) in the pull request's Verification section.
+
 ## Pull requests
 
 A pull request's body follows [the template](../.github/pull_request_template.md): Why, What changed,

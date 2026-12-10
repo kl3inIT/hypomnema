@@ -120,7 +120,7 @@ func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profil
 			gateway = profilestore.ThroughGateway(row.Kind) && !signsIn
 		}
 
-		a := pl.availability(pr.Runtime, gateway, accounts)
+		a := pl.availability(pr.Runtime, gateway, accounts, where{})
 		profiles[i].Availability = &a
 	}
 
@@ -162,7 +162,7 @@ func checkTaskProfile(ctx context.Context, q *store.Queries, nt NewTask, vendor 
 		return fmt.Errorf("task %q: %w", nt.Ref, profilestore.MissingProfileTx(ctx, q, err, nt.Profile))
 	}
 	if v.Runtime == profilestore.RoleRuntime || vendor != "" {
-		if nt.Profile == "reviewer" && nt.ReviewOf == "" {
+		if nt.Profile == "reviewer" && nt.ReviewOf == "" && !nt.outsideReview {
 			return fmt.Errorf("%w: reviewer Task %q needs review_of", ErrInvalid, nt.Ref)
 		}
 		if nt.Effort != "" && !slices.Contains(profilestore.Efforts, nt.Effort) {
@@ -226,7 +226,12 @@ type resolved struct {
 	// handoffReason say from which entry the Task moved and why, when it moved because its Dispatch failed.
 	role, kind, handoffFrom, handoffReason string
 	// req is what a worker of the profile version asks of a node (issue #731).
-	req request
+	// explicitCPU and explicitMemory report whether the profile's YAML set each part, so VPA Initial
+	// only auto-sizes resources left unset (issue #2287); memoryLimit is the profile's limits.memory (0 when unset).
+	req            request
+	explicitCPU    bool
+	explicitMemory bool
+	memoryLimit    int64
 	// chain is the chain the Dispatch records it ran with, and chainIndex its entry there.
 	chain      []profilestore.RoleEntry
 	chainIndex int
@@ -308,7 +313,7 @@ func resolveNew(ctx context.Context, q *store.Queries, task store.Task, v store.
 	}
 
 	if chain := profileChain(v, task); len(chain) > 0 {
-		return resolveRoleEntry(ctx, q, v, task, chain, 0)
+		return resolveFirstRoleEntry(ctx, q, v, task, chain, 0)
 	}
 
 	return resolveVersion(ctx, q, task, v)
@@ -385,6 +390,8 @@ func resolveVersion(ctx context.Context, q *store.Queries, task store.Task, v st
 	return resolved{
 		runtime: runtime, model: model,
 		effort: or(task.Effort.String, v.Effort.String), profile: v.Profile, versionID: v.ID, gateway: gateway,
-		accounts: accounts, req: requestOf(v), gatewayRoute: route,
+		accounts: accounts, req: requestOf(v),
+		explicitCPU: v.CpuRequestMillis.Valid, explicitMemory: v.MemoryRequestBytes.Valid,
+		memoryLimit: v.MemoryLimitBytes.Int64, gatewayRoute: route,
 	}, nil
 }

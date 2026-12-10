@@ -72,6 +72,7 @@ func toTask(t orchestration.Task) openapi.Task {
 		Result: ptr(t.Result), CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, FinishedAt: t.FinishedAt,
 		NotBefore: t.NotBefore, CancelRequestedAt: t.CancelRequestedAt, WaitingReason: ptr(t.WaitingReason),
 		Continues: ptr(t.Continues), PushBranch: ptr(t.PushBranch), StartFrom: ptr(t.StartFrom), PrBase: ptr(t.PRBase),
+		NodeId: ptr(t.NodeID),
 	}
 }
 
@@ -85,7 +86,7 @@ func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestr
 		FailureCount: b.FailureCount, Result: b.Result, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 		FinishedAt: b.FinishedAt, NotBefore: b.NotBefore, CancelRequestedAt: b.CancelRequestedAt,
 		WaitingReason: b.WaitingReason, Continues: b.Continues, PushBranch: b.PushBranch, StartFrom: b.StartFrom,
-		PrBase: b.PrBase,
+		PrBase: b.PrBase, NodeId: b.NodeId,
 	}
 
 	if d != nil {
@@ -233,7 +234,9 @@ func toDispatch(d orchestration.Dispatch) openapi.Dispatch {
 		FallbackFor: ptr(d.FallbackFor), FallbackUntil: d.FallbackUntil, Handoff: ptr(d.Handoff),
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		StartedAt: d.StartedAt, ProgressAt: d.ProgressAt, SettledAt: d.SettledAt, WaitingSince: d.WaitingSince,
-		Activity: ptr(d.Activity),
+		Activity:        ptr(d.Activity),
+		MemoryPeakBytes: d.Used.MemoryPeakBytes, CpuUsec: d.Used.CPUUsec,
+		CpuUserUsec: d.Used.CPUUserUsec, CpuSystemUsec: d.Used.CPUSystemUsec,
 	}
 
 	if d.Result != nil {
@@ -344,7 +347,9 @@ func toNode(n orchestration.Node) openapi.Node {
 		UnavailableAt: n.UnavailableAt, Connected: n.Connected, Active: n.Active, CreatedAt: n.CreatedAt,
 		Terminal: ptr(n.Terminal), Device: ptr(openapi.NodeDevice(n.Device)), Kvm: ptr(n.KVM),
 		GitHosts: gitHostsOf(n.GitHosts), Tools: nodeToolsOf(n.Tools), TempIsolation: toNodeTempIsolation(n.TempIsolation),
-		MemoryLimit: toNodeMemoryLimit(n.MemoryLimit),
+		MemoryLimit:       toNodeMemoryLimit(n.MemoryLimit),
+		UnavailableReason: ptr(openapi.NodeUnavailableReason(n.UnavailableReason)),
+		NamedOnly:         n.NamedOnly,
 	}
 }
 
@@ -446,7 +451,8 @@ func toNodeStats(s *orchestration.SystemStats) *openapi.NodeStats {
 
 	out := &openapi.NodeStats{
 		CpuPercent: float32(s.CPUPercent), MemoryUsedBytes: s.MemoryUsedBytes, DiskUsedBytes: s.DiskUsedBytes,
-		Load1: float32(s.Load1), At: s.At,
+		Load1: float32(s.Load1), At: s.At, OthersCpuPercent: float32Ptr(s.OthersCPUPercent),
+		OthersMemoryBytes: s.OthersMemoryBytes,
 	}
 
 	if len(s.GPUs) > 0 {
@@ -481,7 +487,7 @@ func fromNewTask(t openapi.NewTask) orchestration.NewTask {
 		Kind: string(val(t.Kind)), ReviewOf: val(t.ReviewOf),
 		Effort:    val(t.Effort),
 		DependsOn: val(t.DependsOn),
-		Continues: val(t.Continues), StartFrom: val(t.StartFrom), PRBase: string(val(t.PrBase)),
+		Continues: val(t.Continues), StartFrom: val(t.StartFrom), PRBase: string(val(t.PrBase)), Node: val(t.Node),
 	}
 }
 

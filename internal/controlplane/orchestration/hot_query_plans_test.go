@@ -148,4 +148,32 @@ func TestHotOrchestrationQueryPlansUseIndexes(t *testing.T) {
 		assert.NotContains(t, plan, "SCAN channel_messages", plan)
 		assert.NotContains(t, plan, "TEMP B-TREE", plan)
 	})
+
+	// The reads of a worker's start (issue #2261) go through the node's or the Task's own Dispatches.
+	t.Run("CountProvenStartFailuresInARow", func(t *testing.T) {
+		t.Parallel()
+
+		rec := &queryRecorder{DB: db}
+		_, err := store.New(rec).CountProvenStartFailuresInARow(ctx, "nod_a")
+		require.NoError(t, err)
+
+		plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+		assert.Contains(t, plan, "USING INDEX dispatches_node_created (node_id=?)", plan)
+		assert.Contains(t, plan, "USING INDEX dispatches_task_created (task_id=?)", plan)
+		assert.NotContains(t, plan, "SCAN", plan)
+	})
+
+	t.Run("FailedStartsOnOtherNodes", func(t *testing.T) {
+		t.Parallel()
+
+		rec := &queryRecorder{DB: db}
+		_, err := store.New(rec).FailedStartsOnOtherNodes(ctx, store.FailedStartsOnOtherNodesParams{
+			TaskID: "tsk_a", NodeID: "nod_a", ID: "dsp_a",
+		})
+		require.NoError(t, err)
+
+		plan := queryPlan(ctx, t, db, rec.query, rec.args...)
+		assert.Contains(t, plan, "USING INDEX dispatches_task_created (task_id=?)", plan)
+		assert.NotContains(t, plan, "SCAN", plan)
+	})
 }

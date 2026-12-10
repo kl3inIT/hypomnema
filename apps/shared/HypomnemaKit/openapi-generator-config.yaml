@@ -1,0 +1,14 @@
+# The Client API operations the apps call, generated from api/openapi.yaml by `make swift-api-generate`.
+generate:
+  - types
+  - client
+accessModifier: public
+namingStrategy: idiomatic
+filter:
+  operations:
+    - CreateSession
+    - DeleteSession
+    - GetMe
+    - ListNodes
+    - CreateNode
+    - CreateNodeToken

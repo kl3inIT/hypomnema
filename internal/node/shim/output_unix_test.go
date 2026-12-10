@@ -131,6 +131,19 @@ func TestAHolderOutsideTheTreeCannotHoldTheOutputOpen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "first line\n")
 	assert.Contains(t, string(raw), "second line\n")
+	assert.Contains(t, string(raw), "tick\n", "the holder outside the tree actually wrote")
+}
+
+// Scenario (issue #1727): readyBytes reports an error instead of returning 0 silently when the pipe cannot be queried.
+func TestReadyBytesReportsErrorOnClosedPipe(t *testing.T) {
+	t.Parallel()
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	require.NoError(t, r.Close())
+
+	_, err = readyBytes(r)
+	require.Error(t, err)
 }
 
 // brokenJournal is a journal file that cannot be written, as on a full disk.

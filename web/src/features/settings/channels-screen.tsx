@@ -94,10 +94,16 @@ import { ErrorAlert } from "@/components/error-alert"
 import { ListSkeleton } from "@/components/screen-skeleton"
 import { TextField } from "@/components/text-field"
 import { SettingsPage } from "@/components/settings-page"
-import { useLarkChannels, useRefreshChannels } from "./use-channels"
+import {
+  useLarkChannels,
+  useRefreshChannels,
+  useWhatsAppChannels,
+  useZaloChannels,
+} from "./use-channels"
 import { said } from "@/lib/said"
 import { useServices } from "./use-integrations"
 import { WhatsAppChannels } from "./whatsapp-channels"
+import { ZaloChannels } from "./zalo-channels"
 
 // Channels are the doors to the Bots from outside the web client (issues #136 and #169). A Lark Channel is a
 // Lark app, the Bot it talks to and who may talk through it; there may be several, and several may talk to one
@@ -105,7 +111,9 @@ import { WhatsAppChannels } from "./whatsapp-channels"
 // pane), as there will be several Channels (owner, 2026-11-12): the page's header has no action; a group of
 // cards has a heading with what it is for and its own action, and each card carries its actions and its badge
 // in its header, with its rows under it. The page does what `hypomnema channels lark ...` does. The WhatsApp
-// Channels, a number of the bot's own each (issue #2153), follow in a section of their own (whatsapp-channels.tsx).
+// Channels, a number of the bot's own each (issue #2153), follow in a section of their own (whatsapp-channels.tsx),
+// and the Zalo Channels, a bot of the Zalo Bot Platform each (issue #2267), after them (zalo-channels.tsx). A
+// Channel's name is one across the kinds, so each section is told the names the others took.
 
 export function ChannelsScreen() {
   const channels = useLarkChannels()
@@ -113,6 +121,9 @@ export function ChannelsScreen() {
   const bots = (useBots().data ?? []).map((bot) => bot.id)
   const list = channels.data ?? []
   const taken = list.map((channel) => channel.name)
+  const whatsApp = (useWhatsAppChannels().data ?? []).map((channel) => channel.name)
+  const zalo = (useZaloChannels().data ?? []).map((channel) => channel.name)
+  const names = [...taken, ...whatsApp, ...zalo]
 
   return (
     <SettingsPage
@@ -132,7 +143,7 @@ export function ChannelsScreen() {
           {list.length > 0 && (
             <SetUpDialog
               bots={bots}
-              taken={taken}
+              taken={names}
               trigger={
                 <Button variant="outline" size="sm">
                   <Plus data-icon="inline-start" />
@@ -149,11 +160,12 @@ export function ChannelsScreen() {
           !channels.error && <NoChannelCard bots={bots} />
         ) : (
           list.map((channel) => (
-            <LarkChannelCard key={channel.name} channel={channel} bots={bots} taken={taken} />
+            <LarkChannelCard key={channel.name} channel={channel} bots={bots} taken={names} />
           ))
         )}
       </section>
-      <WhatsAppChannels bots={bots} taken={taken} />
+      <WhatsAppChannels bots={bots} taken={[...taken, ...zalo]} />
+      <ZaloChannels bots={bots} taken={[...taken, ...whatsApp]} />
     </SettingsPage>
   )
 }

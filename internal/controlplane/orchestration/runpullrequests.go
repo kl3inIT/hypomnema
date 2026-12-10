@@ -149,7 +149,7 @@ func lookupGroups(rows []store.ListUnsettledPullRequestLookupsRow, limit int) []
 }
 
 // seedReportPullRequests records pull_request_lookups rows for non-reviewer Dispatches of open Runs whose report
-// evidence names a pull request of the Run's repository but that have no lookup URL yet and are not currently in
+// evidence names a pull request on the Run's host that has no lookup URL yet and that are not currently in
 // follow (issue #2128). That brings report-only pull requests — such as an unfollowed repository without a token, or
 // a failed/canceled Task — into the minute's read pass so they are read, settled when merged or closed, or marked
 // unreadable after lookupUnreadableAfter tries instead of holding their Run forever.
@@ -194,17 +194,11 @@ func (s *Service) seedReportPullRequests(ctx context.Context, now int64, follow 
 
 		repo := githost.Repo{Host: row.RepoHost.String, Path: row.Repo.String}
 
-		hint := evidenceHint(result, repo, kindOf)
-		if hint == nil {
-			continue
+		for _, r := range evidenceRequests(result, repo, kindOf) {
+			if u := requestURL(kind, r); u != "" {
+				toSeed = append(toSeed, seeded{dispatchID: row.DispatchID, url: u})
+			}
 		}
-
-		u := requestURL(kind, *hint)
-		if u == "" {
-			continue
-		}
-
-		toSeed = append(toSeed, seeded{dispatchID: row.DispatchID, url: u})
 	}
 
 	if len(toSeed) == 0 {
@@ -213,9 +207,7 @@ func (s *Service) seedReportPullRequests(ctx context.Context, now int64, follow 
 
 	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
 		for _, item := range toSeed {
-			if err := q.NotePullRequestLookup(ctx, store.NotePullRequestLookupParams{
-				DispatchID: item.dispatchID, Url: item.url, Now: now,
-			}); err != nil {
+			if err := notePullRequestLookup(ctx, q, now, item.dispatchID, item.url); err != nil {
 				return fmt.Errorf("recording report-only pull request %s for dispatch %s: %w",
 					item.url, item.dispatchID, err)
 			}
@@ -319,19 +311,20 @@ func (s *Service) readRunPullRequest(ctx context.Context, read ReadPullRequest, 
 	kindOf func(string) (githost.Kind, bool), now int64, g lookupGroup,
 ) error {
 	first := g.runs[0]
-	repo := githost.Repo{Host: first.Host, Path: first.Repo}
 
 	kind, known := kindOf(first.Host)
 
 	var hint *githost.Request
 	if known {
-		hint = hintOf(g.url, repo, kindOf)
+		hint = requestOnHost(g.url, githost.Repo{Host: first.Host, Path: first.Repo}, kindOf)
 	}
 
 	if hint == nil {
-		// Its host is no longer registered, or the URL is not of the Run's repository: it cannot be read.
+		// Its host is no longer registered, or the URL is not on the Run's host: it cannot be read.
 		return s.noteRunPullRequestRead(ctx, now, g.url, readCannot)
 	}
+
+	repo := hint.Repo
 
 	got, remembered := reads[strings.ToLower(g.url)]
 	if !remembered {

@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -56,6 +57,7 @@ func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Messa
 
 	m.IsText = strings.TrimSpace(m.Text) != ""
 	m.Sender = c.person(ctx, info.Sender, info.SenderAlt)
+	m.SenderIDs = senderIDs(m.Sender, info.Sender, info.SenderAlt)
 
 	for _, raw := range ci.GetMentionedJID() {
 		jid, err := types.ParseJID(raw)
@@ -73,11 +75,53 @@ func (c *conn) messageOf(ctx context.Context, e *events.Message) (channels.Messa
 		if quoted, err := types.ParseJID(ci.GetParticipant()); err == nil && quoted.User != "" {
 			m.ReplyToSender = c.person(ctx, quoted, types.EmptyJID)
 		}
+
+		m.ReplyToText = quotedText(ci.GetQuotedMessage())
 	}
 
 	c.keep(info.ID, keptMessage{chat: info.Chat.ToNonAD(), sender: info.Sender, msg: msg})
 
 	return m, true
+}
+
+// quotedText reads the text of a quoted WhatsApp message: conversation, extended text, or a media caption
+// (issue #2476; Hermes gateway/relay/ws_transport.py:260, OpenClaw whatsapp inbound replyToBody). Quoted media
+// without text is left out, as neither reference downloads media for a quote.
+func quotedText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+
+	if inner := msg.GetEphemeralMessage().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	if inner := msg.GetViewOnceMessage().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	if inner := msg.GetViewOnceMessageV2().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	if inner := msg.GetDocumentWithCaptionMessage().GetMessage(); inner != nil {
+		return quotedText(inner)
+	}
+
+	switch {
+	case msg.GetConversation() != "":
+		return msg.GetConversation()
+	case msg.GetExtendedTextMessage() != nil:
+		return msg.GetExtendedTextMessage().GetText()
+	case msg.GetImageMessage() != nil:
+		return msg.GetImageMessage().GetCaption()
+	case msg.GetDocumentMessage() != nil:
+		return msg.GetDocumentMessage().GetCaption()
+	case msg.GetVideoMessage() != nil:
+		return msg.GetVideoMessage().GetCaption()
+	default:
+		return ""
+	}
 }
 
 // person is the id the runtime knows a person by: their number, <digits>@s.whatsapp.net, which the owner names
@@ -104,6 +148,26 @@ func (c *conn) person(ctx context.Context, jid, alt types.JID) string {
 	}
 
 	return jid.String()
+}
+
+// senderIDs collects any non-empty, non-AD JIDs from jids that differ from
+// primary, so group membership matching can check both a sender's normalized
+// phone number and their LID (issue #2283).
+func senderIDs(primary string, jids ...types.JID) []string {
+	var alt []string
+
+	for _, jid := range jids {
+		if jid.IsEmpty() {
+			continue
+		}
+
+		id := jid.ToNonAD().String()
+		if id != primary && !slices.Contains(alt, id) {
+			alt = append(alt, id)
+		}
+	}
+
+	return alt
 }
 
 // The Markdown a Bot writes, in WhatsApp's own marks: **bold** and __bold__ as *bold*, ~~struck~~ as ~struck~, a

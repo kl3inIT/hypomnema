@@ -52,6 +52,16 @@ func (q *Queries) CountUndeliveredWakesOfRun(ctx context.Context, runID string) 
 	return count, err
 }
 
+const forgetEmptyPullRequestLookup = `-- name: ForgetEmptyPullRequestLookup :exec
+DELETE FROM pull_request_lookups WHERE dispatch_id = ?1 AND url = ''
+`
+
+// A pull request was found for the Dispatch: its row of a lookup that found none goes (issue #2278).
+func (q *Queries) ForgetEmptyPullRequestLookup(ctx context.Context, dispatchID string) error {
+	_, err := q.db.ExecContext(ctx, forgetEmptyPullRequestLookup, dispatchID)
+	return err
+}
+
 const insertEvent = `-- name: InsertEvent :exec
 INSERT INTO events (kind, run_id, task_id, dispatch_id, question_id, node_id, payload, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -394,12 +404,14 @@ SELECT d.id AS dispatch_id, d.result, r.repo_host, r.repo
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
-LEFT JOIN pull_request_lookups l ON l.dispatch_id = d.id
 WHERE r.status = 'open'
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
   AND d.result IS NOT NULL
   AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
-  AND (l.dispatch_id IS NULL OR l.url = '')
+  AND CASE WHEN json_valid(d.result) THEN (
+        SELECT count(*) FROM json_each(d.result, '$.evidence') e
+        WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request')) ELSE 0 END
+      > (SELECT count(*) FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '')
 `
 
 type ListUnlookedReportDispatchesRow struct {
@@ -409,8 +421,8 @@ type ListUnlookedReportDispatchesRow struct {
 	Repo       sql.NullString
 }
 
-// Non-reviewer Dispatches of open Runs with a repository whose report may name a pull request that has no
-// pull_request_lookups URL yet (issue #2128).
+// Non-reviewer Dispatches of open Runs with a repository whose report names more pull requests than it has
+// pull_request_lookups URLs (issues #2128, #2278).
 func (q *Queries) ListUnlookedReportDispatches(ctx context.Context) ([]ListUnlookedReportDispatchesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listUnlookedReportDispatches)
 	if err != nil {
@@ -500,7 +512,8 @@ func (q *Queries) ListUnsettledPullRequestLookups(ctx context.Context, now int64
 
 const mergedCIWaits = `-- name: MergedCIWaits :many
 SELECT r.repo_host, r.repo, e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
-WHERE r.status = 'open' AND r.repo_host = ?1 AND lower(r.repo) = lower(?2)
+WHERE r.status = 'open' AND r.repo_host = ?1
+  AND lower(coalesce(json_extract(e.payload, '$.repo'), r.repo)) = lower(?2)
   AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
   AND json_extract(e.payload, '$.state') = 'merged'
   AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
@@ -526,10 +539,11 @@ type MergedCIWaitsRow struct {
 	Payload    string
 }
 
-// The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
-// #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci
-// escalation of that Task for that commit. From the open Runs of the repository by runs_open_repo to their events by
-// events_run.
+// The merged pull requests of a repository that open Runs wait on and whose CI on their base no wake-up has told yet
+// (issue #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no
+// merged_ci escalation of that Task for that commit. Its repository is the payload's (repo) when the pull request is
+// in another repository of the Run's host (issue #2278), else the Run's. From the open Runs of the host by
+// runs_open_repo to their events by events_run.
 func (q *Queries) MergedCIWaits(ctx context.Context, arg MergedCIWaitsParams) ([]MergedCIWaitsRow, error) {
 	rows, err := q.db.QueryContext(ctx, mergedCIWaits, arg.RepoHost, arg.Repo)
 	if err != nil {
@@ -580,8 +594,11 @@ func (q *Queries) MergedCIWakesOf(ctx context.Context, arg MergedCIWakesOfParams
 }
 
 const notePullRequestLookup = `-- name: NotePullRequestLookup :exec
-INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (?1, ?2, ?3)
-ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <> ''
+INSERT INTO pull_request_lookups (dispatch_id, url, since)
+SELECT ?1, ?2,
+       coalesce((SELECT min(since) FROM pull_request_lookups WHERE dispatch_id = ?1), CAST(?3 AS INTEGER))
+WHERE CAST(?2 AS TEXT) <> '' OR NOT EXISTS (SELECT 1 FROM pull_request_lookups WHERE dispatch_id = ?1)
+ON CONFLICT (dispatch_id, url) DO NOTHING
 `
 
 type NotePullRequestLookupParams struct {
@@ -590,8 +607,9 @@ type NotePullRequestLookupParams struct {
 	Now        int64
 }
 
-// Keeps what a lookup found: since stays the first lookup's time, and a found pull request is not forgotten by a
-// later lookup that found none (issue #1168).
+// Keeps what a lookup found: since stays the Dispatch's first lookup's time, and a found pull request is not
+// forgotten by a later lookup that found none (issue #1168): a row with url ” is kept only while none was found
+// (ForgetEmptyPullRequestLookup removes it after one is).
 func (q *Queries) NotePullRequestLookup(ctx context.Context, arg NotePullRequestLookupParams) error {
 	_, err := q.db.ExecContext(ctx, notePullRequestLookup, arg.DispatchID, arg.Url, arg.Now)
 	return err
@@ -728,18 +746,21 @@ SELECT CAST(coalesce((
     SELECT CASE WHEN json_extract(payload, '$.state') = 'reopened' THEN 0 ELSE 1 END FROM events
     WHERE task_id = ?1 AND dispatch_id = ?2 AND kind = 'escalation'
       AND json_extract(payload, '$.kind') = 'pull_request'
+      AND (CAST(?3 AS TEXT) = '' OR lower(json_extract(payload, '$.pull_request')) = lower(CAST(?3 AS TEXT)))
     ORDER BY seq DESC LIMIT 1), 0) AS INTEGER) AS n
 `
 
 type PullRequestEscalationOfParams struct {
 	TaskID     sql.NullString
 	DispatchID sql.NullString
+	Url        string
 }
 
-// Whether the pull request a Dispatch reported was already settled (issue #1053): it has an escalation of kind
-// pull_request, the last of them not a reopening (issue #1802: a reopened pull request is followed again).
+// Whether the pull request at url a Dispatch reported was already settled (issue #1053): it has an escalation of kind
+// pull_request, the last of them not a reopening (issue #1802: a reopened pull request is followed again). With url
+// ”, any pull request of the Dispatch (a Dispatch may have several, issue #2278).
 func (q *Queries) PullRequestEscalationOf(ctx context.Context, arg PullRequestEscalationOfParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, pullRequestEscalationOf, arg.TaskID, arg.DispatchID)
+	row := q.db.QueryRowContext(ctx, pullRequestEscalationOf, arg.TaskID, arg.DispatchID, arg.Url)
 	var n int64
 	err := row.Scan(&n)
 	return n, err
@@ -768,11 +789,42 @@ func (q *Queries) PullRequestLatestState(ctx context.Context, arg PullRequestLat
 	return state, err
 }
 
-const pullRequestLookupOf = `-- name: PullRequestLookupOf :one
-SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1
+const pullRequestLookupAt = `-- name: PullRequestLookupAt :one
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1 AND url = ?2
 `
 
-// The pull request found on a Dispatch's Task's branch, and when it was first looked up (issue #1168).
+type PullRequestLookupAtParams struct {
+	DispatchID string
+	Url        string
+}
+
+// The lookup row of a Dispatch's pull request at url.
+func (q *Queries) PullRequestLookupAt(ctx context.Context, arg PullRequestLookupAtParams) (PullRequestLookup, error) {
+	row := q.db.QueryRowContext(ctx, pullRequestLookupAt, arg.DispatchID, arg.Url)
+	var i PullRequestLookup
+	err := row.Scan(
+		&i.DispatchID,
+		&i.Url,
+		&i.Since,
+		&i.State,
+		&i.Checks,
+		&i.ReviewDecision,
+		&i.ReadAt,
+		&i.NextReadAt,
+		&i.ReadTries,
+		&i.UnreadableAt,
+		&i.StateChanges,
+	)
+	return i, err
+}
+
+const pullRequestLookupOf = `-- name: PullRequestLookupOf :one
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1
+ORDER BY url <> '' DESC, coalesce(read_at, 0) DESC, url LIMIT 1
+`
+
+// The pull request found for a Dispatch, the one read last when it has several (issue #2278), else the row of its
+// branch's lookup that found none, with when it was first looked up (issue #1168).
 func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (PullRequestLookup, error) {
 	row := q.db.QueryRowContext(ctx, pullRequestLookupOf, dispatchID)
 	var i PullRequestLookup
@@ -790,6 +842,46 @@ func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (P
 		&i.StateChanges,
 	)
 	return i, err
+}
+
+const pullRequestLookupsOf = `-- name: PullRequestLookupsOf :many
+SELECT dispatch_id, url, since, state, checks, review_decision, read_at, next_read_at, read_tries, unreadable_at, state_changes FROM pull_request_lookups WHERE dispatch_id = ?1 AND url <> '' ORDER BY since, url
+`
+
+// The pull requests found for a Dispatch (issue #2278).
+func (q *Queries) PullRequestLookupsOf(ctx context.Context, dispatchID string) ([]PullRequestLookup, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestLookupsOf, dispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PullRequestLookup{}
+	for rows.Next() {
+		var i PullRequestLookup
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Url,
+			&i.Since,
+			&i.State,
+			&i.Checks,
+			&i.ReviewDecision,
+			&i.ReadAt,
+			&i.NextReadAt,
+			&i.ReadTries,
+			&i.UnreadableAt,
+			&i.StateChanges,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pullRequestLookupsOfDispatches = `-- name: PullRequestLookupsOfDispatches :many
@@ -926,8 +1018,7 @@ func (q *Queries) PullRequestURLsOfRun(ctx context.Context, runID string) ([]str
 const recordPullRequestState = `-- name: RecordPullRequestState :exec
 INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-ON CONFLICT (dispatch_id) DO UPDATE SET
-    url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE pull_request_lookups.url END,
+ON CONFLICT (dispatch_id, url) DO UPDATE SET
     state = excluded.state,
     checks = CASE WHEN excluded.checks <> '' THEN excluded.checks ELSE pull_request_lookups.checks END,
     review_decision = CASE WHEN excluded.checks <> '' THEN excluded.review_decision ELSE pull_request_lookups.review_decision END,
@@ -944,8 +1035,8 @@ type RecordPullRequestStateParams struct {
 	ReadAt         sql.NullInt64
 }
 
-// Stores the last read state of a Dispatch's pull request (issue #1887). Keeps since on conflict and preserves
-// prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ”.
+// Stores the last read state of a Dispatch's pull request at url (issues #1887, #2278). Keeps since on conflict and
+// preserves prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ”.
 func (q *Queries) RecordPullRequestState(ctx context.Context, arg RecordPullRequestStateParams) error {
 	_, err := q.db.ExecContext(ctx, recordPullRequestState,
 		arg.DispatchID,

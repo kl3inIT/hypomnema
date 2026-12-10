@@ -1,5 +1,5 @@
 import { useIsMutating, useQuery } from "@tanstack/react-query"
-import { Bot as BotIcon, Gauge, LayoutDashboard, Plug, Wrench } from "lucide-react"
+import { Bot as BotIcon, Gauge, LayoutDashboard, MessagesSquare, Plug, Wrench } from "lucide-react"
 import { useState, type ReactNode } from "react"
 
 import "@/api/client"
@@ -25,7 +25,8 @@ import { said } from "@/lib/said"
 import { useHostKinds, useServices } from "@/features/settings/use-integrations"
 
 import { allowed, keptSettings, scopeList, withName, withScope } from "./bots-state"
-import { putBotKey, usePutBot } from "./use-bots"
+import { useDepartments } from "./use-departments"
+import { putBotKey, usePutBot, useBots } from "./use-bots"
 
 // What a Bot may use (issue #169): the Connections it may use and the worker profiles it gives work to. Each is a
 // card with a switch that limits it, then a switch per item, as OpenMausBot's bot settings limit the connected apps
@@ -328,11 +329,13 @@ export function BotAccess({ bot }: { bot: Bot }) {
   const services = useServices()
   const kinds = useHostKinds()
   const profiles = useProfiles()
+  const allBots = useBots()
+  const departments = useDepartments()
 
   function save(
     change: Pick<
       BotSettings,
-      "connections" | "workers" | "scopes" | "tool_display" | "guaranteed_dispatches"
+      "connections" | "workers" | "bots" | "scopes" | "tool_display" | "guaranteed_dispatches"
     >,
     what: string,
   ) {
@@ -410,6 +413,16 @@ export function BotAccess({ bot }: { bot: Bot }) {
     })),
   ]
 
+  // The Bots it may ask (issue #2250): every other Bot, by name and department; the Bot itself is not one.
+  const departmentName = new Map((departments.data ?? []).map((d) => [d.id, d.name]))
+  const peers = (allBots.data ?? [])
+    .filter((b) => b.id !== bot.id)
+    .map<Item>((b) => ({
+      name: b.id,
+      label: <span className="shrink-0 font-medium">{b.name}</span>,
+      detail: (b.department && departmentName.get(b.department)) || undefined,
+    }))
+
   return (
     <div className="flex flex-col gap-3 border-t pt-4">
       <AccessCard
@@ -463,6 +476,24 @@ export function BotAccess({ bot }: { bot: Bot }) {
           save(
             { workers },
             workers.limited ? `Workers of ${bot.name} saved` : `${bot.name} may use every worker`,
+          )
+        }
+      />
+      <AccessCard
+        id="bot-peers"
+        title="Bots it may ask"
+        icon={<MessagesSquare className="size-4" aria-hidden />}
+        limit="Limit bots"
+        all="Every other Bot. Each answers from its memory, Inbox, meetings, chat search, Superset dashboards and the web."
+        none="No Bot: this Bot asks nobody until you switch one on."
+        list={bot.bots}
+        items={peers}
+        empty="There is no other Bot."
+        pending={saving}
+        onChange={(bots) =>
+          save(
+            { bots },
+            bots.limited ? `Bots that ${bot.name} may ask saved` : `${bot.name} may ask every Bot`,
           )
         }
       />

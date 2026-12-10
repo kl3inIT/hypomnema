@@ -120,10 +120,10 @@ func TestMigrationRenamesTheLarkTablesToChannels(t *testing.T) {
 	assert.Equal(t, channelstore.KindLark, maps.Kind, "a Channel set up without a kind is Lark's")
 
 	_, err = s.Channels().SetChannel(ctx, channelstore.Channel{
-		Name: "zalo", Kind: "zalo", AppID: "zalo_1", Secret: "s", Bot: DefaultBotID, Mode: channelstore.ChannelOwner,
-		OwnerID: "ou_owner",
+		Name: "telegram", Kind: "telegram", AppID: "tg_1", Secret: "s", Bot: DefaultBotID,
+		Mode: channelstore.ChannelOwner, OwnerID: "ou_owner",
 	})
-	require.ErrorIs(t, err, ErrInvalid, "Lark is the one kind there is")
+	require.ErrorIs(t, err, ErrInvalid, "a kind no Channel has is refused")
 }
 
 // testLarkTablesGoBack is TestMigrationRenamesTheLarkTablesToChannels' way back, a step of TestMigrationChain at 79,

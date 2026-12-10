@@ -12,6 +12,7 @@ const chat = (id: string, bot: string, updated: string, m: Partial<Chat> = {}): 
   coordinator: true,
   routine: false,
   channel: false,
+  work: false,
   created_at: "2026-11-01T00:00:00Z",
   updated_at: updated,
   ...m,
@@ -33,6 +34,7 @@ const bot = (id: string, position: number, m: Partial<Bot> = {}): Bot => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   tool_display: "on",
   guaranteed_dispatches: 4,
@@ -161,4 +163,20 @@ test("a Bot opens its main chat, else its latest chat that is not a Routine's ru
   const row = { bot: "writer", chats }
   expect(rowChat(row, new Set())).toBe("lark")
   expect(rowChat(row, new Set(["run"]))).toBe("run")
+})
+
+// Scenario (issue #2250): a work chat, which answers another Bot's question, is never what a Bot opens to; the row's
+// Needs you still leads to one an Approval waits in.
+test("a Bot never opens to a work chat, but Needs you leads to one that waits", () => {
+  const chats = [
+    chat("work", "writer", "2026-11-13T09:00:00Z", { work: true }),
+    chat("latest", "writer", "2026-11-11T09:00:00Z"),
+  ]
+
+  expect(opensTo(undefined, chats)).toBe("latest")
+  expect(opensTo(undefined, chats.slice(0, 1))).toBeUndefined()
+
+  const row = { bot: "writer", chats }
+  expect(rowChat(row, new Set())).toBe("latest")
+  expect(rowChat(row, new Set(["work"]))).toBe("work")
 })

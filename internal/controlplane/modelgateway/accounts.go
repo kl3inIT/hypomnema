@@ -209,8 +209,8 @@ func (s *Server) underAccounts(
 	}
 	var cooling *CoolingError
 	if errors.As(err, &cooling) {
-		if now := s.svc.clock.Now(); runtime == codexRuntime && cooling.Until.Sub(now) > codexWaitsUpTo {
-			return accountCoolingResponse("/v1/responses", cooling.Until, cooling.Code, now), nil
+		if now := s.svc.clock.Now(); runtime == codexRuntime && cooling.Until.Sub(now) > codexWaitsUpToFor(ctx) {
+			return accountCoolingResponse(ctx, "/v1/responses", cooling.Until, cooling.Code, now), nil
 		}
 		// 429 with the time the first account is free again, as CLIProxyAPI
 		// answers when every credential cools (9router answers 503), and why
@@ -292,7 +292,7 @@ func (s *Server) tryAccounts(
 		// A refusal of the request's content (it reads unknown on these statuses) is the request's, not the
 		// account's: another account would refuse it the same (review round 2 of PR #1342; Bifrost rotates no key
 		// on a caller_fault, docs/features/retries-and-fallbacks.mdx).
-		code, moves := targetMovesOn(resp)
+		code, moves := targetMovesOn(ctx, resp)
 		if code == CoolingUnknown {
 			return resp, true, nil
 		}
@@ -365,19 +365,21 @@ func (s *Server) tryAccounts(
 	if firstFree != nil && (refusal != nil && (refusal.StatusCode == http.StatusTooManyRequests || onAccount) ||
 		refusal == nil && errors.As(stopping, &cooling)) {
 		if rest := firstFree(); !rest.Until.IsZero() {
-			var liveOverload bool
+			cooling := &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
 			if refusal != nil {
-				liveOverload = isBreakerFailureResponse(refusal.StatusCode, refusalCause)
+				cooling.liveOverload = isBreakerFailureResponse(refusal.StatusCode, refusalCause)
+				cooling.refusedCode = refusalCause
+				cooling.refusal = refusalText(refusal, refusalCause)
 				drain(refusal)
 			}
 
-			return nil, &CoolingError{
-				Until: rest.Until, Code: rest.Code, Reason: rest.Reason, liveOverload: liveOverload,
-			}
+			return nil, cooling
 		}
 	}
 
 	if refusal != nil {
+		noteRefusalCode(ctx, refusalCause)
+
 		return refusal, nil
 	}
 

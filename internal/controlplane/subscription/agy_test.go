@@ -50,7 +50,7 @@ const agyUsage = `{"status":"SUCCESS","conversation_id":"","num_turns":0,"comman
 func TestAnAntigravityAccountOnAgyReadsItsLimitsOnANode(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestAnAntigravityAccountOnAgyReadsItsLimitsOnANode(t *testing.T) {
 func TestAnAgyUsageAuthFailureIsARefusedToken(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestAnAgyUsageAuthFailureIsARefusedToken(t *testing.T) {
 func TestAnAntigravityAccountServedDirectReadsItsLimitsAsBefore(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -117,7 +117,7 @@ func TestAnAntigravityAccountServedDirectReadsItsLimitsAsBefore(t *testing.T) {
 func TestAgyCredentialsRefreshATokenThatEndsSoon(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)
@@ -143,7 +143,7 @@ func TestAgyCredentialsRefreshATokenThatEndsSoon(t *testing.T) {
 func TestAgyUsageTreatsEpochZeroResetAsAbsent(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 
 	a, err := w.login()
 	require.NoError(t, err)

@@ -1,3 +1,6 @@
 .tmp/
 bin/
 dist/
+
+# Raw results of live eval runs (evals/README.md); a summary goes in the pull request.
+evals/results/

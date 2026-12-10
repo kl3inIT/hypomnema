@@ -115,9 +115,6 @@ func TestOwnerLogsACodexSubscriptionInAndRemovesIt(t *testing.T) {
 	_, err = run("accounts", "login", "grok")
 	require.ErrorIs(t, err, subscription.ErrUnknownVendor)
 
-	_, err = run("accounts", "login", "antigravity")
-	require.ErrorContains(t, err, "HYPOMNEMA_ANTIGRAVITY_CLIENT_SECRET")
-
 	_, err = run("accounts", "login")
 	require.ErrorIs(t, err, ErrUsage)
 }

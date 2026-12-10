@@ -76,6 +76,12 @@ type Store interface {
 	// OwnerTurn says whether a chat's pi works on the owner's own request now (issue #468).
 	OwnerTurn(ctx context.Context, chatID string) (bool, error)
 	ReadRun(ctx context.Context, chatID string) (bool, error)
+	// IsConsultChat says a chat answers another Bot's question; AskableBotsOf, ChatMayAsk and AskBot serve ask_bot
+	// (issue #2250).
+	IsConsultChat(ctx context.Context, chatID string) (bool, error)
+	AskableBotsOf(ctx context.Context, bot orchestration.Bot) ([]orchestration.AskableBot, error)
+	ChatMayAsk(ctx context.Context, chatID string) (bool, error)
+	AskBot(ctx context.Context, fromChat, toBot, question string) (orchestration.BotAsk, bool, error)
 	// RoutineRunOf is the live run of a Routine's script's token, or of the Routine's run a pi's chat was opened for;
 	// empty when there is none (a read's sign-in item names it, issue #1023).
 	RoutineRunOf(ctx context.Context, tok orchestration.Token) (string, error)
@@ -100,8 +106,10 @@ type Store interface {
 	Memories() *memorystore.Store
 	// Channels says whether a chat is a Lark group's, which gets no memory tool (issue #589).
 	Channels() *channelstore.Store
-	// Routines keeps the Routines, for a Bot's pi's routines tool (issue #536).
+	// Routines keeps the Routines, for a Bot's pi's routines tool (issue #536); TellSecretsCleared tells the owner a
+	// Bot's change of a script took back the secrets he granted it (issue #2422).
 	Routines() *routinestore.Store
+	TellSecretsCleared(ctx context.Context, r routinestore.Routine) error
 	// Grantable*, IsMainChat and Request* serve request_connection, request_skill and request_repo (#471, #2230).
 	GrantableConnections(ctx context.Context, bot orchestration.Bot) ([]orchestration.Connection, error)
 	GrantableSkills(ctx context.Context, bot orchestration.Bot) ([]orchestration.Skill, error)
@@ -160,6 +168,10 @@ type Server struct {
 	muse Muse
 	// listening runs listen_search (listening.go); nil: no agent gets it.
 	listening Listening
+	// videoGen makes a Bot's videos (generatevideo.go); nil: no agent gets generate_video.
+	videoGen VideoGeneration
+	// treg runs optional treg_* tools (treg.go, issue #2392); nil or disabled: no agent gets them.
+	treg Treg
 	// device is the phone a node holds (issue #417); nil when the control plane gave none.
 	device Device
 	// browserTakes films the agents' tabs (issue #1189, browsertakes.go); nil when the control plane gave none.
@@ -267,6 +279,9 @@ type agent struct {
 	chatID  string
 	bot     string
 	readRun bool
+	// consult says the agent's chat answers another Bot's question (issue #2250): a work chat, whose tools only read
+	// (agenttool.ConsultAllows).
+	consult bool
 	// readLive says the read run the agent works in still goes: a read run's rights to the owner's accounts end with
 	// the run (issue #1071), while its chat reads only for good (readRun).
 	readLive bool
@@ -275,6 +290,8 @@ type agent struct {
 	// ownerReadOnly says the agent's Bot only reads the owner's own accounts (orchestration.Bot.OwnerAccounts,
 	// issue #1023): its pi in every chat and its Routines' scripts.
 	ownerReadOnly bool
+	// readOnly says a worker reviews a fork's pull request (orchestration.AgentSession.ReadOnly, issue #2262).
+	readOnly bool
 	// scope is the dashboards a Bot's agent may read of a Superset
 	// Connection (issue #562); nil for every other agent, which reads all.
 	scope func(label string) superset.Scope
@@ -354,6 +371,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			// made (AgentSession.May). The owner's own sign-in is never a worker's.
 			may:           session.May,
 			ownerReadOnly: session.OwnerReadOnly,
+			readOnly:      session.ReadOnly,
 		}, nil
 	}
 
@@ -436,10 +454,15 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			readLive = run != ""
 		}
 
+		consult, err := s.store.IsConsultChat(r.Context(), token.Chat)
+		if err != nil {
+			return agent{}, err
+		}
+
 		return agent{
 			name: fmt.Sprintf("bot %s in chat %s", token.Bot, token.Chat), coordinator: true, chatID: token.Chat,
 			bot: token.Bot, key: "b-" + token.Chat, may: s.botMay(r.Context(), bot, token.Chat, readLive),
-			readRun: readRun, readLive: readLive,
+			readRun: readRun, readLive: readLive, consult: consult,
 			ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 			offered:       bot.MayUse,
 			botSwitches:   bot.ToolSwitches(),

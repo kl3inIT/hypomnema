@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -215,7 +216,9 @@ func TestARealScopeConfirmsAStopOnceItIsEmpty(t *testing.T) {
 	_, err = Start(exe, dir, limit.Scope(filepath.Base(dir), 0)...)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		if scope, err := limit.ScopeDir(t.Context(), filepath.Base(dir)); err == nil {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if scope, err := limit.ScopeDir(cleanCtx, filepath.Base(dir)); err == nil {
 			_ = memlimit.KillScope(scope)
 		}
 	})

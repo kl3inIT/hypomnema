@@ -569,6 +569,18 @@ func TestAHistoryReplyMadeBeforeALossDoesNotListTheChannelAgain(t *testing.T) {
 			require.NoError(t, a.fillGap(t.Context(), server, 10, updates.ChannelGap{ChannelID: 9, AccessHash: 9000,
 				TopMessage: 13, Messages: []tg.MessageClass{message(&tg.PeerChannel{ChannelID: 9}, 13, "x")}}))
 		}},
+		{"catchUp", "11", func(t *testing.T, a *Account, server *fakeTelegram) {
+			t.Helper()
+
+			peer := &tg.PeerChannel{ChannelID: 9}
+			server.dialogs = []tg.MessagesDialogsClass{&tg.MessagesDialogs{
+				Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: peer, TopMessage: 12, Pts: 12}},
+				Messages: []tg.MessageClass{message(peer, 12, "latest")},
+				Chats:    []tg.ChatClass{channel(9, "Platform Team")},
+			}}
+			require.NoError(t, a.store.restartDialogs(t.Context(), a.key, true))
+			require.NoError(t, a.syncDialogs(t.Context(), server.conn()))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -603,4 +615,128 @@ func TestAHistoryReplyMadeBeforeALossDoesNotListTheChannelAgain(t *testing.T) {
 			assert.Contains(t, keptIDs(t, a, "channel:9"), tc.fetched, "the reply's messages are kept")
 		})
 	}
+}
+
+// Scenario (issue #1672): a channel lost and then rejoined while a history fetch is waiting stays listed once the
+// fetch completes.
+func TestLoseThenRejoinDuringFetchKeepsChannelListed(t *testing.T) {
+	t.Parallel()
+
+	a := testAccount(t)
+	ctx := t.Context()
+	peer := &tg.PeerChannel{ChannelID: 9}
+	server := newFakeTelegram()
+	server.add(peer, ids(1, 12)...)
+	server.chats = []tg.ChatClass{channel(9, "Platform Team")}
+
+	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
+		Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 10, "x")}},
+		Chats:   []tg.ChatClass{channel(9, "Platform Team")},
+	}))
+	require.Len(t, mustChats(t, a), 1)
+
+	jobs := &background{}
+	jobs.start(ctx, server.conn())
+	cfg := a.updatesConfig(jobs, nil)
+	server.beforeHistoryReply = func(attempt int) {
+		if attempt == 1 {
+			cfg.OnChannelInaccessible(9)
+			// Live update rejoins channel 9 after the loss while the fetch is still in flight.
+			require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
+				Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 12, "back")}},
+				Chats:   []tg.ChatClass{channel(9, "Platform Team")},
+			}))
+		}
+	}
+
+	_, err := a.backfill(ctx, server, "channel:9", 50)
+	require.NoError(t, err)
+	jobs.wg.Wait()
+	jobs.stop()
+
+	require.Len(t, mustChats(t, a), 1, "rejoined channel stays listed")
+	assert.Equal(t, "channel:9", mustChats(t, a)[0].ID)
+}
+
+// Scenario (issue #1672): a channel lost while a MessagesGetDialogs page is in flight is not relisted by that stale
+// page.
+func TestGetDialogsReplyMadeBeforeALossDoesNotListTheChannelAgain(t *testing.T) {
+	t.Parallel()
+
+	a := testAccount(t)
+	ctx := t.Context()
+	peer := &tg.PeerChannel{ChannelID: 9}
+	server := newFakeTelegram()
+
+	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
+		Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 10, "x")}},
+		Chats:   []tg.ChatClass{channel(9, "Platform Team")},
+	}))
+	require.Len(t, mustChats(t, a), 1)
+
+	jobs := &background{}
+	jobs.start(ctx, server.conn())
+	cfg := a.updatesConfig(jobs, nil)
+	server.dialogsBy = func(*tg.MessagesGetDialogsRequest) tg.MessagesDialogsClass {
+		cfg.OnChannelInaccessible(9)
+
+		return &tg.MessagesDialogs{
+			Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: peer, TopMessage: 10, Pts: 10}},
+			Messages: []tg.MessageClass{message(peer, 10, "x")},
+			Chats:    []tg.ChatClass{channel(9, "Platform Team")},
+		}
+	}
+
+	require.NoError(t, a.store.restartDialogs(ctx, a.key, false))
+	require.NoError(t, a.syncDialogs(ctx, server.conn()))
+	jobs.wg.Wait()
+	jobs.stop()
+
+	assert.Empty(t, mustChats(t, a), "stale getDialogs page does not relist the lost channel")
+}
+
+// Scenario (issue #1672): if the fetch context is canceled after a relisting page is kept, unlistLost still unlists
+// the lost channel using a detached context.
+func TestCanceledFetchStillUnlistsLostChannel(t *testing.T) {
+	t.Parallel()
+
+	a := testAccount(t)
+	ctx := t.Context()
+	peer := &tg.PeerChannel{ChannelID: 9}
+	server := newFakeTelegram()
+	server.add(peer, ids(1, 200)...)
+	server.chats = []tg.ChatClass{channel(9, "Platform Team")}
+
+	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
+		Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 200, "x")}},
+		Chats:   []tg.ChatClass{channel(9, "Platform Team")},
+	}))
+	require.Len(t, mustChats(t, a), 1)
+
+	jobs := &background{}
+	jobs.start(ctx, server.conn())
+	cfg := a.updatesConfig(jobs, nil)
+
+	fetchCtx, cancel := context.WithCancel(ctx)
+	server.beforeHistoryReply = func(attempt int) {
+		if attempt == 1 {
+			cfg.OnChannelInaccessible(9)
+		}
+	}
+	a.pause = func(_ context.Context, page int) error {
+		if page == 1 {
+			cancel()
+
+			return context.Canceled
+		}
+
+		return nil
+	}
+
+	_, err := a.backfill(fetchCtx, server, "channel:9", 150)
+	require.ErrorIs(t, err, context.Canceled)
+	jobs.wg.Wait()
+	jobs.stop()
+
+	assert.Empty(t, mustChats(t, a), "lost channel is still unlisted even when the fetch context is canceled")
 }

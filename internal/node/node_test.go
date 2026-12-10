@@ -22,7 +22,7 @@ func TestInitWritesAPrivateConfiguration(t *testing.T) {
 	tokenFile := filepath.Join(dir, "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("hyn_abc123\n"), 0o600))
 
-	require.NoError(t, Init(home, "https://hypomnema.example/", tokenFile, ""))
+	require.NoError(t, Init(home, InitOptions{URL: "https://hypomnema.example/", TokenFile: tokenFile}))
 
 	cfg, err := LoadConfig(home)
 	require.NoError(t, err)
@@ -41,14 +41,39 @@ func TestInitWritesAPrivateConfiguration(t *testing.T) {
 		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 	}
 
-	require.ErrorContains(t, Init(home, "hypomnema.example", tokenFile, ""), "must be http(s)://host")
+	require.ErrorContains(t, Init(home, InitOptions{URL: "hypomnema.example", TokenFile: tokenFile}),
+		"must be http(s)://host")
 
 	notToken := filepath.Join(dir, "not-token")
 	require.NoError(t, os.WriteFile(notToken, []byte("password"), 0o600))
-	require.ErrorContains(t, Init(home, "https://hypomnema.example", notToken, ""), "does not hold a node token")
+	require.ErrorContains(t, Init(home, InitOptions{URL: "https://hypomnema.example", TokenFile: notToken}),
+		"does not hold a node token")
 
-	require.ErrorContains(t, Init(home, "https://hypomnema.example", tokenFile, "relative/dir"), "must be absolute")
+	require.ErrorContains(t, Init(home, InitOptions{
+		URL: "https://hypomnema.example", TokenFile: tokenFile, WorktreeRoot: "relative/dir",
+	}), "must be absolute")
 
 	_, err = LoadConfig(filepath.Join(dir, "elsewhere"))
 	require.ErrorContains(t, err, "hypomnema-node init")
+}
+
+// Scenario: the desktop app pairs its computer (issue #2363). It hands the token over in the environment, so no file
+// holds it but the node's own configuration, and configures the node for itself.
+func TestInitForTheDesktopAppTakesTheTokenFromTheEnvironment(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "Application Support", "Hypomnema", "Node")
+	token := "hyp_node_v1_" + "abc"
+	require.NoError(t, Init(home, InitOptions{URL: "http://127.0.0.1:4180", Token: token + "\n", App: true}))
+
+	cfg, err := LoadConfig(home)
+	require.NoError(t, err)
+	assert.Equal(t, Config{
+		URL: "http://127.0.0.1:4180", Token: token, WorktreeRoot: filepath.Join(home, "worktrees"),
+		Disk: diskguard.DefaultPolicy(), App: true,
+	}, cfg)
+
+	entries, err := os.ReadDir(home)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "the configuration only")
 }

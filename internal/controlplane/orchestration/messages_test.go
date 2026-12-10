@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -318,4 +319,36 @@ func TestAckMessageFallbackTriggersSteeredRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, fups, 1)
 	assert.Equal(t, "Check edge case X.", fups[0].Note)
+}
+
+// Scenario (review round 2 of PR #2507, P3): the coordinator messages a review Task while it is finishing, so the
+// message becomes its follow-up. That follow-up asks the reviewer again, as one sent with FollowUpTask does, and gives
+// it the pull request's open findings with their ids (issue #2503, row 2).
+func TestAMessagePromotedToAReviewsFollowUpCarriesTheOpenFindings(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	first := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: reviewSpec + "\nHead: 0c6ca51b"})[0]
+	finishReview(w, first.ID, "Verdict: incorrect\nHead: 0c6ca51b\n\n## Findings\n"+
+		"- [P1] `internal/x/retry.go:42` the retry doubles the request.\n", nil)
+
+	l, err := openFindings(t.Context(), w.s.read(), reviewPR)
+	require.NoError(t, err)
+	require.Len(t, l.findings, 1)
+
+	second := w.tasks(NewTask{Ref: "again", Profile: "reviewer", Spec: reviewSpec + "\nHead: d45b955b"})[0]
+	_, c := w.start(second.ID)
+	_, err = w.s.SendTaskMessage(t.Context(), second.ID, SendMessageInput{
+		SenderKind: SenderCoordinator, Body: "The author answered; review it again.", Mode: MessageModeAuto,
+	})
+	require.NoError(t, err)
+	require.NoError(t, w.finish(c, success("Verdict: incorrect\nHead: d45b955b\n\n## Earlier findings\n- `"+
+		l.findings[0].ID+"`: open\n")))
+
+	fups, err := w.s.ListFollowUps(t.Context(), second.ID)
+	require.NoError(t, err)
+	require.Len(t, fups, 1)
+	assert.True(t, strings.HasPrefix(fups[0].Note, "The author answered; review it again."))
+	assert.Contains(t, fups[0].Note, "## Open findings")
+	assert.Contains(t, fups[0].Note, "`"+l.findings[0].ID+"` P1 `internal/x/retry.go:42`")
 }

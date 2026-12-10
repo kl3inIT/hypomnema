@@ -104,22 +104,39 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 
 	args, _ := json.Marshal([]string{"mcp", "--dir", bridge.Dir(dir)}) //nolint:errchkjson // Strings always encode.
 
-	argv := []string{
-		codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
-		"--dangerously-bypass-approvals-and-sandbox",
-		"-c", "model_provider=" + quote(providerID),
-		"-c", provider + ".name=" + quote("Hypomnema"),
-		"-c", provider + ".base_url=" + quote(strings.TrimRight(rt.URL, "/")+"/v1"),
-		"-c", provider + ".env_key=" + quote(keyVariable),
-		"-c", provider + ".wire_api=" + quote("responses"),
-		"-c", provider + ".supports_websockets=false",
+	// No filesystem or network sandbox: a fork's review on a public repository uses execpolicy deny rules
+	// ($CODEX_HOME/rules/default.rules) and a PreToolUse hook ($CODEX_HOME/hooks.json) instead of --sandbox read-only,
+	// so gh can reach GitHub (issue #2477, rows 1 and 2).
+	argv := []string{codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
+		"--dangerously-bypass-approvals-and-sandbox"}
+	if o.ReadOnly {
+		argv = append(argv, "--dangerously-bypass-hook-trust")
+	}
+	argv = append(argv,
+		"-c", "model_provider="+quote(providerID),
+		"-c", provider+".name="+quote("Hypomnema"),
+		"-c", provider+".base_url="+quote(strings.TrimRight(rt.URL, "/")+"/v1"),
+		"-c", provider+".env_key="+quote(keyVariable),
+		"-c", provider+".wire_api="+quote("responses"),
+		"-c", provider+".supports_websockets=false",
+		// Bound 429 retries so the control plane cools the account and starts the fallback quickly (as LiteLLM's
+		// router cools on 429, litellm/router_utils/cooldown_handlers.py:384-386, 633, 6d8c2e009) while still
+		// surviving a ~10 s control-plane/openresty restart (issue #2318). In codex-cli 0.174.0,
+		// request_max_retries governs HTTP retries with retry_429=false, retry_5xx=true, retry_transport=true and
+		// 200 ms exponential backoff (codex-rs/model-provider-info/src/lib.rs:502-508; codex-client/src/retry.rs:43-52):
+		// 6 retries cover ~12.6 s of 5xx with zero 429 delay. Mid-stream SSE drops (ApiError::Stream) and HTTP 429 /
+		// rate_limit_exceeded share stream_max_retries (codex-rs/core/src/responses_retry.rs:157-183;
+		// codex-api/src/sse/responses.rs:629-644): 1 is the smallest value that reconnects a dropped stream into the
+		// 6-retry HTTP window (~12.8 s total) while cutting 429 retries from 5 to 1.
+		"-c", provider+".request_max_retries=6",
+		"-c", provider+".stream_max_retries=1",
 		// The gateway answers Codex's standalone search, its web.run tool, at <base URL>/alpha/search (issue #354);
 		// Codex offers the tool only to a provider that says so (codex-rs ext/web-search/src/extension.rs), as
 		// OpenClaw sets it for a provider that serves the endpoint (docs/plugins/codex-harness/runtime-behavior.md).
-		"-c", provider + ".supports_standalone_web_search=true",
-		"-c", tools + ".command=" + quote(rt.Exe),
-		"-c", tools + ".args=" + string(args),
-		"-c", tools + ".tool_timeout_sec=" + strconv.Itoa(int(toolTimeout.Seconds())),
+		"-c", provider+".supports_standalone_web_search=true",
+		"-c", tools+".command="+quote(rt.Exe),
+		"-c", tools+".args="+string(args),
+		"-c", tools+".tool_timeout_sec="+strconv.Itoa(int(toolTimeout.Seconds())),
 		// No subagents, plugins or apps: a worker starts no other agent, as a Claude Code worker has Task and Agent
 		// denied, and its tools are Hypomnema's (issue #1019), as OpenClaw's bounded turns turn them off
 		// (extensions/codex/src/app-server/bounded-turn.ts) and t3code's codex exec turns off plugins and apps.
@@ -128,7 +145,7 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 		"-c", "features.multi_agent_v2=false",
 		"-c", "features.plugins=false",
 		"-c", "features.apps=false",
-	}
+	)
 
 	// The model's window as the gateway knows it (issue #1019): for a model it does not know Codex assumes 272,000
 	// tokens (models-manager/src/model_info.rs), too large for a smaller one, which then fails before compacting.
@@ -194,6 +211,10 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 		return runner.Launch{}, err
 	}
 
+	if err := syncReadOnlyPolicy(codexHome, o.ReadOnly); err != nil {
+		return runner.Launch{}, err
+	}
+
 	write := func(dir string, hostEnv []string) (shim.Spec, error) {
 		toolEnv, err := agenttool.ForDispatch(rt.Home, rt.Exe, rt.URL, o.Uses, o.AgentKey, runner.PathOf(hostEnv))
 		if err != nil {
@@ -202,7 +223,8 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 
 		return shim.Spec{
 			Argv: rt.argv(codex, managed, o, dir, runner.Session(d)),
-			Env:  append(append(rt.env(codexHome, o.ModelKey), hostEnv...), toolEnv...),
+			Env: append(append(append(rt.env(codexHome, o.ModelKey), runner.GatewayEnv(rt.URL, o.ModelKey)...),
+				hostEnv...), toolEnv...),
 		}, nil
 	}
 
@@ -211,6 +233,37 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 		Format: Format, Write: write, First: [][]byte{[]byte(runner.Prompt(d)), []byte(shim.CloseLine)},
 		Turn: &turn{resuming: runner.Session(d) != ""},
 	}, nil
+}
+
+// syncReadOnlyPolicy writes CODEX_HOME/rules/default.rules and CODEX_HOME/hooks.json for a read-only fork review
+// (issue #2477, rows 1 and 2), and removes them when the offer is not read-only.
+func syncReadOnlyPolicy(codexHome string, readOnly bool) error {
+	rulesPath := filepath.Join(codexHome, "rules", "default.rules")
+	hooksPath := filepath.Join(codexHome, "hooks.json")
+
+	if !readOnly {
+		for _, path := range []string{rulesPath, hooksPath} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("removing stale read-only policy %s: %w", filepath.Base(path), err)
+			}
+		}
+
+		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(rulesPath), 0o700); err != nil {
+		return fmt.Errorf("making CODEX_HOME/rules: %w", err)
+	}
+
+	if err := os.WriteFile(rulesPath, []byte(runner.CodexReadOnlyRules()), 0o600); err != nil {
+		return fmt.Errorf("writing CODEX_HOME/rules/default.rules: %w", err)
+	}
+
+	if err := os.WriteFile(hooksPath, []byte(runner.CodexReadOnlyHooks()), 0o600); err != nil {
+		return fmt.Errorf("writing CODEX_HOME/hooks.json: %w", err)
+	}
+
+	return nil
 }
 
 // Adopted is a turn read on from where an earlier daemon left it, with what

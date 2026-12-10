@@ -1,5 +1,15 @@
 import { Link } from "@tanstack/react-router"
-import { Clapperboard, Film, Globe, Search, Smartphone } from "lucide-react"
+import {
+  CircleAlert,
+  Clapperboard,
+  Film,
+  Globe,
+  LayoutGrid,
+  Rows3,
+  Search,
+  Smartphone,
+  Sparkles,
+} from "lucide-react"
 import { useDeferredValue, useState } from "react"
 
 import type { StudioItem } from "@/api/generated/types.gen"
@@ -7,6 +17,14 @@ import { PageHeader, PageHeading } from "@/components/page-header"
 import { TableSkeleton } from "@/components/screen-skeleton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -19,9 +37,12 @@ import {
 } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clock, sourceName } from "@/features/takes/take-state"
+import { errorText } from "@/lib/server-error"
 import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
+import { plain, tokenCount } from "./generate-state"
+import { GenerateVideo } from "./generate-video"
 import {
   filming,
   groupNames,
@@ -46,13 +67,14 @@ function readLayout(): Layout {
   }
 }
 
-// StudioScreen is the Studio (issue #818, row 12): the takes agents filmed of the phone or the browser (issue #1189)
-// and the videos made of them, in one library, built like the Machines page (machines-screen.tsx, after Beszel's systems-table): a Grid of cards
+// StudioScreen is the Studio (issue #818, row 12): the takes agents filmed of the phone or the browser (issue #1189),
+// the videos made of them and the videos generated from a prompt (issue #2474, row 7), in one library, built like the Machines page (machines-screen.tsx, after Beszel's systems-table): a Grid of cards
 // or a Table, chosen with the same segmented control, here with the kind and state filters as chips (the
 // Repositories page's, ../settings/repositories-screen.tsx) and a search of titles and Bots, all made by the server
 // before it cuts a page (GET /studio/items), as Cap's My Caps pages its caps (caps-page-data.tsx; layout learned,
 // nothing copied). A card shows the first frame, the kind and the state, the length, the Bot and when; a take
-// filmed now shows a red dot in its place. A card opens the take or the video on its own page.
+// filmed now shows a red dot in its place. A card opens the take or the video on its own page. On the kind Generated,
+// "Make a video" opens the form that asks for one from a prompt (issue #2505); it shows here as queued at once.
 export function StudioScreen() {
   const [kind, setKind] = useState<Kind | undefined>()
   const [group, setGroup] = useState<Group | undefined>()
@@ -62,6 +84,7 @@ export function StudioScreen() {
   const [layout, setLayout] = useState<Layout>(readLayout)
   const items = studio.data?.pages.flatMap((p) => p.data) ?? []
   const filtered = kind !== undefined || group !== undefined || q !== ""
+  const [making, setMaking] = useState(false)
 
   function choose(next: Layout) {
     setLayout(next)
@@ -80,23 +103,31 @@ export function StudioScreen() {
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-1 pb-8 sm:px-5">
         <PageHeading
           title="Studio"
-          description="What agents filmed of the phone or the browser, and the videos made of it. Open a take to make a video; open a video to review it."
+          description="What agents filmed of the phone or the browser, the videos made of it, and the videos generated from a prompt. Open a take to make a video; open a video to review it."
           className="mb-4"
         >
-          <fieldset className="m-0 inline-flex gap-0.5 rounded-lg border border-solid bg-muted p-0.5">
-            <legend className="sr-only">Layout</legend>
-            {(["grid", "table"] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={layout === l}
-                onClick={() => choose(l)}
-                className="rounded-md px-2.5 py-1 text-xs text-muted-foreground capitalize aria-pressed:bg-foreground/9 aria-pressed:text-foreground"
-              >
-                {l}
-              </button>
-            ))}
-          </fieldset>
+          {kind === "generated" && (
+            <Button size="sm" onClick={() => setMaking(true)}>
+              <Sparkles />
+              Make a video
+            </Button>
+          )}
+          <ToggleGroup
+            aria-label="Layout"
+            value={[layout]}
+            onValueChange={(next: string[]) => next[0] && choose(next[0] as Layout)}
+            variant="outline"
+            size="sm"
+          >
+            <ToggleGroupItem value="grid">
+              <LayoutGrid />
+              Grid
+            </ToggleGroupItem>
+            <ToggleGroupItem value="table">
+              <Rows3 />
+              Table
+            </ToggleGroupItem>
+          </ToggleGroup>
         </PageHeading>
         <div className="mb-4 flex flex-col gap-3">
           <InputGroup>
@@ -125,6 +156,7 @@ export function StudioScreen() {
               <ToggleGroupItem value="all">All</ToggleGroupItem>
               <ToggleGroupItem value="take">Takes</ToggleGroupItem>
               <ToggleGroupItem value="video">Videos</ToggleGroupItem>
+              <ToggleGroupItem value="generated">Generated</ToggleGroupItem>
             </ToggleGroup>
             <ToggleGroup
               aria-label="State"
@@ -146,17 +178,61 @@ export function StudioScreen() {
           </div>
         </div>
         {studio.error ? (
-          <p className="py-10 text-center text-sm text-destructive">
-            The Studio could not be read.
-          </p>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleAlert />
+              </EmptyMedia>
+              <EmptyTitle>The Studio could not be read</EmptyTitle>
+              <EmptyDescription>{errorText(studio.error)}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : studio.isPending ? (
           <TableSkeleton rows={5} columns={6} />
         ) : items.length === 0 ? (
-          <p className="mx-auto max-w-sm py-16 text-center text-sm text-muted-foreground">
-            {filtered
-              ? "Nothing matches."
-              : "Nothing yet. When an agent films the phone or a page of the browser with its video tools, the take shows here."}
-          </p>
+          kind === "generated" && group === undefined && q === "" ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Sparkles />
+                </EmptyMedia>
+                <EmptyTitle>No generated videos yet</EmptyTitle>
+                <EmptyDescription>
+                  Make one from a prompt here; when a Bot, or hypomnema video generate, asks for
+                  one, it shows here too while it is made.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button onClick={() => setMaking(true)}>
+                  <Sparkles />
+                  Make a video
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : filtered ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Search />
+                </EmptyMedia>
+                <EmptyTitle>Nothing matches</EmptyTitle>
+                <EmptyDescription>Change the search, the kind or the state.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Clapperboard />
+                </EmptyMedia>
+                <EmptyTitle>Nothing yet</EmptyTitle>
+                <EmptyDescription>
+                  When an agent films the phone or a page of the browser with its video tools, the
+                  take shows here.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )
         ) : layout === "table" ? (
           <StudioTable items={items} />
         ) : (
@@ -179,11 +255,12 @@ export function StudioScreen() {
           </div>
         )}
       </div>
+      <GenerateVideo open={making} onOpenChange={setMaking} />
     </main>
   )
 }
 
-// itemLink is where an item opens: the take's or the video's own page.
+// itemLink is where an item opens: the take's, the video's or the generated video's own page.
 function ItemLink({
   item,
   className,
@@ -193,11 +270,27 @@ function ItemLink({
   className?: string
   children: React.ReactNode
 }) {
-  return item.kind === "take" ? (
-    <Link to="/studio/takes/$takeId" params={{ takeId: item.id }} className={className}>
-      {children}
-    </Link>
-  ) : (
+  if (item.kind === "take") {
+    return (
+      <Link to="/studio/takes/$takeId" params={{ takeId: item.id }} className={className}>
+        {children}
+      </Link>
+    )
+  }
+
+  if (item.kind === "generated") {
+    return (
+      <Link
+        to="/studio/generated/$generationId"
+        params={{ generationId: item.id }}
+        className={className}
+      >
+        {children}
+      </Link>
+    )
+  }
+
+  return (
     <Link to="/studio/videos/$videoId" params={{ videoId: item.id }} className={className}>
       {children}
     </Link>
@@ -205,11 +298,18 @@ function ItemLink({
 }
 
 function KindIcon({ kind, className }: { kind: Kind; className?: string }) {
-  return kind === "take" ? (
-    <Clapperboard className={className} aria-hidden />
-  ) : (
-    <Film className={className} aria-hidden />
-  )
+  if (kind === "take") return <Clapperboard className={className} aria-hidden />
+  if (kind === "generated") return <Sparkles className={className} aria-hidden />
+
+  return <Film className={className} aria-hidden />
+}
+
+// kindName names an item's kind: a video with its latest revision.
+function kindName(item: StudioItem, rev = item.rev): string {
+  if (item.kind === "take") return "Take"
+  if (item.kind === "generated") return "Generated"
+
+  return rev ? `Video · rev ${rev}` : "Video"
 }
 
 // SourceIcon is where a take, or a video's take, was filmed (issue #1189): the phone or the browser.
@@ -274,7 +374,8 @@ function Thumb({ item }: { item: StudioItem }) {
   )
 }
 
-// StudioCard is a take or a video as a card, as Cap's cap card is: the picture, then the title and what it is.
+// StudioCard is a take, a video or a generated video as a card, as Cap's cap card is: the picture, then the title and
+// what it is; a generated video that failed says why.
 function StudioCard({ item }: { item: StudioItem }) {
   return (
     <article
@@ -293,7 +394,7 @@ function StudioCard({ item }: { item: StudioItem }) {
         <div className="flex flex-wrap items-center gap-1">
           <Badge variant="outline">
             <KindIcon kind={item.kind} />
-            {item.kind === "take" ? "Take" : `Video${item.rev ? ` · rev ${item.rev}` : ""}`}
+            {kindName(item)}
           </Badge>
           {item.source && (
             <Badge variant="outline">
@@ -303,6 +404,19 @@ function StudioCard({ item }: { item: StudioItem }) {
           )}
           <StateChip item={item} />
         </div>
+        {item.error && (
+          <p className="line-clamp-2 text-xs break-words text-destructive" title={item.error}>
+            {plain(item.error)?.title ?? item.error}
+          </p>
+        )}
+        {item.model && (
+          <p className="truncate text-xs text-muted-foreground" title={item.model}>
+            {item.model}
+          </p>
+        )}
+        {item.tokens !== undefined && (
+          <p className="truncate text-xs text-muted-foreground">{tokenCount(item.tokens)} tokens</p>
+        )}
         <p className="truncate text-xs text-muted-foreground">
           {item.bot} · {since(item.created_at)}
         </p>
@@ -335,15 +449,31 @@ function StudioTable({ items }: { items: StudioItem[] }) {
                 >
                   {item.title}
                 </ItemLink>
+                {item.error && (
+                  <p
+                    className="mt-0.5 max-w-64 truncate text-xs text-destructive"
+                    title={item.error}
+                  >
+                    {plain(item.error)?.title ?? item.error}
+                  </p>
+                )}
               </TableCell>
               <TableCell>
                 <span className="flex items-center gap-1.5">
                   <KindIcon kind={item.kind} className="size-3.5 text-muted-foreground" />
-                  {item.kind === "take" ? "Take" : `Video · rev ${item.rev ?? 1}`}
+                  {kindName(item, item.rev ?? 1)}
                   {item.source && (
                     <span className="text-muted-foreground">· {sourceName(item.source)}</span>
                   )}
                 </span>
+                {item.model && (
+                  <span
+                    className="block max-w-48 truncate text-xs text-muted-foreground"
+                    title={item.model}
+                  >
+                    {item.model}
+                  </span>
+                )}
               </TableCell>
               <TableCell>
                 <StateChip item={item} />

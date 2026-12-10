@@ -104,8 +104,64 @@ test("a machine says whether it is online, drained or offline", async () => {
     "All machines",
     "Online (1)",
     "Drained (1)",
+    "Starts failing (0)",
     "Offline (1)",
   ])
+})
+
+// Scenario: issue #2261, case 11. A connected machine whose workers failed to start for Tasks that then started
+// elsewhere was marked unavailable: it says "Starts failing", and the owner resumes it from its menu.
+test("a machine whose starts fail says so and is resumed from its menu", async () => {
+  const user = userEvent.setup()
+  const requests = nodesServer(
+    [
+      node("builder", {
+        unavailable_at: new Date(Date.now() - 60_000).toISOString(),
+        unavailable_reason: "start_failed",
+      }),
+    ],
+    { "POST /nodes/builder/resume": () => json(node("builder")) },
+  )
+  await open()
+
+  expect(await machine("builder")).toHaveTextContent("Starts failing")
+
+  await user.click(await screen.findByRole("button", { name: "Actions for builder" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Resume" }))
+
+  await vi.waitFor(() =>
+    expect(requests.map((r) => r.call)).toEqual(["POST /nodes/builder/resume"]),
+  )
+})
+
+// Scenario: issue #2374. A connected machine marked for failed starts is counted and filtered under "Starts failing"
+// in the View menu instead of falling outside every filter except "All machines".
+test("the View menu filters machines whose starts fail", async () => {
+  const user = userEvent.setup()
+  nodesServer([
+    node("healthy"),
+    node("broken", {
+      unavailable_at: new Date(Date.now() - 60_000).toISOString(),
+      unavailable_reason: "start_failed",
+    }),
+  ])
+  await open()
+  await machine("healthy")
+
+  await user.click(screen.getByRole("button", { name: "View" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: "Starts failing (1)" }))
+  await user.keyboard("{Escape}")
+
+  expect(screen.getAllByTestId("machine")).toHaveLength(1)
+  expect(await machine("broken")).toBeVisible()
+  expect(window.localStorage.getItem("hypomnema.machines.status")).toBe("starts_failing")
+
+  await user.click(screen.getByRole("button", { name: "View" }))
+  await user.click(await screen.findByRole("menuitemradio", { name: "Online (1)" }))
+  await user.keyboard("{Escape}")
+
+  expect(screen.getAllByTestId("machine")).toHaveLength(1)
+  expect(await machine("healthy")).toBeVisible()
 })
 
 // Scenario: the owner shows only the offline machines from the View menu, in the grid and in the table; the choice
@@ -809,6 +865,31 @@ test("a machine whose workers' memory is not limited says why", async () => {
   )
   expect(await machine("limited")).not.toHaveTextContent("Memory not limited")
   expect(await machine("older")).not.toHaveTextContent("Memory not limited")
+})
+
+// Scenario: a machine that measures its workers says what its other processes use beside them, the share of a CI
+// runner or a local model that keeps new work away (issue #2287); one that does not measure them says nothing of it.
+test("a machine says what its other processes use", async () => {
+  nodesServer([
+    node("shared", {
+      stats: {
+        cpu_percent: 70,
+        memory_used_bytes: 10 * 2 ** 30,
+        disk_used_bytes: 50 * 2 ** 30,
+        load1: 0.4,
+        others_cpu_percent: 52.4,
+        others_memory_bytes: 6 * 2 ** 30,
+        at: "2026-11-10T10:00:00Z",
+      },
+    }),
+    node("plain"),
+  ])
+  await open()
+
+  const shared = await machine("shared")
+  expect(shared).toHaveTextContent("Others 52%")
+  expect(shared).toHaveTextContent("Others 6.0 GiB")
+  expect(await machine("plain")).not.toHaveTextContent("Others")
 })
 
 // Scenario: one node runs its workers with their temp directory as /tmp, one cannot and says why, and one of an

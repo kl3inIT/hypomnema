@@ -75,8 +75,8 @@ type Reporter interface {
 	// Dispatch and turn make (TurnUsageReportID), so a turn reported again is the same report (issue #2118).
 	TurnUsage(ctx context.Context, u nodeproto.TurnUsage) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
-	Exited(ctx context.Context, cp *nodeproto.Checkpoint) error
-	Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error
+	Exited(ctx context.Context, e nodeproto.Exited) error
+	Stopped(ctx context.Context, st nodeproto.Stopped) error
 }
 
 // Runner runs workers. Its methods return quickly, but for Start; what a
@@ -173,6 +173,9 @@ type Config struct {
 	Checkpoints Checkpoints
 	// WorktreeDiff computes branch or working-tree diffs for a worktree (issue #1981); nil: unsupported.
 	WorktreeDiff WorktreeDiff
+	// Connection is told after each hello the control plane answered (true) and when a connection ends or fails,
+	// with why (false), as the desktop app shows its node (issue #2363); nil: nobody is.
+	Connection func(connected bool, err error)
 }
 
 // Checkpoints performs hidden Git checkpoint diff and restore operations on a worktree (worktree.Maker).
@@ -339,6 +342,9 @@ func (d *Daemon) run(ctx context.Context) error {
 
 	for {
 		healthy, err := d.connectOnce(ctx)
+		if d.cfg.Connection != nil && ctx.Err() == nil {
+			d.cfg.Connection(false, err)
+		}
 
 		switch {
 		case ctx.Err() != nil:
@@ -391,6 +397,10 @@ func (d *Daemon) connectOnce(ctx context.Context) (bool, error) {
 	resp, err := d.hello(ctx, claims, ids)
 	if err != nil {
 		return false, err
+	}
+
+	if d.cfg.Connection != nil {
+		d.cfg.Connection(true, nil)
 	}
 
 	// Said before the dispositions, which queue reattaches and let the adopted workers relay their questions.
@@ -449,7 +459,8 @@ func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []str
 		InstanceID: d.instance, DaemonVersion: d.cfg.Version, WorktreeRoot: d.cfg.WorktreeRoot,
 		Runtimes: d.currentRuntimes(), System: d.cfg.System, Claims: claims, Terminal: d.cfg.Terminal != nil,
 		Device: d.cfg.Device, KVM: d.cfg.KVM != nil && d.cfg.KVM(), DeviceState: d.phoneState(),
-		QuestionParts: true, GitHubApp: true, Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
+		QuestionParts: true, GitHubApp: true, ReadOnly: true,
+		Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
 		TempIsolation: d.cfg.TempIsolation, MemoryLimit: d.cfg.MemoryLimit, BootID: d.connectBootID(held),
 		ConfirmsExits: d.confirmsExits(ctx),
 	})
@@ -765,15 +776,16 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 	starting := map[string]bool{}
 	reattaching := map[string]bool{}
 	for _, r := range pending {
-		if d.asksAcrossEpochs && r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
+		if d.asksAcrossEpochs && r.Kind == nodeproto.ReportReattach && !staleDispatchReport(r, epochs) {
 			reattaching[r.DispatchID] = true
 		}
 	}
 	for _, r := range pending {
-		if staleReattach(r, epochs) {
-			d.logger.InfoContext(ctx, "an answered reattach left in the outbox is not sent again",
+		if staleDispatchReport(r, epochs) {
+			d.logger.InfoContext(ctx, "a stale accept or reattach left in the outbox is not sent again",
 				slog.String("event", "node.reattach_stale"), slog.String("dispatch_id", r.DispatchID),
-				slog.Int("epoch", r.Epoch), slog.Int("held_epoch", epochs[r.DispatchID]))
+				slog.String("kind", r.Kind), slog.Int("epoch", r.Epoch),
+				slog.Int("held_epoch", epochs[r.DispatchID]))
 
 			if err := d.db.Done(ctx, r.ReportID); err != nil {
 				return nil, err
@@ -850,7 +862,7 @@ func (d *Daemon) reattaching(ctx context.Context, held []statedb.Dispatch) (map[
 	epochs := heldEpochs(held)
 	out := map[string]bool{}
 	for _, r := range pending {
-		if r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
+		if r.Kind == nodeproto.ReportReattach && !staleDispatchReport(r, epochs) {
 			out[r.DispatchID] = true
 		}
 	}
@@ -868,15 +880,18 @@ func heldEpochs(held []statedb.Dispatch) map[string]int {
 	return epochs
 }
 
-// staleReattach says a queued reattach is older than the epoch its Dispatch is held at: the answer that moved the
-// epoch was applied, and the node stopped before it removed the report (issue #1548). Sent again it is refused, and
-// the refusal would release a worker the control plane holds running. A queued message stamped with an older epoch
-// or index is not acted on once a newer one is held (Nomad client.go updateAlloc's AllocModifyIndex check; Omnara
-// report_outbox.go skips on replay what the local state says is settled).
-func staleReattach(r nodeproto.Report, epochs map[string]int) bool {
+// staleDispatchReport says a queued accept or reattach no longer applies to local state: either the Dispatch row is
+// already gone (e.g. hello removed it because the Dispatch ended, issue #1637), or a reattach is older than the epoch
+// its Dispatch is held at (the answer that moved the epoch was applied before the node stopped, issue #1548). A queued
+// message stamped with an older epoch or for a removed Dispatch is not acted on (Nomad client.go updateAlloc's
+// AllocModifyIndex check; Omnara report_outbox.go skips on replay what the local state says is settled).
+func staleDispatchReport(r nodeproto.Report, epochs map[string]int) bool {
 	epoch, held := epochs[r.DispatchID]
+	if !held {
+		return r.Kind == nodeproto.ReportAccept || r.Kind == nodeproto.ReportReattach
+	}
 
-	return r.Kind == nodeproto.ReportReattach && held && r.Epoch < epoch
+	return r.Kind == nodeproto.ReportReattach && r.Epoch < epoch
 }
 
 func (d *Daemon) closeOut() {

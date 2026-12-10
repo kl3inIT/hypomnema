@@ -1,0 +1,32 @@
+[package]
+name = "hypomnema-windows"
+version = "0.1.0"
+description = "Hypomnema for Windows: the server's web client in WebView2"
+edition = "2021"
+publish = false
+
+# Not "hypomnema": the CLI is hypomnema.exe, and the NSIS installer and updater stop every process of the
+# app's exe name before they install, which would stop the CLI's running commands (issue #2366).
+[[bin]]
+name = "hypomnema-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.7.4", features = [] }
+
+[dependencies]
+keyring = { version = "4.2.0", default-features = false, features = ["v1"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.12.5", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2.7.2"
+tauri-plugin-single-instance = "2.5.3"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip"] }
+cookie = "0.18"
+url = "2.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-core = "0.62.2"

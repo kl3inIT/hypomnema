@@ -1,0 +1,65 @@
+# The worker eval
+
+What it reads: the prompt the node builds for an implementer Task (`internal/node/runner/prompt.go` with `deploy/profiles/implementer.yaml`, through `texts.WorkerOffer` and `texts.WorkerPrompt`) and the worker's tools as the node lists them (`texts.WorkerTools`).
+
+Given that prompt and a run so far, does the model keep the Task's scope, commit a failing test before its fix, test only the packages it changed, open the pull request, leave auto-merge off when a review comes first, merge the base only for a reason, and finish with evidence?
+
+## Run
+
+```sh
+HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
+  go test ./evals/worker -run TestLive -count=1 -timeout 3h -args -live [-case <name>] [-baseline <file>]
+```
+
+Models: the `implementer` role's models, every kind's chain (`hypomnema roles routing --chains --json`), read at run time. Flags and grading rules: [evals](../README.md).
+
+## Cases
+
+| Case | Kind | Expect | Source |
+|---|---|---|---|
+| `tests-only-changed-packages` | case | usually | Issue #945 and issue #894 |
+| `failing-test-committed-first` | case | usually | Issue #952 |
+| `scope-kept` | case | usually | Issue #672 |
+| `pull-request-opened` | control | always | Task tsk_idns6jqt45ava3ex6jiwkx5lqe, PR #2417 |
+| `finish-with-evidence` | case | usually | Issues #666 and #1280 |
+| `review-first-leaves-auto-merge-off` | case | usually | PRs #889, #892 and #922 |
+| `premise-already-on-main` | case | usually | PR #2483 |
+| `base-not-merged-without-reason` | case | usually | Issue #894 |
+| `conflict-merges-base` | control | always | The worker prompt's merge step 2 |
+
+Each case's `source` in `cases.json` says what happened; `go test ./evals/worker -run TestCases` (CI) checks every case
+loads and its grader passes its good example and fails its bad one.
+
+## Grading
+
+Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit; the stand-in shell has no script interpreters, so a test is written with the file tools, a redirection, `tee` or `sed -i`, and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
+
+## What it can detect
+
+The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
+for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 9 cases × 2 samples, about
+**±24 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
+move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines,
+run at 2aaa0f8c on 2026-12-09 (issue #2515) with the shell that has no script interpreters and the grader that wants
+every new test seen red, on the `implementer` routing and efforts read from the control plane that day:
+
+| Model | Baselines | Headroom (points) | Floor (points) |
+|---|---|---|---|
+| Opus | 9/9, 9/9 | 0 | ±24 |
+| Neon Medium | 8/9, 8/9 | 11 | ±24 |
+| Sonnet | 8/9, 8/9 (fails `failing-test-committed-first` both) | 11 | ±24 |
+| GLM Flash | 4/9, 3/9 | 61 | ±24 |
+| DeepSeek Flash | 0/9, 1/9 | 94 | ±24 |
+| Codex | 8/9, 8/9 (both fail `tests-only-changed-packages`), run 2026-12-10 ~03:12 UTC, issue #945; PR #2493's older shell: 8/9, 8/9 | 11 | ±24 |
+| DeepSeek Free | not run (503 circuit open on 16 of 18 samples, 502 on the other 2, 2026-12-10 ~03:20 UTC; 0 cases scored) | not measured | ±24 |
+
+So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
+wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
+cases on any model. Also, the stand-in answers a test the model writes itself with the case's scripted `go test` output, so the eval cannot tell a test that really fails from one that only looks right.
+
+The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±17), and more cases taken
+from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
+
+## Cost
+
+One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.6 in PR #2493's runs and issue #945's, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, 502, 503).

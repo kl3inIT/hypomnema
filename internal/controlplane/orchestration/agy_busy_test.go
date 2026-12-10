@@ -213,6 +213,10 @@ func TestANotFullAgyEntryWaitsForAHost(t *testing.T) {
 
 	w, _, _ := newAgyChainWorld(t, 3)
 	nodes := []Node{w.sizedAgy("agy_host_1", 3, 16<<30), w.sizedAgy("agy_host_2", 3, 16<<30)}
+	for _, n := range nodes {
+		_, err := w.s.UpdateNode(t.Context(), n.ID, NodeChange{MaxDispatches: new(3)})
+		require.NoError(t, err)
+	}
 	made := make([]NewTask, 2*agyWorkersPerAccount+1)
 	for i := range made {
 		made[i] = NewTask{Ref: string(rune('a' + i)), Kind: "narrow", Spec: "work"}

@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 )
 
 // Look around (issue #1811): the setting and its defaults, the looks' failures in a row, the facts the control
@@ -475,4 +477,120 @@ func TestARunHeldByAReviewStallIsNoIdleRun(t *testing.T) {
 	facts, err := w.s.LookFacts(t.Context())
 	require.NoError(t, err)
 	assert.NotContains(t, factKinds(facts), "run:"+w.run.ID)
+}
+
+// Scenario (issue #1933): concurrent StartLook calls for the same Bot allow at most one running look and surface
+// ErrConflict for every other caller; a direct unique-index violation on look_runs_running is also recognized by
+// sqlite.IsUnique.
+func TestConcurrentStartLookReturnsConflict(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	const callers = 8
+	errs := make([]error, callers)
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+	wg.Add(callers)
+
+	for i := range callers {
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			_, errs[idx] = w.s.StartLook(ctx, DefaultBotID, time.Time{}, LookByHand)
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+
+	succeeded, conflicts := 0, 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+
+			continue
+		}
+
+		require.ErrorIs(t, err, ErrConflict)
+		conflicts++
+	}
+
+	assert.Equal(t, 1, succeeded, "exactly one concurrent StartLook succeeds")
+	assert.Equal(t, callers-1, conflicts, "every losing StartLook returns ErrConflict")
+
+	// Verify sqlite.IsUnique matches a direct violation of the look_runs_running partial unique index.
+	_, err := w.db.ExecContext(ctx, `INSERT INTO look_runs (id, bot_id, started_by, state, started_at)
+		VALUES ('lka_dup', ?, 'manual', 'running', ?)`, DefaultBotID, w.clock.now.UnixMilli())
+	require.Error(t, err)
+	assert.True(t, sqlite.IsUnique(err), "look_runs_running violation is detected by sqlite.IsUnique")
+}
+
+// Scenario (issue #1933): a look queues at most one push regardless of how many new suggestions it adds, naming how
+// many still wait; a look that adds nothing queues no push.
+func TestALookQueuesOnePushForAllNewSuggestions(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	inbox := w.s.Inbox()
+
+	added := w.suggest(DefaultBotID, "lka_push_5", true, "Review PR #1", "Review PR #2", "Review PR #3",
+		"Review PR #4", "Review PR #5")
+	require.Len(t, added.Added, 5)
+
+	pushes, err := w.s.QueuedPushes(ctx)
+	require.NoError(t, err)
+	require.Len(t, pushes, 1, "five new suggestions in one look queue one push")
+	assert.True(t, pushes[0].Waiting)
+	assert.Equal(t, "coordinator suggested 5 next steps", pushes[0].Title)
+	assert.Equal(t, "Review PR #1 (and 4 more)", pushes[0].Body)
+	assert.Equal(t, "/", pushes[0].Path)
+
+	// Dropping the first item still keeps the push waiting for the remaining four without quoting the dropped title.
+	_, err = inbox.Drop(ctx, inboxstore.Change{Actor: inboxstore.Actor{Kind: inboxstore.Owner},
+		ID: added.Added[0], Revision: 1}, "not needed", nil)
+	require.NoError(t, err)
+
+	pushes, err = w.s.QueuedPushes(ctx)
+	require.NoError(t, err)
+	require.Len(t, pushes, 1)
+	assert.True(t, pushes[0].Waiting)
+	assert.Equal(t, "coordinator suggested 4 next steps", pushes[0].Title)
+	assert.Equal(t, "4 new suggestions in your Inbox", pushes[0].Body)
+
+	// Dropping the rest clears Waiting.
+	for _, id := range added.Added[1:] {
+		_, err = inbox.Drop(ctx, inboxstore.Change{Actor: inboxstore.Actor{Kind: inboxstore.Owner},
+			ID: id, Revision: 1}, "done", nil)
+		require.NoError(t, err)
+	}
+
+	pushes, err = w.s.QueuedPushes(ctx)
+	require.NoError(t, err)
+	require.Len(t, pushes, 1)
+	assert.False(t, pushes[0].Waiting, "once every suggestion of the look is closed, the push no longer waits")
+	require.NoError(t, w.s.PushSent(ctx, pushes[0].Seq))
+
+	// One new suggestion names singular "1 next step" and uses its title as the body.
+	single := w.suggest(DefaultBotID, "lka_push_1", true, "Merge PR #9")
+	require.Len(t, single.Added, 1)
+
+	pushes, err = w.s.QueuedPushes(ctx)
+	require.NoError(t, err)
+	require.Len(t, pushes, 1)
+	assert.True(t, pushes[0].Waiting)
+	assert.Equal(t, "coordinator suggested 1 next step", pushes[0].Title)
+	assert.Equal(t, "Merge PR #9", pushes[0].Body)
+	require.NoError(t, w.s.PushSent(ctx, pushes[0].Seq))
+
+	// Repeating the same suggestion adds nothing and queues no push.
+	repeat := w.suggest(DefaultBotID, "lka_push_0", true, "Merge PR #9")
+	assert.Empty(t, repeat.Added)
+
+	pushes, err = w.s.QueuedPushes(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, pushes, "a look that adds no new suggestions queues no push")
 }

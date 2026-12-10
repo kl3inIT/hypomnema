@@ -37,8 +37,8 @@ func TestANewConversationGoesToTheAccountWhoseWeekEndsSoonest(t *testing.T) {
 	ids := w.loginN(2)
 	now := w.clock.Now()
 
-	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 0.2, 3*time.Hour, 0.4, 5*24*time.Hour))
-	w.subs.NoteAnswer("claude", ids[1], claudeWindows(now, 0.2, 3*time.Hour, 0.4, 24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], claudeWindows(now, 0.2, 3*time.Hour, 0.4, 5*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[1], claudeWindows(now, 0.2, 3*time.Hour, 0.4, 24*time.Hour))
 
 	for _, conversation := range []string{"conversation-1", "conversation-2", "conversation-3", ""} {
 		assert.Equal(t, ids[1], w.account(conversation), "conversation %q", conversation)
@@ -55,13 +55,13 @@ func TestAWarmConversationKeepsItsAccount(t *testing.T) {
 	ids := w.loginN(2)
 	now := w.clock.Now()
 
-	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 24*time.Hour))
-	w.subs.NoteAnswer("claude", ids[1], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 5*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[1], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 5*24*time.Hour))
 	require.Equal(t, ids[0], w.account("conversation-1"))
 
 	// The other account now resets sooner.
 	now = w.clock.Now()
-	w.subs.NoteAnswer("claude", ids[1], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 2*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[1], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 2*time.Hour))
 
 	// Twenty minutes, not thirty: a reading is believed for thirty minutes (quotaTrusted), and past it both
 	// accounts would rank alike and the order would hang on their random ids.
@@ -71,7 +71,7 @@ func TestAWarmConversationKeepsItsAccount(t *testing.T) {
 
 	w.clock.advance(61 * time.Minute)
 	now = w.clock.Now()
-	w.subs.NoteAnswer("claude", ids[1], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 2*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[1], claudeWindows(now, 0.1, 3*time.Hour, 0.2, 2*time.Hour))
 	assert.Equal(t, ids[1], w.account("conversation-1"), "an hour idle, it goes where the ranking says")
 }
 
@@ -85,8 +85,8 @@ func TestAnAccountWithItsFiveHoursNearlyUsedGoesAfter(t *testing.T) {
 	ids := w.loginN(2)
 	now := w.clock.Now()
 
-	w.subs.NoteAnswer("claude", ids[0], claudeWindows(now, 0.88, 2*time.Hour, 0.3, 24*time.Hour))
-	w.subs.NoteAnswer("claude", ids[1], claudeWindows(now, 0.30, 2*time.Hour, 0.3, 5*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[0], claudeWindows(now, 0.88, 2*time.Hour, 0.3, 24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", ids[1], claudeWindows(now, 0.30, 2*time.Hour, 0.3, 5*24*time.Hour))
 
 	assert.Equal(t, ids[1], w.account("conversation-1"))
 }

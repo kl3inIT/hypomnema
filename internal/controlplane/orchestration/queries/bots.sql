@@ -2,10 +2,10 @@
 -- A new Bot goes last in the order (issue #470).
 INSERT INTO bots (id, name, provider, model, effort, instructions, skills, skills_off, tools, tools_off, connections,
                   workers, tool_display, position, connection_scopes, guaranteed_dispatches, preset, created_at, updated_at, fallbacks,
-                  owner_accounts)
+                  owner_accounts, peers)
 VALUES (@id, @name, @provider, @model, @effort, @instructions, @skills, @skills_off, @tools, @tools_off, @connections,
         @workers, @tool_display, (SELECT coalesce(max(position) + 1, 0) FROM bots), @connection_scopes,
-        @guaranteed_dispatches, @preset, @now, @now, @fallbacks, @owner_accounts);
+        @guaranteed_dispatches, @preset, @now, @now, @fallbacks, @owner_accounts, @peers);
 
 -- name: UpdateBot :exec
 -- A Bot's settings; its name and memory stay.
@@ -19,6 +19,16 @@ WHERE id = @id;
 -- What a Bot may do with the owner's own accounts (issue #1023); only the owner sets it, so UpdateBot, which a
 -- Bot's change and its undo use, never does.
 UPDATE bots SET owner_accounts = @owner_accounts, updated_at = @now WHERE id = @id;
+
+-- name: SetBotPeers :exec
+-- The Bots a Bot may ask (issue #2250); only the owner sets it, so UpdateBot, which a Bot's change and its undo use,
+-- never does. NULL is every Bot, '' none.
+UPDATE bots SET peers = @peers, updated_at = @now WHERE id = @id;
+
+-- name: PruneBotPeer :exec
+-- A removed Bot leaves every list that names it; a list it empties stays empty, never every Bot (issue #2250).
+UPDATE bots SET peers = trim(replace(',' || peers || ',', ',' || CAST(@id AS TEXT) || ',', ','), ',')
+WHERE peers IS NOT NULL AND instr(',' || peers || ',', ',' || CAST(@id AS TEXT) || ',') > 0;
 
 -- name: RenameBot :execrows
 UPDATE bots SET name = @name, updated_at = @now WHERE id = @id;
@@ -136,18 +146,3 @@ INSERT INTO bot_repos (host, path, bot_id, created_at) VALUES (@host, @path, @bo
 -- name: OwnerOfRepo :one
 -- The Bot that owns a repository, with its name; the path compares without case.
 SELECT r.bot_id, b.name FROM bot_repos r JOIN bots b ON b.id = r.bot_id WHERE r.host = @host AND r.path = @path;
-
--- name: InsertBotVersion :exec
--- One save of a Bot's settings (issue #1336); its number follows the Bot's last.
-INSERT INTO bot_versions (id, bot_id, version, settings, source, saved_by, chat_id, restored_from, created_at)
-VALUES (@id, @bot_id, (SELECT coalesce(max(version), 0) + 1 FROM bot_versions WHERE bot_id = @bot_id), @settings,
-        @source, @saved_by, @chat_id, @restored_from, @now);
-
--- name: CountBotVersions :one
-SELECT count(*) FROM bot_versions WHERE bot_id = @bot_id;
-
--- name: ListBotVersions :many
-SELECT * FROM bot_versions WHERE bot_id = @bot_id ORDER BY version DESC;
-
--- name: GetBotVersion :one
-SELECT * FROM bot_versions WHERE id = @id AND bot_id = @bot_id;

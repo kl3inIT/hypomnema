@@ -34,6 +34,7 @@ const bot = (id: string, position: number, mainChat: string) => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   tool_display: "on",
   guaranteed_dispatches: 4,

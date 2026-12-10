@@ -567,6 +567,42 @@ func TestPiAnswersTheOwner(t *testing.T) {
 	require.Eventually(t, func() bool { return !sup.Working(chat.ID) }, 5*time.Second, 20*time.Millisecond)
 }
 
+// Scenario: an accepted prompt is marked delivered in stdout order before any
+// event of the turn (agent_start, message_end, agent_settled) is processed, so
+// readers observing the reply or settled turn never see the prompt undelivered.
+func TestPromptIsMarkedDeliveredBeforeTurnEvents(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := newStore(t)
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "fast turn")
+	require.NoError(t, err)
+
+	sup, p, pi := scriptedSupervisor(t, svc, chat.ID)
+	checked := false
+	pi.afterResponse = func() {
+		p.handle(ctx, []byte(`{"type":"agent_start"}`))
+		p.handle(ctx, []byte(
+			`{"type":"message_end","message":{"role":"assistant","stopReason":"stop",`+
+				`"content":[{"type":"text","text":"done"}]}}`,
+		))
+		p.handle(ctx, []byte(`{"type":"agent_settled","aborted":false}`))
+
+		undelivered, err := svc.Undelivered(ctx, chat.ID)
+		require.NoError(t, err)
+		assert.Empty(t, undelivered, "prompt must be marked delivered before turn events are processed")
+
+		checked = true
+	}
+
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+	require.True(t, checked)
+}
+
 // Scenario: pi created a Run from the chat; when its Task is canceled, the
 // control plane wakes pi with the event and the command to read it.
 func TestPiIsWokenByItsRuns(t *testing.T) {
@@ -680,6 +716,9 @@ type scriptedPi struct {
 	prompts []string
 	// refuse is how many prompts pi refuses before it takes one.
 	refuse int
+	// afterResponse runs immediately after the prompt response is handled on stdout,
+	// before Write returns to the deliver goroutine.
+	afterResponse func()
 }
 
 func (w *scriptedPi) Write(line []byte) (int, error) {
@@ -707,6 +746,10 @@ func (w *scriptedPi) Write(line []byte) (int, error) {
 	}
 
 	w.p.handle(w.t.Context(), reply)
+
+	if cmd["type"] == "prompt" && w.afterResponse != nil {
+		w.afterResponse()
+	}
 
 	return len(line), nil
 }
@@ -953,6 +996,39 @@ func TestPiRunsAsTheChatsBotWithItsModel(t *testing.T) {
 	assert.NotContains(t, args, "--group")
 }
 
+// Scenario (issue #2250): the chat a Bot answers another Bot's question in starts pi with --consult, and no other chat
+// does.
+func TestBotArgsGiveAWorkChatConsult(t *testing.T) {
+	t.Parallel()
+
+	svc, sup := newSupervisor(t)
+	ctx := t.Context()
+
+	asker, err := svc.PutBot(ctx, orchestration.Bot{
+		Name: "asker", Peers: orchestration.PeerList{Every: true}, AgentSpec: orchestration.AgentSpec{Instructions: "Ask."},
+	})
+	require.NoError(t, err)
+
+	asked, err := svc.PutBot(ctx, orchestration.Bot{
+		Name: "asked", AgentSpec: orchestration.AgentSpec{Instructions: "Know."},
+	})
+	require.NoError(t, err)
+
+	chat, err := svc.CreateChat(ctx, asker.ID, "")
+	require.NoError(t, err)
+
+	ask, _, err := svc.AskBot(ctx, chat.ID, asked.ID, "What is the revenue?")
+	require.NoError(t, err)
+
+	args, _, _, err := sup.botArgs(ctx, ask.WorkChat)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--bot", asked.ID, "--consult"}, args)
+
+	args, _, _, err = sup.botArgs(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, args, "--consult", "the asking chat is no work chat")
+}
+
 // Scenario: the web watches a chat while pi answers: it sees pi start
 // working, its thinking and text as written, the tool start and end, and pi
 // going idle; of these only the finished messages are kept.
@@ -968,10 +1044,15 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 	frames, stop := sup.Watch(chat.ID)
 	defer stop()
 
+	sent := time.Now()
+
 	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "hello")
 	require.NoError(t, err)
 
 	var got []string
+
+	// The start each state frame carries, by its working (issue #2452).
+	starts := map[bool]any{}
 
 	timeout := time.After(10 * time.Second)
 
@@ -987,6 +1068,7 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 			switch f.Event {
 			case FrameState:
 				got = append(got, fmt.Sprintf("state:%v", m["working"]))
+				starts[m["working"] == true] = m["started_at"]
 			case FrameDelta:
 				got = append(got, fmt.Sprintf("%s:%s", m["kind"], m["delta"]))
 			case FrameTool:
@@ -1003,6 +1085,18 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 		"state:true", "reset", "thinking:check the runs", "tool:start", "tool:end", "reset", "text:echo: hello",
 		"state:false",
 	}, got)
+
+	// The frame of a turn that starts says when, by this clock; the frame of one that ends says no start.
+	started, ok := starts[true].(string)
+	require.True(t, ok, "working:true carries started_at: %v", starts)
+	at, err := time.Parse(time.RFC3339Nano, started)
+	require.NoError(t, err)
+	assert.False(t, at.Before(sent) || at.After(time.Now()),
+		"the turn started after the message was sent and before now: %s", started)
+	assert.Nil(t, starts[false], "working:false carries no start")
+
+	_, working := sup.WorkingSince(chat.ID)
+	assert.False(t, working, "an idle pi has no turn")
 
 	require.NoError(t, sup.Abort(ctx, chat.ID), "stopping an idle pi does nothing")
 }

@@ -24,7 +24,9 @@ Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-1
 | Node daemon, shim, cgroup v2 memory ceiling, disk & worktree policy | [node-and-disk.md](docs/internals/node-and-disk.md) |
 | Coordinator (`pi`), Channels, linked messaging, Inbox, Routines, media | [messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web client, OpenAPI codegen, shadcn/lint rules, Orca plugin | [web-client.md](docs/internals/web-client.md) |
+| Windows app (Tauri): connection page, WebView2 session, link policy, tray | [apps/windows/AGENTS.md](apps/windows/AGENTS.md) |
 | CI gates, Race shards & checks | [ci.md](docs/ci.md) |
+| Mac app and the shared Swift package (`apps/macos`, `apps/shared`) | [apps/macos/AGENTS.md](apps/macos/AGENTS.md), [apps/shared/AGENTS.md](apps/shared/AGENTS.md) |
 
 ## Talking to the owner
 
@@ -158,6 +160,7 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 | A migration named by its time never reaches main or a release | `make migration-check MIGRATION_TIMESTAMPS=refuse` on a push to main (`ci.yml`); `release.yml` releases only a green commit |
 | The goose that makes migration files is the goose the binary migrates with | `make goose-version-check` (CI Static) |
 | A pull request merges only with its checks green | the `Required` check on main's branch protection |
+| A pull request that changes the prompt surface carries an eval result in Verification ([conventions](docs/conventions.md#prompts-and-evals)) | `prompt-eval-check` (`ci.yml`, part of `Required`) and the reviewer profile |
 | A store package never imports orchestration's root ([conventions](docs/conventions.md#layout-and-boundaries)) | the build: the root imports its stores, so the import is a cycle |
 | `internal/controlplane` only assembles and holds the owner's server commands; feature logic lives in its feature's package ([conventions](docs/conventions.md#layout-and-boundaries)) | nothing: the reviewer |
 | Reference-based design, asking first, a "From" for each decision, the merge steps above, docs in the change | nothing: the reviewer and the owner |

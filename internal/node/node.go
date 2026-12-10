@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -79,6 +80,10 @@ type Config struct {
 	// (device.GPUModes); empty: device.DefaultGPU. Set here, on the machine,
 	// to measure another renderer (issue #554).
 	DeviceGPU string `json:"device_gpu,omitempty"`
+	// App says the desktop app runs the node as its child (issue #2363), as `init --app` sets: the app's release
+	// carries the node, which never updates itself; it runs only the agent CLIs it keeps its own copies of, never
+	// one on the machine's PATH; and it says how it is in AppStatusFile for the app's menu.
+	App bool `json:"app,omitempty"`
 	// An "accounts" key, where a node kept the paths of Claude token files
 	// until issue #381, is ignored when read and dropped when written.
 }
@@ -98,15 +103,46 @@ func configPath(home string) string { return filepath.Join(home, "config.json") 
 // StatePath is the node's state database in its home.
 func StatePath(home string) string { return filepath.Join(home, "state.db") }
 
-// Init writes the configuration. The token is read from tokenFile, so it
-// never appears on a command line or in shell history.
-func Init(home, rawURL, tokenFile, worktreeRoot string) error {
-	raw, err := os.ReadFile(tokenFile) //nolint:gosec // the owner names the file holding the token
-	if err != nil {
-		return fmt.Errorf("reading the token file: %w", err)
+// InitOptions are what `hypomnema-node init` writes.
+type InitOptions struct {
+	URL string
+	// TokenFile holds the token; empty: Token is it, from the environment, as the desktop app hands it over.
+	TokenFile    string
+	Token        string
+	WorktreeRoot string
+	// App configures the node for the desktop app that runs it (Config.App).
+	App bool
+}
+
+// Init writes the configuration. The token is read from a file or the
+// environment, so it never appears on a command line or in shell history.
+func Init(home string, o InitOptions) error {
+	token := o.Token
+	if o.TokenFile != "" {
+		raw, err := os.ReadFile(o.TokenFile)
+		if err != nil {
+			return fmt.Errorf("reading the token file: %w", err)
+		}
+
+		token = string(raw)
 	}
 
-	return Configure(home, rawURL, strings.TrimSpace(string(raw)), worktreeRoot, "")
+	if err := Configure(home, o.URL, strings.TrimSpace(token), o.WorktreeRoot, ""); err != nil {
+		return err
+	}
+
+	if !o.App {
+		return nil
+	}
+
+	cfg, err := LoadConfig(home)
+	if err != nil {
+		return err
+	}
+
+	cfg.App = true
+
+	return saveConfig(home, cfg)
 }
 
 // Configure writes the configuration with the token given. An existing
@@ -215,7 +251,14 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	// A CLI's version an install moved aside when the node stopped is put back before the CLIs are found (#919).
 	agentcli.Recover(home, logger)
 
-	runtimes := FindRuntimes(ctx, home, pinnedRuntimes())
+	find := FindRuntimes
+	if cfg.App {
+		find = func(ctx context.Context, home string, _ []nodeproto.ToolState) []nodeproto.RuntimeInfo {
+			return FindOwnRuntimes(ctx, home)
+		}
+	}
+
+	runtimes := find(ctx, home, pinnedRuntimes())
 
 	paths, managed := runtimePaths(runtimes)
 	claudePath, codexPath := paths["claude"], paths["codex"]
@@ -306,15 +349,26 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			slog.String("event", "node.memory_limit_off"), slog.String("reason", memory.Reason))
 	}
 	ceiling := &memlimit.Ceiling{Limit: memory, Logger: logger}
+	workers := &WorkersMeter{Dir: memory.Slice, CPUs: runtime.NumCPU()}
 
 	// The node's own copies of the agent CLIs (issue #919). The folder of the bubblewrap the workers' temp
 	// isolation found, which may be a Codex package's, is never removed while the node runs.
+	var all runners
+
 	clis := &agentcli.Manager{
 		Home: home, Floor: cfg.Disk.FloorBytes, InUse: daemon.ProcessesUsing, Logger: logger,
 		Keep: func() []string { return []string{isolation.Bwrap} },
 	}
 
-	all := runners{
+	// What the desktop app's menu shows of its node (issue #2363); nil for any other node.
+	var status *appStatus
+	if cfg.App {
+		status = newAppStatus(home, func() int { return all.supervisor.Running() })
+	}
+
+	installCLI := status.install(clis.Install)
+
+	all = runners{
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
 			Memory: memory, Tagged: runner.TaggedProcesses, Decoders: decoders,
@@ -337,6 +391,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			}
 
 			return path, nil
+		}
+
+		if cfg.App {
+			return "", errors.New("the node has no agy of its own yet")
 		}
 
 		return exec.LookPath("agy")
@@ -366,8 +424,13 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 	d := daemon.New(daemon.Config{
 		URL: cfg.URL, Token: cfg.Token, WorktreeRoot: cfg.WorktreeRoot, Version: platform.Version, Runtimes: runtimes,
-		System:    DetectSystem(ctx, cfg.WorktreeRoot),
-		Stats:     func(ctx context.Context) *nodeproto.SystemStats { return MeasureSystem(ctx, cfg.WorktreeRoot) },
+		System: DetectSystem(ctx, cfg.WorktreeRoot),
+		Stats: func(ctx context.Context) *nodeproto.SystemStats {
+			st := MeasureSystem(ctx, cfg.WorktreeRoot)
+			workers.Measure(st)
+
+			return st
+		},
 		DiskFloor: cfg.Disk.FloorBytes,
 		Disk: func(ctx context.Context) nodeproto.DiskSpace {
 			sample, _ := cfg.Disk.Measure(ctx, cfg.WorktreeRoot)
@@ -384,14 +447,14 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		// The agent CLIs are the node's own copies, kept by version (issue #919); an Integration's tool is one pin.
 		InstallTool: func(ctx context.Context, tool nodeproto.Tool) nodeproto.ToolState {
 			if agentcli.Managed(tool.Name) {
-				return clis.Install(ctx, tool)
+				return installCLI(ctx, tool)
 			}
 
 			return daemon.Installed(tool, agenttool.ToolInstaller{Home: home}.Install(ctx, tool))
 		},
 		// New Dispatches start the CLIs found last, without a restart; a worker that runs keeps its own (issue #919).
 		FindRuntimes: func(ctx context.Context, tools []nodeproto.ToolState) []nodeproto.RuntimeInfo {
-			found := FindRuntimes(ctx, home, tools)
+			found := find(ctx, home, tools)
 
 			paths, managed := runtimePaths(found)
 			acpRuntime.SetPaths(paths, managed)
@@ -404,7 +467,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		WorktreeDiff: all.supervisor.Worktrees,
 		Device:       cfg.Device, KVM: CanUseKVM, Phone: phoneSays, WatchPhone: watchPhone, Takes: takes,
 		TempIsolation: isolation.Hello(),
-		MemoryLimit:   memory.Hello(), WorkerMemoryMax: ceiling.Apply, BootID: boot,
+		MemoryLimit:   memory.Hello(), WorkerMemoryMax: ceiling.Apply, BootID: boot, Connection: status.connection,
 	}, db, all, logger)
 
 	transcripts.Send = d.SendItems
@@ -415,6 +478,13 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		return all.supervisor.KillScope(ctx, id, func(id string) bool { return d.Live(ctx, id) }, yes)
 	}
 	go serveCleanup(ctx, cleanupSocket(socketHome), d, kill, logger)
+
+	go func() {
+		status.run(ctx, func(err error) {
+			logger.WarnContext(ctx, "the app's status is not written", slog.String("event", "node.app_status_failed"),
+				slog.String("error", err.Error()))
+		})
+	}()
 
 	// The node updates itself only where ending is a restart: under systemd
 	// (INVOCATION_ID) on Linux or launchd (XPC_SERVICE_NAME) on macOS.
@@ -554,6 +624,21 @@ func FindRuntimes(ctx context.Context, home string, installed []nodeproto.ToolSt
 	return out
 }
 
+// FindOwnRuntimes finds only the agent CLIs the node keeps its own copies of (issue #919), for the node the desktop
+// app runs (issue #2363): a CLI installed on the machine is never used, so workers there run the fleet's versions,
+// and a CLI is said only once its copy is whole.
+func FindOwnRuntimes(ctx context.Context, home string) []nodeproto.RuntimeInfo {
+	out := []nodeproto.RuntimeInfo{}
+
+	for _, name := range knownRuntimes {
+		if path, managed := agentcli.Current(home, name); managed && path != "" {
+			out = append(out, nodeproto.RuntimeInfo{Runtime: name, Path: path, Version: cliVersion(ctx, path), Managed: true})
+		}
+	}
+
+	return out
+}
+
 // runtimePaths are the binaries of the CLIs found, and which of them are the node's own copies.
 func runtimePaths(found []nodeproto.RuntimeInfo) (map[string]string, map[string]bool) {
 	paths, managed := map[string]string{}, map[string]bool{}
@@ -598,6 +683,9 @@ func Check(ctx context.Context, home string, stdout io.Writer) error {
 	defer db.Close() //nolint:errcheck // Closing at exit; nothing is left to report it to.
 
 	runtimes := FindRuntimes(ctx, home, pinnedRuntimes())
+	if cfg.App {
+		runtimes = FindOwnRuntimes(ctx, home)
+	}
 
 	d := daemon.New(daemon.Config{
 		URL: cfg.URL, Token: cfg.Token, WorktreeRoot: cfg.WorktreeRoot, Version: platform.Version, Runtimes: runtimes,

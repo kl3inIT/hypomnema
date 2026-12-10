@@ -322,6 +322,10 @@ const (
 	// MaxPage is the most items one List returns; MaxEvents the most events Get returns, the latest.
 	MaxPage   = 200
 	MaxEvents = 500
+
+	// systemKeyPrefix reserves the idempotency-key namespace used by system-created Inbox notices (routine delivery,
+	// account notices, sign-in items) so caller-chosen keys never collide with them (issue #2272).
+	systemKeyPrefix = "hypomnema:"
 )
 
 // Todo is one to-do.
@@ -593,6 +597,10 @@ func (s *Store) Create(ctx context.Context, actor Actor, n NewTodo) (Todo, error
 
 	if utf8.RuneCountInString(n.IdempotencyKey) > MaxKey {
 		return Todo{}, fmt.Errorf("%w: an idempotency key is at most %d characters", storeerr.ErrInvalid, MaxKey)
+	}
+
+	if strings.HasPrefix(n.IdempotencyKey, systemKeyPrefix) {
+		return Todo{}, fmt.Errorf("%w: an idempotency key cannot start with %q", storeerr.ErrInvalid, systemKeyPrefix)
 	}
 
 	ref, err := optionalJSON(n.Source.Ref)

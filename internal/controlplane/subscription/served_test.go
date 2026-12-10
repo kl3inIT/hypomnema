@@ -65,7 +65,7 @@ func accountsFor(t *testing.T, w *antigravityWorld, model string, n int) []strin
 func TestTheGatewayListsTheModelsOfEveryAccount(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	twoAccounts(t, w)
 
 	names, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -87,7 +87,7 @@ func TestTheGatewayListsTheModelsOfEveryAccount(t *testing.T) {
 func TestAModelGoesOnlyToTheAccountsServedIt(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	pro, ultra := twoAccounts(t, w)
 
 	assert.Equal(t, []string{ultra.ID, ultra.ID, ultra.ID}, accountsFor(t, w, "gemini-4-carbon-high", 3))
@@ -108,7 +108,7 @@ func TestAModelGoesOnlyToTheAccountsServedIt(t *testing.T) {
 func TestAnAccountWhoseListFailsHidesNoOther(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.google.set(func(g *google) { g.rosterFails["pro"] = true })
 	_, ultra := twoAccounts(t, w)
 
@@ -140,7 +140,7 @@ func TestAnAccountWhoseListFailsHidesNoOther(t *testing.T) {
 func TestARequestWaitsForAnAccountsListBeingRead(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	_, ultra := twoAccounts(t, w)
 
 	hold, arrived := make(chan struct{}), make(chan string, 4)
@@ -206,7 +206,7 @@ func TestARequestWaitsForAnAccountsListBeingRead(t *testing.T) {
 func TestAnAccountFoundUnusableWhileItsListIsReadIsNotPicked(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	pro, ultra := twoAccounts(t, w)
 
 	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -236,7 +236,7 @@ func TestAnAccountFoundUnusableWhileItsListIsReadIsNotPicked(t *testing.T) {
 func TestARequestThatReadsTheAccountsOnceSeesWhatAListReadChanged(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	pro, _ := twoAccounts(t, w)
 
 	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -264,7 +264,7 @@ func TestARequestThatReadsTheAccountsOnceSeesWhatAListReadChanged(t *testing.T) 
 func TestAListNotKnownYetNeverLiftsTheFilter(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.subs.WaitForListsAtMost(50 * time.Millisecond)
 	pro, ultra := twoAccounts(t, w)
 	w.subs.NoteQuota(ultra.ID, 0.05)
@@ -303,7 +303,7 @@ func TestAListNotKnownYetNeverLiftsTheFilter(t *testing.T) {
 func TestAModelNoListHasIsNotServed(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.google.set(func(g *google) { g.rosterFails["pro"] = true })
 	twoAccounts(t, w)
 
@@ -328,7 +328,7 @@ func TestAModelNoListHasIsNotServed(t *testing.T) {
 func TestAListReadDuringAPickIsSeenWhole(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.subs.WaitForListsAtMost(50 * time.Millisecond)
 	pro, ultra := twoAccounts(t, w)
 	w.subs.NoteQuota(ultra.ID, 0.05)
@@ -369,7 +369,7 @@ func TestAListReadDuringAPickIsSeenWhole(t *testing.T) {
 func TestAFirstListIsToldAtOnce(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	twoAccounts(t, w)
 
 	told := make(chan string, 4)
@@ -416,7 +416,7 @@ func TestAnAccountChangedDuringAPickIsNotGiven(t *testing.T) {
 	}
 
 	for name, change := range changes {
-		w := newAntigravityWorld(t, ideSecret)
+		w := newAntigravityWorld(t)
 		_, ultra := twoAccounts(t, w)
 
 		_, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -440,7 +440,7 @@ func TestAnAccountChangedDuringAPickIsNotGiven(t *testing.T) {
 func TestARefusedTokenIsRefreshedOnlyForAModelItsListHas(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	pro, ultra := twoAccounts(t, w)
 
 	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -463,7 +463,7 @@ func TestARefusedTokenIsRefreshedOnlyForAModelItsListHas(t *testing.T) {
 func TestTheRequestThatStartsAReadWaitsNoLonger(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.subs.WaitForListsAtMost(50 * time.Millisecond)
 	pro, _ := twoAccounts(t, w)
 
@@ -500,7 +500,7 @@ func TestTheRequestThatStartsAReadWaitsNoLonger(t *testing.T) {
 func TestAFirstReadThatFailsIsToldToo(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.google.set(func(g *google) { g.rosterFails["ultra"] = true })
 	twoAccounts(t, w)
 
@@ -525,7 +525,7 @@ func TestARequestWaitsOnceForEveryListBeingRead(t *testing.T) {
 
 	const wait = 500 * time.Millisecond
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.subs.WaitForListsAtMost(wait)
 	twoAccounts(t, w)
 
@@ -555,7 +555,7 @@ func TestARequestWaitsOnceForEveryListBeingRead(t *testing.T) {
 func TestAPickWaitsNoLaterThanItsRequest(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	twoAccounts(t, w)
 
 	hold := make(chan struct{})
@@ -588,7 +588,7 @@ func TestAPickWaitsNoLaterThanItsRequest(t *testing.T) {
 func TestAModelLostDuringARefreshIsNotServed(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	_, ultra := twoAccounts(t, w)
 
 	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -610,7 +610,7 @@ func TestAModelLostDuringARefreshIsNotServed(t *testing.T) {
 func TestAnAccountDisabledDuringItsRefreshIsNotGiven(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	_, ultra := twoAccounts(t, w)
 
 	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
@@ -638,7 +638,7 @@ func TestAnAccountDisabledDuringItsRefreshIsNotGiven(t *testing.T) {
 func TestAModelLostDuringARefreshWhileAListIsUnknownIsTriedAgain(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	w.subs.WaitForListsAtMost(50 * time.Millisecond)
 	_, ultra := twoAccounts(t, w)
 
@@ -672,7 +672,7 @@ func TestAModelLostDuringARefreshWhileAListIsUnknownIsTriedAgain(t *testing.T) {
 func TestALimitedKeyReadsOnlyItsAccountsLists(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	pro, _ := twoAccounts(t, w)
 
 	w.google.set(func(g *google) { g.listed = 0 })

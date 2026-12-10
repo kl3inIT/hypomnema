@@ -14,6 +14,14 @@ import (
 // would kill the worker).
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
+// startDetached starts the command in a session of its own, out of the node's process group.
+func startDetached(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
+	cmd := newCmd()
+	detach(cmd)
+
+	return cmd, cmd.Start()
+}
+
 // Alive reports whether the process runs.
 func Alive(pid int) bool {
 	err := syscall.Kill(pid, 0)

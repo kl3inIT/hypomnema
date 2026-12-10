@@ -116,6 +116,38 @@ func TestAHelloReleaseNeverAsksTheRunnerToStop(t *testing.T) {
 	assert.ErrorIs(t, runner.canceledBy(), ErrReleased, "the start knows a release canceled it, and kills no scope")
 }
 
+// Scenario (issue #1716): when daemon shutdown arrives while a Release is canceling a Start that is already past
+// launch, startAccepted must still call runner.Release after Start returns so the late reader is cleaned up.
+func TestAHelloReleaseDuringShutdownStillReleasesLateReader(t *testing.T) {
+	t.Parallel()
+
+	base, shutdown := context.WithCancel(t.Context())
+	defer shutdown()
+
+	runner := &callRunner{starting: make(chan struct{})}
+	d := New(Config{}, openState(t), runner, slog.New(slog.DiscardHandler))
+	d.base = base
+	h := statedb.Dispatch{ID: "dsp_late", State: statedb.StateAccepted, Epoch: 1}
+
+	d.start(h)
+	select {
+	case <-runner.starting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start did not begin")
+	}
+
+	// Simulate shutdown arriving right as dispose issues Release.
+	d.mu.Lock()
+	d.released[h.ID] = true
+	d.mu.Unlock()
+	shutdown()
+	d.starting.Wait()
+
+	assert.Contains(t, runner.seen(), "release",
+		"runner.Release must run after Start returns even when daemon shutdown canceled d.base")
+	assert.NotContains(t, runner.seen(), "stop")
+}
+
 // Scenario (issue #1705, D2c and I2): the runner learns why its start was canceled. Only a stop the control plane
 // asked lets it roll the launch back in the Dispatch's scope; a release, above, and the daemon's shutdown do not.
 func TestAStartKnowsWhatCanceledIt(t *testing.T) {
@@ -168,7 +200,7 @@ func TestATempWhoseStopIsNotProvenIsKeptWithThatReason(t *testing.T) {
 	var r CleanupReport
 	err := fmt.Errorf("%w: a process of the shim's session still runs", diskguard.ErrStopUnproven)
 
-	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", "/run/dsp_1/tmp", 0, err)
+	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", 0, err)
 
 	assert.Equal(t, []ReportItem{{
 		Class: ClassDispatchTemp, ID: "dsp_1", Reason: KeepStopUnproven + ": a process of the shim's session still runs",
@@ -219,7 +251,7 @@ func TestALegacyQueuedExitDoesNotGainTheConfirmation(t *testing.T) {
 	_, err := db.AddOffer(ctx, offer, accept)
 	require.NoError(t, err)
 	require.NoError(t, db.Done(ctx, accept.ReportID))
-	require.NoError(t, d.worker(offer.DispatchID).Exited(ctx, nil))
+	require.NoError(t, d.worker(offer.DispatchID).Exited(ctx, nodeproto.Exited{}))
 
 	pending, err := db.Pending(ctx)
 	require.NoError(t, err)

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // A command runs as `sh -c` where it is asked to, and its answer is its exit
@@ -114,7 +115,7 @@ func TestSudoGetsTheNodesPasswordFromItsHelper(t *testing.T) {
 	bin := t.TempDir()
 	fake := "#!/bin/sh\n[ \"$1\" = -A ] || { echo 'no -A'; exit 1; }\nshift\necho \"helper says $(\"$SUDO_ASKPASS\")\"\n" +
 		"echo \"$SUDO_ASKPASS\" > " + filepath.Join(bin, "helper-was") + "\n\"$@\"\n"
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "sudo"), []byte(fake), 0o700)) //nolint:gosec // the stand-in runs
+	require.NoError(t, platform.WriteExecutable(filepath.Join(bin, "sudo"), fake))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	m := New()

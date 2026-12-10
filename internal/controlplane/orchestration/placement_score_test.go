@@ -61,7 +61,7 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 			nodeA := w.node
 			nodeB := w.addNode("node_b", 2, "claude")
 			w.measure(nodeA, 16*gib, 10, 4*gib)
-			w.measure(nodeB, 16*gib, 80, 4*gib)
+			w.measure(nodeB, 16*gib, 50, 4*gib)
 			task := w.tasks(specs(1)...)[0]
 
 			first := w.schedule().Created
@@ -71,7 +71,7 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 
 			w.advance(scenario.after)
 			w.measure(nodeA, 16*gib, 10, 4*gib)
-			w.measure(nodeB, 16*gib, 80, 4*gib)
+			w.measure(nodeB, 16*gib, 50, 4*gib)
 			if !scenario.bFits {
 				require.NoError(t, w.s.DrainNode(t.Context(), nodeB.ID))
 			}
@@ -98,7 +98,7 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 		for _, wantNode := range []Node{nodeA, nodeB} {
 			w.measure(nodeA, 16*gib, 10, 4*gib)
 			w.measure(nodeB, 16*gib, 40, 4*gib)
-			w.measure(nodeC, 16*gib, 80, 4*gib)
+			w.measure(nodeC, 16*gib, 50, 4*gib)
 			created := w.schedule().Created
 			require.Equal(t, map[string]string{task.Spec: wantNode.ID}, w.placed(created))
 			w.advance(QueueTimeout)
@@ -107,7 +107,7 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 
 		w.measure(nodeA, 16*gib, 10, 4*gib)
 		w.measure(nodeB, 16*gib, 40, 4*gib)
-		w.measure(nodeC, 16*gib, 80, 4*gib)
+		w.measure(nodeC, 16*gib, 50, 4*gib)
 		assert.Equal(t, map[string]string{task.Spec: nodeC.ID}, w.placed(w.schedule().Created))
 	})
 }
@@ -134,7 +134,7 @@ func TestPlacementRanksDownOnlyTheNodesATaskExpiredOn(t *testing.T) {
 			nodeA := w.node
 			nodeB := w.addNode("node_b", 2, "claude")
 			w.measure(nodeA, 16*gib, 10, 4*gib)
-			w.measure(nodeB, 16*gib, 80, 4*gib)
+			w.measure(nodeB, 16*gib, 50, 4*gib)
 			expired := w.tasks(specs(1)...)[0]
 
 			first := w.schedule().Created
@@ -145,7 +145,7 @@ func TestPlacementRanksDownOnlyTheNodesATaskExpiredOn(t *testing.T) {
 			w.advance(scenario.after)
 			fresh := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "x"})[0]
 			w.measure(nodeA, 16*gib, 10, 4*gib)
-			w.measure(nodeB, 16*gib, 80, 4*gib)
+			w.measure(nodeB, 16*gib, 50, 4*gib)
 
 			wantNode := nodeA.ID
 			if scenario.wantB {
@@ -159,7 +159,7 @@ func TestPlacementRanksDownOnlyTheNodesATaskExpiredOn(t *testing.T) {
 
 // Scenario: issue #1586, review of PR #1589. The batched read of recent expiries keeps its window with more than
 // one Task: an expiry before since is not read, one after is, each under its own Task.
-func TestNodesWithRecentExpiriesOfTasksKeepsTheWindow(t *testing.T) {
+func TestNodesToAvoidForTasksKeepsTheWindow(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -176,17 +176,17 @@ func TestNodesWithRecentExpiriesOfTasksKeepsTheWindow(t *testing.T) {
 	ids := []string{tasks[0].ID, tasks[1].ID}
 	q := store.New(w.db)
 
-	old, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+	old, err := q.NodesToAvoidForTasks(ctx, store.NodesToAvoidForTasksParams{
 		TaskIds: ids, Since: settled + 1,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, old)
 
-	recent, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+	recent, err := q.NodesToAvoidForTasks(ctx, store.NodesToAvoidForTasksParams{
 		TaskIds: ids, Since: settled,
 	})
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []store.NodesWithRecentExpiriesOfTasksRow{
+	assert.ElementsMatch(t, []store.NodesToAvoidForTasksRow{
 		{TaskID: tasks[0].ID, NodeID: w.node.ID}, {TaskID: tasks[1].ID, NodeID: w.node.ID},
 	}, recent)
 }
@@ -301,7 +301,7 @@ func TestPlacementSkipsANodeLowOnMemory(t *testing.T) {
 	low := w.addNode("node_low", 4, "claude")
 	roomy := w.addNode("node_roomy", 1, "claude")
 	w.measure(low, 16*gib, 0, 16*gib-NodeMemoryFloor+1)
-	w.measure(roomy, 16*gib, 90, 8*gib)
+	w.measure(roomy, 16*gib, 40, 8*gib)
 
 	w.tasks(specs(1)...)
 	assert.Equal(t, map[string]string{"a": roomy.ID}, w.placed(w.schedule().Created),
@@ -326,8 +326,9 @@ func TestPlacementSkipsANodeLowOnMemory(t *testing.T) {
 	assert.Empty(t, w.schedule().Escalations, "escalated once")
 
 	w.measure(low, 16*gib, 0, 16*gib-NodeMemoryFloor)
-	assert.Equal(t, map[string]string{"b": low.ID}, w.placed(w.schedule().Created),
-		"exactly the floor available is enough")
+	assert.Empty(t, w.schedule().Created)
+	assert.Equal(t, ReasonNodesBusy, w.task(b.ID).WaitingReason,
+		"exactly the floor available is no longer low on memory, but still over LoadMemoryThreshold (issue #2287)")
 }
 
 // Scenario: a Conversation open on a node that has since run low on memory.

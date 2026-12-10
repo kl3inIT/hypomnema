@@ -194,6 +194,25 @@ func AntigravityVariant(kind, model string) (base, effort string, ok bool) {
 	return "", "", false
 }
 
+// freeNamespaces are the prefixes of a model's name that say it is free, as 9router-go's freeModelNamespaces do
+// (internal/pricing/cost.go:30-35, "cline-free/"): here OpenCode Free's models served under its provider's name.
+var freeNamespaces = []string{"opencode-free/"}
+
+// IsFree reports whether a model's name says it costs nothing (issue #2405): in a free namespace, or ending -free
+// or :free, the suffixes 9router-go reads as free (internal/handlers/suggestedmodels.go:217-228). The gateway counts
+// such a model at 0 only when the book does not price it (usage_cost.go).
+func IsFree(model string) bool {
+	lower := strings.ToLower(model)
+
+	for _, ns := range freeNamespaces {
+		if strings.HasPrefix(lower, ns) {
+			return true
+		}
+	}
+
+	return strings.HasSuffix(lower, "-free") || strings.HasSuffix(lower, ":free")
+}
+
 // Find returns the first model's metadata under the provider's vendors.
 // OpenCode Go's rows are for pricing; its model list supplies live metadata.
 func Find(kind string, models ...string) (Model, bool) {

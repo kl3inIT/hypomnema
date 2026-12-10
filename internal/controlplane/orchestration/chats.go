@@ -96,8 +96,11 @@ type Chat struct {
 	// titled "Lark: <name>" with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines
 	// (issue #923). Neither is ever a Bot's main chat, as OpenMausBot's main thread is never a routine's run nor a
 	// channel's thread (server/main-thread.ts, server/index.ts mainThreadTasks).
-	Routine   bool
-	Channel   bool
+	Routine bool
+	Channel bool
+	// Work says the chat answers another Bot's question (issue #2250): made for one ask, never a main chat, hidden
+	// from the sidebar and from search.
+	Work      bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -158,6 +161,20 @@ func (s *Service) ChatIdleState(ctx context.Context, chatID string) (ChatIdleSta
 		st.HasLastTurn = true
 		st.LastTurnAt = row.LastTurnAt.Int64
 		st.Idle = s.clock.Now().Sub(time.UnixMilli(row.LastTurnAt.Int64))
+	} else {
+		at, err := s.read().LastChatReplyAt(ctx, chatID)
+		if err != nil {
+			return ChatIdleState{}, fmt.Errorf("reading last reply of chat %s: %w", chatID, err)
+		}
+
+		if at > 0 {
+			// A chat that has not settled a turn since last_turn_at was added has no stamp, but pi's last reply is
+			// when its prompt cache was last warmed; without it the chat's first wake after the upgrade is never
+			// compacted (issue #2550).
+			st.HasLastTurn = true
+			st.LastTurnAt = at
+			st.Idle = s.clock.Now().Sub(time.UnixMilli(at))
+		}
 	}
 
 	if row.ContextTokens.Valid {
@@ -238,36 +255,109 @@ type ChatModelChange struct {
 // SetChatModel changes the model and effort a chat runs with (issue #369). pi takes the change before the chat's
 // next message (coordinator), and a pi started later starts with it.
 func (s *Service) SetChatModel(ctx context.Context, id string, change ChatModelChange) (Chat, error) {
-	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
-		row, err := q.GetChat(ctx, id)
-		if err != nil {
-			return notFound(err, "chat", id)
-		}
+	return s.UpdateChat(ctx, id, nil, change)
+}
 
-		m := chatFromRow(row).Choice
-		if change.Model != nil {
-			m.Model, m.Provider = *change.Model, ""
-			if change.Provider != nil {
-				m.Provider = *change.Provider
+// setChatModelTx is SetChatModel's write.
+func setChatModelTx(ctx context.Context, q *store.Queries, id string, change ChatModelChange) error {
+	row, err := q.GetChat(ctx, id)
+	if err != nil {
+		return notFound(err, "chat", id)
+	}
+
+	m := chatFromRow(row).Choice
+	if change.Model != nil {
+		m.Model, m.Provider = *change.Model, ""
+		if change.Provider != nil {
+			m.Provider = *change.Provider
+		}
+	}
+
+	if change.Effort != nil {
+		m.Effort = *change.Effort
+	}
+
+	if m, err = checkChatModel(ctx, q, m); err != nil {
+		return err
+	}
+
+	return q.SetChatModel(ctx, store.SetChatModelParams{
+		ID: id, Provider: nullString(m.Provider), Model: nullString(m.Model), Effort: nullString(m.Effort),
+	})
+}
+
+// MaxChatTitle bounds a title the owner gives a chat.
+const MaxChatTitle = 80
+
+// defaultChatTitle is the title of a chat not yet named; TitleUntitledChat retitles a chat under it from its first
+// owner message.
+const defaultChatTitle = "Chat"
+
+// UpdateChat gives a chat a new title (issue #2455) and the model choice of change, in one write: when either is
+// refused neither is made. A title alone leaves the model unchecked. A title is trimmed and is 1 to MaxChatTitle
+// characters. One that starts with "Lark:" or "Routine " (in any case, as the Lark mark's LIKE matches) is refused,
+// as those are the titles of Channel and Routine chats, and so is the default title, which the next owner message
+// would replace. A Channel chat, read from its marks, keeps its title.
+func (s *Service) UpdateChat(ctx context.Context, id string, title *string, change ChatModelChange) (Chat, error) {
+	var newTitle string
+
+	if title != nil {
+		var err error
+		if newTitle, err = checkChatTitle(*title); err != nil {
+			return Chat{}, err
+		}
+	}
+
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if title != nil {
+			if _, err := q.GetChat(ctx, id); err != nil {
+				return notFound(err, "chat", id)
+			}
+
+			marks, err := q.GetChatMarks(ctx, id)
+			if err != nil {
+				return err
+			}
+
+			if marks.Channel != 0 {
+				return fmt.Errorf("%w: chat %s is a Channel chat; its title stays", ErrInvalid, id)
+			}
+
+			if err := q.RenameChat(ctx, store.RenameChatParams{ID: id, Title: newTitle}); err != nil {
+				return err
 			}
 		}
 
-		if change.Effort != nil {
-			m.Effort = *change.Effort
+		// A title alone leaves the chat's model unchecked: its provider may no longer offer it.
+		if title != nil && change == (ChatModelChange{}) {
+			return nil
 		}
 
-		if m, err = checkChatModel(ctx, q, m); err != nil {
-			return err
-		}
-
-		return q.SetChatModel(ctx, store.SetChatModelParams{
-			ID: id, Provider: nullString(m.Provider), Model: nullString(m.Model), Effort: nullString(m.Effort),
-		})
+		return setChatModelTx(ctx, q, id, change)
 	}); err != nil {
-		return Chat{}, fmt.Errorf("choosing the model of chat %s: %w", id, err)
+		return Chat{}, fmt.Errorf("changing chat %s: %w", id, err)
 	}
 
 	return s.GetChat(ctx, id)
+}
+
+func checkChatTitle(title string) (string, error) {
+	title = strings.TrimSpace(title)
+	lower := strings.ToLower(title)
+
+	switch n := len([]rune(title)); {
+	case n == 0:
+		return "", fmt.Errorf("%w: a chat title is not empty", ErrInvalid)
+	case n > MaxChatTitle:
+		return "", fmt.Errorf("%w: a chat title is at most %d characters", ErrInvalid, MaxChatTitle)
+	case strings.HasPrefix(lower, "lark:") || strings.HasPrefix(lower, "routine "):
+		return "", fmt.Errorf("%w: a chat title does not start with \"Lark:\" or \"Routine \"", ErrInvalid)
+	case title == defaultChatTitle:
+		return "", fmt.Errorf("%w: %q is the title of a chat not yet named; the next message would replace it",
+			ErrInvalid, defaultChatTitle)
+	}
+
+	return title, nil
 }
 
 // ChatMessage is one message of a chat.
@@ -299,6 +389,9 @@ type ChatMessage struct {
 	ApprovalID string
 	// Approval is that Approval as it was answered, read with the message; nil where the message is read for pi.
 	Approval *ChatApprovalAnswer
+	// BotAsk is the ask a row of the asking chat, or the question line of a work chat, shows (issue #2250), as it
+	// stands now; nil for other messages.
+	BotAsk *BotAskCard
 	// Sender is who wrote a person's message when it was not the owner (issue #468); nil for the owner's and for
 	// every message that is not a person's.
 	Sender *ChatSender
@@ -308,6 +401,23 @@ type ChatMessage struct {
 	// DeliveredAt is when pi got an owner message or a wake-up.
 	DeliveredAt *time.Time
 	CreatedAt   time.Time
+}
+
+// BotAskCard is what a Bot's question shows the owner: who asked whom, in which chat the answer is made, and how it
+// stands (issue #2250).
+type BotAskCard struct {
+	ID       string
+	FromBot  string
+	FromChat string
+	ToBot    string
+	// WorkChat is the chat the asked Bot answers in.
+	WorkChat string
+	State    BotAskState
+	Question string
+	// Answer is the answer once the ask is answered, else the reason it failed or stopped; empty while pending.
+	Answer string
+	// SettledAt is when the ask ended; nil while it is pending.
+	SettledAt *time.Time
 }
 
 // ChatSender is a person other than the owner who wrote a chat message (issue #468): a person of a Channel, by
@@ -529,7 +639,7 @@ func (s *Service) GetChat(ctx context.Context, id string) (Chat, error) {
 	}
 
 	c := chatFromRow(row)
-	c.Routine, c.Channel = marks.Routine != 0, marks.Channel != 0
+	c.Routine, c.Channel, c.Work = marks.Routine != 0, marks.Channel != 0, marks.Work != 0
 
 	return c, nil
 }
@@ -568,6 +678,9 @@ func (s *Service) SetMainChat(ctx context.Context, bot, chatID string) (Bot, err
 				chatID)
 		case marks.Channel != 0:
 			return fmt.Errorf("%w: chat %s is a Lark chat, which is never a main chat", ErrInvalid, chatID)
+		case marks.Work != 0:
+			return fmt.Errorf("%w: chat %s answers another Bot's question; a work chat is never a main chat", ErrInvalid,
+				chatID)
 		}
 
 		if err := q.SetBotMainChat(ctx, store.SetBotMainChatParams{ChatID: nullString(chatID), Bot: bot}); err != nil {
@@ -600,7 +713,7 @@ func (s *Service) ListChats(ctx context.Context, bot string, limit, offset int) 
 	for _, r := range rows {
 		c := chatFromRow(r.Chat)
 		c.LastLine = lastLine(r.LastText)
-		c.Routine, c.Channel = r.Routine != 0, r.Channel != 0
+		c.Routine, c.Channel, c.Work = r.Routine != 0, r.Channel != 0, r.Work != 0
 		out = append(out, c)
 	}
 
@@ -670,6 +783,11 @@ func chatLive(ctx context.Context, q *store.Queries, id string) error {
 // outlast one another. A chat and a Bot removed with its chats (ForceDeleteBot) take the same steps, as
 // ForceDeleteBot's own did (issue #330).
 func (s *Service) deleteChatTx(ctx context.Context, tx *sql.Tx, q *store.Queries, id string, now int64) error {
+	// A work chat deleted while its ask is open fails the ask and tells the asking chat (issue #2250).
+	if err := failAskOfDeletedChat(ctx, q, id, now); err != nil {
+		return err
+	}
+
 	open, err := q.ChatHasOpenRuns(ctx, nullString(id))
 	if err != nil {
 		return fmt.Errorf("checking for open Runs in chat %s: %w", id, err)
@@ -925,6 +1043,16 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 			return notFound(err, "chat", chatID)
 		}
 
+		for _, m := range msgs {
+			if m.Role == ChatOwner {
+				if err := refuseWhileAsked(ctx, q, chatID); err != nil {
+					return err
+				}
+
+				break
+			}
+		}
+
 		for i, m := range msgs {
 			var stored sql.NullString
 			if m.Parts != nil {
@@ -1044,6 +1172,15 @@ func listChatMessages(ctx context.Context, q *store.Queries, chatID string, afte
 
 		if r.McpAppID != "" {
 			m.MCPApp = &MCPAppCard{ID: r.McpAppID, Label: r.McpAppLabel, Tool: r.McpAppTool, Title: r.McpAppTitle}
+		}
+
+		if r.BotAskID != "" {
+			m.BotAsk = &BotAskCard{
+				ID: r.BotAskID, FromBot: r.BotAskFromBot, FromChat: r.BotAskFromChat, ToBot: r.BotAskToBot,
+				WorkChat: r.BotAskWorkChat, State: BotAskState(r.BotAskState), Question: r.BotAskQuestion,
+				Answer:    r.BotAskAnswer,
+				SettledAt: optionalTime(r.BotAskSettledAt),
+			}
 		}
 
 		out = append(out, m)
@@ -1324,6 +1461,20 @@ func (s *Service) wakeChat(ctx context.Context, chatID string) (int, error) {
 	}
 
 	return added, nil
+}
+
+// WakeText is the line that wakes a chat for an event of kind on run, task and question, with payload: the text the
+// coordinator reads, or "" for an event that asks nothing of it. The coordinator eval (evals/coordinator) plays it.
+func WakeText(kind EventKind, run, task, question string, payload map[string]any) string {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+
+	return wakeText(store.Event{
+		Kind: string(kind), RunID: nullString(run), TaskID: nullString(task), QuestionID: nullString(question),
+		Payload: string(raw),
+	})
 }
 
 // wakeText says what an event asks of the coordinator and the command to

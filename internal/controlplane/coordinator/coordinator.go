@@ -197,6 +197,20 @@ func (s *Supervisor) Working(chatID string) bool {
 	return p != nil && p.isWorking()
 }
 
+// WorkingSince reports whether pi is working on a turn of the chat and, when it is, when that turn started by this
+// control plane's clock (issue #2452).
+func (s *Supervisor) WorkingSince(chatID string) (time.Time, bool) {
+	s.mu.Lock()
+	p := s.procs[chatID]
+	s.mu.Unlock()
+
+	if p == nil {
+		return time.Time{}, false
+	}
+
+	return p.workingStart()
+}
+
 // WorkingChats lists the chats whose pi works on a turn or starts, sorted, for `hypomnema update` to wait for (issue
 // #716): a start in progress ends at its install once the update has begun (procFor).
 func (s *Supervisor) WorkingChats() []string {
@@ -460,16 +474,7 @@ func (s *Supervisor) deliver(ctx context.Context, chatID string) error {
 		text = s.withRecall(ctx, chatID, msgs, seqs, text)
 	}
 
-	read, err := p.send(ctx, text, seqs)
-	if err != nil || !read {
-		return err
-	}
-
-	if !working {
-		s.recallRead(chatID)
-	}
-
-	return s.svc.MarkDeliveredSeqs(ctx, chatID, seqs)
+	return p.send(ctx, text, seqs)
 }
 
 // nextTurn is what an idle pi is given next, of one kind only (issue #1172): the owner's messages, or the control
@@ -527,8 +532,27 @@ func (s *Supervisor) nextTurn(ctx context.Context, chatID string) ([]orchestrati
 	}
 
 	msgs, err = s.svc.Undelivered(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
 
-	return ownerOnly(msgs), err
+	if owner = ownerOnly(msgs); len(owner) > 0 {
+		return owner, nil
+	}
+
+	// The store kept the queue: a work chat's ask is open and the owner may not write there yet (issue #2250). The
+	// control plane's lines, the question among them, must not wait behind it.
+	if rest, err := s.svc.ChatQueue(ctx, chatID); err != nil || len(rest) == 0 {
+		return nil, err
+	}
+
+	for _, m := range msgs {
+		if m.Role != orchestration.ChatOwner {
+			lines = append(lines, m)
+		}
+	}
+
+	return lines, nil
 }
 
 // ownerOnly keeps the owner messages: what is sent while pi works.
@@ -542,6 +566,19 @@ func ownerOnly(msgs []orchestration.ChatMessage) []orchestration.ChatMessage {
 	}
 
 	return out
+}
+
+// WakePrompt is what pi is given for a turn of the control plane's wake-up lines. The coordinator eval
+// (evals/coordinator) plays it.
+func WakePrompt(lines ...string) string {
+	msgs := make([]orchestration.ChatMessage, 0, len(lines))
+	for _, l := range lines {
+		msgs = append(msgs, orchestration.ChatMessage{
+			Role: orchestration.ChatSystem, Kind: orchestration.ChatWake, Text: l,
+		})
+	}
+
+	return promptText(msgs)
 }
 
 // promptText is a turn of one kind (nextTurn). The owner's messages go as they were written. The control plane's
@@ -833,6 +870,18 @@ func (s *Supervisor) botArgs(ctx context.Context, chatID string,
 	}
 	if read {
 		args = append(args, "--read-run")
+	}
+
+	// A work chat that answers another Bot's question starts pi with the control plane's read tools only (issue
+	// #2250): the launcher takes the read run's branch, with codemode (through which pi reaches the control plane's
+	// tools, bounded server-side by agenttool.ConsultAllows) and without the Routine's files.
+	consult, err := s.svc.IsConsultChat(ctx, chatID)
+	if err != nil {
+		return nil, "", none, err
+	}
+
+	if consult {
+		args = append(args, "--consult")
 	}
 
 	if m.Model != "" {

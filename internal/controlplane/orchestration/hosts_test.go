@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,7 +83,7 @@ func TestAHostInUseIsNotForgotten(t *testing.T) {
 	run, err := w.runOn("https://gitlab.company.example/team/app", "")
 	require.NoError(t, err)
 
-	_, err = w.s.AddRepo(ctx, "app", "https://gitlab.company.example/team/app", "develop", "", "", "")
+	_, err = w.s.AddRepo(ctx, "app", "https://gitlab.company.example/team/app", "develop", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	require.ErrorIs(t, w.s.RemoveGitHost(ctx, "gitlab.company.example"), ErrConflict)
@@ -107,18 +108,19 @@ func TestARunNamesARegisteredRepository(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "")
+	_, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "", nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "a repository on a host that is not known")
 
 	_, err = w.s.AddGitHost(ctx, "gitlab.company.example", githost.GitLab)
 	require.NoError(t, err)
 
-	api, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "")
+	api, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "",
+		nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, [4]string{"api", "gitlab.company.example", "team/platform/api", "develop"},
 		[4]string{api.Name, api.Host, api.Path, api.Base})
 
-	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "")
+	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	run, err := w.runOn("api", "")
@@ -142,7 +144,7 @@ func TestARunNamesARegisteredRepository(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, repos, 2)
 
-	_, err = w.s.AddRepo(ctx, "Not A Name", "kl3inIT/hypomnema", "", "", "", "")
+	_, err = w.s.AddRepo(ctx, "Not A Name", "kl3inIT/hypomnema", "", "", "", "", nil, nil)
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorIs(t, w.s.RemoveRepo(ctx, "missing"), ErrNotFound)
 }
@@ -199,17 +201,18 @@ func TestARepositoryRegisteredWithAnSSHAddressIsClonedFromIt(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "",
-		"https://gitlab.company.example/mobility/platform.git", hostKey)
+		"https://gitlab.company.example/mobility/platform.git", hostKey, nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "an HTTPS address is not an SSH one")
 
-	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", sshURL, "")
+	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", sshURL, "", nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "an SSH address needs the host's key")
 
-	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", hostKey)
+	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", hostKey,
+		nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "a host key goes with an SSH address")
 
 	platform, err := w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", sshURL,
-		"# 167.254.68.172:222 SSH-2.0-OpenSSH_9.6\n[167.254.68.172]:222 "+hostKey+"\n")
+		"# 167.254.68.172:222 SSH-2.0-OpenSSH_9.6\n[167.254.68.172]:222 "+hostKey+"\n", nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, sshURL, platform.SSHURL)
 	assert.Equal(t, hostKey, platform.SSHHostKey)
@@ -232,7 +235,7 @@ func TestARepositoryRegisteredWithAnSSHAddressIsClonedFromIt(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, hostKey, got)
 
-	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", "")
+	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	_, ok, err = w.s.SSHOfDispatch(ctx, pending.Offers[0].DispatchID)
@@ -270,4 +273,320 @@ func TestMigrationNamesTheHostOfRunsFromBeforeHosts(t *testing.T) {
 	none, err := s.GetRun(ctx, "run_none")
 	require.NoError(t, err)
 	assert.Empty(t, none.RepoHost)
+}
+
+type repoAccessFunc func(ctx context.Context, kind githost.Kind, conn Connection, path string) (bool, error)
+
+func (f repoAccessFunc) CanReadRepo(
+	ctx context.Context, kind githost.Kind, conn Connection, path string,
+) (bool, error) {
+	return f(ctx, kind, conn, path)
+}
+
+// Scenario: issue #2319. A Bot that reaches only a self-hosted GitLab creates a
+// Run without naming the host: it gets that GitLab host rather than github.com
+// when its Connection can read the repository. When the Connection cannot read
+// the repository (e.g. a project access token on another project), when more
+// than one host fits, or when none does, the Run is refused naming the hosts
+// the Bot has, and no Dispatch is created. A Bot that reaches github.com keeps
+// today's behavior.
+func TestARunWithoutAHostTakesTheBotsReachableHost(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	const gitlabHost = "git-vmaps-devops.vtii.vn"
+
+	readable := map[string]bool{
+		gitlabHost + ":vmap/mobility/vmap-cdp":            true,
+		gitlabHost + ":vmap/mobility/data/vmap-cdp":       true,
+		githost.GitHubHost + ":default/kl3inIT/hypomnema": true,
+		githost.GitHubHost + ":default/mobility/vmap-cdp": true,
+	}
+	w.s.WithRepoAccess(repoAccessFunc(func(_ context.Context, _ githost.Kind, conn Connection, path string) (bool, error) {
+		return readable[Use(conn.Integration, conn.Label)+"/"+path], nil
+	}))
+
+	_, err := w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, gitlabHost, "vmap", "vmap-bot", "secret-gitlab", nil)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, githost.GitHubHost, "default", "octocat", "secret-github", nil)
+	require.NoError(t, err)
+
+	vmapBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "VMAP",
+		Connections: AllowList{Limited: true, Names: []string{Use(gitlabHost, "vmap")}},
+	})
+	require.NoError(t, err)
+
+	// 1. Only a GitLab Connection: bare owner/name and subgroup paths readable by it resolve to GitLab.
+	glRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "fix cdp", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: vmapBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [3]string{gitlabHost, "mobility/vmap-cdp", DefaultBase},
+		[3]string{glRun.RepoHost, glRun.Repo, glRun.Base})
+
+	subRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "fix sub", CreatedBy: "pi", Repo: "mobility/data/vmap-cdp", Bot: vmapBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [2]string{gitlabHost, "mobility/data/vmap-cdp"}, [2]string{subRun.RepoHost, subRun.Repo})
+
+	// 1b. Another project on the same GitLab host that the Connection cannot read (e.g. project access token)
+	// is refused before saving any Run or creating any Dispatch.
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "unreadable project", CreatedBy: "pi", Repo: "mobility/other-project", Bot: vmapBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "unreadable explicit url", CreatedBy: "pi",
+		Repo: "https://" + gitlabHost + "/mobility/other-project", Bot: vmapBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+
+	// 2. Unreachable explicit host is refused before any Run or Dispatch is created.
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "wrong host", CreatedBy: "pi", Repo: "https://github.com/mobility/vmap-cdp", Bot: vmapBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+
+	// 3. Only a GitHub Connection: bare owner/name keeps today's github.com behavior.
+	ghBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "GitHubOnly",
+		Connections: AllowList{Limited: true, Names: []string{Use(githost.GitHubHost, "default")}},
+	})
+	require.NoError(t, err)
+
+	ghRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "ship it", CreatedBy: "pi", Repo: "kl3inIT/hypomnema", Bot: ghBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [3]string{githost.GitHubHost, "kl3inIT/hypomnema", DefaultBase},
+		[3]string{ghRun.RepoHost, ghRun.Repo, ghRun.Base})
+
+	// 4. Both GitHub (unscoped) and GitLab: bare path without host is refused naming both hosts,
+	// unless --use or a registered repository disambiguates it.
+	bothBot, err := w.s.PutBot(ctx, Bot{
+		Name: "BothHosts",
+		Connections: AllowList{
+			Limited: true,
+			Names:   []string{Use(githost.GitHubHost, "default"), Use(gitlabHost, "vmap")},
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "ambiguous", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: bothBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+	assert.Contains(t, err.Error(), githost.GitHubHost)
+
+	useRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "via use", CreatedBy: "pi", Repo: "mobility/vmap-cdp",
+		Uses: []string{Use(gitlabHost, "vmap")}, Bot: bothBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, gitlabHost, useRun.RepoHost)
+
+	// 5. GitHub scoped to another repository + unscoped GitLab: only GitLab holds mobility/vmap-cdp.
+	scopedBot, err := w.s.PutBot(ctx, Bot{
+		Name: "ScopedGitHub",
+		Connections: AllowList{
+			Limited: true,
+			Names:   []string{Use(githost.GitHubHost, "default"), Use(gitlabHost, "vmap")},
+		},
+		Scopes: map[string]ConnectionScope{
+			Use(githost.GitHubHost, "default"): {Repositories: []string{"kl3inIT/hypomnema"}},
+		},
+	})
+	require.NoError(t, err)
+
+	scopedRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "only gitlab holds it", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: scopedBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, gitlabHost, scopedRun.RepoHost)
+
+	// 6. Limited Bot with no git host Connection: refused, no Run or Dispatch created.
+	noGitBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "NoGit",
+		Connections: AllowList{Limited: true},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "no git", CreatedBy: "pi", Repo: "mobility/vmap-cdp", Bot: noGitBot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "none")
+
+	// 7. A Run whose host no node reaches gets no Dispatch when scheduled.
+	require.NoError(t, w.s.NodeReaches(ctx, w.node.ID, []string{githost.GitHubHost}))
+	tasks, err := w.s.CreateTasks(ctx, glRun.ID, []NewTask{{Ref: "a", Profile: "implementer", Spec: "a"}})
+	require.NoError(t, err)
+
+	sched, err := w.s.Schedule(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, sched.Created, "no dispatch for a repository on a host no node reaches")
+
+	got, err := w.s.GetTask(ctx, tasks[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, ReasonNoNodeReaches+gitlabHost, got.WaitingReason)
+}
+
+// Scenario (review of #2319): registering a GitHub repository under an alias
+// with a custom base branch only applies that base when the Run names the alias,
+// never when the Run passes the bare owner/name path.
+func TestBareGitHubRepoDoesNotInheritRegisteredAliasBase(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, err := w.s.SetConnection(ctx, githost.GitHubHost, "default", "octocat", "secret-github", nil)
+	require.NoError(t, err)
+
+	ghBot, err := w.s.PutBot(ctx, Bot{
+		Name:        "GitHubOnly",
+		Connections: AllowList{Limited: true, Names: []string{Use(githost.GitHubHost, "default")}},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.AddRepo(ctx, "release", "kl3inIT/hypomnema", "release", "", "", "", nil, nil)
+	require.NoError(t, err)
+
+	byAlias, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "via alias", CreatedBy: "pi", Repo: "release", Bot: ghBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "release", byAlias.Base, "naming the registered alias keeps its base branch")
+
+	byBare, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "via bare path", CreatedBy: "pi", Repo: "kl3inIT/hypomnema", Bot: ghBot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, byBare.RepoHost)
+	assert.Equal(t, DefaultBase, byBare.Base, "a bare owner/name path must not inherit a registered alias's base branch")
+}
+
+// Scenario (review of #2319): a GitLab Connection may hold a project access
+// token that only reads one project on the host. When repository access cannot
+// be verified, creating a Run for a bare path on that host is refused before
+// saving the Run or creating any Dispatch.
+func TestGitLabConnectionWithoutVerifiedRepoAccessIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	const gitlabHost = "gitlab.company.example"
+
+	_, err := w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, gitlabHost, "proj-a", "proj-a-bot", "secret-proj-a", nil)
+	require.NoError(t, err)
+
+	bot, err := w.s.PutBot(ctx, Bot{
+		Name:        "ProjABot",
+		Connections: AllowList{Limited: true, Names: []string{Use(gitlabHost, "proj-a")}},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "read project b", CreatedBy: "pi", Repo: "team/project-b", Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid, "unverified GitLab Connection must not be assumed to hold every project")
+	assert.Contains(t, err.Error(), gitlabHost)
+}
+
+// Scenario (issue #2356): a Bot with a --github-repos scope when the owner has
+// no github.com Connection must be refused consistently (bare path, explicit
+// URL, and registered alias) with an explanation of why and how to fix it
+// (add a github.com Connection or drop the scope).
+func TestBotGitHubScopeWithoutGitHubConnectionRefusesWithGuidance(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, err := w.s.SetConnection(ctx, githost.GitHubHost, DefaultConnection, "octocat", "secret-github", nil)
+	require.NoError(t, err)
+
+	bot, err := w.s.PutBot(ctx, Bot{
+		Name: "Scoped",
+		Scopes: map[string]ConnectionScope{
+			Use(githost.GitHubHost, DefaultConnection): {Repositories: []string{"o/allowed"}},
+		},
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.RemoveConnection(ctx, githost.GitHubHost, DefaultConnection)
+	require.NoError(t, err)
+
+	_, err = w.s.AddRepo(ctx, "allowed", "https://github.com/o/allowed", "", "", "", "", nil, nil)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name string
+		repo string
+	}{
+		{name: "bare in scope", repo: "o/allowed"},
+		{name: "explicit url in scope", repo: "https://github.com/o/allowed"},
+		{name: "explicit url outside scope", repo: "https://github.com/o/outside"},
+		{name: "registered alias", repo: "allowed"},
+	} {
+		_, err = w.s.CreateRun(ctx, NewRun{
+			Objective: tc.name, CreatedBy: "pi", Repo: tc.repo, Bot: bot.ID,
+		})
+		require.ErrorIs(t, err, ErrInvalid, tc.name)
+		assert.Contains(t, err.Error(), "github.com repository scope (default)", tc.name)
+		assert.Contains(t, err.Error(), "no github.com connection", tc.name)
+		assert.Contains(t, err.Error(), "hypomnema bots set Scoped --github-repos default=all", tc.name)
+	}
+
+	// With another git host connected, repos on that host still work while an
+	// unmatched bare path explains both the connected host and the missing
+	// github.com connection for the scope.
+	const gitlabHost = "gitlab.company.example"
+
+	w.s.WithRepoAccess(repoAccessFunc(func(_ context.Context, _ githost.Kind, conn Connection, path string) (bool, error) {
+		return conn.Integration == gitlabHost && path == "team/proj", nil
+	}))
+	_, err = w.s.AddGitHost(ctx, gitlabHost, githost.GitLab)
+	require.NoError(t, err)
+	_, err = w.s.SetConnection(ctx, gitlabHost, "work", "gl-bot", "secret-gitlab", nil)
+	require.NoError(t, err)
+
+	glRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "gitlab repo still works", CreatedBy: "pi", Repo: "team/proj", Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, gitlabHost, glRun.RepoHost)
+
+	_, err = w.s.CreateRun(ctx, NewRun{
+		Objective: "unmatched bare with gitlab present", CreatedBy: "pi", Repo: "o/allowed", Bot: bot.ID,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), gitlabHost)
+	assert.Contains(t, err.Error(), "github.com repository scope (default)")
+	assert.Contains(t, err.Error(), "hypomnema bots set Scoped --github-repos default=all")
+
+	// Dropping the scope restores access once the stale github.com scope is gone.
+	bot.Scopes = nil
+	_, err = w.s.PutBot(ctx, bot)
+	require.NoError(t, err)
+
+	urlRun, err := w.s.CreateRun(ctx, NewRun{
+		Objective: "after dropping scope", CreatedBy: "pi", Repo: "https://github.com/o/allowed", Bot: bot.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, githost.GitHubHost, urlRun.RepoHost)
 }

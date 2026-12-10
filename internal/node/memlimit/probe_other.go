@@ -5,6 +5,8 @@ package memlimit
 import (
 	"context"
 	"errors"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Probe says the limit is off: systemd and cgroup v2 are Linux's. A worker on macOS runs without a ceiling, as
@@ -24,13 +26,20 @@ func (Limit) Adopt(context.Context, string, int64, func() []int) (string, error)
 // ScopeOf is never asked off Linux.
 func ScopeOf(int) (string, error) { return "", errors.New("cgroups are Linux's") }
 
+// OwnResources is nil off Linux: no cgroup measures the worker (issue #2287).
+func OwnResources() *nodeproto.Resources { return nil }
+
+// TrackOwnResources is nil off Linux: zero overhead when cgroup v2 is unavailable (issue #2287).
+func TrackOwnResources() *ResourceTracker { return nil }
+
 // ScopeOOMKills is never asked off Linux.
 func ScopeOOMKills(string) (int64, error) { return 0, errors.New("cgroups are Linux's") }
 
 // Holder is never started off Linux.
 type Holder struct {
-	PID   int
-	Start uint64
+	PID    int
+	Start  uint64
+	BootID string
 }
 
 // StartHolder is never asked off Linux.

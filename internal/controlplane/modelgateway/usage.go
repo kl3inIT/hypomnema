@@ -48,6 +48,9 @@ type Tokens struct {
 	CacheWrite   int64
 	CacheWrite1h int64
 	Reasoning    int64
+	// ThinkingDropped counts the earlier thinking blocks Claude left unread because the history before them changed
+	// (its input_transformations' thinking_dropped entries; issue #2528); nil when the answer named none.
+	ThinkingDropped *int64
 	// Estimated says the provider reported none and the counts are bytes
 	// divided by four, as 9router-go estimates
 	// (internal/handlers/chat/usage.go): a rough size, not a bill.
@@ -77,10 +80,11 @@ type Usage struct {
 	// CoolingCode is why the request last moved on to the next target or the Bot's fallback (issue #1335, row 6);
 	// empty when it did not move on.
 	CoolingCode CoolingCode
-	// MovedOnReason is each failure the request moved on from when it gave no answer to keep, a network failure or a
-	// missed first event (issue #1550), in attempt order joined by "; ", such as `provider of model "primary": no
-	// first event for 2m; provider of model "backup": connection closed`; repeated reasons are counted (`×N`) and a
-	// missed first-event deadline is kept within the stored limit (issue #1817); empty when it moved on from none.
+	// MovedOnReason is each failure the request moved on from, in attempt order joined by "; ": a network failure or a
+	// missed first event (issue #1550), a refusal with its status and text, or every account of a target resting
+	// (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP
+	// 503 (overloaded): busy`; repeated reasons are counted (`×N`) and a missed first-event deadline is kept within
+	// the stored limit (issue #1817); empty when it moved on from none.
 	MovedOnReason string
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.
@@ -117,10 +121,15 @@ type Usage struct {
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
+	// PrefixDivergedAt is the 0-based index of the first message whose hash differed from the previous Claude chat
+	// request on the same key and account within the hour (issue #2549); nil when there was no prior request or the
+	// shared prefix was identical. PromptMessages is the number of messages in that request.
+	PrefixDivergedAt *int64
+	PromptMessages   *int64
 	// Source says who reported the row (issue #2118): UsageSourceGateway for a request the gateway served, UsageSourceWorker for
 	// a turn of a worker that called its model from its node.
 	Source UsageSource
-	// failure is the network failure of the attempt just made, which MovedOnReason keeps if the request moves on.
+	// failure is why the attempt just made failed, which MovedOnReason keeps if the request moves on.
 	failure string
 	// trackTPM says this key has a configured TPM limit so recordUsage updates the in-memory sliding window.
 	trackTPM bool
@@ -173,10 +182,10 @@ func flag(b bool) int64 {
 }
 
 // refusedForPolicy says a provider's error body is its refusal for its safety policy (issue #1413), read from the
-// parsed body: one of its codes, else the refusal words of its message.
+// parsed body: one of its codes, else the refusal words of its structured message (issue #1717).
 func refusedForPolicy(body []byte) bool {
 	return policyrefusal.OfCodes(providerCodes(body)...) != policyrefusal.None ||
-		policyrefusal.OfWords(providerMessage(body)) != policyrefusal.None
+		policyrefusal.OfWords(structuredErrorText(string(body))) != policyrefusal.None
 }
 
 // recordUsage stores one request's record.
@@ -198,7 +207,11 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 		s.limiter.recordTokens(u.KeyID, s.clock.Now(), u.Tokens.Prompt+u.Tokens.Completion)
 	}
 
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	ended := false
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		ended = false
+
 		if err := q.InsertGatewayUsage(ctx, store.InsertGatewayUsageParams{
 			ID: s.newID("gwu"), KeyID: u.KeyID, Model: u.Model, Provider: u.Provider, UpstreamModel: u.UpstreamModel,
 			Stream: flag(u.Stream), Attempts: int64(u.Attempts), Outcome: string(u.Outcome), Status: int64(u.Status),
@@ -210,7 +223,8 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
-			Effort: nullableText(u.Effort),
+			Effort: nullableText(u.Effort), ThinkingDropped: nullable(u.Tokens.ThinkingDropped),
+			PrefixDivergedAt: nullable(u.PrefixDivergedAt), PromptMessages: nullable(u.PromptMessages),
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -219,8 +233,26 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			return fmt.Errorf("adding usage to the daily ledger: %w", err)
 		}
 
+		// An answer ends the word that every account of its model rests, as CLIProxyAPI clears an auth's cooldown on
+		// its first success (sdk/cliproxy/auth/conductor_cooldown.go, clearAuthStateOnSuccess; issue #2401).
+		if u.Outcome == OutcomeOK && u.Model != "" {
+			n, err := q.EndModelCooling(ctx, store.EndModelCoolingParams{
+				Model: u.Model, Started: now - u.Duration.Milliseconds(),
+			})
+			if err != nil {
+				return fmt.Errorf("ending the wait of model %s: %w", u.Model, err)
+			}
+
+			ended = n > 0
+		}
+
 		return nil
 	})
+	if err == nil && ended && u.AccountID != "" && s.modelServed != nil {
+		s.modelServed(ctx, u.AccountID)
+	}
+
+	return err
 }
 
 // clipMovedOnReason compacts a request's moved-on reasons to fit within limit runes: identical reasons are counted in
@@ -394,23 +426,25 @@ func usageOf(r store.ListGatewayUsageRow, kind string) Usage {
 		Tokens: Tokens{
 			Prompt: r.PromptTokens, Completion: r.CompletionTokens, Cached: r.CachedTokens,
 			CacheWrite: r.CacheWriteTokens, CacheWrite1h: r.CacheWrite1hTokens, Reasoning: r.ReasoningTokens,
-			Estimated: r.Estimated == 1,
+			Estimated: r.Estimated == 1, ThinkingDropped: fromNullable(r.ThinkingDropped),
 		},
-		Audio:         time.Duration(r.AudioMs) * time.Millisecond,
-		Characters:    r.Characters,
-		VideoID:       r.VideoID,
-		VideoRev:      int(r.VideoRev),
-		WebSearches:   r.WebSearches,
-		Images:        r.Images,
-		Duration:      time.Duration(r.DurationMs) * time.Millisecond,
-		TTFT:          ttftOf(r.TtftMs),
-		CoolingCode:   CoolingCode(r.CoolingCode),
-		MovedOnReason: r.MovedOnReason,
-		Refusal:       r.Refusal,
-		Effort:        usageEffort(kind, r.Effort.String, r.UpstreamModel, r.Model),
-		ModelBase:     modelBase,
-		Source:        UsageSource(r.Source),
-		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
+		Audio:            time.Duration(r.AudioMs) * time.Millisecond,
+		Characters:       r.Characters,
+		VideoID:          r.VideoID,
+		VideoRev:         int(r.VideoRev),
+		WebSearches:      r.WebSearches,
+		Images:           r.Images,
+		Duration:         time.Duration(r.DurationMs) * time.Millisecond,
+		TTFT:             ttftOf(r.TtftMs),
+		CoolingCode:      CoolingCode(r.CoolingCode),
+		MovedOnReason:    r.MovedOnReason,
+		Refusal:          r.Refusal,
+		Effort:           usageEffort(kind, r.Effort.String, r.UpstreamModel, r.Model),
+		ModelBase:        modelBase,
+		PrefixDivergedAt: fromNullable(r.PrefixDivergedAt),
+		PromptMessages:   fromNullable(r.PromptMessages),
+		Source:           UsageSource(r.Source),
+		CreatedAt:        time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }
 
@@ -440,6 +474,8 @@ type openAIUsage struct {
 		ReasoningTokens int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	// ThinkingDropped is the chat route's Claude count (claude.Usage), outside OpenAI's shape.
+	ThinkingDropped *int64 `json:"thinking_dropped"`
 }
 
 // merge keeps the largest count seen and reports whether raw held a usage
@@ -463,6 +499,11 @@ func (t *Tokens) merge(raw json.RawMessage) bool {
 	t.Reasoning = max(t.Reasoning, u.CompletionTokensDetails.ReasoningTokens)
 	t.CacheWrite = max(t.CacheWrite, u.CacheCreationInputTokens)
 	t.CacheWrite1h = max(t.CacheWrite1h, u.PromptTokensDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens)
+
+	if u.ThinkingDropped != nil && (t.ThinkingDropped == nil || *u.ThinkingDropped > *t.ThinkingDropped) {
+		dropped := *u.ThinkingDropped
+		t.ThinkingDropped = &dropped
+	}
 
 	return true
 }

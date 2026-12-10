@@ -140,7 +140,7 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	key, err := gateway.Authenticate(ctx, through.ModelKey)
 	require.NoError(t, err)
 	assert.Equal(t, through.DispatchID, key.DispatchID)
-	assert.Equal(t, []string{"gpt-sol"}, key.Models)
+	assert.Equal(t, []string{modelgateway.AllModels}, key.Models)
 
 	resentKey, ok := keys.Key(ctx, through.DispatchID, through.Model)
 	require.True(t, ok)

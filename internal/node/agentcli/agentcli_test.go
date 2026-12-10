@@ -24,14 +24,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/node/agentcli/agentclitest"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // The tests of issue #919's design, for the node: each CLI's release comes from a fake release server of the
-// test's own, and each CLI is a small shell script that answers --version and, for omp and opencode, ACP's
-// initialize. No account and no model is used.
+// test's own, and each CLI is a small shell script, on Windows a small program (agentclitest), that answers --version
+// and, for omp and opencode, ACP's initialize. No account and no model is used.
 
 // secret is what a fake CLI prints on its standard error: a failure's reason must never carry it.
 const secret = "sk-hypomnema-test-secret" //nolint:gosec // a marker the test looks for, not a credential
@@ -47,34 +49,25 @@ const (
 )
 
 // script is a fake CLI of a version. `work` runs it as a worker would, until the test stops it.
-func script(name, version string, mode cliMode) []byte {
+func script(t testing.TB, name, version string, mode cliMode) []byte {
 	answer := map[string]string{
 		"claude": version + " (Claude Code)", "codex": "codex-cli " + version,
 		"omp": "omp/" + version, "opencode": "opencode v" + version, "agy": version,
 	}[name]
 
-	versionPart := fmt.Sprintf("echo %q", answer)
-
 	switch mode {
 	case good, refuses:
 	case wrongVersion:
-		versionPart = `echo "9.9.9"`
+		answer = "9.9.9"
 	case noVersion:
-		versionPart = `echo "` + secret + `" >&2; exit 3`
+		answer = ""
 	}
 
-	acpPart := `read line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'; sleep 5`
-	if mode == refuses {
-		acpPart = `read line; echo "` + secret + `" >&2; ` +
-			`echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"no"}}'; sleep 5`
-	}
-
-	return []byte("#!/bin/sh\ncase \"$1\" in\n" +
-		"--version) " + versionPart + " ;;\n" +
-		"acp) " + acpPart + " ;;\n" +
-		"work) sleep 60 ;;\n" +
-		"esac\n")
+	return agentclitest.CLI(t, answer, secret, mode == refuses)
 }
+
+// exe is a command's file name on this system (agenttool.CommandName).
+func exe(name string) string { return agenttool.CommandName(name) }
 
 // server is a fake release server: files by path, and how often each was fetched.
 type server struct {
@@ -165,13 +158,13 @@ func tarGz(t *testing.T, files map[string][]byte) []byte {
 }
 
 // codexHelpers are the files Codex's package must have beside its command (Orca's codexPackageExecutables).
-var codexHelpers = []string{"bin/codex-code-mode-host", "codex-path/rg", "codex-resources/bwrap"}
+var codexHelpers = []string{exe("bin/codex-code-mode-host"), exe("codex-path/rg"), "codex-resources/bwrap"}
 
 // publish puts a release of a CLI on the server and returns what the control plane names for it.
 func publish(t *testing.T, s *server, name, version string, mode cliMode) nodeproto.Tool {
 	t.Helper()
 
-	cli := script(name, version, mode)
+	cli := script(t, name, version, mode)
 	tool := nodeproto.Tool{Name: name, Version: version}
 
 	var body []byte
@@ -182,20 +175,21 @@ func publish(t *testing.T, s *server, name, version string, mode cliMode) nodepr
 	case "omp":
 		tool.URL, tool.Binary, body = s.URL+"/omp/v"+version+"/omp-linux-x64", "omp-linux-x64", cli
 	case "opencode":
-		tool.URL, tool.Binary = s.URL+"/opencode/cli-linux-x64-"+version+".tgz", "package/bin/opencode"
-		body = tarGz(t, map[string][]byte{"package/package.json": []byte("{}"), "package/bin/opencode": cli})
+		tool.URL, tool.Binary = s.URL+"/opencode/cli-linux-x64-"+version+".tgz", exe("package/bin/opencode")
+		body = tarGz(t, map[string][]byte{"package/package.json": []byte("{}"), exe("package/bin/opencode"): cli})
 	case "codex":
-		files := map[string][]byte{"bin/codex": cli, "codex-package.json": []byte("{}")}
+		files := map[string][]byte{exe("bin/codex"): cli, "codex-package.json": []byte("{}")}
 		for _, helper := range codexHelpers {
 			files[helper] = []byte("#!/bin/sh\n")
 		}
 
-		tool.URL, tool.Binary = s.URL+"/codex/rust-v"+version+"/codex-package-x86_64-unknown-linux-musl.tar.gz", "bin/codex"
+		tool.URL = s.URL + "/codex/rust-v" + version + "/codex-package-x86_64-unknown-linux-musl.tar.gz"
+		tool.Binary = exe("bin/codex")
 		tool.Whole, tool.Requires, body = true, codexHelpers, tarGz(t, files)
 	case "agy":
 		// agy's archive holds one file, antigravity, its command (issue #1867).
-		tool.URL, tool.Binary = s.URL+"/agy/dl/"+version+"/cli_linux_amd64.tar.gz", "antigravity"
-		tool.Whole, body = true, tarGz(t, map[string][]byte{"antigravity": cli})
+		tool.URL, tool.Binary = s.URL+"/agy/dl/"+version+"/cli_linux_amd64.tar.gz", exe("antigravity")
+		tool.Whole, body = true, tarGz(t, map[string][]byte{exe("antigravity"): cli})
 	}
 
 	// npm gives opencode's package a SHA-512 (its dist.integrity), and agy's manifest one; the others publish a
@@ -539,12 +533,12 @@ func TestACrashDuringAnInstallLeavesTheOldVersion(t *testing.T) {
 	leftover := filepath.Join(w.home, "tools", "codex", ".download-crashed", "release", "bin")
 	require.NoError(t, os.MkdirAll(leftover, 0o700))
 	//nolint:gosec // a command
-	require.NoError(t, os.WriteFile(filepath.Join(leftover, "codex"), script("codex", "2.0.0", good), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(leftover, "codex"), script(t, "codex", "2.0.0", good), 0o700))
 
 	half := filepath.Join(folder(w.home, "codex", "2.0.0"), "bin")
 	require.NoError(t, os.MkdirAll(half, 0o700))
 	//nolint:gosec // a command
-	require.NoError(t, os.WriteFile(filepath.Join(half, "codex"), script("codex", "2.0.0", good), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(half, "codex"), script(t, "codex", "2.0.0", good), 0o700))
 
 	got, _ := Current(w.home, "codex")
 	assert.Equal(t, path, got, "the half-done folders are not used")
@@ -566,20 +560,22 @@ func TestCodexIsInstalledWhole(t *testing.T) {
 		assert.FileExists(t, filepath.Join(folder(w.home, "codex", "1.0.0"), helper))
 	}
 
-	assert.Equal(t, filepath.Join(folder(w.home, "codex", "1.0.0"), "bin", "codex"), w.current("codex"))
+	assert.Equal(t, filepath.Join(folder(w.home, "codex", "1.0.0"), "bin", exe("codex")), w.current("codex"))
 
-	files := map[string][]byte{"bin/codex": script("codex", "1.1.0", good), "bin/codex-code-mode-host": []byte("x")}
+	files := map[string][]byte{
+		exe("bin/codex"): script(t, "codex", "1.1.0", good), exe("bin/codex-code-mode-host"): []byte("x"),
+	}
 	body := tarGz(t, files)
 	sum := sha256.Sum256(body)
 	partial := nodeproto.Tool{
-		Name: "codex", Version: "1.1.0", URL: w.srv.URL + "/codex/partial.tar.gz", Binary: "bin/codex",
+		Name: "codex", Version: "1.1.0", URL: w.srv.URL + "/codex/partial.tar.gz", Binary: exe("bin/codex"),
 		SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)), Whole: true, Requires: codexHelpers,
 	}
 	w.srv.put("/codex/partial.tar.gz", body)
 
 	state := m.Install(t.Context(), partial)
 	assert.Equal(t, "1.0.0", state.Version)
-	assert.Contains(t, state.Error, "codex-path/rg")
+	assert.Contains(t, state.Error, exe("codex-path/rg"))
 	assert.NoDirExists(t, folder(w.home, "codex", "1.1.0"))
 }
 
@@ -598,7 +594,7 @@ func TestAgyIsInstalledLikeTheOtherAgentCLIs(t *testing.T) {
 
 	path, managed := Current(w.home, "agy")
 	assert.True(t, managed)
-	assert.Equal(t, filepath.Join(folder(w.home, "agy", "1.5.23"), "antigravity"), path)
+	assert.Equal(t, filepath.Join(folder(w.home, "agy", "1.5.23"), exe("antigravity")), path)
 }
 
 // Scenario 6: the owner fixes an older version: new Dispatches go back to it without a download, and back to the
@@ -613,11 +609,11 @@ func TestAnOlderVersionCanBeFixed(t *testing.T) {
 	require.Equal(t, "2.0.0", m.Install(t.Context(), v2).Version)
 
 	assert.Equal(t, nodeproto.ToolState{Name: "claude", Version: "1.0.0"}, m.Install(t.Context(), v1))
-	assert.Equal(t, filepath.Join(folder(w.home, "claude", "1.0.0"), "claude"), w.current("claude"))
+	assert.Equal(t, filepath.Join(folder(w.home, "claude", "1.0.0"), exe("claude")), w.current("claude"))
 	assert.Equal(t, 1, w.srv.count(strings.TrimPrefix(v1.URL, w.srv.URL)), "the kept copy is used again")
 
 	assert.Equal(t, "2.0.0", m.Install(t.Context(), v2).Version)
-	assert.Equal(t, filepath.Join(folder(w.home, "claude", "2.0.0"), "claude"), w.current("claude"))
+	assert.Equal(t, filepath.Join(folder(w.home, "claude", "2.0.0"), exe("claude")), w.current("claude"))
 }
 
 // Scenario 7: the cleanup removes only other managed versions: never one a held Dispatch's worker names, never
@@ -700,10 +696,10 @@ func TestLowDiskAfterAFailedTakeOverIsNotATry(t *testing.T) {
 	m := w.manager()
 
 	tool := publish(t, w.srv, "omp", "18.18.6", good)
-	legacy := filepath.Join(folder(w.home, "omp", "18.18.6"), "omp")
+	legacy := filepath.Join(folder(w.home, "omp", "18.18.6"), exe("omp"))
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
 	// Not the release's file: its checksum fails the take-over.
-	require.NoError(t, os.WriteFile(legacy, script("omp", "18.18.6", wrongVersion), 0o700)) //nolint:gosec // a command
+	require.NoError(t, os.WriteFile(legacy, script(t, "omp", "18.18.6", wrongVersion), 0o700)) //nolint:gosec // a command
 
 	w.mu.Lock()
 	w.free = m.Floor + tool.Size - 1
@@ -743,9 +739,9 @@ func TestAnOlderNodesCopyIsTakenOver(t *testing.T) {
 	w := newWorld(t)
 
 	tool := publish(t, w.srv, "omp", "18.18.6", good)
-	legacy := filepath.Join(folder(w.home, "omp", "18.18.6"), "omp")
+	legacy := filepath.Join(folder(w.home, "omp", "18.18.6"), exe("omp"))
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
-	require.NoError(t, os.WriteFile(legacy, script("omp", "18.18.6", good), 0o700)) //nolint:gosec // a command
+	require.NoError(t, os.WriteFile(legacy, script(t, "omp", "18.18.6", good), 0o700)) //nolint:gosec // a command
 
 	assert.Equal(t, nodeproto.ToolState{Name: "omp", Version: "18.18.6"}, w.manager().Install(t.Context(), tool))
 	assert.Equal(t, legacy, w.current("omp"))
@@ -764,7 +760,7 @@ func TestAnOlderNodesUnpackedCopyIsFetchedAgain(t *testing.T) {
 	tool := publish(t, w.srv, "opencode", "2.2.7", good)
 	legacy := filepath.Join(folder(w.home, "opencode", "2.2.7"), "opencode")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
-	require.NoError(t, os.WriteFile(legacy, script("opencode", "2.2.7", good), 0o700)) //nolint:gosec // a command
+	require.NoError(t, os.WriteFile(legacy, script(t, "opencode", "2.2.7", good), 0o700)) //nolint:gosec // a command
 
 	worker := startWorker(t, legacy)
 
@@ -845,7 +841,7 @@ func TestACrashBetweenTheRenamesOfARepublishKeepsTheOldVersion(t *testing.T) {
 		// between the renames: the record names no version of the node's own yet.
 		legacy := filepath.Join(folder(w.home, "opencode", "2.2.7"), "opencode")
 		require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
-		require.NoError(t, os.WriteFile(legacy, script("opencode", "2.2.7", good), 0o700)) //nolint:gosec // a command
+		require.NoError(t, os.WriteFile(legacy, script(t, "opencode", "2.2.7", good), 0o700)) //nolint:gosec // a command
 
 		crashBetweenTheRenames(t, w.home, "opencode", "2.2.7")
 

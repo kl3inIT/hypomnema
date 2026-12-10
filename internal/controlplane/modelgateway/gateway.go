@@ -159,8 +159,9 @@ func (k Key) OwnerMade() bool {
 const keyPrefixLength = len("hyp_gateway_v1_") + 6
 
 // Allows reports whether the key may use a model.
+// A Dispatch's key reaches every gateway model (issue #2400), including live keys issued before that change.
 func (k Key) Allows(model string) bool {
-	return slices.Contains(k.Models, AllModels) || slices.Contains(k.Models, model)
+	return k.DispatchID != "" || slices.Contains(k.Models, AllModels) || slices.Contains(k.Models, model)
 }
 
 // Endpoint is a kind of request a key may make besides chat (issue #664), as OmniRoute's
@@ -203,6 +204,9 @@ type ProviderInfo struct {
 	// Admits says whether the provider takes a model its vendor lists, past its version floor (min_versions, issue
 	// #642); nil takes every model.
 	Admits func(model string) bool
+	// Free says the owner marked the provider free (issue #2405), such as a self-hosted endpoint: every model it
+	// serves costs 0 unless the model sets its own price.
+	Free bool
 }
 
 // Providers looks a provider up; the control plane's wiring gives the
@@ -228,6 +232,12 @@ type Service struct {
 	free func(ctx context.Context, kind, upstream string) bool
 	// servedName gives the full name a subscription's vendor gives a model (Qoder, issue #1750).
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
+	// antigravityMode is how an Antigravity provider's turns are served, AntigravityAgy or AntigravityDirect; nil
+	// reports no model as served through agy (issue #2277).
+	antigravityMode func(ctx context.Context, provider string) (string, error)
+	// modelServed is told the account that served a model whose wait an answer ended (WithModelServed); nil tells no
+	// one.
+	modelServed func(ctx context.Context, accountID string)
 	// ownerKeyMu serializes first-time creation of owner-scoped gateway keys (issue #1728).
 	ownerKeyMu sync.Mutex
 	// limiter tracks in-memory 1-minute sliding windows for per-key RPM and TPM limits.
@@ -391,7 +401,7 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 // anthropic_compatible), as 9router-go lists the models of every active connection and compatible node
 // (internal/handlers/chat/models_list.go). The table is left for aliases and fallback combos.
 var subscriptionKinds = []string{
-	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind,
+	"claude_subscription", "codex_subscription", "antigravity_subscription", googleAIUltraKind, openCodeGoKind,
 	openCodeFreeKind, qoderKind, "openai_compatible", "anthropic_compatible",
 }
 
@@ -558,6 +568,22 @@ func (s *Service) WithServedLimits(
 // issue #1750).
 func (s *Service) WithServedName(name func(ctx context.Context, kind, upstream string) (string, bool)) *Service {
 	s.servedName = name
+
+	return s
+}
+
+// WithAntigravityMode gives the gateway each Antigravity provider's mode, so that a model served through agy reports
+// the window agy keeps whole (issue #2277).
+func (s *Service) WithAntigravityMode(mode func(ctx context.Context, provider string) (string, error)) *Service {
+	s.antigravityMode = mode
+
+	return s
+}
+
+// WithModelServed tells the scheduler which subscription account served a model the gateway had written as resting
+// on every account, when its answer ends that wait, so the work the same wait held goes on too (issue #2401).
+func (s *Service) WithModelServed(served func(ctx context.Context, accountID string)) *Service {
+	s.modelServed = served
 
 	return s
 }
@@ -776,7 +802,7 @@ func (s *Service) AddBenchmarkKey(
 	})
 }
 
-// AddDispatchKey makes a key for the Dispatch's model and returns its secret.
+// AddDispatchKey makes a key for a Dispatch, good for every gateway model (issue #2400), and returns its secret.
 // Each resend gets a new key. Earlier keys stay live because the node keeps
 // the first offer it stored for the Dispatch (issue #1500).
 func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) (string, error) {
@@ -787,7 +813,7 @@ func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) 
 	// The name is only for the owner's list; the dispatch is what finds the key.
 	name := strings.ToLower(strings.ReplaceAll(s.newID("dispatch"), "_", "-"))
 
-	_, secret, err := s.addKey(ctx, name, []string{model}, keyOwner{dispatchID: dispatchID})
+	_, secret, err := s.addKey(ctx, name, []string{AllModels}, keyOwner{dispatchID: dispatchID})
 
 	return secret, err
 }

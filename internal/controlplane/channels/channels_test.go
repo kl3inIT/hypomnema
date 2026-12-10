@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
@@ -99,6 +103,24 @@ type lark struct {
 	// downloads are the files messages carry, by their key and kind ("image:key" or "file:key"); another cannot
 	// be downloaded.
 	downloads map[string][]byte
+	// quoted holds parent messages by id, returned by Quoted (issue #2476).
+	quoted map[string]struct {
+		sender, text string
+		err          error
+	}
+}
+
+// Quoted reads a parent message by id (issue #2476).
+func (l *lark) Quoted(_ context.Context, messageID string) (sender, text string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	q, ok := l.quoted[messageID]
+	if !ok {
+		return "", "", nil
+	}
+
+	return q.sender, q.text, q.err
 }
 
 // Download downloads a file a message carries (issue #829), an image apart from other files as Lark keeps it.
@@ -135,11 +157,20 @@ func (l *lark) Recording(_ context.Context, _, key string, limit int64) ([]byte,
 // hearing stands in for the speech service: what it hears of a recording is the recording's own bytes, on the chat
 // it is told of.
 type hearing struct {
-	mu    sync.Mutex
-	heard []string
+	mu     sync.Mutex
+	heard  []string
+	onHear func(chatID string)
 }
 
 func (h *hearing) Hear(ctx context.Context, chatID string, recording []byte, err error) string {
+	h.mu.Lock()
+	hook := h.onHear
+	h.mu.Unlock()
+
+	if hook != nil {
+		hook(chatID)
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -170,6 +201,10 @@ func newLark(owner, linh string) *lark {
 		emails:     map[string]string{"owner@example.com": owner, "linh@example.com": linh},
 		names:      map[string]string{linh: "Linh"},
 		recordings: map[string][]byte{}, downloads: map[string][]byte{},
+		quoted: map[string]struct {
+			sender, text string
+			err          error
+		}{},
 	}
 }
 
@@ -500,7 +535,12 @@ func (p *pi) Watch(chatID string) (<-chan coordinator.Frame, func()) {
 	ch := make(chan coordinator.Frame, 64)
 	p.watchers[chatID] = append(p.watchers[chatID], ch)
 
-	return ch, func() {}
+	return ch, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+
+		p.watchers[chatID] = slices.DeleteFunc(p.watchers[chatID], func(w chan coordinator.Frame) bool { return w == ch })
+	}
 }
 
 func (p *pi) frame(chatID, event string, data map[string]any) {
@@ -536,8 +576,55 @@ type asking struct {
 	// failFinish is how many of the next marks of a Channel's message as done fail: the store fails, or the
 	// control plane stops before the mark.
 	failFinish int
+	// failKeep and failPending fail the next n KeepChannelMessage / PendingChannelMessage calls.
+	failKeep    int
+	failPending int
 	// answers counts the answers each question was given.
 	answers map[string]int
+}
+
+// failKeeping has the next n KeepChannelMessage calls fail.
+func (a *asking) failKeeping(n int) {
+	a.mu.Lock()
+	a.failKeep = n
+	a.mu.Unlock()
+}
+
+func (a *asking) KeepChannelMessage(ctx context.Context, channel, messageID string, payload []byte) (bool, error) {
+	a.mu.Lock()
+	fail := a.failKeep > 0
+	if fail {
+		a.failKeep--
+	}
+	a.mu.Unlock()
+
+	if fail {
+		return false, errors.New("database is locked")
+	}
+
+	return a.Store.KeepChannelMessage(ctx, channel, messageID, payload)
+}
+
+// failPendingReads has the next n PendingChannelMessage calls fail.
+func (a *asking) failPendingReads(n int) {
+	a.mu.Lock()
+	a.failPending = n
+	a.mu.Unlock()
+}
+
+func (a *asking) PendingChannelMessage(ctx context.Context, channel, messageID string) ([]byte, error) {
+	a.mu.Lock()
+	fail := a.failPending > 0
+	if fail {
+		a.failPending--
+	}
+	a.mu.Unlock()
+
+	if fail {
+		return nil, errors.New("database is locked")
+	}
+
+	return a.Store.PendingChannelMessage(ctx, channel, messageID)
 }
 
 // failFinishing has the next n marks of a Channel's message as done fail.
@@ -760,6 +847,13 @@ type world struct {
 	// WhatsApp Channels' settings (issue #2153).
 	phone *phone
 	waSvc *wachannel.Service
+	// botAPI is the Zalo Bot API of the Zalo Channel, hooks the control plane's address Zalo posts to, which
+	// zaloPublic names when the Channels are given it, and zaloSvc the Zalo Channels' settings (issue #2267).
+	botAPI     *botAPI
+	hooks      *httptest.Server
+	zaloPublic string
+	zaloMux    atomic.Pointer[http.ServeMux]
+	zaloSvc    *zalochannel.Service
 }
 
 func newWorld(t *testing.T) *world {
@@ -828,7 +922,20 @@ func (w *world) start() {
 		return l
 	}
 
-	registry, err := channels.NewRegistry(kind{open: connect}, wachannel.New(w.phone))
+	kinds := []channels.Channel{kind{open: connect}, wachannel.New(w.phone)}
+
+	var zaloKind *zalochannel.ZaloChannel
+	if w.botAPI != nil {
+		zaloKind = zalochannel.New(zalochannel.Config{
+			APIBase: w.botAPI.srv.URL, PublicURL: w.zaloPublic, HTTP: w.botAPI.srv.Client(), Logger: logger,
+		})
+		mux := http.NewServeMux()
+		zaloKind.Register(mux)
+		w.zaloMux.Store(mux)
+		kinds = append(kinds, zaloKind)
+	}
+
+	registry, err := channels.NewRegistry(kinds...)
 	require.NoError(w.t, err)
 
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
@@ -839,6 +946,9 @@ func (w *world) start() {
 	w.runAll, w.stop = func() { _ = started.Run(ctx) }, stop
 	w.svc = larkchannel.NewService(channels.NewService(w.asks, w.vault, w.channels))
 	w.waSvc = wachannel.NewService(channels.NewService(w.asks, w.vault, w.channels), w.phone, w.clock, platform.NewID)
+	if zaloKind != nil {
+		w.zaloSvc = zalochannel.NewService(channels.NewService(w.asks, w.vault, w.channels), zaloKind)
+	}
 }
 
 // setUp is the owner setting the Channel main up and switching it on, and
@@ -2400,6 +2510,385 @@ func TestAPostAnImageAndAFileReachTheBotAsAttachments(t *testing.T) {
 	}}, w.attachments(ours)[0])
 
 	assert.Empty(t, w.lark.noticed(), "none is refused as not text")
+}
+
+// Scenario (issue #2423): changing a connected Channel's Bot routes the next
+// DM and group message to a new chat of the new Bot and switches the relay to
+// the new chat so the new Bot's replies reach the Channel, while the old chats
+// stay untouched with the old Bot.
+func TestChangingAChannelsBotRelaysTheNewBotsReplies(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.lark.groups = []channels.Group{{ChatID: team, Name: "Maps team"}}
+	w.lark.names[ownerID] = "Owner"
+	w.setUp(channelstore.ChannelOwner)
+	w.waitGroups(t, team+" (Maps team): off")
+
+	_, err := w.svc.SetGroup(t.Context(), main, team, true)
+	require.NoError(t, err)
+
+	botB, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "second-bot"})
+	require.NoError(t, err)
+
+	// Open DM and group chats with the initial Bot and receive replies.
+	w.lark.say(direct("om_1", ownerDM, ownerID, "hi first bot"))
+	dmOld := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 1 }, eventual, tick)
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(dmOld))
+	w.answer(dmOld, "reply from first bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 && w.lark.cardAt(0).closed }, eventual, tick)
+
+	w.lark.say(inGroup("om_2", ownerID, "@_user_1 group hi first", mentionOfBot))
+	grpOld := w.chatOf(team)
+	require.Eventually(t, func() bool { return len(w.texts(grpOld)) == 1 }, eventual, tick)
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(grpOld))
+	w.answer(grpOld, "group reply from first bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 2 && w.lark.cardAt(1).closed }, eventual, tick)
+
+	// Change the Channel's Bot while it is connected.
+	ch, err := w.orch.Channels().Channel(t.Context(), main)
+	require.NoError(t, err)
+	ch.Bot = botB.ID
+	_, err = w.orch.Channels().SetChannel(t.Context(), ch)
+	require.NoError(t, err)
+
+	// Next DM lands in a new chat of botB and its reply is relayed.
+	w.lark.say(direct("om_3", ownerDM, ownerID, "hi second bot"))
+
+	var dmNew string
+
+	require.Eventually(t, func() bool {
+		dmNew = w.chatOf(ownerDM)
+		return dmNew != dmOld && len(w.texts(dmNew)) == 1
+	}, eventual, tick)
+	assert.Equal(t, botB.ID, w.botOf(dmNew))
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(dmOld), "old DM chat stays with the old Bot")
+
+	w.answer(dmNew, "reply from second bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 3 && w.lark.cardAt(2).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(2).text, "reply from second bot")
+
+	// Next group message lands in a new group chat of botB and its reply is relayed.
+	w.lark.say(inGroup("om_4", ownerID, "@_user_1 group hi second", mentionOfBot))
+
+	var grpNew string
+
+	require.Eventually(t, func() bool {
+		grpNew = w.chatOf(team)
+		return grpNew != grpOld && len(w.texts(grpNew)) == 1
+	}, eventual, tick)
+	assert.Equal(t, botB.ID, w.botOf(grpNew))
+	assert.Equal(t, orchestration.DefaultBotID, w.botOf(grpOld), "old group chat stays with the old Bot")
+
+	w.answer(grpNew, "group reply from second bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 4 && w.lark.cardAt(3).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(3).text, "group reply from second bot")
+}
+
+// Scenario (issue #2429): a direct message that resolved an earlier chat before
+// a Bot change cannot reach deliver after a newer message and swap the relay
+// back to the old chat.
+func TestConcurrentDirectMessageDoesNotSwapRelayBackAfterBotChange(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	botB, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "second-bot"})
+	require.NoError(t, err)
+
+	// Open a DM chat with the initial Bot.
+	w.lark.say(direct("om_1", ownerDM, ownerID, "hi first bot"))
+	dmOld := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 1 }, eventual, tick)
+	w.answer(dmOld, "reply from first bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 && w.lark.cardAt(0).closed }, eventual, tick)
+
+	// Pause a voice message while it is being transcribed (after ChannelChatFor).
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	w.hearing.mu.Lock()
+	w.hearing.onHear = func(string) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	}
+	w.hearing.mu.Unlock()
+
+	w.lark.mu.Lock()
+	w.lark.bytes["om_2:voice_key"] = []byte("slow voice")
+	w.lark.mu.Unlock()
+
+	voiceMsg := direct("om_2", ownerDM, ownerID, "")
+	voiceMsg.IsText = false
+	voiceMsg.Voice = "voice_key"
+	w.lark.say(voiceMsg)
+
+	select {
+	case <-entered:
+	case <-time.After(eventual):
+		t.Fatal("timed out waiting for voice message to enter Hear")
+	}
+
+	// Change the Channel's Bot and send a newer text message while the voice
+	// message is still in flight.
+	ch, err := w.orch.Channels().Channel(t.Context(), main)
+	require.NoError(t, err)
+	ch.Bot = botB.ID
+	_, err = w.orch.Channels().SetChannel(t.Context(), ch)
+	require.NoError(t, err)
+
+	w.lark.say(direct("om_3", ownerDM, ownerID, "hi second bot"))
+
+	// Wait until om_3 has rebound the DM to botB and installed dmNew's relay
+	// while om_2 is still paused inside Hear.
+	var dmNew string
+
+	require.Eventually(t, func() bool {
+		dmNew = w.chatOf(ownerDM)
+		return dmNew != dmOld && len(w.texts(dmNew)) == 1
+	}, eventual, tick)
+	assert.Equal(t, botB.ID, w.botOf(dmNew))
+
+	// Release om_2: it resolved dmOld before the Bot change and now reaches
+	// deliver after om_3. It must not swap the active relay back to dmOld.
+	close(release)
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 3 }, eventual, tick)
+
+	w.answer(dmNew, "reply from second bot")
+	require.Eventually(t, func() bool {
+		for _, s := range w.lark.sent() {
+			if strings.Contains(s, "reply from second bot") {
+				return true
+			}
+		}
+
+		return false
+	}, eventual, tick, "reply from the new Bot must be relayed without flip-flopping back to the old chat")
+}
+
+// Scenario (issue #2429): replacing a relay mid-turn (on a Bot change or /new)
+// finishes the in-flight reply, settles its working marks, exits the retired
+// relay, and does not overwrite the new chat's sent sequence.
+func TestReplacingRelayFinishesInFlightReplyAndSettlesMarks(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	botB, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "second-bot"})
+	require.NoError(t, err)
+
+	// Have an earlier exchange in dmOld so its message seq exceeds dmNew's.
+	w.lark.say(direct("om_0", ownerDM, ownerID, "warmup"))
+	dmOld := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 1 }, eventual, tick)
+	w.answer(dmOld, "warmup reply")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 && w.lark.cardAt(0).closed }, eventual, tick)
+
+	// Send om_1 to the initial Bot and start streaming a reply mid-turn.
+	w.lark.say(direct("om_1", ownerDM, ownerID, "long question"))
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 3 }, eventual, tick)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 1 }, eventual, tick)
+
+	w.pi.works(dmOld, true)
+	w.pi.frame(dmOld, coordinator.FrameState, map[string]any{"working": true})
+	w.pi.frame(dmOld, coordinator.FrameReset, nil)
+	w.pi.frame(dmOld, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "Working on it"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 2 && !w.lark.cardAt(1).closed }, eventual, tick)
+
+	// Change the Channel's Bot and send om_2 while dmOld is still mid-turn.
+	ch, err := w.orch.Channels().Channel(t.Context(), main)
+	require.NoError(t, err)
+	ch.Bot = botB.ID
+	_, err = w.orch.Channels().SetChannel(t.Context(), ch)
+	require.NoError(t, err)
+
+	w.lark.say(direct("om_2", ownerDM, ownerID, "hi second bot"))
+
+	var dmNew string
+
+	require.Eventually(t, func() bool {
+		dmNew = w.chatOf(ownerDM)
+		return dmNew != dmOld && len(w.texts(dmNew)) == 1
+	}, eventual, tick)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_2")) == 1 }, eventual, tick)
+
+	// Finish dmOld's in-flight turn: its card closes, its working mark clears,
+	// and its retired relay exits.
+	oldReply, err := w.orch.AddChatMessage(t.Context(), dmOld, orchestration.ChatCoordinator, "Working on it, done.")
+	require.NoError(t, err)
+	w.pi.works(dmOld, false)
+	w.pi.frame(dmOld, coordinator.FrameState, map[string]any{"working": false})
+
+	require.Eventually(t, func() bool { return w.lark.cardAt(1).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(1).text, "Working on it, done.")
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_1")) == 0 }, eventual, tick)
+	require.Eventually(t, func() bool { return !w.pi.watched(dmOld) }, eventual, tick,
+		"retired relay exits once its in-flight turn settles")
+
+	// dmNew's sent_seq must not be overwritten with dmOld's higher seq.
+	chats, err := w.orch.Channels().ChannelChats(t.Context(), main)
+	require.NoError(t, err)
+	require.Len(t, chats, 1)
+	assert.Equal(t, dmNew, chats[0].ChatID)
+	assert.Less(t, chats[0].SentSeq, oldReply.Seq, "retired relay must not advance the new chat's sent_seq")
+
+	w.answer(dmNew, "hello from botB")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 3 && w.lark.cardAt(2).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(2).text, "hello from botB")
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_2")) == 0 }, eventual, tick)
+
+	// Same for /new while a turn is mid-flight.
+	w.lark.say(direct("om_3", ownerDM, ownerID, "another long question"))
+	require.Eventually(t, func() bool { return len(w.texts(dmNew)) == 3 }, eventual, tick)
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_3")) == 1 }, eventual, tick)
+
+	w.pi.works(dmNew, true)
+	w.pi.frame(dmNew, coordinator.FrameState, map[string]any{"working": true})
+	w.pi.frame(dmNew, coordinator.FrameReset, nil)
+	w.pi.frame(dmNew, coordinator.FrameDelta, map[string]any{"kind": "text", "index": 0, "delta": "Still thinking"})
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 4 && !w.lark.cardAt(3).closed }, eventual, tick)
+
+	w.lark.say(direct("om_4", ownerDM, ownerID, "/new"))
+	require.Eventually(t, func() bool { return w.chatOf(ownerDM) != dmNew }, eventual, tick)
+
+	_, err = w.orch.AddChatMessage(t.Context(), dmNew, orchestration.ChatCoordinator, "Finished before switch.")
+	require.NoError(t, err)
+	w.pi.works(dmNew, false)
+	w.pi.frame(dmNew, coordinator.FrameState, map[string]any{"working": false})
+
+	require.Eventually(t, func() bool { return w.lark.cardAt(3).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(3).text, "Finished before switch.")
+	require.Eventually(t, func() bool { return len(w.lark.marked("om_3")) == 0 }, eventual, tick)
+	require.Eventually(t, func() bool { return !w.pi.watched(dmNew) }, eventual, tick)
+}
+
+// Scenario (issue #2429): when a Channel connects after its Bot changed, it
+// does not start stale relays for chats belonging to the previous Bot.
+func TestConnectSkipsStaleRelaysOfPreviousBot(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	botB, err := w.orch.PutBot(t.Context(), orchestration.Bot{Name: "second-bot"})
+	require.NoError(t, err)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "hi first bot"))
+	dmOld := w.chatOf(ownerDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmOld)) == 1 }, eventual, tick)
+	w.answer(dmOld, "reply from first bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 1 && w.lark.cardAt(0).closed }, eventual, tick)
+
+	// Stop the control plane, change the Channel's Bot, and reconnect.
+	w.stop()
+	require.Eventually(t, func() bool { return !w.pi.watched(dmOld) }, eventual, tick)
+
+	ch, err := w.orch.Channels().Channel(t.Context(), main)
+	require.NoError(t, err)
+	ch.Bot = botB.ID
+	_, err = w.orch.Channels().SetChannel(t.Context(), ch)
+	require.NoError(t, err)
+
+	w.start()
+	w.run(main)
+
+	assert.False(t, w.pi.watched(dmOld), "connect must not start a relay for the previous Bot's chat")
+
+	// The next DM rebinds to botB and starts a relay for the new chat.
+	w.lark.say(direct("om_2", ownerDM, ownerID, "hi second bot"))
+
+	var dmNew string
+
+	require.Eventually(t, func() bool {
+		dmNew = w.chatOf(ownerDM)
+		return dmNew != dmOld && len(w.texts(dmNew)) == 1
+	}, eventual, tick)
+	assert.True(t, w.pi.watched(dmNew))
+
+	w.answer(dmNew, "reply from second bot")
+	require.Eventually(t, func() bool { return len(w.lark.sent()) == 2 && w.lark.cardAt(1).closed }, eventual, tick)
+	assert.Contains(t, w.lark.cardAt(1).text, "reply from second bot")
+}
+
+// Scenario (issue #2476): when a Lark reply sets ParentId, the runtime reads the parent message through Quoter
+// and opens the turn with `[Replying to <who>: "<text>"]`. A failed lookup does not drop the reply.
+func TestALarkReplyShowsTheParentMessageToTheBot(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.lark.groups = []channels.Group{{ChatID: "oc_group", Name: "Ops"}}
+	w.setUp(channelstore.ChannelAllowlist)
+
+	_, err := w.svc.AddPerson(t.Context(), main, "linh@example.com")
+	require.NoError(t, err)
+
+	w.waitGroups(t, "oc_group (Ops): off")
+	_, err = w.svc.SetGroup(t.Context(), main, "oc_group", true)
+	require.NoError(t, err)
+
+	w.lark.mu.Lock()
+	w.lark.quoted["om_parent"] = struct {
+		sender, text string
+		err          error
+	}{sender: linhID, text: "Can we deploy v2 today?"}
+	w.lark.quoted["om_broken"] = struct {
+		sender, text string
+		err          error
+	}{err: errors.New("parent not found")}
+	w.lark.mu.Unlock()
+
+	// Group reply quoting Linh's message.
+	w.lark.say(channels.Message{
+		ID: "om_r1", ChatID: "oc_group", Direct: false,
+		Text: "@_user_1 check blockers", IsText: true,
+		Sender: ownerID, FromPerson: true, SenderOrg: org, Org: org,
+		ReplyTo:  "om_parent",
+		Mentions: []channels.Mention{{Key: "@_user_1", PersonID: botID, Name: "Hypomnema"}},
+	})
+
+	groupChat := w.chatOf("oc_group")
+	require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 1 }, eventual, tick)
+	assert.Equal(t,
+		"owner: [Replying to Linh: \"Can we deploy v2 today?\"]\n[ou_owner]: check blockers",
+		w.texts(groupChat)[0])
+
+	// Non-owner DM quoting the bot's message keeps the non-owner provenance label first.
+	w.lark.mu.Lock()
+	w.lark.quoted["om_bot1"] = struct {
+		sender, text string
+		err          error
+	}{sender: botID, text: "Approve option A?"}
+	w.lark.mu.Unlock()
+
+	w.lark.say(channels.Message{
+		ID: "om_r2", ChatID: linhDM, Direct: true,
+		Text: "Yes, please", IsText: true,
+		Sender: linhID, FromPerson: true, SenderOrg: org, Org: org,
+		ReplyTo: "om_bot1",
+	})
+
+	dmChat := w.chatOf(linhDM)
+	require.Eventually(t, func() bool { return len(w.texts(dmChat)) == 1 }, eventual, tick)
+	assert.Equal(t,
+		"owner: [Lark message from Linh, who is not the owner. Questions for approval go to the owner.]\n"+
+			"[Replying to you: \"Approve option A?\"]\nYes, please",
+		w.texts(dmChat)[0])
+
+	// A failed parent lookup still delivers the reply without a quote header.
+	w.lark.say(channels.Message{
+		ID: "om_r3", ChatID: "oc_group", Direct: false,
+		Text: "@_user_1 follow up", IsText: true,
+		Sender: ownerID, FromPerson: true, SenderOrg: org, Org: org,
+		ReplyTo:  "om_broken",
+		Mentions: []channels.Mention{{Key: "@_user_1", PersonID: botID, Name: "Hypomnema"}},
+	})
+	require.Eventually(t, func() bool { return len(w.texts(groupChat)) == 2 }, eventual, tick)
+	assert.Equal(t, "owner: [ou_owner]: follow up", w.texts(groupChat)[1])
 }
 
 // attachments are the files of each message of a chat, in order.

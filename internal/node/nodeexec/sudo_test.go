@@ -84,7 +84,11 @@ func TestTheSudoHelperIsWrittenWhileNoForkStarts(t *testing.T) {
 	select {
 	case err := <-written:
 		syscall.ForkLock.Unlock()
-		t.Fatalf("the helper was written while a fork could start (err %v)", err)
+		if err != nil {
+			t.Fatalf("newAskpass failed while fork lock was held: %v", err)
+		}
+
+		t.Fatal("the helper was written while a fork could start")
 	case <-time.After(200 * time.Millisecond):
 	}
 

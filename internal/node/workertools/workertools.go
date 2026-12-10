@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +38,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/toolsmcp"
 )
@@ -292,11 +295,10 @@ func (s *server) publishBranch(ctx context.Context) (any, error) {
 	poll := time.NewTicker(s.poll)
 	defer poll.Stop()
 	for {
+		// A read that fails (the reply being renamed into place on Windows)
+		// is tried again on the next poll.
 		result, done, err := bridge.Published(s.dir, id)
-		if err != nil {
-			return nil, err
-		}
-		if done {
+		if err == nil && done {
 			return toolsmcp.Text(result.Message, result.Failed), nil
 		}
 		select {
@@ -649,9 +651,17 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 		case <-ctx.Done():
 			if held {
 				// For native agy workers (issue #2058), agy canceling the MCP call itself (the 5 s cancel
-				// margin before its 180 s limit) must not withdraw the question: leave it open for late
-				// delivery unless the Dispatch itself already withdrew it.
-				return s.detachAsk(seq), nil
+				// margin before its 180 s limit) must not withdraw the question: detach it unconditionally
+				// (unless the Dispatch itself already withdrew it) even if an answer or refusal just landed,
+				// because agy has already canceled this call and will discard its reply; late delivery then
+				// picks it up on the next session/prompt (issue #2137).
+				if bridge.Withdrawn(s.dir, seq) {
+					return toolsmcp.Text("The question was withdrawn.", true), nil
+				}
+
+				_ = bridge.Detach(s.dir, seq)
+
+				return toolsmcp.Text(deferredAskResult(s.dir, seq), false), nil
 			}
 
 			// The node never sends a withdrawn question, and takes one still queued out of its outbox (issue
@@ -668,9 +678,9 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 	}
 }
 
-// detachAsk settles a held agy ask call at the hold limit or on client cancellation: if an answer, refusal, or
-// Dispatch withdrawal landed at the boundary it returns that; otherwise it marks the question detached without
-// withdrawing it so the runner delivers the answer in the next session/prompt (issue #2058; omp host.ts:56-58,629).
+// detachAsk settles a held agy ask call at the hold limit: if an answer, refusal, or Dispatch withdrawal landed at
+// the boundary it returns that; otherwise it marks the question detached without withdrawing it so the runner
+// delivers the answer in the next session/prompt (issue #2058; omp host.ts:56-58,629).
 func (s *server) detachAsk(seq int) map[string]any {
 	if bridge.Withdrawn(s.dir, seq) {
 		return toolsmcp.Text("The question was withdrawn.", true)
@@ -721,11 +731,63 @@ func (s *server) finish(raw json.RawMessage) (map[string]any, error) {
 		return nil, err
 	}
 
+	if missing := requestsOutOfEvidence(final); len(missing) > 0 {
+		return nil, fmt.Errorf("finish refused, nothing was recorded: the summary names %s, not in the evidence. "+
+			"The control plane follows and reviews only the pull requests the evidence names: put each pull or "+
+			"merge request you opened or pushed to in the evidence (kind pull_request), and remove or reword a "+
+			"link you only mention; then call finish again", strings.Join(missing, ", "))
+	}
+
 	if err := bridge.Finish(s.dir, final); err != nil {
 		return nil, fmt.Errorf("recording the final report: %w", err)
 	}
 
 	return toolsmcp.Text("Recorded. End your turn now, without calling more tools.", false), nil
+}
+
+// requestURL is a URL in a summary, as the control plane read them (orchestration's reviewURL).
+var requestURL = regexp.MustCompile(`https://[^\s<>\x60"'\[\]()*]+`)
+
+// requestsOutOfEvidence lists the pull and merge request URLs final's summary names that its evidence does not:
+// the control plane follows only those of the evidence, not a sentence of the summary (issue #1168), so one named
+// only there would never be followed or reviewed (issue #2278). The node does not know which hosts the control plane
+// has, so a URL is a request when either kind's adapter reads it as one.
+func requestsOutOfEvidence(final bridge.Final) []string {
+	parse := func(ref string) (githost.Request, bool) {
+		for _, kind := range []githost.Kind{githost.GitHub, githost.GitLab} {
+			r, ok := githost.ParseRequest(ref, func(string) (githost.Kind, bool) { return kind, true })
+			if ok {
+				r.Repo.Host, r.Repo.Path = strings.ToLower(r.Repo.Host), strings.ToLower(r.Repo.Path)
+
+				return r, true
+			}
+		}
+
+		return githost.Request{}, false
+	}
+
+	var named []githost.Request
+
+	for _, e := range final.Evidence {
+		if e.Kind != "pull_request" && e.Kind != "merge_request" {
+			continue
+		}
+
+		if r, ok := parse(e.Ref); ok {
+			named = append(named, r)
+		}
+	}
+
+	var missing []string
+
+	for _, ref := range requestURL.FindAllString(final.Summary, -1) {
+		ref = strings.TrimRight(ref, ".,;:!?")
+		if r, ok := parse(ref); ok && !slices.Contains(named, r) && !slices.Contains(missing, ref) {
+			missing = append(missing, ref)
+		}
+	}
+
+	return missing
 }
 
 // ParseFinish validates the finish tool arguments for delivery or recovery;

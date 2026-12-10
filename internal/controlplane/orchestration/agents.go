@@ -234,6 +234,9 @@ type AgentSession struct {
 	// OwnerReadOnly says the Bot whose Run it is only reads the owner's own accounts (Bot.OwnerAccounts, issue
 	// #1023): its workers only read his Google too.
 	OwnerReadOnly bool
+	// ReadOnly says its Task reviews a fork's pull request (Task.ReadOnly, issue #2262): it reads no secret and no
+	// Connection's token, which could write where its read-only GitHub token cannot.
+	ReadOnly bool
 }
 
 // AddAgentSession makes a Dispatch's key and returns it once; only its hash
@@ -299,7 +302,7 @@ func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSessi
 		}
 	}
 
-	byCoordinator, bot, err := s.runOrigin(ctx, row.DispatchID)
+	byCoordinator, bot, readOnly, err := s.runOrigin(ctx, row.DispatchID)
 	if err != nil {
 		return AgentSession{}, err
 	}
@@ -309,7 +312,9 @@ func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSessi
 		uses = strings.Split(row.Uses, ",")
 	}
 
-	session := AgentSession{ID: row.ID, DispatchID: row.DispatchID, Uses: uses, ByCoordinator: byCoordinator}
+	session := AgentSession{
+		ID: row.ID, DispatchID: row.DispatchID, Uses: uses, ByCoordinator: byCoordinator, ReadOnly: readOnly,
+	}
 
 	if bot != "" {
 		b, found, err := botIfAny(ctx, s.read(), bot)
@@ -338,45 +343,46 @@ func (s *Service) AgentSessionOf(ctx context.Context, secret string) (AgentSessi
 func (a AgentSession) May(c Connection) bool {
 	use := Use(c.Integration, c.Label)
 
-	return !c.User() && slices.Contains(a.Uses, use) && (!a.ByCoordinator || c.Chats || c.Workers) &&
+	return !a.ReadOnly && !c.User() && slices.Contains(a.Uses, use) && (!a.ByCoordinator || c.Chats || c.Workers) &&
 		!slices.Contains(a.Scoped, use)
 }
 
 // runOrigin reports whether a Dispatch's Run was created by a coordinator,
-// and the Bot whose Run it is, if any. It is read when asked, not kept with
-// the key. A Dispatch or a Run that is gone answers by a coordinator: the
-// stricter of the two.
-func (s *Service) runOrigin(ctx context.Context, dispatchID string) (byCoordinator bool, bot string, err error) {
+// the Bot whose Run it is, if any, and whether its Task is read-only. It is
+// read when asked, not kept with the key. A Dispatch or a Run that is gone
+// answers by a coordinator: the stricter of the two.
+func (s *Service) runOrigin(ctx context.Context, dispatchID string,
+) (byCoordinator bool, bot string, readOnly bool, err error) {
 	q := s.read()
 
 	dispatch, err := q.GetDispatch(ctx, dispatchID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return true, "", nil
+		return true, "", false, nil
 	}
 
 	if err != nil {
-		return false, "", fmt.Errorf("reading dispatch %s: %w", dispatchID, err)
+		return false, "", false, fmt.Errorf("reading dispatch %s: %w", dispatchID, err)
 	}
 
 	task, err := q.GetTask(ctx, dispatch.TaskID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return true, "", nil
+		return true, "", false, nil
 	}
 
 	if err != nil {
-		return false, "", fmt.Errorf("reading task %s: %w", dispatch.TaskID, err)
+		return false, "", false, fmt.Errorf("reading task %s: %w", dispatch.TaskID, err)
 	}
 
 	run, err := q.GetRun(ctx, task.RunID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return true, "", nil
+		return true, "", false, nil
 	}
 
 	if err != nil {
-		return false, "", fmt.Errorf("reading run %s: %w", task.RunID, err)
+		return false, "", false, fmt.Errorf("reading run %s: %w", task.RunID, err)
 	}
 
-	return run.CoordinatorTokenID.Valid, run.BotID.String, nil
+	return run.CoordinatorTokenID.Valid, run.BotID.String, task.ReadOnly == 1, nil
 }
 
 // RevokeAgentSessions stops every key of a Dispatch that settled from working;

@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -51,6 +53,8 @@ type agyNodes struct {
 	script func(node string, req nodeproto.AgyRequest) []nodeproto.AgyEvent
 	// hold, when set, keeps each turn's first event until it is closed.
 	hold chan struct{}
+	// onNext, when set, runs before returning event index read (0-based).
+	onNext func(read int)
 
 	opened   map[string]int
 	requests []nodeproto.AgyRequest
@@ -138,6 +142,13 @@ func (s *agyStream) Next(ctx context.Context) (nodeproto.AgyEvent, error) {
 		case <-ctx.Done():
 			return nodeproto.AgyEvent{}, ctx.Err()
 		}
+	}
+
+	s.nodes.mu.Lock()
+	onNext := s.nodes.onNext
+	s.nodes.mu.Unlock()
+	if onNext != nil {
+		onNext(s.read)
 	}
 
 	if s.read >= len(s.events) {
@@ -544,8 +555,8 @@ func TestAnAgyQuotaNoticeIsA429AndTheModelWaits(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, u.Status)
 }
 
-// Scenario: Google banned the account. The account is taken out of use with the ban's words, as the direct path
-// does with TOS_VIOLATION; the only account resting, the client gets the gateway's own 429 (#1794).
+// Scenario: Google banned the account. The account is turned off until the owner turns it on, with agy's own words,
+// as the direct path does with TOS_VIOLATION (issue #2401); the only account off, the client gets its 503.
 func TestAnAgyBanTakesTheAccountOutOfUse(t *testing.T) {
 	t.Parallel()
 
@@ -555,13 +566,15 @@ func TestAnAgyBanTakesTheAccountOutOfUse(t *testing.T) {
 	g, _ := newAgyGateway(t, nodes, account)
 
 	status, _, body := g.call(t, g.key, askFlash+`}`)
-	assert.Equal(t, http.StatusTooManyRequests, status, body)
-	assert.NotContains(t, body, "data:")
+	assert.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Contains(t, body, "account_suspended")
 
-	until, reason := account.parked()
-	assert.WithinDuration(t, time.Now().Add(24*time.Hour), until, time.Minute)
-	assert.Contains(t, reason, "suspended by Google")
-	assert.Equal(t, modelgateway.CoolingAuth, account.lastCode())
+	off, reasons := account.accountsRefused()
+	assert.Equal(t, []string{"acc_1"}, off)
+	require.Len(t, reasons, 1)
+	assert.Contains(t, reasons[0], "disabled in this account for violation of Terms of Service", "agy's own words")
+	until, _ := account.parked()
+	assert.True(t, until.IsZero(), "nothing rests it for a time: it is off")
 }
 
 // Scenario: agy refuses the account's token. The gateway refreshes it once and sends the turn again with the fresh
@@ -617,6 +630,31 @@ func TestAnAgyRefusalRestsNothing(t *testing.T) {
 
 	status, _, body := g.call(t, g.key, askFlash+`}`)
 	assert.Equal(t, http.StatusBadRequest, status, body)
+
+	until, _ := account.parked()
+	assert.True(t, until.IsZero())
+}
+
+// Scenario (issue #2277): the node refuses a folded prompt agy would cut. The client gets the gateway's
+// context_overflow, in words its overflow compaction reads, and nothing of the account rests.
+func TestAnAgyPromptOverTheCapIsAContextOverflow(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_a", "nod_b"}, script: answers(failed(nodeproto.AgyErrContextOverflow,
+		"the prompt is too long: the folded prompt is 200549 bytes and exceeds the context window agy keeps whole"))}
+	account := &agyAccount{}
+	g, _ := newAgyGateway(t, nodes, account)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	require.Equal(t, http.StatusBadRequest, status, body)
+
+	var got struct {
+		Error struct{ Code, Message string } `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &got), body)
+	assert.Equal(t, "context_overflow", got.Error.Code)
+	assert.True(t, contextwindow.Exceeded(got.Error.Message), got.Error.Message)
+	assert.Equal(t, 1, nodes.count("nod_a")+nodes.count("nod_b"), "another node would cut it too")
 
 	until, _ := account.parked()
 	assert.True(t, until.IsZero())
@@ -1193,4 +1231,106 @@ func TestReview2069ToolTextBoundaries(t *testing.T) {
 		assert.Equal(t, baseText, gotText)
 		assert.Equal(t, []string{dataURL}, gotImgs)
 	})
+}
+
+// Scenario (issue #2277): a node keeps an agy session per conversation, so the gateway names the conversation (its
+// chat session, here the client's prompt_cache_key) in the request and sends its next turn back to the node that
+// served it, though another node is now freer.
+func TestAConversationsTurnsGoToTheNodeThatKeepsItsSession(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_b"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	status, _, body := g.call(t, g.key, askFlash+`,"prompt_cache_key":"chat-1"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "chat-1", nodes.lastRequest(t).Session)
+
+	nodes.mu.Lock()
+	nodes.nodes = []string{"nod_a", "nod_b"}
+	nodes.mu.Unlock()
+
+	status, _, body = g.call(t, g.key, askFlash+`,"prompt_cache_key":"chat-1"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, nodes.count("nod_b"), "the conversation's node")
+	assert.Equal(t, 0, nodes.count("nod_a"))
+
+	status, _, body = g.call(t, g.key, askFlash+`}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, nodes.count("nod_a"), "another conversation goes to the freer node")
+	assert.True(t, strings.HasPrefix(nodes.lastRequest(t).Session, "key:"),
+		"without a key of the client's, the conversation is the gateway key's: %q", nodes.lastRequest(t).Session)
+}
+
+// Scenario (issue #2329): a Claude Messages client's X-Claude-Code-Session-Id is forwarded to agy so its turns stay
+// on the same conversation and node.
+func TestAMessagesClientForwardsItsSessionToAgy(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{nodes: []string{"nod_b"}, script: answers(helloTurn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+	reqBody := `{"model":"flash","max_tokens":100,"messages":[{"role":"user","content":"hi"}]}`
+
+	status, _, body := g.send(t, "/v1/messages", reqBody,
+		"Authorization", "Bearer "+g.key,
+		"X-Claude-Code-Session-Id", "claude-sess-1")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "claude-sess-1", nodes.lastRequest(t).Session)
+
+	nodes.mu.Lock()
+	nodes.nodes = []string{"nod_a", "nod_b"}
+	nodes.mu.Unlock()
+
+	status, _, body = g.send(t, "/v1/messages", reqBody,
+		"Authorization", "Bearer "+g.key,
+		"X-Claude-Code-Session-Id", "claude-sess-1")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, nodes.count("nod_b"), "the same Claude session stays on its node")
+	assert.Equal(t, 0, nodes.count("nod_a"))
+
+	status, _, body = g.send(t, "/v1/messages", reqBody,
+		"Authorization", "Bearer "+g.key,
+		"X-Claude-Code-Session-Id", "claude-sess-2")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "claude-sess-2", nodes.lastRequest(t).Session)
+	assert.Equal(t, 1, nodes.count("nod_a"), "another Claude session goes to the freer node")
+}
+
+// Scenario (issue #2329): a turn that streams longer than agy's idle TTL refreshes node affinity on completion, so
+// the next turn still returns to the node holding the warm worker and its session.
+func TestALongAgyTurnRefreshesNodeAffinityAtCompletion(t *testing.T) {
+	t.Parallel()
+
+	clock := newTestClock()
+	var advanced atomic.Bool
+	nodes := &agyNodes{
+		nodes:  []string{"nod_b"},
+		script: answers(helloTurn...),
+		onNext: func(read int) {
+			if read == 1 && advanced.CompareAndSwap(false, true) {
+				clock.Advance(6 * time.Minute)
+			}
+		},
+	}
+	backend, _ := cloudCode(t, stream(geminiEvents...))
+	g := newClockedAntigravityGateway(t, clock, backend, modelgateway.Config{
+		Subscriptions: &agyAccount{},
+		Agy:           nodes,
+	})
+
+	status, _, body := g.call(t, g.key, askFlash+`,"stream":true,"prompt_cache_key":"chat-long"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.True(t, advanced.Load())
+
+	nodes.mu.Lock()
+	nodes.nodes = []string{"nod_a", "nod_b"}
+	nodes.mu.Unlock()
+
+	// One minute after turn completion (7 minutes after first event): worker is still warm on nod_b.
+	clock.Advance(time.Minute)
+
+	status, _, body = g.call(t, g.key, askFlash+`,"prompt_cache_key":"chat-long"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, nodes.count("nod_b"), "affinity was refreshed at turn completion")
+	assert.Equal(t, 0, nodes.count("nod_a"))
 }

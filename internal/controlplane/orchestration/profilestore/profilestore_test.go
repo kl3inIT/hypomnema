@@ -502,3 +502,49 @@ func TestAHiddenModelStaysHiddenUntilShown(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, hidden(), "a provider made again under the name starts with nothing hidden")
 }
+
+// Scenario (issue #2405): the owner marks a self-hosted provider free. The mark stays while its YAML is applied again
+// and its vendor's list read again, the provider list says it, and unmarking it takes it off. An unknown provider is
+// not found; a provider removed takes its mark with it.
+func TestAProviderMarkedFreeStaysFreeUntilUnmarked(t *testing.T) {
+	t.Parallel()
+
+	s := newStore(t)
+	ctx := t.Context()
+
+	const gpu = "name: gpu\nkind: openai_compatible\nbase_url: https://gpu.example/v1\nmodels: [qwen3-4b]\n"
+
+	p, err := s.ApplyProvider(ctx, "", gpu)
+	require.NoError(t, err)
+	assert.False(t, p.Free, "a provider starts priced")
+
+	p, err = s.SetFree(ctx, "gpu", true)
+	require.NoError(t, err)
+	assert.True(t, p.Free)
+
+	_, err = s.ApplyProvider(ctx, "", gpu)
+	require.NoError(t, err)
+	_, err = s.AddProviderModels(ctx, "gpu", []string{"qwen3-8b"})
+	require.NoError(t, err)
+
+	listed, err := s.ListProviders(ctx)
+	require.NoError(t, err)
+
+	for _, l := range listed {
+		assert.Equal(t, l.Name == "gpu", l.Free, l.Name)
+	}
+
+	p, err = s.SetFree(ctx, "gpu", false)
+	require.NoError(t, err)
+	assert.False(t, p.Free)
+
+	_, err = s.SetFree(ctx, "nobody", true)
+	require.ErrorIs(t, err, storeerr.ErrNotFound)
+
+	_, err = s.SetFree(ctx, "gpu", true)
+	require.NoError(t, err)
+	require.NoError(t, s.DeleteProvider(ctx, "gpu"))
+	p, err = s.ApplyProvider(ctx, "", gpu)
+	require.NoError(t, err)
+	assert.False(t, p.Free, "a provider made again under the name starts priced")
+}

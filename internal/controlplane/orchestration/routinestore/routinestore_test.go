@@ -3,6 +3,8 @@ package routinestore_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,7 +129,15 @@ func TestTheOwnersListOfDestinations(t *testing.T) {
 		assert.True(t, list.None(), none)
 	}
 
-	for _, bad := range []string{"none," + wa, "telegram:main:1", "zalo:main:", "zalo::1", "whatsapp:main:a b"} {
+	// A Zalo Channel of the Routine's Bot is named by the Channel's name (issue #2267).
+	zc := "zalo-channel:support:zgr-0000000000000001"
+	list, err = routinestore.ParseDestinations(zc, za)
+	require.NoError(t, err)
+	assert.Equal(t, []string{zc, za}, list.Strings())
+
+	for _, bad := range []string{
+		"none," + wa, "telegram:main:1", "zalo:main:", "zalo::1", "whatsapp:main:a b", "zalo-channel::zgr-1",
+	} {
 		_, err = routinestore.ParseDestinations(bad)
 		require.ErrorIs(t, err, orchestration.ErrInvalid, bad)
 	}
@@ -153,4 +163,75 @@ func TestTheOwnersListOfDestinations(t *testing.T) {
 
 	assert.Equal(t, routinestore.DeliveryUnknown, routinestore.DeliveryOfAll(d("")), "a send that never ended")
 	assert.Empty(t, routinestore.DeliveryOfAll(nil))
+}
+
+// Scenario (issue #2271): when every destination shares the same refusal (e.g. script changed after approval across
+// 30 destinations), DeliveryLines writes the shared reason once before listing each destination so long lists stay
+// compact and never get truncated; single-destination and mixed-outcome lists keep per-destination reasons.
+func TestDeliveryLinesDeduplicatesSharedError(t *testing.T) {
+	t.Parallel()
+
+	dests := make([]string, 30)
+	deliveries := make([]routinestore.Delivery, 30)
+	for i := range 30 {
+		dests[i] = fmt.Sprintf("zalo:main:7000000000000000%03d", i+1)
+	}
+	sharedErr := "the routine changed since the owner set where it delivers; he approves it again with " +
+		"`hypomnema routines set daily-stats --bot bot_1 --deliver " + strings.Join(dests, ",") +
+		"`, or stops it with --deliver none"
+	for i, to := range dests {
+		deliveries[i] = routinestore.Delivery{
+			To:       to,
+			Delivery: routinestore.DeliveryNotDelivered,
+			Error:    sharedErr,
+		}
+	}
+
+	got := routinestore.DeliveryLines(deliveries)
+	assert.Equal(t, 1, strings.Count(got, "the routine changed since the owner set where it delivers"),
+		"shared refusal should be written once")
+	for _, to := range dests {
+		assert.Contains(t, got, "- "+to+": not delivered")
+	}
+
+	// Mixed outcomes keep per-destination reasons.
+	mixed := routinestore.DeliveryLines([]routinestore.Delivery{
+		{To: dests[0], Delivery: routinestore.DeliveryDelivered},
+		{To: dests[1], Delivery: routinestore.DeliveryNotDelivered, Error: "offline"},
+	})
+	assert.Equal(t, "- "+dests[0]+": delivered\n- "+dests[1]+": not delivered: offline", mixed)
+
+	// Single destination keeps its inline reason.
+	single := routinestore.DeliveryLines([]routinestore.Delivery{
+		{To: dests[0], Delivery: routinestore.DeliveryNotDelivered, Error: "offline"},
+	})
+	assert.Equal(t, "- "+dests[0]+": not delivered: offline", single)
+}
+
+func TestParseSecretNames(t *testing.T) {
+	t.Parallel()
+
+	got, err := routinestore.ParseSecretNames("shop-admin , google", "shop-admin", "stripe")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"shop-admin", "google", "stripe"}, got, "each name once, in the owner's order")
+
+	for _, empty := range [][]string{{"none"}, {" none "}, {}, {" "}, {" , "}} {
+		got, err = routinestore.ParseSecretNames(empty...)
+		require.NoError(t, err, empty)
+		assert.Empty(t, got, empty)
+	}
+
+	for _, bad := range [][]string{
+		{"none,shop-admin"},
+		{"shop-admin,none"},
+		{"none", "shop-admin"},
+		{"shop-admin", "none"},
+		{"none,none"},
+		{"none", "none"},
+		{"BadName"},
+		{"shop_admin"},
+	} {
+		_, err = routinestore.ParseSecretNames(bad...)
+		require.ErrorIs(t, err, orchestration.ErrInvalid, bad)
+	}
 }

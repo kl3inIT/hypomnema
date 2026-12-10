@@ -21,6 +21,17 @@ Routines, Inbox workflows, and media/meeting pipelines.
   the recent turns verbatim (`keepRecentTokens`), and writes its own summary if the hook throws or its request passes
   its 120-second deadline (OpenClaw's `compactWithSafetyTimeout`, Hermes's compression timeout), from the previous
   summary without the prefix.
+- **Cache-TTL tool-result pruning (no-LLM).** `deploy/coordinator/pi-tool-pruning.mts` (issue #2328) trims oversized old
+  `toolResult` text blocks on `pi`'s `context` event after the 1h prompt-cache TTL expires (OpenClaw `session-pruning`,
+  Hermes `context_compressor_prune.py`: 30% soft-trim / 50% hard-clear, 16k-token reclaim gate, last 3 assistant turns,
+  bootstrap reads, running turn and image blocks protected). Full originals are written fail-safely to
+  `<sessionDir>/pruned/` before stubbing, and active projections are persisted via `pi.appendEntry` so follow-up turns
+  and `pi` restarts replay identical prefixes.
+- **Pre-execution command guard.** `deploy/coordinator/pi-command-guard.mts` (issue #2338, refs #2212) hooks `pi`'s
+  `tool_call` for `bash`/`powershell` only and blocks catastrophic/out-of-cwd deletes (`rm -rf` on `/`, `~`, unguarded
+  `$VAR/*`, outside `cwd`, `find -delete`, `xargs rm -rf`, `rsync --delete`, `dd`/`mkfs`) and destructive git
+  (`push --force`/`--delete`/`--mirror`, `reset --hard`, `clean -f`, `-c alias.*`). Claude Code workers enforce the
+  same rules in-process via `internal/node/cmdguard` inside `permission` (`internal/node/claude/runner.go`).
 - **Scoped host launchers.** File browsing (`HYPOMNEMA_BOT_FILES_COMMAND`), deleted chat cleanup
   (`HYPOMNEMA_CHAT_RM_COMMAND`), background commands (`HYPOMNEMA_BACKGROUND_COMMAND`), and script Routines
   (`HYPOMNEMA_ROUTINE_COMMAND`) all cross the OS-user boundary via narrow `sudo -n -u coordinator` launchers. Never
@@ -42,14 +53,18 @@ Routines, Inbox workflows, and media/meeting pipelines.
 
 - **Shared runtime, pluggable transport.** `channels` owns allowlists, deduplication, group/mention rules, `/new` and
   `/stop` commands, reply streaming relays, and interactive question cards. Vendor transports live in subpackages behind
-  the `Channel` registry (`channels/lark` and `channels/whatsapp`; `.golangci.yml` `depguard` keeps Lark's SDK inside
+  the `Channel` registry (`channels/lark`, `channels/whatsapp` and `channels/zalo`; `.golangci.yml` `depguard` keeps Lark's SDK inside
   `channels/lark`). What a service cannot do is said by its `Capabilities`, not by checks of its kind: WhatsApp has no
   organization, so only Lark's direct messages are checked against one; only WhatsApp keeps a group's context
-  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`).
+  (`GroupContext`) and sends a card's choices as a numbered list (`TextChoices`). Zalo's Bot API lists no groups, so
+  the roster is not run (`Unlisted`); it has no quoting, so no question is sent through it (`Unquoted`); and a refused
+  direct message is told the sender's id (`SenderIDs`), which is how the owner learns his own.
 - **Closed by default.** A Channel refuses callers not on its allowlist. A public or untrusted channel never assigns
   work directly — it must pass through a Gate answered by the owner.
 - **Several Channels may bind to one Bot.** Each Channel maintains its own persistent connection and maps external DMs
-  or enabled groups to chats with its target Bot via `orchestration/channelstore`.
+  or enabled groups to chats with its target Bot via `orchestration/channelstore`. Changing a Channel's Bot starts a
+  new chat with the new Bot on the next DM or group message, replaces the mapping and relay, and leaves the old chat
+  as history of the old Bot (issue #2423).
 - **Settings are scoped by kind.** Every kind shares `channels.Service`, and each kind's API takes `Service.Of(kind)`:
   the Lark API never lists, changes or removes a WhatsApp Channel, and the reverse. A name is one Channel's across kinds.
 - **Groups: off, then mention or reply, else context.** A group is off until the owner switches it on. In one that is
@@ -67,7 +82,72 @@ Routines, Inbox workflows, and media/meeting pipelines.
   `whatsapp.db`, under its name or a hard link: a Channel never opens, changes or logs out the owner's session. A
   WhatsApp reply is sent once when it ends (no edits), a question is a plain message whose choices are numbered,
   answered by quoting it with a choice's number or label, or with words when it has none, and a linked-again device
-  is used from the next start.
+  is used from the next start. WhatsApp Channels also support mode `groups` (issue #2283): the owner is always
+  admitted; in a switched-on group, any current participant of that group is admitted, and by DM, any current
+  participant of any switched-on group of that Channel is admitted, checked at message time via `GetGroupInfo`
+  (matching number or LID via `messaging/whatsapp.GroupMembers`, stopping at the first match for DMs, refusing and
+  logging on read failure); Lark and Zalo keep refusing `groups`.
+- **A Zalo Channel is a bot of the Zalo Bot Platform (issue #2267), never the owner's Zalo.** `channels/zalo` calls
+  the Bot API with the bot's token, kept in the vault as `zalo-channel-<name>` and checked with `getMe` when set; the
+  token is in the API's address, so an error is cut to its cause and never carries it. With a public address
+  (`PublicURL`) updates come by webhook at `POST /api/v1/channels/zalo/events/<channel>`, which takes a delivery only
+  when its `X-Bot-Api-Secret-Token` equals, in constant time, the secret set with `setWebhook` at connect (401
+  otherwise, 404 for a Channel not listening); without one, `getUpdates` polls. A new Channel is on: with no owner
+  named it answers nobody and tells whoever writes their Zalo user id. Zalo posts a group's message only when it names
+  the bot or quotes one of its messages, and the update does not say which: a group shows, off, the first time one
+  comes; on, each is answered, the bot's name (`@` its display or account name) taken out of the question. Replies go
+  in 2,000-character blocks (`channels.Split`: paragraph, line, sentence) once when they end, and typing is shown with
+  `sendChatAction`. A JPEG, PNG or WebP image up to 10 MB is uploaded with `sendPhoto`; another file goes as text with
+  a link `GET /api/v1/channels/zalo/files/<token>`, held in memory for 24 hours (at most 64 files, 256 MiB), so it
+  needs the public address and a restart drops the links. Removing a Channel takes its webhook off at Zalo and closes
+  its connection (`channels.Closer`), so it can be set up again under its name.
+
+## A Bot asks another Bot (`orchestration/botasks.go`, `controlplane/botasks`, issue #2250)
+
+- **The tool.** `ask_bot(bot, question)` (`agentapi/botasks.go`) returns at once; the answer comes back to the asking
+  chat as a wake-up and the asking Bot ends its turn. It is listed only to a Bot's pi in its chat with the owner (no
+  Channel, Routine run, read run or work chat) and only with the Bots on its list (`bots.peers`: empty by default,
+  NULL for every Bot; only the owner changes it).
+- **The work chat.** One per (asking chat × asked Bot), marked `chats.consult = 1` for good, never the asked Bot's main
+  chat, hidden from the sidebar (`Chat.work`) and from `chat_search`, except that the asked Bot's main chat searches
+  and scrolls its own work chats (issue #2454; `ListConsultChatsOfBot`, `scopeOf` in `orchestration/chatsearch.go`):
+  not its other chats, not another Bot's main chat, and never the recall. A hit there is the asked Bot's own answer
+  (`where` says so); the asking Bot's question line is system text, never indexed (migration 00177), and shows only
+  when a hit is scrolled, its speaker the asking Bot by name (`askerOf`). The asked Bot only reads there
+  (`agenttool.ConsultAllows`, checked at listing, at call and in pi's `--consult` flags). While the ask is open the
+  owner's input is refused (`SendOwnerMessage`); Stop and compaction still work.
+- **The ask's end.** `botasks.Follower` settles a pending ask on events and once a minute, from the store: question
+  delivered, no undelivered input, no open turn, a `failed`/`stopped`/`cut` line or `last_turn_at` after the question's
+  delivery; at 60 minutes it aborts and fails the ask. `SettleBotAsk` is one guarded update of a pending row, then the
+  answer line (`<bot_answer>`, `wake_by 'bot'`) in the asking chat.
+- **What the owner sees (part 3).** Two lines are shown as the ask, joined to `bot_asks` when messages are listed
+  (`queries/chats.sql` `ListChatMessages`) and sent as `ChatMessage.bot_ask`: the **row** in the asking chat
+  (`bot_asks.row_seq`, written with the ask, `to_coordinator = 0` so pi is never given it) and the **question line**
+  in the work chat (`asked_seq`). The web draws both as `chat/bot-ask-row.tsx`: in the asking chat "Asked B: … ·
+  waiting / answered / failed" with a link that opens the work chat; in the work chat "A asks: …" with a link back.
+  The answer follows as a notice from its `display_text`. Both rows show the ask's state as it is now: the chat's
+  stream sends the line again, without an id, when the ask settles (`clientapi` `sendAskLines`, as `sendRevised` does
+  for an artifact) and the web replaces the one kept. Migration `00275_bot_ask_rows` rebuilt `bot_asks` without the
+  foreign key on `work_chat` (`from_chat` still cascades): every chat deletion path goes through `deleteChatTx`
+  (`orchestration/chats.go`, `orchestration/bots.go`), which calls `failAskOfDeletedChat` (`orchestration/botasks.go`)
+  to fail any open ask and detach `bot_asks` by setting `work_chat` to `''`, so the asking chat's row stays (as settled
+  or as failed) and its open stream is sent it without a link. `hypomnema chat` prints them as `· Asked B: … [state;
+  answered in chat <work chat>]` (in the work chat, `asked in chat <asking chat>`), and prints `display_text` for any
+  system line that has one.
+- **The asked Bot's main chat (issue #2454).** A new ask also writes one line, "A asked B: <question clipped>", in the
+  asked Bot's main chat (`bot_asks.notice_seq`, same insert as the row: `to_coordinator = 0`, so pi is never given it and
+  the Bot is not woken, the consult chat stays read-only and there is still one hop). It is joined and re-sent like the
+  row (`ListChatBotAskLines` and `ListChatMessages` reach it through the index `bot_asks (to_bot, notice_seq)`).
+  `chat_search`'s scroll (`ChatMessagesBefore`/`ChatMessagesFrom`) leaves out the control-plane wake-ups pi is never given
+  (`role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0`): the ask's row and notice, and
+  the run-transfer notice of `run_custody.go` in the source chat (the one in the target chat, `InsertRunAdoptionNotice`, has `to_coordinator = 1` and still shows). The shape is the filter, not a join on `bot_asks`, so a notice whose ask
+  was deleted stays hidden and another Bot's words never reach a chat with every tool. No line when the Bot has no main chat (it is not
+  made for the ask); the same pending question returns the open ask before any write, so there is no second line. The
+  web draws it as `bot-ask-row.tsx` with a link to the work chat and "Forward to the main chat", which puts the
+  question and, once answered, the answer in the composer through `ComposerPutContext`; sending it is the owner's
+  approval. `ChatBotAsk.answer` carries the answer or the reason of a failed ask.
+- **Limits.** One turn per ask; one open ask per (asking chat × asked Bot), the same question returns it; 4 open asks
+  per chat; 24 per chain (the asks since the chat's last input that is not an answer).
 
 ## Linked messaging accounts and Inbox
 
@@ -84,6 +164,23 @@ Routines, Inbox workflows, and media/meeting pipelines.
   under `coordinator` via `HYPOMNEMA_ROUTINE_COMMAND`.
 - **Claiming and grants.** `orchestration/routinestore` owns schedules, due-run claiming, pruning, and owner grants.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.
+- **External delivery.** A script Routine's owner-set destinations (`routinestore.Destination`) are the owner's
+  Connections (`whatsapp:<label>:<chat id>`, `zalo:<label>:<group id>`), each judged by the service proxy, or a Zalo
+  Channel of the Routine's own Bot (`zalo-channel:<channel>:<chat>`, issue #2267), posted by `channels.Channels.Post`
+  without the proxy: the bot is the Bot's account, not the owner's, and his list is the approval. Each delivers output
+  (and at most one `MEDIA:` file) without retrying. A `not_delivered` or `unknown` run is reported in the Routine's
+  chat (or Lark Channels when it has none) and recorded atomically with the run's settlement (`FinishRoutineRun` →
+  `inboxstore.TellRoutineDeliveryTx`) as one idempotent owner Inbox item linked to the Routine's chat, without
+  emitting `inbox.item_created`.
+- **Granted secrets (issue #2422).** Only the owner's token sets a script Routine's vault secrets
+  (`routines set <name> --secret NAME`, repeatable or comma-joined, `none` clears); `routines show` and the API list
+  the names, never values. A change of the script by anyone but the owner (a Bot's `routines set`, an undo) clears
+  them and tells the owner in the Routine's chat. At each run the runner reads each one through the control plane's
+  vault adapter (recorded in `secret_reads` as the Bot's, with `routine_id` and `routine_run_id`, and masked from then
+  on), fails the run before the script on a secret it cannot read, and writes them to the launcher's stdin after the
+  run's token: a line `HYPOMNEMA_SECRET_<NAME>[_<KEY>] <base64 value>` each, then an empty line. The launcher exports
+  them in the clean environment from a pipe, never on a command line. The run's kept output, and everything told or
+  delivered from it, has the values masked.
 
 ## Meetings, speech, videos, and Muse
 
@@ -91,5 +188,21 @@ Routines, Inbox workflows, and media/meeting pipelines.
   multi-track audio mixing, transcription (`internal/controlplane/speech`), speaker suggestions, and note generation.
 - **Videos (`internal/controlplane/videos`).** Composes narrated/captioned demo videos (`compose`, `captions`) using a
   pinned `ffmpeg`/`ffprobe` binary (`videos/ffmpeg`) and voice cache.
+- **Generated videos (`internal/controlplane/videogen`).** Asks a video provider (Seedance on Volcengine Ark) for a
+  video from a prompt, keeps each request as a `video_generations` row, and polls the provider every 10 s from the
+  control plane; 20 failed polls in a row, Ark's `execution_expires_after` deadline, or an unknown status fail it. A
+  video that succeeds is downloaded at once (Ark's link lasts 24 h) to `generated-videos/<id>/video.mp4` beside the
+  database. Keys are vault secrets `video-seedance`, `video-seedance-<n>`; the switch, order and model (a name or an
+  `ep-…` endpoint id) are the gateway's `gateway_video_providers`; each request ends in an unpriced `video/<model>`
+  usage row on the asking chat's key, kept out of the text models' speed. A Bot's pi asks with `generate_video`,
+  which returns the job at once; the same request from the same chat while its job is open gets that job
+  (`request_hash`). When a job ends, `OnDone` wakes the asking chat with one line (`orchestration.WakeChat`); a done
+  video's line carries `MEDIA:generated-videos/<id>/video.mp4`, which the Channels send for the Bot that asked
+  (`channels.Videos`), within the same 30 MB envelope as a folder's file. The web chat does not resolve that
+  reference. A capability table per model (`capabilities.go`) refuses, before Ark is asked, a resolution,
+  duration, sound, seed or first frame the model does not take; a model it does not know (an `ep-…` id) takes
+  everything and has no price. The seed asked is kept in `params`, beside the `seed` column Ark answers. The
+  Studio's "Make a video" form reads the table from `GET /gateway/video` and estimates tokens as width × height ×
+  24 × seconds / 1024.
 - **Muse (`internal/controlplane/muse`).** Drives `muse.ai` accounts inside control-plane-owned browser contexts
   (`browser`) with its own `muse.db` and media directory, isolated from agent browser sessions.

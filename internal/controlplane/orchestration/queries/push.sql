@@ -68,3 +68,17 @@ WHERE t.id = @id
     OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
     OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
     OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)));
+
+-- name: LookTodosNeedYou :one
+-- How many suggestions of one look still need the owner now (issue #1933).
+SELECT count(*) FROM todos t
+WHERE t.source_kind = 'look' AND t.source_id = @look_id
+  AND t.state NOT IN ('done', 'dropped', 'duplicate')
+  AND NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(@stale_before AS INTEGER))
+  AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(@now AS INTEGER))
+  AND (t.state = 'proposed'
+    OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
+    OR (t.assignee_kind = 'me' AND t.draft <> '')
+    OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+    OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+    OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)));

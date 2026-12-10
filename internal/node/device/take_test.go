@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"syscall"
@@ -217,7 +218,9 @@ func TestATakeIsASegmentADecoderReads(t *testing.T) {
 	file := filepath.Join(r.dir, takesDir, "tk_one", "seg-001.mp4")
 	info, err := os.Stat(file)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "a take is private to the node's user")
+	if runtime.GOOS != "windows" { // Windows keeps no Unix mode
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "a take is private to the node's user")
+	}
 	assert.Equal(t, info.Size(), take.Segments[0].Bytes)
 
 	p := ffprobe(t, file)
@@ -768,6 +771,10 @@ func TestThePhoneEndingEndsTheTake(t *testing.T) {
 // removed, and ready to upload; one with nothing closed failed.
 func TestANodeThatStartsAgainEndsItsTakes(t *testing.T) {
 	t.Parallel()
+
+	if runtime.GOOS == "windows" {
+		t.Skip("a phone runs on a Linux node only (system_other.go)")
+	}
 
 	r := newTakeRig(t)
 	r.begin(t, "tk_cut")

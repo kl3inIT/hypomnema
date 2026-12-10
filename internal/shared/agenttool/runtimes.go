@@ -28,7 +28,8 @@ func RuntimeTools(os, arch string) []nodeproto.Tool {
 
 // Omp is oh-my-pi's coding agent (github.com/can1357/oh-my-pi, MIT). Each
 // release has one compiled binary per system, its linux-x64 built for CPUs
-// without AVX2, and a SHA256SUMS.txt they are checked against
+// without AVX2, its Windows ones .exe files (Orca's omp-managed-runtime.ts),
+// and a SHA256SUMS.txt they are checked against
 // (scripts/ci-release-build-binaries.ts, ci-release-checksums.ts). Sizes are
 // the release's assets' (issue #919).
 func Omp() Def {
@@ -56,14 +57,22 @@ func Omp() Def {
 				URL: release + "darwin-arm64", Binary: "omp-darwin-arm64",
 				SHA256: "ed2e63eb43888eb76cb1409b245b1db4557c94dfad52dc545c9aaca01ebce82d", Size: 221867152,
 			},
+			"windows/amd64": {
+				URL: release + "windows-x64.exe", Binary: "omp-windows-x64.exe",
+				SHA256: "dfb15c27cb2ea192a94761c26aa5cd4eed54b1e0a5a85c02938ab07d769bc8f7", Size: 249985024,
+			},
+			"windows/arm64": {
+				URL: release + "windows-arm64.exe", Binary: "omp-windows-arm64.exe",
+				SHA256: "a17419a67938a325c0059144ffb9f85e96d77031427ce3f5f9d142264f7098e1", Size: 232907264,
+			},
 		},
 	}
 }
 
 // Opencode is opencode version 2 (github.com/anomalyco/opencode, MIT), from
 // the npm packages its own installer fetches, @opencode/cli-<os>-<arch>
-// (opencode.ai/v2/install). Linux x64 takes the baseline build, which needs
-// no AVX2, as the installer does on such a CPU. npm gives no SHA-256: these
+// (opencode.ai/v2/install). Linux and Windows x64 take the baseline build,
+// which needs no AVX2, as the installer does on such a CPU. npm gives no SHA-256: these
 // were computed from the registry's files when pinned, and the sizes measured
 // from them (issue #919).
 func Opencode() Def {
@@ -92,6 +101,14 @@ func Opencode() Def {
 			"darwin/arm64": {
 				URL: file("darwin-arm64"), Binary: "package/bin/opencode",
 				SHA256: "8d4f90c5b23faa724ba1c877d8358072bbb6565c33b8d8b5dca7c7644c4de0bf", Size: 108240673,
+			},
+			"windows/amd64": {
+				URL: file("windows-x64-baseline"), Binary: "package/bin/opencode.exe",
+				SHA256: "37f392af4560c551b032991417347190f95fb5ebff391cb4d52cdfb286138782", Size: 124830995,
+			},
+			"windows/arm64": {
+				URL: file("windows-arm64"), Binary: "package/bin/opencode.exe",
+				SHA256: "4909131b2998e0350ba8adada6ffb31522193908d8f4a6d67b17b76c52a94f87", Size: 118095538,
 			},
 		},
 	}

@@ -71,7 +71,7 @@ func TestSubscriptionLimitHistoryRecordsChangesFromBothSources(t *testing.T) {
 	} {
 		answer.Set("Anthropic-Ratelimit-Unified-5h-Utilization", reading.part)
 		answer.Set("Anthropic-Ratelimit-Unified-5h-Reset", strconv.FormatInt(reading.resetAt.Unix(), 10))
-		w.subs.NoteAnswer("claude", reading.accountID, answer)
+		w.subs.NoteAnswer(t.Context(), "claude", reading.accountID, answer)
 		w.clock.advance(time.Second)
 	}
 
@@ -192,7 +192,7 @@ func TestSubscriptionLimitHistoryDropsReadingsWhenItsQueueIsFull(t *testing.T) {
 
 	answer := http.Header{}
 	answer.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.5")
-	w.subs.NoteAnswer("claude", account.ID, answer)
+	w.subs.NoteAnswer(t.Context(), "claude", account.ID, answer)
 	select {
 	case <-started:
 	case <-time.After(time.Second):
@@ -204,7 +204,7 @@ func TestSubscriptionLimitHistoryDropsReadingsWhenItsQueueIsFull(t *testing.T) {
 	go func() {
 		defer close(noted)
 		for range 500 {
-			w.subs.NoteAnswer("claude", account.ID, answer)
+			w.subs.NoteAnswer(t.Context(), "claude", account.ID, answer)
 		}
 	}()
 	select {
@@ -355,8 +355,8 @@ func TestRestoreDoesNotResurrectOmittedExhaustedWeeklyWindow(t *testing.T) {
 	weekReset := now.Add(4 * 24 * time.Hour)
 
 	// Both accounts start with an exhausted weekly window.
-	w.subs.NoteAnswer("claude", omittedID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
-	w.subs.NoteAnswer("claude", keptID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", omittedID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", keptID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
 
 	w.clock.advance(time.Minute)
 	later := w.clock.Now()
@@ -365,10 +365,10 @@ func TestRestoreDoesNotResurrectOmittedExhaustedWeeklyWindow(t *testing.T) {
 	only5h := http.Header{}
 	only5h.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.3")
 	only5h.Set("Anthropic-Ratelimit-Unified-5h-Reset", strconv.FormatInt(later.Add(2*time.Hour).Unix(), 10))
-	w.subs.NoteAnswer("claude", omittedID, only5h)
+	w.subs.NoteAnswer(t.Context(), "claude", omittedID, only5h)
 
 	// keptID's latest provider read changes 5h but keeps week exhausted with the same reset.
-	w.subs.NoteAnswer("claude", keptID, claudeWindows(later, 0.0, 5*time.Hour, 1, weekReset.Sub(later)))
+	w.subs.NoteAnswer(t.Context(), "claude", keptID, claudeWindows(later, 0.0, 5*time.Hour, 1, weekReset.Sub(later)))
 
 	cancel()
 	<-done

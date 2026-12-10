@@ -53,7 +53,13 @@ func (s *Server) translated(
 ) (*http.Response, error) {
 	scanBuf := getSSEScannerBuf()
 
+	var released bool
 	release := func() {
+		if released {
+			return
+		}
+		released = true
+
 		if scanBuf != nil {
 			putSSEScannerBuf(scanBuf)
 			scanBuf = nil
@@ -206,6 +212,9 @@ func (s *Server) translated(
 
 			if t.finished() {
 				succeeded()
+				// Release before [DONE] reaches the client so a follow-up turn sent immediately
+				// sees the node slot freed, matching the non-streaming path (issue #2329).
+				release()
 
 				_, _ = io.WriteString(writer, "data: [DONE]\n\n")
 

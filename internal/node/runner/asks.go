@@ -218,8 +218,9 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 			continue
 		}
 
-		if w.adopted && !w.started {
-			// A question proves the CLI ran, even if an older daemon checkpointed its start line without reporting it.
+		if !w.started {
+			// A question proves the CLI ran, even if an earlier daemon checkpointed its start line without reporting it
+			// or an earlier start write failed transiently (issues #1467, #1721).
 			w.Started(ctx, "")
 			if !w.started {
 				// No question goes ahead of its start, and the worker would wait on it for ever: it is stopped,
@@ -380,7 +381,7 @@ func (s *Supervisor) Withdrawn(id, reportID string) bool {
 	}
 
 	w := s.get(id)
-	if w == nil {
+	if w == nil || !w.adopted {
 		return false
 	}
 

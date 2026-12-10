@@ -128,7 +128,12 @@ func (s *Service) EndCutTurn(ctx context.Context, chatID string) error {
 			return err
 		}
 
-		return restartLine(ctx, q, chatID, ChatCut, CutText, now)
+		text, err := cutTextOf(ctx, q, chatID)
+		if err != nil {
+			return err
+		}
+
+		return restartLine(ctx, q, chatID, ChatCut, text, now)
 	}); err != nil {
 		return fmt.Errorf("ending the cut turn of chat %s: %w", chatID, err)
 	}

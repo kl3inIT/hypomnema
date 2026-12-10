@@ -115,7 +115,7 @@ func newAntigravityWorldWithAgy(t *testing.T, agy modelgateway.AgyNodes, names .
 
 	logger := slog.New(slog.DiscardHandler)
 	vendor := subscription.NewAntigravity(subscription.AntigravityOptions{
-		ClientSecret: "secret", TokenURL: backend.URL + "/token", UserInfoURL: backend.URL + "/userinfo",
+		TokenURL: backend.URL + "/token", UserInfoURL: backend.URL + "/userinfo",
 		CodeAssistHosts: []string{backend.URL}, ManifestURL: backend.URL + "/manifest",
 	}, clock)
 	w.subs = subscription.New(orch, secrets, clock, logger, vendor)

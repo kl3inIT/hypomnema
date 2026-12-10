@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hypomnema</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <nav role="tablist" aria-label="Connection">
+        <button role="tab" id="tab-connection" aria-controls="connection" aria-selected="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></svg>
+          Connection
+        </button>
+        <button role="tab" id="tab-servers" aria-controls="servers" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+          Servers
+        </button>
+        <button role="tab" id="tab-about" aria-controls="about" aria-selected="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
+          About
+        </button>
+      </nav>
+
+      <section role="tabpanel" id="connection" aria-labelledby="tab-connection">
+        <div id="status" class="status" data-kind="loading" aria-live="polite">
+          <span class="status-icon" aria-hidden="true"></span>
+          <div>
+            <h2 id="status-title">Checking…</h2>
+            <p id="status-detail"></p>
+          </div>
+          <button id="sign-out" type="button" class="secondary" hidden>Sign out</button>
+          <button id="status-action" type="button" hidden></button>
+        </div>
+
+        <form id="connect">
+          <div class="field">
+            <label for="server">Address</label>
+            <input id="server" name="server" type="text" inputmode="url" autocomplete="url" spellcheck="false"
+              placeholder="hypomnema.example.com" required />
+          </div>
+          <div class="field">
+            <label for="name">Name <span class="optional">(optional)</span></label>
+            <input id="name" name="name" type="text" spellcheck="false" placeholder="Studio" />
+          </div>
+          <div class="field">
+            <label for="username">User name</label>
+            <input id="username" name="username" type="text" autocomplete="username" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" />
+          </div>
+          <p id="result" class="result" role="alert" hidden></p>
+          <div class="actions">
+            <button id="test" type="button" class="secondary">Test</button>
+            <button id="submit" type="submit">Sign in</button>
+          </div>
+        </form>
+        <p class="hint">
+          A bare host name uses https://. Plain http:// works only for this computer and private networks. Your
+          session is kept in Windows Credential Manager.
+        </p>
+      </section>
+
+      <section role="tabpanel" id="servers" aria-labelledby="tab-servers" hidden>
+        <header>
+          <h2>Saved servers</h2>
+          <button id="add" type="button" class="secondary">+ Add server</button>
+        </header>
+        <ul id="server-list"></ul>
+        <p id="no-servers" class="empty" hidden>No servers saved. Add one, then switch between them here.</p>
+        <p class="hint">Removing a server signs this app out of it and deletes its saved session.</p>
+      </section>
+
+      <section role="tabpanel" id="about" aria-labelledby="tab-about" hidden>
+        <img src="logo.png" alt="" width="96" height="96" />
+        <h2>Hypomnema</h2>
+        <p id="version" class="version"></p>
+        <p>Your Hypomnema server's web client, in a window of its own.</p>
+        <div class="update-box">
+          <p id="update-status" class="update-status" role="status" hidden></p>
+          <progress id="update-progress" max="100" value="0" hidden></progress>
+          <div class="update-actions">
+            <button id="check-updates" type="button" class="secondary">Check for updates</button>
+            <button id="install-update" type="button" hidden>Install</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

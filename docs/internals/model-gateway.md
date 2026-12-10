@@ -12,7 +12,13 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Claude Code workers run through the gateway only.** Claude Code workers do not receive raw Claude subscription
   credentials on a node ([ADR](../decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md)).
 - **Virtual keys are hashed and scoped.** Keys are stored as hashes (`bearertoken`), bound to allowed model names (or
-  `*`), optional expiry, and limits (`key_limits.go`, `key_routing.go`). Undeclared model names are refused.
+  `*`), optional expiry, and limits (`key_limits.go`, `key_routing.go`). Undeclared model names are refused. A
+  Dispatch's key covers every gateway model (`*`, issue #2400), as a chat's key does when the Bot names none; the
+  worker's runtime still starts with the Dispatch's own model, and each request's usage is recorded under the Dispatch
+  with the model actually called. Every Dispatch gets its key, whatever its runtime: a native agy worker, which signs
+  in to Google itself, too (issue #2557). The node puts it in every worker's environment as `HYPOMNEMA_GATEWAY_URL`
+  and `HYPOMNEMA_GATEWAY_KEY` (`runner.GatewayEnv`), for evals and scripts; agy's own CLI gets no model key.
+  Offline benchmark keys (`AddBenchmarkKey`) remain explicit-only.
 
 ## Routing, adapters, and translation
 
@@ -23,11 +29,55 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
     translation.
   - `modelgateway/antigravity`, `internal/controlplane/cloudcode`, `agy_adapter.go`: Antigravity / Cloud Code format,
     schema cleaning, quota-group tracking (`antigravity_quota_group.go`), and 429 guards.
+  - `modelgateway/googleinteractions`, `google_ai_ultra_adapter.go`: Google AI Ultra per-user quota Interactions API
+    (`/v1beta/interactions:createPerUserQuota`), RFC 9449 DPoP-bound refresh tokens (`subscription/dpop.go`,
+    `subscription/google_ai_ultra.go`), 3-way 429 allowance cooldown, and fixed 4-model catalog (separate from
+    Antigravity).
   - `modelgateway/opencodefree`, `opencode_adapter.go`, `qoder_adapter.go`, `anthropic_compatible.go`: OpenAI- and
     Anthropic-compatible providers.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
-  the next eligible target while preserving sticky routing for healthy streams.
+  the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
+  (`fallback_sticky.go`) only when its primary refused this request for a rate or usage limit; the pin ends 10 minutes
+  idle or 30 minutes after it was made, and its use never moves that time (OpenClaw's sticky rate-limit fallback,
+  issue #2282). Without a pin each request tries the primary first, which cooling skips until its rest ends.
+- **A model-wide wait ends when the model can serve again** (issue #2401). `gateway_model_cooling`, which the
+  scheduler reads to hold work on a model, is written when every account of the model rests, until the first is free.
+  It ends early when a request on the model is answered (`recordUsage`, `EndModelCooling`, as CLIProxyAPI's
+  `clearAuthStateOnSuccess`), or when an account serving it becomes usable again: its usage-limit rest ended by the
+  owner, a reset or a fresh limits reading (`orchestration.EndUsageCooldown`), or a fresh reading with every window
+  below 100 % while it rests for nothing (`orchestration.AccountUsableAgain`). The Tasks the wait held through their
+  own Dispatch's reset go on too: the answering account (`WithModelServed`, `orchestration.AccountServed`), or the
+  usable one while a Task is still held, is marked freed, which makes their wait stale (`placement.freedSince`). A
+  wrong release costs one refused request, which writes the wait again.
+- **One store for an account's rest** (issue #2401). A limits reading, an answer's rate-limit headers (`NoteAnswer`)
+  or the history read back at startup (`LoadLimitHistory`) with the 5-hour or weekly window used up writes a
+  `usage_limit` rest until that window's reset into `account_cooldowns`, its reason naming the window
+  (`subscription.keepExhaustedRest`), so the scheduler and `accounts list` show what the page and the gateway use.
+  A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
+  now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
+- **A warm Claude conversation stays on its account** (issue #2547). Its account leaves it only on a refusal or a
+  used-up window; the reserve steers only new conversations (`subscription/rank.go`; other runtimes keep omp's
+  reserve eviction). Its pin, by session and by the digest of its newest prefix, is stored in `subscription_pins`
+  (`subscription/pins.go`), so a restart, or a resumed Bot chat under a new pi key, finds the account by session or
+  by prefix (`modelgateway/prefix.go`). Each choice logs `subscription.account_chosen` with its reason.
+- **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
+  (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
+  taken off rests a day.
+- **Claude's signed thinking crosses the chat route** (issue #2528, `claude/reasoning.go`). The chat stream gives each
+  `thinking` block as OpenRouter's `reasoning_details` entries (`reasoning.text` with its text and signature,
+  `reasoning.encrypted` with a redacted block's data, format `anthropic-claude-v1`, and the `model` that wrote it), as
+  well as `reasoning_content`. Entries on an assistant message become those blocks again, in order, before its text and
+  tool calls; an entry without a signature or data, of another format, or of another model (a snapshot such as
+  `claude-haiku-4-5-20251001` counts as its alias, though not as another dated snapshot) is dropped, so a fallback
+  back to Claude sends only that model's blocks. A target of another vendor gets the request without the Claude entries
+  (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
+  Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
+  completion.
+- **Opting out of Claude's automatic cache breakpoints** (issue #2551, `claude/cache.go`). A chat request carrying
+  OpenRouter's `prompt_cache_options: {"mode": "explicit"}` (used by `deploy/coordinator/pi-compaction.mts` for one-off
+  compaction summaries) skips the gateway's automatic 1-hour breakpoints while keeping any client-placed marks;
+  `forUpstream` strips the field before forwarding to other OpenAI-compatible vendors.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
@@ -37,7 +87,28 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Context-window vs rate-limit errors.** `internal/shared/contextwindow` and `context_guard.go` detect prompt-too-long
   errors consistently across gateway adapters and node runtimes so callers compact or fail fast instead of burning
   fallback targets or retries.
-- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
+- **agy's prompt cap is on one prompt.** `agy` keeps only the head of one prompt past about 192,000 bytes and says
+  nothing (`agyPromptWhole` in `internal/node/agy/turn.go`, measured, issue #2277). A session takes many prompts each
+  under it, so a folded prompt longer than `agyPromptLimit` is **sent in parts on one session** (issue #2574,
+  `segment.go`, from soyelmismo/hermes-antigravity-subscription `prompt.py`): cut on message boundaries, a message
+  longer than a part cut at line boundaries with continuation markers; parts `1..N-1` ask for a bare `ACK`, which the
+  node reads and drops, and part `N` is the turn, so only its answer and usage reach the client. A prompt of more
+  than `maxSegments` (12) parts is `context_overflow`, as is one agy reports as too long, and the client compacts.
+  The size is counted on the longer of the folds with and without images (`checkPromptSize`).
+- **One agy session per conversation, resumed after its worker.** A node keeps the agy session of each conversation
+  (`AgyRequest.Session`, the gateway's `chatSession`) on the account's warm worker and sends it only the messages
+  after those it holds (`internal/node/agy/session.go`). It also writes each held session (id, model, tool-set digest,
+  digests of the messages it holds, its last reply) to `hypomnema-agy-sessions.json` in the account's home, at most
+  64 in all and 3 per conversation, for 6 hours (`resume.go`, from `session_registry.py`). A worker that ends (idle,
+  a refreshed token, the node's restart) is followed by one that resumes the conversation's session, with
+  `session/resume` where agy declares it, else `session/load` with its replay dropped (as `internal/node/acp`), and
+  sends only the new messages. A resume that fails, names another session, or finds a history that was compacted or
+  edited is a full fold on a new session, in parts when it is long. The gateway keeps a conversation on one account
+  and sends its turns back to the node that served it last (`agyState.order`).
+- **A model served through agy reports its real window.** Capped at `MaxContextWindow`, as every model is, and for a
+  model that is not Gemini at `AgyClaudeContextWindow` (239,000), under agy's own checkpoint summary at 239,616
+  tokens (`attributes.go`, issue #2574; soyelmismo/hermes-antigravity-subscription `README.md:58-60`). This replaced
+  the 63,000 of #2277.- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream
   failures so an aborted client request does not trip circuit breakers or cool a healthy account.
@@ -54,8 +125,34 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `gateway_usage_created` index. Keys of chats deleted before migration `00261_gateway_keys_deleted_chat_id.sql` have
   `deleted_chat_id = NULL` and are intentionally left unbackfilled (each chat key carries its own random `chat-*` name
   from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
+- **Tokens by billing class and first-request size (issue #2518, `usage_tokens.go`).** `GET
+  /gateway/usage/tokens?period=` and `hypomnema usage tokens` read the request rows (24h, 7d, 30d) and split each role
+  × runtime × model and each Bot × model into uncached input (`prompt_tokens` less cache reads and writes, which it
+  includes), cache writes for 5 minutes and for an hour, cache reads and output. Rows a node reported (the native agy
+  worker, source `worker`) count there, marked `reported`. The first request of each new Dispatch (role × runtime ×
+  the Dispatch's model) and Bot chat is #2497's starting-cost query (`docs/research/2026-12-09-starting-cost.md`):
+  answered, through the gateway, on the Dispatch's model, at least 1,000 prompt tokens, which skips omp's ~44-token
+  side calls. A native agy Dispatch has no such request and counts as `unmeasured`. Codex's first request usually
+  reads 0 from the cache because its cache is keyed by the session (`prompt_cache_key`, `codex/passthrough.go`), new
+  for a new Dispatch; its later requests report cache reads (zm, 2026-12-09, 14 days: 686 of 1,033 first requests
+  read 0, 2,635 of 45,549 later ones). The daily ledger still counts all workers under `workers`.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
-  from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables.
+  from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables. Refresh it with
+  `curl -sSo "$TMPDIR/api.json" https://models.dev/api.json` and `go run ./internal/controlplane/modelgateway/prices/gen
+  "$TMPDIR/api.json" > internal/controlplane/modelgateway/prices/prices.json`; a model models.dev drops leaves the book.
+- **Which price a request is counted at (issue #2405, `priceOf` in `attributes.go`).** A request's `cost_micros` is
+  fixed when it is recorded (no repricing of old rows), at the first of: the model's own price (`price:` in a gateway
+  model's YAML, dollars per million tokens, `0` included; a cache price left out is the input's); `0` when the
+  target's provider is marked free (the `free_providers` table, kept apart from its YAML, shown as `Provider.free` in
+  the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for a model whose
+  name says it is free (`opencode-free/…`, or
+  ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
+  `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
+  a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
+  audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:
+  `hypomnema models price <gateway model> --input 0.5 --output 2 [--cache-read D] [--cache-write D]`,
+  `hypomnema models price <gateway model> --clear`, and `hypomnema providers free <provider> on|off`; on the web, the
+  model's Edit dialog and the "Free" switch on an API provider's page.
 - **Effort of a request (issue #2174).** `gateway_usage.effort` (nullable, no backfill) and `gateway_usage_daily.effort`
   (empty string for rows without one) hold the level an Antigravity variant's name states (which wins over any body
   field; `prices.AntigravityVariant`, shared with role routing, strips any `provider/` prefix and matches `-low`,
@@ -64,3 +161,12 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   Usage page groups the model breakdown by base model (`base`, `effort` on each by-model group, one group per model and
   effort in every period including 90d/12m), expands to the per-effort split, and shows a dash for no effort; filters
   still take the full id.
+- **Thinking Claude dropped (issue #2528).** `gateway_usage.thinking_dropped` (nullable, no backfill) counts the
+  `thinking_dropped` entries of a Claude chat answer's `input_transformations`: 0 when Claude read the whole history,
+  NULL when the answer named none (another vendor, the Messages route).
+- **Claude chat prefix divergence (issue #2549).** `claudePrefixes` (`claude_prefix.go`) keeps only per-message SHA-256
+  hashes (never text, with `cache_control` stripped) for each `(key_id, account_id)` for an hour (matching Claude's warm
+  window). `gateway_usage.prefix_diverged_at` (nullable, no backfill) records the 0-based index of the first message
+  whose hash differed from the previous Claude chat request on the same key and account within the hour (NULL when
+  there was no prior request or the shared prefix was identical); `gateway_usage.prompt_messages` records the request's
+  message count.

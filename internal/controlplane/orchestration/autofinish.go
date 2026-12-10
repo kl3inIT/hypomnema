@@ -300,20 +300,17 @@ func runRequestURLs(ctx context.Context, q *store.Queries, run store.Run) ([]str
 			continue
 		}
 
-		hint := evidenceHint(result, repo, kindOf)
-		if hint == nil {
-			continue
-		}
-
 		host, err := gitHostOf(ctx, q, run.RepoHost.String)
 		if err != nil {
 			continue
 		}
 
-		u := requestURL(host.Kind, *hint)
-		if u != "" && !seen[strings.ToLower(u)] {
-			seen[strings.ToLower(u)] = true
-			urls = append(urls, u)
+		for _, r := range evidenceRequests(result, repo, kindOf) {
+			u := requestURL(host.Kind, r)
+			if u != "" && !seen[strings.ToLower(u)] {
+				seen[strings.ToLower(u)] = true
+				urls = append(urls, u)
+			}
 		}
 	}
 
@@ -387,7 +384,7 @@ func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int
 
 		for _, row := range rows {
 			settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
-				TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID),
+				TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID), Url: url,
 			})
 			if err != nil {
 				return fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)

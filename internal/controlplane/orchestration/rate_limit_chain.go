@@ -3,12 +3,29 @@ package orchestration
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
+
+// limited reports whether a Dispatch failed on a rate or usage limit. One whose account was refused for good (cooling
+// code auth: a ban) is not, though its worker reports it as rate_limited: its account is off and the next one serves,
+// so it counts toward no entry's rate-limit retries (issue #2401).
+func limited(d store.Dispatch) bool {
+	if DispatchStatus(d.Status) != DispatchFailed || FailureClass(d.FailureClass.String) != FailureRateLimited {
+		return false
+	}
+
+	var r Result
+	if d.Result.Valid && json.Unmarshal([]byte(d.Result.String), &r) == nil && r.CoolingCode == CoolingAuth {
+		return false
+	}
+
+	return true
+}
 
 // entryRateLimitExhausted reports whether the chain entry that last ran on has
 // exhausted its consecutive rate_limited retry budget (issue #1827): either
@@ -21,7 +38,7 @@ import (
 func entryRateLimitExhausted(
 	ctx context.Context, q *store.Queries, last store.Dispatch, entry profilestore.RoleEntry,
 ) (bool, error) {
-	if DispatchStatus(last.Status) != DispatchFailed || FailureClass(last.FailureClass.String) != FailureRateLimited {
+	if !limited(last) {
 		return false, nil
 	}
 	streak := []store.Dispatch{last}
@@ -34,7 +51,7 @@ func entryRateLimitExhausted(
 		if err != nil {
 			return false, fmt.Errorf("reading previous dispatch of %s: %w", cur.ID, err)
 		}
-		if DispatchStatus(prev.Status) != DispatchFailed || FailureClass(prev.FailureClass.String) != FailureRateLimited {
+		if !limited(prev) {
 			break
 		}
 		prevEntry, ok := dispatchRoleEntry(prev)
@@ -57,14 +74,14 @@ func exhaustedRateLimitEntries(
 	ctx context.Context, q *store.Queries, last store.Dispatch, chainLen int,
 ) (map[profilestore.RoleEntry]int64, error) {
 	out := map[profilestore.RoleEntry]int64{}
-	if DispatchStatus(last.Status) != DispatchFailed || FailureClass(last.FailureClass.String) != FailureRateLimited {
+	if !limited(last) {
 		return out, nil
 	}
 	limit := max(chainLen*RateLimitEntryRetries*4, 32)
 	byEntry := map[profilestore.RoleEntry][]store.Dispatch{}
 	cur := last
 	for range limit {
-		if DispatchStatus(cur.Status) != DispatchFailed || FailureClass(cur.FailureClass.String) != FailureRateLimited {
+		if !limited(cur) {
 			break
 		}
 		if entry, ok := dispatchRoleEntry(cur); ok {

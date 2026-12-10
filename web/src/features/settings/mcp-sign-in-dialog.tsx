@@ -154,6 +154,9 @@ function McpSignInForm({
               rel="noreferrer"
               className={buttonVariants({ variant: "outline" })}
               onClick={() => void complete(started)}
+              onAuxClick={(event) => {
+                if (event.button === 1) void complete(started)
+              }}
             >
               <ExternalLink data-icon="inline-start" />
               Open sign-in page
@@ -199,7 +202,12 @@ function McpSignInForm({
         <DialogClose render={<Button variant="outline" />}>
           {started ? "Close" : "Cancel"}
         </DialogClose>
-        {!started && (
+        {started ? (
+          <Button type="button" disabled={pending} onClick={() => void complete(started)}>
+            {pending && <Spinner data-icon="inline-start" />}
+            Complete sign-in
+          </Button>
+        ) : (
           <Button type="submit" form={formId} disabled={pending}>
             {pending && <Spinner data-icon="inline-start" />}
             Continue

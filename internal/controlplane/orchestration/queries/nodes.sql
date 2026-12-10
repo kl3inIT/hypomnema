@@ -14,7 +14,7 @@ SELECT * FROM nodes WHERE status <> 'deleted' ORDER BY name;
 UPDATE nodes
 SET updated_at = @now, last_seen_at = @now, worktree_root = @worktree_root, runtimes = @runtimes,
     daemon_version = @daemon_version, os = @os, arch = @arch, cpus = @cpus, memory_bytes = @memory_bytes,
-    disk_bytes = @disk_bytes, unavailable_at = NULL, terminal = @terminal,
+    disk_bytes = @disk_bytes, unavailable_at = NULL, unavailable_reason = NULL, terminal = @terminal,
     device = @device, kvm = @kvm, task_branches = @task_branches,
     temp_isolation = sqlc.narg(temp_isolation), temp_isolation_reason = @temp_isolation_reason,
     memory_limit = sqlc.narg(memory_limit), memory_limit_reason = @memory_limit_reason,
@@ -54,12 +54,21 @@ UPDATE nodes SET tools = @tools WHERE id = @id AND status <> 'deleted';
 -- name: SetNodeStats :execrows
 UPDATE nodes
 SET cpu_percent = @cpu_percent, memory_used_bytes = @memory_used_bytes, disk_used_bytes = @disk_used_bytes,
-    load1 = @load1, gpus = @gpus, stats_at = @now
+    load1 = @load1, gpus = @gpus, stats_at = @now, workers_cpu_percent = @workers_cpu_percent,
+    workers_memory_bytes = @workers_memory_bytes, recent_stats = @recent_stats
 WHERE id = @id AND status <> 'deleted';
 
 -- name: SetNodeMaxDispatches :execrows
 -- A node's optional cap, NULL for none, which the owner changes after the node was added (issues #660, #731).
 UPDATE nodes SET updated_at = @now, max_dispatches = @max_dispatches WHERE id = @id AND status <> 'deleted';
+
+-- name: SetNodeNamedOnly :execrows
+-- Whether a node takes only work that names it (issue #2297).
+UPDATE nodes SET updated_at = @now, named_only = @named_only WHERE id = @id AND status <> 'deleted';
+
+-- name: FindLiveNode :many
+-- The nodes not removed whose id or name is ref (issue #2297): a Task names its node by either.
+SELECT id FROM nodes WHERE status <> 'deleted' AND (id = @ref OR name = @ref) ORDER BY id;
 
 -- name: SetNodeReserved :execrows
 -- What the owner keeps back from a node's capacity (issue #731).
@@ -71,13 +80,20 @@ WHERE id = @id AND status <> 'deleted';
 UPDATE nodes SET updated_at = @now, status = @status WHERE id = @id AND status <> 'deleted';
 
 -- name: ResumeNode :execrows
-UPDATE nodes SET updated_at = @now, status = 'active', unavailable_at = NULL WHERE id = @id AND status <> 'deleted';
+UPDATE nodes SET updated_at = @now, status = 'active', unavailable_at = NULL, unavailable_reason = NULL
+WHERE id = @id AND status <> 'deleted';
 
 -- name: DeleteNode :execrows
 UPDATE nodes SET updated_at = @now, status = 'deleted', deleted_at = @now WHERE id = @id AND status <> 'deleted';
 
--- name: MarkNodeUnavailable :exec
-UPDATE nodes SET updated_at = @now, unavailable_at = @now WHERE id = @id AND unavailable_at IS NULL;
+-- name: MarkNodeUnavailable :execrows
+UPDATE nodes SET updated_at = @now, unavailable_at = @now, unavailable_reason = @reason
+WHERE id = @id AND unavailable_at IS NULL;
+
+-- name: ClearNodeStartFailedMark :execrows
+-- A worker started on the node: a mark for failed starts no longer holds (issue #2261).
+UPDATE nodes SET updated_at = @now, unavailable_at = NULL, unavailable_reason = NULL
+WHERE id = @id AND unavailable_reason = 'start_failed';
 
 -- name: InsertNodeToken :exec
 INSERT INTO node_tokens (id, node_id, name, token_hash, created_at) VALUES (@id, @node_id, @name, @token_hash, @now);
@@ -112,6 +128,12 @@ SELECT count(*) FROM dispatches WHERE node_id = @node_id AND status IN (sqlc.sli
 SELECT node_id, count(*) AS n, CAST(sum(cpu_millis) AS INTEGER) AS cpu_millis,
        CAST(sum(memory_bytes) AS INTEGER) AS memory_bytes
 FROM dispatches WHERE status IN (sqlc.slice(statuses)) GROUP BY node_id;
+
+-- name: ListRecentActiveDispatches :many
+-- The unsettled Dispatches made since a time, with their requests (issue #2287 part 5): placement counts each at its
+-- estimate until its node has measured a whole StatsWindow after it was made.
+SELECT node_id, created_at, cpu_millis, memory_bytes
+FROM dispatches WHERE created_at > @since AND status IN (sqlc.slice(statuses));
 
 -- name: ListAccountsInWorkers :many
 -- The accounts the unsettled Dispatches of a runtime's Conversations run under, one row per Dispatch (issue #1956): an
@@ -258,6 +280,14 @@ SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @
 WHERE accounts.id = @id AND accounts.runtime = @runtime AND accounts.off_code IS NULL
   AND EXISTS (SELECT 1 FROM secrets JOIN secret_versions v ON v.id = secrets.current_version_id
               WHERE secrets.name = @secret_name AND v.version_number = @version);
+
+-- name: TakeAccountOffSince :execrows
+-- A worker's run found its account refused for good (issue #2401): it alone is taken out of use with why, unless a
+-- cause already took it off, or the owner signed it in again or turned it on since the run began (freed_at).
+UPDATE accounts
+SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @off_reason, off_at = @now
+WHERE accounts.id = @id AND accounts.runtime = @runtime AND accounts.off_code IS NULL AND accounts.status = 'active'
+  AND (accounts.freed_at IS NULL OR accounts.freed_at <= @since);
 
 -- name: ListAccountsOff :many
 -- The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.

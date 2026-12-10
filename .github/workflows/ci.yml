@@ -34,6 +34,18 @@ jobs:
       web_server: ${{ (github.event_name == 'workflow_dispatch' || (steps.filter.outputs.docs_count != steps.filter.outputs.all_count && (github.event_name != 'pull_request' || steps.filter.outputs.web_server == 'true'))) && 'true' || 'false' }}
       go-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.go-generated }}
       web-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.web-generated }}
+      # The Mac app runs only when its files or the contract its client is generated from change, on main too: a
+      # macOS runner is slow and the Go and web surfaces never reach it (issue #2316; look ci.yml's swift filter).
+      macos: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.macos == 'true') && 'true' || 'false' }}
+      # The Windows app runs only when its files change, on main too: a Windows runner is slow and the Go and web
+      # surfaces never reach it (issue #2298; OpenClaw linux-app.yml runs on its app's paths alone).
+      windows: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows == 'true') && 'true' || 'false' }}
+      # The node's tests on Windows run only when the node, what it shares or its end-to-end scenarios change, on main
+      # too (issue #2364): a Windows runner is slow, and the cross-build in Static covers the rest.
+      windows_node: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.windows_node == 'true') && 'true' || 'false' }}
+      # Prompt-surface PRs must carry an eval result in Verification, even when only Markdown prompt files change
+      # (issue #2517, #945 piece 2).
+      prompt_eval: ${{ (github.event_name == 'pull_request' && steps.filter.outputs.prompt_surface == 'true') && 'true' || 'false' }}
     steps:
       # On pull requests dorny/paths-filter reads changed files from the GitHub API and needs no checkout;
       # push events diff the checked-out repository.
@@ -99,6 +111,36 @@ jobs:
               - 'web/pnpm-*.yaml'
               - 'Makefile'
               - '.github/workflows/ci.yml'
+            macos:
+              - 'apps/macos/**'
+              - 'apps/shared/**'
+              - 'api/openapi.yaml'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
+            windows:
+              - 'apps/windows/**'
+            windows_node:
+              - 'cmd/hypomnema-node/**'
+              - 'internal/node/**'
+              - 'internal/shared/**'
+              - 'internal/e2e/**'
+              - 'go.mod'
+              - 'go.sum'
+              - '.github/workflows/ci.yml'
+            prompt_surface:
+              - 'internal/node/runner/prompt.go'
+              - 'deploy/profiles/*.yaml'
+              - 'deploy/profiles/*.yml'
+              - 'deploy/coordinator/AGENTS.md'
+              - 'internal/controlplane/clientcli/skills/hypomnema-coordinator/**'
+              - 'internal/shared/agenttool/catalog.go'
+              - 'internal/shared/agenttool/guide.go'
+              - 'internal/shared/agenttool/serverguide.go'
+              - 'internal/shared/agenttool/switches.go'
+              - 'internal/shared/agenttool/memory.go'
+              - 'internal/controlplane/agentapi/*.go'
+              - '!internal/controlplane/agentapi/*_test.go'
+              - 'internal/controlplane/clientcli/bots.go'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
   static:
@@ -311,7 +353,7 @@ jobs:
   web-build:
     name: Web build
     needs: changes
-    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true'
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.web_server == 'true' || needs.changes.outputs.windows == 'true' || needs.changes.outputs.macos == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -451,9 +493,397 @@ jobs:
           PLAYWRIGHT_PREBUILT: '1'
         run: pnpm --dir web test:e2e --project=server
 
+  # The Mac app (issue #2316): the shared Swift package's generated-client check and unit tests, a UI test of the
+  # built app against a stand-in server with its screenshots, and the unsigned app as a zip the owner installs by
+  # hand, as look's ci.yml macos-build job builds and its reusable-release-macos.yml zips its app. The app carries
+  # the Node (issue #2363): the job builds it, and the UI test pairs it with a control plane with the web client
+  # (web/tests/server, with Web build's dist), as the Windows job's smoke test runs one.
+  macos:
+    name: Mac app
+    needs: [changes, web-build]
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      # look pins Xcode 26.3 on macos-latest (ci.yml macos-build); swift-openapi-runtime needs Swift 6.2.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            apps/shared/tools/.build
+            apps/shared/HypomnemaKit/.build
+          key: macos-swift-${{ runner.os }}-${{ hashFiles('apps/shared/**/Package.resolved') }}
+          restore-keys: macos-swift-${{ runner.os }}-
+      - name: Generated client
+        run: make swift-api-check
+      - name: Format and lint
+        run: make swift-lint
+      - name: Unit tests
+        run: swift test --package-path apps/shared/HypomnemaKit
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build the Node the app carries
+        run: make macos-node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-web-dist
+          path: web/dist
+      - name: Build the control plane with the web client
+        run: go build -o "$RUNNER_TEMP/controlplane" ./web/tests/server
+      # XcodeGen at a pinned version and checksum, as OpenClaw's scripts/install-xcodegen.sh installs it.
+      - name: Generate the Xcode project
+        run: |
+          work="$RUNNER_TEMP/xcodegen"
+          mkdir -p "$work"
+          curl --fail --location --no-progress-meter --retry 3 --output "$work/xcodegen.zip" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $work/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$work/xcodegen.zip" -d "$work"
+          "$work/xcodegen/bin/xcodegen" generate --spec apps/macos/project.yml
+      # The unit tests (the Node's supervisor with a real child, the Node's menu rows drawn in each state) and the UI
+      # test. The control plane is web/tests/server's, its owner and password are the ones it adds.
+      - name: Unit and UI tests with screenshots
+        env:
+          TEST_RUNNER_HYPOMNEMA_SERVER: http://127.0.0.1:8765
+          TEST_RUNNER_HYPOMNEMA_USERNAME: owner
+          TEST_RUNNER_HYPOMNEMA_PASSWORD: stub-password
+          TEST_RUNNER_HYPOMNEMA_NODE_SERVER: http://127.0.0.1:4180
+          TEST_RUNNER_HYPOMNEMA_NODE_USERNAME: owner
+          TEST_RUNNER_HYPOMNEMA_NODE_PASSWORD: browser tests
+        run: |
+          python3 apps/macos/UITests/stub-server.py 8765 owner stub-password 2> "$RUNNER_TEMP/stub-server.log" &
+          stub=$!
+          # From web/, whose relative paths it seeds its pages from.
+          (cd web && exec env HYPOMNEMA_PUBLIC_URL=http://127.0.0.1:4180 "$RUNNER_TEMP/controlplane") \
+            > "$RUNNER_TEMP/controlplane.log" 2>&1 &
+          controlplane=$!
+          trap 'kill "$stub" "$controlplane"' EXIT
+          for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:4180/readyz && break; sleep 1; done
+          xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS \
+            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult"
+          # Quit stopped the Node; the control plane lists it as taking only the work that names it.
+          if pgrep -fl 'Contents/MacOS/hypomnema-node run'; then
+            echo "a node process outlived the app" >&2
+            exit 1
+          fi
+          jar="$RUNNER_TEMP/cookies"
+          curl -fsS -c "$jar" -H 'Content-Type: application/json' \
+            -d '{"username":"owner","password":"browser tests"}' http://127.0.0.1:4180/api/v1/session
+          curl -fsS -b "$jar" http://127.0.0.1:4180/api/v1/nodes | tee "$RUNNER_TEMP/nodes.json" \
+            | jq -e '.data | length == 1 and .[0].named_only == true'
+      - name: Sparkle in-app update test (N -> N+1)
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/sparkle-update"
+          tools="$RUNNER_TEMP/sparkle-tools"
+          mkdir -p "$work" "$tools"
+          curl --fail --location --no-progress-meter --retry 3 --output "$tools/sparkle.tar.xz" \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+          tar -xf "$tools/sparkle.tar.xz" -C "$tools"
+          # Generate a throwaway Ed25519 key pair inside the test (never committed).
+          swift - "$work/test.key" "$work/test.pub" <<'SWIFT'
+          import CryptoKit
+          import Foundation
+          let key = Curve25519.Signing.PrivateKey()
+          try key.rawRepresentation.base64EncodedString().write(toFile: CommandLine.arguments[1], atomically: true, encoding: .utf8)
+          try key.publicKey.rawRepresentation.base64EncodedString().write(toFile: CommandLine.arguments[2], atomically: true, encoding: .utf8)
+          SWIFT
+          pubkey="$(cat "$work/test.pub")"
+          arch="$(uname -m)"
+          plist="apps/macos/Sources/Hypomnema/Info.plist"
+          cleanup() {
+            kill "${server_pid:-}" 2>/dev/null || true
+            git checkout -- "$plist" || true
+          }
+          trap cleanup EXIT
+          /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $pubkey" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :SUFeedURL http://127.0.0.1:8766/appcast.xml" "$plist"
+          # Build N+1 (0.2.0, build 2), zip & sign it, then delete its .app so LaunchServices never picks it for N.
+          xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
+            -destination "platform=macOS,arch=$arch" -derivedDataPath "$work/build-v2" \
+            MARKETING_VERSION=0.2.0 CURRENT_PROJECT_VERSION=2
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$work/build-v2/Build/Products/Release/Hypomnema.app" "$work/Hypomnema-0.2.0.zip"
+          rm -rf "${work:?}/build-v2"
+          sig="$("$tools/bin/sign_update" --ed-key-file "$work/test.key" -p "$work/Hypomnema-0.2.0.zip")"
+          python3 apps/macos/UITests/sparkle-test-server.py 8766 "$work/Hypomnema-0.2.0.zip" 0.2.0 2 "$sig" \
+            2> "$work/sparkle-server.log" &
+          server_pid=$!
+          # Build and test N (0.1.0, build 1) in the same derivedDataPath so only one Hypomnema.app exists on disk.
+          defaults delete io.github.kl3init.hypomnema 2>/dev/null || true
+          app="$RUNNER_TEMP/test-build/Build/Products/Debug/Hypomnema.app"
+          rc=0
+          TEST_RUNNER_HYPOMNEMA_APPCAST_URL="http://127.0.0.1:8766/appcast.xml" \
+          xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema \
+            -destination platform=macOS \
+            -only-testing:HypomnemaUITests/HypomnemaUITests/testSparkleInAppUpdate \
+            -derivedDataPath "$RUNNER_TEMP/test-build" -resultBundlePath "$RUNNER_TEMP/sparkle-ui-tests.xcresult" \
+            || rc=$?
+          echo "=== Installed version and Info.plist after Sparkle update ==="
+          installed_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          echo "CFBundleShortVersionString=$installed_ver"
+          echo "SUPublicEDKey=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")"
+          echo "SUFeedURL=$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$app/Contents/Info.plist")"
+          echo "=== Quarantine attributes (xattr -lr) ==="
+          xattr -lr "$app" || true
+          echo "=== Gatekeeper check (spctl -a -vvv) ==="
+          spctl -a -vvv "$app" || true
+          echo "=== Sparkle server log ==="
+          cat "$work/sparkle-server.log" || true
+          echo "=== Sparkle unified log (last 5m) ==="
+          log show --last 5m --style compact --predicate 'category == "Sparkle" OR eventMessage CONTAINS "Hypomnema Sparkle" OR eventMessage CONTAINS "Sparkle"' | tail -n 100 || true
+          echo "=== Crash reports ==="
+          ls -la ~/Library/Logs/DiagnosticReports/ 2>/dev/null || true
+          test "$rc" -eq 0
+          test "$installed_ver" = "0.2.0"
+      # The sandboxed UI test runner may not write to the runner's temp directory, so the screenshots are the test's
+      # attachments, exported from its result bundles and named as the test named them.
+      - name: Export the screenshots
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/macos-screenshots"
+          mkdir -p "$out"
+          for bundle in "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/sparkle-ui-tests.xcresult"; do
+            test -d "$bundle" || continue
+            raw="$RUNNER_TEMP/xcresult-attachments-$(basename "$bundle" .xcresult)"
+            mkdir -p "$raw"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$raw"
+            jq -r '.[].attachments[] | select(.suggestedHumanReadableName | test("^[0-9]+-.*[.]png$"))
+              | [.exportedFileName, (.suggestedHumanReadableName | sub("_[0-9]+_[0-9A-F-]+[.]png$"; ".png"))] | @tsv' \
+              "$raw/manifest.json" | while IFS=$'\t' read -r file name; do cp "$raw/$file" "$out/$name"; done
+            ls "$out"/*.png > /dev/null 2>&1 || cp "$raw"/*.png "$out"/ || true
+          done
+          ls -la "$out"
+          cat "$RUNNER_TEMP/stub-server.log" || true
+          tail -n 100 "$RUNNER_TEMP/controlplane.log" || true
+          tail -n 100 "$HOME/Library/Application Support/Hypomnema/Node/node.log" || true
+      - name: Build the unsigned app
+        run: |
+          xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/release-build" \
+            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO
+          app="$RUNNER_TEMP/release-build/Build/Products/Release/Hypomnema.app"
+          lipo -archs "$app/Contents/MacOS/Hypomnema"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          mkdir -p "$RUNNER_TEMP/dist"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/dist/Hypomnema-macOS-unsigned.zip"
+      - name: Upload the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypomnema-macos-app
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ runner.temp }}/dist/Hypomnema-macOS-unsigned.zip
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypomnema-macos-screenshots
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/macos-screenshots
+
+  # The Windows app (issue #2298): its unit tests, the installer, and a smoke run of the built app against the control
+  # plane with its web client (web/tests/server, with Web build's dist), as OpenClaw's linux-app.yml
+  # test-windows-power job tests and packages its Tauri app. The app carries the Node (issue #2365): the job builds
+  # it, and the smoke test pairs it with that control plane.
+  windows:
+    name: Windows app
+    needs: [changes, web-build]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/windows/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/windows/src-tauri/target
+          key: windows-app-${{ runner.os }}-${{ hashFiles('apps/windows/src-tauri/Cargo.lock') }}
+          restore-keys: windows-app-${{ runner.os }}-
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      # The Node the app carries as its externalBin (issue #2365), built as deploy/release/release-node.sh builds the
+      # release's; tauri-build needs it before any cargo command.
+      - name: Build the Node the app carries
+        working-directory: ${{ github.workspace }}
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $version = git describe --tags --always
+          go build -trimpath -ldflags "-s -w -X github.com/kl3inIT/hypomnema/internal/shared/platform.Version=$version" -o apps/windows/src-tauri/binaries/hypomnema-node-x86_64-pc-windows-msvc.exe ./cmd/hypomnema-node
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Format and lint
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Unit tests
+        run: cargo test --locked
+      - name: Build the installers (N and N+1 with throwaway signing key)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'windows-app-smoke'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          npx --yes @tauri-apps/cli@2.13.0 signer generate -w "$work\test.key" --ci --force
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content -Raw "$work\test.key")
+          $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ''
+          $pubkey = (Get-Content -Raw "$work\test.key.pub").Trim()
+          $v1Cfg = (@{ plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 -Compress)
+          $v2Cfg = (@{ version = '0.2.0'; plugins = @{ updater = @{ pubkey = $pubkey } } } | ConvertTo-Json -Depth 5 -Compress)
+          # Build N (0.1.0)
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $v1Cfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "target\release\bundle\nsis\Hypomnema_0.1.0_x64-setup.exe" "$work\v1-setup.exe"
+          # Build N+1 (0.2.0) signed with the same throwaway test key for the in-app updater smoke test.
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --config $v2Cfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe" "$work\v2-setup.exe"
+          Copy-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe.sig" "$work\v2-setup.exe.sig"
+          Remove-Item "target\release\bundle\nsis\Hypomnema_0.2.0_x64-setup.exe*" -Force
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-web-dist
+          path: web/dist
+      - name: Build the control plane with the web client
+        working-directory: ${{ github.workspace }}
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\windows-app-smoke" | Out-Null
+          go build -o "$env:RUNNER_TEMP\windows-app-smoke\controlplane.exe" ./web/tests/server
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test the built app
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/windows-app-screenshots
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'windows-app-smoke'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          # A certificate that Windows trusts, so the app's own HTTPS check and WebView2 accept the servers on
+          # localhost, the session cookie is the real __Host- one, and WebView2 and the control plane accept the
+          # stand-in GitHub (tests/fake-github.mjs) as github.com and api.github.com through its proxy.
+          $cert = New-SelfSignedCertificate -DnsName localhost, github.com, api.github.com -CertStoreLocation Cert:\LocalMachine\My
+          $password = ConvertTo-SecureString -String 'smoke' -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "$work\server.pfx" -Password $password | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$work\server.cer" | Out-Null
+          Import-Certificate -FilePath "$work\server.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          # WebView2 ignores WEBVIEW2_* variables and HKCU overrides in an elevated process, as the runner's is, and
+          # honours the machine policy (learn.microsoft.com/microsoft-edge/webview2/concepts/security).
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $policy | Out-Null
+          New-ItemProperty -Force -Path $policy -Name hypomnema-desktop.exe -Value '--remote-debugging-port=9222 --proxy-server=http://127.0.0.1:8446' | Out-Null
+          npm install --prefix $work --no-save --no-audit --no-fund playwright-core@1.65.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Install build N (0.1.0) silently so the in-app updater (0.1.0 -> 0.2.0) updates and relaunches the real installed app.
+          Start-Process -FilePath "$work\v1-setup.exe" -ArgumentList '/S' -Wait
+          $installedExe = Join-Path $env:LOCALAPPDATA 'Hypomnema\hypomnema-desktop.exe'
+          if (-not (Test-Path $installedExe)) { throw "installed app not found at $installedExe" }
+          node ../tests/smoke.mjs $installedExe "$work\server.pfx" smoke $env:SCREENSHOTS $work "$work\controlplane.exe" "$env:GITHUB_WORKSPACE\web" "$work\v2-setup.exe" "$work\v2-setup.exe.sig" "$work\test.key.pub"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypomnema-windows-installer
+          retention-days: 14
+          if-no-files-found: error
+          path: apps/windows/src-tauri/target/release/bundle/nsis/*.exe
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypomnema-windows-screenshots
+          retention-days: 14
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/windows-app-screenshots/*.png
+
+  # The node's Go tests on a real Windows runner (issue #2364), not only the cross-build in Static: the node, the code
+  # it shares with the control plane, and the end-to-end scenarios that start a node against an in-process control
+  # plane. As the Windows app job, it sets up Go with actions/setup-go.
+  windows-node:
+    name: Node on Windows
+    needs: changes
+    if: needs.changes.outputs.windows_node == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Node tests
+        shell: bash
+        run: go test -count=1 -p 2 -timeout 30m ./cmd/hypomnema-node/... ./internal/node/... ./internal/shared/... ./internal/e2e/...
+      # The scenarios of acceptance 2 and of the nested Jobs, by name, so the log shows that they ran and did not skip:
+      # a node downloads its agent CLI and runs a Task with it to the end, a shim leaves the node's Job, and a worker's
+      # gh and hypomnema reach the real commands.
+      - name: Windows scenarios
+        shell: bash
+        run: |
+          go test -count=1 -v \
+            -run 'TestANodeRunsATaskWithTheAgentCLIItDownloaded|TestTheShimLeavesTheNodesJobWhenItMay|TestTheWrappersPassThroughToTheRealCommands' \
+            ./internal/e2e ./internal/node/shim ./internal/node/githubapp | tee "$RUNNER_TEMP/scenarios.log"
+          ! grep -- '--- SKIP' "$RUNNER_TEMP/scenarios.log"
+          for t in TestANodeRunsATaskWithTheAgentCLIItDownloaded TestTheShimLeavesTheNodesJobWhenItMay \
+            TestTheWrappersPassThroughToTheRealCommands; do
+            grep -q -- "--- PASS: $t " "$RUNNER_TEMP/scenarios.log" || { echo "$t did not run"; exit 1; }
+          done
+
+  # A pull request that changes the prompt surface must carry an eval result in its Verification section (issue #2517,
+  # #945 piece 2). Comment-only diffs, non-prompt code in bots.go and agenttool, and agentapi code outside tool
+  # descriptions and schemas are exempt.
+  prompt-eval-check:
+    name: prompt-eval-check
+    needs: changes
+    if: needs.changes.outputs.prompt_eval == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          build-cache-scope: prompt-eval-check
+          save-build-cache: false
+      - name: Fetch PR base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+      - name: Check prompt eval evidence
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./evals/promptcheck -base "$BASE_SHA" -head HEAD -body-env PR_BODY
+
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server]
+    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, macos, windows, windows-node, prompt-eval-check]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -472,9 +902,17 @@ jobs:
           WEB_BUILD: ${{ needs.web-build.result }}
           WEB_E2E: ${{ needs.web-e2e.result }}
           WEB_E2E_SERVER: ${{ needs.web-e2e-server.result }}
+          MACOS: ${{ needs.changes.outputs.macos }}
+          MACOS_APP: ${{ needs.macos.result }}
+          WINDOWS: ${{ needs.changes.outputs.windows }}
+          WINDOWS_APP: ${{ needs.windows.result }}
+          WINDOWS_NODE: ${{ needs.changes.outputs.windows_node }}
+          WINDOWS_NODE_RESULT: ${{ needs.windows-node.result }}
+          PROMPT_EVAL: ${{ needs.changes.outputs.prompt_eval }}
+          PROMPT_EVAL_CHECK: ${{ needs.prompt-eval-check.result }}
         run: |
-          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER"
-          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER"
+          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE, prompt_eval: $PROMPT_EVAL"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT prompt-eval-check=$PROMPT_EVAL_CHECK"
           test "$CHANGES" = success
           check() {
             name="$1"
@@ -487,7 +925,7 @@ jobs:
             fi
           }
           web_build_expected=false
-          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ]; then
+          if [ "$WEB" = true ] || [ "$WEB_SERVER" = true ] || [ "$WINDOWS" = true ] || [ "$MACOS" = true ]; then
             web_build_expected=true
           fi
           check static "$GO" "$STATIC"
@@ -497,3 +935,7 @@ jobs:
           check web-build "$web_build_expected" "$WEB_BUILD"
           check web-e2e "$WEB" "$WEB_E2E"
           check web-e2e-server "$WEB_SERVER" "$WEB_E2E_SERVER"
+          check macos "$MACOS" "$MACOS_APP"
+          check windows "$WINDOWS" "$WINDOWS_APP"
+          check windows-node "$WINDOWS_NODE" "$WINDOWS_NODE_RESULT"
+          check prompt-eval-check "$PROMPT_EVAL" "$PROMPT_EVAL_CHECK"

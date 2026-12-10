@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/cmdguard"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/skills"
@@ -117,6 +118,9 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 		denied := disallowedTools
 		if o.RoleRouted && o.Profile == "architect" {
 			denied = "AskUserQuestion,WebSearch,WebFetch"
+		}
+		if o.ReadOnly {
+			denied += "," + runner.ClaudeReadOnlyDisallowedTools()
 		}
 		argv := []string{claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "manual", "--permission-prompt-tool", "stdio",
@@ -218,9 +222,9 @@ const gatewayAccount = "gateway"
 // conversation, which Claude Code gives a subscription of its own but not a
 // gateway's credential (prompt-caching: "set promptCacheTtl to 1h"; omp's
 // getCacheControl gives a subscription the hour too); subagents keep Claude
-// Code's five minutes, as CLIProxyAPI leaves them. The key is good for the
-// offer's model alone, so every model Claude Code names by family is pinned
-// to it (llm-gateway-connect: pin ANTHROPIC_DEFAULT_*_MODEL). There is no
+// Code's five minutes, as CLIProxyAPI leaves them. Every model Claude Code
+// names by family is pinned to the offer's model so the runtime stays on the
+// Dispatch's own model (llm-gateway-connect: pin ANTHROPIC_DEFAULT_*_MODEL). There is no
 // other way: no subscription token comes to the node (issue #381,
 // docs/decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md).
 func (rt *ClaudeRuntime) credentials(o nodeproto.Offer) ([]string, error) {
@@ -242,6 +246,8 @@ func (rt *ClaudeRuntime) credentials(o nodeproto.Offer) ([]string, error) {
 		out = append(out, "ANTHROPIC_DEFAULT_OPUS_MODEL="+o.Model, "ANTHROPIC_DEFAULT_SONNET_MODEL="+o.Model,
 			"ANTHROPIC_DEFAULT_HAIKU_MODEL="+o.Model)
 	}
+
+	out = append(out, runner.GatewayEnv(rt.URL, o.ModelKey)...)
 
 	// Claude Code cannot learn a gateway model's window: it is told the gateway's (issue #1019), as Settings →
 	// Connect a tool writes it and as t3code (ClaudeAdapterV2.ts) and OpenClaw (cli-backend.ts) set it.
@@ -471,7 +477,8 @@ func emptyNotification(e event) bool {
 		e.NumTurns != nil && *e.NumTurns == 0 && e.Result == ""
 }
 
-// permission answers a permission prompt: allowed, for now.
+// permission answers a permission prompt: checks Bash/PowerShell commands with
+// cmdguard (issue #2338, refs #2212) and allows everything else.
 func permission(ctx context.Context, w *runner.Worker, e event) {
 	var req struct {
 		Subtype  string          `json:"subtype"`
@@ -481,6 +488,35 @@ func permission(ctx context.Context, w *runner.Worker, e event) {
 
 	if json.Unmarshal(e.Request, &req) != nil || req.Subtype != "can_use_tool" {
 		return
+	}
+
+	if req.ToolName == "Bash" || req.ToolName == "PowerShell" {
+		var cmdIn struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(req.Input, &cmdIn) == nil {
+			if res, blocked := cmdguard.Check(cmdIn.Command, w.Dir()); blocked {
+				w.Logger().WarnContext(ctx, "tool blocked by command guard",
+					slog.String("event", "node.tool_blocked"),
+					slog.String("dispatch_id", w.ID()),
+					slog.String("tool", req.ToolName),
+					slog.String("rule_id", res.RuleID),
+					slog.String("command", cmdIn.Command))
+
+				resp, err := json.Marshal(map[string]any{
+					"type": "control_response",
+					"response": map[string]any{
+						"subtype": "success", "request_id": e.RequestID,
+						"response": map[string]any{"behavior": "deny", "message": res.Reason},
+					},
+				})
+				if err == nil {
+					w.Report(ctx, w.Send(ctx, resp))
+				}
+
+				return
+			}
+		}
 	}
 
 	w.Logger().InfoContext(ctx, "tool allowed",

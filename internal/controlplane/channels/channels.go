@@ -49,6 +49,7 @@ type Store interface {
 	ChannelGroupChatFor(ctx context.Context, channel, externalChatID, title string) (channelstore.ChannelChat, error)
 	ChannelChats(ctx context.Context, channel string) ([]channelstore.ChannelChat, error)
 	ChannelGroup(ctx context.Context, channel, chatID string) (channelstore.ChannelGroup, error)
+	ChannelGroups(ctx context.Context, channel string) ([]channelstore.ChannelGroup, error)
 	JoinChannelGroup(ctx context.Context, channel, chatID, name string) error
 	JoinChannelGroupFrom(ctx context.Context, channel, chatID, name, messageID string) error
 	LeaveChannelGroup(ctx context.Context, channel, chatID string) error
@@ -108,6 +109,7 @@ type Coordinator interface {
 const (
 	noticeOwnerOnly = "This bot takes messages from its owner only."
 	noticeAllowlist = "This bot takes messages from its owner and the people he added."
+	noticeGroups    = "This bot takes messages from its owner and members of its groups."
 	noticeOutsider  = "This bot serves members of its %s organization only."
 	noticeTextOnly  = "This bot cannot read this kind of message: send text, a voice message, an image or a file."
 	noticeNoAnswer  = "%s is not running, so nothing will answer. Your message is kept."
@@ -157,6 +159,8 @@ type Channels struct {
 	// files reads the Bots' folders, for the files a Bot sends; nil when
 	// they cannot be read.
 	files Files
+	// videos reads the videos the control plane made for a Bot; nil when it makes none.
+	videos Videos
 	// hearer hears a voice message; nil refuses one (issue #723).
 	hearer Hearer
 	// look asks Run to look at the Channels now: one was set up or changed.
@@ -164,11 +168,13 @@ type Channels struct {
 
 	mu sync.Mutex
 	// conns are the connections that were opened, by their Channel's name;
-	// starting the Channels whose connection is being opened; failures why a
-	// Channel's last attempt to connect failed.
-	conns    map[string]*conn
-	starting map[string]bool
-	failures map[string]string
+	// starting the Channels whose connection is being opened, and forgotten
+	// those of them removed meanwhile; failures why a Channel's last attempt
+	// to connect failed.
+	conns     map[string]*conn
+	starting  map[string]bool
+	forgotten map[string]bool
+	failures  map[string]string
 }
 
 // conn is one Channel's connection and the chats it answers in.
@@ -178,11 +184,14 @@ type conn struct {
 	name  string
 	appID string
 	conn  Conn
+	// cancel ends what the connection runs, once a Closer is closed (Forget).
+	cancel context.CancelFunc
 	// caps are what the Channel's kind can do.
 	caps Capabilities
 
-	mu     sync.Mutex
-	relays map[string]*relay
+	mu      sync.Mutex
+	relays  map[string]*relay
+	retired map[string]*relay
 	// selfID is the account's own id, read once it is first needed.
 	selfID string
 	// turns let one message of each group at a time choose its chat.
@@ -191,6 +200,11 @@ type conn struct {
 	// goroutine at a time: the one it came to, or the one that drains those a
 	// restart left.
 	handling map[string]bool
+	// keepFailed remembers message ids for which a keep-failure notice was
+	// already sent, so redeliveries do not repeat the notice (issue #1704).
+	keepFailed map[string]bool
+	// sem bounds concurrent message handlers per Channel (issue #1704).
+	sem chan struct{}
 	// history is what each group said that the bot did not answer, kept as
 	// context for its next answer there (history.go); lastLine numbers them.
 	history  map[string][]contextLine
@@ -210,6 +224,14 @@ func (c *Channels) WithWebURL(url string) *Channels {
 // refused.
 func (c *Channels) WithFiles(files Files) *Channels {
 	c.files = files
+
+	return c
+}
+
+// WithVideos sets how the videos the control plane made are read, for a Bot that sends one into its chat (issue
+// #2474, row 6).
+func (c *Channels) WithVideos(videos Videos) *Channels {
+	c.videos = videos
 
 	return c
 }
@@ -250,7 +272,8 @@ func New(store Store, coord Coordinator, registry Registry, secrets *vault.Servi
 	return &Channels{
 		store: store, coord: coord, registry: registry, vault: secrets, logger: logger, now: time.Now,
 		look: make(chan struct{}, 1), conns: map[string]*conn{}, starting: map[string]bool{},
-		failures: map[string]string{},
+		forgotten: map[string]bool{},
+		failures:  map[string]string{},
 	}
 }
 
@@ -333,9 +356,10 @@ func (c *Channels) Look() {
 // The Channels are looked at again when one is set (Look) and every half
 // minute, so a new Channel needs no restart and one that could not connect
 // is tried again (MemoryOS, ChannelSupervisor). A connection once opened
-// stays until the process ends, as Lark's SDK cannot close one: a Channel
-// that is switched off or removed takes no message, and another account is
-// used from the next start.
+// stays until the process ends, as Lark's SDK cannot close one, unless it is
+// a Closer whose Channel is removed (Forget): a Channel that is switched off
+// or removed takes no message, and another account is used from the next
+// start.
 func (c *Channels) Run(ctx context.Context) error {
 	retry := time.NewTicker(retryEvery)
 	defer retry.Stop()
@@ -391,9 +415,11 @@ func (c *Channels) connect(ctx context.Context) {
 // start opens one Channel's connection. A Channel whose kind is not
 // registered does not connect, and says why.
 func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
+	ctx, stop := context.WithCancel(ctx)
 	cn := &conn{
-		all: c, name: ch.Name, appID: ch.AppID, relays: map[string]*relay{}, turns: map[string]*sync.Mutex{},
-		handling: map[string]bool{}, history: map[string][]contextLine{},
+		all: c, name: ch.Name, appID: ch.AppID, cancel: stop, relays: map[string]*relay{},
+		retired: map[string]*relay{}, turns: map[string]*sync.Mutex{}, handling: map[string]bool{},
+		keepFailed: map[string]bool{}, sem: make(chan struct{}, maxHandling), history: map[string][]contextLine{},
 	}
 
 	caps, err := c.Capabilities(ch.Kind)
@@ -402,7 +428,15 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 		cn.conn, err = c.Open(ctx, ch)
 	}
 
+	var (
+		pending    []string
+		pendingErr error
+	)
+
 	if err == nil {
+		// Snapshot messages left pending by a prior run before Listen starts taking live
+		// ones, so drain cannot race accept for a live message and lose its chatID.
+		pending, pendingErr = c.store.PendingChannelMessages(ctx, ch.Name)
 		err = cn.conn.Listen(ctx, Events{
 			Message: func(m Message) { cn.take(ctx, m) },
 			Press:   func(p Press) string { return cn.press(ctx, p) },
@@ -413,11 +447,32 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	}
 
 	c.mu.Lock()
+	forgotten := c.forgotten[ch.Name]
+	delete(c.forgotten, ch.Name)
+
+	if err == nil && forgotten {
+		if closer, ok := cn.conn.(Closer); ok {
+			c.mu.Unlock()
+			closer.Close(ctx)
+			stop()
+
+			c.mu.Lock()
+			delete(c.starting, ch.Name)
+			delete(c.forgotten, ch.Name)
+			c.mu.Unlock()
+
+			c.Look()
+
+			return
+		}
+	}
+
 	delete(c.starting, ch.Name)
 
 	if err != nil {
 		c.failures[ch.Name] = err.Error()
 		c.mu.Unlock()
+		stop()
 		c.logger.WarnContext(ctx, "a channel did not connect", slog.String("event", "channels.connect_failed"),
 			slog.String("channel", ch.Name), slog.String("kind", string(ch.Kind)), slog.Any("error", err))
 
@@ -431,6 +486,15 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 	c.logger.InfoContext(ctx, "a channel is connected", slog.String("event", "channels.connected"),
 		slog.String("channel", ch.Name), slog.String("kind", string(ch.Kind)), slog.String("app_id", ch.AppID))
 
+	if cur, err := c.store.Channel(ctx, ch.Name); err == nil {
+		ch = cur
+	}
+
+	bot := ch.Bot
+	if bot == "" {
+		bot = orchestration.DefaultBotID
+	}
+
 	chats, err := c.store.ChannelChats(ctx, ch.Name)
 	if err != nil {
 		c.logger.WarnContext(ctx, "a channel's chats were not read", slog.String("event", "channels.chats_failed"),
@@ -439,13 +503,58 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 
 	cn.mu.Lock()
 	for _, chat := range chats {
+		// Skip chats of an earlier Bot (issue #2429) and any chat a message
+		// arriving during connect already started a relay for.
+		if chat.Bot != bot || cn.relays[chat.ExternalChatID] != nil {
+			continue
+		}
+
 		cn.relayLocked(ctx, chat)
 	}
 	cn.mu.Unlock()
 
 	go cn.questions(ctx)
-	go cn.roster(ctx)
-	go cn.drain(ctx)
+
+	if !cn.caps.Unlisted {
+		go cn.roster(ctx)
+	}
+
+	if pendingErr != nil {
+		if ctx.Err() == nil {
+			c.logger.WarnContext(ctx, "a channel's pending messages were not read",
+				slog.String("event", "channels.drain_failed"), slog.String("channel", ch.Name),
+				slog.Any("error", pendingErr))
+		}
+	} else if len(pending) > 0 {
+		go cn.drain(ctx, pending)
+	}
+}
+
+// Forget closes a removed Channel's connection when it is a Closer, and
+// forgets it, so that a Channel set up again with its name connects anew.
+// A connection still being opened is closed once it is open.
+func (c *Channels) Forget(ctx context.Context, channel string) {
+	c.mu.Lock()
+	if c.starting[channel] {
+		c.forgotten[channel] = true
+	}
+
+	cn := c.conns[channel]
+
+	closer, ok := Closer(nil), false
+	if cn != nil {
+		closer, ok = cn.conn.(Closer)
+	}
+
+	if ok {
+		delete(c.conns, channel)
+	}
+	c.mu.Unlock()
+
+	if ok {
+		closer.Close(ctx)
+		cn.cancel()
+	}
 }
 
 // TellOwner sends the owner a card through every Channel of a Bot that is on

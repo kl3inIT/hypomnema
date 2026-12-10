@@ -278,10 +278,15 @@ func (s *Service) FinishRoutineRun(ctx context.Context, runID string, r routines
 		return routinestore.Settled{}, err
 	}
 
-	var out routinestore.Settled
+	var (
+		out        routinestore.Settled
+		inboxAdded bool
+	)
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		out = routinestore.Settled{}
+		inboxAdded = false
+
 		run, err := q.GetRoutineRun(ctx, runID)
 		if err != nil {
 			return notFound(err, "routine run", runID)
@@ -319,12 +324,38 @@ func (s *Service) FinishRoutineRun(ctx context.Context, runID string, r routines
 		}
 
 		out, err = routinestore.SettleRunTx(ctx, q, now, runID, result)
+		if err != nil {
+			return err
+		}
+
 		out.ReadRun = read
 
-		return err
+		// Record a failed or unknown external delivery in the owner's Inbox in the same transaction as settling
+		// the run (issue #1890, Z3; follows AddReviewStallTx) so shutdown during recovery cannot lose the notice.
+		if !read {
+			if title, text, ok := routinestore.DeliveryReport(out.Routine.Name, out.Run); ok {
+				_, added, err := s.inbox.TellRoutineDeliveryTx(ctx, q, now, inboxstore.DeliveryNotice{
+					RunID:  out.Run.ID,
+					ChatID: out.Routine.ChatID,
+					Title:  title,
+					Notes:  strings.TrimSpace(text),
+				})
+				if err != nil {
+					return err
+				}
+
+				inboxAdded = added
+			}
+		}
+
+		return nil
 	})
 	if err != nil {
 		return routinestore.Settled{}, err
+	}
+
+	if inboxAdded {
+		s.notify.publish(TopicInbox)
 	}
 
 	return out, nil
@@ -364,6 +395,21 @@ func (s *Service) RoutineRunAnswers(ctx context.Context, runID string) (RunAnswe
 	}
 
 	return out, nil
+}
+
+// TellSecretsCleared tells the owner, in the chat a Routine was made in, that a change of its script by someone other
+// than him took back the secrets he granted it (issue #2422); a change that cleared none tells nothing.
+func (s *Service) TellSecretsCleared(ctx context.Context, r routinestore.Routine) error {
+	if len(r.SecretsCleared) == 0 || r.ChatID == "" {
+		return nil
+	}
+
+	text := fmt.Sprintf("Routine %q's script was changed by someone other than you, so the secrets you granted it "+
+		"were taken back: %s. Read the script with `hypomnema routines show %s`, then grant them again with "+
+		"`hypomnema routines set %s --bot %s --secret %s` if it may use them.", r.Name,
+		strings.Join(r.SecretsCleared, ", "), r.ID, r.Name, r.Bot, strings.Join(r.SecretsCleared, ","))
+
+	return s.TellChat(ctx, r.ChatID, text, "", "")
 }
 
 // TellChat adds a line the Bot said to a chat, for whoever reads it: what a

@@ -22,7 +22,7 @@ import (
 func TestAntigravityQuotaGroupRankingAndExhaustionIsolation(t *testing.T) {
 	t.Parallel()
 
-	w := newAntigravityWorld(t, ideSecret)
+	w := newAntigravityWorld(t)
 	now := w.clock.Now()
 	reset := now.Add(3 * time.Hour).UTC().Format(time.RFC3339)
 	weekReset := now.Add(4 * 24 * time.Hour).UTC().Format(time.RFC3339)

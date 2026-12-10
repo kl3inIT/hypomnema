@@ -16,6 +16,28 @@ func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
 }
 
+// startDetached starts the command out of the node's Job Object when that Job allows it, as Setsid takes the shim out
+// of the node's session on Unix: a Job that kills its processes when it closes, as the app that carries the node
+// makes (OpenClaw's Tauri app, desktop_node_process.rs:263), would otherwise end every worker with the node. A Job
+// without JOB_OBJECT_LIMIT_BREAKAWAY_OK refuses with ERROR_ACCESS_DENIED (CreateProcess's documentation), and the
+// shim then starts in it.
+func startDetached(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
+	cmd := newCmd()
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_BREAKAWAY_FROM_JOB,
+	}
+
+	err := cmd.Start()
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return cmd, err
+	}
+
+	cmd = newCmd()
+	detach(cmd)
+
+	return cmd, cmd.Start()
+}
+
 // Alive reports whether the process runs.
 func Alive(pid int) bool {
 	p, err := os.FindProcess(pid)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -108,12 +109,13 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 		f(&cfg)
 	}
 
-	modelgateway.NewServer(svc, platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test"),
-		cfg).Register(mux)
+	logger := platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test")
+	server := modelgateway.NewServer(svc, logger, cfg)
+	server.Register(mux)
 
 	g := freeGateway{
-		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,
-		logs: logs,
+		chatGateway: chatGateway{db: db, svc: svc, server: server, mux: mux, key: key},
+		relay:       backend, backup: backup, orch: orch, logs: logs,
 	}
 	g.chat(t, "chat_free", "")
 
@@ -390,4 +392,99 @@ func TestTheGatewaySendsTheRelayNoControlHeader(t *testing.T) {
 	assert.Empty(t, header.Get("X-Opencode-Relay-Proxy"))
 	assert.Empty(t, header.Get("X-Opencode-Relay-Auth"))
 	assert.Equal(t, "Bearer public", header.Get("Authorization"), "the client's gateway key is not passed on either")
+}
+
+// Scenario (issue #1717, item 2): when the caller cancels while OpenCode Free's non-200 error body is being read,
+// usage records client_gone rather than upstream_error and the free model is not rested.
+func TestCancelWhileReadingFreeErrorBodyRecordsClientGone(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{})
+	first := true
+	slowThenOK := func(w http.ResponseWriter, r *http.Request) {
+		if first {
+			first = false
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"FreeUsageLimitError","message":"partial`)
+
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+
+			close(started)
+			<-r.Context().Done()
+
+			return
+		}
+
+		freeAnswer(w, r)
+	}
+
+	g := newFreeGateway(t, slowThenOK)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions",
+		strings.NewReader(`{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+g.key)
+	req.Header.Set("Content-Type", "application/json")
+
+	rec := httptest.NewRecorder()
+	g.mux.ServeHTTP(rec, req)
+
+	usage := g.lastUsage(t)
+	assert.Equal(t, modelgateway.OutcomeClientGone, usage.Outcome)
+	assert.NotContains(t, g.logs.String(), "modelgateway.free_model_rests",
+		"a canceled read must not rest the free model")
+
+	status, _, body := g.call(t, g.key,
+		`{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, g.relay.got.calls(), "next request must still reach OpenCode Free")
+}
+
+// Scenario (issue #1715): a Bot whose primary OpenCode Free model left the list falls back to its configured
+// fallbacks instead of getting 400 model_not_found, while a direct call without fallbacks (or a Bot whose fallbacks
+// are also unserved) still gets 400 model_not_found without reaching the relay.
+func TestABotWhoseFreeModelLeftTheListFallsBack(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	g := newFreeGateway(t, freeAnswer)
+
+	removed, err := g.orch.Profiles().RemoveProviderModel(ctx, "opencode-free", "hy4-flash-free")
+	require.NoError(t, err)
+	require.True(t, removed)
+
+	const ask = `{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`
+
+	status, _, body := g.call(t, g.bot, ask)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, answer, body, "the Bot's fallback serves the request")
+	assert.Zero(t, g.relay.got.calls(), "the free tier is never asked for a retired model")
+
+	usage := g.lastUsage(t)
+	assert.Equal(t, "backup", usage.Model)
+	assert.Equal(t, 1, usage.Attempts)
+	assert.Contains(t, usage.MovedOnReason, "opencode-free/hy4-flash-free")
+
+	status, _, body = g.call(t, g.key, ask)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "model_not_found")
+	assert.Zero(t, g.relay.got.calls())
+
+	// When the Bot's fallback is no longer served either, the request is refused with 400 model_not_found.
+	require.NoError(t, g.svc.DeleteModel(ctx, "backup"))
+
+	status, _, body = g.call(t, g.bot, ask)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "model_not_found")
+	assert.Zero(t, g.relay.got.calls())
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -71,10 +72,14 @@ func (r receipt) whole(folder string) bool {
 		}
 
 		info, err := os.Lstat(filepath.Join(folder, filepath.FromSlash(f.Path)))
-		if err != nil || !info.Mode().IsRegular() || info.Size() != f.Bytes || info.Mode().Perm()&0o100 == 0 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != f.Bytes || !runnable(info.Mode()) {
 			return false
 		}
 	}
 
 	return true
 }
+
+// runnable says its owner may run a file. Windows keeps no Unix mode: Go reports 0o666 for a file that is not
+// read-only, and the system runs any .exe (issue #2364).
+func runnable(mode os.FileMode) bool { return runtime.GOOS == "windows" || mode.Perm()&0o100 != 0 }

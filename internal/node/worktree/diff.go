@@ -395,7 +395,7 @@ func copyFileIfExists(src, dst string) error {
 func runCheckpointGitWithStdin(
 	ctx context.Context, dir string, env []string, stdin []byte, args ...string,
 ) error {
-	fullArgs := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-C", dir}, args...)
+	fullArgs := append(append(gitOptions(false), "-C", dir), args...)
 	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // fixed git command with validated args
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	cmd.Stdin = bytes.NewReader(stdin)

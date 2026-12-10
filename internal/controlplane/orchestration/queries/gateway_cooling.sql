@@ -4,11 +4,12 @@ SELECT * FROM gateway_model_cooling WHERE resets_at > @now;
 -- name: GetGatewayModelCooling :one
 SELECT * FROM gateway_model_cooling WHERE route = @route AND model = @model;
 
--- name: ListGatewayModelCoolingUntil :many
-SELECT * FROM gateway_model_cooling WHERE resets_at = @resets_at ORDER BY route, model;
+-- name: ListGatewayModelCoolingBefore :many
+-- The waits still to come that were found before a moment.
+SELECT * FROM gateway_model_cooling WHERE resets_at > @now AND observed_at < @before ORDER BY route, model;
 
--- name: DeleteGatewayModelCoolingUntil :execrows
-DELETE FROM gateway_model_cooling WHERE route = @route AND model = @model AND resets_at = @resets_at;
+-- name: DeleteGatewayModelCoolingBefore :execrows
+DELETE FROM gateway_model_cooling WHERE route = @route AND model = @model AND observed_at < @before;
 
 -- name: ListGatewayModelTargetKinds :many
 -- The targets of a model of the gateway's own table, with the kind of each one's provider.

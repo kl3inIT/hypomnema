@@ -29,6 +29,8 @@ type tokenKey struct {
 	installation int64
 	// repositories are GitHub's ids of the repositories the token reaches, sorted and joined by commas.
 	repositories string
+	// readOnly says the token has ReviewPermissions, not the App's own.
+	readOnly bool
 }
 
 type tokenEntry struct {
@@ -48,6 +50,17 @@ func (t *Tokens) Of(ctx context.Context, cred Credential, installation, reposito
 // repositories it is installed on (docs/OMNIGENT_BOT_SETUP.md).
 func (t *Tokens) OfRepositories(ctx context.Context, cred Credential, installation int64, repositories []int64,
 ) (Token, error) {
+	return t.of(ctx, cred, installation, repositories, false)
+}
+
+// OfReadOnly is a token of the installation for one repository with ReviewPermissions, which writes nothing: a
+// reviewer's (issue #2262).
+func (t *Tokens) OfReadOnly(ctx context.Context, cred Credential, installation, repository int64) (Token, error) {
+	return t.of(ctx, cred, installation, []int64{repository}, true)
+}
+
+func (t *Tokens) of(ctx context.Context, cred Credential, installation int64, repositories []int64, readOnly bool,
+) (Token, error) {
 	ids := slices.Sorted(slices.Values(repositories))
 	ids = slices.Compact(ids)
 
@@ -56,7 +69,9 @@ func (t *Tokens) OfRepositories(ctx context.Context, cred Credential, installati
 		parts[i] = strconv.FormatInt(id, 10)
 	}
 
-	key := tokenKey{app: cred.AppID, installation: installation, repositories: strings.Join(parts, ",")}
+	key := tokenKey{
+		app: cred.AppID, installation: installation, repositories: strings.Join(parts, ","), readOnly: readOnly,
+	}
 
 	t.mu.Lock()
 	if t.entries == nil {
@@ -81,7 +96,12 @@ func (t *Tokens) OfRepositories(ctx context.Context, cred Credential, installati
 		return e.token, nil
 	}
 
-	fresh, err := t.Client.mint(ctx, cred, installation, ids)
+	var permissions map[string]string
+	if readOnly {
+		permissions = ReviewPermissions
+	}
+
+	fresh, err := t.Client.mint(ctx, cred, installation, ids, permissions)
 	if err != nil {
 		return Token{}, err
 	}

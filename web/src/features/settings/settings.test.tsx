@@ -34,6 +34,8 @@ const repo = (name: string, host = "gitlab.company.example", over: Partial<Repo>
   name,
   host,
   path: host === "github.com" ? `owner/${name}` : "team/app",
+  review_status: host === "github.com",
+  merge_outside_on_correct: false,
   created_at: new Date().toISOString(),
   ...over,
 })
@@ -287,6 +289,10 @@ function server(
         base: body?.base,
         ssh_url: body?.ssh_url,
         ssh_host_key: body?.ssh_host_key,
+        review_status: (body as { review_status?: boolean } | undefined)?.review_status ?? false,
+        merge_outside_on_correct:
+          (body as { merge_outside_on_correct?: boolean } | undefined)?.merge_outside_on_correct ??
+          false,
         created_at: new Date().toISOString(),
       }
       repos = [...repos, added]
@@ -484,9 +490,71 @@ test("the owner moves a repository to SSH from its Edit dialog", async () => {
         connection: "work",
         ssh_url: sshUrl,
         ssh_host_key: hostKey,
+        review_status: false,
+        merge_outside_on_correct: false,
       },
     },
   ])
+})
+
+// Scenario (issue #2265): the owner switches review commit status on for a GitLab repository from its Edit dialog.
+test("the owner toggles review commit status on a repository", async () => {
+  const user = userEvent.setup()
+  const requests = server({
+    repos: [repo("app", "gitlab.company.example", { review_status: false })],
+  })
+  await open(Repositories, "Repositories")
+
+  const initialRow = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
+  expect(within(initialRow).getByText("Review status off")).toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Edit app" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  const reviewStatus = within(dialog.getByRole("group", { name: "Review commit status" }))
+  await user.click(reviewStatus.getByRole("button", { name: "On" }))
+  await user.click(dialog.getByRole("button", { name: "Save" }))
+
+  expect(requests).toEqual([
+    {
+      call: "PUT /repos/app",
+      body: {
+        repo: "https://gitlab.company.example/team/app",
+        review_status: true,
+        merge_outside_on_correct: false,
+      },
+    },
+  ])
+  const updatedRow = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
+  expect(within(updatedRow).queryByText("Review status off")).not.toBeInTheDocument()
+})
+
+// Scenario (issue #2510): the owner turns on auto-merge of outside pull requests reviewed correct for a GitHub
+// repository from its Edit dialog: it is off by default, saved with the rest, and the row says it is on.
+test("the owner turns auto-merge of outside pull requests reviewed correct on", async () => {
+  const user = userEvent.setup()
+  const requests = server({ repos: [repo("app", "github.com")] })
+  await open(Repositories, "Repositories")
+
+  const row = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
+  expect(within(row).queryByText("Auto-merge when reviewed correct")).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole("button", { name: "Edit app" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  const merge = within(
+    dialog.getByRole("group", { name: "Auto-merge outside pull requests reviewed correct" }),
+  )
+  expect(merge.getByRole("button", { name: "Off" })).toHaveAttribute("aria-pressed", "true")
+  await user.click(merge.getByRole("button", { name: "On" }))
+  await user.click(dialog.getByRole("button", { name: "Save" }))
+
+  expect(requests).toEqual([
+    {
+      call: "PUT /repos/app",
+      body: { repo: "owner/app", review_status: true, merge_outside_on_correct: true },
+    },
+  ])
+  const updated = (await screen.findByText("app")).closest<HTMLElement>("[data-slot=item]")!
+  expect(within(updated).getByText("Auto-merge when reviewed correct")).toBeInTheDocument()
 })
 
 // Scenario: the owner gives gitlab.com a token. It is typed into a password field, sent once without the spaces
@@ -621,7 +689,11 @@ test("the owner registers a repository under a name and removes it", async () =>
   expect(requests).toEqual([
     {
       call: "PUT /repos/shop",
-      body: { repo: "https://gitlab.company.example/team/App.git", base: "develop" },
+      body: {
+        repo: "https://gitlab.company.example/team/App.git",
+        base: "develop",
+        merge_outside_on_correct: false,
+      },
     },
     { call: "DELETE /repos/shop", body: undefined },
   ])
@@ -670,6 +742,7 @@ test("the owner registers a repository with its SSH address", async () => {
         repo: "https://gitlab.company.example/mobility/platform",
         ssh_url: "ssh://git@167.254.68.172:222/mobility/platform.git",
         ssh_host_key: hostKey,
+        merge_outside_on_correct: false,
       },
     },
   ])

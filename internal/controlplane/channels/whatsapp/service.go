@@ -141,8 +141,8 @@ func NumberOf(id string) string {
 func settled(set Settings) (Settings, error) {
 	set.Bot = strings.TrimSpace(set.Bot)
 
-	if set.Mode != "" && !channelstore.ValidChannelMode(set.Mode) {
-		return Settings{}, fmt.Errorf("%w: the mode is owner, allowlist or everyone", orchestration.ErrInvalid)
+	if set.Mode != "" && !channelstore.ValidChannelModeFor(channelstore.KindWhatsApp, set.Mode) {
+		return Settings{}, fmt.Errorf("%w: the mode is owner, allowlist, groups or everyone", orchestration.ErrInvalid)
 	}
 
 	if strings.TrimSpace(set.Owner) == "" {

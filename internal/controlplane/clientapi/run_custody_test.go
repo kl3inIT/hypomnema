@@ -232,3 +232,26 @@ func TestARunGoesToTheBotThatOwnsItsRepository(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (review of #2319): POST /runs accepts a dotted git host in uses
+// (such as gitlab.com:default), matching IntegrationID.
+func TestCreateRunAcceptsGitHostInUses(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+	_, _, err := w.svc.OpenMainChat(ctx, "", "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+
+	chats := true
+	_, err = w.svc.SetConnection(ctx, "gitlab.com", "default", "gl-user", "secret-gl", &chats)
+	require.NoError(t, err)
+
+	resp, err := owner.CreateRunWithResponse(ctx, nil, openapi.NewRun{
+		Objective: "check gitlab mr",
+		Uses:      &[]string{"gitlab.com:default"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, resp.StatusCode(), string(resp.Body))
+}

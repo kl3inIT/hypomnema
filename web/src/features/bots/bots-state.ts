@@ -3,7 +3,6 @@ import type {
   AllowList,
   Bot,
   BotSettings,
-  BotVersion,
   ConnectionScope,
   Model,
   ToolPreset,
@@ -233,33 +232,4 @@ export function gatewayModels(models: Model[]) {
       model.kind === "opencode_go" ||
       model.kind === "qoder",
   )
-}
-
-// versionWho says how a Bot's version was saved, and by whom (issue #1336).
-export function versionWho(v: BotVersion) {
-  switch (v.source) {
-    case "before_versions":
-      return "What it had before versions"
-    case "restore":
-      return v.saved_by === "main_bot" ? "Restored by the main Bot" : "Restored by you"
-    case "undo":
-      return "Undone by you"
-    default:
-      return v.saved_by === "main_bot" ? "Saved by the main Bot" : "Saved by you"
-  }
-}
-
-// versionLines are a version's settings as a list of terms: the model, its effort and fallbacks, the skills and the
-// tools. The instructions are shown whole beside them.
-export function versionLines(s: BotSettings): [string, string][] {
-  const model = s.model ? modelKey(s.provider ?? "", s.model) : defaultModelLabel
-  const lines: [string, string][] = [["Model", s.effort ? `${model} (${s.effort})` : model]]
-  if (s.fallbacks?.length) lines.push(["Fallbacks", s.fallbacks.join(", ")])
-  if (s.skills?.length) lines.push(["Skills", s.skills.join(", ")])
-  if (s.skills_off?.length) lines.push(["Skills off", s.skills_off.join(", ")])
-  lines.push(["Tools", s.preset === "report" ? "Report" : "Full"])
-  if (s.tools?.length) lines.push(["Tools added", s.tools.join(", ")])
-  if (s.tools_off?.length) lines.push(["Tools off", s.tools_off.join(", ")])
-
-  return lines
 }

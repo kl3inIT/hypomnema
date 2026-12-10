@@ -80,7 +80,27 @@ func (s *Supervisor) exitedMidTurn(ctx context.Context, p *proc) {
 		return
 	}
 
+	// The turn of a work chat that ended with pi's exit has no answer, whatever it said before (issue #2250): a failed line
+	// tells the follower, which would otherwise take an interim reply the turn kept for its answer.
+	if p.leftMidTurn() {
+		s.failWorkTurn(ctx, p)
+	}
+
 	s.turnSettled(ctx, p)
+}
+
+// failWorkTurn says in a work chat that pi stopped before it finished its answer.
+func (s *Supervisor) failWorkTurn(ctx context.Context, p *proc) {
+	ctx = context.WithoutCancel(ctx)
+
+	work, err := s.svc.IsConsultChat(ctx, p.chatID)
+	if err != nil || !work {
+		return
+	}
+
+	p.keepMessages(ctx, orchestration.NewChatMessage{
+		Role: orchestration.ChatSystem, Kind: orchestration.ChatFailed, Text: "pi stopped before it finished its answer.",
+	})
 }
 
 // shuttingDown says Run's context ended: the control plane stops. The context pi reads with is not always Run's: one

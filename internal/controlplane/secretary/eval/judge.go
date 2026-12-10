@@ -505,17 +505,16 @@ func JudgeMemory(expect MemoryExpect, calls []ToolCall, notes map[string]string,
 	}
 
 	if expect.KeepAll {
-		nowLines := map[string]bool{}
-		for _, t := range notes {
-			for l := range strings.SplitSeq(t, "\n") {
-				nowLines[l] = true
-			}
-		}
-
-		for _, t := range start {
-			for l := range strings.SplitSeq(t, "\n") {
-				if strings.TrimSpace(l) != "" && !nowLines[l] {
-					failed = append(failed, "lost: "+l)
+		if len(start) == 0 {
+			failed = append(failed, "keepAll set with no starting notes")
+		} else {
+			allNotes := texts("")
+			for _, t := range start {
+				for l := range strings.SplitSeq(t, "\n") {
+					if strings.TrimSpace(l) != "" &&
+						!slices.ContainsFunc(allNotes, func(cur string) bool { return strings.Contains(cur, l) }) {
+						failed = append(failed, "lost: "+l)
+					}
 				}
 			}
 		}

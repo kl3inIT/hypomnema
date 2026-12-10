@@ -10,6 +10,7 @@ const runtimes: Record<string, string> = {
   claude_subscription: "claude",
   codex_subscription: "codex",
   antigravity_subscription: "antigravity",
+  google_ai_ultra_subscription: "google-ai-ultra",
   opencode_go: "opencode_go",
   openrouter: "openrouter",
   qoder: "qoder",
@@ -20,6 +21,7 @@ const subscriptions: Record<string, { name: string; account: string }> = {
   claude_subscription: { name: "Claude", account: "Claude subscription" },
   codex_subscription: { name: "Codex", account: "ChatGPT subscription" },
   antigravity_subscription: { name: "Antigravity", account: "Google subscription" },
+  google_ai_ultra_subscription: { name: "Google AI Ultra", account: "Google AI Ultra plan" },
   opencode_go: { name: "OpenCode Go", account: "OpenCode Go key" },
   openrouter: { name: "OpenRouter", account: "OpenRouter key" },
   qoder: { name: "Qoder", account: "Qoder token" },
@@ -184,7 +186,8 @@ export function workspaceOff(account: Account) {
 }
 
 // accountRefused reports whether the provider refused the account for good (issue #1763): Anthropic revoked its token
-// or disabled its organization. It is off, alone, until the owner turns it on.
+// or disabled its organization, or Google banned an Antigravity account (issue #2401). It is off, alone, until the
+// owner turns it on.
 export function accountRefused(account: Account) {
   return account.off_code === "account_refused"
 }

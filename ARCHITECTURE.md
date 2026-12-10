@@ -13,7 +13,7 @@ Hypomnema ships two Go binaries ([ADR](docs/decisions/2026-11-07-two-deployables
 ```mermaid
 flowchart TB
     OW["Owner: web client, hypomnema CLI, Orca plugin"]
-    LK["Channels (Lark, the bot's own WhatsApp numbers) & Linked Messaging (WhatsApp, Zalo, Telegram)"]
+    LK["Channels (Lark, the bot's own WhatsApp numbers, Zalo bots) & Linked Messaging (WhatsApp, Zalo, Telegram)"]
     subgraph CP["cmd/hypomnema serve — control plane"]
         CAPI["client API & embedded SPA<br/>clientapi, webui"]
         CH["Channels & Messaging<br/>channels, messaging, inbox"]
@@ -54,7 +54,7 @@ flowchart TB
 
 1. **Two deployables (`make deps-check`, `make cross-build-check`).** `internal/controlplane` and `internal/node` each
    import only themselves and `internal/shared`. The node never links control-plane or web code and cross-compiles for
-   Linux, macOS, and Windows. `internal/e2e` is test-only and is the sole package importing both trees.
+   Linux, macOS, and Windows. `internal/e2e` and `evals/` are test-only and the only packages importing both trees.
 2. **Single SQLite writer.** `internal/controlplane/orchestration` owns orchestration state in one SQLite database opened
    with `_txlock=immediate` ([ADR](docs/decisions/2026-11-07-sqlite.md)). Non-overlapping domains live in `*store`
    subpackages behind `orchestration.Service` and never import the orchestration root.
@@ -82,7 +82,7 @@ Read the matching doc before changing code in that area:
 | Control plane wiring, auth, vault, service proxy, browser egress, doctor | [docs/internals/controlplane.md](docs/internals/controlplane.md) |
 | Model gateway, virtual keys, subscription adapters, cooling, pricing, [Usage page & effort](docs/internals/model-gateway.md#usage-ledger-and-pricing) | [docs/internals/model-gateway.md](docs/internals/model-gateway.md) |
 | Node daemon, shim survival, cgroup v2 memory ceiling, disk & worktree policy | [docs/internals/node-and-disk.md](docs/internals/node-and-disk.md) |
-| Coordinator (`pi`), Channels (Lark, WhatsApp), linked messaging, Inbox, Routines, media | [docs/internals/messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
+| Coordinator (`pi`), Channels (Lark, WhatsApp, Zalo), linked messaging, Inbox, Routines, media | [docs/internals/messaging-and-bots.md](docs/internals/messaging-and-bots.md) |
 | Web SPA, OpenAPI codegen, shadcn/lint boundaries, Orca plugin | [docs/internals/web-client.md](docs/internals/web-client.md) |
 
 ## Codebase layout
@@ -93,14 +93,22 @@ cmd/hypomnema-node        Node daemon, installer, shim, worker MCP server, git/t
 api/                      Contract-first OpenAPI spec (openapi.yaml) and oapi-codegen config
 internal/controlplane/    Root assembly + flat feature packages (orchestration, vault, modelgateway,
                           clientapi, nodeapi, agentapi, serviceproxy, coordinator, channels,
-                          messaging, inbox, routines, browser, websearch, meetings, videos, ...)
+                          messaging, inbox, routines, botasks, browser, websearch, meetings, videos, ...)
 internal/node/            Daemon, shim, runner/runtimes (claude, codex, acp, agy), statedb,
                           worktree, diskguard, memlimit, tempns, workertools, bridge, agentcli
 internal/shared/          Small cross-binary packages: platform, sqlite, nodeproto, toolsmcp,
                           agenttool, githost, skillpack, artifactpack, release, workspacefs, ...
 internal/e2e/             Test-only control-plane + node integration suite
+evals/                    Live evals of the prompts and guides on the routed models (not in CI) + the shared runner
 web/                      Embedded React/Vite/TanStack SPA (web/embed.go: Chats, Grid, Inbox, Models & Usage,
                           Settings) + Playwright tests
+apps/macos/               Mac app (Swift, XcodeGen project.yml): Connection window, the server's web client in
+                          WKWebView, a menu bar item; reaches the control plane only through the Client API; carries
+                          hypomnema-node (`make macos-node`) and runs it as its child once the Mac is paired
+apps/shared/HypomnemaKit/ Swift package the Apple apps share: the Client API client generated from api/openapi.yaml,
+                          sign-in, the session in the Keychain, the address and navigation rules
+apps/windows/             Windows app (Tauri 2): a connection page, the server's web client in WebView2, a tray;
+                          carries hypomnema-node.exe (externalBin) and runs it in a Job Object once paired
 orca/                     Standalone Orca plugin following /events/stream and /questions
 deploy/                   Control plane, coordinator (bubblewrap/sudoers), worker, and profile setup
 ```

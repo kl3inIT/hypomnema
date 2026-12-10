@@ -61,6 +61,9 @@ type agent struct {
 	// setsModel says the model is chosen with session/set_model once the session is open: agy takes none from
 	// session/new (internal/node/agy selectModel; 9router-go).
 	setsModel bool
+	// promptSteers says a concurrent session/prompt steers an active turn in place without session/cancel
+	// (issue #2023, gap 12; Orca acp-dialect.ts:227-229, antigravity-dialect.ts:319-320).
+	promptSteers bool
 }
 
 var agents = map[string]agent{
@@ -75,7 +78,7 @@ var agents = map[string]agent{
 	// (Orca's AGY_HOME_SKILL_FOLDERS).
 	"agy": {
 		prepare: prepareAgy, skills: agy.SkillsDir, checkVersion: agy.CheckWorkerVersion,
-		signsIn: true, setsModel: true,
+		signsIn: true, setsModel: true, promptSteers: true,
 	},
 }
 

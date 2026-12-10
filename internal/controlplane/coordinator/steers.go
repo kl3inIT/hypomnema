@@ -51,15 +51,10 @@ func (p *proc) uncarry(id string, given bool) {
 }
 
 // answeredResponse updates steer/prompt tracking for an incoming response. It runs in the reader, before any event
-// that follows the answer. When waited is false (the caller timed out), any still-carried prompt seqs are popped and
-// returned so the reader can settle them out-of-band (issue #1965). Called with p.mu held.
+// that follows the answer, and returns the carried prompt seqs so the reader can mark accepted non-queued prompts
+// delivered in stdout order before any turn event (agent_start, message_end, agent_settled) is processed. When waited
+// is false (the caller timed out, issue #1965), the carried entry is also popped here. Called with p.mu held.
 func (p *proc) answeredResponse(rec record, waited bool) ([]int64, bool) {
-	if waited {
-		p.answered(rec)
-
-		return nil, false
-	}
-
 	if rec.Success && rec.Command == "clear_queue" {
 		p.dropped = append(p.dropped, p.unread...)
 		p.unread = nil
@@ -70,38 +65,21 @@ func (p *proc) answeredResponse(rec record, waited bool) ([]int64, bool) {
 		return nil, false
 	}
 
-	delete(p.carrying, rec.ID)
+	if !waited {
+		delete(p.carrying, rec.ID)
 
-	if !rec.Success {
-		for _, seq := range seqs {
-			delete(p.given, seq)
+		if !rec.Success {
+			for _, seq := range seqs {
+				delete(p.given, seq)
+			}
 		}
-
-		return seqs, true
 	}
 
-	if dispositionOf(rec.Data) == "queued" {
+	if rec.Success && dispositionOf(rec.Data) == "queued" {
 		p.unread = append(p.unread, seqs)
 	}
 
 	return seqs, true
-}
-
-// answered keeps a steer pi queued as unread, and takes the steers clear_queue removed from pi's queue as dropped.
-// It runs in the reader, before any event that follows the answer. Called with p.mu held.
-func (p *proc) answered(rec record) {
-	if !rec.Success {
-		return
-	}
-
-	if seqs, ok := p.carrying[rec.ID]; ok && dispositionOf(rec.Data) == "queued" {
-		p.unread = append(p.unread, seqs)
-	}
-
-	if rec.Command == "clear_queue" {
-		p.dropped = append(p.dropped, p.unread...)
-		p.unread = nil
-	}
 }
 
 // dispositionOf is what pi did with a prompt (rpc-commands.md): started a run, queued it or handled it.
@@ -208,7 +186,7 @@ func (p *proc) markRead(ctx context.Context, seqs []int64) {
 	}
 
 	if err := p.s.svc.MarkDeliveredSeqs(context.WithoutCancel(ctx), p.chatID, seqs); err != nil {
-		p.s.cfg.Logger.ErrorContext(ctx, "marking a steer pi read failed",
+		p.s.cfg.Logger.ErrorContext(ctx, "marking messages pi read failed",
 			slog.String("event", "coordinator.deliver_failed"), slog.String("chat_id", p.chatID), slog.Any("error", err))
 	}
 }

@@ -73,17 +73,34 @@ func (s *Service) TakeAccountOff(
 		return AccountOff{}, err
 	}
 
-	acct, err = s.read().GetAccount(ctx, accountID)
+	out.Notice, out.Told, err = s.tellRefused(ctx, accountID)
+
+	return out, err
+}
+
+// tellAccountOff tells the owner of an account a worker's run found refused for good (issue #2401), once for each time
+// it goes off.
+func (s *Service) tellAccountOff(ctx context.Context, accountID string) error {
+	_, _, err := s.tellRefused(ctx, accountID)
+
+	return err
+}
+
+// tellRefused adds the Inbox item that tells the owner an account is off as refused for good, once for each time it
+// goes off; nothing when it is not off for that cause.
+func (s *Service) tellRefused(ctx context.Context, accountID string) (notice string, told bool, err error) {
+	acct, err := s.read().GetAccount(ctx, accountID)
 	if err != nil {
-		return out, notFound(err, "account", accountID)
+		return "", false, notFound(err, "account", accountID)
 	}
 
 	if acct.OffCode.String != OffAccountRefused || !acct.OffAt.Valid {
 		// The owner turned it on meanwhile, signed it in again before the refusal was recorded, or another cause took
 		// it off.
-		return out, nil
+		return "", false, nil
 	}
 
+	runtime := acct.Runtime
 	off, added := millis(acct.OffAt.Int64), millis(acct.CreatedAt)
 
 	todo, told, err := s.Inbox().TellAccount(ctx, inboxstore.AccountNotice{
@@ -95,12 +112,10 @@ func (s *Service) TakeAccountOff(
 		Quote:  acct.OffReason.String,
 	})
 	if err != nil {
-		return out, fmt.Errorf("telling the owner of a refused account: %w", err)
+		return "", false, fmt.Errorf("telling the owner of a refused account: %w", err)
 	}
 
-	out.Notice, out.Told = todo.ID, told
-
-	return out, nil
+	return todo.ID, told, nil
 }
 
 func accountOffNotes(label, reason string, added, off time.Time) string {

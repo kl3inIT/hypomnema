@@ -473,7 +473,7 @@ func runCheckpointGit(ctx context.Context, dir string, env []string, args ...str
 }
 
 func runCheckpointGitBin(ctx context.Context, gitPath, dir string, env []string, args ...string) ([]byte, error) {
-	fullArgs := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-C", dir}, args...)
+	fullArgs := append(append(gitOptions(false), "-C", dir), args...)
 	cmd := exec.CommandContext(ctx, gitPath, fullArgs...) //nolint:gosec // fixed git command with validated args
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	var stdout, stderr bytes.Buffer
@@ -491,7 +491,7 @@ func runCheckpointGitBin(ctx context.Context, gitPath, dir string, env []string,
 func runCheckpointGitToWriter(
 	ctx context.Context, dir string, env []string, dst *limitedBuffer, args ...string,
 ) error {
-	fullArgs := append([]string{"-c", "core.hooksPath=" + os.DevNull, "-C", dir}, args...)
+	fullArgs := append(append(gitOptions(false), "-C", dir), args...)
 	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // fixed git command with validated args
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	var stderr bytes.Buffer

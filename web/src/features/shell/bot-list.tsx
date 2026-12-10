@@ -243,8 +243,9 @@ function BotItem({
     current !== undefined &&
     (current === row.mainChat || current === viewed?.id || chats.some((c) => c.id === current))
   // Set as main chat, on the chat being viewed (issue #923), as OpenMausBot's Bot menu offers it on the thread open
-  // (src/components/SidebarBotMenu.tsx setMain): none on a Routine's chat or a Lark chat, which are never a main chat.
-  const setMain = viewed && !viewed.routine && !viewed.channel && (
+  // (src/components/SidebarBotMenu.tsx setMain): none on a Routine's chat, a Lark chat or a work chat (issue #2250),
+  // which are never a main chat.
+  const setMain = viewed && !viewed.routine && !viewed.channel && !viewed.work && (
     <SetMainItem bot={bot} chat={viewed.id} isMain={viewed.id === row.mainChat} />
   )
   // Every Bot has a menu with New chat (issue #2156); non-main Bots also have Move to department, a Bot with a chat

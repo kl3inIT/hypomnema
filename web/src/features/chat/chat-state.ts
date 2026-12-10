@@ -1,5 +1,6 @@
 import type {
   ArtifactCard,
+  ChatBotAsk,
   ChatApproval,
   ChatDelta,
   ChatMessage,
@@ -29,6 +30,9 @@ export type ChatView = {
   live: Record<number, LiveBlock>
   running: RunningTool[]
   working: boolean
+  // workingSince is when the turn pi works on started, by the server's clock (ChatState.started_at), so that
+  // "Working for" counts from it after a reload too (issue #2452); absent from a server that does not send it.
+  workingSince?: string
   // reconnecting is true while the stream is down and being opened again (Omnigent's ConnectionIndicator).
   reconnecting: boolean
   // queue is what the owner wrote while pi worked, which waits for the turn to settle (issue #497).
@@ -41,6 +45,9 @@ export type ChatView = {
   // streamed says the stream brought a message or pi's live text since the page was read: what the reader watches
   // arrive, which the view follows with a smooth scroll, where the history it opened on lands at once (issue #1129).
   streamed: boolean
+  // askLines are Bot questions the stream sent again for lines older than the page, kept for the history that brings
+  // those lines, which would show the state they had when it was read (issue #2250).
+  askLines: Record<number, ChatMessage>
 }
 
 export type ChatAction =
@@ -48,7 +55,7 @@ export type ChatAction =
   | { type: "reset" }
   | { type: "delta"; delta: ChatDelta }
   | { type: "tool"; activity: ChatToolActivity }
-  | { type: "state"; working: boolean }
+  | { type: "state"; working: boolean; since?: string }
   | { type: "connection"; reconnecting: boolean }
   | { type: "queue"; items: QueuedChatMessage[] }
   // A page of history read from the end (issue #502): the newest when the chat opens, then each older one.
@@ -64,6 +71,7 @@ export const emptyChat: ChatView = {
   earlier: false,
   loaded: false,
   streamed: false,
+  askLines: {},
 }
 
 export function chatReducer(view: ChatView, action: ChatAction): ChatView {
@@ -71,15 +79,22 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     case "message": {
       const m = action.message
       if (view.messages.some((kept) => kept.seq === m.seq)) {
-        // An artifact's message is updated in place when the Bot revises it (issue #402): the stream sends it
-        // again, and it takes the place of the one kept.
-        if (m.kind !== "artifact") return view
+        // An artifact's message is updated in place when the Bot revises it (issue #402), and a Bot's question
+        // when it settles (issue #2250): the stream sends it again, and it takes the place of the one kept.
+        if (m.kind !== "artifact" && !m.bot_ask) return view
 
         return {
           ...view,
           messages: view.messages.map((kept) => (kept.seq === m.seq ? m : kept)),
           streamed: true,
         }
+      }
+
+      // A Bot's question sent again when its ask changed is older than the page when its chat has older history
+      // unread: it is not put at the top (issue #2250); the history brings it.
+      const top = view.messages[0]
+      if (m.bot_ask && view.earlier && top && m.seq < top.seq) {
+        return { ...view, askLines: { ...view.askLines, [m.seq]: m } }
       }
 
       const messages = [...view.messages, m].sort((a, b) => a.seq - b.seq)
@@ -127,8 +142,8 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     }
     case "state":
       return action.working
-        ? { ...view, working: true }
-        : { ...view, working: false, live: {}, running: [] }
+        ? { ...view, working: true, workingSince: action.since ?? view.workingSince }
+        : { ...view, working: false, workingSince: undefined, live: {}, running: [] }
     case "connection":
       return view.reconnecting === action.reconnecting
         ? view
@@ -139,7 +154,8 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     case "history": {
       // A message the stream already sent stays as the stream sent it, being the newer copy.
       const kept = new Set(view.messages.map((m) => m.seq))
-      const messages = [...action.messages.filter((m) => !kept.has(m.seq)), ...view.messages].sort(
+      const page = action.messages.map((m) => view.askLines[m.seq] ?? m)
+      const messages = [...page.filter((m) => !kept.has(m.seq)), ...view.messages].sort(
         (a, b) => a.seq - b.seq,
       )
 
@@ -159,6 +175,8 @@ export type ChatItem =
   | { kind: "artifact"; key: string; artifact: ArtifactCard }
   // An Approval the owner answered, where he answered it (issue #465).
   | { kind: "approval"; key: string; approval: ChatApproval }
+  // A Bot's question to another Bot, where it was asked, or the question in the chat that answers it (issue #2250).
+  | { kind: "bot-ask"; key: string; ask: ChatBotAsk; chat: string }
   // chat is the reply's chat, whose Bot's folder holds the files its MEDIA: lines name (issue #699); the reply
   // being written has none yet.
   | {
@@ -194,10 +212,18 @@ export type ChatItem =
 export type Setup = { id: string; at: string; change?: SetupChange }
 
 // One step of pi's work: a thought, a tool with its result (absent while it runs), or the app of an MCP server's
-// tool it called, shown under its work (issue #1772).
+// tool it called, shown under its work (issue #1772). A tool's call is its call id, the same while it runs and once
+// kept, by which its group keeps the owner's choice to open or close it (issue #2453).
 export type Step =
   | { kind: "thinking"; key: string; text: string }
-  | { kind: "tool"; key: string; name: string; args?: Record<string, unknown>; result?: ChatPart }
+  | {
+      kind: "tool"
+      key: string
+      name: string
+      args?: Record<string, unknown>
+      result?: ChatPart
+      call?: string
+    }
   | { kind: "app"; key: string; chat: string; app: McpAppCard }
 
 // What the owner did in this page that the stream does not carry: the messages sent and not kept yet, shown at once
@@ -270,6 +296,8 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         close()
         if (m.kind === "stopped") {
           items.push({ kind: "stopped", key, message: m })
+        } else if (m.kind === "wake" && m.bot_ask) {
+          items.push({ kind: "bot-ask", key, ask: m.bot_ask, chat: m.chat_id })
         } else if (m.kind === "wake" && m.wake) {
           items.push({ kind: "wake", key, wake: m.wake, at: m.created_at })
         } else if (m.kind === "artifact" && m.artifact) {
@@ -289,6 +317,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
               name: p.name ?? "tool",
               args: p.args,
               result: p,
+              call: p.id,
             },
             `a${key}`,
           )
@@ -343,7 +372,7 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
   }
 
   for (const t of view.running) {
-    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args }, "live")
+    step({ kind: "tool", key: `running-${t.id}`, name: t.name, args: t.args, call: t.id }, "live")
   }
 
   const text = blocks

@@ -577,14 +577,20 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
         base?: string
         ssh_url?: string
         ssh_host_key?: string
+        review_status?: boolean
+        merge_outside_on_correct?: boolean
       }
+      // owner/name is on GitHub, as the server reads it; anything else stands for the company's GitLab.
+      const onGitHub = /^[\w.-]+\/[\w.-]+$/.test(body.repo)
       const added = {
         name,
-        host: "git.company.example",
-        path: "team/app",
+        host: onGitHub ? "github.com" : "git.company.example",
+        path: onGitHub ? body.repo : "team/app",
         base: body.base,
         ssh_url: body.ssh_url,
         ssh_host_key: body.ssh_host_key,
+        review_status: body.review_status ?? false,
+        merge_outside_on_correct: body.merge_outside_on_correct ?? false,
         created_at: now,
       }
       repos = [...repos, added]
@@ -1171,6 +1177,8 @@ const registered = (name: string, host: string, over: Partial<Repo> = {}): Repo 
   name,
   host,
   path: host === "github.com" ? `kl3inIT/${name}` : `mobility/${name}`,
+  review_status: host === "github.com",
+  merge_outside_on_correct: false,
   created_at: now,
   ...over,
 })
@@ -1333,6 +1341,97 @@ test("the owner registers and removes a repository", async ({ page }) => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove repository" }).click()
   await expect(page.getByText("No repositories yet")).toBeVisible()
   expect(calls).toEqual(["PUT /repos/app", "DELETE /repos/app"])
+})
+
+// Scenario (issue #2265): a GitLab repository defaults to Review commit status off and shows a "Review status off"
+// badge in the list, while a GitHub repository defaults to on with no badge. Opening Edit shows On / Off (without
+// Default), and switching it to On saves and removes the badge.
+test("the owner toggles review commit status on a repository", async ({ page }) => {
+  const calls = await fakeServer(page, {
+    repos: [
+      registered("beyondpilot", "github.com", { base: "main" }),
+      registered("app", "git.company.example", { path: "team/app", base: "main" }),
+    ],
+  })
+  await page.goto("/settings/repositories")
+
+  const githubRow = page.locator("[data-slot=item]").filter({ hasText: "beyondpilot" })
+  const gitlabRow = page.locator("[data-slot=item]").filter({ hasText: "app" })
+  await expect(githubRow).not.toContainText("Review status off")
+  await expect(gitlabRow).toContainText("Review status off")
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+
+  await gitlabRow.getByRole("button", { name: "Edit app" }).click()
+  const dialog = page.locator("[data-slot=dialog-content]")
+  const toggle = dialog.getByRole("group", { name: "Review commit status" })
+  await expect(toggle.getByRole("button", { name: "Default", exact: true })).toHaveCount(0)
+  await expect(toggle.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.getByRole("button", { name: "On", exact: true }).click()
+  await expect(toggle.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.scrollIntoViewIfNeeded()
+  await shot(page, "repositories-edit-review-status-on")
+
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toBeHidden()
+  await expect(gitlabRow).not.toContainText("Review status off")
+  if (process.env.UI_CHECK) {
+    await expect(page.getByText("app was saved")).toBeHidden({ timeout: 15_000 })
+  }
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+  await shot(page, "repositories-review-status-on")
+  expect(calls).toEqual(["PUT /repos/app"])
+})
+
+// Scenario (issue #2510): the owner turns on, for a GitHub repository, auto-merge of pull requests no worker made once
+// their latest push is reviewed correct. It is off by default; the Edit dialog shows it beside the review commit status,
+// and once saved the row says it is on.
+test("the owner turns auto-merge of outside pull requests reviewed correct on", async ({
+  page,
+}) => {
+  const calls = await fakeServer(page, {
+    repos: [registered("hypomnema", "github.com", { base: "main" })],
+  })
+  await page.goto("/settings/repositories")
+
+  const row = page.locator("[data-slot=item]").filter({ hasText: "hypomnema" })
+  await expect(row).not.toContainText("Auto-merge when reviewed correct")
+
+  await row.getByRole("button", { name: "Edit hypomnema" }).click()
+  const dialog = page.locator("[data-slot=dialog-content]")
+  const toggle = dialog.getByRole("group", {
+    name: "Auto-merge outside pull requests reviewed correct",
+  })
+  await expect(toggle.getByRole("button", { name: "Off", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.getByRole("button", { name: "On", exact: true }).click()
+  await expect(toggle.getByRole("button", { name: "On", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await toggle.scrollIntoViewIfNeeded()
+  await shot(page, "repositories-edit-merge-outside-on")
+
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toBeHidden()
+  const saved = page.locator("[data-slot=item]").filter({ hasText: "hypomnema" })
+  await expect(saved).toContainText("Auto-merge when reviewed correct")
+  if (process.env.UI_CHECK) {
+    await expect(page.getByText("hypomnema was saved")).toBeHidden({ timeout: 15_000 })
+  }
+  await top(page.getByRole("heading", { name: "Repositories", level: 2 }))
+  expect(await fits(page)).toBe(true)
+  await shot(page, "repositories-merge-outside-on")
+  expect(calls).toEqual(["PUT /repos/hypomnema"])
 })
 
 // Scenario: Google has one account. The owner adds his work account: names it, lets Gmail only be read, opens

@@ -281,36 +281,6 @@
   },
   {
     "vendor": "anthropic",
-    "model": "claude-sonnet-4-5",
-    "input": 3000000,
-    "output": 15000000,
-    "cache_read": 300000,
-    "cache_write": 3750000,
-    "context": 200000,
-    "max_output": 64000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true
-  },
-  {
-    "vendor": "anthropic",
-    "model": "claude-sonnet-4-5-20250929",
-    "input": 3000000,
-    "output": 15000000,
-    "cache_read": 300000,
-    "cache_write": 3750000,
-    "context": 200000,
-    "max_output": 64000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true
-  },
-  {
-    "vendor": "anthropic",
     "model": "claude-sonnet-4-6",
     "name": "Claude Sonnet 4.6",
     "input": 3000000,
@@ -476,9 +446,9 @@
     "vendor": "google",
     "model": "gemini-2.5-pro",
     "name": "Gemini 2.5 Pro",
-    "input": 1250000,
-    "output": 10000000,
-    "cache_read": 125000,
+    "input": 750000,
+    "output": 3750000,
+    "cache_read": 75000,
     "cache_write": null,
     "context": 1048576,
     "max_output": 65536,
@@ -810,9 +780,9 @@
     "vendor": "google",
     "model": "gemini-4-argon",
     "name": "Gemini 4 Argon",
-    "input": 2000000,
-    "output": 10000000,
-    "cache_read": 100000,
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
     "cache_write": null,
     "context": 1048576,
     "max_output": 32768,
@@ -831,9 +801,9 @@
     "vendor": "google",
     "model": "gemini-4-carbon",
     "name": "Gemini 4 Carbon",
-    "input": 2000000,
-    "output": 10000000,
-    "cache_read": 100000,
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
     "cache_write": null,
     "context": 1048576,
     "max_output": 32768,
@@ -1045,19 +1015,6 @@
     "cache_write": null,
     "context": 131072,
     "max_output": 65536,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
-    "model": "chatgpt-image-latest",
-    "input": 5000000,
-    "output": 10000000,
-    "cache_read": 1250000,
-    "cache_write": null,
     "inputs": [
       "text",
       "image"
@@ -1472,10 +1429,10 @@
     "vendor": "openai",
     "model": "gpt-5.6",
     "name": "GPT-5.6",
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "context": 1050000,
     "max_output": 128000,
     "inputs": [
@@ -1520,10 +1477,10 @@
     "vendor": "openai",
     "model": "gpt-5.6-sol",
     "name": "GPT-5.6 Sol",
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "context": 1050000,
     "max_output": 128000,
     "inputs": [
@@ -1824,10 +1781,10 @@
     "vendor": "openai",
     "model": "gpt-daybreak-blue-latest",
     "name": "Daybreak Blue",
-    "input": 4000000,
-    "output": 20000000,
-    "cache_read": 400000,
-    "cache_write": 5000000,
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
     "context": 1050000,
     "max_output": 128000,
     "inputs": [
@@ -1867,19 +1824,6 @@
       "xhigh",
       "max"
     ]
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-image-1.5",
-    "input": 5000000,
-    "output": 10000000,
-    "cache_read": 1250000,
-    "cache_write": null,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": false
   },
   {
     "vendor": "openai",
@@ -1967,6 +1911,28 @@
       "text"
     ],
     "reasoning": false
+  },
+  {
+    "vendor": "opencode-go",
+    "model": "beam-contributor",
+    "name": "Beam Contributor",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
   },
   {
     "vendor": "opencode-go",
@@ -2203,6 +2169,27 @@
   },
   {
     "vendor": "opencode-go",
+    "model": "glm-5.4",
+    "name": "GLM-5.4",
+    "input": 1400000,
+    "output": 4400000,
+    "cache_read": 260000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode-go",
     "model": "gpt-5.6-luna",
     "name": "GPT-5.6 Luna",
     "input": 200000,
@@ -2329,11 +2316,11 @@
   },
   {
     "vendor": "opencode-go",
-    "model": "hy4-flash-free",
-    "name": "Hy4 flash Free",
-    "input": 0,
-    "output": 0,
-    "cache_read": 0,
+    "model": "hy4-flash",
+    "name": "Hy4 flash",
+    "input": 70000,
+    "output": 281000,
+    "cache_read": 3000,
     "cache_write": null,
     "context": 1048576,
     "max_output": 65536,
@@ -2378,21 +2365,6 @@
     "max_output": 131072,
     "inputs": [
       "text"
-    ],
-    "reasoning": true
-  },
-  {
-    "vendor": "opencode-go",
-    "model": "kimi-k2.7-code",
-    "input": 950000,
-    "output": 4000000,
-    "cache_read": 190000,
-    "cache_write": null,
-    "context": 262144,
-    "max_output": 262144,
-    "inputs": [
-      "text",
-      "image"
     ],
     "reasoning": true
   },
@@ -2602,7 +2574,7 @@
     "cache_read": 15000,
     "cache_write": null,
     "context": 1000000,
-    "max_output": 512000,
+    "max_output": 524288,
     "inputs": [
       "text",
       "image"
@@ -2625,7 +2597,30 @@
     "cache_read": 0,
     "cache_write": null,
     "context": 1000000,
-    "max_output": 512000,
+    "max_output": 524288,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode-go",
+    "model": "minimax-m4",
+    "name": "MiniMax M4",
+    "input": 800000,
+    "output": 3100000,
+    "cache_read": 50000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 262144,
     "inputs": [
       "text",
       "image"
@@ -2789,6 +2784,22 @@
   },
   {
     "vendor": "opencode-go",
+    "model": "step-5",
+    "name": "Step 5",
+    "input": 1000000,
+    "output": 2700000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode-go",
     "model": "step-5-preview",
     "name": "Step 5 Preview",
     "input": 1000000,
@@ -2827,6 +2838,27 @@
       "low",
       "medium",
       "high"
+    ]
+  },
+  {
+    "vendor": "opencode-go",
+    "model": "subq-savant-1.4-free",
+    "name": "SubQ Savant 1.4 Free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 4194304,
+    "max_output": 4194304,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
     ]
   }
 ]

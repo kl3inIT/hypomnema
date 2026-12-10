@@ -347,6 +347,9 @@ func TestSelfUpdateGateAcceptsSystemdAndLaunchd(t *testing.T) {
 	assert.False(t, shouldAutoUpdate(Config{}, dev,
 		envOf(map[string]string{"XPC_SERVICE_NAME": launchdServiceLabel})),
 		"non-release version must not update")
+	// The desktop app's release carries its node (issue #2363), even should the app run under a manager.
+	assert.False(t, shouldAutoUpdate(Config{App: true}, rel, envOf(map[string]string{"INVOCATION_ID": "abc123"})),
+		"the desktop app's node must not update")
 }
 
 // Scenario: install-time PATH capture preserves user PATH order, deduplicates

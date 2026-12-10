@@ -93,10 +93,12 @@ func newAgyRig(t *testing.T, mode string, env ...string) *agyRig {
 	return &agyRig{rig: g, log: log, now: now}
 }
 
-// dispatch is an agy Dispatch: an Antigravity account's token pair, no gateway key.
+// dispatch is an agy Dispatch: an Antigravity account's token pair, and the Dispatch's gateway key, which every
+// offer carries (issue #2557).
 func (g *agyRig) dispatch(session string) statedb.Dispatch {
 	d := g.rig.dispatch("agy", session)
-	d.Offer.AccountRef, d.Offer.Model, d.Offer.ModelKey, d.Offer.Effort = "acc_ag1", "gemini-4-neon-high", "", ""
+	d.Offer.AccountRef, d.Offer.Model, d.Offer.ModelKey, d.Offer.Effort = "acc_ag1", "gemini-4-neon-high",
+		"hgw_dispatch", ""
 	d.Offer.AgyCredentials = &nodeproto.AgyCredentials{
 		AccessToken: "ya29.worker", RefreshToken: "1//refresh", Expiry: g.now.Add(time.Hour),
 	}
@@ -195,7 +197,8 @@ func TestAnAdoptedAgyWorkerKeepsCountingItsTurns(t *testing.T) {
 
 // Scenario: an agy worker's turn that succeeds. agy runs from the node with no gateway: `agy acp` on a home of the
 // Conversation's own, which holds the account's token pair, with the file token store forced and its updater off,
-// and no gateway key in its environment. The session opens in the worktree with the tools server, is switched to
+// and no model key in its environment; the Dispatch's gateway key is there as HYPOMNEMA_GATEWAY_KEY, for the
+// worker's own calls (issue #2557). The session opens in the worktree with the tools server, is switched to
 // the offer's model (agy takes none from session/new), and the prompt follows; finish's report ends it.
 func TestAnAgyWorkerRunsUnderItsAccountFromTheNode(t *testing.T) {
 	t.Parallel()
@@ -217,7 +220,9 @@ func TestAnAgyWorkerRunsUnderItsAccountFromTheNode(t *testing.T) {
 	assert.NotContains(t, said, "--agent", "a native worker runs agy's own agent loop, not the gateway relay")
 	assert.Contains(t, said, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 	assert.Contains(t, said, "UPDATE=true")
-	assert.Contains(t, said, "GATEWAY_KEY=\n", "no gateway key reaches agy")
+	assert.Contains(t, said, "GATEWAY_KEY=\n", "agy is given no model key: it never takes the gateway for its model")
+	assert.Contains(t, said, "TOOLS_GATEWAY=https://hypomnema.example,hgw_dispatch ",
+		"the worker's evals and scripts reach the gateway with the Dispatch's key (issue #2557)")
 	assert.Contains(t, said, "session/new s-1 cwd="+g.worktree+" tools=")
 	assert.Contains(t, said, "set_model gemini-4-neon-high")
 	assert.Less(t, strings.Index(said, "set_model"), strings.Index(said, "prompt s-1"),

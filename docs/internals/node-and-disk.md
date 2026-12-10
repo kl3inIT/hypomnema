@@ -37,6 +37,31 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   the node verifies boot ID, recorded group, and session (`shim.identity`) before signaling; on macOS or without
   `shim.identity`, it does not signal an orphaned group.
 
+## The node a desktop app runs (`config.json` `app`)
+
+- **Paired from the app (issue #2363).** The Mac app, signed in as the owner, calls `CreateNode` with `named_only`, or
+  `CreateNodeToken` for the node of the computer's name after a reinstall (`hypomnema nodes token new` over the Client
+  API), then runs `hypomnema-node init --url URL --home H --app` with the token in `HYPOMNEMA_NODE_TOKEN`: no token is
+  shown or written anywhere but the node's own `config.json`. Its home is `~/Library/Application Support/Hypomnema/Node`,
+  given as `~/.hypomnema-mac-node` when that path is too long for a worker's socket.
+- **What `app` changes.** The node never updates itself (the app's release carries it); `FindOwnRuntimes` replaces
+  the PATH probe, so only the agent CLIs it keeps itself are said, once whole; and it writes `app-status.json` (its
+  pid, whether it is connected and why not, its workers, each CLI installing, ready or failed) for the app's menu.
+- **Lifecycle.** The app runs `run --home H` as its child, restarts it after an end of its own (1 s doubling to 10 s,
+  five in a row, counted again after a minute's run), and stops it with SIGTERM, then SIGKILL after 30 s, when the
+  owner stops it or the app quits. Workers' shims outlive it as under systemd or launchd.
+- **The Windows app (issue #2365)** pairs the same way (token name `windows-app`, the node named after `COMPUTERNAME`)
+  from its tray, carries `hypomnema-node.exe` as a Tauri `externalBin`, and keeps the home in
+  `%LOCALAPPDATA%\Hypomnema\Node`; pairing again with a node that takes any work makes it named-only (`UpdateNode`). It
+  runs every Node in one Job Object of its own that kills on close and allows no breakaway
+  (`apps/windows/src-tauri/src/job.rs`), so a shim stays in it (`startDetached` falls back): workers outlive a Node that
+  ends or that the owner stops, and the next Node takes them back; Quit, in-app update install ("Install and Restart"
+  in `apps/windows/src-tauri/src/updates.rs`, so NSIS can replace `hypomnema-node.exe`, starting the Node again if the
+  install fails), or the app's crash ends the Node and every worker. Stop ends the Node alone with `TerminateProcess`,
+  as Windows has no SIGTERM for it; the restart policy and the tray's rows are the Mac's.
+- **`app-status.json` is written again at the next turn** when a write fails (said once in the log): Windows refuses
+  a rename over a file another process holds for a moment.
+
 ## Workers' memory ceiling (`internal/node/memlimit`)
 
 - **One cgroup v2 slice covers all workers.** On Linux with user systemd + cgroup v2 memory controller, each worker
@@ -51,6 +76,19 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   holder process for adopted workers) reads `memory.events` (`oom_kill`). Any `oom_kill` in the scope marks the
   Dispatch `worker_error` (`oom_killed`) even if the worker exited 0. Adopted workers from an older daemon are moved
   into a scope using freeze-and-list (`cgroup.freeze`) so forked children cannot escape.
+- **What a worker used (issue #2287).** While a worker runs in its own scope, the shim samples its cgroup v2
+  `memory.stat` non-cache working-set (`inactive_anon + active_anon + unevictable`, matching `SliceUsage`, excluding
+  reclaimable page cache) every 1 s (plus an initial read at start and a final read after draining the worker's tree)
+  and reads `cpu.stat` (`usage_usec`, `user_usec`, `system_usec`) into its exit record; the node sends them with the
+  end report (`finished`, `exited`, `stopped`) and the Dispatch stores them. The peak includes the shim itself and
+  works on every cgroup v2 kernel including Linux 5.15. A value that cannot be read (no scope, macOS, Windows) stays
+  NULL.
+- **What the workers use now (issue #2287 part 5).** Each heartbeat with stats adds the workers' slice's non-cache
+  memory (`memory.stat`: `inactive_anon + active_anon + unevictable`, matching Koordinator's `MemoryStatRaw.Usage` and
+  host `Total − Available`) and its `cpu.stat` `usage_usec` since the heartbeat before, as a share of all CPUs
+  (`node.WorkersMeter`, `memlimit.SliceUsage`); both exist on every cgroup v2 kernel, so the 5.15 nodes report them
+  too. A node without the slice (no systemd, macOS, Windows) leaves them out. The control plane places by them
+  ([orchestration](orchestration.md)).
 
 ## Worktrees, private temp, and disk policy (`internal/node/diskguard`)
 
@@ -71,8 +109,10 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   or remove the run directory whole while its worktree still exists.
 - **Shared caches and eviction.** Workers share `<nodeHome>/cache` (same volume as default worktrees so pnpm hardlinks
   stay zero-copy) while keeping per-worker `HOME`/`XDG_*` state isolated. Low-disk trimming validates Go/golangci-lint
-  cache `README` headers and hex entry layout, respects Go's 1-hour `mtimeInterval`, runs `pnpm store prune` only when
-  idle, and keeps `go-mod`, state DBs, accounts, mirrors, and active Conversations protected.
+  cache `README` headers and hex entry layout, respects Go's 1-hour `mtimeInterval` above `FloorBytes`, falls back to
+  an emergency 15-minute oldest-first eviction pass only when the volume remains below `FloorBytes` (issue #2410), runs
+  `pnpm store prune` only when idle, and keeps `go-mod`, state DBs, accounts, mirrors, and active Conversations
+  protected.
 - **Build-cache byte ceiling (not only low-disk).** Go itself trims only entries unused for 5 days, and the low-disk
   passes start only below the free-space threshold, so on a big volume `<nodeHome>/cache/go-build` grew to 116 GB
   (issue #2578). Every cleanup pass (at most once per 15 minutes per cache) now also holds `cache/go-build` and
@@ -82,3 +122,117 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   forking children do not race open directory handles (valid because the node never spawns with `CLONE_NEWUSER`).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
+
+## What a Windows node cannot do
+
+The node is released for Windows (`hypomnema-node-windows-amd64.exe` and `-arm64.exe`, with `windows-amd64.txt` and
+`windows-arm64.txt`, `deploy/release/release-node.sh`) so that the Windows app can carry it (#2364), and its Go tests run
+on `windows-latest` (the `Node on Windows` job, [CI](../ci.md)). The fleet's agent CLIs have Windows builds in the
+managed set: Claude Code `claude.exe`, Codex's MSVC package with `bin/codex.exe` and its Windows helpers, omp
+`omp-windows-*.exe`, opencode `cli-windows-*`, and agy's `cli_windows_*.exe`
+(`internal/controlplane/agentclis/lookup.go`, `internal/shared/agenttool/runtimes.go`); a single-file CLI is installed
+as `<name>.exe` (`agenttool.CommandName`). What a Windows node does not do, each where it is decided:
+
+- **No self-update.** The node updates itself only under systemd or launchd (`internal/node/service_launchd.go`,
+  `managedByService`); on Windows the app that carries it brings the new binary. Its updater would also rename over a
+  running `.exe`, which Windows refuses (`internal/node/update.go`).
+- **No service.** `hypomnema-node install` sets up no Scheduled Task and prints the command that runs the node
+  (`internal/node/install.go`, `startServiceWithEnv`); the app starts it as its child.
+- **No memory ceiling.** Workers run without a systemd slice and report no cgroup measures
+  (`internal/node/memlimit/probe_other.go`).
+- **No private `/tmp`.** Workers get `TMPDIR` only, as on macOS (`internal/node/tempns/probe_other.go`).
+- **No disk cleanup of worktrees, run folders or caches.** Every protected deletion needs a mount identity and the mount
+  table, which the node reads on Linux and macOS only (`internal/node/diskguard/volume_other.go`); on Windows the
+  cleanup refuses each path, so worktrees stay until removed by hand.
+- **No terminal.** `Supported` is false and `StartShell` answers `ErrUnsupported`
+  (`internal/node/terminal/shell_windows.go`).
+- **No phone.** The Android emulator runs on Linux x86_64 only (`internal/node/device/system_other.go`).
+- **Setup scripts need Git for Windows' bash or sh on the PATH** (`internal/node/worktree/setup.go`, `setupShell`), and
+  repositories need `git` itself; long paths work for the node's own git commands, which set `core.longpaths`
+  (`internal/node/worktree/gitconfig.go`), not for git a worker runs.
+- **A worker's `gh` and `hypomnema` are a shell script for Git for Windows' bash and a batch file beside it, and
+  agy's `nc` a batch file** (`internal/node/githubapp/githubapp.go`, `writeWrappers`; `internal/node/agy/nc.go`): run
+  through the batch file, `cmd.exe` passes the arguments on, so one with `%`, `^`, `&` or `|` may not reach the node as
+  written.
+- **The real `gh` or `hypomnema` they hand a call to runs as the node's child, not in its place** (`githubapp.go`,
+  `replaceWith`): Windows has no `exec`, so the node waits for it and ends with its exit code.
+- **Workers end with a Job Object that allows no breakaway.** The shim leaves the node's Job when that Job allows it
+  (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`), as `Setsid` takes it out of the node's session on Unix; otherwise it stays in it,
+  and an app that closes a kill-on-close Job ends every worker with the node (`internal/node/shim/proc_windows.go`,
+  `startDetached`), as the Windows app's does on Quit.
+- **No process tree or group checks.** The shim alone is its tree and `GroupGone` is never true
+  (`internal/node/shim/proc_windows.go`); the worker's Job Object ends its processes instead.
+
+## Repairing a node whose home or binary was lost
+
+When a node's home (`~/.hypomnema-node`) or binary (`<nodeHome>/bin/hypomnema-node`) is deleted, repair it in place
+without registering a new node. `hypomnema-node install` is repeatable: it rewrites `config.json`, replaces the binary,
+checks connectivity, and restarts the service (`internal/node/install.go`). This follows the repeatable
+install/re-registration pattern of GitHub Actions runner (`config.sh --replace`, which replaces the runner record in
+place) and Buildkite agent (`install.sh` with a reusable registration token); Gitea `act_runner` similarly reuses its
+normal entrypoint (`scripts/run.sh` re-running `register` when its state file is missing), though its server creates a
+new runner record rather than keeping the old one.
+
+1. **Mint a replacement token on the control plane** (with `HYPOMNEMA_DATABASE_PATH` set):
+
+   ```sh
+   hypomnema nodes token add <node> recovery
+   ```
+
+   `<node>` is the existing node's name or ID. The command prints the token secret once.
+
+2. **Reinstall the node on the machine** using that token:
+
+   - If the binary or node home was lost, re-run the control plane's install script (pass `HYPOMNEMA_NODE_TOKEN`, or
+     omit it on a TTY to paste the token at the prompt):
+
+     ```sh
+     curl -fsSL https://<control-plane>/install/node.sh | HYPOMNEMA_NODE_TOKEN=<token> sh
+     ```
+
+     If the node used non-default install flags, forward them after `sh -s --`:
+
+     ```sh
+     curl -fsSL https://<control-plane>/install/node.sh | HYPOMNEMA_NODE_TOKEN=<token> sh -s -- \
+       [--home <dir>] [--worktree-root <dir>] [--device android] [--no-start]
+     ```
+
+   - If `hypomnema-node` is already on the machine, run `install` directly:
+
+     ```sh
+     HYPOMNEMA_NODE_TOKEN=<token> hypomnema-node install --url https://<control-plane> \
+       [--home <dir>] [--worktree-root <dir>] [--device android] [--no-start]
+     ```
+
+3. **Verify the node reconnected** on the control plane:
+
+   ```sh
+   hypomnema nodes list
+   ```
+
+   Confirm `<node>` keeps its original ID and shows `connected`, not `starts failing`: the restarted daemon's hello
+   clears the mark a node gets when Tasks' starts failed on it and they started elsewhere (issue #2261). If you passed `--no-start`, start the daemon first
+   (`"<nodeHome>/bin/hypomnema-node" run --home "<nodeHome>"` or your service manager) before checking `connected` and
+   revoking the old token: `install` runs a one-shot connectivity check (`Check`) that briefly updates `last_seen_at`
+   and makes `nodes list` report `connected` even before the daemon is running.
+
+4. **Revoke the lost token** on the control plane:
+
+   ```sh
+   hypomnema nodes token list <node>
+   hypomnema nodes token revoke <token-id>
+   ```
+
+- **What is kept:** the node keeps its ID, name, status, capacity and reserve settings (`--max`, `--reserve-cpu`,
+  `--reserve-memory`, `--named-only`), machine/provider link, Tasks and Runs history, profiles, and placement rules.
+- **What is lost:** depends on which directory was deleted:
+  - **Only the binary (`<nodeHome>/bin/hypomnema-node`):** local state, worktrees, mirrors, run directories, private
+    temp, caches, and synced CLIs/skills are kept; `install` replaces the binary and rewrites `config.json` with the new
+    token.
+  - **`<nodeHome>`:** local state under `<nodeHome>` (`state.db`, `config.json`, `bin/hypomnema-node`), per-Dispatch run
+    directories and private temp (`<nodeHome>/run/<dispatch>/tmp`), shared caches (`<nodeHome>/cache`), locally
+    installed managed CLIs/skills (which the daemon re-syncs from the control plane after reconnecting), and bare
+    mirrors/worktrees when `<worktreeRoot>` is the default `<nodeHome>/worktrees`. (When `<worktreeRoot>` is outside
+    `<nodeHome>`, bare mirrors and per-Task worktrees are lost only if `<worktreeRoot>` itself was deleted.) Any
+    in-flight Dispatches whose shims or worktrees were removed cannot complete and will time out or be retried by the
+    control plane.

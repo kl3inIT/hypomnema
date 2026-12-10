@@ -258,9 +258,9 @@ func TestARefusedTokenGivesWhatItsAnswersSaid(t *testing.T) {
 	answer.Set("Anthropic-Ratelimit-Unified-5h-Reset", strconv.FormatInt(fiveHours.Unix(), 10))
 	answer.Set("Anthropic-Ratelimit-Unified-7d-Utilization", "0.93")
 	answer.Set("Anthropic-Ratelimit-Unified-7d-Reset", strconv.FormatInt(week.Unix(), 10))
-	w.subs.NoteAnswer("claude", a.ID, answer)
+	w.subs.NoteAnswer(t.Context(), "claude", a.ID, answer)
 	// An answer that names no window changes nothing.
-	w.subs.NoteAnswer("claude", a.ID, http.Header{})
+	w.subs.NoteAnswer(t.Context(), "claude", a.ID, http.Header{})
 
 	heardAt := w.clock.Now()
 

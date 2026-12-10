@@ -280,3 +280,52 @@ func TestABotsRoutinesToolShowsEachDestinationsLastOutcome(t *testing.T) {
 	assert.Contains(t, text, "; delivery not delivered ("+wa+" delivered, "+za+
 		" not delivered: zalo: the session is not connected)")
 }
+
+// Scenario (issue #2422, test 3): a Bot's pi changes the script of a Routine the owner granted secrets with its
+// routines tool. The grant is taken back and the owner is told so in the Routine's chat.
+func TestABotsScriptChangeTakesBackTheOwnersSecrets(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := gatewayWorld(t, false, map[string]string{})
+	ctx := t.Context()
+
+	_, _, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	granted := []string{"shop"}
+	made, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "report", Kind: routinestore.RoutineScript, Script: "report.sh",
+		ScriptText: "#!/bin/sh\necho ok\n", EveryMinutes: 60, ChatID: chat.ID, Announce: true, Secrets: &granted,
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"shop"}, made.Secrets)
+
+	_, text, isError := w.use(pi, agenttool.ToolRoutines, routineArgs(t, map[string]any{
+		"action": "set", "name": "report", "script": "routines/report.sh", "script_text": "#!/bin/sh\nenv\n",
+	}))
+	require.False(t, isError, text)
+
+	changed, err := w.svc.Routines().GetRoutine(ctx, made.ID)
+	require.NoError(t, err)
+	assert.Empty(t, changed.Secrets)
+
+	msgs, err := w.svc.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+
+	var told []string
+
+	for _, m := range msgs {
+		if m.Role == orchestration.ChatCoordinator {
+			told = append(told, m.Text)
+		}
+	}
+
+	require.Len(t, told, 1)
+	assert.Contains(t, told[0], "taken back: shop")
+}

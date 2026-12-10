@@ -16,12 +16,14 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting/awscost"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/botasks"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
 	larkchannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/lark"
 	wachannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/whatsapp"
+	zalochannel "github.com/kl3inIT/hypomnema/internal/controlplane/channels/zalo"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
 	gatewayegress "github.com/kl3inIT/hypomnema/internal/controlplane/egress"
@@ -40,12 +42,14 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/muse"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/pullrequests"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/skillsource"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/skillssh"
@@ -53,6 +57,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
@@ -156,6 +161,7 @@ type gatewayStack struct {
 	gateway          *modelgateway.Service
 	workerKeys       dispatchKeys
 	limitHistoryDone <-chan struct{}
+	pinsDone         <-chan struct{}
 }
 
 // initGateway wires subscription accounts, vendor model discovery, the model
@@ -173,9 +179,12 @@ func initGateway(
 		WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(servedNames).
-		WithServedFree(gatewayServedFree(subscriptions))
+		WithServedFree(gatewayServedFree(subscriptions)).
+		WithAntigravityMode(svc.AntigravityModeOf).
+		WithModelServed(gatewayModelServed(svc, logger))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
+	pinsDone := subscriptions.StartPins(ctx, gatewayPins{gateway: gateway})
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	return gatewayStack{
@@ -184,18 +193,22 @@ func initGateway(
 		gateway:          gateway,
 		workerKeys:       workerKeys,
 		limitHistoryDone: limitHistoryDone,
+		pinsDone:         pinsDone,
 	}
 }
 
 type mediaStack struct {
-	shared       *browser.Engine
-	musePool     *muse.Service
-	searchRules  egress.Rules
-	webSearch    *websearch.Service
-	metered      modelgateway.MeteredWeb
-	voice        *speech.Service
-	phoneTakes   *takes.Store
-	videoSvc     *videos.Service
+	shared      *browser.Engine
+	musePool    *muse.Service
+	searchRules egress.Rules
+	webSearch   *websearch.Service
+	metered     modelgateway.MeteredWeb
+	voice       *speech.Service
+	phoneTakes  *takes.Store
+	videoSvc    *videos.Service
+	// ffmpegTools gives the installed ffmpeg; videoGen makes videos from a prompt, opened once the coordinator is.
+	ffmpegTools  func(context.Context) (ffmpeg.Tools, error)
+	videoGen     *videogen.Service
 	sharedPhone  *phone.Phone
 	browserTakes *browsertake.Recorder
 }
@@ -333,6 +346,7 @@ func initMedia(
 		voice:        voice,
 		phoneTakes:   phoneTakes,
 		videoSvc:     videoSvc,
+		ffmpegTools:  ffmpegTools,
 		sharedPhone:  sharedPhone,
 		browserTakes: browserTakes,
 	}, closeFn, nil
@@ -511,7 +525,7 @@ func initRoutines(
 	ctx context.Context, cfg Config, svc *orchestration.Service, integrations *integration.Service,
 	gatewayServer *modelgateway.Server, proxy *serviceproxy.Proxy, sup *coordinator.Supervisor,
 	runtime *channels.Channels, bots clientapi.BotFiles, larkToken func(context.Context, string) (string, error),
-	logger *slog.Logger,
+	vaultReader routines.Secrets, mask *secretmask.Masker, logger *slog.Logger,
 ) *routines.Runner {
 	// Built-in Go pre-run check for the secretary's Inbox triage Routine (issue #1814).
 	triageCheck := inbox.NewTriageCheck(inbox.TriageCheckConfig{
@@ -612,12 +626,22 @@ func initRoutines(
 	}
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
-	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
-	// whatsapp_send is (issue #1890).
+	// A script Routine's output goes to the messaging destinations the owner set for it (WhatsApp or Zalo), judged by
+	// the service proxy as whatsapp_send and zalo_send are (issue #1890).
 	return routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
-		Deliver: routines.Messaging{Judge: proxy, Send: integrations.Send, Bots: svc},
+		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Secrets: vaultReader, Mask: mask,
+		Deliver: routines.Messaging{
+			Judge: proxy, Send: integrations.Send, Bots: svc,
+			Post: func(ctx context.Context, bot, channel, chat, text, fileName string, file []byte) error {
+				var a *channels.Attachment
+				if file != nil {
+					a = &channels.Attachment{Name: fileName, Data: file}
+				}
+
+				return runtime.Post(ctx, channelstore.KindZalo, bot, channel, chat, text, a)
+			},
+		},
 		PreChecks: map[string]routines.PreCheck{
 			routinestore.BuiltinCheckInboxTriage: triageCheck,
 		},
@@ -644,17 +668,19 @@ type clientAPIDeps struct {
 	larkSettings  *larkchannel.Service
 	// whatsAppSettings are the WhatsApp Channels' (issue #2153).
 	whatsAppSettings *wachannel.Service
-	routineRunner    *routines.Runner
-	looks            *lookaround.Runner
-	meetingWork      *meetings.Service
-	media            mediaStack
-	listen           *listening.Service
-	clis             *agentclis.Service
-	coordSync        *coordinatorSyncBridge
-	alerts           *alerting.Alerting
-	egressResolver   *gatewayegress.Resolver
-	pusher           *webpush.Sender
-	logger           *slog.Logger
+	// zaloSettings are the Zalo Channels' (issue #2267).
+	zaloSettings   *zalochannel.Service
+	routineRunner  *routines.Runner
+	looks          *lookaround.Runner
+	meetingWork    *meetings.Service
+	media          mediaStack
+	listen         *listening.Service
+	clis           *agentclis.Service
+	coordSync      *coordinatorSyncBridge
+	alerts         *alerting.Alerting
+	egressResolver *gatewayegress.Resolver
+	pusher         *webpush.Sender
+	logger         *slog.Logger
 }
 
 // registerClientAPI assembles the client API server, registers its routes and
@@ -674,7 +700,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithInboxSender(d.proxyInbox.ownerReplies).WithMCPApps(d.agents).
 		WithInboxChats(d.proxyInbox.secretaryChats).
 		WithApprovals(d.proxyInbox.proxy).WithRelay(d.proxyInbox.proxy).WithLarkChannels(d.larkSettings).
-		WithWhatsAppChannels(d.whatsAppSettings).
+		WithWhatsAppChannels(d.whatsAppSettings).WithZaloChannels(d.zaloSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
 		WithSkillDirectory(skillssh.New(&http.Client{Timeout: 30 * time.Second})).
 		WithBuiltinSkills(builtinSkills).
@@ -693,6 +719,7 @@ func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps)
 		WithAudio(
 			modelgateway.BotAudio{Speech: d.media.voice, Gateway: d.gw.gateway, Chats: d.sup, Logger: d.logger},
 			audioSettings{Service: d.gw.gateway, speech: d.media.voice}).
+		WithVideoGeneration(d.media.videoGen, d.gw.gateway).
 		WithBotTools(d.agents.BotTools).WithToolUnavailability(d.agents.ToolUnavailability)
 	if d.cfg.VaultKeys != nil {
 		api.WithTokenAccounts(accountTokens{
@@ -787,6 +814,8 @@ func startBackgroundLoops(
 	// The scheduler runs while the server does; if it fails, the server stops.
 	bg.GoFatal(ctx, "scheduler", d.svc.Loop)
 	bg.Go(ctx, "videos", d.media.videoSvc.Run)
+	// The videos asked of a provider are followed until they end (issue #2474).
+	bg.Go(ctx, "video_generations", d.media.videoGen.Run)
 	bg.Go(ctx, "machines", d.machineMgr.Loop)
 	// A Dispatch's gateway key stops working when the Dispatch settles.
 	bg.Go(ctx, "worker_keys", d.gw.workerKeys.Loop)
@@ -822,6 +851,9 @@ func startBackgroundLoops(
 	})
 	bg.Go(ctx, "alerting", d.alerts.Run)
 	bg.Go(ctx, "routines", func(c context.Context) { _ = d.routineRunner.Run(c) })
+	// The asks of a Bot to another Bot are settled when the asked Bot's turn ends (issue #2250).
+	botAsks := botasks.New(d.svc, botasks.Config{Coordinator: d.sup, Logger: d.logger})
+	bg.Go(ctx, "botasks", func(c context.Context) { _ = botAsks.Run(c) })
 	bg.Go(ctx, "lookaround", func(c context.Context) { _ = d.looks.Run(c) })
 	bg.Go(ctx, "channels", func(c context.Context) { _ = d.runtime.Run(c) })
 	// The meetings' recordings are heard and their notes written; a step the last stop interrupted is taken up again.

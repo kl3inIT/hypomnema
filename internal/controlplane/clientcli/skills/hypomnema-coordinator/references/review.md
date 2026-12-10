@@ -135,10 +135,11 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    hypomnema tasks follow-up <review_task_id> --note-file <file> --json
    ```
    Its new verdict at that head replaces the old one. The reviewer only reviews again: it never pushes.
-   When that follow-up is refused (the review's conversation was closed), do not create a new review Task nor a
-   `continues` Task for that head: the head already has a verdict, so a new review of it is refused too. Tell the
-   owner in one line that the head's review cannot be run again and why, and leave the Run and pull request open
-   with auto-merge off (Polly stops and escalates to the user with specifics when it cannot go on, omnigent
+   When that follow-up is refused (the review's conversation was closed, the Run was already closed, or the review Task
+   did not succeed), do not create a new review Task nor a `continues` Task for that head: the head already has a
+   verdict, so a new review of it is refused too. Tell the owner in one line that the head's review cannot be run again
+   and why, and leave the pull request open with auto-merge off (and the Run open if it is still open; Polly stops and
+   escalates to the user with specifics when it cannot go on, omnigent
    `examples/polly/skills/cross-review/SKILL.md:60-61`). Step 7's new review Task is for a head that moved.
 
    A verdict of `blocked` is not a pass and not a fix round. When its cause is gone, create one new review Task
@@ -168,6 +169,10 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    the owner's Inbox (issues #871 and #1331). Use `inbox_comment` on the item named in the wake-up to post your own
    recommendation and why. The owner can reply in the item's comments or in this chat with “one more round”,
    “merge as is and open an issue for the rest”, or “stop”. End your turn without waiting for a reply. Leave the
-   Run and pull request open with auto-merge off and add no Task.
+   Run and pull request open with auto-merge off. From that point add no review Task and no fix Task for this
+   pull request: not a “Re-review” or “Final check” of your own, and not after a fix you made yourself. The only
+   exception is the owner's rule of 2026-11-28: for a real, narrow P1 you may run ONE more round, with the failing
+   test first and a review of the diff only, and you record it as a comment on the hold item. A later round needs
+   the owner's reply on that item.
 
 Other findings go into your report as follow-ups; they do not hold the pull request back.

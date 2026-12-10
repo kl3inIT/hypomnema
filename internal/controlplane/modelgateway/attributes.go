@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -25,6 +26,28 @@ import (
 // keep their real smaller window.
 const MaxContextWindow int64 = 400_000
 
+// AgyClaudeContextWindow caps the window of a model that is not Gemini when it is served through agy (issue #2574).
+// agy answers a long conversation with a summary of its own once the context reaches 239,616 tokens (256k less 16k
+// of output), which loses what the client would have kept: the window is 239,000, so a client compacts first. From
+// soyelmismo/hermes-antigravity-subscription README.md:60,273 and AGENTS.md:12, which declare 239,000 for Claude
+// routes for that reason. A model that is neither Claude nor Gemini takes the same cap: no reference declares one
+// (inference).
+//
+// A Gemini model has no cap of agy's: the same plugin declares 460,000 for Gemini routes (512k less 32k of output and
+// a margin; README.md:58), above MaxContextWindow, which then caps it. agy no longer limits the window to what one
+// prompt holds: a prompt over agyPromptLimit is sent as several on one session and a conversation's session is
+// resumed (internal/node/agy segment.go, resume.go), where #2277 capped it at 63,000.
+const AgyClaudeContextWindow int64 = 239_000
+
+// agyWindowLimit is the largest window reported for an upstream model served through agy.
+func agyWindowLimit(upstream string) int64 {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(upstream)), "gemini") {
+		return MaxContextWindow
+	}
+
+	return AgyClaudeContextWindow
+}
+
 // Inputs a model may take.
 const (
 	InputText  = "text"
@@ -42,10 +65,92 @@ type Attributes struct {
 	Input         []string `yaml:"input,omitempty,flow"`
 	Reasoning     *bool    `yaml:"reasoning,omitempty"`
 	Efforts       []string `yaml:"efforts,omitempty,flow"`
+	// Price is what the model's tokens cost, set on the model (issue #2405); nil leaves it to the price book.
+	Price *ModelPrice `yaml:"price,omitempty,flow"`
+}
+
+// ModelPrice is a price a model sets for itself, in dollars per million tokens, 0 included (issue #2405): a model
+// the book cannot know, such as a self-hosted one, gets a price, and one the book knows another. It wins over the
+// book, as aider's model metadata file loaded last wins (aider/website/docs/config/adv-model-settings.md:30-50) and
+// an Envoy AI Gateway route's costs override the global ones (api/v1beta1/ai_gateway_route.go:104-107). Input and
+// output are set; a cache price left out is the input's, as prices.Cost reckons a vendor's.
+type ModelPrice struct {
+	Input      *float64 `yaml:"input"`
+	Output     *float64 `yaml:"output"`
+	CacheRead  *float64 `yaml:"cache_read,omitempty"`
+	CacheWrite *float64 `yaml:"cache_write,omitempty"`
+}
+
+// book is the price in the price book's units, micro-dollars per million tokens, under the model's name.
+func (p ModelPrice) book(model string) prices.Price {
+	micros := func(d *float64) *int64 {
+		if d == nil {
+			return nil
+		}
+
+		v := int64(math.Round(*d * 1_000_000))
+
+		return &v
+	}
+
+	return prices.Price{
+		Model: model, Input: micros(p.Input), Output: micros(p.Output), CacheRead: micros(p.CacheRead),
+		CacheWrite: micros(p.CacheWrite),
+	}
 }
 
 // attributeKeys are the keys of a model's YAML that hold its attributes.
-var attributeKeys = []string{"context_window", "max_output", "input", "reasoning", "efforts"}
+var attributeKeys = []string{"context_window", "max_output", "input", "reasoning", "efforts", "price"}
+
+// PriceSource is where the price a model's tokens are counted at comes from (issue #2405).
+type PriceSource string
+
+// The sources of a price, in the order they are tried (priceOf).
+const (
+	// PriceSet: the model's own price.
+	PriceSet PriceSource = "set"
+	// PriceFreeProvider: 0, for a provider marked free or OpenCode Free.
+	PriceFreeProvider PriceSource = "free_provider"
+	// PriceModelsDev: the price book's, from models.dev.
+	PriceModelsDev PriceSource = "models_dev"
+	// PriceFreeModel: 0, for a model whose name says it is free (prices.IsFree).
+	PriceFreeModel PriceSource = "free_model"
+)
+
+// priceOf is the price a model's tokens are counted at, and where it comes from: the model's own price; else 0 at a
+// free provider; else the book's for the public name, then the target's model; else 0 for a model whose name says
+// it is free; else none. 9router-go tries a provider's own table, then the free namespace, then the canonical
+// table (internal/pricing/cost.go:69-110); here the book comes before the name's free mark (issue #2405), so a
+// model the book prices is not zeroed by its name (TestGetPricingForModel_FreeNamespaceOrder's intent).
+func priceOf(own *ModelPrice, free bool, kind, name, upstream string) (prices.Price, PriceSource, bool) {
+	served := upstream
+	if served == "" {
+		served = name
+	}
+
+	switch {
+	case own != nil:
+		return own.book(name), PriceSet, true
+	case free || kind == openCodeFreeKind || kind == googleAIUltraKind:
+		return zeroPrice(served), PriceFreeProvider, true
+	}
+
+	if p, ok := prices.Lookup(kind, name, upstream); ok {
+		return p, PriceModelsDev, true
+	}
+
+	if prices.IsFree(name) || prices.IsFree(upstream) {
+		return zeroPrice(served), PriceFreeModel, true
+	}
+
+	return prices.Price{}, "", false
+}
+
+func zeroPrice(model string) prices.Price {
+	zero := int64(0)
+
+	return prices.Price{Model: model, Input: &zero, Output: &zero}
+}
 
 // Source is where a resolved value came from.
 type Source string
@@ -60,6 +165,9 @@ const (
 	// subscription's model: what Google serves it with (issue #587), else
 	// CLIProxyAPI's registry of them.
 	SourceAntigravity Source = "antigravity"
+	// SourceGoogleAIUltra is the window, output, or capabilities of a Google AI
+	// Ultra subscription model from its fixed 4-model catalog (issue #2533).
+	SourceGoogleAIUltra Source = "google_ai_ultra"
 	// SourceOpenCodeGo is the window or largest output OpenCode's model list gives a model: Go's list a Go model (issue
 	// #854), OpenCode's public list a free one (issue #1764).
 	SourceOpenCodeGo Source = "opencode_go"
@@ -165,8 +273,9 @@ type Resolved struct {
 	Input         Value[[]string]
 	Reasoning     Value[bool]
 	Efforts       Value[[]string]
-	// Price is nil when the price book has none.
-	Price *prices.Price
+	// Price is nil when nothing prices the model (priceOf), and PriceSource where it comes from.
+	Price       *prices.Price
+	PriceSource PriceSource
 	// VendorName is the full name a subscription's vendor gives a model the gateway serves under its own name
 	// (Qoder's display_name, issue #1750); empty when it gives none, and for a name made in the table.
 	VendorName string
@@ -196,7 +305,7 @@ func listOf(l []string) *[]string {
 // the model of its first target, under the vendor of that target's provider.
 // A provider that is gone resolves as one of unknown kind.
 func (s *Service) Resolve(ctx context.Context, m Model) (Resolved, error) {
-	return s.resolve(ctx, m, s.providers)
+	return s.resolve(ctx, m, s.providers, s.antigravityMode)
 }
 
 // ResolveAll is Resolve of each model, in their order, reading each provider once for them all (issue #1582): a list
@@ -218,9 +327,28 @@ func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, e
 		return r.p, r.err
 	}
 
+	type mode struct {
+		mode string
+		err  error
+	}
+
+	var modes func(ctx context.Context, provider string) (string, error)
+	if s.antigravityMode != nil {
+		read := map[string]mode{}
+		modes = func(ctx context.Context, provider string) (string, error) {
+			m, ok := read[provider]
+			if !ok {
+				m.mode, m.err = s.antigravityMode(ctx, provider)
+				read[provider] = m
+			}
+
+			return m.mode, m.err
+		}
+	}
+
 	out := make([]Resolved, 0, len(models))
 	for _, m := range models {
-		r, err := s.resolve(ctx, m, providers)
+		r, err := s.resolve(ctx, m, providers, modes)
 		if err != nil {
 			return nil, err
 		}
@@ -231,8 +359,13 @@ func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, e
 	return out, nil
 }
 
-func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Resolved, error) {
-	var kind, upstream string
+func (s *Service) resolve(
+	ctx context.Context, m Model, providers Providers, modes func(ctx context.Context, provider string) (string, error),
+) (Resolved, error) {
+	var (
+		kind, upstream string
+		free           bool
+	)
 
 	if len(m.Targets) > 0 {
 		upstream = m.Targets[0].UpstreamModel
@@ -241,13 +374,13 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 
 		switch {
 		case err == nil:
-			kind = p.Kind
+			kind, free = p.Kind, p.Free
 		case !errors.Is(err, ErrNotFound):
 			return Resolved{}, fmt.Errorf("reading provider %q: %w", m.Targets[0].Provider, err)
 		}
 	}
 
-	out := resolveAttributes(m.Name, m.Attributes, kind, upstream)
+	out := resolveAttributes(m.Name, m.Attributes, kind, upstream, free)
 
 	// A subscription's model, served under "<provider>/<model>", takes the full name its vendor's list gives it, as
 	// 9router-go's dashboard names a Qoder model by its display_name (qoder_catalog.go qoderModelFromEntry); a name
@@ -263,44 +396,83 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 	// OpenCode Go's list gives each model's window and largest output too (issue #854), as OpenCode's public list
 	// gives a free model's, in the same rows (issue #1764), and so does a Qoder account's (issue #1752).
 	source := map[string]Source{
-		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo,
-		openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
+		"antigravity_subscription": SourceAntigravity, googleAIUltraKind: SourceGoogleAIUltra,
+		openCodeGoKind: SourceOpenCodeGo, openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {
-			if window > 0 && m.Attributes.ContextWindow == nil {
-				out.ContextWindow = Value[int64]{Value: &window, Source: source, ModelsDev: out.ContextWindow.ModelsDev}
-			}
-
 			if output > 0 && m.Attributes.MaxOutput == nil {
 				out.MaxOutput = Value[int64]{Value: &output, Source: source, ModelsDev: out.MaxOutput.ModelsDev}
+			}
+
+			// A context window at or below max output is impossible (issue #2529);
+			// ignore it so the static table or models.dev fallback stands.
+			maxOutput := output
+			if maxOutput <= 0 && out.MaxOutput.Value != nil {
+				maxOutput = *out.MaxOutput.Value
+			}
+
+			if window > 0 && (maxOutput <= 0 || window > maxOutput) && m.Attributes.ContextWindow == nil {
+				out.ContextWindow = Value[int64]{Value: &window, Source: source, ModelsDev: out.ContextWindow.ModelsDev}
 			}
 		}
 	}
 
-	out.ContextWindow = capContextWindow(out.ContextWindow)
+	out.ContextWindow = capContextWindow(out.ContextWindow, MaxContextWindow)
 
+	// agy summarizes a conversation of its own past its checkpoint whatever the model's own window, or one set on the
+	// model, and a model whose window nothing gives takes the limit (issue #2574).
+	if kind == "antigravity_subscription" && modes != nil {
+		mode, err := modes(ctx, m.Targets[0].Provider)
+		if err != nil {
+			return Resolved{}, err
+		}
+
+		if mode == AntigravityAgy {
+			limit := agyWindowLimit(upstream)
+
+			if out.ContextWindow.Value == nil {
+				window := limit
+				out.ContextWindow = Value[int64]{
+					Value: &window, Source: SourceAntigravity, ModelsDev: out.ContextWindow.ModelsDev,
+				}
+			}
+
+			out.ContextWindow = capContextWindow(out.ContextWindow, limit)
+		}
+	}
 	return out, nil
 }
 
-// capContextWindow limits a resolved context window to MaxContextWindow without
+// capContextWindow limits a resolved context window to limit without
 // inflating smaller windows or mutating the underlying pointer.
-func capContextWindow(v Value[int64]) Value[int64] {
-	if v.Value != nil && *v.Value > MaxContextWindow {
-		capped := MaxContextWindow
-		v.Value = &capped
+func capContextWindow(v Value[int64], limit int64) Value[int64] {
+	if v.Value != nil && *v.Value > limit {
+		v.Value = &limit
 	}
 
 	return v
 }
 
-func resolveAttributes(name string, set Attributes, kind, upstream string) Resolved {
+func resolveAttributes(name string, set Attributes, kind, upstream string, free bool) Resolved {
 	seed, _ := prices.Find(kind, upstream)
 
 	// An effort level the backend does not take as its own is not offered.
 	accepted, limited := effortsOf(kind, upstream)
 
+	seedInputs := seed.Inputs
+	seedReasoning := seed.Reasoning
 	seedEfforts := seed.Efforts
+
+	if kind == googleAIUltraKind {
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			seedInputs = []string{InputText, InputImage}
+			reasoningTrue := true
+			seedReasoning = &reasoningTrue
+			seedEfforts = slices.Clone(spec.efforts)
+		}
+	}
+
 	if limited {
 		seedEfforts = slices.DeleteFunc(slices.Clone(seedEfforts), func(e string) bool {
 			return !slices.Contains(accepted, e)
@@ -310,15 +482,14 @@ func resolveAttributes(name string, set Attributes, kind, upstream string) Resol
 	out := Resolved{
 		ContextWindow: contextWindowOf(set.ContextWindow, seed.Context, kind, upstream),
 		MaxOutput:     maxOutputOf(set.MaxOutput, seed.MaxOutput, kind, upstream),
-		Input:         resolve(listOf(set.Input), listOf(seed.Inputs)),
-		Reasoning:     resolve(set.Reasoning, seed.Reasoning),
+		Input:         resolve(listOf(set.Input), listOf(seedInputs)),
+		Reasoning:     resolve(set.Reasoning, seedReasoning),
 		Efforts:       resolve(listOf(set.Efforts), listOf(seedEfforts)),
 	}
 
-	// The price is the one the gateway counts the model's usage at
-	// (usage_cost.go): the public name first, then the target's model.
-	if p, ok := prices.Lookup(kind, name, upstream); ok {
-		out.Price = &p
+	// The price is the one the gateway counts the model's usage at (usage_cost.go).
+	if p, source, ok := priceOf(set.Price, free, kind, name, upstream); ok {
+		out.Price, out.PriceSource = &p, source
 	}
 
 	return out
@@ -345,6 +516,11 @@ func contextWindowOf(set, seed *int64, kind, upstream string) Value[int64] {
 		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.window, Source: SourceAntigravity, ModelsDev: seed}
 		}
+	case googleAIUltraKind:
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			w := spec.window
+			return Value[int64]{Value: &w, Source: SourceGoogleAIUltra, ModelsDev: seed}
+		}
 	case qoderKind:
 		if w, _, ok := qoder.StaticLimits(upstream); ok {
 			return Value[int64]{Value: &w, Source: SourceQoder, ModelsDev: seed}
@@ -361,6 +537,13 @@ func maxOutputOf(set, seed *int64, kind, upstream string) Value[int64] {
 	if set == nil && kind == "antigravity_subscription" {
 		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.output, Source: SourceAntigravity, ModelsDev: seed}
+		}
+	}
+
+	if set == nil && kind == googleAIUltraKind {
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			o := spec.output
+			return Value[int64]{Value: &o, Source: SourceGoogleAIUltra, ModelsDev: seed}
 		}
 	}
 
@@ -393,6 +576,12 @@ func effortsOf(kind, upstream string) ([]string, bool) {
 		}
 
 		return nil, true
+	case googleAIUltraKind:
+		if spec, ok := googleAIUltraModelSpecOf(upstream); ok {
+			return slices.Clone(spec.efforts), true
+		}
+
+		return nil, true
 	default:
 		return nil, false
 	}
@@ -406,6 +595,18 @@ func checkAttributes(a Attributes, kind, upstream string) error {
 		return fmt.Errorf("%w: context_window is a number of tokens above 0", ErrInvalid)
 	case a.MaxOutput != nil && *a.MaxOutput <= 0:
 		return fmt.Errorf("%w: max_output is a number of tokens above 0", ErrInvalid)
+	}
+
+	if p := a.Price; p != nil {
+		if p.Input == nil || p.Output == nil {
+			return fmt.Errorf("%w: a price sets input and output, in dollars per million tokens", ErrInvalid)
+		}
+
+		for _, v := range []*float64{p.Input, p.Output, p.CacheRead, p.CacheWrite} {
+			if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0) {
+				return fmt.Errorf("%w: a price is dollars per million tokens, 0 or more", ErrInvalid)
+			}
+		}
 	}
 
 	for _, in := range a.Input {

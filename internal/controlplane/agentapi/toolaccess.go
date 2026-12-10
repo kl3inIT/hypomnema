@@ -11,7 +11,7 @@ import (
 // An empty runtime describes a Bot. A worker's Run supplies its Connections separately.
 func (s *Server) ToolUnavailability(ctx context.Context, runtime string) map[string]string {
 	a := agent{chatID: anyChat, bot: anyChat}
-	named := botTools
+	named := botChatTools
 	if runtime != "" {
 		a = agent{dispatchID: "profile"}
 		named = toolsOf[runtime]
@@ -40,6 +40,36 @@ func (s *Server) ToolUnavailability(ctx context.Context, runtime string) map[str
 					continue
 				}
 				reason = "This runtime does not get this tool"
+			case "requests":
+				if asksConnections(a) {
+					continue
+				}
+				reason = "This runtime does not get this tool"
+			case "inbox":
+				if keepsInbox(a) {
+					continue
+				}
+				reason = "This runtime does not get this tool"
+			case "bots":
+				if asksBots(a) {
+					continue
+				}
+				reason = "This runtime does not get this tool"
+			case "meetings":
+				if s.readsMeetings(a) {
+					continue
+				}
+				if a.dispatchID != "" {
+					reason = "This runtime does not get this tool"
+				}
+			case "secrets":
+				if s.readsSecrets(a) {
+					continue
+				}
+			case "treg":
+				if s.hasTregTools(a) {
+					continue
+				}
 			case "superset":
 				if s.relay != nil {
 					continue

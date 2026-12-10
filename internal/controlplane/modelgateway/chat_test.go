@@ -791,3 +791,80 @@ func TestBenchmarkKeyOmitsChatErrorText(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, ownerErr, marker)
 }
+
+// Scenario (issue #2400): a Dispatch's gateway key reaches every gateway model, not only the Dispatch's own model,
+// including a live key issued before the deploy. Usage is recorded under the Dispatch's key with the model actually
+// called, GET /v1/models lists every gateway model, and a model that does not exist is still refused.
+func TestDispatchKeyCallsOtherGatewayModels(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	p, _ := provider(t, plain(http.StatusOK, answer))
+	g := newChatGateway(t, modelgateway.Config{}, p)
+
+	_, err := g.svc.ApplyModel(ctx, "name: other\ntargets:\n  - {provider: p1, model: up-1}\n")
+	require.NoError(t, err)
+
+	workerSecret, err := g.svc.AddDispatchKey(ctx, "dsp_1", "gpt")
+	require.NoError(t, err)
+
+	workerKey, err := g.svc.Authenticate(ctx, workerSecret)
+	require.NoError(t, err)
+	require.Equal(t, "dsp_1", workerKey.DispatchID)
+
+	status, _, body := g.call(t, workerSecret, `{"model":"other","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"content":"hello"`)
+
+	used := g.lastUsage(t)
+	assert.Equal(t, workerKey.ID, used.KeyID)
+	assert.Equal(t, "other", used.Model)
+	assert.Equal(t, modelgateway.OutcomeOK, used.Outcome)
+
+	listModels := func(secret string) []string {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/models", nil)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		rec := httptest.NewRecorder()
+		g.mux.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+		var listed struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listed))
+
+		ids := make([]string, 0, len(listed.Data))
+		for _, item := range listed.Data {
+			ids = append(ids, item.ID)
+		}
+
+		return ids
+	}
+
+	assert.ElementsMatch(t, []string{"gpt", "other"}, listModels(workerSecret))
+
+	// A model that does not exist is still refused.
+	status, _, body = g.call(t, workerSecret, `{"model":"no-such-model","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, `"model_not_found"`)
+
+	// A live Dispatch key created before the deploy (whose stored models list names only its own model) also reaches
+	// every gateway model after the deploy.
+	legacySecret, err := g.svc.AddDispatchKey(ctx, "dsp_legacy", "gpt")
+	require.NoError(t, err)
+	legacyKey, err := g.svc.Authenticate(ctx, legacySecret)
+	require.NoError(t, err)
+
+	_, err = g.db.ExecContext(ctx, `UPDATE gateway_keys SET models = '["gpt"]' WHERE id = ?`, legacyKey.ID)
+	require.NoError(t, err)
+
+	status, _, body = g.call(t, legacySecret, `{"model":"other","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	used = g.lastUsage(t)
+	assert.Equal(t, legacyKey.ID, used.KeyID)
+	assert.Equal(t, "other", used.Model)
+	assert.ElementsMatch(t, []string{"gpt", "other"}, listModels(legacySecret))
+}

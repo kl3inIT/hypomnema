@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
 
 import "@/api/client"
 import {
+  getVideoGenerationOptions,
   getVideoOptions,
   listStudioItemsInfiniteOptions,
 } from "@/api/generated/@tanstack/react-query.gen"
@@ -32,9 +33,16 @@ export const making = (state: string) => makingStates.includes(state)
 // A take's states before it can be watched (issue #817).
 const takeWorking: readonly string[] = ["recording", "paused", "finalizing", "uploading"]
 
-// inProgress says an item of the Studio still changes on its own: a take filmed or uploaded, a revision made.
+// A generated video's states while its provider makes it (issue #2474, row 3).
+const generating: readonly string[] = ["queued", "running"]
+
+// inProgress says an item of the Studio still changes on its own: a take filmed or uploaded, a revision made, a
+// generated video at its provider.
 export function inProgress(item: StudioItem): boolean {
-  return item.kind === "take" ? takeWorking.includes(item.state) : making(item.state)
+  if (item.kind === "take") return takeWorking.includes(item.state)
+  if (item.kind === "generated") return generating.includes(item.state)
+
+  return making(item.state)
 }
 
 // filming says a take is being filmed now: its card shows a placeholder with a red dot.
@@ -61,9 +69,22 @@ const revisionStates: Record<string, string> = {
   failed: "Failed",
 }
 
+const generatedStates: Record<string, string> = {
+  queued: "Queued",
+  running: "Generating",
+  succeeded: "Ready",
+  failed: "Failed",
+}
+
+const statesOf: Record<Kind, Record<string, string>> = {
+  take: takeStates,
+  video: revisionStates,
+  generated: generatedStates,
+}
+
 // stateName is a state as a chip says it.
 export function stateName(kind: Kind, state: string): string {
-  return (kind === "take" ? takeStates[state] : revisionStates[state]) ?? state
+  return statesOf[kind][state] ?? state
 }
 
 // Tone is a chip's colour: the app's own status tones (components/ui/badge.tsx).
@@ -71,8 +92,8 @@ export type Tone = "running" | "warning" | "success" | "destructive" | "secondar
 
 // stateTone is the chip's tone for a state: being made runs, awaiting review waits for the owner.
 export function stateTone(kind: Kind, state: string): Tone {
-  if (kind === "take") {
-    if (takeWorking.includes(state)) return "running"
+  if (kind !== "video") {
+    if ((kind === "take" ? takeWorking : generating).includes(state)) return "running"
 
     return state === "failed" ? "destructive" : "secondary"
   }
@@ -116,6 +137,21 @@ export function useVideo(id: string) {
     refetchInterval: (q) => (q.state.data?.revisions.some((r) => making(r.state)) ? 2000 : false),
   })
 }
+
+// useGeneration reads a generated video, again every three seconds while its provider makes it: the control plane
+// asks the provider every ten (issue #2474, row 3).
+export function useGeneration(id: string) {
+  return useQuery({
+    ...getVideoGenerationOptions({ path: { generation_id: id } }),
+    refetchInterval: (q) => (generating.includes(q.state.data?.state ?? "") ? 3000 : false),
+  })
+}
+
+export const generatedVideoUrl = (id: string) =>
+  `/api/v1/video/generations/${encodeURIComponent(id)}/video.mp4`
+
+export const generatedPosterUrl = (id: string) =>
+  `/api/v1/video/generations/${encodeURIComponent(id)}/thumbnail.jpg`
 
 export const videoUrl = (video: string, rev: number) =>
   `/api/v1/videos/${encodeURIComponent(video)}/revisions/${rev}/video.mp4`

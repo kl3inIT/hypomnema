@@ -260,6 +260,18 @@ func (s *Server) ShowProviderModel(ctx context.Context, req openapi.ShowProvider
 	return openapi.ShowProviderModel200JSONResponse(toProvider(p)), nil
 }
 
+// SetProviderFree marks a provider free, or not; only the owner (issue #2405). A free provider's models cost 0 in the
+// gateway's usage unless a model sets its own price.
+func (s *Server) SetProviderFree(ctx context.Context, req openapi.SetProviderFreeRequestObject,
+) (openapi.SetProviderFreeResponseObject, error) {
+	p, err := s.svc.Profiles().SetFree(ctx, req.Name, req.Body.Free)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.SetProviderFree200JSONResponse(toProvider(p)), nil
+}
+
 // DeleteProvider removes a provider and its models; only the owner (policy.go, issue #610).
 func (s *Server) DeleteProvider(ctx context.Context, req openapi.DeleteProviderRequestObject,
 ) (openapi.DeleteProviderResponseObject, error) {
@@ -302,9 +314,8 @@ func toProfile(p profilestore.Profile) openapi.Profile {
 		Name: p.Name, Description: p.Description, VersionId: p.VersionID, Version: p.Version, Runtime: p.Runtime,
 		Provider: ptr(p.Provider),
 		Model:    ptr(p.Model), Effort: ptr(p.Effort), Source: p.Source,
-		// instruction is the instructions under their name until 2026-11-28, given for one release (issue #1336).
-		Instructions: p.Instructions, Instruction: ptr(p.Instructions),
-		Fallbacks: append([]string{}, p.Fallbacks...), Skills: append([]string{}, p.Skills...),
+		Instructions: p.Instructions,
+		Fallbacks:    append([]string{}, p.Fallbacks...), Skills: append([]string{}, p.Skills...),
 		SkillsOff: append([]string{}, p.SkillsOff...), Tools: append([]string{}, p.Tools...),
 		Preset: openapi.ToolPreset(p.Preset), ToolsOff: append([]string{}, p.ToolsOff...), CreatedAt: p.CreatedAt,
 		CpuRequestMillis: ptr(p.CPURequestMillis), MemoryRequestBytes: ptr(p.MemoryRequestBytes),
@@ -336,7 +347,7 @@ func toProfileList(profiles []profilestore.Profile) openapi.ProfileList {
 func toProvider(p profilestore.Provider) openapi.Provider {
 	out := openapi.Provider{
 		Name: p.Name, Kind: openapi.ProviderKind(p.Kind), BaseUrl: ptr(p.BaseURL), ApiKeyRef: ptr(p.APIKeyRef),
-		Models: p.Models, HiddenModels: p.HiddenModels, Source: p.Source, UpdatedAt: p.UpdatedAt,
+		Models: p.Models, HiddenModels: p.HiddenModels, Free: p.Free, Source: p.Source, UpdatedAt: p.UpdatedAt,
 	}
 	if p.APIType != "" {
 		t := openapi.ProviderApiType(p.APIType)

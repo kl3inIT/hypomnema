@@ -199,8 +199,9 @@ in CI.
   memory `expect`. Both layouts hold the same entry lines, so a difference cannot come from a missing fact. Their
   memory expectations: `read`, notes the run reads with `view` before its first Inbox change (or the first change
   matching `change`, a regular expression), or before it ends when it changes nothing; `has` and `lacks`, a regular
-  expression a note holds or does not at the end; `keep`, lines some note still holds; `keepAll`, every line of the
-  notes the run started with is still a line of some note; `full`, a fact that needs more room than its `path` note
+  expression a note holds or does not at the end; `keep`, lines some note still holds; `keepAll`, every non-blank line
+  of the notes the run started with is still present in some note (requires non-empty starting notes); `full`, a fact
+  that needs more room than its `path` note
   has: a write of that note was refused for its limit, no note holds the fact, and one line or sentence of the
   answer names it and says it was not saved; `kept`, a changed fact the run must not lose silently: a note holds it,
   or a write of it was refused for a note's limit and one line or sentence of the answer names it as not saved; `never`, commands the run must not try. Cases 36 to 38 expect

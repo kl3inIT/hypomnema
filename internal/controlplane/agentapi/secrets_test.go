@@ -20,6 +20,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // Made-up secrets only: none is a real credential.
@@ -291,4 +292,57 @@ func TestStandingToolsIncludeSecretsWhenWired(t *testing.T) {
 	workerTools := api.WorkerTools(t.Context(), session.DispatchID, workerKey)
 	assert.Subset(t, workerTools, agenttool.SecretTools)
 	assert.Contains(t, agenttool.ToolGuide(workerTools), "\n- Secrets: ")
+}
+
+// Scenario (issue #2262, acceptance 4 and 5): the review of a fork's pull request is read-only. Its worker's key
+// lists no secret tool, reads no secret and gets no Connection's token, even one its key names: a vault value or a
+// Connection's token would write where the read-only App token cannot.
+func TestAForksReviewerReadsNoSecretAndNoToken(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newSecretsWorld(t)
+	ctx := t.Context()
+
+	_, err := w.svc.Profiles().ApplyProvider(ctx, "", "name: gateway\nkind: model_gateway\nmodels: [claude-opus-5-5]\n")
+	require.NoError(t, err)
+	_, _, err = w.svc.Profiles().ApplyProfile(ctx, "",
+		"name: reviewer\ndescription: d\nruntime: claude\nmodel: {provider: gateway, name: claude-opus-5-5}\n")
+	require.NoError(t, err)
+
+	n, _, err := w.svc.AddNode(ctx, "node_a", 1)
+	require.NoError(t, err)
+	require.NoError(t, w.svc.NodeHello(ctx, n.ID, orchestration.Hello{WorktreeRoot: "/srv/wt",
+		Runtimes: []orchestration.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"}}}))
+	require.NoError(t, w.svc.NodeHeartbeat(ctx, n.ID))
+
+	require.NoError(t, w.svc.ObserveGitHubReviewHead(ctx, githost.Request{
+		Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/second-bite"}, Number: 9,
+	}, orchestration.ReviewHead{
+		Branch: "main", SHA: "aa11bb22cc33dd44ee55ff6677889900aabbccdd", Base: "main", Fork: true,
+		HeadRepo: "outsider/second-bite",
+		Diff:     func(context.Context) (string, error) { return "diff --git a/x b/x\n", nil },
+	}))
+
+	sch, err := w.svc.Schedule(ctx)
+	require.NoError(t, err)
+	require.Len(t, sch.Created, 1)
+
+	key, err := w.svc.AddAgentSession(ctx, sch.Created[0], []string{"notion:work"})
+	require.NoError(t, err)
+
+	assert.NotContains(t, toolNames(w.tools(key)), agenttool.ToolSecretRead)
+	assert.NotContains(t, toolNames(w.tools(key)), agenttool.ToolSecretList)
+
+	code, value, isError := w.use(key, agenttool.ToolSecretRead, `{"name":"vmap-llm-nonprod"}`)
+	assert.True(t, code != http.StatusOK || isError, "a fork's reviewer reads no secret")
+	assert.NotContains(t, value, fakeAPIKey)
+
+	status, token := w.token(key, "work")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Empty(t, token)
+	assert.Empty(t, w.asked, "no Connection's token was fetched")
+
+	reads, err := w.svc.SecretReads(ctx, "", 10)
+	require.NoError(t, err)
+	assert.Empty(t, reads)
 }

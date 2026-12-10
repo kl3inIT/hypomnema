@@ -8,14 +8,17 @@ import { shot } from "./shot.js"
 // first (an Approval, a worker's question, a reply with its draft, an account to log in again), then what a Bot
 // does, what is open, the proposals, and the snoozed and closed items folded.
 
-const at = (ms: number) => new Date(Date.now() + ms).toISOString()
+// Pinned to 10:00 in Asia/Ho_Chi_Minh so relative fixture dates and the page's clock stay on the same day across
+// the 17:00 UTC Hanoi date change (issue #2346).
+const now = Date.parse("2026-12-07T03:00:00Z")
+const at = (ms: number) => new Date(now + ms).toISOString()
 const hour = 3_600_000
 const day = 24 * hour
 
 // today is a date in Asia/Ho_Chi_Minh, n days from now, as the Thư ký writes a reply's due date.
 const dayIn = (n: number) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short" }).format(
-    Date.now() + n * day,
+    now + n * day,
   )
 
 type Todo = Record<string, unknown> & { id: string; state: string; revision: number }
@@ -621,6 +624,7 @@ function world({
       needs.add("tdo_new")
     },
     async serve(page: Page) {
+      await page.clock.install({ time: now })
       await page.route("**/api/v1/**", async (route) => {
         const request = route.request()
         const url = new URL(request.url())
@@ -1068,6 +1072,7 @@ function world({
                   tools_off: [],
                   connections: { limited: false, names: [] },
                   workers: { limited: false, names: [] },
+                  bots: { limited: true, names: [] },
                   scopes: {},
                   created_at: at(-day),
                   updated_at: at(-day),
@@ -1086,6 +1091,7 @@ function world({
                   tools_off: [],
                   connections: { limited: false, names: [] },
                   workers: { limited: false, names: [] },
+                  bots: { limited: true, names: [] },
                   scopes: {},
                   created_at: at(-day),
                   updated_at: at(-day),
@@ -1103,6 +1109,7 @@ function world({
                   tools_off: [],
                   connections: { limited: false, names: [] },
                   workers: { limited: false, names: [] },
+                  bots: { limited: true, names: [] },
                   scopes: {},
                   created_at: at(-day),
                   updated_at: at(-day),
@@ -1677,7 +1684,6 @@ test("the Inbox hands over files and shows a pasted screenshot in an owner comme
 test("a Hand in another tab and a pass keep the Inbox draft", async ({ page }) => {
   const w = world()
   await w.serve(page)
-  await page.clock.install()
   await page.goto("/inbox?item=todo%3Atdo_invoice")
   const comments = item(page).getByRole("region", { name: "Comments" })
   const box = comments.getByRole("textbox", { name: "Message" })

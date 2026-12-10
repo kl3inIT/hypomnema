@@ -3,7 +3,6 @@ package acp
 import (
 	"context"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -75,9 +74,14 @@ func stopWhileDeliveringLateAnswer(t *testing.T, stopAt func(seen map[string]boo
 		t.Fatal("timed out waiting for ask question")
 	}
 
+	bridgeDir := bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1"))
+
+	// Wait for the ask to actually be detached on the bridge, not only for fake agy's "ask canceled" log line:
+	// fake agy logs before writing the MCP cancellation notification to workertools, so answering on the log line
+	// can beat cancellation in workertools' poll loop and return the answer to the already-canceled MCP call
+	// instead of detaching it for late delivery (issue #2137).
 	require.Eventually(t, func() bool {
-		raw, _ := os.ReadFile(g.log)
-		return strings.Contains(string(raw), "ask canceled")
+		return bridge.Detached(bridgeDir, asked.seq)
 	}, agyPermissionWait, 20*time.Millisecond)
 
 	tick := time.NewTicker(25 * time.Millisecond)
@@ -105,7 +109,7 @@ func stopWhileDeliveringLateAnswer(t *testing.T, stopAt func(seen map[string]boo
 
 	return &stoppedDaemon{
 		g:         g,
-		bridgeDir: bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1")),
+		bridgeDir: bridgeDir,
 		adopt: func() *reporter {
 			sup := &runner.Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: slog.New(slog.DiscardHandler)}
 			rt := &ACPRuntime{

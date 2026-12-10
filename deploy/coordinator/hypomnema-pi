@@ -22,6 +22,8 @@ hypomnema=/usr/local/bin/hypomnema
 node=/opt/hypomnema-node
 bwrap=/usr/bin/bwrap
 images=/usr/local/lib/hypomnema/pi-image-eviction.mts
+tool_pruning=/usr/local/lib/hypomnema/pi-tool-pruning.mts
+command_guard=/usr/local/lib/hypomnema/pi-command-guard.mts
 read_files=/usr/local/lib/hypomnema/pi-read-run.mts
 background=/usr/local/lib/hypomnema/pi-background.mts
 secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts
@@ -35,7 +37,7 @@ fail() {
 }
 
 usage() {
-  echo "usage: hypomnema-pi <chat id> --bot B [--group] [--read-run] [--provider P] [--model M] [--thinking T]" \
+  echo "usage: hypomnema-pi <chat id> --bot B [--group] [--read-run] [--consult] [--provider P] [--model M] [--thinking T]" \
     "(pi's token on stdin)" >&2
   exit 2
 }
@@ -57,6 +59,7 @@ esac
 bot=""
 group=""
 read_run=""
+consult=""
 expect=flag
 left=$#
 while [ "$left" -gt 0 ]; do
@@ -69,6 +72,7 @@ while [ "$left" -gt 0 ]; do
         --bot) expect=bot ;;
         --group) group=--group ;;
         --read-run) read_run=1 ;;
+        --consult) consult=1 ;;
         --provider | --model | --thinking)
           expect=value
           set -- "$@" "$arg"
@@ -159,7 +163,17 @@ set -- "$@" --append-system-prompt "$prompt"
 # read-only. Without them pi would lack what the owner gave the Bot, so pi does not start.
 skills="$run/skills"
 work="$dir"
-if [ -n "$read_run" ]; then
+if [ -n "$consult" ]; then
+  # A work chat that answers another Bot's question (issue #2250): the read run's folder and refusals, with codemode,
+  # through which pi reaches the control plane's tools (its server lists them with codemode exposure, so pi does not
+  # declare them to the model), but not the Routine's files. The server lists and runs only the read set
+  # (agenttool.ConsultAllows), so codemode reaches nothing else.
+  [ -r "$read_files" ] || fail "pi's read-run extension is not installed"
+  mkdir -p "$run/notes"
+  work="$run/notes"
+  set -- "$@" --no-approve --no-extensions --no-skills --no-context-files --no-prompt-templates \
+    --extension builtin:mcp --extension builtin:codemode --extension "$read_files" --tools 'codemode,mcp__hypomnema__*'
+elif [ -n "$read_run" ]; then
   [ -r "$read_files" ] || fail "pi's read-run extension is not installed"
   mkdir -p "$run/notes"
   work="$run/notes"
@@ -188,6 +202,17 @@ set -- "$@" --extension "$secrets"
 [ -r "$images" ] || fail "pi's image extension $images is not installed (setup-coordinator.sh installs it)"
 set -- "$@" --extension "$images"
 
+# pi's cache-TTL tool-result pruning extension (issue #2328): after Anthropic's 1h prompt-cache TTL expires, trims
+# oversized old tool results without an LLM call, backs up originals under the chat's session dir, and replays the
+# same projected prefix across restarts.
+[ -r "$tool_pruning" ] || fail "pi's tool-pruning extension $tool_pruning is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$tool_pruning"
+
+# pi's pre-execution command guard (issue #2338, refs #2212): blocks catastrophic deletions and destructive git
+# commands before bash/powershell runs, without touching read/write/edit.
+[ -r "$command_guard" ] || fail "pi's command-guard extension $command_guard is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$command_guard"
+
 # pi's extension that writes the chat's summary when pi compacts it (issue #2176): Hypomnema's sections, where a rule
 # given for one list, task or day stays with that item, after a prefix saying the summary is background reference
 # that the latest message and the Bot's memory win over. Without it a limit the owner gave for one list would come back
@@ -208,10 +233,11 @@ if ! HOME="$user_home" "$hypomnema" pi-models > "$models.$$" < /dev/null; then
 fi
 mv -f "$models.$$" "$models"
 
-# pi's settings.json, from that models.json (issue #395): each model compacts once fewer than max(15% of its window,
-# 16,384) tokens are free, as omp and opencode reserve, and pi's read-only grep, find and ls are on. Bound read-only
-# over the one in pi's agent directory, so the Bot cannot change its own settings. Without it pi would compact at a
-# fixed reserve whatever the model, so pi does not start.
+# pi's settings.json, from that models.json (issues #395 and #1930): each model's reserve is
+# orchestration.CompactReserve(window) — max(15% of its window, 16,384), raised so the effective compaction trigger
+# (window - reserve) never exceeds 200,000 tokens — and pi's read-only grep, find and ls are on. Bound read-only over
+# the one in pi's agent directory, so the Bot cannot change its own settings. Without it pi would compact at a fixed
+# reserve whatever the model, so pi does not start.
 settings="$run/settings.json"
 if ! HOME="$user_home" "$hypomnema" pi-settings "$models" > "$settings.$$" < /dev/null; then
   rm -f "$settings.$$"

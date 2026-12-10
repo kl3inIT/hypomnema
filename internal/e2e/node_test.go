@@ -159,14 +159,17 @@ func (r *fakeRunner) snapshot() fakeRunner {
 
 // world is a control plane with one node and one account, and the node's state file.
 type world struct {
-	t     *testing.T
-	svc   *orchestration.Service
-	clock *shiftClock
-	url   string
-	token string
-	state string
+	t              *testing.T
+	expireReceipts func()
+	svc            *orchestration.Service
+	clock          *shiftClock
+	url            string
+	token          string
+	state          string
 	// leaseEvery is how often the node renews its leases; zero: the daemon's default.
 	leaseEvery time.Duration
+	// runtimes are the CLIs the node reports; none: Claude Code's.
+	runtimes []nodeproto.RuntimeInfo
 }
 
 // shiftClock is the wall clock moved forward by what a test asks, as the
@@ -249,7 +252,12 @@ func newWorldWithGateway(t *testing.T, upstreamURL string) *world {
 	require.NoError(t, err)
 
 	return &world{
-		t: t, svc: svc, clock: clock, url: srv.URL, token: token, state: filepath.Join(t.TempDir(), "node", "state.db"),
+		t: t, svc: svc, clock: clock, url: srv.URL, token: token,
+		state: filepath.Join(t.TempDir(), "node", "state.db"),
+		expireReceipts: func() {
+			_, err := db.ExecContext(t.Context(), `DELETE FROM receipts`)
+			require.NoError(t, err)
+		},
 	}
 }
 
@@ -260,9 +268,14 @@ func (w *world) startNode(r daemon.Runner, token string) (stop func() error) {
 	db, err := statedb.Open(w.t.Context(), w.state, time.Now)
 	require.NoError(w.t, err)
 
+	runtimes := w.runtimes
+	if runtimes == nil {
+		runtimes = []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}}
+	}
+
 	d := daemon.New(daemon.Config{
 		URL: w.url, Token: token, WorktreeRoot: "/srv/wt", Version: "test",
-		Runtimes:   []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}},
+		Runtimes:   runtimes,
 		LeaseEvery: w.leaseEvery,
 	}, db, r, slog.New(slog.DiscardHandler))
 
@@ -704,7 +717,7 @@ func TestCancelStopsTheWorker(t *testing.T) {
 	require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
 	require.Eventually(t, func() bool { return len(r.snapshot().stops) > 0 }, wait, 5*time.Millisecond)
 
-	require.NoError(t, worker.Stopped(t.Context(), nil))
+	require.NoError(t, worker.Stopped(t.Context(), nodeproto.Stopped{}))
 	w.eventually(task.ID, orchestration.TaskCanceled)
 }
 

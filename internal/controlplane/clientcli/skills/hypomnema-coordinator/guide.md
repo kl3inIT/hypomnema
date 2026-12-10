@@ -46,8 +46,11 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    `--chat <chat_id>` picks a chat and wins. In a Bot chat, when the chat `runs create` names is not yours, the Run
    is that chat's Bot's: it is woken with the Run and plans its Tasks, so put everything it needs in the objective, tell the owner
    which chat took it, and stop; your token may not add its Tasks.
-   `--repo` also takes the URL of a repository on GitLab, or a name from `hypomnema repos list --json`. When the
-   create answers that a host is not known, tell the owner the command it names; only the owner declares a host.
+   `--repo` takes a repository's URL (`https://<host>/<path>`), a name from `hypomnema repos list --json`, or a bare
+   `owner/name`. Without a host, the control plane resolves it from `--use`, registered repositories, or the Bot's
+   git host Connections; if none or more than one host fits, the create is refused naming the hosts the Bot has —
+   pass the full URL. When the create answers that a host is not known, tell the owner the command it names; only
+   the owner declares a host.
 2. Write every Task you already know to a file and create them in one call:
    ```text
    hypomnema tasks create <run_id> --file <tasks.json> --key <new key> --json
@@ -147,11 +150,18 @@ its branch does not hold another Task's unmerged changes. So:
   in `depends_on`: its worktree starts from that branch, and its pull request targets it (`"pr_base":
   "start_from"`, the default) or the Run's base (`"pr_base": "run_base"`). `start_from` may also name another
   branch of the repository. Never write a branch to check out or merge in the spec: set the field.
+- Work that must run on one machine, such as the owner's own computer, sets `"node": "<node id or name>"` (`tasks
+  create --node`): it runs only there, and its retries and hand-offs stay there; while that node is offline it
+  waits (`named_node_offline:<name>`). A node the owner marked named-only takes no other work. Set it only when the
+  owner asks for that machine.
 - When a Task needs what an earlier Task found (fixing the items an audit listed), paste that Task's report, the
   summary in `hypomnema tasks show <task_id> --json`, into the spec word for word, under a heading that names its
   Task id, such as `## Report of task <task_id>`. Do not shorten or reword it.
 - For a bug fix, ask for a test that fails without the fix, committed before the fix, so a disputed finding is
   settled by running that test at either commit.
+- When a worker or Bot gets something wrong, start the fix as a case in the matching eval (`evals/worker`,
+  `evals/reviewer`, `evals/coordinator`, `evals/bot`) from the real Run with names replaced; keep a prompt-surface
+  change only when that case and the rest pass on every routed model.
 - Ask for the pull request's Verification section and name what it must show: the scenario to exercise and the
   commands whose results it gives, not a planned check; for a bug fix, its test failing on the base and passing
   with the fix, or why no cheap test reaches the bug and the closest check; for a UI change, desktop and phone
@@ -263,7 +273,9 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   hypomnema tasks follow-up <task_id> --note-file <file> --json
   ```
   The note says what to change or add. The Task is ready again; its worker continues its own conversation in the
-  same worktree and branch, updates the same pull request, and finishes again; its end wakes you as before.
+  same worktree and branch, updates the same pull request (or, for a read-only worker such as a reviewer, architect,
+  or explorer, leaves the worktree unchanged and reports again without pushing), and finishes again; its end wakes you
+  as before.
   `tasks show` lists the follow-ups. A follow-up is for a succeeded Task, or one blocked at a gate, whose gate it
   replaces (the gate is closed and the worker goes on with your note); a failed one is the `recovery` reference's.
 - To steer a running worker without waiting for it to finish (or send a message to a running, succeeded, or

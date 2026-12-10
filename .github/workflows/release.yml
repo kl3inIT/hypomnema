@@ -1,8 +1,9 @@
 name: Release
 
-# A tag v* publishes the node for every platform the install script supports, with the manifests the script
-# reads, and the control plane for Linux with the manifests `hypomnema update` reads (issue #279). The script
-# (GET /install/node.sh on a control plane) and the control plane's updater download from the latest release.
+# A tag v* publishes the node for every platform the install script supports and for Windows, whose app carries it
+# (issue #2364), with the manifests the script reads, and the control plane for Linux with the manifests
+# `hypomnema update` reads (issue #279). The script (GET /install/node.sh on a control plane) and the control plane's
+# updater download from the latest release.
 on:
   push:
     tags: ["v*"]
@@ -50,7 +51,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm

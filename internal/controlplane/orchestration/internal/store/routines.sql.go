@@ -310,7 +310,7 @@ func (q *Queries) DetachRoutinesFromChat(ctx context.Context, chatID string) err
 }
 
 const dueRoutines = `-- name: DueRoutines :many
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision FROM routines WHERE state = 'on' AND next_run_at IS NOT NULL AND next_run_at <= ?1
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision, secrets FROM routines WHERE state = 'on' AND next_run_at IS NOT NULL AND next_run_at <= ?1
 ORDER BY next_run_at, id
 `
 
@@ -359,6 +359,7 @@ func (q *Queries) DueRoutines(ctx context.Context, now sql.NullInt64) ([]Routine
 			&i.BuiltinPromptHash,
 			&i.Deliver,
 			&i.DeliverRevision,
+			&i.Secrets,
 		); err != nil {
 			return nil, err
 		}
@@ -523,7 +524,7 @@ func (q *Queries) GetPendingRoutineEvent(ctx context.Context, arg GetPendingRout
 }
 
 const getRoutine = `-- name: GetRoutine :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision FROM routines WHERE id = ?1
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision, secrets FROM routines WHERE id = ?1
 `
 
 func (q *Queries) GetRoutine(ctx context.Context, id string) (Routine, error) {
@@ -564,12 +565,13 @@ func (q *Queries) GetRoutine(ctx context.Context, id string) (Routine, error) {
 		&i.BuiltinPromptHash,
 		&i.Deliver,
 		&i.DeliverRevision,
+		&i.Secrets,
 	)
 	return i, err
 }
 
 const getRoutineByBuiltinKey = `-- name: GetRoutineByBuiltinKey :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision FROM routines WHERE bot_id = ?1 AND builtin_key = ?2
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision, secrets FROM routines WHERE bot_id = ?1 AND builtin_key = ?2
 `
 
 type GetRoutineByBuiltinKeyParams struct {
@@ -615,12 +617,13 @@ func (q *Queries) GetRoutineByBuiltinKey(ctx context.Context, arg GetRoutineByBu
 		&i.BuiltinPromptHash,
 		&i.Deliver,
 		&i.DeliverRevision,
+		&i.Secrets,
 	)
 	return i, err
 }
 
 const getRoutineByName = `-- name: GetRoutineByName :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision FROM routines WHERE bot_id = ?1 AND name = ?2
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision, secrets FROM routines WHERE bot_id = ?1 AND name = ?2
 `
 
 type GetRoutineByNameParams struct {
@@ -666,6 +669,7 @@ func (q *Queries) GetRoutineByName(ctx context.Context, arg GetRoutineByNamePara
 		&i.BuiltinPromptHash,
 		&i.Deliver,
 		&i.DeliverRevision,
+		&i.Secrets,
 	)
 	return i, err
 }
@@ -778,10 +782,10 @@ func (q *Queries) InsertBuiltinRoutine(ctx context.Context, arg InsertBuiltinRou
 const insertRoutine = `-- name: InsertRoutine :exec
 INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, every_minutes, anchor_at,
                       cron, timezone, timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by,
-                      undo, created_at, updated_at, access, deliver, deliver_revision)
+                      undo, created_at, updated_at, access, deliver, deliver_revision, secrets)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
         ?12, ?13, 'on', ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-        ?20, ?21, ?22, 1)
+        ?20, ?21, ?22, 1, ?23)
 `
 
 type InsertRoutineParams struct {
@@ -807,6 +811,7 @@ type InsertRoutineParams struct {
 	Now            int64
 	Access         string
 	Deliver        string
+	Secrets        string
 }
 
 func (q *Queries) InsertRoutine(ctx context.Context, arg InsertRoutineParams) error {
@@ -833,6 +838,7 @@ func (q *Queries) InsertRoutine(ctx context.Context, arg InsertRoutineParams) er
 		arg.Now,
 		arg.Access,
 		arg.Deliver,
+		arg.Secrets,
 	)
 	return err
 }
@@ -1397,7 +1403,7 @@ func (q *Queries) ListRoutineTriggers(ctx context.Context, routineID string) ([]
 }
 
 const listRoutines = `-- name: ListRoutines :many
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision FROM routines
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash, deliver, deliver_revision, secrets FROM routines
 WHERE (CAST(?1 AS TEXT) = '' OR bot_id = ?1)
   AND (CAST(?2 AS TEXT) = '' OR chat_id = ?2)
 ORDER BY created_at, id
@@ -1453,6 +1459,7 @@ func (q *Queries) ListRoutines(ctx context.Context, arg ListRoutinesParams) ([]R
 			&i.BuiltinPromptHash,
 			&i.Deliver,
 			&i.DeliverRevision,
+			&i.Secrets,
 		); err != nil {
 			return nil, err
 		}
@@ -1819,8 +1826,8 @@ SET kind = ?1, prompt = ?2, script = ?3, script_text = ?4, builtin_check = ?5,
     every_minutes = ?6, anchor_at = ?7, cron = ?8, timezone = ?9,
     timeout_seconds = ?10, revision = ?11, summary = ?12, chat_id = ?13,
     announce = ?14, next_run_at = ?15, undo = ?16, updated_at = ?17, access = ?18,
-    deliver = ?19, deliver_revision = ?20
-WHERE id = ?21
+    deliver = ?19, deliver_revision = ?20, secrets = ?21
+WHERE id = ?22
 `
 
 type UpdateRoutineParams struct {
@@ -1844,6 +1851,7 @@ type UpdateRoutineParams struct {
 	Access          string
 	Deliver         string
 	DeliverRevision int64
+	Secrets         string
 	ID              string
 }
 
@@ -1870,6 +1878,7 @@ func (q *Queries) UpdateRoutine(ctx context.Context, arg UpdateRoutineParams) er
 		arg.Access,
 		arg.Deliver,
 		arg.DeliverRevision,
+		arg.Secrets,
 		arg.ID,
 	)
 	return err

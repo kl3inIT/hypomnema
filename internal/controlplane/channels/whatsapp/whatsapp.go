@@ -65,6 +65,7 @@ type Client interface {
 	// SendMessage sends a message and answers its id.
 	SendMessage(ctx context.Context, to types.JID, msg *waE2E.Message) (string, error)
 	JoinedGroups(ctx context.Context) ([]*types.GroupInfo, error)
+	GroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error)
 	Upload(ctx context.Context, data []byte, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	Download(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error)
 }
@@ -80,9 +81,10 @@ type WhatsAppChannel struct {
 }
 
 var (
-	_ channels.Channel    = WhatsAppChannel{}
-	_ channels.Recorder   = (*conn)(nil)
-	_ channels.Downloader = (*conn)(nil)
+	_ channels.Channel      = WhatsAppChannel{}
+	_ channels.Recorder     = (*conn)(nil)
+	_ channels.Downloader   = (*conn)(nil)
+	_ channels.GroupMembers = (*conn)(nil)
 )
 
 // New returns the Channel of kind whatsapp, whose devices clients opens.
@@ -224,6 +226,22 @@ func (c *conn) Groups(ctx context.Context) ([]channels.Group, error) {
 	}
 
 	return out, nil
+}
+
+// GroupMembers reads who is in a group now, each participant by every id WhatsApp gives (JID, number and LID),
+// reusing messaging/whatsapp.GroupMembers (issue #2283).
+func (c *conn) GroupMembers(ctx context.Context, chatID string) ([]string, error) {
+	jid, err := types.ParseJID(chatID)
+	if err != nil || jid.Server != types.GroupServer {
+		return nil, fmt.Errorf("%q is not a WhatsApp group", chatID)
+	}
+
+	info, err := c.client.GroupInfo(ctx, jid)
+	if err != nil {
+		return nil, fmt.Errorf("reading the members of WhatsApp group %s: %w", jid, err)
+	}
+
+	return whatsapp.GroupMembers(info).IDs, nil
 }
 
 // Notice sends a line as a message.

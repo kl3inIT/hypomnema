@@ -5,6 +5,7 @@ import type { Node } from "@/api/generated/types.gen"
 export type MachineState =
   | "online"
   | "drained"
+  | "starts_failing"
   | "offline"
   | "creating"
   | "create_failed"
@@ -24,7 +25,8 @@ const providerStates: Partial<Record<NonNullable<Node["machine"]>["state"], Mach
 }
 
 // machineState: a provider's machine that is not ready says where it is; otherwise a connected node takes work
-// (online) or was drained by the owner, and a node that is not connected is offline whatever its status.
+// (online), was drained by the owner, or was marked unavailable because its Dispatches expired or its workers failed
+// to start (issue #2261), and a node that is not connected is offline whatever its status.
 export function machineState(node: Node): MachineState {
   const provider = node.machine && providerStates[node.machine.state]
   if (provider) return provider
@@ -33,12 +35,15 @@ export function machineState(node: Node): MachineState {
 
   if (!node.connected) return "offline"
 
-  return node.status === "drained" ? "drained" : "online"
+  if (node.status === "drained") return "drained"
+
+  return node.unavailable_at ? "starts_failing" : "online"
 }
 
 export const stateNames: Record<MachineState, string> = {
   online: "Online",
   drained: "Drained",
+  starts_failing: "Starts failing",
   offline: "Offline",
   creating: "Creating",
   create_failed: "Not created",
@@ -163,8 +168,9 @@ export function usedOfTotal(used: number | undefined, total: number | undefined)
 }
 
 // The states the View menu filters by, as Beszel's Status group offers Up, Down and Paused
-// (systems-table.tsx); a machine in another state, being created or removed, shows under All machines only.
-export const filterStates = ["online", "drained", "offline"] as const
+// (systems-table.tsx), plus Starts failing for connected nodes marked unavailable (issue #2374); a machine in
+// another state, being created or removed, shows under All machines only.
+export const filterStates = ["online", "drained", "starts_failing", "offline"] as const
 
 export type FilterState = (typeof filterStates)[number]
 

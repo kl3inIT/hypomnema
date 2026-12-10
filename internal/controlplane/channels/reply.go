@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // waiting is a message of a person the Bot has not answered.
@@ -238,7 +239,7 @@ func (r *relay) line(ctx context.Context, text string) {
 // from then on.
 func (r *relay) named(ctx context.Context, sentTo string) {
 	old := r.chat.ExternalChatID
-	if r.chat.Group || old != r.chat.PersonID || sentTo == "" || sentTo == old {
+	if r.chat.Group || old != r.chat.PersonID || sentTo == "" || sentTo == old || r.retired.Load() {
 		return
 	}
 
@@ -277,26 +278,47 @@ func cut(text string, limit int) string {
 	return strings.TrimSpace(string(r[:limit])) + " …"
 }
 
-// split cuts a finished text into parts of at most limit characters, at a
-// line's end where there is one in the last fifth of a part.
+// split cuts a finished text into parts of at most limit characters, each
+// ending where the part's second half has its last paragraph's end, else its
+// last line's, else its last sentence's, else its last space, else at the
+// limit (MemoryOS MEM-263's shared splitter: paragraph, line, sentence, then
+// hard ends; OpenClaw's Zalo sends 2,000-character blocks).
 func split(text string, limit int) []string {
 	r := []rune(text)
 
 	var parts []string
 
 	for len(r) > limit {
-		at := limit
-		for i := limit; i > limit*4/5; i-- {
-			if r[i-1] == '\n' {
-				at = i
-
-				break
-			}
-		}
+		at := breakAt(r, limit)
 
 		parts = append(parts, strings.TrimSpace(string(r[:at])))
-		r = r[at:]
+		r = []rune(strings.TrimLeftFunc(string(r[at:]), unicode.IsSpace))
 	}
 
 	return append(parts, string(r))
+}
+
+// Split is split, for a kind that cuts what it sends itself.
+func Split(text string, limit int) []string { return split(text, limit) }
+
+// breakAt is where the first part of r, longer than limit, ends.
+func breakAt(r []rune, limit int) int {
+	low := limit / 2
+
+	rules := []func(i int) bool{
+		func(i int) bool { return r[i-1] == '\n' && i >= 2 && r[i-2] == '\n' },
+		func(i int) bool { return r[i-1] == '\n' },
+		func(i int) bool { return strings.ContainsRune(".!?…。！？", r[i-1]) && unicode.IsSpace(r[i]) },
+		func(i int) bool { return unicode.IsSpace(r[i-1]) },
+	}
+
+	for _, ends := range rules {
+		for i := limit; i > low; i-- {
+			if ends(i) {
+				return i
+			}
+		}
+	}
+
+	return limit
 }

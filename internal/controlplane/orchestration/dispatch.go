@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 	if err != nil {
 		return notFound(err, "run", task.RunID)
 	}
+	r = p.sized(r, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String))
 	until := p.gatewayCoolingUntil(r)
 
 	switch {
@@ -107,8 +109,12 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		recovery = last.Recovery == 1
 		r.handoff = last.Handoff == 1
 	}
-	if last.ResumeFailed == 1 {
+	if last.ResumeFailed == 1 && last.NodeID == node {
 		r.handoff = true
+	}
+	if last.ID != "" && last.NodeID != node {
+		// A new Conversation on another node starts in a fresh worktree, not a same-worktree hand-off (issue #2357).
+		r.handoff = false
 	}
 
 	followUp, err := pendingFollowUp(ctx, q, task.ID)
@@ -231,6 +237,13 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 
 	if spec.NodeID == "" || spec.Worktree == "" || spec.Runtime == "" || spec.AccountRef == "" {
 		return "", "", false, fmt.Errorf("%w: a new conversation needs a node, worktree, runtime and account", ErrInvalid)
+	}
+
+	if host.node != "" && spec.NodeID != host.node {
+		return "", "", false, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
+	}
+	if n, ok := p.nodes[spec.NodeID]; ok && !n.chooses(host) {
+		return "", "", false, fmt.Errorf("%w: node %s takes only work that names it", ErrInvalid, n.row.Name)
 	}
 
 	if err := p.checkNode(spec.NodeID, spec.Runtime, host); err != nil {
@@ -469,7 +482,9 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 
 	payload := []string{processRef, cliSessionRef}
 
-	return nodeVoid(ctx, s, call, "started", payload, func(q *store.Queries, now int64, d store.Dispatch) error {
+	var marks []NodeMark
+
+	err := nodeVoid(ctx, s, call, "started", payload, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
@@ -497,8 +512,129 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 			}
 		}
 
+		if marks, err = startProves(ctx, q, now, d); err != nil {
+			return err
+		}
+
 		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
+	if err == nil {
+		s.tellNodeMark(ctx, marks...)
+	}
+
+	return err
+}
+
+// startProves applies what a worker that started proves (issue #2261). The node it started on starts workers: a mark
+// for failed starts there clears (Kubernetes lifts a taint once its condition no longer holds,
+// node_lifecycle_controller.go:590-595). The Task's starts that failed on other nodes since it last started were
+// those nodes' fault, not the Task's: they are taken back from its breaker (a Kubernetes Job does not count a failure
+// that is not the workload's, job_controller.go:1267-1269), and a node where StartFailuresBeforeUnavailable Tasks in a
+// row failed this way is marked (Spark's HealthTracker counts only failures of task sets that then succeeded,
+// HealthTracker.scala:264-286). It returns what the owner is told.
+func startProves(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) ([]NodeMark, error) {
+	var marks []NodeMark
+
+	cleared, err := startFailedMark(ctx, q, d.NodeID, ClearedByStart)
+	if err != nil {
+		return nil, err
+	}
+
+	if cleared.NodeID != "" {
+		if _, err := q.ClearNodeStartFailedMark(ctx, store.ClearNodeStartFailedMarkParams{
+			Now: now, ID: d.NodeID,
+		}); err != nil {
+			return nil, fmt.Errorf("clearing the mark of node %s: %w", d.NodeID, err)
+		}
+
+		marks = append(marks, cleared)
+	}
+
+	failed, err := q.FailedStartsOnOtherNodes(ctx, store.FailedStartsOnOtherNodesParams{
+		TaskID: d.TaskID, NodeID: d.NodeID, ID: d.ID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the failed starts of task %s: %w", d.TaskID, err)
+	}
+
+	if len(failed) == 0 {
+		return marks, nil
+	}
+
+	if err := q.TakeBackTaskFailures(ctx, store.TakeBackTaskFailuresParams{
+		N: int64(len(failed)), ID: d.TaskID,
+	}); err != nil {
+		return nil, fmt.Errorf("taking back the failed starts of task %s: %w", d.TaskID, err)
+	}
+
+	seen := map[string]bool{}
+	for _, f := range failed {
+		if seen[f.NodeID] {
+			continue
+		}
+
+		seen[f.NodeID] = true
+
+		m, err := markIfStartsFail(ctx, q, now, f.NodeID)
+		if err != nil {
+			return nil, err
+		}
+
+		if m.NodeID != "" {
+			marks = append(marks, m)
+		}
+	}
+
+	return marks, nil
+}
+
+// markIfStartsFail marks the node unavailable when StartFailuresBeforeUnavailable Tasks in a row, with no worker
+// starting there in between, failed to start on it and then started elsewhere; zero when it is not newly marked.
+func markIfStartsFail(ctx context.Context, q *store.Queries, now int64, nodeID string) (NodeMark, error) {
+	row, err := q.CountProvenStartFailuresInARow(ctx, nodeID)
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("counting the failed starts of node %s: %w", nodeID, err)
+	}
+
+	if row < StartFailuresBeforeUnavailable {
+		return NodeMark{}, nil
+	}
+
+	n, err := q.MarkNodeUnavailable(ctx, store.MarkNodeUnavailableParams{
+		Now: now, Reason: nullString(string(UnavailableStartFailed)), ID: nodeID,
+	})
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("marking node %s unavailable: %w", nodeID, err)
+	}
+
+	if n != 1 {
+		return NodeMark{}, nil
+	}
+
+	if err := emitEscalation(ctx, q, now, Escalation{
+		Kind: EscalationNodeUnavailable, NodeID: nodeID, Reason: string(UnavailableStartFailed),
+	}); err != nil {
+		return NodeMark{}, err
+	}
+
+	node, err := q.GetNode(ctx, nodeID)
+	if err != nil {
+		return NodeMark{}, notFound(err, "node", nodeID)
+	}
+
+	m := NodeMark{NodeID: nodeID, Node: node.Name, Reason: UnavailableStartFailed, Tasks: int(row)}
+
+	raw, err := q.LastFailedStartOfNode(ctx, nodeID)
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("reading the last failed start of node %s: %w", nodeID, err)
+	}
+
+	var last Result
+	if raw.Valid && json.Unmarshal([]byte(raw.String), &last) == nil {
+		m.LastError = last.Summary
+	}
+
+	return m, nil
 }
 
 // RecordEffect records an outside effect: its intent before it happens, done
@@ -545,6 +681,10 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 			return err
 		}
 
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
+			return err
+		}
+
 		switch DispatchStatus(d.Status) {
 		case DispatchCanceled:
 			return nil
@@ -568,6 +708,10 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 	return nodeVoid(ctx, s, call, "exited", nil, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
 			return err
 		}
 
@@ -652,8 +796,16 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		return fmt.Errorf("encoding the result: %w", err)
 	}
 
-	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
+	var refused string
+
+	err = nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
+		refused = ""
+
 		if err := checkEpoch(d, call); err != nil {
+			return err
+		}
+
+		if err := recordUsed(ctx, q, d.ID, call.Used); err != nil {
 			return err
 		}
 
@@ -721,6 +873,17 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return err
 		}
 
+		if o.Class == FailureRateLimited && o.Result.CoolingCode == CoolingAuth {
+			conv, err := q.GetConversation(ctx, d.ConversationID)
+			if err != nil {
+				return notFound(err, "conversation", d.ConversationID)
+			}
+
+			if conv.AccountRef != profilestore.GatewayAccountRef {
+				refused = conv.AccountRef
+			}
+		}
+
 		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new
 		// Conversation. The failure still counts toward the breaker, so a Task that overflows each time stops.
 		if o.ContextOverflow && o.Class == FailureWorkerError {
@@ -731,6 +894,19 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 
 		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
+	if err != nil || refused == "" {
+		return err
+	}
+
+	// The owner hears of an account turned off as of one the gateway turned off (issue #1763); the Dispatch stands
+	// whatever comes of the notice.
+	if err := s.tellAccountOff(ctx, refused); err != nil {
+		slog.WarnContext(ctx, "the owner was not told of an account turned off",
+			slog.String("event", "orchestration.account_off_untold"), slog.String("account_id", refused),
+			slog.String("error", err.Error()))
+	}
+
+	return nil
 }
 
 func validOutcome(o Outcome) error {
@@ -993,7 +1169,10 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		err = closeConversation(ctx, q, now, conv.ID, CloseInterrupted)
 	case to == DispatchExpired && !conv.CliSessionRef.Valid && d.DeclinedLowDisk == 0:
 		err = closeConversation(ctx, q, now, conv.ID, CloseNeverStarted)
-	case d.DeclinedLowDisk == 1 && !conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
+	// A first Dispatch whose worker never started leaves the node, as a low-disk decline does: its Conversation holds
+	// no work, so the retry is placed anew (issue #2261; Nomad replaces a failed allocation, generic_sched.go:892).
+	case (d.DeclinedLowDisk == 1 || (to == DispatchFailed && class == FailureStartFailed)) &&
+		!conv.CliSessionRef.Valid && d.Recovery == 0 && d.Handoff == 0 &&
 		!d.GateQuestionID.Valid && !d.FollowUpID.Valid:
 		var accepted bool
 		accepted, err = q.ConversationHadAnotherAccept(ctx, store.ConversationHadAnotherAcceptParams{
@@ -1083,9 +1262,14 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
-		code := CoolingRateLimit
+		code, reason := CoolingRateLimit, string(FailureRateLimited)
 		if result != nil && result.CoolingCode != "" {
 			code = result.CoolingCode
+		}
+		// The worker's words say what the vendor refused, as sub2api keeps an account's error message
+		// (backend/internal/service/ratelimit_service.go, SetError; issue #2401).
+		if result != nil && strings.TrimSpace(result.Summary) != "" {
+			reason = OffReason(result.Summary)
 		}
 
 		until := now + coolingFor(code).Milliseconds()
@@ -1093,8 +1277,17 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			until = max(resetsAt.UnixMilli(), now)
 		}
 
-		if err := coolAccount(ctx, q, now, d.ID, conv, until, code); err != nil {
+		if err := coolAccount(ctx, q, now, d.ID, conv, until, code, reason); err != nil {
 			return err
+		}
+
+		// A ban is no rate limit: the one account is off until the owner turns it on, and the Task goes on at once
+		// under another (accountGoneForGood), with no hold.
+		refused := code == CoolingAuth && conv.AccountRef != profilestore.GatewayAccountRef
+		if refused {
+			if err := takeRefusedAccountOff(ctx, q, now, d, conv, reason); err != nil {
+				return err
+			}
 		}
 
 		// A Task a backup may take over is not held until the reset: the
@@ -1109,7 +1302,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return err
 		}
 
-		if !may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "") {
+		if !refused && (!may || (conv.AccountRef == profilestore.GatewayAccountRef && d.RoleChain == "")) {
 			if err := q.SetTaskNotBefore(ctx, store.SetTaskNotBeforeParams{
 				NotBefore: sql.NullInt64{Int64: until, Valid: true}, Now: now, ID: d.TaskID,
 			}); err != nil {
@@ -1199,7 +1392,7 @@ func coolingFor(code string) time.Duration {
 // The account of a worker that signs in itself is the control plane's, under
 // its own runtime: the gateway rests it too (agy, issue #1956).
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
-	until int64, code string,
+	until int64, code, reason string,
 ) error {
 	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
@@ -1208,8 +1401,7 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 	runtime, _ := accountsOf(conv.Runtime)
 
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code,
-		Reason: string(FailureRateLimited),
+		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code, Reason: reason,
 	}); err != nil {
 		return fmt.Errorf("cooling down %s/%s: %w", runtime, conv.AccountRef, err)
 	}
@@ -1231,6 +1423,26 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 	return emitEscalation(ctx, q, now, Escalation{
 		Kind: EscalationAccountCooling, DispatchID: dispatchID, AccountRef: conv.AccountRef,
 	})
+}
+
+// takeRefusedAccountOff turns off the one worker account a Dispatch's vendor refused for good (cooling code auth: a
+// ban, a disabled or unverified account), with the vendor's words, as CLIProxyAPI disables an auth on a ToS violation
+// until the operator turns it on (sdk/cliproxy/auth/conductor_cooldown.go, tos_violation) and sub2api stops scheduling
+// an account it keeps the error of (backend/internal/service/ratelimit_service.go:980-987; issue #2401). An account the
+// owner signed in again or turned on since the Dispatch began stays on; one already off keeps its cause.
+func takeRefusedAccountOff(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
+	conv store.Conversation, reason string,
+) error {
+	runtime, _ := accountsOf(conv.Runtime)
+
+	if _, err := q.TakeAccountOffSince(ctx, store.TakeAccountOffSinceParams{
+		Now: now, OffCode: nullString(OffAccountRefused), OffReason: nullString(reason), ID: conv.AccountRef,
+		Runtime: runtime, Since: sql.NullInt64{Int64: d.CreatedAt, Valid: true},
+	}); err != nil {
+		return fmt.Errorf("taking account %s out of use: %w", conv.AccountRef, err)
+	}
+
+	return nil
 }
 
 // countFailure records a failure that counts toward the breaker: the Task is
@@ -1339,6 +1551,10 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			return err
 		}
 
+		if err := s.tellOwnerOfQuestions(ctx, q, now); err != nil {
+			return err
+		}
+
 		for _, e := range out.Escalations {
 			if err := emitEscalation(ctx, q, now, e); err != nil {
 				return err
@@ -1375,6 +1591,11 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 			AND q.created_at <= ?12 AND NOT EXISTS (SELECT 1 FROM question_reminders m WHERE m.question_id = q.id))
 		OR EXISTS (SELECT 1 FROM question_reminders m JOIN questions q ON q.id = m.question_id
 			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND m.at <= ?12)
+		OR EXISTS (SELECT 1 FROM questions q JOIN runs r ON r.id = q.run_id
+			WHERE q.status = 'open' AND q.addressed_to = 'coordinator' AND q.created_at <= ?13 AND r.status = 'open'
+			AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.idempotency_key = 'hypomnema:question:' || q.id))
+		OR EXISTS (SELECT 1 FROM todos t JOIN questions q ON q.id = substr(t.idempotency_key, 20)
+			WHERE t.idempotency_hash = 'question' AND t.state = 'open' AND q.status <> 'open')
 		OR EXISTS (SELECT 1 FROM account_cooldowns WHERE until <= ?2)
 		OR EXISTS (SELECT 1 FROM receipts WHERE created_at < ?6)
 		OR EXISTS (SELECT 1 FROM receipts WHERE method <> 'ask' LIMIT 1 OFFSET ?7)
@@ -1397,6 +1618,7 @@ func (s *Service) hasReapWork(ctx context.Context, now int64) (bool, error) {
 		now-ZombieNoProgressAfter.Milliseconds(),
 		now-WorkerErrorFirstProgress.Milliseconds(),
 		now-CoordinatorQuestionWait.Milliseconds(),
+		now-QuestionInboxAfter.Milliseconds(),
 	).Scan(&work)
 
 	return work, err
@@ -1436,11 +1658,15 @@ func (s *Service) reapQueued(ctx context.Context, q *store.Queries, now int64, o
 		if recent >= ExpiriesBeforeUnavailable {
 			flagged[d.NodeID] = true
 
-			if err := q.MarkNodeUnavailable(ctx, store.MarkNodeUnavailableParams{Now: now, ID: d.NodeID}); err != nil {
+			if _, err := q.MarkNodeUnavailable(ctx, store.MarkNodeUnavailableParams{
+				Now: now, Reason: nullString(string(UnavailableExpired)), ID: d.NodeID,
+			}); err != nil {
 				return fmt.Errorf("marking node %s unavailable: %w", d.NodeID, err)
 			}
 
-			out.Escalations = append(out.Escalations, Escalation{Kind: EscalationNodeUnavailable, NodeID: d.NodeID})
+			out.Escalations = append(out.Escalations, Escalation{
+				Kind: EscalationNodeUnavailable, NodeID: d.NodeID, Reason: string(UnavailableExpired),
+			})
 		}
 	}
 
@@ -1859,6 +2085,23 @@ func payloadHash(method string, call NodeCall, payload any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordUsed records on the Dispatch what its worker used, as its node reported with its end (issue #2287). A
+// node that reported none, an older one or one that could read nothing, leaves what is recorded as it is.
+func recordUsed(ctx context.Context, q *store.Queries, id string, r *WorkerUsage) error {
+	if r == nil {
+		return nil
+	}
+
+	if err := q.RecordDispatchResources(ctx, store.RecordDispatchResourcesParams{
+		MemoryPeakBytes: nullInt(r.MemoryPeakBytes), CpuUsec: nullInt(r.CPUUsec),
+		CpuUserUsec: nullInt(r.CPUUserUsec), CpuSystemUsec: nullInt(r.CPUSystemUsec), ID: id,
+	}); err != nil {
+		return fmt.Errorf("recording what the worker of %s used: %w", id, err)
+	}
+
+	return nil
+}
+
 // checkEpoch refuses a call from an epoch other than the Dispatch's current one.
 func checkEpoch(d store.Dispatch, call NodeCall) error {
 	if int64(call.Epoch) != d.Epoch {
@@ -1892,6 +2135,10 @@ func dispatchFromRow(d store.Dispatch) (Dispatch, error) {
 		Model:      d.Model.String, Effort: d.Effort.String, ProfileVersionID: d.ProfileVersionID.String,
 		FallbackFor: d.FallbackFor.String, FallbackUntil: optionalTime(d.FallbackUntil), Handoff: d.Handoff == 1,
 		Activity: d.Activity.String, StalledReason: d.StalledReason.String,
+		Used: WorkerUsage{
+			MemoryPeakBytes: optionalInt(d.MemoryPeakBytes), CPUUsec: optionalInt(d.CpuUsec),
+			CPUUserUsec: optionalInt(d.CpuUserUsec), CPUSystemUsec: optionalInt(d.CpuSystemUsec),
+		},
 	}
 
 	if d.Result.Valid {

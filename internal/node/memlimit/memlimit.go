@@ -53,6 +53,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -74,6 +75,9 @@ type Limit struct {
 	OOMPolicy bool
 	// Reason says why it is off.
 	Reason string
+	// Slice is WorkerSlice's cgroup directory, whose use the node reports with each heartbeat (issue #2287 part 5);
+	// empty when it is off.
+	Slice string
 }
 
 // On says the workers run in WorkerSlice.
@@ -250,6 +254,231 @@ func OOMKills(events []byte) (int64, error) {
 	}
 
 	return n, nil
+}
+
+// ScopeWorkingSet is the non-cache working-set memory of a cgroup v2 directory now: inactive_anon + active_anon +
+// unevictable from memory.stat (Koordinator's MemoryStatRaw.Usage at pkg/koordlet/util/system/cgroup.go:68-71 and
+// cgroup2.go:185-234, matching SliceUsage; VPA's recommender likewise sizes from working-set rather than total
+// page-cache usage at pkg/recommender/config/config.go:149). Exists on every cgroup v2 kernel, including 5.15,
+// unlike memory.peak.
+func ScopeWorkingSet(dir string) (int64, error) {
+	memStat, err := os.ReadFile(filepath.Join(dir, "memory.stat")) //nolint:gosec // the kernel's file
+	if err != nil {
+		return 0, err
+	}
+
+	return workingSetBytes(memStat)
+}
+
+func workingSetBytes(memStat []byte) (int64, error) {
+	var total int64
+	for _, key := range []string{"inactive_anon", "active_anon", "unevictable"} {
+		n, err := eventCount(memStat, key)
+		if err != nil {
+			return 0, fmt.Errorf("memory.stat: %w", err)
+		}
+
+		total += n
+	}
+
+	return total, nil
+}
+
+// ScopeResources is what a cgroup directory uses (issue #2287): its working-set memory (inactive_anon + active_anon +
+// unevictable from memory.stat, excluding reclaimable page cache) and cpu.stat's usage_usec, user_usec and
+// system_usec. Both files exist on every cgroup v2 kernel, including 5.15 (unlike memory.peak, added in 5.19). Each
+// value that cannot be read is left out, and nil is returned when none could be: the Dispatch then records nothing
+// rather than a guess.
+func ScopeResources(dir string) *nodeproto.Resources {
+	var out nodeproto.Resources
+
+	if ws, err := ScopeWorkingSet(dir); err == nil {
+		out.MemoryPeakBytes = &ws
+	}
+
+	if stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat")); err == nil { //nolint:gosec // the kernel's file
+		for key, field := range map[string]**int64{
+			"usage_usec": &out.CPUUsec, "user_usec": &out.CPUUserUsec, "system_usec": &out.CPUSystemUsec,
+		} {
+			if n, err := eventCount(stat, key); err == nil {
+				*field = &n
+			}
+		}
+	}
+
+	if out == (nodeproto.Resources{}) {
+		return nil
+	}
+
+	return &out
+}
+
+// DefaultSampleInterval is how often a ResourceTracker samples a scope's memory.stat while a worker runs
+// (issue #2287). One second catches short build/test working-set spikes with negligible overhead.
+const DefaultSampleInterval = time.Second
+
+// ResourceTracker periodically samples a cgroup v2 directory's working-set memory (inactive_anon + active_anon +
+// unevictable from memory.stat) while a worker runs, and reports the peak observed working-set (at the sampling
+// interval, plus initial and final reads; brief spikes between ticks can be missed) alongside cpu.stat when the
+// worker ends (issue #2287). A nil receiver is a safe no-op.
+type ResourceTracker struct {
+	dir      string
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+	stopOnce sync.Once
+
+	mu      sync.Mutex
+	peak    int64
+	hasPeak bool
+}
+
+// StartResourceTracker starts sampling dir's working-set memory every interval (DefaultSampleInterval when
+// interval <= 0) and takes an initial sample synchronously so even a short-lived worker records a reading. Call
+// Finish or Stop when done to stop the background goroutine.
+func StartResourceTracker(dir string, interval time.Duration) *ResourceTracker {
+	if interval <= 0 {
+		interval = DefaultSampleInterval
+	}
+
+	t := &ResourceTracker{
+		dir:    dir,
+		stopCh: make(chan struct{}),
+		doneCh: make(chan struct{}),
+	}
+	t.sample()
+
+	go t.run(interval)
+
+	return t
+}
+
+func (t *ResourceTracker) run(interval time.Duration) {
+	defer close(t.doneCh)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-t.stopCh:
+			return
+		case <-ticker.C:
+			t.sample()
+		}
+	}
+}
+
+func (t *ResourceTracker) sample() {
+	ws, err := ScopeWorkingSet(t.dir)
+	if err != nil {
+		return
+	}
+
+	t.mu.Lock()
+	if !t.hasPeak || ws > t.peak {
+		t.peak = ws
+		t.hasPeak = true
+	}
+	t.mu.Unlock()
+}
+
+// PeakBytes returns the highest working-set sample observed so far and whether any sample succeeded.
+func (t *ResourceTracker) PeakBytes() (int64, bool) {
+	if t == nil {
+		return 0, false
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.peak, t.hasPeak
+}
+
+// Stop stops the background sampler and waits for it to exit. Safe to call on a nil receiver or more than once.
+func (t *ResourceTracker) Stop() {
+	if t == nil {
+		return
+	}
+
+	t.stopOnce.Do(func() {
+		close(t.stopCh)
+	})
+	<-t.doneCh
+}
+
+// Finish stops the sampler, takes one final read of memory.stat and cpu.stat, and returns the scope's peak
+// working-set memory and cumulative CPU time, or nil when nothing could be read. Safe to call on a nil receiver.
+func (t *ResourceTracker) Finish() *nodeproto.Resources {
+	if t == nil {
+		return nil
+	}
+
+	t.Stop()
+	t.sample()
+
+	res := ScopeResources(t.dir)
+
+	t.mu.Lock()
+	hasPeak, peak := t.hasPeak, t.peak
+	t.mu.Unlock()
+
+	if !hasPeak {
+		return res
+	}
+
+	if res == nil {
+		return &nodeproto.Resources{MemoryPeakBytes: &peak}
+	}
+
+	if res.MemoryPeakBytes == nil || peak > *res.MemoryPeakBytes {
+		res.MemoryPeakBytes = &peak
+	}
+
+	return res
+}
+
+// SlicePath is a systemd slice's cgroup path under its manager: each dash of its name nests it in the slice named by
+// what comes before (systemd.slice(5)), so hypomnema-workers.slice is hypomnema.slice/hypomnema-workers.slice.
+func SlicePath(name string) string {
+	base := strings.TrimSuffix(name, ".slice")
+	parts := make([]string, 0, strings.Count(base, "-")+1)
+
+	for i, r := range base {
+		if r == '-' {
+			parts = append(parts, base[:i]+".slice")
+		}
+	}
+
+	return path.Join(append(parts, name)...)
+}
+
+// SliceUsage is what the processes in a cgroup directory use now: its CPU time so far in microseconds (cpu.stat
+// usage_usec, which cgroup v2 keeps whether or not the cpu controller is on) and its non-cache memory
+// (inactive_anon + active_anon + unevictable from memory.stat, as Koordinator's MemoryStatRaw.Usage reads cgroup v2
+// at pkg/koordlet/util/system/cgroup.go:68-71 and cgroup2.go:185-234, leaving out page cache so it matches host
+// Total − Available). Both files exist on every cgroup v2 kernel, unlike memory.peak
+// (Documentation/admin-guide/cgroup-v2.rst). A directory that does not exist holds nothing yet: systemd makes a
+// slice's directory when its first unit starts.
+func SliceUsage(dir string) (cpuUsec, memoryBytes int64, err error) {
+	stat, err := os.ReadFile(filepath.Join(dir, "cpu.stat")) //nolint:gosec // the kernel's file
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+
+	if err != nil {
+		return 0, 0, err
+	}
+
+	if cpuUsec, err = eventCount(stat, "usage_usec"); err != nil {
+		return 0, 0, err
+	}
+
+	memoryBytes, err = ScopeWorkingSet(dir)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	return cpuUsec, memoryBytes, nil
 }
 
 // eventCount is the count of a key of a cgroup's flat-keyed events file, such as memory.events or cgroup.events.

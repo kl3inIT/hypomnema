@@ -52,7 +52,7 @@ func TestContentJSONRejectsOversizedContentBeforeMarshaling(t *testing.T) {
 			t.Parallel()
 
 			got, err := r.contentJSON(tc.data)
-			require.ErrorIs(t, err, errContentTooLarge)
+			require.ErrorIs(t, err, ErrContentTooLarge)
 			assert.Nil(t, got)
 		})
 	}
@@ -69,7 +69,7 @@ func TestCheckContentBudgetAllocatesNothingOnOversizedResource(t *testing.T) {
 
 	allocs := testing.AllocsPerRun(50, func() {
 		_, err := r.contentJSON(data)
-		if !errors.Is(err, errContentTooLarge) {
+		if !errors.Is(err, ErrContentTooLarge) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
@@ -84,5 +84,5 @@ func TestCollectContentRejectsOversizedItemBeforeMarshaling(t *testing.T) {
 			{URI: "docs://big", Name: "big", Description: strings.Repeat("d", maxContentBytes+1)},
 		}, "", nil
 	})
-	require.ErrorIs(t, err, errContentTooLarge)
+	require.ErrorIs(t, err, ErrContentTooLarge)
 }

@@ -208,3 +208,107 @@ func TestChannelsAreKeptEachWithItsBot(t *testing.T) {
 
 	require.ErrorIs(t, w.s.DeleteBot(ctx, vmapBot.ID), ErrConflict, "it still has the chat")
 }
+
+// Scenario (issue #2423): changing a Channel's Bot routes the next DM and group
+// message to a new chat with the new Bot, leaving the old chats untouched as
+// history of the old Bot; when the Bot is unchanged, messages keep their chat.
+func TestChannelChatRebindsWhenChannelBotChanges(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	botB, err := w.s.PutBot(ctx, Bot{Name: "assistant-b"})
+	require.NoError(t, err)
+
+	ch := channelstore.Channel{
+		Name: "zalo-main", Kind: channelstore.KindZalo, AppID: "zalo_bot_1", Secret: "s",
+		Bot: DefaultBotID, Mode: channelstore.ChannelOwner, OwnerID: "zalo_owner", Enabled: true,
+	}
+	_, err = w.s.Channels().SetChannel(ctx, ch)
+	require.NoError(t, err)
+
+	// Initial DM and group chat with the first Bot.
+	dmFirst, err := w.s.ChannelChatFor(ctx, ch.Name, "zalo_dm_1", "zalo_owner", "Zalo DM")
+	require.NoError(t, err)
+	assert.Equal(t, DefaultBotID, dmFirst.Bot)
+	assert.False(t, dmFirst.Group)
+
+	_, err = w.s.AddChatMessage(ctx, dmFirst.ChatID, ChatOwner, "hello old bot")
+	require.NoError(t, err)
+
+	grpFirst, err := w.s.ChannelGroupChatFor(ctx, ch.Name, "zalo_grp_1", "Zalo: Team")
+	require.NoError(t, err)
+	assert.Equal(t, DefaultBotID, grpFirst.Bot)
+	assert.True(t, grpFirst.Group)
+
+	_, err = w.s.AddChatMessage(ctx, grpFirst.ChatID, ChatOwner, "group hello old bot")
+	require.NoError(t, err)
+
+	// 4. Bot unchanged: both DM and group keep their existing chat.
+	dmSame, err := w.s.ChannelChatFor(ctx, ch.Name, "zalo_dm_1", "zalo_owner", "Zalo DM")
+	require.NoError(t, err)
+	assert.Equal(t, dmFirst.ChatID, dmSame.ChatID, "DM keeps its chat when the Channel's Bot is unchanged")
+	assert.Equal(t, DefaultBotID, dmSame.Bot)
+
+	grpSame, err := w.s.ChannelGroupChatFor(ctx, ch.Name, "zalo_grp_1", "Zalo: Team")
+	require.NoError(t, err)
+	assert.Equal(t, grpFirst.ChatID, grpSame.ChatID, "group keeps its chat when the Channel's Bot is unchanged")
+	assert.Equal(t, DefaultBotID, grpSame.Bot)
+
+	// Rebind the Channel to botB.
+	ch.Bot = botB.ID
+	_, err = w.s.Channels().SetChannel(ctx, ch)
+	require.NoError(t, err)
+
+	// 1. Next DM lands in a new chat of the new Bot.
+	dmSecond, err := w.s.ChannelChatFor(ctx, ch.Name, "zalo_dm_1", "zalo_owner", "Zalo DM")
+	require.NoError(t, err)
+	assert.NotEqual(t, dmFirst.ChatID, dmSecond.ChatID, "DM starts a new chat after the Channel's Bot changes")
+	assert.Equal(t, botB.ID, dmSecond.Bot)
+	assert.Equal(t, "zalo_owner", dmSecond.PersonID)
+	assert.False(t, dmSecond.Group)
+
+	dmSecondChat, err := w.s.GetChat(ctx, dmSecond.ChatID)
+	require.NoError(t, err)
+	assert.Equal(t, botB.ID, dmSecondChat.Bot)
+
+	// Subsequent DM with botB unchanged keeps the new chat.
+	dmSecondAgain, err := w.s.ChannelChatFor(ctx, ch.Name, "zalo_dm_1", "zalo_owner", "Zalo DM")
+	require.NoError(t, err)
+	assert.Equal(t, dmSecond.ChatID, dmSecondAgain.ChatID)
+
+	// 2. Next group message lands in a new group chat of the new Bot.
+	grpSecond, err := w.s.ChannelGroupChatFor(ctx, ch.Name, "zalo_grp_1", "Zalo: Team")
+	require.NoError(t, err)
+	assert.NotEqual(t, grpFirst.ChatID, grpSecond.ChatID, "group starts a new chat after the Channel's Bot changes")
+	assert.Equal(t, botB.ID, grpSecond.Bot)
+	assert.True(t, grpSecond.Group)
+
+	isGroup, err := w.s.Channels().IsChannelGroupChat(ctx, grpSecond.ChatID)
+	require.NoError(t, err)
+	assert.True(t, isGroup, "the new group chat stays marked as a group chat")
+
+	grpSecondChat, err := w.s.GetChat(ctx, grpSecond.ChatID)
+	require.NoError(t, err)
+	assert.Equal(t, botB.ID, grpSecondChat.Bot)
+
+	// 3. Both old chats are untouched: still exist, still belong to the old Bot, still have their messages.
+	oldDM, err := w.s.GetChat(ctx, dmFirst.ChatID)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultBotID, oldDM.Bot)
+
+	oldDMMsgs, err := w.s.ListChatMessages(ctx, dmFirst.ChatID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, oldDMMsgs, 1)
+	assert.Equal(t, "hello old bot", oldDMMsgs[0].Text)
+
+	oldGrp, err := w.s.GetChat(ctx, grpFirst.ChatID)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultBotID, oldGrp.Bot)
+
+	oldGrpMsgs, err := w.s.ListChatMessages(ctx, grpFirst.ChatID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, oldGrpMsgs, 1)
+	assert.Equal(t, "group hello old bot", oldGrpMsgs[0].Text)
+}

@@ -144,10 +144,18 @@ func TestAnAgyWorkerThatMeetsAQuotaOrABanCoolsItsAccount(t *testing.T) {
 
 			w.tasks(NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"})
 
+			// After a ban the first Task goes on at once under the other account too (issue #2401); after a quota it
+			// waits for its own.
 			next := w.schedule().Created
-			require.Len(t, next, 1)
-			assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(next[0]).ConversationID).AccountRef,
-				"the cooling account is passed over")
+			want := 1
+			if c.code == CoolingAuth {
+				want = 2
+			}
+			require.Len(t, next, want)
+			for _, id := range next {
+				assert.Equal(t, accounts[1].ID, w.conversation(w.dispatchOf(id).ConversationID).AccountRef,
+					"the cooling account is passed over")
+			}
 		})
 	}
 

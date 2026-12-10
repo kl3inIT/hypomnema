@@ -58,6 +58,28 @@ func (s *Server) confirmsExitsOf(nodeID string) bool {
 	return s.confirmsExits[nodeID]
 }
 
+// readOnlySaid records whether a node keeps an offer's ReadOnly (issue #2262).
+func (s *Server) readOnlySaid(nodeID string, readOnly bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !readOnly {
+		delete(s.readOnly, nodeID)
+
+		return
+	}
+
+	s.readOnly[nodeID] = true
+}
+
+// keepsReadOnly says whether a node said at its last hello that it keeps an offer's ReadOnly.
+func (s *Server) keepsReadOnly(nodeID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.readOnly[nodeID]
+}
+
 // takesAppTokens says whether a node said at its last hello that it gives its workers fresh App tokens.
 func (s *Server) takesAppTokens(nodeID string) bool {
 	s.mu.Lock()

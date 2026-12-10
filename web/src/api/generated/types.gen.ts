@@ -202,7 +202,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -221,6 +221,10 @@ export type Task = {
    * The base of the pull request it opens when it is not the Run's base.
    */
   pr_base?: string;
+  /**
+   * The node the Task names and runs only on (issue
+   */
+  node_id?: string;
 };
 
 /**
@@ -487,6 +491,10 @@ export type NewTask = {
    * With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the Run's base.
    */
   pr_base?: 'start_from' | 'run_base';
+  /**
+   * The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs on any node that is not named_only. Refused when no node has that id or name.
+   */
+  node?: string;
 };
 
 export type DispatchStatus = 'queued' | 'starting' | 'running' | 'stopping' | 'unknown' | 'stop_unknown' | 'succeeded' | 'failed' | 'gated' | 'canceled' | 'expired' | 'abandoned';
@@ -539,6 +547,22 @@ export type Dispatch = {
    * One line about the newest thing the worker said or did.
    */
   activity?: string;
+  /**
+   * Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon + unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS, Windows), for a node before #2287, and while the worker runs.
+   */
+  memory_peak_bytes?: number;
+  /**
+   * The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat usage_usec (issue #2287). Absent when the node could not read it.
+   */
+  cpu_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+   */
+  cpu_user_usec?: number;
+  /**
+   * The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
+   */
+  cpu_system_usec?: number;
 };
 
 export type TranscriptItemKind = 'message' | 'reasoning' | 'tool_call' | 'tool_result' | 'notice';
@@ -711,6 +735,10 @@ export type Node = {
    * The node's optional cap on the Dispatches it runs at once; left out for none, when the requests of its Dispatches against its allocatable decide (issue #731).
    */
   max_dispatches?: number;
+  /**
+   * The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however free it is.
+   */
+  named_only: boolean;
   reserved: Resources;
   allocatable: Resources;
   requested: Resources;
@@ -729,7 +757,14 @@ export type Node = {
   tools?: Array<NodeTool>;
   machine?: NodeMachine;
   last_seen_at?: string;
+  /**
+   * When the node was marked unavailable: it takes no new work until it connects again or the owner resumes it. Absent while it is not marked.
+   */
   unavailable_at?: string;
+  /**
+   * Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while it is not marked.
+   */
+  unavailable_reason?: 'expired' | 'start_failed';
   connected: boolean;
   /**
    * The node said at its last connect that it opens a terminal when asked. Left out for a node whose version has none or whose own configuration turned it off.
@@ -773,6 +808,10 @@ export type NodeChange = {
    */
   max_dispatches?: number;
   reserved?: Resources;
+  /**
+   * Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries, hand-offs and recovery never go there. What it runs goes on.
+   */
+  named_only?: boolean;
 };
 
 export type NewTerminal = {
@@ -1309,6 +1348,243 @@ export type DecisionUsage = {
    * What the answer cost in dollars, as the provider said.
    */
   cost?: number;
+};
+
+export type VideoProvider = 'seedance';
+
+export type VideoProviders = {
+  /**
+   * The video providers, in the order a request that names none asks them.
+   */
+  providers: Array<VideoProviderLink>;
+};
+
+export type VideoProviderLink = {
+  provider: VideoProvider;
+  /**
+   * The owner's switch for the provider.
+   */
+  on: boolean;
+  /**
+   * ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+   */
+  state: 'ready' | 'not_set_up' | 'off';
+  /**
+   * The model it is asked with, a model's name or an Ark endpoint id (ep-…): the owner's choice, else the default.
+   */
+  model: string;
+  /**
+   * The model it is asked with when the owner set none.
+   */
+  default_model: string;
+  /**
+   * Its keys, in the order a request asks them now.
+   */
+  keys: Array<VideoKey>;
+  capabilities: VideoModelCapabilities;
+};
+
+/**
+ * What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+ */
+export type VideoModelCapabilities = {
+  /**
+   * The model's name for people, such as Seedance 2.5; the model when unknown.
+   */
+  name: string;
+  known: boolean;
+  resolutions: Array<VideoResolution>;
+  ratios: Array<VideoRatio>;
+  /**
+   * The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
+   */
+  frame_ratios: Array<VideoRatio>;
+  min_duration: number;
+  max_duration: number;
+  /**
+   * Whether it makes a sound track.
+   */
+  audio: boolean;
+  /**
+   * Whether it takes a seed.
+   */
+  seed: boolean;
+  /**
+   * Whether it starts from an image.
+   */
+  first_frame: boolean;
+  /**
+   * Dollars a million output tokens cost at each resolution, where the price is known; a second of video is width × height × 24 / 1024 tokens.
+   */
+  prices: Array<VideoPrice>;
+};
+
+export type VideoPrice = {
+  resolution: VideoResolution;
+  usd_per_million_tokens: number;
+};
+
+export type VideoKey = {
+  /**
+   * The vault secret that holds the key.
+   */
+  name: string;
+  last_used_at?: string;
+};
+
+export type VideoProviderChange = {
+  on: boolean;
+};
+
+export type VideoModelChoice = {
+  model: string;
+};
+
+export type VideoNewKey = {
+  key: string;
+};
+
+export type VideoKeyAdded = {
+  /**
+   * The vault secret the key is kept under.
+   */
+  name: string;
+  video: VideoProviders;
+};
+
+export type VideoOrder = {
+  providers: [
+    VideoProvider
+  ];
+};
+
+/**
+ * first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+ */
+export type VideoImageRole = 'first_frame' | 'last_frame' | 'reference_image';
+
+export type VideoImageInput = {
+  /**
+   * The image's bytes, base64, at most 10 MB.
+   */
+  data: string;
+  /**
+   * Read from the bytes when left out.
+   */
+  mime_type?: string;
+  role: VideoImageRole;
+};
+
+export type VideoResolution = '480p' | '720p' | '1080p';
+
+export type VideoRatio = '16:9' | '9:16' | '4:3' | '3:4' | '1:1' | '21:9' | 'adaptive';
+
+export type VideoGenerationRequest = {
+  prompt: string;
+  provider?: VideoProvider;
+  /**
+   * The seconds asked for; the model's default when left out.
+   */
+  duration?: number;
+  resolution?: VideoResolution;
+  ratio?: VideoRatio;
+  /**
+   * Whether it has a sound track; the model's default when left out.
+   */
+  audio?: boolean;
+  /**
+   * The same seed and request make the same video; a random one when left out.
+   */
+  seed?: number;
+  images?: Array<VideoImageInput>;
+};
+
+export type VideoGenerationImage = {
+  role: VideoImageRole;
+  mime_type: string;
+  bytes: number;
+};
+
+export type VideoGeneration = {
+  id: string;
+  state: 'queued' | 'running' | 'succeeded' | 'failed';
+  provider: VideoProvider;
+  /**
+   * The model asked
+   */
+  model: string;
+  prompt: string;
+  /**
+   * The seconds asked for.
+   */
+  duration?: number;
+  /**
+   * The resolution asked for.
+   */
+  resolution?: string;
+  /**
+   * The ratio asked for.
+   */
+  ratio?: string;
+  audio?: boolean;
+  /**
+   * The reference images sent, without their bytes.
+   */
+  images: Array<VideoGenerationImage>;
+  /**
+   * The provider's task.
+   */
+  task_id: string;
+  /**
+   * The owner
+   */
+  requested_by: string;
+  /**
+   * The chat that asked.
+   */
+  chat_id?: string;
+  /**
+   * Why it failed; while it is open, why the last poll failed.
+   */
+  error?: string;
+  /**
+   * The polls that failed in a row; at 20 it fails.
+   */
+  poll_failures: number;
+  /**
+   * When the provider gives it up.
+   */
+  expires_at: string;
+  /**
+   * The seed asked for; absent for a random one.
+   */
+  requested_seed?: number;
+  /**
+   * The seed the provider made it with.
+   */
+  seed?: number;
+  /**
+   * What the provider billed.
+   */
+  completion_tokens: number;
+  /**
+   * What the tokens billed cost in dollars, where the model's price is known.
+   */
+  cost_usd?: number;
+  /**
+   * The video's length
+   */
+  video_seconds?: number;
+  video_resolution?: string;
+  video_ratio?: string;
+  file_bytes: number;
+  /**
+   * Whether it has a thumbnail.
+   */
+  thumbnail: boolean;
+  created_at: string;
+  updated_at: string;
+  finished_at?: string;
 };
 
 export type ImageProvider = 'codex' | 'antigravity';
@@ -1952,6 +2228,10 @@ export type NewNode = {
    * With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain machine.
    */
   device?: 'android';
+  /**
+   * The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair the computer they run on; left out, it takes any work it fits.
+   */
+  named_only?: boolean;
 };
 
 export type CreatedNode = {
@@ -1960,6 +2240,22 @@ export type CreatedNode = {
    * The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left out for a provider's machine, which gets its token at first boot.
    */
   token?: string;
+};
+
+export type NewNodeToken = {
+  /**
+   * What the token is for, as `hypomnema nodes token list` shows it.
+   */
+  name: string;
+};
+
+export type CreatedNodeToken = {
+  id: string;
+  name: string;
+  /**
+   * The token itself. It is shown only here; only its hash is kept.
+   */
+  token: string;
 };
 
 export type MachineProvider = {
@@ -2044,6 +2340,14 @@ export type NodeStats = {
    * The one-minute load average; zero where the system has none.
    */
   load1: number;
+  /**
+   * The share of all CPUs the machine's processes other than its Hypomnema workers use, 0 to 100: the CPU in use less what the workers' slice used (issue #2287). Left out for a node that does not measure its workers.
+   */
+  others_cpu_percent?: number;
+  /**
+   * The memory the machine's processes other than its Hypomnema workers use: the memory in use less the workers' slice's, never below 0 (issue #2287). Left out for a node that does not measure its workers.
+   */
+  others_memory_bytes?: number;
   /**
    * The machine's GPUs, by index. Left out for a machine that has none or whose node reads none.
    */
@@ -2208,7 +2512,7 @@ export type SecretRead = {
    */
   actor: 'owner' | 'host' | 'bot' | 'dispatch';
   /**
-   * Read through the agents' secret tool; its value is masked from then on.
+   * Read through the agents' secret tool, or for a Routine's script; its value is masked from then on.
    */
   tool: boolean;
   /**
@@ -2231,6 +2535,14 @@ export type SecretRead = {
    * The Dispatch that read it; empty otherwise.
    */
   dispatch_id: string;
+  /**
+   * The Routine whose script it was given to; absent otherwise.
+   */
+  routine_id?: string;
+  /**
+   * The run of that Routine it was read for; absent otherwise.
+   */
+  routine_run_id?: string;
   at: string;
 };
 
@@ -2561,9 +2873,9 @@ export type WhatsAppChannelList = {
 };
 
 /**
- * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the number. In a group that is on, the same choice applies to each member.
+ * Who may talk through the Channel: its owner only, the owner and the people he added, the owner and current members of its switched-on groups (in the group and by direct message), or anyone who writes to the number. In a group that is on, the same choice applies to each member.
  */
-export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'everyone';
+export type WhatsAppChannelMode = 'owner' | 'allowlist' | 'groups' | 'everyone';
 
 export type WhatsAppChannelSettings = {
   /**
@@ -2641,6 +2953,129 @@ export type WhatsAppChannelGroup = {
 export type WhatsAppChannelGroupSettings = {
   enabled?: boolean;
   always?: boolean;
+};
+
+/**
+ * A Zalo Channel as the owner set it up, and whether it is connected: a bot of the Zalo Bot Platform, never the owner's own Zalo.
+ */
+export type ZaloChannel = {
+  /**
+   * The Channel's name.
+   */
+  name: string;
+  /**
+   * The id of the Bot a chat opened through the Channel talks with.
+   */
+  bot: string;
+  /**
+   * The Zalo bot's id
+   */
+  bot_id: string;
+  mode: ZaloChannelMode;
+  /**
+   * The owner's Zalo user id, by which his messages are known; empty until he names it.
+   */
+  owner: string;
+  /**
+   * Whether the Channel takes messages.
+   */
+  enabled: boolean;
+  /**
+   * Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group never has one.
+   */
+  web_link: boolean;
+  /**
+   * Whether the bot's updates are being taken.
+   */
+  connected: boolean;
+  /**
+   * Whether updates come by a webhook at the control plane's public address; false: by polling, as the control plane has no public address.
+   */
+  webhook: boolean;
+  /**
+   * The bot the connection was opened as, when the Channel's token was changed since: the control plane must start again to use the new one.
+   */
+  connected_bot_id?: string;
+  /**
+   * Why the last attempt to connect failed.
+   */
+  last_error?: string;
+  people: Array<ZaloChannelPerson>;
+  /**
+   * The Zalo groups someone named the bot in, the most recently asked first.
+   */
+  groups: Array<ZaloChannelGroup>;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ZaloChannelList = {
+  data: Array<ZaloChannel>;
+};
+
+/**
+ * Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes to the bot. In a group that is on, the same choice applies to each member.
+ */
+export type ZaloChannelMode = 'owner' | 'allowlist' | 'everyone';
+
+export type ZaloChannelSettings = {
+  /**
+   * The owner's Zalo user id, which the bot tells him when he writes to it.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: ZaloChannelMode;
+  enabled?: boolean;
+  web_link?: boolean;
+};
+
+export type ZaloChannelPerson = {
+  /**
+   * Their Zalo user id.
+   */
+  user_id: string;
+  /**
+   * Their name as their messages gave it; empty when none was seen.
+   */
+  name: string;
+  created_at: string;
+};
+
+export type NewZaloChannelPerson = {
+  /**
+   * Their Zalo user id, which the bot tells them when they write to it.
+   */
+  who: string;
+};
+
+/**
+ * A Zalo group someone named the Channel's bot in; Zalo's Bot API lists no groups.
+ */
+export type ZaloChannelGroup = {
+  /**
+   * The group's id at Zalo.
+   */
+  chat_id: string;
+  /**
+   * The group's name; empty
+   */
+  name: string;
+  /**
+   * Whether the bot answers in the group. A group is off until the owner switches it on.
+   */
+  enabled: boolean;
+  /**
+   * When someone last asked the bot in the group; absent when nobody has.
+   */
+  asked_at?: string;
+  created_at: string;
+};
+
+export type ZaloChannelGroupSettings = {
+  enabled: boolean;
 };
 
 export type IntegrationList = {
@@ -3401,6 +3836,14 @@ export type Repo = {
    */
   ssh_host_key?: string;
   /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their verdicts.
+   */
+  review_status: boolean;
+  /**
+   * Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510), when the repository requires checks and the pull request is not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
+   */
+  merge_outside_on_correct: boolean;
+  /**
    * The id of the Bot that owns the repository's work (Bot.repos, issue #1334); absent when none does and its Runs go to the main Bot.
    */
   bot?: string;
@@ -3474,6 +3917,14 @@ export type NewRepo = {
    * The SSH host's public keys, as `ssh-keyscan -p <port> <host>` prints them; required with ssh_url. Nodes trust the host under them alone, never on first use.
    */
   ssh_host_key?: string;
+  /**
+   * Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing repository on the same host keeps its setting.
+   */
+  review_status?: boolean;
+  /**
+   * Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing repository on the same host keeps its setting.
+   */
+  merge_outside_on_correct?: boolean;
 };
 
 export type NodeList = {
@@ -3652,25 +4103,40 @@ export type StudioItemList = {
 };
 
 /**
- * A take or a video as the Studio's card shows it (issue
+ * A take, a video or a generated video as the Studio's card shows it (issue #818, row 12; issue #2474, row 7).
  */
 export type StudioItem = {
-  kind: 'take' | 'video';
+  kind: 'take' | 'video' | 'generated';
   id: string;
+  /**
+   * A take's or a video's title; a generated video's prompt.
+   */
   title: string;
   /**
-   * The agent that filmed the take
+   * The agent that filmed the take, as the logs name agents; for a generated video, the Bot that asked by its name (its id once it is deleted), or owner.
    */
   bot: string;
   created_at: string;
   /**
-   * A take's length; a video's latest revision's, 0 until made.
+   * A take's length; a video's latest revision's, 0 until made; a generated video's as its provider made it, 0 until made.
    */
   length_ms: number;
   /**
-   * A take's state, or the state of a video's latest revision.
+   * A take's state, the state of a video's latest revision, or a generated video's (queued, running, succeeded, failed).
    */
   state: string;
+  /**
+   * A generated video's model: a model's name or an Ark endpoint id.
+   */
+  model?: string;
+  /**
+   * The tokens a generated video's provider billed, once it ended.
+   */
+  tokens?: number;
+  /**
+   * Why a generated video failed.
+   */
+  error?: string;
   /**
    * A video's take.
    */
@@ -3684,7 +4150,7 @@ export type StudioItem = {
    */
   rev?: number;
   /**
-   * Where its first frame is read, under /api/v1/ (owner only): an available take's, or the latest made revision's of a video. Absent while there is none.
+   * Where its first frame is read, under /api/v1/: an available take's or the latest made revision's of a video (owner only), or a generated video's once made. Absent while there is none.
    */
   thumbnail?: string;
 };
@@ -4080,7 +4546,7 @@ export type Account = {
    */
   cooling_reason?: string;
   /**
-   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, its provider refused this one account for good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it clears this; nothing else does.
    */
   off_code?: 'workspace_deactivated' | 'account_refused';
   /**
@@ -4277,7 +4743,7 @@ export type GatewayKey = {
 export type GatewayKeyAccount = {
   id: string;
   /**
-   * The account's runtime: claude, codex, antigravity, opencode_go…
+   * The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…
    */
   runtime: string;
 };
@@ -4534,7 +5000,7 @@ export type GatewayUsageGroup = {
    */
   name: string;
   /**
-   * An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+   * An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
    */
   runtime?: string;
   /**
@@ -4560,7 +5026,7 @@ export type GatewayPerformance = {
   account_id?: string;
   account_label?: string;
   /**
-   * An account's runtime (claude, codex, antigravity).
+   * An account's runtime (claude, codex, antigravity, google-ai-ultra).
    */
   runtime?: string;
   requests: number;
@@ -4652,7 +5118,7 @@ export type GatewayRequest = {
   error?: string;
   cooling_code?: CoolingCode;
   /**
-   * Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+   * Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal with its HTTP status and error text, or every account of a target resting (issue #2282), such as `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded): busy`; absent when it moved on from none.
    */
   moved_on_reason?: string;
   /**
@@ -4819,6 +5285,95 @@ export type GatewayTaskUsageList = {
   has_more: boolean;
 };
 
+/**
+ * A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read + cache_write_5m + cache_write_1h.
+ */
+export type GatewayTokenClasses = {
+  /**
+   * Requests with tokens.
+   */
+  requests: number;
+  /**
+   * Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+   */
+  reported: number;
+  /**
+   * Of those, the requests whose provider reported no tokens, counted from their size.
+   */
+  estimated: number;
+  /**
+   * Input tokens neither read from nor written to the cache.
+   */
+  input: number;
+  cache_write_5m: number;
+  cache_write_1h: number;
+  cache_read: number;
+  /**
+   * Output tokens, reasoning included.
+   */
+  output: number;
+  /**
+   * The part of output the model reasoned with.
+   */
+  reasoning: number;
+  /**
+   * The recorded cost at the vendor's API price.
+   */
+  cost_micros: number;
+  /**
+   * Requests the price book had no price for.
+   */
+  unpriced: number;
+};
+
+export type GatewayRoleTokens = GatewayTokenClasses & {
+  /**
+   * The Task's profile.
+   */
+  role: string;
+  runtime: string;
+  /**
+   * The model the requests named.
+   */
+  model: string;
+};
+
+export type GatewayBotTokens = GatewayTokenClasses & {
+  bot_id: string;
+  /**
+   * The Bot's name; empty for a Bot no longer kept.
+   */
+  bot: string;
+  model: string;
+};
+
+/**
+ * Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+ */
+export type GatewayFirstRequests = {
+  role?: string;
+  runtime?: string;
+  bot_id?: string;
+  bot?: string;
+  model: string;
+  measured: number;
+  unmeasured: number;
+  median: number;
+  p25: number;
+  p75: number;
+  median_cache_read: number;
+  median_cache_write: number;
+};
+
+export type GatewayTokenAccounting = {
+  since: string;
+  until: string;
+  roles: Array<GatewayRoleTokens>;
+  bots: Array<GatewayBotTokens>;
+  first_requests_workers: Array<GatewayFirstRequests>;
+  first_requests_bots: Array<GatewayFirstRequests>;
+};
+
 export type GatewayBreaker = {
   provider: string;
   model: string;
@@ -4871,7 +5426,7 @@ export type NewAccountSignIn = {
   /**
    * The kind of subscription.
    */
-  runtime: 'claude' | 'codex' | 'antigravity';
+  runtime: 'claude' | 'codex' | 'antigravity' | 'google-ai-ultra';
   /**
    * The account's name for the owner; its e-mail when left out. Kept by an account signed in again.
    */
@@ -4893,6 +5448,14 @@ export type AccountSignInAttempt = {
    * The code the owner enters on the page the link opens, for a sign-in that does not paste.
    */
   user_code?: string;
+  /**
+   * Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+   */
+  notice?: string;
+  /**
+   * Link to the vendor terms referenced by notice.
+   */
+  notice_url?: string;
   expires_in_seconds: number;
 };
 
@@ -5035,9 +5598,9 @@ export type GatewayModelAttributes = {
 };
 
 /**
- * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+ * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
  */
-export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'opencode_go' | 'qoder' | 'unknown';
+export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'google_ai_ultra' | 'opencode_go' | 'qoder' | 'unknown';
 
 export type GatewayModelInputKind = 'text' | 'image';
 
@@ -5080,11 +5643,17 @@ export type GatewayModelEfforts = {
  * What its tokens cost at the vendor's API, in dollars per million tokens, as the gateway counts its usage; a cache price the vendor does not give is absent.
  */
 export type GatewayModelPrice = {
+  source: GatewayModelPriceSource;
   input: number;
   output: number;
   cache_read?: number;
   cache_write?: number;
 };
+
+/**
+ * Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+ */
+export type GatewayModelPriceSource = 'set' | 'free_provider' | 'models_dev' | 'free_model';
 
 /**
  * The attributes the model's YAML sets; one left out comes from models.dev.
@@ -5095,6 +5664,17 @@ export type GatewayModelSettings = {
   input?: Array<GatewayModelInputKind>;
   reasoning?: boolean;
   efforts?: Array<GatewayModelEffort>;
+  price?: GatewayModelPriceSettings;
+};
+
+/**
+ * The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+ */
+export type GatewayModelPriceSettings = {
+  input: number;
+  output: number;
+  cache_read?: number;
+  cache_write?: number;
 };
 
 export type GatewayModelList = {
@@ -5307,12 +5887,6 @@ export type BotOwn = {
    */
   main_chat?: string;
   /**
-   * The Bot's instructions under their name until 2026-11-28 (issue
-   *
-   * @deprecated
-   */
-  persona?: string;
-  /**
    * What the Bot keeps across chats, one entry per line.
    */
   memory: string;
@@ -5338,6 +5912,7 @@ export type BotOwn = {
    */
   guaranteed_dispatches: number;
   owner_accounts?: OwnerAccounts;
+  bots: AllowList;
   /**
    * The repositories whose work the Bot owns (issue #1334), owner/name on github.com and an https URL on another host: a Run created on one goes to the Bot's chat. A repository has at most one owning Bot; the main Bot owns none. Set with PUT /bots/{bot_id}/repos.
    */
@@ -5439,33 +6014,6 @@ export type BotRepos = {
    * The repositories, each as NewRun.repo takes it; empty for none.
    */
   repos: Array<string>;
-};
-
-export type BotVersion = {
-  id: string;
-  version: number;
-  settings: BotSettings;
-  /**
-   * How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or what a Bot had when its first save after versions began kept it.
-   */
-  source: 'save' | 'restore' | 'undo' | 'before_versions';
-  /**
-   * Who saved it; absent for before_versions.
-   */
-  saved_by?: 'owner' | 'main_bot';
-  /**
-   * With main_bot, the chat it was saved from.
-   */
-  chat_id?: string;
-  /**
-   * With restore, the id of the version it brought back.
-   */
-  restored_from?: string;
-  created_at: string;
-};
-
-export type BotVersionList = {
-  data: Array<BotVersion>;
 };
 
 /**
@@ -5594,13 +6142,17 @@ export type Routine = {
    */
   announce: boolean;
   /**
-   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or zalo:main:<group id>, or zalo-channel:<channel>:<chat id> from the bot of a Zalo Channel of the Routine's Bot (issue #2267); absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
    */
   deliver?: Array<string>;
   /**
    * The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and when, has not changed since. When false, nothing is delivered until he sets it again.
    */
   deliver_approved?: boolean;
+  /**
+   * The names of the vault secrets the owner granted the Routine's script (issue #2422), which it gets as HYPOMNEMA_SECRET_<NAME> environment variables at each run; never a value. Absent for none. A change of the script by anyone but the owner clears them.
+   */
+  secrets?: Array<string>;
   /**
    * Each destination's last outcome: how the newest run that delivered, or tried to, went to each; absent before one has.
    */
@@ -5688,6 +6240,10 @@ export type RoutineSettings = {
    * Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join several with commas. Setting it is his standing approval of what the Routine sends to exactly that list, as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
    */
   deliver?: Array<string>;
+  /**
+   * Only the owner may set this field (issue #2422). The names of the vault secrets a script Routine's script gets as environment variables at each run; an item may join several with commas. An empty list, or none alone, grants none. Absent keeps what the Routine has.
+   */
+  secrets?: Array<string>;
   /**
    * The Routine whose run asks, when one does; it is refused.
    */
@@ -5976,15 +6532,9 @@ export type BotSettings = {
   fallbacks?: Array<string>;
   effort?: string;
   /**
-   * What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
+   * What the Bot is and how it behaves; left out, it is cleared.
    */
   instructions?: string;
-  /**
-   * The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions is left out.
-   *
-   * @deprecated
-   */
-  persona?: string;
   /**
    * The skills the Bot adds; left out, the Bot keeps those it has.
    */
@@ -6004,6 +6554,7 @@ export type BotSettings = {
   tools_off?: Array<string>;
   connections?: AllowList;
   workers?: AllowList;
+  bots?: AllowList;
   /**
    * What the Bot may reach of each Connection, as a whole: a Connection left out of the map is reached whole. Left out, the Bot keeps its scopes.
    */
@@ -6030,12 +6581,6 @@ export type Memory = {
    * The profile whose memory it is.
    */
   profile?: string;
-  /**
-   * The profile under its name until 2026-11-28 (issue
-   *
-   * @deprecated
-   */
-  agent?: string;
   /**
    * The entries, one per line.
    */
@@ -6131,12 +6676,6 @@ export type ProfileOwn = {
   version: number;
   runtime: string;
   /**
-   * The profile's instructions under their name until 2026-11-28 (issue
-   *
-   * @deprecated
-   */
-  instruction?: string;
-  /**
    * What a worker of the profile asks of a node's CPU, in thousandths of a core, from its YAML's requests.cpu (issue #731); left out, the default for building work, 1000.
    */
   cpu_request_millis?: number;
@@ -6170,7 +6709,7 @@ export type ProfileList = {
 
 export type Provider = {
   name: string;
-  kind: 'anthropic' | 'openai_compatible' | 'anthropic_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
+  kind: 'anthropic' | 'openai_compatible' | 'anthropic_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'google_ai_ultra_subscription' | 'opencode_go' | 'opencode_free' | 'openrouter' | 'qoder' | 'model_gateway';
   base_url?: string;
   /**
    * Where the API key is kept, by name; never the key.
@@ -6191,8 +6730,16 @@ export type Provider = {
    * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
    */
   hidden_models: Array<string>;
+  /**
+   * The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every model it serves at 0, unless the model sets its own price.
+   */
+  free: boolean;
   source: string;
   updated_at: string;
+};
+
+export type ProviderFree = {
+  free: boolean;
 };
 
 export type ProviderList = {
@@ -6367,9 +6914,13 @@ export type ChatDeleted = {
 };
 
 /**
- * A change of the model and effort a chat runs with; a field left out stays as it is.
+ * A change of the model and effort a chat runs with, or of its title; a field left out stays as it is.
  */
 export type ChatChange = {
+  /**
+   * The chat's new title, 1 to 80 characters after trimming (issue
+   */
+  title?: string;
   /**
    * Where the model is found, given with the model, which needs it (issue
    */
@@ -6578,6 +7129,10 @@ export type Chat = {
    * A Lark chat (issue #923): a person's or a group's at a Channel, one someone other than the owner wrote in, or another person's from before sender ids (titled "Lark: <name>", with Lark's "[Lark message from <name>, who is not the owner. …]" label in its lines); it is never its Bot's main chat.
    */
   channel: boolean;
+  /**
+   * A work chat (issue #2250): the chat a Bot answers another Bot's question in. It is never its Bot's main chat, the sidebar does not list it and a chat search leaves it out; the owner opens it from the asking chat or the Bot's page.
+   */
+  work: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -6681,6 +7236,10 @@ export type ChatGatewayKey = {
 
 export type ChatState = {
   working: boolean;
+  /**
+   * When the turn the coordinator works on started, by the control plane's clock; present while working is true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
+   */
+  started_at?: string;
 };
 
 /**
@@ -7030,11 +7589,42 @@ export type ChatMessage = {
    */
   approval_id?: string;
   approval?: ChatApproval;
+  bot_ask?: ChatBotAsk;
   /**
    * When the coordinator got an owner message or a wake-up.
    */
   delivered_at?: string;
   created_at: string;
+};
+
+/**
+ * A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+ */
+export type ChatBotAsk = {
+  id: string;
+  /**
+   * The id of the Bot that asked.
+   */
+  from_bot: string;
+  /**
+   * The chat the question was asked in.
+   */
+  from_chat: string;
+  /**
+   * The id of the Bot asked.
+   */
+  to_bot: string;
+  /**
+   * The chat the asked Bot answers in; empty once that chat was deleted.
+   */
+  work_chat: string;
+  state: 'pending' | 'answered' | 'failed' | 'stopped';
+  question: string;
+  /**
+   * The answer once answered, else the reason it failed or stopped; absent while pending.
+   */
+  answer?: string;
+  settled_at?: string;
 };
 
 /**
@@ -8043,6 +8633,24 @@ export type LarkChannelSettingsWritable = {
   web_link?: boolean;
 };
 
+export type ZaloChannelSettingsWritable = {
+  /**
+   * The bot's token from Zalo Bot Creator; needed for a new Channel.
+   */
+  token?: string;
+  /**
+   * The owner's Zalo user id, which the bot tells him when he writes to it.
+   */
+  owner?: string;
+  /**
+   * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none.
+   */
+  bot?: string;
+  mode?: ZaloChannelMode;
+  enabled?: boolean;
+  web_link?: boolean;
+};
+
 /**
  * An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced), or a remote MCP server (address, headers and its timeouts).
  */
@@ -8249,16 +8857,11 @@ export type MemoryOfBot = string;
  */
 export type MemoryOfProfile = string;
 
-/**
- * The profile under its name until 2026-11-28 (issue
- *
- * @deprecated
- */
-export type MemoryOfAgent = string;
-
 export type SkillName = string;
 
 export type TakeId = string;
+
+export type GenerationId = string;
 
 export type VideoId = string;
 
@@ -9441,6 +10044,33 @@ export type UpdateNodeResponses = {
 
 export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
 
+export type CreateNodeTokenData = {
+  body: NewNodeToken;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/nodes/{node_id}/tokens';
+};
+
+export type CreateNodeTokenErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CreateNodeTokenError = CreateNodeTokenErrors[keyof CreateNodeTokenErrors];
+
+export type CreateNodeTokenResponses = {
+  /**
+   * The token, with its secret.
+   */
+  201: CreatedNodeToken;
+};
+
+export type CreateNodeTokenResponse = CreateNodeTokenResponses[keyof CreateNodeTokenResponses];
+
 export type DrainNodeData = {
   body?: never;
   path: {
@@ -9798,13 +10428,13 @@ export type ListStudioItemsData = {
   body?: never;
   path?: never;
   query?: {
-    kind?: 'take' | 'video';
+    kind?: 'take' | 'video' | 'generated';
     /**
-     * A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made), review (a revision awaiting review), approved, or failed (a take or revision that failed, and a revision changes were asked of).
+     * A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or being made; a generated video queued or running at its provider), review (a revision awaiting review), approved, or failed (a take, revision or generated video that failed, and a revision changes were asked of).
      */
     state?: 'in_progress' | 'review' | 'approved' | 'failed';
     /**
-     * Words the title or the Bot's name holds, in any case.
+     * Words the title (a generated video's prompt) or the Bot's name holds, in any case.
      */
     q?: string;
     /**
@@ -11455,6 +12085,219 @@ export type SetWhatsAppChannelGroupResponses = {
 };
 
 export type SetWhatsAppChannelGroupResponse = SetWhatsAppChannelGroupResponses[keyof SetWhatsAppChannelGroupResponses];
+
+export type ListZaloChannelsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/channels/zalo';
+};
+
+export type ListZaloChannelsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListZaloChannelsError = ListZaloChannelsErrors[keyof ListZaloChannelsErrors];
+
+export type ListZaloChannelsResponses = {
+  /**
+   * The Channels.
+   */
+  200: ZaloChannelList;
+};
+
+export type ListZaloChannelsResponse = ListZaloChannelsResponses[keyof ListZaloChannelsResponses];
+
+export type DeleteZaloChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type DeleteZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteZaloChannelError = DeleteZaloChannelErrors[keyof DeleteZaloChannelErrors];
+
+export type DeleteZaloChannelResponses = {
+  /**
+   * The Channel is forgotten.
+   */
+  204: void;
+};
+
+export type DeleteZaloChannelResponse = DeleteZaloChannelResponses[keyof DeleteZaloChannelResponses];
+
+export type GetZaloChannelData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type GetZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetZaloChannelError = GetZaloChannelErrors[keyof GetZaloChannelErrors];
+
+export type GetZaloChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: ZaloChannel;
+};
+
+export type GetZaloChannelResponse = GetZaloChannelResponses[keyof GetZaloChannelResponses];
+
+export type PutZaloChannelData = {
+  body: ZaloChannelSettingsWritable;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}';
+};
+
+export type PutZaloChannelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutZaloChannelError = PutZaloChannelErrors[keyof PutZaloChannelErrors];
+
+export type PutZaloChannelResponses = {
+  /**
+   * The Channel.
+   */
+  200: ZaloChannel;
+};
+
+export type PutZaloChannelResponse = PutZaloChannelResponses[keyof PutZaloChannelResponses];
+
+export type AddZaloChannelPersonData = {
+  body: NewZaloChannelPerson;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/people';
+};
+
+export type AddZaloChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AddZaloChannelPersonError = AddZaloChannelPersonErrors[keyof AddZaloChannelPersonErrors];
+
+export type AddZaloChannelPersonResponses = {
+  /**
+   * The person.
+   */
+  200: ZaloChannelPerson;
+};
+
+export type AddZaloChannelPersonResponse = AddZaloChannelPersonResponses[keyof AddZaloChannelPersonResponses];
+
+export type RemoveZaloChannelPersonData = {
+  body?: never;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The person's Zalo user id.
+     */
+    person: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/people/{person}';
+};
+
+export type RemoveZaloChannelPersonErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RemoveZaloChannelPersonError = RemoveZaloChannelPersonErrors[keyof RemoveZaloChannelPersonErrors];
+
+export type RemoveZaloChannelPersonResponses = {
+  /**
+   * The person is off the list.
+   */
+  204: void;
+};
+
+export type RemoveZaloChannelPersonResponse = RemoveZaloChannelPersonResponses[keyof RemoveZaloChannelPersonResponses];
+
+export type SetZaloChannelGroupData = {
+  body: ZaloChannelGroupSettings;
+  path: {
+    /**
+     * The Channel's name.
+     */
+    channel: string;
+    /**
+     * The group's id at Zalo.
+     */
+    group: string;
+  };
+  query?: never;
+  url: '/channels/zalo/{channel}/groups/{group}';
+};
+
+export type SetZaloChannelGroupErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetZaloChannelGroupError = SetZaloChannelGroupErrors[keyof SetZaloChannelGroupErrors];
+
+export type SetZaloChannelGroupResponses = {
+  /**
+   * The group.
+   */
+  200: ZaloChannelGroup;
+};
+
+export type SetZaloChannelGroupResponse = SetZaloChannelGroupResponses[keyof SetZaloChannelGroupResponses];
 
 export type ListMessagingChatsData = {
   body?: never;
@@ -13243,6 +14086,33 @@ export type ListGatewayUsageTasksResponses = {
 
 export type ListGatewayUsageTasksResponse = ListGatewayUsageTasksResponses[keyof ListGatewayUsageTasksResponses];
 
+export type GetGatewayTokenAccountingData = {
+  body?: never;
+  path?: never;
+  query: {
+    period: '24h' | '7d' | '30d';
+  };
+  url: '/gateway/usage/tokens';
+};
+
+export type GetGatewayTokenAccountingErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetGatewayTokenAccountingError = GetGatewayTokenAccountingErrors[keyof GetGatewayTokenAccountingErrors];
+
+export type GetGatewayTokenAccountingResponses = {
+  /**
+   * The token accounting.
+   */
+  200: GatewayTokenAccounting;
+};
+
+export type GetGatewayTokenAccountingResponse = GetGatewayTokenAccountingResponses[keyof GetGatewayTokenAccountingResponses];
+
 export type ListGatewayBreakersData = {
   body?: never;
   path?: never;
@@ -14271,6 +15141,168 @@ export type SetAudioOrderResponses = {
 
 export type SetAudioOrderResponse = SetAudioOrderResponses[keyof SetAudioOrderResponses];
 
+export type GetVideoProvidersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/video';
+};
+
+export type GetVideoProvidersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetVideoProvidersError = GetVideoProvidersErrors[keyof GetVideoProvidersErrors];
+
+export type GetVideoProvidersResponses = {
+  /**
+   * The providers.
+   */
+  200: VideoProviders;
+};
+
+export type GetVideoProvidersResponse = GetVideoProvidersResponses[keyof GetVideoProvidersResponses];
+
+export type SetVideoProviderData = {
+  body: VideoProviderChange;
+  path: {
+    provider: VideoProvider;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}';
+};
+
+export type SetVideoProviderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetVideoProviderError = SetVideoProviderErrors[keyof SetVideoProviderErrors];
+
+export type SetVideoProviderResponses = {
+  /**
+   * The providers after the change.
+   */
+  200: VideoProviders;
+};
+
+export type SetVideoProviderResponse = SetVideoProviderResponses[keyof SetVideoProviderResponses];
+
+export type SetVideoModelData = {
+  body: VideoModelChoice;
+  path: {
+    provider: VideoProvider;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}/model';
+};
+
+export type SetVideoModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetVideoModelError = SetVideoModelErrors[keyof SetVideoModelErrors];
+
+export type SetVideoModelResponses = {
+  /**
+   * The providers after the change.
+   */
+  200: VideoProviders;
+};
+
+export type SetVideoModelResponse = SetVideoModelResponses[keyof SetVideoModelResponses];
+
+export type AddVideoKeyData = {
+  body: VideoNewKey;
+  path: {
+    provider: VideoProvider;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}/keys';
+};
+
+export type AddVideoKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type AddVideoKeyError = AddVideoKeyErrors[keyof AddVideoKeyErrors];
+
+export type AddVideoKeyResponses = {
+  /**
+   * The name the key is kept under, and the providers with it.
+   */
+  201: VideoKeyAdded;
+};
+
+export type AddVideoKeyResponse = AddVideoKeyResponses[keyof AddVideoKeyResponses];
+
+export type RemoveVideoKeyData = {
+  body?: never;
+  path: {
+    provider: VideoProvider;
+    /**
+     * The key's secret name, such as video-seedance-2.
+     */
+    name: string;
+  };
+  query?: never;
+  url: '/gateway/video/providers/{provider}/keys/{name}';
+};
+
+export type RemoveVideoKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RemoveVideoKeyError = RemoveVideoKeyErrors[keyof RemoveVideoKeyErrors];
+
+export type RemoveVideoKeyResponses = {
+  /**
+   * The providers without the key.
+   */
+  200: VideoProviders;
+};
+
+export type RemoveVideoKeyResponse = RemoveVideoKeyResponses[keyof RemoveVideoKeyResponses];
+
+export type SetVideoOrderData = {
+  body: VideoOrder;
+  path?: never;
+  query?: never;
+  url: '/gateway/video/order';
+};
+
+export type SetVideoOrderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetVideoOrderError = SetVideoOrderErrors[keyof SetVideoOrderErrors];
+
+export type SetVideoOrderResponses = {
+  /**
+   * The providers in their new order.
+   */
+  200: VideoProviders;
+};
+
+export type SetVideoOrderResponse = SetVideoOrderResponses[keyof SetVideoOrderResponses];
+
 export type ListBotsData = {
   body?: never;
   path?: never;
@@ -14875,67 +15907,6 @@ export type SetBotMemoryResponses = {
 };
 
 export type SetBotMemoryResponse = SetBotMemoryResponses[keyof SetBotMemoryResponses];
-
-export type ListBotVersionsData = {
-  body?: never;
-  path: {
-    /**
-     * The Bot's id, which never changes (issue
-     */
-    bot_id: string;
-  };
-  query?: never;
-  url: '/bots/{bot_id}/versions';
-};
-
-export type ListBotVersionsErrors = {
-  /**
-   * An error.
-   */
-  default: Error;
-};
-
-export type ListBotVersionsError = ListBotVersionsErrors[keyof ListBotVersionsErrors];
-
-export type ListBotVersionsResponses = {
-  /**
-   * The versions.
-   */
-  200: BotVersionList;
-};
-
-export type ListBotVersionsResponse = ListBotVersionsResponses[keyof ListBotVersionsResponses];
-
-export type RestoreBotVersionData = {
-  body?: never;
-  path: {
-    /**
-     * The Bot's id, which never changes (issue
-     */
-    bot_id: string;
-    version_id: string;
-  };
-  query?: never;
-  url: '/bots/{bot_id}/versions/{version_id}/restore';
-};
-
-export type RestoreBotVersionErrors = {
-  /**
-   * An error.
-   */
-  default: Error;
-};
-
-export type RestoreBotVersionError = RestoreBotVersionErrors[keyof RestoreBotVersionErrors];
-
-export type RestoreBotVersionResponses = {
-  /**
-   * The Bot as restored.
-   */
-  200: Bot;
-};
-
-export type RestoreBotVersionResponse = RestoreBotVersionResponses[keyof RestoreBotVersionResponses];
 
 export type ListArtifactsData = {
   body?: never;
@@ -16423,12 +17394,6 @@ export type ListMemoryNotesData = {
      * A profile's memory, by its name; give this or bot.
      */
     profile?: string;
-    /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
   };
   url: '/memory-notes';
 };
@@ -16463,12 +17428,6 @@ export type DeleteMemoryNoteData = {
      * A profile's memory, by its name; give this or bot.
      */
     profile?: string;
-    /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
     /**
      * The note's path, under /memories.
      */
@@ -16508,12 +17467,6 @@ export type GetMemoryNoteData = {
      */
     profile?: string;
     /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
-    /**
      * The note's path, under /memories.
      */
     path: string;
@@ -16551,12 +17504,6 @@ export type PutMemoryNoteData = {
      * A profile's memory, by its name; give this or bot.
      */
     profile?: string;
-    /**
-     * The profile under its name until 2026-11-28 (issue
-     *
-     * @deprecated
-     */
-    agent?: string;
     /**
      * The note's path, under /memories.
      */
@@ -16788,6 +17735,33 @@ export type DiscoverProviderModelsResponses = {
 };
 
 export type DiscoverProviderModelsResponse = DiscoverProviderModelsResponses[keyof DiscoverProviderModelsResponses];
+
+export type SetProviderFreeData = {
+  body: ProviderFree;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/providers/{name}/free';
+};
+
+export type SetProviderFreeErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetProviderFreeError = SetProviderFreeErrors[keyof SetProviderFreeErrors];
+
+export type SetProviderFreeResponses = {
+  /**
+   * The provider, marked.
+   */
+  200: Provider;
+};
+
+export type SetProviderFreeResponse = SetProviderFreeResponses[keyof SetProviderFreeResponses];
 
 export type ShowProviderModelData = {
   body?: never;
@@ -17055,6 +18029,119 @@ export type TranscribeAudioResponses = {
 };
 
 export type TranscribeAudioResponse = TranscribeAudioResponses[keyof TranscribeAudioResponses];
+
+export type GenerateVideoData = {
+  body: VideoGenerationRequest;
+  path?: never;
+  query?: never;
+  url: '/video/generations';
+};
+
+export type GenerateVideoErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GenerateVideoError = GenerateVideoErrors[keyof GenerateVideoErrors];
+
+export type GenerateVideoResponses = {
+  /**
+   * The generation, queued.
+   */
+  201: VideoGeneration;
+};
+
+export type GenerateVideoResponse = GenerateVideoResponses[keyof GenerateVideoResponses];
+
+export type GetVideoGenerationData = {
+  body?: never;
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}';
+};
+
+export type GetVideoGenerationErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetVideoGenerationError = GetVideoGenerationErrors[keyof GetVideoGenerationErrors];
+
+export type GetVideoGenerationResponses = {
+  /**
+   * The generation.
+   */
+  200: VideoGeneration;
+};
+
+export type GetVideoGenerationResponse = GetVideoGenerationResponses[keyof GetVideoGenerationResponses];
+
+export type ReadVideoGenerationFileData = {
+  body?: never;
+  headers?: {
+    Range?: string;
+  };
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/video.mp4';
+};
+
+export type ReadVideoGenerationFileErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReadVideoGenerationFileError = ReadVideoGenerationFileErrors[keyof ReadVideoGenerationFileErrors];
+
+export type ReadVideoGenerationFileResponses = {
+  /**
+   * The video.
+   */
+  200: Blob | File;
+  /**
+   * The part of the video asked for.
+   */
+  206: Blob | File;
+};
+
+export type ReadVideoGenerationFileResponse = ReadVideoGenerationFileResponses[keyof ReadVideoGenerationFileResponses];
+
+export type ReadVideoGenerationThumbnailData = {
+  body?: never;
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/thumbnail.jpg';
+};
+
+export type ReadVideoGenerationThumbnailErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReadVideoGenerationThumbnailError = ReadVideoGenerationThumbnailErrors[keyof ReadVideoGenerationThumbnailErrors];
+
+export type ReadVideoGenerationThumbnailResponses = {
+  /**
+   * The picture.
+   */
+  200: Blob | File;
+};
+
+export type ReadVideoGenerationThumbnailResponse = ReadVideoGenerationThumbnailResponses[keyof ReadVideoGenerationThumbnailResponses];
 
 export type SpeakAudioData = {
   body: SpeakRequest;

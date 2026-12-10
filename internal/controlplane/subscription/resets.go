@@ -157,7 +157,7 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 		return Limits{}, fmt.Errorf("%w: account %s", ErrWorkspaceDeactivated, a.ID)
 	}
 
-	limits, err := s.Limits(ctx, id, true)
+	limits, _, err := s.readLimits(ctx, id, true)
 	if err != nil {
 		return Limits{}, err
 	}
@@ -190,7 +190,7 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 	// reading the same way).
 	s.changeLimits(id, func(e *limitsEntry) { e.read, e.limits, e.heard = false, Limits{}, Limits{} })
 
-	after, err := s.Limits(ctx, id, true)
+	after, read, err := s.readLimits(ctx, id, true)
 	if err != nil {
 		// The reset was used; only the new reading failed, and the account stays out of use.
 		return Limits{}, nil //nolint:nilerr // the reset itself succeeded
@@ -198,6 +198,8 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 
 	if cooling && seen.Code == usageLimitCode {
 		s.endAfterReset(ctx, a, seen, after)
+	} else if read && quotaBack(after, nil) == nil {
+		s.usableAfter(ctx, a, after.ReadAt, "reset")
 	}
 
 	return after, nil
@@ -269,7 +271,7 @@ func (s *Service) EndUsageLimit(ctx context.Context, id string) (Account, error)
 		return Account{}, ErrNotResting
 	}
 
-	limits, err := s.Limits(ctx, id, true)
+	limits, _, err := s.readLimits(ctx, id, true)
 	if why := quotaBack(limits, err); why != nil {
 		return Account{}, why
 	}

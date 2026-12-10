@@ -411,13 +411,13 @@ func releaseID(tool nodeproto.Tool) string {
 }
 
 // command is the command's path in a version's folder: the binary's own path in a whole package, else the CLI's
-// name, as tools have always been installed (agenttool.ToolPath).
+// name, as tools have always been installed (agenttool.ToolPath), with .exe on Windows.
 func command(tool nodeproto.Tool) string {
 	if tool.Whole {
 		return tool.Binary
 	}
 
-	return tool.Name
+	return agenttool.CommandName(tool.Name)
 }
 
 // room says why the release cannot be installed without taking the disk below its floor, or nil. Without a size
@@ -474,7 +474,7 @@ func (m *Manager) adoptable(tool nodeproto.Tool, folder string) bool {
 		return false
 	}
 
-	info, err := os.Lstat(filepath.Join(folder, tool.Name))
+	info, err := os.Lstat(filepath.Join(folder, command(tool)))
 
 	return err == nil && info.Mode().IsRegular()
 }
@@ -482,7 +482,7 @@ func (m *Manager) adoptable(tool nodeproto.Tool, folder string) bool {
 // adopt takes over an older node's copy once it passes the checks: its checksum, its version and handshake (Orca
 // verifies the members of an existing folder and writes the receipt it lacks). Its receipt is written in place.
 func (m *Manager) adopt(ctx context.Context, tool nodeproto.Tool, folder string) error {
-	cmd := filepath.Join(folder, tool.Name)
+	cmd := filepath.Join(folder, command(tool))
 
 	if err := checkSum(cmd, tool); err != nil {
 		return err

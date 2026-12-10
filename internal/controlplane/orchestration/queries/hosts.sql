@@ -18,11 +18,16 @@ SELECT count(*) FROM runs WHERE status = 'open' AND repo IS NOT NULL AND repo_ho
 SELECT count(*) FROM repos WHERE host = @host;
 
 -- name: UpsertRepo :exec
-INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, created_at)
-VALUES (@name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @now)
+INSERT INTO repos (
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+)
+VALUES (
+    @name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @merge_outside_on_correct, @now
+)
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
-    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key;
+    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
+    merge_outside_on_correct = excluded.merge_outside_on_correct;
 
 -- name: GetRepo :one
 SELECT * FROM repos WHERE name = @name;
@@ -142,15 +147,18 @@ SELECT * FROM connections WHERE integration = @integration ORDER BY created_at, 
 SELECT CAST(EXISTS (SELECT 1 FROM secret_versions WHERE id = @id) AS BOOLEAN);
 
 -- name: InsertSecretRead :exec
--- A worker's read names its Dispatch's Run, read from the Dispatch in the same write.
-INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, created_at)
+-- A worker's read names its Dispatch's Run, read from the Dispatch in the same write; a Routine's run's read names
+-- the Routine and its run (issue #2422).
+INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, routine_id,
+                          routine_run_id, created_at)
 VALUES (@secret, @token_id, @actor, @tool, @bot, @chat_id,
         COALESCE((SELECT t.run_id FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.id = @dispatch_id), ''),
-        @dispatch_id, @version_id, @now);
+        @dispatch_id, @version_id, @routine_id, @routine_run_id, @now);
 
 -- name: ListSecretReads :many
 -- The newest reads, of one secret or, with an empty name, of all.
-SELECT id, secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, created_at FROM secret_reads
+SELECT id, secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, routine_id, routine_run_id, created_at
+FROM secret_reads
 WHERE secret = @secret OR @secret = '' ORDER BY id DESC LIMIT @lim;
 
 -- name: ListSecretsReadByTool :many
@@ -180,6 +188,18 @@ WHERE host = @host AND path = @path AND connection IS NOT NULL ORDER BY name LIM
 -- The SSH address a repository registered at this host and path is cloned from (issue #625).
 SELECT ssh_url FROM repos
 WHERE host = @host AND path = @path AND ssh_url IS NOT NULL ORDER BY name LIMIT 1;
+
+-- name: ReviewStatusOfRepo :one
+-- Whether the control plane posts its review commit status on pull or merge requests of this repository (issue #2265).
+-- When several names register one repository, any name with review_status off disables posting (fail closed, issue #2284).
+SELECT review_status FROM repos
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY review_status ASC, name ASC LIMIT 1;
+
+-- name: MergeOutsideOfRepo :one
+-- Whether the control plane turns the host's auto-merge on for a pull request no worker made once its current head is
+-- reviewed correct (issue #2510). As ReviewStatusOfRepo, any name of the repository with it off turns it off.
+SELECT merge_outside_on_correct FROM repos
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY merge_outside_on_correct ASC, name ASC LIMIT 1;
 
 -- name: SSHOfDispatch :one
 -- The SSH address and host keys of the repository a Dispatch's Run works on, when it is registered with an

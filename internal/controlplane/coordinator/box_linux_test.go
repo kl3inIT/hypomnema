@@ -98,6 +98,8 @@ func newBoxWorld(t *testing.T, bwrap string) *boxWorld {
 
 	// pi's image extension, which the launcher gives pi (issue #675).
 	write(t, filepath.Join(root, "lib", "pi-image-eviction.mts"), "export default function () {}\n", 0o600)
+	write(t, filepath.Join(root, "lib", "pi-tool-pruning.mts"), "export default function () {}\n", 0o600)
+	write(t, filepath.Join(root, "lib", "pi-command-guard.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-read-run.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-background.mts"), "export default function () {}\n", 0o600)
 	write(t, filepath.Join(root, "lib", "pi-secret-mask.mts"), "export default function () {}\n", 0o600)
@@ -169,6 +171,10 @@ if touch "$H/tools/envs/documents/x" 2> /dev/null; then echo documents=writable;
 		"bwrap=/usr/bin/bwrap":               "bwrap=" + bwrap,
 		"images=/usr/local/lib/hypomnema/pi-image-eviction.mts": "images=" + filepath.Join(root, "lib",
 			"pi-image-eviction.mts"),
+		"tool_pruning=/usr/local/lib/hypomnema/pi-tool-pruning.mts": "tool_pruning=" + filepath.Join(root, "lib",
+			"pi-tool-pruning.mts"),
+		"command_guard=/usr/local/lib/hypomnema/pi-command-guard.mts": "command_guard=" + filepath.Join(root, "lib",
+			"pi-command-guard.mts"),
 		"read_files=/usr/local/lib/hypomnema/pi-read-run.mts": "read_files=" + filepath.Join(root, "lib", "pi-read-run.mts"),
 		"background=/usr/local/lib/hypomnema/pi-background.mts": "background=" + filepath.Join(root, "lib",
 			"pi-background.mts"),
@@ -271,6 +277,8 @@ func TestPiRunsInItsBoxWithItsOwnToken(t *testing.T) {
 		" --extension "+filepath.Join(w.root, "lib", "pi-background.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-secret-mask.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-image-eviction.mts")+
+		" --extension "+filepath.Join(w.root, "lib", "pi-tool-pruning.mts")+
+		" --extension "+filepath.Join(w.root, "lib", "pi-command-guard.mts")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-compaction.mts"), seen["args"])
 	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"])
 	assert.Equal(t, work, seen["cwd"], "the main Bot works where pi always worked, the path its sessions record")
@@ -330,6 +338,27 @@ func TestReadRunLauncherMountsPrivateNotesAndNoShell(t *testing.T) {
 		"a read run's session keeps values out too")
 	assert.Contains(t, seen["args"], " --extension "+filepath.Join(w.root, "lib", "pi-compaction.mts"),
 		"a read run's compaction keeps instruction scope too (issue #2176)")
+	assert.NotContains(t, seen["args"], " --skill ")
+	assert.NoFileExists(t, filepath.Join(w.home, "work", "written"))
+	assert.FileExists(t, filepath.Join(w.home, "run", "cht_mine", "notes", "written"))
+}
+
+// Scenario (issue #2250): a work chat that answers another Bot's question runs in the read run's private folder, with
+// no shell and no skills, and pi's only tools are codemode, through which it reaches the control plane's, and the
+// control plane's: none of the Routine's files.
+func TestConsultLauncherGivesPiTheControlPlanesToolsOnly(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+	w := newBoxWorld(t, bwrapPath)
+	seen, stderr, err := w.start(t, "hyp_bot_v1_mine\n{}\n", "--consult")
+	require.NoError(t, err, stderr)
+	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"], "its prompt holds the Bot's instructions")
+	assert.Contains(t, seen["args"], "--no-approve --no-extensions --no-skills --no-context-files")
+	readRun := filepath.Join(w.root, "lib", "pi-read-run.mts")
+	assert.Contains(t, seen["args"],
+		"--extension builtin:mcp --extension builtin:codemode --extension "+readRun+" --tools codemode,mcp__hypomnema__*",
+		"pi reaches the control plane's tools through codemode, which its server lists with that exposure")
+	assert.NotContains(t, seen["args"], "routine_")
 	assert.NotContains(t, seen["args"], " --skill ")
 	assert.NoFileExists(t, filepath.Join(w.home, "work", "written"))
 	assert.FileExists(t, filepath.Join(w.home, "run", "cht_mine", "notes", "written"))

@@ -223,3 +223,54 @@ test.describe("renewal against the control plane", () => {
     })
   }
 })
+
+// A Bot's question to another Bot (issue #2250), on the control plane itself: a Bot with a list made two asks as the
+// tool makes them, one nothing answers and one answered. The owner sees each as a row in the asking chat, opens the chat the
+// asked Bot answers in, and comes back with its link. (This control plane has no pi, so its follower fails the first ask at once; an ask settling while the
+// chat is open is covered by the stream's Go test and by tests/bot-ask.spec.ts.)
+test.describe("a Bot's question to another Bot", () => {
+  test.beforeEach(async ({ page }) => {
+    await signIn(page)
+  })
+
+  async function chatTitled(page: Page, title: string) {
+    const listed = await page.request.get("/api/v1/chats?limit=100")
+    expect(listed.ok()).toBe(true)
+    const { data } = (await listed.json()) as { data: { id: string; title: string }[] }
+    const id = data.find((c) => c.title === title)?.id
+    expect(id, title).toBeDefined()
+
+    return id
+  }
+
+  test("an ask nothing answers fails, opens its work chat and links back", async ({ page }) => {
+    await page.goto(`/chats/${await chatTitled(page, "Unanswered ask")}`)
+
+    const row = page.getByRole("note", { name: "Asked Finance: failed" })
+    await expect(row).toContainText("How many invoices are overdue?")
+    // The follower of this control plane found no coordinator and failed the ask, telling the asking chat.
+    await expect(page.getByRole("note", { name: "Update from the control plane" })).toContainText(
+      "nothing answers chats",
+    )
+    await row.getByRole("link", { name: "Open the chat Finance answers in" }).click()
+
+    const question = page.getByRole("note", { name: "Analyst asks: failed" })
+    await expect(question).toContainText("How many invoices are overdue?")
+    await question.getByRole("link", { name: "Back to Analyst's chat" }).click()
+    await expect(page.getByRole("note", { name: "Asked Finance: failed" })).toBeVisible()
+  })
+
+  test("an answered ask shows its state and the answer", async ({ page }) => {
+    await page.goto(`/chats/${await chatTitled(page, "Answered ask")}`)
+
+    await expect(page.getByRole("note", { name: "Asked Finance: answered" })).toContainText(
+      "What was the revenue in November?",
+    )
+    await expect(page.getByRole("note", { name: "Update from the control plane" })).toContainText(
+      "Finance answered",
+    )
+    await expect(page.getByRole("note", { name: "Update from the control plane" })).toContainText(
+      "1.2 billion VND",
+    )
+  })
+})

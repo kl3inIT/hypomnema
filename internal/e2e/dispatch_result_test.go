@@ -370,6 +370,83 @@ func TestAStaleReattachDoesNotHoldBackAFreshOne(t *testing.T) {
 	assert.Equal(t, success().Summary, w.dispatch(h.ID).Result.Summary, "the worker's result is saved")
 }
 
+// Scenario: issue #1637, item 1. A reattach was answered and its receipt is still on the server, then the Dispatch
+// ended on the server and the node restarted with that reattach back in its outbox. On reconnect, hello removes the
+// Dispatch row; the node must drop the stale reattach instead of replaying it, getting the stored ACK, failing
+// db.Accept with ErrNotFound, and staying stuck across reconnects.
+func TestAStaleReattachAfterDispatchEndedIsCleanedUp(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	h, task := w.lapsed()
+	w.queueReattach(h, "rep_reattach_ended")
+
+	second := newFakeRunner()
+	stop := w.startNode(second, w.token)
+	adopted := second.worker(t)
+	heldAt(t, w.nodeDB(), h.ID, 2, "the node holds the Dispatch at the reattach's epoch")
+
+	// End the Dispatch while the receipt for rep_reattach_ended is still kept on the server, stop the node, and
+	// leave the answered reattach in the node's outbox with the Dispatch row gone.
+	require.NoError(t, adopted.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskSucceeded)
+	require.NoError(t, stop())
+	w.queueReattach(h, "rep_reattach_ended")
+
+	third := newFakeRunner()
+	w.startNode(third, w.token)
+
+	require.Eventually(t, func() bool {
+		db := w.nodeDB()
+		defer func() { _ = db.Close() }()
+
+		held, err := db.List(t.Context())
+		if err != nil || len(held) != 0 {
+			return false
+		}
+
+		pending, err := db.Pending(t.Context())
+		return err == nil && len(pending) == 0
+	}, 10*time.Second, 20*time.Millisecond, "the removed Dispatch's stale reattach is cleaned up, not stuck")
+}
+
+// Scenario: issue #1637, item 2. Same as TestAStaleReattachDoesNotHoldBackAFreshOne, using the original reattach
+// request id after its server receipt has expired via Reap.
+func TestAnAnsweredReattachWithSameIDAndExpiredReceiptIsNotReplayed(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	h, task := w.lapsed()
+	const reportID = "rep_reattach_same_id"
+	w.queueReattach(h, reportID)
+
+	stop := w.startNode(newFakeRunner(), w.token)
+	heldAt(t, w.nodeDB(), h.ID, 2, "the node holds the Dispatch at epoch 2")
+	require.Equal(t, orchestration.DispatchRunning, w.dispatch(h.ID).Status)
+	require.NoError(t, stop())
+
+	// Expire the server receipt for reportID while the Dispatch still runs at epoch 2, then put the same
+	// reportID back in the outbox.
+	w.expireReceipts()
+
+	w.queueReattach(h, reportID)
+
+	third := newFakeRunner()
+	w.startNode(third, w.token)
+	adopted := third.worker(t)
+
+	heldAt(t, w.nodeDB(), h.ID, 2, "the node still holds the Dispatch at epoch 2, the expired-receipt stale reattach gone")
+	assert.Empty(t, third.snapshot().released, "the running worker is never released")
+	assert.Equal(t, orchestration.DispatchRunning, w.dispatch(h.ID).Status)
+
+	require.NoError(t, adopted.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskSucceeded)
+	d := w.dispatch(h.ID)
+	assert.Equal(t, 2, d.Epoch)
+	require.NotNil(t, d.Result)
+	assert.Equal(t, success().Summary, d.Result.Summary, "the worker's result is saved")
+}
+
 func mustMarshal(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 

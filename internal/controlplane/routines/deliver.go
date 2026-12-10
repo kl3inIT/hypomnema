@@ -52,9 +52,12 @@ type channel struct {
 // (extensions/whatsapp/src/accounts.ts L48, DEFAULT_WHATSAPP_MEDIA_MAX_MB 50). Zalo sends a file and a text as two
 // messages, as zca-js does (bridges/zalo/src/bridge.mjs, send), so the text goes first and the file after it, up to
 // the file bound Hypomnema's Zalo takes (messaging/zalo/media.go, maxFileBytes 50 MiB, after zaloclaw).
+// A Zalo Channel's bot uploads a photo, and sends any other file as a link to it, after the text (channels/zalo
+// SendFile).
 var channels = map[string]channel{
-	"whatsapp": {maxFile: routinestore.MaxAttachmentBytes, caption: true},
-	"zalo":     {maxFile: routinestore.MaxAttachmentBytes},
+	"whatsapp":                      {maxFile: routinestore.MaxAttachmentBytes, caption: true},
+	"zalo":                          {maxFile: routinestore.MaxAttachmentBytes},
+	routinestore.DeliverZaloChannel: {maxFile: routinestore.MaxAttachmentBytes},
 }
 
 // Messaging delivers a Routine's output through the owner's messaging Connection a destination names (issue #1890),
@@ -66,7 +69,12 @@ type Messaging struct {
 	Judge Judge
 	Send  Send
 	Bots  Bots
+	// Post sends through a Zalo Channel of the Routine's Bot (issue #2267); nil posts through none.
+	Post Post
 }
+
+// Post sends a text, or a file with its name, into a chat through a Zalo Channel of a Bot (channels.Channels.Post).
+type Post func(ctx context.Context, bot, channel, chat, text, fileName string, file []byte) error
 
 // Approved checks that the owner's approval of a Routine's destinations still holds, right before a send.
 type Approved func(ctx context.Context) error
@@ -87,6 +95,16 @@ func (m Messaging) Deliver(ctx context.Context, routine routinestore.Routine, to
 	send := func(out messaging.Outgoing) error {
 		if err := approved(ctx); err != nil {
 			return err
+		}
+
+		// A Channel's bot is an account of the Bot's own, not the owner's: the service proxy, which judges what is
+		// done with his Connections, has no say, and the owner's list is the approval.
+		if to.Integration == routinestore.DeliverZaloChannel {
+			if m.Post == nil {
+				return fmt.Errorf("%w: this control plane posts through no Zalo channel", orchestration.ErrUnavailable)
+			}
+
+			return m.Post(ctx, routine.Bot, to.Label, to.Chat, out.Text, out.FileName, out.File)
 		}
 
 		if err := m.Judge.Judge(ctx, act(routine, bot, to, runID, out)); err != nil {

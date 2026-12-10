@@ -164,7 +164,11 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 
 		for _, n := range nodes {
 			state := "offline"
-			if n.Connected {
+			switch {
+			case n.Connected && n.UnavailableAt != nil:
+				// Marked for expiries or failed starts: it takes no new work until it connects again or is resumed.
+				state = "starts failing"
+			case n.Connected:
 				state = "connected"
 			}
 
@@ -172,7 +176,12 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 				state = machineState(n.Machine)
 			}
 
-			o.printf("%s\t%s\t%s\t%s\t%d/%s\t%s\t%s\t%s\t%s\n", n.ID, n.Name, n.Status, state, n.Active,
+			status := string(n.Status)
+			if n.NamedOnly {
+				status += ",named-only"
+			}
+
+			o.printf("%s\t%s\t%s\t%s\t%d/%s\t%s\t%s\t%s\t%s\n", n.ID, n.Name, status, state, n.Active,
 				nodeCap(n), requested(n), runtimes(n.Runtimes), system(n.System), device(n))
 		}
 
@@ -225,7 +234,7 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 }
 
 // setNodeUsage is how `nodes set` is called (issue #731).
-const setNodeUsage = "nodes set <node> [--max N|none] [--reserve-cpu C] [--reserve-memory M]"
+const setNodeUsage = "nodes set <node> [--max N|none] [--reserve-cpu C] [--reserve-memory M] [--named-only on|off]"
 
 // setNode changes a node's optional cap and what the owner keeps back from
 // its capacity (issue #731).
@@ -234,14 +243,25 @@ func (o *owner) setNode(ctx context.Context, name string, args []string) error {
 	limit := fs.String("max", "", "an optional cap on the Dispatches it runs at once, 1 to 64, or none")
 	cpu := fs.String("reserve-cpu", "", "CPU kept back for what else runs on it: cores (1) or millicores (500m)")
 	memory := fs.String("reserve-memory", "", "memory kept back for what else runs on it: bytes, or 2Gi, 512Mi")
+	namedOnly := fs.String("named-only", "", "on: it takes only Tasks that name it; off: any work it fits")
 
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || (*limit == "" && *cpu == "" && *memory == "") {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 ||
+		(*limit == "" && *cpu == "" && *memory == "" && *namedOnly == "") {
 		return fmt.Errorf("%w: %s", ErrUsage, setNodeUsage)
 	}
 
 	// Every part is read before anything is written: one that cannot be read
 	// changes nothing (PR #759).
 	var change orchestration.NodeChange
+
+	switch *namedOnly {
+	case "":
+	case "on", "off":
+		on := *namedOnly == "on"
+		change.NamedOnly = &on
+	default:
+		return fmt.Errorf("%w: --named-only is on or off", ErrUsage)
+	}
 
 	if *limit != "" {
 		limitN := 0
@@ -287,8 +307,13 @@ func (o *owner) setNode(ctx context.Context, name string, args []string) error {
 
 // nodeRoom says a node's cap, reserve and allocatable in one line.
 func nodeRoom(n orchestration.Node) string {
-	return fmt.Sprintf("cap %s, reserved %s, allocatable %s", nodeCap(n), resources(n.Reserved),
+	line := fmt.Sprintf("cap %s, reserved %s, allocatable %s", nodeCap(n), resources(n.Reserved),
 		resources(n.Allocatable))
+	if n.NamedOnly {
+		line += ", takes only Tasks that name it"
+	}
+
+	return line
 }
 
 // nodeCap is a node's optional cap, "-" for none.

@@ -70,6 +70,16 @@ type accounts struct {
 	// link it cleared once a call worked.
 	appeals      map[string]string
 	appealClears []string
+	// clock, when given, is the time rests are read against; the wall clock otherwise.
+	clock func() time.Time
+}
+
+func (a *accounts) now() time.Time {
+	if a.clock != nil {
+		return a.clock()
+	}
+
+	return time.Now()
 }
 
 // Appeal records the link Google gave to appeal a suspended account (issue #1841).
@@ -164,7 +174,7 @@ func (a *accounts) Token(ctx context.Context, _, _ string, skip ...string) (mode
 			continue
 		}
 
-		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling && !a.paidOnly(ctx, id) {
+		if until := a.cooled[id]; until.After(a.now()) && !a.keepCooling && !a.paidOnly(ctx, id) {
 			if free.Until.IsZero() || until.Before(free.Until) {
 				free = modelgateway.Rest{Until: until, Code: a.codes[id], Reason: a.reasons[id]}
 			}
@@ -230,7 +240,7 @@ func (a *accounts) FirstFree(
 		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
 			rest = modelReset(id)
 		}
-		if !rest.Until.After(time.Now()) || a.keepCooling || a.none {
+		if !rest.Until.After(a.now()) || a.keepCooling || a.none {
 			return modelgateway.Rest{}, nil
 		}
 		if first.Until.IsZero() || rest.Until.Before(first.Until) {
@@ -261,7 +271,7 @@ func (a *accounts) CoolDown(
 
 	a.cooling, a.code, a.reason = until, code, reason
 	a.cooled[id], a.codes[id], a.reasons[id] = until, code, reason
-	a.waits[id] = append(a.waits[id], time.Until(until).Round(time.Second))
+	a.waits[id] = append(a.waits[id], until.Sub(a.now()).Round(time.Second))
 
 	return nil
 }
@@ -280,7 +290,7 @@ func (a *accounts) Quota(_ context.Context, id string) (map[string]float64, erro
 }
 
 // NoteAnswer keeps the 5-hour window an answer's headers named, by account.
-func (a *accounts) NoteAnswer(runtime, id string, h http.Header) {
+func (a *accounts) NoteAnswer(_ context.Context, runtime, id string, h http.Header) {
 	if a.onAnswer != nil {
 		a.onAnswer()
 	}
@@ -354,7 +364,6 @@ func (a *accounts) codeOf(id string) modelgateway.CoolingCode {
 	return a.codes[id]
 }
 
-// waited returns how long each cooldown of an account was, in order.
 // refreshCount is how many times an account's sign-in was refreshed.
 func (a *accounts) refreshCount() int {
 	a.mu.Lock()
@@ -363,6 +372,7 @@ func (a *accounts) refreshCount() int {
 	return a.refreshes
 }
 
+// waited returns how long each cooldown of an account was, in order.
 func (a *accounts) waited(id string) []time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -414,11 +424,19 @@ func newCodexGatewayWithConfig(
 ) chatGateway {
 	t.Helper()
 
+	return newCodexGatewayWithClock(t, backend, platform.SystemClock{}, cfg, fallbacks...)
+}
+
+func newCodexGatewayWithClock(
+	t *testing.T, backend *httptest.Server, clock platform.Clock, cfg modelgateway.Config, fallbacks ...*httptest.Server,
+) chatGateway {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	orch := orchestration.New(db, clock, platform.NewID)
 	model := "name: sol\ntargets:\n  - {provider: codex-subscription, model: gpt-6.1-sol}\n"
 
 	for i, p := range fallbacks {
@@ -429,7 +447,7 @@ func newCodexGatewayWithConfig(
 		model += fmt.Sprintf("  - {provider: p%d, model: up}\n", i)
 	}
 
-	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
+	svc := modelgateway.New(db, clock, platform.NewID,
 		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
 			p, err := orch.Profiles().GetProvider(ctx, name)
 			if err != nil {

@@ -323,7 +323,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				until = s.restKeyed(id, key, f)
 			}
 
-			attempt.Result, attempt.Detail, attempt.transient, attempt.unset = string(f.Code), f.Detail, f.transient, f.unset
+			attempt.Result, attempt.Detail, attempt.transient, attempt.unset, attempt.account =
+				string(f.Code), f.Detail, f.transient, f.unset, f.account
 			if !until.IsZero() {
 				attempt.Until = until.UTC().Format(time.RFC3339)
 			}
@@ -354,6 +355,20 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 		items := s.inWindow(res, p.Name, b.Name, sq.Label, req, &st.report.dropped)
 		if f := res.Failed; f != nil && len(items) == 0 {
+			// The search itself was stopped while reading results (e.g. a yt-dlp video read after web discovery):
+			// do not rest the backend or ask further backends with a done context (issue #1683).
+			if ctx.Err() != nil {
+				if !f.resting {
+					f = &SourceError{
+						Code: CodeTimeout, Detail: "the search was stopped before this source answered", transient: true,
+					}
+				}
+
+				skip(f)
+
+				break
+			}
+
 			if f.resting {
 				skip(f)
 
@@ -367,7 +382,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				until = s.restKeyed(id, key, f)
 			}
 
-			attempt.Result, attempt.Detail, attempt.unset = string(f.Code), joinDetail(res.Detail, f.Detail), f.unset
+			attempt.Result, attempt.Detail, attempt.transient, attempt.unset, attempt.account =
+				string(f.Code), joinDetail(res.Detail, f.Detail), f.transient, f.unset, f.account
 			if !until.IsZero() {
 				attempt.Until = until.UTC().Format(time.RFC3339)
 			}

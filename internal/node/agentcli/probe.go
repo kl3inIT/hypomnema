@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -58,11 +59,23 @@ func probeEnv(dir string) []string {
 		// agy's updater off, as Orca launches it (antigravity-usage-command.ts, ANTIGRAVITY_PROBE_ENV).
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true"}
 
-	for variable, sub := range map[string]string{
+	folders := map[string]string{
 		"HOME": "home", "TMPDIR": "tmp", "XDG_CONFIG_HOME": "config", "XDG_DATA_HOME": "data",
 		"XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache", "PI_CODING_AGENT_DIR": "omp", "CODEX_HOME": "codex",
 		"CLAUDE_CONFIG_DIR": "claude",
-	} {
+	}
+
+	// A Windows program finds its home, temp and app data by these, not by HOME and XDG's (os.UserHomeDir,
+	// os.TempDir and os.UserConfigDir read them; os/exec adds SYSTEMROOT itself).
+	if runtime.GOOS == "windows" {
+		for variable, sub := range map[string]string{
+			"USERPROFILE": "home", "TEMP": "tmp", "TMP": "tmp", "APPDATA": "config", "LOCALAPPDATA": "data",
+		} {
+			folders[variable] = sub
+		}
+	}
+
+	for variable, sub := range folders {
 		folder := filepath.Join(dir, sub)
 		_ = os.MkdirAll(folder, 0o700)
 		env = append(env, variable+"="+folder)

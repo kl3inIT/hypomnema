@@ -23,8 +23,9 @@ import (
 // limits and word rules are adapted from OpenMausBot under the Apache License 2.0 (third_party/openmausbot/NOTICE).
 // Both read the index the chat_search migration keeps.
 //
-// A Bot reads only its own chats with the owner: its main chat, its Inbox items' chats and its other chats, never a
-// Routine's, a Lark chat or another Bot's (ListOwnerChatsOfBot). A Lark chat, where people other than the owner may
+// A Bot reads its own chats with the owner: its main chat, its Inbox items' chats and its other chats, never a
+// Routine's, a Lark chat or another Bot's (ListOwnerChatsOfBot). Its main chat's search and scroll also read the work
+// chats where other Bots asked it (ListConsultChatsOfBot, issue #2454); the recall never does. A Lark chat, where people other than the owner may
 // read the answer, a group's or a person's direct one, searches only itself and recalls nothing, as OpenMausBot never
 // pulls a private chat into a room (recall.ts recallRooms).
 
@@ -171,8 +172,10 @@ func (sc searchScope) ids() (string, error) {
 }
 
 // scopeOf is what chatID's Bot searches from it: its chats with the owner and chatID itself, or only chatID when it
-// is a Lark chat. lark says it is one, and routine that it is a Routine's.
-func scopeOf(ctx context.Context, q *store.Queries, chatID string) (sc searchScope, routine, lark bool, err error) {
+// is a Lark chat. lark says it is one, and routine that it is a Routine's. With consults, the main chat also
+// searches the work chats that answer other Bots' questions to its Bot (issue #2454); a recall never does.
+func scopeOf(ctx context.Context, q *store.Queries, chatID string, consults bool,
+) (sc searchScope, routine, lark bool, err error) {
 	chat, err := q.GetChat(ctx, chatID)
 	if err != nil {
 		return nil, false, false, notFound(err, "chat", chatID)
@@ -193,8 +196,12 @@ func scopeOf(ctx context.Context, q *store.Queries, chatID string) (sc searchSco
 		return nil, false, false, fmt.Errorf("listing the chats of bot %s: %w", chat.BotID, err)
 	}
 
+	isMain := false
+
 	for _, r := range rows {
 		if r.ID == chatID {
+			isMain = r.Main != 0
+
 			continue
 		}
 
@@ -205,6 +212,17 @@ func scopeOf(ctx context.Context, q *store.Queries, chatID string) (sc searchSco
 			sc[r.ID] = fmt.Sprintf("chat %q", r.Title)
 		default:
 			sc[r.ID] = "an earlier chat"
+		}
+	}
+
+	if consults && isMain {
+		work, err := q.ListConsultChatsOfBot(ctx, chat.BotID)
+		if err != nil {
+			return nil, false, false, fmt.Errorf("listing the work chats of bot %s: %w", chat.BotID, err)
+		}
+
+		for _, w := range work {
+			sc[w.ID] = "a chat that answered another Bot's question"
 		}
 	}
 
@@ -225,7 +243,7 @@ func (s *Service) SearchChats(ctx context.Context, chatID, query string, limit i
 
 	q := s.read()
 
-	sc, _, _, err := scopeOf(ctx, q, chatID)
+	sc, _, _, err := scopeOf(ctx, q, chatID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +292,7 @@ func (s *Service) ChatAround(ctx context.Context, chatID, chat string, around in
 	window = min(window, ChatWindowMax)
 	q := s.read()
 
-	sc, _, _, err := scopeOf(ctx, q, chatID)
+	sc, _, _, err := scopeOf(ctx, q, chatID, true)
 	if err != nil {
 		return ChatWindow{}, err
 	}
@@ -323,10 +341,12 @@ func (s *Service) ChatAround(ctx context.Context, chatID, chat string, around in
 			text = cutRunes(text, limit)
 		}
 
-		w.Lines = append(w.Lines, ChatLine{
-			Seq: r.Seq, At: millis(r.CreatedAt),
-			Speaker: speakerOf(r.Role, r.SenderID.Valid, r.SenderName.String, r.Recall.Valid), Text: text,
-		})
+		speaker := speakerOf(r.Role, r.SenderID.Valid, r.SenderName.String, r.Recall.Valid)
+		if asker, ok := askerOf(r.Role, r.Text); ok && !r.Recall.Valid {
+			speaker = asker
+		}
+
+		w.Lines = append(w.Lines, ChatLine{Seq: r.Seq, At: millis(r.CreatedAt), Speaker: speaker, Text: text})
 	}
 
 	return w, nil
@@ -345,7 +365,7 @@ func (s *Service) Recall(ctx context.Context, chatID, message string) (string, e
 
 	q := s.read()
 
-	sc, routine, lark, err := scopeOf(ctx, q, chatID)
+	sc, routine, lark, err := scopeOf(ctx, q, chatID, false)
 	if err != nil || routine || lark {
 		return "", err
 	}
@@ -444,6 +464,23 @@ func cleanPassage(text string) string {
 	}
 
 	return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return l == "" }), " … ")
+}
+
+// askerOf says who wrote a work chat's question line, which the control plane only delivers: the asking Bot, by the
+// name questionText put in its tag, so that a scroll never shows another Bot's words as the control plane's.
+func askerOf(role, text string) (string, bool) {
+	const open = `<bot_question from="`
+
+	if role != string(ChatSystem) || !strings.HasPrefix(text, open) {
+		return "", false
+	}
+
+	name, _, ok := strings.Cut(text[len(open):], `">`)
+	if !ok || name == "" {
+		return "another Bot (a question put to you)", true
+	}
+
+	return "the Bot " + name + " that asked", true
 }
 
 // speakerOf is who wrote a row, as the Bot reads it: the owner, a person by name, the Bot itself.

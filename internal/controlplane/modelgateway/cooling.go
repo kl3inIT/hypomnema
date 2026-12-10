@@ -105,7 +105,7 @@ func (s *Server) coolingResponse(
 		record.Error = accountsCoolingMessage
 	}
 
-	return accountCoolingResponse(route, c.first, c.code, now)
+	return accountCoolingResponse(ctx, route, c.first, c.code, now)
 }
 
 // recordModelCooling writes when a model is free again on a route, which the scheduler reads to hold back work on it
@@ -131,11 +131,13 @@ func (s *Server) recordModelCooling(ctx context.Context, route, model string, un
 // Retry-After) and why the first account free again rests (cooling_code, issue #1305), said in its message too, so a
 // client's log says it, as LiteLLM's RouterRateLimitError names its cause in its type and message
 // (litellm/types/router.py:1273-1303).
-func accountCoolingResponse(route string, until time.Time, code CoolingCode, now time.Time) *http.Response {
+func accountCoolingResponse(
+	ctx context.Context, route string, until time.Time, code CoolingCode, now time.Time,
+) *http.Response {
 	kind, envelope := "rate_limit_error", ""
 	if route == "/v1/messages" || route == "/v1/messages/count_tokens" {
 		envelope = "error"
-	} else if route == "/v1/responses" && until.Sub(now) > codexWaitsUpTo {
+	} else if route == "/v1/responses" && until.Sub(now) > codexWaitsUpToFor(ctx) {
 		kind = "usage_limit_reached"
 	}
 	var body struct {

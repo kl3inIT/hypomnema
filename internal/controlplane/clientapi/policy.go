@@ -92,6 +92,7 @@ var policies = map[string]policy{
 	"SetAlertingSource":         {scope: scopeOwner},
 	"ListAlertingFindings":      {scope: scopeOwner},
 	"CreateNode":                {scope: scopeOwner},
+	"CreateNodeToken":           {scope: scopeOwner},
 	"ListMachineProviders":      {scope: scopeOwner},
 	"UpdateNode":                {scope: scopeOwner},
 	"OpenNodeTerminal":          {scope: scopeOwner},
@@ -199,6 +200,13 @@ var policies = map[string]policy{
 	"AddWhatsAppChannelPerson":    {scope: scopeOwner},
 	"RemoveWhatsAppChannelPerson": {scope: scopeOwner},
 	"SetWhatsAppChannelGroup":     {scope: scopeOwner},
+	"ListZaloChannels":            {scope: scopeOwner},
+	"GetZaloChannel":              {scope: scopeOwner},
+	"PutZaloChannel":              {scope: scopeOwner},
+	"DeleteZaloChannel":           {scope: scopeOwner},
+	"AddZaloChannelPerson":        {scope: scopeOwner},
+	"RemoveZaloChannelPerson":     {scope: scopeOwner},
+	"SetZaloChannelGroup":         {scope: scopeOwner},
 	"PatchIntegrationConnection":  {scope: scopeOwner},
 	"ListConnectionActions":       {scope: scopeOwner},
 	"CheckIntegrationConnection":  {scope: scopeOwner},
@@ -271,6 +279,7 @@ var policies = map[string]policy{
 	"GetGatewayUsage":           {scope: scopeOwner},
 	"ListGatewayRequests":       {scope: scopeOwner},
 	"ListGatewayUsageTasks":     {scope: scopeOwner},
+	"GetGatewayTokenAccounting": {scope: scopeOwner},
 	"ListGatewayBreakers":       {scope: scopeOwner},
 	"ResetGatewayBreakers":      {scope: scopeOwner},
 	"CreateGatewayKey":          {scope: scopeOwner},
@@ -300,13 +309,9 @@ var policies = map[string]policy{
 	"SetBotMemory":       {scope: scopeOwner},
 	"SetBotRepos":        {scope: scopeOwner},
 	// Look around (issue #1811) is read as the Bot is; only the owner changes it or looks by hand.
-	"GetBotLookAround": {},
-	"SetBotLookAround": {scope: scopeOwner},
-	"StartBotLook":     {scope: scopeOwner},
-	// A Bot's versions (issue #1336) are read as the Bot is; a restore is a save, the owner's or the main Bot's
-	// from its chat, as PutBot.
-	"ListBotVersions":     {},
-	"RestoreBotVersion":   {},
+	"GetBotLookAround":    {},
+	"SetBotLookAround":    {scope: scopeOwner},
+	"StartBotLook":        {scope: scopeOwner},
 	"ListProfiles":        {},
 	"GetProfile":          {},
 	"ListProfileVersions": {},
@@ -337,6 +342,7 @@ var policies = map[string]policy{
 	// Hiding a model changes what the owner's pickers and every key's GET /v1/models list (issue #1401).
 	"HideProviderModel": {scope: scopeOwner},
 	"ShowProviderModel": {scope: scopeOwner},
+	"SetProviderFree":   {scope: scopeOwner},
 	"ListModels":        {},
 	"ListTools":         {},
 	// Artifacts (issue #402): every token reads them, a Bot's only its own chat's; only a Bot's shows one, and
@@ -435,6 +441,19 @@ var policies = map[string]policy{
 	"ListAudioVoices":  {},
 	"AddAudioKey":      {scope: scopeOwner},
 	"RemoveAudioKey":   {scope: scopeOwner},
+	// Videos made from a prompt (issue #2474): any token asks for one and reads it, a Bot's above all, as an image;
+	// a request waits for the provider to take it, and a video is played as long as it is watched. Every token reads
+	// the providers; only the owner changes them.
+	"GenerateVideo":                {long: true},
+	"GetVideoGeneration":           {},
+	"ReadVideoGenerationFile":      {long: true},
+	"ReadVideoGenerationThumbnail": {},
+	"GetVideoProviders":            {},
+	"SetVideoProvider":             {scope: scopeOwner},
+	"SetVideoModel":                {scope: scopeOwner},
+	"SetVideoOrder":                {scope: scopeOwner},
+	"AddVideoKey":                  {scope: scopeOwner},
+	"RemoveVideoKey":               {scope: scopeOwner},
 	// Meetings (issue #721): every token reads them, as it reads the rest; only the owner uploads, deletes or changes
 	// one. An upload carries up to 128 MB and a recording is played as long as it is listened to.
 	"ListMeetings":          {},

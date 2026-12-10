@@ -46,7 +46,7 @@ control plane's model gateway with its Dispatch's key, as Codex, omp and opencod
 ## Consequences
 
 - A node holds no Claude credential: a worker that is tricked can send away only its Dispatch's key, which works for
-  the Dispatch's model alone and is revoked when the Dispatch settles.
+  the Dispatch's model alone (widened to every gateway model in issue #2400) and is revoked when the Dispatch settles.
 - The starting profiles `implementer`, `reviewer` and `explorer` name no provider; on a new install they wait with
   `needs_gateway` until the owner points them at a provider of kind `model_gateway`.
 - A Conversation begun under a node's Claude account before this change does not go on; its Task waits with

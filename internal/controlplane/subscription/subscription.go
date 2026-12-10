@@ -139,6 +139,10 @@ type Attempt struct {
 	UserCode string
 	// Paste says Complete needs the address the browser ended on.
 	Paste bool
+	// Notice and NoticeURL carry an optional vendor terms notice shown to the
+	// owner before signing in (e.g. Google Unpaid Services Terms for Google AI Ultra).
+	Notice    string
+	NoticeURL string
 	// ExpiresIn is how long the vendor keeps the attempt open.
 	ExpiresIn time.Duration
 
@@ -194,6 +198,9 @@ type Accounts interface {
 	EndUsageCooldown(
 		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
 	) (orchestration.EndedCooldown, error)
+	AccountUsableAgain(
+		ctx context.Context, runtime, id string, readAt time.Time, serves func(upstream string) bool,
+	) (orchestration.EndedCooldown, error)
 }
 
 // State says whether an account's tokens can be used.
@@ -246,9 +253,14 @@ type Service struct {
 	limitsMu sync.Mutex
 	// limitHistory is set before the service starts serving requests.
 	limitHistory *limitHistory
-	// pins is the account each conversation is on (rank.go); pinsMu guards it.
-	pins   map[string]pin
-	pinsMu sync.Mutex
+	// pins is the account each conversation is on, prefixes the account each prefix digest was served on, and
+	// pinsPruned when both were last pruned (rank.go, pins.go); pinsMu guards them.
+	pins       map[string]pin
+	prefixes   map[string]pin
+	pinsPruned time.Time
+	pinsMu     sync.Mutex
+	// pinQueue, set before the service serves requests (StartPins), takes the pins to store.
+	pinQueue chan<- StoredPin
 	// served is the last reading of the models each account is served (served.go); servedMu guards it.
 	served   map[string]servedReading
 	servedMu sync.Mutex
@@ -292,7 +304,8 @@ func New(
 	s := &Service{
 		accounts: accounts, vault: v, clock: clock, logger: logger, vendors: map[string]Vendor{}, after: time.After,
 		rr: map[string]int{}, left: map[string]quotaReading{}, limits: map[string]limitsEntry{}, pins: map[string]pin{},
-		served: map[string]servedReading{}, servedWait: servedWait, firstGood: map[string]servedView{},
+		prefixes: map[string]pin{}, served: map[string]servedReading{}, servedWait: servedWait,
+		firstGood: map[string]servedView{},
 	}
 	for _, vendor := range vendors {
 		s.vendors[vendor.Runtime()] = vendor
@@ -450,8 +463,8 @@ func (s *Service) save(ctx context.Context, runtime string, login Login, label s
 }
 
 // List returns every account, those logged in here with the state of their
-// tokens. The accounts' secrets are read in one batch (issue #1582). Within a request that reads them once
-// (WithAccountsRead), the first List's answer is given again.
+// tokens. The accounts' secrets are read in one batch (issue #1582). Within a request using WithAccountsRead,
+// the last List's answer is reused unless a list of models was read since.
 func (s *Service) List(ctx context.Context) ([]Account, error) {
 	if once, ok := ctx.Value(accountsReadKey{}).(*accountsRead); ok && once != nil {
 		return once.get(ctx, s.listsRead.Load(), s.list)
@@ -605,9 +618,10 @@ func (s *Service) Refresh(ctx context.Context, id string) (Account, error) {
 // about to end is refreshed first. (omp `select.ts`/`affinity.ts`, 9router-go
 // `session_affinity.go`, CLIProxyAPI `selector.go`.) An account in reserve,
 // one whose last reading says a tenth of its quota or less is left, comes
-// after the others in that order, a session's home too: it serves only when
-// no other can (omp `select.ts`, where a reserve evicts a session's account
-// while a sibling is outside it, and `rank.ts` inReserve).
+// after the others in that order: it serves a new conversation only when no
+// other can (omp `rank.ts` inReserve). A warm conversation of another runtime
+// than Claude leaves its account in reserve too (omp `select.ts`); a Claude
+// one stays (rank.go, issue #2547).
 func (s *Service) Token(ctx context.Context, runtime, session string, skip ...string) (Token, error) {
 	accounts, err := s.List(ctx)
 	if err != nil {
@@ -733,7 +747,17 @@ func (s *Service) tokenAmong(
 
 	// A warm conversation keeps its account; otherwise the accounts are ranked
 	// by their windows, the reserve last (rank.go).
-	ordered = s.rank(runtime, model, session, ordered, now)
+	prefix := prefixOf(ctx)
+	ordered, picked := s.rank(runtime, model, session, prefix, ordered, now)
+
+	// passed is why the conversation's own account was passed over, when it was (issue #2547).
+	var passed string
+
+	leave := func(a Account, why string) {
+		if a.ID == picked.home && passed == "" {
+			passed = why
+		}
+	}
 
 	var (
 		free         *time.Time
@@ -748,13 +772,15 @@ func (s *Service) tokenAmong(
 	}
 
 	for _, a := range ordered {
-
 		if slices.Contains(skip, a.ID) {
+			leave(a, choseRefusal)
+
 			continue
 		}
 
 		if until := restOf(ctx, a); until != nil {
 			rests(until, a.CoolingCode, a.CoolingReason)
+			leave(a, restReason(a.CoolingCode))
 
 			continue
 		}
@@ -766,6 +792,7 @@ func (s *Service) tokenAmong(
 			if window, ok := s.antigravityExhaustedWindow(a.ID, model, now); ok {
 				until := window.ResetsAt
 				rests(&until, usageLimitCode, exhaustedWindowReason(window.Name))
+				leave(a, choseUsedUp)
 
 				continue
 			}
@@ -781,6 +808,7 @@ func (s *Service) tokenAmong(
 			fresh, ok := s.stillServes(ctx, a, model)
 			if until := restOf(ctx, fresh); ok && until != nil {
 				rests(until, fresh.CoolingCode, fresh.CoolingReason)
+				leave(a, restReason(fresh.CoolingCode))
 
 				ok = false
 			}
@@ -793,12 +821,15 @@ func (s *Service) tokenAmong(
 		}
 
 		if !recheck() {
+			leave(a, choseHomeGone)
+
 			continue
 		}
 
 		// An account Google wants verified rests until its next try (issue #822).
 		if v := a.Verification; v != nil && v.RetryAt.After(now) {
 			rests(&v.RetryAt, verificationCode, v.Message)
+			leave(a, choseHomeGone)
 
 			continue
 		}
@@ -808,22 +839,28 @@ func (s *Service) tokenAmong(
 			var verify *VerificationError
 			if !errors.As(err, &verify) {
 				if s.skipFailedToken(ctx, a, a.secretVersion, err) {
+					leave(a, choseHomeGone)
+
 					continue
 				}
 				return Token{}, err
 			}
 
 			rests(&verify.RetryAt, verificationCode, verify.Message)
+			leave(a, choseHomeGone)
 
 			continue
 		}
 
 		// The refresh waited on the vendor: the last check before the token is given.
 		if !recheck() {
+			leave(a, choseHomeGone)
+
 			continue
 		}
 
-		s.keepPin(runtime, session, a.ID, now)
+		s.keepPin(runtime, session, prefix, a.ID, now)
+		s.logChoice(ctx, runtime, session, a.ID, picked, passed)
 
 		return token, nil
 	}

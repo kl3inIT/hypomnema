@@ -152,10 +152,10 @@ function ModelButton({
     >
       <ComboboxTrigger
         aria-label={`Model: ${name}`}
-        render={<Button type="button" variant="ghost" size="sm" />}
+        render={<Button type="button" variant="ghost" size="sm" shrink />}
       >
         {model && <ModelMark name={model} className="size-3.5" />}
-        <span className="max-w-32 truncate sm:max-w-48">{name}</span>
+        <span className="max-w-32 min-w-0 truncate sm:max-w-48">{name}</span>
       </ComboboxTrigger>
       <ComboboxContent side="top" align="end" width="list">
         <ComboboxInput
@@ -224,10 +224,18 @@ function EffortButton({
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
-        render={<Button type="button" variant="ghost" size="sm" aria-label={`Effort: ${label}`} />}
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Effort: ${label}`}
+            title={`Effort: ${label}`}
+          />
+        }
       >
         <Gauge />
-        {label}
+        <span className="sr-only sm:not-sr-only">{label}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" width="content">
         <DropdownMenuGroup>

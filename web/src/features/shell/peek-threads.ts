@@ -10,12 +10,14 @@ export const PEEK_LIMIT = 3
 
 const newest = (a: Chat, b: Chat) => Date.parse(b.updated_at) - Date.parse(a.updated_at)
 
-// peekThreads selects the Bot's main chat plus up to PEEK_LIMIT recent secondary chats (skipping routine runs and
-// external channel threads), always including the currently open thread if it belongs to the Bot.
+// peekThreads selects the Bot's main chat plus up to PEEK_LIMIT recent secondary chats (skipping routine runs, external
+// channel threads and work chats, which answer another Bot's question: issue #2250), always including the currently open thread if it belongs to the Bot.
 export function peekThreads(row: Pick<BotRow, "mainChat" | "chats">, current?: string): Chat[] {
   const main = opensTo(row.mainChat, row.chats)
   const mainChat = main ? row.chats.find((c) => c.id === main) : undefined
-  const others = row.chats.filter((c) => c.id !== main && !c.routine && !c.channel).sort(newest)
+  const others = row.chats
+    .filter((c) => c.id !== main && !c.routine && !c.channel && !c.work)
+    .sort(newest)
 
   return [
     ...(mainChat ? [mainChat] : []),

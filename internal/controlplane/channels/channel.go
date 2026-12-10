@@ -56,6 +56,20 @@ type Capabilities struct {
 	// maps a plain-text reply to its one-based option
 	// (src/agents/harness/user-input-bridge.ts:341-356) (issue #2153).
 	TextChoices bool
+	// Unlisted says the service cannot list the groups the account is in, as
+	// Zalo's Bot API cannot (issue #2267; MemoryOS MEM-285): a group is put
+	// on the owner's list, off, when someone first names the account there,
+	// and stays until the owner removes the Channel.
+	Unlisted bool
+	// Unquoted says the service tells no message a reply quotes, as Zalo's
+	// Bot API does not (MemoryOS MEM-263, "Zalo has no reply"): a question
+	// could not be answered there, so none is sent through it.
+	Unquoted bool
+	// SenderIDs says the service names a person by an id its app does not
+	// show, as Zalo does: a person refused in a direct chat is told their id,
+	// for the owner to add them or to name himself, as OpenClaw's Zalo tells
+	// one it pairs ("Your Zalo user id", extensions/zalo/src/monitor.ts).
+	SenderIDs bool
 }
 
 // Conn is what a Channel does at its service as its account, once open.
@@ -92,6 +106,14 @@ type Conn interface {
 	NameOf(ctx context.Context, personID string) (string, error)
 }
 
+// Closer is a Conn that can be closed: once its Channel is removed, it stops
+// taking what its service sends, so that a Channel set up again with the
+// same name opens a new connection. A Conn that is not one (Lark's SDK
+// cannot close one) stays until the process ends.
+type Closer interface {
+	Close(ctx context.Context)
+}
+
 // Recorder is a Conn that reads a voice message's recording (issue #723):
 // at most limit bytes, or an error.
 type Recorder interface {
@@ -112,6 +134,18 @@ type File struct {
 // #829): at most limit bytes of one, or an error.
 type Downloader interface {
 	Download(ctx context.Context, messageID string, f File, limit int64) ([]byte, error)
+}
+
+// Quoter is a Conn that reads a message another one replies to when the
+// service's event did not carry its text (Lark's ParentId, issue #2476).
+type Quoter interface {
+	Quoted(ctx context.Context, messageID string) (sender, text string, err error)
+}
+
+// GroupMembers is a Conn that reads who is in a group now, as every id the
+// service names each participant by (issue #2283).
+type GroupMembers interface {
+	GroupMembers(ctx context.Context, chatID string) ([]string, error)
 }
 
 // Reply is a reply being written. Its text is replaced as more is written,
@@ -160,9 +194,12 @@ type Message struct {
 	// Voice is the service's key of a voice message's recording, which the
 	// Conn reads as a Recorder; empty for any other message (issue #723).
 	Voice string
-	// Sender is the sender's id; FromPerson says a person sent it, not an
-	// app.
+	// Sender is the sender's id; SenderIDs holds any alternate ids the service
+	// also gave for the sender (such as WhatsApp's LID beside a phone number),
+	// matched when checking group membership (issue #2283). FromPerson says a
+	// person sent it, not an app.
 	Sender     string
+	SenderIDs  []string
 	FromPerson bool
 	// SenderOrg and Org are the organization of the sender and of the
 	// account (MemoryOS, ChannelFeatures).
@@ -170,11 +207,14 @@ type Message struct {
 	Org       string
 	// ReplyTo is the message this one replies to, when it is a reply;
 	// ReplyToSender who sent that one, when the service says (WhatsApp's
-	// quoted participant). A reply to the account is a mention of it (issue
-	// #2153; OpenClaw docs/channels/whatsapp.md:316, Hermes
-	// whatsapp_common.py:224-226).
+	// quoted participant), and ReplyToText its text when the service gives
+	// it (WhatsApp's QuotedMessage, Lark's parent message; issue #2476,
+	// Hermes MessageEvent.reply_to_text). A reply to the account is a
+	// mention of it (issue #2153; OpenClaw docs/channels/whatsapp.md:316,
+	// Hermes whatsapp_common.py:224-226).
 	ReplyTo       string
 	ReplyToSender string
+	ReplyToText   string
 	// Mentions are the people and accounts the message mentions; Text holds
 	// each as its Key.
 	Mentions []Mention

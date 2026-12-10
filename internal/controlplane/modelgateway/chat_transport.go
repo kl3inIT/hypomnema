@@ -20,8 +20,13 @@ func (e *chatTransportError) Unwrap() error { return e.error }
 
 // doChatHTTP classifies errors at the provider HTTP boundary, where request
 // building, credential lookup and response conversion cannot produce them.
+// It also strips the gateway-internal clientBodyHeader so an external provider
+// cannot spoof a gateway-rewritten refusal body (issue #1671).
 func doChatHTTP(client *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req)
+	if resp != nil {
+		resp.Header.Del(clientBodyHeader)
+	}
 	if err == nil || resp != nil || req.Context().Err() != nil {
 		return resp, err
 	}

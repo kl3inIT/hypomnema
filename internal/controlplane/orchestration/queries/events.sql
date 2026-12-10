@@ -31,12 +31,14 @@ FROM runs r
 WHERE r.status = 'open' AND r.id IN (sqlc.slice('run_ids'));
 
 -- name: PullRequestEscalationOf :one
--- Whether the pull request a Dispatch reported was already settled (issue #1053): it has an escalation of kind
--- pull_request, the last of them not a reopening (issue #1802: a reopened pull request is followed again).
+-- Whether the pull request at url a Dispatch reported was already settled (issue #1053): it has an escalation of kind
+-- pull_request, the last of them not a reopening (issue #1802: a reopened pull request is followed again). With url
+-- '', any pull request of the Dispatch (a Dispatch may have several, issue #2278).
 SELECT CAST(coalesce((
     SELECT CASE WHEN json_extract(payload, '$.state') = 'reopened' THEN 0 ELSE 1 END FROM events
     WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation'
       AND json_extract(payload, '$.kind') = 'pull_request'
+      AND (CAST(@url AS TEXT) = '' OR lower(json_extract(payload, '$.pull_request')) = lower(CAST(@url AS TEXT)))
     ORDER BY seq DESC LIMIT 1), 0) AS INTEGER) AS n;
 
 -- name: ReviewEscalationOf :one
@@ -47,22 +49,39 @@ WHERE task_id = @task_id AND kind = 'escalation' AND json_extract(payload, '$.ki
   AND json_extract(payload, '$.head') = CAST(@head AS TEXT);
 
 -- name: PullRequestLookupOf :one
--- The pull request found on a Dispatch's Task's branch, and when it was first looked up (issue #1168).
-SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id;
+-- The pull request found for a Dispatch, the one read last when it has several (issue #2278), else the row of its
+-- branch's lookup that found none, with when it was first looked up (issue #1168).
+SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id
+ORDER BY url <> '' DESC, coalesce(read_at, 0) DESC, url LIMIT 1;
+
+-- name: PullRequestLookupsOf :many
+-- The pull requests found for a Dispatch (issue #2278).
+SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id AND url <> '' ORDER BY since, url;
+
+-- name: PullRequestLookupAt :one
+-- The lookup row of a Dispatch's pull request at url.
+SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id AND url = @url;
 
 -- name: NotePullRequestLookup :exec
--- Keeps what a lookup found: since stays the first lookup's time, and a found pull request is not forgotten by a
--- later lookup that found none (issue #1168).
-INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (@dispatch_id, @url, @now)
-ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <> '';
+-- Keeps what a lookup found: since stays the Dispatch's first lookup's time, and a found pull request is not
+-- forgotten by a later lookup that found none (issue #1168): a row with url '' is kept only while none was found
+-- (ForgetEmptyPullRequestLookup removes it after one is).
+INSERT INTO pull_request_lookups (dispatch_id, url, since)
+SELECT @dispatch_id, @url,
+       coalesce((SELECT min(since) FROM pull_request_lookups WHERE dispatch_id = @dispatch_id), CAST(@now AS INTEGER))
+WHERE CAST(@url AS TEXT) <> '' OR NOT EXISTS (SELECT 1 FROM pull_request_lookups WHERE dispatch_id = @dispatch_id)
+ON CONFLICT (dispatch_id, url) DO NOTHING;
+
+-- name: ForgetEmptyPullRequestLookup :exec
+-- A pull request was found for the Dispatch: its row of a lookup that found none goes (issue #2278).
+DELETE FROM pull_request_lookups WHERE dispatch_id = @dispatch_id AND url = '';
 
 -- name: RecordPullRequestState :exec
--- Stores the last read state of a Dispatch's pull request (issue #1887). Keeps since on conflict and preserves
--- prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ''.
+-- Stores the last read state of a Dispatch's pull request at url (issues #1887, #2278). Keeps since on conflict and
+-- preserves prior checks/review_decision when a partial update (such as a GitHub App closed/merged webhook) passes ''.
 INSERT INTO pull_request_lookups (dispatch_id, url, since, state, checks, review_decision, read_at)
 VALUES (@dispatch_id, @url, @now, @state, @checks, @review_decision, @read_at)
-ON CONFLICT (dispatch_id) DO UPDATE SET
-    url = CASE WHEN excluded.url <> '' THEN excluded.url ELSE pull_request_lookups.url END,
+ON CONFLICT (dispatch_id, url) DO UPDATE SET
     state = excluded.state,
     checks = CASE WHEN excluded.checks <> '' THEN excluded.checks ELSE pull_request_lookups.checks END,
     review_decision = CASE WHEN excluded.checks <> '' THEN excluded.review_decision ELSE pull_request_lookups.review_decision END,
@@ -74,12 +93,14 @@ SELECT * FROM pull_request_lookups
 WHERE dispatch_id IN (sqlc.slice('dispatch_ids')) AND url <> '' AND state <> '';
 
 -- name: MergedCIWaits :many
--- The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
--- #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci
--- escalation of that Task for that commit. From the open Runs of the repository by runs_open_repo to their events by
--- events_run.
+-- The merged pull requests of a repository that open Runs wait on and whose CI on their base no wake-up has told yet
+-- (issue #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no
+-- merged_ci escalation of that Task for that commit. Its repository is the payload's (repo) when the pull request is
+-- in another repository of the Run's host (issue #2278), else the Run's. From the open Runs of the host by
+-- runs_open_repo to their events by events_run.
 SELECT r.repo_host, r.repo, e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
-WHERE r.status = 'open' AND r.repo_host = @repo_host AND lower(r.repo) = lower(@repo)
+WHERE r.status = 'open' AND r.repo_host = @repo_host
+  AND lower(coalesce(json_extract(e.payload, '$.repo'), r.repo)) = lower(@repo)
   AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
   AND json_extract(e.payload, '$.state') = 'merged'
   AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
@@ -140,18 +161,20 @@ SELECT d.id, d.result FROM dispatches d JOIN tasks t ON t.id = d.task_id
 WHERE t.run_id = @run_id AND d.result IS NOT NULL AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-';
 
 -- name: ListUnlookedReportDispatches :many
--- Non-reviewer Dispatches of open Runs with a repository whose report may name a pull request that has no
--- pull_request_lookups URL yet (issue #2128).
+-- Non-reviewer Dispatches of open Runs with a repository whose report names more pull requests than it has
+-- pull_request_lookups URLs (issues #2128, #2278).
 SELECT d.id AS dispatch_id, d.result, r.repo_host, r.repo
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
-LEFT JOIN pull_request_lookups l ON l.dispatch_id = d.id
 WHERE r.status = 'open'
   AND coalesce(r.repo, '') <> '' AND coalesce(r.repo_host, '') <> ''
   AND d.result IS NOT NULL
   AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
-  AND (l.dispatch_id IS NULL OR l.url = '');
+  AND CASE WHEN json_valid(d.result) THEN (
+        SELECT count(*) FROM json_each(d.result, '$.evidence') e
+        WHERE json_extract(e.value, '$.kind') IN ('pull_request', 'merge_request')) ELSE 0 END
+      > (SELECT count(*) FROM pull_request_lookups l WHERE l.dispatch_id = d.id AND l.url <> '');
 
 -- name: PullRequestLatestState :one
 -- What the Run's last pull_request escalation about a pull request said (issue #1802): merged, closed, reopened,

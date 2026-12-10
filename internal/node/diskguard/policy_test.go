@@ -68,14 +68,13 @@ func TestDiskSpaceInodeWatermark(t *testing.T) {
 }
 
 func TestCachesTrimTriggersAndBlocksOnLowInodes(t *testing.T) {
-	t.Parallel()
 	plentyBytes := int64(50 << 30)
 	lowInodes := uint64(50_000)
 	okInodes := uint64(300_000)
 
 	t.Run("low inodes triggers trim and reports blocked when still low", func(t *testing.T) {
-		t.Parallel()
 		home := t.TempDir()
+		isolateCacheEnv(t, home)
 		caches := Caches{
 			Policy:       DefaultPolicy(),
 			WorktreeRoot: home,
@@ -95,8 +94,8 @@ func TestCachesTrimTriggersAndBlocksOnLowInodes(t *testing.T) {
 	})
 
 	t.Run("inodes above floor does not trim or block", func(t *testing.T) {
-		t.Parallel()
 		home := t.TempDir()
+		isolateCacheEnv(t, home)
 		idleCalled := false
 		caches := Caches{
 			Policy:       DefaultPolicy(),

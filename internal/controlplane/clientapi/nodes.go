@@ -36,12 +36,26 @@ func (s *Server) CreateNode(ctx context.Context, req openapi.CreateNodeRequestOb
 		return nil, fmt.Errorf("%w: a region, a size or a device needs a provider", orchestration.ErrInvalid)
 	}
 
-	n, token, err := s.svc.AddNode(ctx, req.Body.Name, val(req.Body.MaxDispatches))
+	n, token, err := s.svc.AddNodeWith(ctx, orchestration.NewNode{
+		Name: req.Body.Name, MaxDispatches: val(req.Body.MaxDispatches), NamedOnly: val(req.Body.NamedOnly),
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	return openapi.CreateNode201JSONResponse{Node: toNode(n), Token: &token}, nil
+}
+
+// CreateNodeToken gives a node one more token, shown only here: a desktop app reinstalled on a computer pairs again
+// with the node of its name (issue #2363), as `hypomnema nodes token add` does on the server.
+func (s *Server) CreateNodeToken(ctx context.Context, req openapi.CreateNodeTokenRequestObject,
+) (openapi.CreateNodeTokenResponseObject, error) {
+	t, token, err := s.svc.AddNodeToken(ctx, req.NodeId, req.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.CreateNodeToken201JSONResponse{Id: t.ID, Name: t.Name, Token: token}, nil
 }
 
 // createMachine asks a provider for the node's machine. When the provider
@@ -55,7 +69,7 @@ func (s *Server) createMachine(ctx context.Context, provider string, body *opena
 
 	n, err := s.machines.Create(ctx, machines.NewMachine{
 		Name: body.Name, Provider: provider, Region: val(body.Region), Size: val(body.Size),
-		MaxDispatches: val(body.MaxDispatches), Device: string(val(body.Device)),
+		MaxDispatches: val(body.MaxDispatches), NamedOnly: val(body.NamedOnly), Device: string(val(body.Device)),
 	})
 	if err != nil && n.Machine == nil {
 		return nil, err
@@ -133,15 +147,17 @@ func (s *Server) ListMachineProviders(ctx context.Context, _ openapi.ListMachine
 	return openapi.ListMachineProviders200JSONResponse{Data: out}, nil
 }
 
-// UpdateNode renames a node, or changes its cap or its reserve (issue #731).
+// UpdateNode renames a node, or changes its cap, its reserve (issue #731) or whether it takes only Tasks that name it
+// (issue #2297).
 func (s *Server) UpdateNode(ctx context.Context, req openapi.UpdateNodeRequestObject,
 ) (openapi.UpdateNodeResponseObject, error) {
-	if req.Body.Name == nil && req.Body.MaxDispatches == nil && req.Body.Reserved == nil {
-		return nil, fmt.Errorf("%w: name a node's new name, cap or reserve", orchestration.ErrInvalid)
+	if req.Body.Name == nil && req.Body.MaxDispatches == nil && req.Body.Reserved == nil && req.Body.NamedOnly == nil {
+		return nil, fmt.Errorf("%w: name a node's new name, cap, reserve or named_only", orchestration.ErrInvalid)
 	}
 
 	// One change, checked whole before anything is written (PR #759).
-	change := orchestration.NodeChange{Name: req.Body.Name, MaxDispatches: req.Body.MaxDispatches}
+	change := orchestration.NodeChange{Name: req.Body.Name, MaxDispatches: req.Body.MaxDispatches,
+		NamedOnly: req.Body.NamedOnly}
 	if r := req.Body.Reserved; r != nil {
 		change.ReservedCPUMillis, change.ReservedMemoryBytes = &r.CpuMillis, &r.MemoryBytes
 	}

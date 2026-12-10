@@ -155,6 +155,26 @@ func TestAReadRunReadsMeetingsAndNothingThatWrites(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2250, review on #2252): one home for "what only reads". Every tool in consultTools is either
+// allowed by ReadRunAllows (excluding the Inbox's writes) or one of chat_search, web_search, web_fetch, so the two
+// lists cannot drift apart and a tool that writes cannot sneak into a work chat.
+func TestConsultToolsOnlyReadAndStayWithinReadRunAllows(t *testing.T) {
+	t.Parallel()
+
+	extra := []string{ToolChatSearch, ToolWebSearch, ToolWebFetch}
+	inboxWrites := []string{
+		ToolInboxAdd, ToolInboxUpdate, ToolInboxStart, ToolInboxRelease, ToolInboxDone, ToolInboxDrop, ToolInboxComment,
+	}
+
+	require.NotEmpty(t, consultTools)
+
+	for _, tool := range consultTools {
+		assert.NotContains(t, inboxWrites, tool, "a work chat changes no Inbox item: %s", tool)
+		assert.True(t, ReadRunAllows(tool) || slices.Contains(extra, tool),
+			"consult tool %s must be allowed by ReadRunAllows or be one of %v", tool, extra)
+	}
+}
+
 // A browser take is followed and made with the video tools the phone's family names too (issue #1189, review of PR
 // #1193): the full preset, which leaves the phone off, gives them with the browser, and a switch off of either
 // family takes them away, as a deny of either of OpenClaw's groups does.

@@ -112,6 +112,13 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 	fakeBin, err := fakeAgyBinary()
 	require.NoError(t, err)
 
+	return newAgyE2EWorldWith(t, shortSocketTempDir(t), fakeBin, mode, env...)
+}
+
+// newAgyE2EWorldWith is newAgyE2EWorld with the node's home and the agy its workers run.
+func newAgyE2EWorldWith(t *testing.T, home, fakeBin, mode string, env ...string) *agyE2EWorld {
+	t.Helper()
+
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
@@ -148,10 +155,6 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 		Runtime: "antigravity", ExternalID: "g-bg", Email: "worker@example.com",
 	}, func(id string) string { return "vault:account-" + id })
 	require.NoError(t, err)
-
-	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // Keep Unix socket paths below sun_path limit.
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
 
 	wtRoot := filepath.Join(t.TempDir(), "wt")
 	logPath := filepath.Join(t.TempDir(), "agy.log")
@@ -203,6 +206,27 @@ func newAgyE2EWorld(t *testing.T, mode string, env ...string) *agyE2EWorld {
 	require.Eventually(t, func() bool { return api.Online(n.ID) }, 10*time.Second, 20*time.Millisecond)
 
 	return &agyE2EWorld{t: t, svc: svc, clock: clock, log: logPath, home: home, stop: stop}
+}
+
+// shortSocketTempDir returns a short temporary directory so Unix domain sockets under it stay within sun_path
+// (108 bytes on Linux, 104 on macOS) even when $TMPDIR is deep (such as a worker node's per-dispatch temp dir).
+func shortSocketTempDir(t *testing.T) string {
+	t.Helper()
+
+	var (
+		dir string
+		err error
+	)
+	if runtime.GOOS != "windows" {
+		dir, err = os.MkdirTemp("/tmp", "hy-") //nolint:usetesting // Keep Unix socket paths below sun_path limit.
+	}
+	if dir == "" || err != nil {
+		dir, err = os.MkdirTemp("", "hy-") //nolint:usetesting // Keep Unix socket paths below sun_path limit.
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+
+	return dir
 }
 
 // stopWorkers stops the worker of each Dispatch under the node's home. A daemon that ends leaves its workers running

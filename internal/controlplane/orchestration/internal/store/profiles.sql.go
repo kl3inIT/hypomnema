@@ -252,6 +252,17 @@ func (q *Queries) GetProvider(ctx context.Context, name string) (Provider, error
 	return i, err
 }
 
+const hasSeededDefaultProfile = `-- name: HasSeededDefaultProfile :one
+SELECT EXISTS(SELECT 1 FROM seeded_default_profiles WHERE name = ?1) AS seeded
+`
+
+func (q *Queries) HasSeededDefaultProfile(ctx context.Context, name string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasSeededDefaultProfile, name)
+	var seeded bool
+	err := row.Scan(&seeded)
+	return seeded, err
+}
+
 const hideModel = `-- name: HideModel :exec
 INSERT INTO hidden_models (provider, model) VALUES (?1, ?2) ON CONFLICT DO NOTHING
 `
@@ -395,6 +406,33 @@ func (q *Queries) ListCurrentProfileVersions(ctx context.Context) ([]ProfileVers
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFreeProviders = `-- name: ListFreeProviders :many
+SELECT provider FROM free_providers ORDER BY provider
+`
+
+func (q *Queries) ListFreeProviders(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFreeProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var provider string
+		if err := rows.Scan(&provider); err != nil {
+			return nil, err
+		}
+		items = append(items, provider)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -591,6 +629,15 @@ func (q *Queries) MarkProfileDeleted(ctx context.Context, arg MarkProfileDeleted
 	return err
 }
 
+const markProviderFree = `-- name: MarkProviderFree :exec
+INSERT INTO free_providers (provider) VALUES (?1) ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) MarkProviderFree(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, markProviderFree, provider)
+	return err
+}
+
 const modelsNamed = `-- name: ModelsNamed :many
 SELECT m.provider, m.name, p.kind FROM models m JOIN providers p ON p.name = m.provider
 WHERE m.name = ?1 ORDER BY m.provider
@@ -650,6 +697,20 @@ func (q *Queries) ProviderUses(ctx context.Context, pname sql.NullString) (Provi
 		&i.Targets,
 	)
 	return i, err
+}
+
+const recordSeededDefaultProfile = `-- name: RecordSeededDefaultProfile :exec
+INSERT INTO seeded_default_profiles (name, seeded_at) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type RecordSeededDefaultProfileParams struct {
+	Name string
+	Now  int64
+}
+
+func (q *Queries) RecordSeededDefaultProfile(ctx context.Context, arg RecordSeededDefaultProfileParams) error {
+	_, err := q.db.ExecContext(ctx, recordSeededDefaultProfile, arg.Name, arg.Now)
+	return err
 }
 
 const setProfileVersion = `-- name: SetProfileVersion :exec
@@ -714,6 +775,15 @@ func (q *Queries) ToolSwitchesOfDispatch(ctx context.Context, dispatchID string)
 		&i.BotToolsOff,
 	)
 	return i, err
+}
+
+const unmarkProviderFree = `-- name: UnmarkProviderFree :exec
+DELETE FROM free_providers WHERE provider = ?1
+`
+
+func (q *Queries) UnmarkProviderFree(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, unmarkProviderFree, provider)
+	return err
 }
 
 const upsertProvider = `-- name: UpsertProvider :exec

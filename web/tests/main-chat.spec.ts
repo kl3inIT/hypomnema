@@ -17,6 +17,7 @@ const chat = (id: string, title: string, bot: string, m: object = {}) => ({
   coordinator: true,
   routine: false,
   channel: false,
+  work: false,
   created_at: ago(600),
   updated_at: ago(60),
   ...m,
@@ -38,6 +39,7 @@ const bot = (id: string, position: number, mainChat?: string) => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   tool_display: "on",
   guaranteed_dispatches: 4,
@@ -70,6 +72,8 @@ type Network = {
   writerChat?: string
   // builtinSkills are returned by GET /built-in-skills so the composer's `/` picker populates.
   builtinSkills?: { name: string; description: string }[]
+  // extraChats appends additional chats (such as a work chat) to the fake server's list.
+  extraChats?: ReturnType<typeof chat>[]
 }
 
 // fakeServer answers as the control plane: coordinator's main chat is cht_1, beside an older chat of it (cht_old) and
@@ -82,6 +86,7 @@ async function fakeServer(page: Page, net: Network = {}) {
     chat("cht_old", "The release plan", "coordinator", { updated_at: ago(3600) }),
     chat("cht_run", "Daily digest", "coordinator", { routine: true, updated_at: ago(1800) }),
     ...(net.writerChat ? [chat(net.writerChat, "draft the release notes", "writer")] : []),
+    ...(net.extraChats ?? []),
   ]
   const bots = [bot("coordinator", 0, "cht_1"), bot("writer", 1, net.writerChat)]
   // cli makes writer's main chat as the CLI would.
@@ -730,4 +735,36 @@ test("moved-Runs notice renders as a muted system line without internal ids", as
   await expect(notes.nth(0)).not.toContainText(/run_|cht_/)
   await expect(notes.nth(1)).not.toContainText(/run_|cht_/)
   await shot(page, "moved-runs-notice-former")
+})
+
+// Scenario (issue #2250, PR #2252): a work chat can never be a Bot's main chat, so the Bot's menu hides
+// "Set as main chat" while viewing a work chat, and still offers it while viewing a regular chat.
+test("Bot menu hides Set as main chat on a work chat and shows it on a regular chat", async ({
+  page,
+}) => {
+  await fakeServer(page, {
+    extraChats: [
+      chat("cht_work", "Asked by writer: check release status", "coordinator", {
+        work: true,
+        updated_at: ago(120),
+      }),
+    ],
+  })
+
+  await page.goto("/chats/cht_old")
+  await actionsOf(page)
+  await expect(page.getByRole("menuitem", { name: /Set as main chat/ })).toBeVisible()
+  await shot(page, "bot-menu-regular-chat")
+  await page.keyboard.press("Escape")
+  const drawer = page.getByRole("dialog", { name: "Sidebar" })
+  if (await drawer.isVisible()) {
+    await page.keyboard.press("Escape")
+    await expect(drawer).toBeHidden()
+  }
+
+  await page.goto("/chats/cht_work")
+  await actionsOf(page)
+  await expect(page.getByRole("menuitem", { name: "New chat" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: /Set as main chat/ })).toHaveCount(0)
+  await shot(page, "bot-menu-work-chat")
 })

@@ -6,6 +6,8 @@ import {
   listLarkChannelsQueryKey,
   listWhatsAppChannelsOptions,
   listWhatsAppChannelsQueryKey,
+  listZaloChannelsOptions,
+  listZaloChannelsQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import { everyCall } from "@/lib/query-keys"
 
@@ -31,6 +33,15 @@ export function useWhatsAppChannels() {
   })
 }
 
+// useZaloChannels reads the Zalo Channels (issue #2267), the oldest first. Only the owner may read them.
+export function useZaloChannels() {
+  return useQuery({
+    ...listZaloChannelsOptions(),
+    select: (page) => page.data,
+    refetchInterval: whileOpen,
+  })
+}
+
 // useRefreshChannels reads the Channels again after one changes: every cached read of their lists.
 export function useRefreshChannels() {
   const queryClient = useQueryClient()
@@ -39,5 +50,6 @@ export function useRefreshChannels() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: everyCall(listLarkChannelsQueryKey()) }),
       queryClient.invalidateQueries({ queryKey: everyCall(listWhatsAppChannelsQueryKey()) }),
+      queryClient.invalidateQueries({ queryKey: everyCall(listZaloChannelsQueryKey()) }),
     ])
 }

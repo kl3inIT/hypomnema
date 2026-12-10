@@ -204,8 +204,9 @@ func pause(ctx context.Context) error {
 // only process left, and stops it, or until a release (issue #1705, I4). It is kept in a file of the worker's run directory, with its start time, so a later daemon stops it and no other
 // process that took its pid.
 type Holder struct {
-	PID   int    `json:"pid"`
-	Start uint64 `json:"start"`
+	PID    int    `json:"pid"`
+	Start  uint64 `json:"start"`
+	BootID string `json:"boot_id,omitempty"`
 }
 
 // holderFile is where a worker's holder is kept, in its run directory.
@@ -264,6 +265,11 @@ func StartHolder(dir string) (Holder, error) {
 
 		return Holder{}, err
 	}
+	if h.BootID, err = holderBootID(); err != nil {
+		_ = cmd.Process.Kill()
+
+		return Holder{}, err
+	}
 
 	raw, err := json.Marshal(h)
 	if err == nil {
@@ -278,7 +284,7 @@ func StartHolder(dir string) (Holder, error) {
 
 	if _, err := send.WriteString("recorded\n"); err != nil {
 		_ = cmd.Process.Kill()
-		_ = os.Remove(filepath.Join(dir, holderFile)) //nolint:gosec // the daemon's own run directory
+		removeHolderIfMatch(dir, h)
 
 		return Holder{}, fmt.Errorf("releasing the scope's holder: %w", err)
 	}
@@ -319,7 +325,26 @@ func StopHolder(dir string) {
 	_ = os.Remove(filepath.Join(dir, holderFile))
 }
 
-// readHolder is the holder recorded in dir, when that process still runs: the same pid and start time.
+// removeHolderIfMatch removes the holder record in dir only when it still names h (same pid and start time), so a
+// failing StartHolder does not delete a record written by another StartHolder meanwhile (issue #1702).
+func removeHolderIfMatch(dir string, h Holder) {
+	path := filepath.Join(dir, holderFile)
+
+	raw, err := os.ReadFile(path) //nolint:gosec // the daemon's own run directory
+	if err != nil {
+		return
+	}
+
+	var recorded Holder
+	if json.Unmarshal(raw, &recorded) != nil || recorded != h {
+		return
+	}
+
+	_ = os.Remove(path) //nolint:gosec // the daemon's own run directory
+}
+
+// readHolder is the holder recorded in dir, when that process still runs: the same boot (when recorded), pid and start
+// time.
 func readHolder(dir string) (Holder, bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, holderFile)) //nolint:gosec // the daemon's own run directory
 	if err != nil {
@@ -331,12 +356,28 @@ func readHolder(dir string) (Holder, bool) {
 		return Holder{}, false
 	}
 
+	if h.BootID != "" {
+		boot, err := holderBootID()
+		if err != nil || boot != h.BootID {
+			return Holder{}, false
+		}
+	}
+
 	start, err := startTime(h.PID)
 	if err != nil || start != h.Start {
 		return Holder{}, false
 	}
 
 	return h, true
+}
+
+func holderBootID() (string, error) {
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(raw)), nil
 }
 
 // startTime is a process's start time, in clock ticks since boot (proc(5), /proc/<pid>/stat field 22).

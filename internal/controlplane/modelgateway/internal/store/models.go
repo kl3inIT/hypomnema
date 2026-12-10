@@ -120,3 +120,19 @@ type GatewayUsageDaily struct {
 	NoAccount             int64
 	PolicyRefusals        int64
 }
+
+type GatewayVideoProvider struct {
+	Provider  string
+	Off       int64
+	Position  sql.NullInt64
+	Model     string
+	UpdatedAt int64
+}
+
+type SubscriptionPin struct {
+	Runtime   string
+	Kind      string
+	PinKey    string
+	AccountID string
+	UsedAt    int64
+}

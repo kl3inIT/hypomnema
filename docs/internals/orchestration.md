@@ -65,11 +65,70 @@ worker itself.
   notices in both chats. Stored `text` keeps Run/chat IDs and CLI instructions for `pi`, while `display_text` holds
   plain copy with no internal IDs; `clientapi/chat_notice.go` prefers `display_text` when set and falls back to
   `humanizeSystemWakeNotice` for pre-migration rows whose `display_text` is `NULL`.
-- **Placement and role routing.** `scheduler.go`, `placement.go`, and `role_routing.go` match ready Tasks to eligible,
-  non-drained nodes with fresh disk/resource samples, respecting profile fallbacks, account cooldowns, and concurrency
-  limits. Each role chain entry runs with its own effort, else its role's default, checked against what its runtime
-  and model take when the routing is applied and lowered to the nearest level they take when it runs
-  (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **Placement and role routing.** `scheduler.go`, `placement.go`, `load.go`, `vpa.go`, and `role_routing.go` match
+  ready Tasks to eligible, non-drained nodes with fresh disk/resource samples, respecting profile fallbacks, account
+  cooldowns, concurrency limits, and VPA `Initial` auto-sized requests (`p90 × 1.15` over 8-day/24h-half-life decayed
+  finished-Dispatch history per `(profile, git host, repo)` -> `profile` -> `25m / 250 MiB` floor, with OOM bump `×1.2`
+  / min `+100 MiB` and explicit YAML `requests` as override; issue #2287). Each role chain entry runs with its own effort,
+  else its role's default, checked against what its runtime and model take when the routing is applied and lowered to
+  the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
+- **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with
+  cooling code `auth` (agy's ban, a disabled or unverified account) cools its account for `auth` and takes that one
+  account off (`account_refused`, `takeRefusedAccountOff`), both with the worker's words, not `rate_limited`, and
+  tells the owner in the Inbox. It sets no rate-limit hold on the Task and counts toward no entry's rate-limit retries
+  (`limited`). An account off or resting for `auth` or `billing` (`accountGoneForGood`) binds its Task's open
+  Conversation no more: the Task hands off in its worktree to another account of the same entry (`placeHandoff`), and
+  with none free waits or goes down its chain as an unbound Task does: on busy accounts for `EntryFullWait`, on cooling
+  ones as they cool, and with no other account at once (`noAccountFor`).
+- **Placement by measured load (`load.go`, issue #2287 part 5).** Beside the declared-request fit and the 1 GiB
+  memory floor, a new Conversation goes to a node only while its measured load stays under 65% CPU and 95% memory of
+  its allocatable (Koordinator's LoadAware defaults): the average of its heartbeats of the last 60 s
+  (`nodes.recent_stats`), plus each unsettled Dispatch made within 60 s before its last stats at request × 0.85 CPU /
+  0.70 memory, plus the new one's estimate. Stats 180 s old refuse the node; a node that never measured is placed by
+  requests alone. A Conversation that continues keeps its node, as with the memory floor. The wait reason is
+  `nodes_busy`, which resolves by itself.
+- **A failed start moves the retry; proven ones mark the node** (issue #2261). A first Dispatch that ended
+  `start_failed` with nothing in its Conversation closes it `never_started`, and for an hour the Task's retry skips
+  that node while another node could run it, waiting `nodes_full` for one that is full (`pickNode`). The failure counts
+  toward the breaker at once and is taken back when the Task starts on another node; only then does it count against
+  the node. `StartFailuresBeforeUnavailable` (3) such Tasks in a row, with no worker starting there in between, mark
+  the node unavailable with reason `start_failed` (`ReportStarted`, `startProves`); a hello, `nodes resume` or a
+  worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
+  (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
+  never marked.
+- **Unanswered worker questions reach the Inbox** (issue #2557). A question to the coordinator open
+  `QuestionInboxAfter` (10 min) gets one open Inbox item given to the owner (`inboxstore/questions.go`, keyed
+  `hypomnema:question:<id>`); the coordinator may still answer. The item closes done on the answer and dropped when
+  the question ends unanswered; the reminder and forward of issue #2091 go on beside it.
+- **Named-only nodes and Tasks that name a node.** A Task may name a node (`tasks.node_id`, `tasks create --node`, by
+  id or name, checked at create); a node may be `named_only` (`hypomnema nodes set <node> --named-only on|off`, the
+  API's `named_only`, the Machines page menu). `nodeLoad.chooses` (`placement.go`) filters every new Conversation:
+  a Task that names a node goes only there, one that names none never goes to a `named_only` node, and the waiting
+  reasons (`anyReaches`, `anyHas`, `anyAtLimit`, ...) count only those nodes. Retries and recovery after a lost node
+  start new Conversations through `pickNode`; a hand-off to another chain entry or after a failed resume
+  (`placeHandoff`) stays in its worktree only on a node the Task may choose, else starts through `placeNew`; and a
+  direct `CreateDispatch` of a new Conversation is refused elsewhere (`conversationFor`). A Conversation that goes on
+  stays on its node, as a Kubernetes cordon leaves running pods. While the named node is offline or its machine is
+  off, the Task waits with `named_node_offline:<name>`, which is not escalated and which a busy account does not
+  hide (issue #2297).
+- **Per-repository review commit status.** `repos.review_status` (`reviewstatus.go`, `reviewgate.go`, issue #2265)
+  controls whether the control plane queues and posts commit statuses (`hypomnema/review` on GitHub, `review` on
+  GitLab) for a repository. It defaults to on on GitHub and off on GitLab. When off, reviews still run and record
+  their verdicts in `review_verdicts` for the Run and coordinator Bot, while no pending/success/failed status is posted.
+- **Auto-merge of an outside pull request.** `repos.merge_outside_on_correct` (`reviewautomerge.go`, issue #2510)
+  is read when a queued review status of a pull request no worker made is posted: a `correct` one at the current head
+  turns the host's auto-merge on before the status (never a direct merge), any other turns it off, and once on the
+  reviewer's Dispatch notes the pull request (`pull_request_lookups`), which holds its Run open until it merges or
+  closes ([CI runbook](../ci.md)).
+- **Who owns a followed pull request's next step.** After a Task succeeds, its pull request is followed each minute
+  (`pullrequests.go`). With auto-merge on, `settling` sends the author a follow-up on a conflict or a failed required
+  check. With auto-merge off, a green head without a conflict gets its review (`reviewstart.go`), a verdict gets its
+  fix round or auto-merge follow-up (`reviewrounds.go`), and a conflicting or red head with no incorrect verdict gets
+  one Task continuing the author's (`ci_fix`, issue #2370), on the pull request's real head branch and fork. Its spec
+  uses `settling`'s wording, and a canceled check (`RequestState.Canceled`) is run again once before it counts as
+  failed. Each step is taken once per head and action (`review_rounds`) and wakes the coordinator with a
+  `review_round` escalation. At the review round limit, `ci_fix` makes no Task and tells the coordinator that the owner
+  decides. No step turns auto-merge on.
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
   and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
   rules.

@@ -6,8 +6,9 @@
 //	                        token (or read HYPOMNEMA_NODE_TOKEN), write the configuration, say hello,
 //	                        and start a systemd user unit on Linux or a launchd LaunchAgent on macOS
 //	                        (run by the install script)
-//	hypomnema-node init --url URL --token-file FILE [--home DIR] [--worktree-root DIR]
-//	                        write the configuration (the token is read from FILE)
+//	hypomnema-node init --url URL [--token-file FILE] [--home DIR] [--worktree-root DIR] [--app]
+//	                        write the configuration (the token is read from FILE, else from
+//	                        HYPOMNEMA_NODE_TOKEN); --app for the desktop app that runs the node
 //	hypomnema-node check [--home DIR]
 //	                        say hello once and list the CLIs found
 //	hypomnema-node run [--home DIR]
@@ -26,7 +27,7 @@
 //	                        gh script the daemon puts first on the worker's PATH)
 //	hypomnema-node git-credential get
 //	                        git's credential helper for github.com, with a fresh token of the App's
-//	hypomnema-node hypomnema DIR ci wait PR [--timeout 2h]
+//	hypomnema-node hypomnema DIR ci wait PR [--timeout 2h] [--interval 60]
 //	                        the worker's `hypomnema ci wait`: wait for a pull request's CI on the App's events
 //	hypomnema-node agy-nc HOST PORT
 //	                        loopback-only TCP stdio relay for `agy --ide-mcp-port` when the node has no system `nc`
@@ -58,8 +59,8 @@ import (
 var hostGOOS = runtime.GOOS
 
 var errUsage = errors.New("usage: hypomnema-node install --url URL [--home DIR] [--worktree-root DIR] " +
-	"[--no-start] [--device android] | init --url URL --token-file FILE [--home DIR] " +
-	"[--worktree-root DIR] | check | run | service | cleanup [--dry-run] [--home DIR] | " +
+	"[--no-start] [--device android] | init --url URL [--token-file FILE] [--home DIR] " +
+	"[--worktree-root DIR] [--app] | check | run | service | cleanup [--dry-run] [--home DIR] | " +
 	"cleanup kill-scope [--yes] [--home DIR] DISPATCH | version")
 
 func main() {
@@ -119,11 +120,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	case "init":
 		fs := flag.NewFlagSet("init", flag.ContinueOnError)
 		url := fs.String("url", "", "the control plane's URL")
-		tokenFile := fs.String("token-file", "", "a file holding the node token from `hypomnema nodes add`")
+		tokenFile := fs.String("token-file", "", "a file holding the node token from `hypomnema nodes add`; "+
+			"without it, "+node.TokenEnv)
 		home := fs.String("home", "", "the node's home (default ~/.hypomnema-node)")
 		root := fs.String("worktree-root", "", "where worktrees are made (default <home>/worktrees)")
+		app := fs.Bool("app", false, "for the desktop app that runs the node: no self-update, only the node's own "+
+			"agent CLIs, and its status for the app's menu")
 
-		if err := fs.Parse(args[1:]); err != nil || *url == "" || *tokenFile == "" {
+		token := os.Getenv(node.TokenEnv)
+		if err := fs.Parse(args[1:]); err != nil || *url == "" || fs.NArg() != 0 || (*tokenFile == "" && token == "") {
 			return errUsage
 		}
 
@@ -132,7 +137,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 
-		if err := node.Init(dir, *url, *tokenFile, *root); err != nil {
+		if err := node.Init(dir, node.InitOptions{
+			URL: *url, TokenFile: *tokenFile, Token: token, WorktreeRoot: *root, App: *app,
+		}); err != nil {
+			return err
+		}
+
+		if *tokenFile == "" {
+			_, err = fmt.Fprintf(stdout, "configuration written to %s\n", dir)
+
 			return err
 		}
 

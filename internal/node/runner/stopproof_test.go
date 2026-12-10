@@ -423,7 +423,7 @@ func TestAnAdoptionWhoseMarkerCannotBeWrittenProvesNoStop(t *testing.T) {
 	recordScope(t, dir, scope)
 	d := again.dispatch()
 	d.StartQueued = true
-	_ = again.sup.Adopt(t.Context(), again.rt, d, newReporter())
+	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, d, newReporter()))
 
 	again.sup.Release("dsp_1")
 	require.NoError(t, os.RemoveAll(scope), "systemd removes the scope with its last process")

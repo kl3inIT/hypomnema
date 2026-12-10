@@ -9,18 +9,18 @@ import (
 	"context"
 )
 
-const deleteGatewayModelCoolingUntil = `-- name: DeleteGatewayModelCoolingUntil :execrows
-DELETE FROM gateway_model_cooling WHERE route = ?1 AND model = ?2 AND resets_at = ?3
+const deleteGatewayModelCoolingBefore = `-- name: DeleteGatewayModelCoolingBefore :execrows
+DELETE FROM gateway_model_cooling WHERE route = ?1 AND model = ?2 AND observed_at < ?3
 `
 
-type DeleteGatewayModelCoolingUntilParams struct {
-	Route    string
-	Model    string
-	ResetsAt int64
+type DeleteGatewayModelCoolingBeforeParams struct {
+	Route  string
+	Model  string
+	Before int64
 }
 
-func (q *Queries) DeleteGatewayModelCoolingUntil(ctx context.Context, arg DeleteGatewayModelCoolingUntilParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteGatewayModelCoolingUntil, arg.Route, arg.Model, arg.ResetsAt)
+func (q *Queries) DeleteGatewayModelCoolingBefore(ctx context.Context, arg DeleteGatewayModelCoolingBeforeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGatewayModelCoolingBefore, arg.Route, arg.Model, arg.Before)
 	if err != nil {
 		return 0, err
 	}
@@ -91,12 +91,18 @@ func (q *Queries) ListGatewayModelCooling(ctx context.Context, now int64) ([]Gat
 	return items, nil
 }
 
-const listGatewayModelCoolingUntil = `-- name: ListGatewayModelCoolingUntil :many
-SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE resets_at = ?1 ORDER BY route, model
+const listGatewayModelCoolingBefore = `-- name: ListGatewayModelCoolingBefore :many
+SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE resets_at > ?1 AND observed_at < ?2 ORDER BY route, model
 `
 
-func (q *Queries) ListGatewayModelCoolingUntil(ctx context.Context, resetsAt int64) ([]GatewayModelCooling, error) {
-	rows, err := q.db.QueryContext(ctx, listGatewayModelCoolingUntil, resetsAt)
+type ListGatewayModelCoolingBeforeParams struct {
+	Now    int64
+	Before int64
+}
+
+// The waits still to come that were found before a moment.
+func (q *Queries) ListGatewayModelCoolingBefore(ctx context.Context, arg ListGatewayModelCoolingBeforeParams) ([]GatewayModelCooling, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayModelCoolingBefore, arg.Now, arg.Before)
 	if err != nil {
 		return nil, err
 	}

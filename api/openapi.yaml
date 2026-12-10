@@ -722,8 +722,8 @@ paths:
     patch:
       operationId: UpdateNode
       summary: >-
-        Rename a node or change how many Dispatches it runs at once (owner only); its id, its tokens and what it
-        runs stay
+        Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that
+        name it (owner only); its id, its tokens and what it runs stay
       requestBody:
         required: true
         content:
@@ -742,6 +742,26 @@ paths:
       responses:
         "204":
           description: Removed.
+        default: { $ref: "#/components/responses/Error" }
+  /nodes/{node_id}/tokens:
+    parameters:
+      - $ref: "#/components/parameters/NodeID"
+    post:
+      operationId: CreateNodeToken
+      summary: >-
+        One more token for a node (owner only), shown only in this answer: how a computer whose app was reinstalled
+        pairs again with its node, whose name is taken (issue #2363). The node's other tokens keep working
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewNodeToken" }
+      responses:
+        "201":
+          description: The token, with its secret.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedNodeToken" }
         default: { $ref: "#/components/responses/Error" }
   /nodes/{node_id}/drain:
     parameters:
@@ -962,26 +982,30 @@ paths:
   /studio/items:
     get:
       operationId: ListStudioItems
-      summary: The takes and videos of the Studio, the newest first, one page at a time (owner only; issue #818)
+      summary: >-
+        The takes, videos and generated videos of the Studio, the newest first, one page at a time (owner only;
+        issues #818, #2474)
       description: >-
-        A summary of each take and each video, in a stable order: the newest first, then by id, then by kind. The
-        filters and the search are applied before the page is cut, and a page goes on after the last item of the
-        one before, so an item made between two pages is not read twice. A video's state, length and thumbnail are
-        its latest revision's; its Bot is the agent that filmed its take.
+        A summary of each take, each video and each video generated from a prompt, in a stable order: the newest
+        first, then by id, then by kind. The filters and the search are applied before the page is cut, and a page
+        goes on after the last item of the one before, so an item made between two pages is not read twice. A
+        video's state, length and thumbnail are its latest revision's; its Bot is the agent that filmed its take. A
+        generated video's title is its prompt and its Bot the one that asked, or owner.
       parameters:
         - name: kind
           in: query
-          schema: { type: string, enum: [take, video] }
+          schema: { type: string, enum: [take, video, generated] }
         - name: state
           in: query
           description: >-
             A group of states: in_progress (a take filmed, paused, finishing or uploading; a revision queued or
-            being made), review (a revision awaiting review), approved, or failed (a take or revision that failed,
-            and a revision changes were asked of).
+            being made; a generated video queued or running at its provider), review (a revision awaiting review),
+            approved, or failed (a take, revision or generated video that failed, and a revision changes were asked
+            of).
           schema: { type: string, enum: [in_progress, review, approved, failed] }
         - name: q
           in: query
-          description: Words the title or the Bot's name holds, in any case.
+          description: Words the title (a generated video's prompt) or the Bot's name holds, in any case.
           schema: { type: string, maxLength: 200 }
         - name: cursor
           in: query
@@ -2037,6 +2061,122 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WhatsAppChannelGroup" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo:
+    get:
+      operationId: ListZaloChannels
+      summary: The Zalo Channels, the oldest first; only the owner
+      description: >-
+        A Zalo Channel is a bot of the Zalo Bot Platform, made in Zalo Bot Creator and named by its token, and who
+        may talk through it (issue #2267). It is never the owner's own Zalo, which is the Integration zalo. A
+        person's direct message to the bot is a message of a chat with the Channel's Bot. A token is never in the
+        answer.
+      responses:
+        "200":
+          description: The Channels.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannelList" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    get:
+      operationId: GetZaloChannel
+      summary: A Zalo Channel, who may talk through it and whether it is connected; only the owner
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannel" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: PutZaloChannel
+      summary: Set a Zalo Channel up, or change it; only the owner
+      description: >-
+        The first time it takes the bot's token, which Zalo's getMe checks and which goes into the vault. After that
+        a field left out keeps what the Channel had. A new Channel is on unless enabled is false, takes messages from
+        its owner only and talks to the main Bot unless another is named; until its owner is named by his Zalo user
+        id it answers nobody and tells whoever writes to it their id. A bot that is another Channel's is refused: one bot is one Channel. Updates come
+        by a webhook at the control plane's public address, or by polling when it has none.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZaloChannelSettings" }
+      responses:
+        "200":
+          description: The Channel.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannel" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: DeleteZaloChannel
+      summary: Forget a Zalo Channel, its people and its token, and take its webhook off; only the owner
+      description: The chats that were opened through it stay.
+      responses:
+        "204": { description: The Channel is forgotten. }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}/people:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+    post:
+      operationId: AddZaloChannelPerson
+      summary: Add someone who may talk through a Zalo Channel when its mode is allowlist; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewZaloChannelPerson" }
+      responses:
+        "200":
+          description: The person.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannelPerson" }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}/people/{person}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: person
+        in: path
+        required: true
+        description: The person's Zalo user id.
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    delete:
+      operationId: RemoveZaloChannelPerson
+      summary: Take someone off a Zalo Channel's list; only the owner
+      responses:
+        "204": { description: The person is off the list. }
+        default: { $ref: "#/components/responses/Error" }
+  /channels/zalo/{channel}/groups/{group}:
+    parameters:
+      - $ref: "#/components/parameters/LarkChannelName"
+      - name: group
+        in: path
+        required: true
+        description: The group's id at Zalo.
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    put:
+      operationId: SetZaloChannelGroup
+      summary: Switch a Zalo group of a Channel on or off; only the owner
+      description: >-
+        Zalo's Bot API lists no groups, so a group is on the list, off, once someone first names the bot there. In
+        a group that is on, the bot answers a member whom the Channel's mode lets ask and who names it or quotes
+        one of its messages: Zalo posts nothing else of a group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ZaloChannelGroupSettings" }
+      responses:
+        "200":
+          description: The group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZaloChannelGroup" }
         default: { $ref: "#/components/responses/Error" }
   /integrations/{integration}/connections/{label}/chats:
     parameters:
@@ -3405,6 +3545,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayTaskUsageList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/usage/tokens:
+    get:
+      operationId: GetGatewayTokenAccounting
+      summary: >-
+        Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and
+        chat; only the owner
+      description: >-
+        Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was
+        read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count
+        in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first
+        request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task
+        that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at
+        least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+      parameters:
+        - name: period
+          in: query
+          required: true
+          schema: { type: string, enum: ["24h", "7d", "30d"] }
+      responses:
+        "200":
+          description: The token accounting.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayTokenAccounting" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/breakers:
     get:
       operationId: ListGatewayBreakers
@@ -4155,6 +4320,129 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Audio" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/video:
+    get:
+      operationId: GetVideoProviders
+      summary: The video providers in the order a request asks them, each with its switch, model and keys
+      description: >-
+        Seedance, through Volcengine Ark, with its keys in the vault (`video-seedance`, `video-seedance-<n>`), least
+        recently used first. A request asks the first provider in the owner's order that is on; it can be asked while
+        it has a key. A key's value is never in this answer.
+      responses:
+        "200":
+          description: The providers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+    put:
+      operationId: SetVideoProvider
+      summary: Switch a video provider on or off; only the owner
+      description: A provider that is off is neither asked nor may be named, from the next request on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoProviderChange" }
+      responses:
+        "200":
+          description: The providers after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}/model:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+    put:
+      operationId: SetVideoModel
+      summary: Set the model a video provider is asked with; only the owner
+      description: >-
+        A model's name, such as doubao-seedance-2-5-260628, or an Ark endpoint id (ep-…), sent to Ark as it is; empty
+        sets it back to the default, doubao-seedance-2-5-260628. It counts from the next request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoModelChoice" }
+      responses:
+        "200":
+          description: The providers after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}/keys:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+    post:
+      operationId: AddVideoKey
+      summary: Keep one more API key of a video provider in the vault; only the owner
+      description: >-
+        The key is kept as the secret `video-<provider>` when the provider has none, else `video-<provider>-<n>` with
+        the lowest free number, and never returned. A request uses it from the next one on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoNewKey" }
+      responses:
+        "201":
+          description: The name the key is kept under, and the providers with it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoKeyAdded" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/providers/{provider}/keys/{name}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/VideoProvider" }
+      - name: name
+        in: path
+        required: true
+        description: The key's secret name, such as video-seedance-2.
+        schema: { type: string, maxLength: 200 }
+    delete:
+      operationId: RemoveVideoKey
+      summary: Remove one of a video provider's keys from the vault; only the owner
+      description: A key that is not there is removed already. A video it is making is then read with no key and fails.
+      responses:
+        "200":
+          description: The providers without the key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/video/order:
+    put:
+      operationId: SetVideoOrder
+      summary: Set the order a request asks the video providers in; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoOrder" }
+      responses:
+        "200":
+          description: The providers in their new order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoProviders" }
+        default: { $ref: "#/components/responses/Error" }
   /bots:
     get:
       operationId: ListBots
@@ -4523,45 +4811,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Memory" }
-        default: { $ref: "#/components/responses/Error" }
-  /bots/{bot_id}/versions:
-    parameters:
-      - $ref: "#/components/parameters/BotID"
-    get:
-      operationId: ListBotVersions
-      summary: A Bot's saved settings, newest first
-      description: >-
-        Each save of a Bot's settings keeps a version with who saved it and when (issue #1336), as a profile's
-        apply does and Paperclip keeps an agent's config revisions (packages/db/src/schema/agent_config_revisions.ts).
-        Its name and memory are not part of a version. A Bot saved before versions has none until its next save,
-        which keeps what it had as its first.
-      responses:
-        "200":
-          description: The versions.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/BotVersionList" }
-        default: { $ref: "#/components/responses/Error" }
-  /bots/{bot_id}/versions/{version_id}/restore:
-    parameters:
-      - $ref: "#/components/parameters/BotID"
-      - name: version_id
-        in: path
-        required: true
-        schema: { type: string, minLength: 1, maxLength: 100 }
-    post:
-      operationId: RestoreBotVersion
-      summary: Save one of a Bot's versions again; the owner, or the main Bot from its chat
-      description: >-
-        Saves that version's settings as PutBot does, which keeps a new version restored from it, as Paperclip's
-        rollback saves a revision's config again (server/src/services/agents.ts, rollbackConfigRevision). What it
-        names that is gone since, such as a model no provider offers, is refused and changes nothing.
-      responses:
-        "200":
-          description: The Bot as restored.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Bot" }
         default: { $ref: "#/components/responses/Error" }
   /artifacts:
     get:
@@ -5497,7 +5746,6 @@ paths:
     parameters:
       - $ref: "#/components/parameters/MemoryOfBot"
       - $ref: "#/components/parameters/MemoryOfProfile"
-      - $ref: "#/components/parameters/MemoryOfAgent"
     get:
       operationId: ListMemoryNotes
       summary: The notes of a Bot's or an agent's memory, by path
@@ -5517,7 +5765,6 @@ paths:
     parameters:
       - $ref: "#/components/parameters/MemoryOfBot"
       - $ref: "#/components/parameters/MemoryOfProfile"
-      - $ref: "#/components/parameters/MemoryOfAgent"
       - name: path
         in: query
         required: true
@@ -5672,6 +5919,27 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DiscoverModelsResult" }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/free:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    put:
+      operationId: SetProviderFree
+      summary: Mark a provider free, or not; only the owner
+      description: >-
+        A free provider's models cost 0 in the gateway's usage, unless a model sets its own price (issue #2405). The
+        mark is kept apart from the provider's YAML: applying it again or reading its vendor's list keeps it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderFree" }
+      responses:
+        "200":
+          description: The provider, marked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
         default: { $ref: "#/components/responses/Error" }
   /providers/{name}/hidden-models/{model}:
     parameters:
@@ -5856,6 +6124,78 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AudioTranscript" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations:
+    post:
+      operationId: GenerateVideo
+      summary: Ask for a video made from a prompt; any token, a Bot's included
+      description: >-
+        The request is sent at once to the first video provider in the owner's order that is on, with its keys least
+        recently used first, and answered as a queued generation; the control plane asks the provider for it every
+        10 seconds until it ends, and downloads the video when it succeeds. Read it with GET
+        /video/generations/{generation_id}. A request the provider refuses is answered 400; none to ask, 503. The
+        call is written to the usage of the asking chat's key, as video/<model> with the tokens the provider bills.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoGenerationRequest" }
+      responses:
+        "201":
+          description: The generation, queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoGeneration" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    get:
+      operationId: GetVideoGeneration
+      summary: A generated video's state and what the provider answered
+      responses:
+        "200":
+          description: The generation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoGeneration" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/video.mp4:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    get:
+      operationId: ReadVideoGenerationFile
+      summary: A generated video's MP4, to play or download
+      description: Served with Range requests (206 Partial Content) once it succeeded; before, 409.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: The video.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        "206":
+          description: The part of the video asked for.
+          content:
+            video/mp4:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/thumbnail.jpg:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    get:
+      operationId: ReadVideoGenerationThumbnail
+      summary: A generated video's first frame, as a JPEG, when ffmpeg made one
+      responses:
+        "200":
+          description: The picture.
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Error" }
   /audio/speech:
     post:
@@ -6303,10 +6643,13 @@ paths:
         default: { $ref: "#/components/responses/Error" }
     patch:
       operationId: UpdateChat
-      summary: Choose the model and effort the chat runs with
+      summary: Choose the model and effort the chat runs with, or rename it
       description: >-
         Each field given replaces the chat's, and an empty one gives the chat its Bot's again (issue #369). pi takes
-        the change before the chat's next message; the Bot keeps its own.
+        the change before the chat's next message; the Bot keeps its own. A title is trimmed and must be 1 to 80
+        characters; one that starts with "Lark:" or "Routine " (in any case), or is "Chat", the title of a chat not yet
+        named, is refused with 400, as is a title for a Channel chat (Lark, WhatsApp or Zalo). A title alone leaves the
+        chat's model as it is (issue #2455).
       requestBody:
         required: true
         content:
@@ -7449,12 +7792,6 @@ components:
       in: query
       description: A profile's memory, by its name; give this or bot.
       schema: { type: string, maxLength: 63 }
-    MemoryOfAgent:
-      name: agent
-      in: query
-      deprecated: true
-      description: The profile under its name until 2026-11-28 (issue #1336), read for one release; give profile.
-      schema: { type: string, maxLength: 63 }
     SkillName:
       name: skill
       in: path
@@ -7465,6 +7802,11 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: "^tk_[0-9a-f]{16}$" }
+    GenerationID:
+      name: generation_id
+      in: path
+      required: true
+      schema: { type: string, pattern: "^vgen_[a-z2-7]{26}$" }
     VideoID:
       name: video_id
       in: path
@@ -7774,7 +8116,7 @@ components:
         uses:
           type: array
           maxItems: 16
-          items: { type: string, pattern: "^[a-z][a-z0-9-]{0,30}:[a-z0-9][a-z0-9-]{0,30}$" }
+          items: { type: string, pattern: "^[a-z][a-z0-9-]{0,30}([.][a-z0-9-]{1,63}){0,8}:[a-z0-9][a-z0-9-]{0,30}$" }
           description: >-
             The Connections the Run's workers may use, each as integration:label, such as google:work. None by
             default. A coordinator may give only Connections the owner allowed for chats.
@@ -7828,9 +8170,11 @@ components:
             it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could
             run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor),
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
-            available), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
+            available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what
+            it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
             active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node,
-            no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free
+            no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and
+            named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
             for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
             after it, a line for each other entry of the chain saying why it cannot run now: resting until when,
             skipped because it already answered the Task or is of the author's vendor, or no node or account fits;
@@ -7849,6 +8193,9 @@ components:
         pr_base:
           type: string
           description: The base of the pull request it opens when it is not the Run's base.
+        node_id:
+          type: string
+          description: The node the Task names and runs only on (issue #2297); left out for a Task that names none.
     PullRequestStatus:
       type: string
       enum: [open, draft, merged, closed]
@@ -8194,6 +8541,14 @@ components:
           description: >-
             With start_from, the base of the pull request the Task opens: start_from (the default, stacked) or the
             Run's base.
+        node:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: >-
+            The node, by its id or name, the Task runs on and nowhere else (issue #2297); its retries and hand-offs
+            stay there, and while it is offline the Task waits (named_node_offline:<name>). Left out, the Task runs
+            on any node that is not named_only. Refused when no node has that id or name.
     DispatchStatus:
       type: string
       enum: [queued, starting, running, stopping, unknown, stop_unknown, succeeded, failed, gated, canceled, expired, abandoned]
@@ -8244,6 +8599,29 @@ components:
         activity:
           type: string
           description: One line about the newest thing the worker said or did.
+        memory_peak_bytes:
+          type: integer
+          format: int64
+          description: >-
+            Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon +
+            unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final
+            read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup
+            memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS,
+            Windows), for a node before #2287, and while the worker runs.
+        cpu_usec:
+          type: integer
+          format: int64
+          description: >-
+            The CPU time the worker's scope used over its run, in microseconds, from its cgroup's cpu.stat
+            usage_usec (issue #2287). Absent when the node could not read it.
+        cpu_user_usec:
+          type: integer
+          format: int64
+          description: The part of `cpu_usec` spent in user mode (cpu.stat user_usec).
+        cpu_system_usec:
+          type: integer
+          format: int64
+          description: The part of `cpu_usec` spent in the kernel (cpu.stat system_usec).
     TranscriptItemKind:
       type: string
       enum: [message, reasoning, tool_call, tool_result, notice]
@@ -8439,7 +8817,7 @@ components:
     Node:
       type: object
       required:
-        [id, name, status, reserved, allocatable, requested, runtimes, connected, active, created_at]
+        [id, name, status, named_only, reserved, allocatable, requested, runtimes, connected, active, created_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -8451,6 +8829,11 @@ components:
           description: >-
             The node's optional cap on the Dispatches it runs at once; left out for none, when the requests of its
             Dispatches against its allocatable decide (issue #731).
+        named_only:
+          type: boolean
+          description: >-
+            The node takes only Tasks that name it (issue #2297); placement never chooses it for other work, however
+            free it is.
         reserved:
           $ref: "#/components/schemas/Resources"
           description: What the owner keeps back from the node's capacity for what else runs on it.
@@ -8483,7 +8866,19 @@ components:
             node that has not said.
         machine: { $ref: "#/components/schemas/NodeMachine" }
         last_seen_at: { type: string, format: date-time }
-        unavailable_at: { type: string, format: date-time }
+        unavailable_at:
+          type: string
+          format: date-time
+          description: >-
+            When the node was marked unavailable: it takes no new work until it connects again or the owner resumes
+            it. Absent while it is not marked.
+        unavailable_reason:
+          type: string
+          enum: [expired, start_failed]
+          description: >-
+            Why the node is marked unavailable: it let its Dispatches expire in a row (expired), or the starts of
+            Tasks in a row failed on it and those Tasks then started on another node (start_failed). Absent while
+            it is not marked.
         connected: { type: boolean }
         terminal:
           type: boolean
@@ -8539,6 +8934,11 @@ components:
           description: >-
             What the owner keeps back from the node's capacity for what else runs on it (issue #731); both parts
             are set together.
+        named_only:
+          type: boolean
+          description: >-
+            Whether the node takes only Tasks that name it (issue #2297): a Task that names no node, its retries,
+            hand-offs and recovery never go there. What it runs goes on.
     NewTerminal:
       type: object
       additionalProperties: false
@@ -9102,6 +9502,215 @@ components:
           type: number
           format: double
           description: What the answer cost in dollars, as the provider said.
+    VideoProvider:
+      type: string
+      enum: [seedance]
+    VideoProviders:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          description: The video providers, in the order a request that names none asks them.
+          items: { $ref: "#/components/schemas/VideoProviderLink" }
+    VideoProviderLink:
+      type: object
+      required: [provider, "on", state, model, default_model, keys, capabilities]
+      properties:
+        provider: { $ref: "#/components/schemas/VideoProvider" }
+        "on":
+          type: boolean
+          description: The owner's switch for the provider.
+        state:
+          type: string
+          enum: [ready, not_set_up, "off"]
+          description: >-
+            ready: it is asked in its turn. not_set_up: it has no key in the vault. off: the owner switched it off.
+        model:
+          type: string
+          description: >-
+            The model it is asked with, a model's name or an Ark endpoint id (ep-…): the owner's choice, else the
+            default.
+        default_model: { type: string, description: The model it is asked with when the owner set none. }
+        keys:
+          type: array
+          description: Its keys, in the order a request asks them now.
+          items: { $ref: "#/components/schemas/VideoKey" }
+        capabilities: { $ref: "#/components/schemas/VideoModelCapabilities" }
+    VideoModelCapabilities:
+      type: object
+      description: >-
+        What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model
+        the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+      required: [name, known, resolutions, ratios, frame_ratios, min_duration, max_duration, audio, seed, first_frame,
+        prices]
+      properties:
+        name: { type: string, description: "The model's name for people, such as Seedance 2.5; the model when unknown." }
+        known: { type: boolean }
+        resolutions:
+          type: array
+          items: { $ref: "#/components/schemas/VideoResolution" }
+        ratios:
+          type: array
+          items: { $ref: "#/components/schemas/VideoRatio" }
+        frame_ratios:
+          type: array
+          description: >-
+            The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only
+            adaptive.
+          items: { $ref: "#/components/schemas/VideoRatio" }
+        min_duration: { type: integer }
+        max_duration: { type: integer }
+        audio: { type: boolean, description: Whether it makes a sound track. }
+        seed: { type: boolean, description: Whether it takes a seed. }
+        first_frame: { type: boolean, description: Whether it starts from an image. }
+        prices:
+          type: array
+          description: >-
+            Dollars a million output tokens cost at each resolution, where the price is known; a second of video is
+            width × height × 24 / 1024 tokens.
+          items: { $ref: "#/components/schemas/VideoPrice" }
+    VideoPrice:
+      type: object
+      required: [resolution, usd_per_million_tokens]
+      properties:
+        resolution: { $ref: "#/components/schemas/VideoResolution" }
+        usd_per_million_tokens: { type: number, format: double }
+    VideoKey:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, description: The vault secret that holds the key. }
+        last_used_at: { type: string, format: date-time }
+    VideoProviderChange:
+      type: object
+      additionalProperties: false
+      required: ["on"]
+      properties:
+        "on": { type: boolean }
+    VideoModelChoice:
+      type: object
+      additionalProperties: false
+      required: [model]
+      properties:
+        model: { type: string, maxLength: 100 }
+    VideoNewKey:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
+    VideoKeyAdded:
+      type: object
+      required: [name, video]
+      properties:
+        name: { type: string, description: The vault secret the key is kept under. }
+        video: { $ref: "#/components/schemas/VideoProviders" }
+    VideoOrder:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items: { $ref: "#/components/schemas/VideoProvider" }
+    VideoImageRole:
+      type: string
+      enum: [first_frame, last_frame, reference_image]
+      description: >-
+        first_frame and last_frame start and end the video on the image; reference_image is a look the video
+        follows, and is not mixed with frames.
+    VideoImageInput:
+      type: object
+      additionalProperties: false
+      required: [data, role]
+      properties:
+        data: { type: string, format: byte, description: "The image's bytes, base64, at most 10 MB." }
+        mime_type: { type: string, maxLength: 100, description: Read from the bytes when left out. }
+        role: { $ref: "#/components/schemas/VideoImageRole" }
+    VideoResolution:
+      type: string
+      enum: [480p, 720p, 1080p]
+    VideoRatio:
+      type: string
+      enum: ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", adaptive]
+    VideoGenerationRequest:
+      type: object
+      additionalProperties: false
+      required: [prompt]
+      properties:
+        prompt: { type: string, minLength: 1, maxLength: 4000 }
+        provider: { $ref: "#/components/schemas/VideoProvider" }
+        duration:
+          type: integer
+          minimum: 2
+          maximum: 12
+          description: The seconds asked for; the model's default when left out.
+        resolution: { $ref: "#/components/schemas/VideoResolution" }
+        ratio: { $ref: "#/components/schemas/VideoRatio" }
+        audio: { type: boolean, description: Whether it has a sound track; the model's default when left out. }
+        seed:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 2147483647
+          description: The same seed and request make the same video; a random one when left out.
+        images:
+          type: array
+          maxItems: 9
+          items: { $ref: "#/components/schemas/VideoImageInput" }
+    VideoGenerationImage:
+      type: object
+      required: [role, mime_type, bytes]
+      properties:
+        role: { $ref: "#/components/schemas/VideoImageRole" }
+        mime_type: { type: string }
+        bytes: { type: integer }
+    VideoGeneration:
+      type: object
+      required: [id, state, provider, model, prompt, images, task_id, requested_by, poll_failures, expires_at,
+        completion_tokens, file_bytes, thumbnail, created_at, updated_at]
+      properties:
+        id: { type: string }
+        state:
+          type: string
+          enum: [queued, running, succeeded, failed]
+        provider: { $ref: "#/components/schemas/VideoProvider" }
+        model: { type: string, description: The model asked, a model's name or an Ark endpoint id. }
+        prompt: { type: string }
+        duration: { type: integer, description: The seconds asked for. }
+        resolution: { type: string, description: The resolution asked for. }
+        ratio: { type: string, description: The ratio asked for. }
+        audio: { type: boolean }
+        images:
+          type: array
+          description: The reference images sent, without their bytes.
+          items: { $ref: "#/components/schemas/VideoGenerationImage" }
+        task_id: { type: string, description: The provider's task. }
+        requested_by: { type: string, description: The owner, or the Bot that asked. }
+        chat_id: { type: string, description: The chat that asked. }
+        error:
+          type: string
+          description: Why it failed; while it is open, why the last poll failed.
+        poll_failures: { type: integer, description: The polls that failed in a row; at 20 it fails. }
+        expires_at: { type: string, format: date-time, description: When the provider gives it up. }
+        requested_seed: { type: integer, format: int64, description: The seed asked for; absent for a random one. }
+        seed: { type: integer, format: int64, description: The seed the provider made it with. }
+        completion_tokens: { type: integer, format: int64, description: What the provider billed. }
+        cost_usd:
+          type: number
+          format: double
+          description: What the tokens billed cost in dollars, where the model's price is known.
+        video_seconds: { type: integer, description: The video's length, as the provider made it. }
+        video_resolution: { type: string }
+        video_ratio: { type: string }
+        file_bytes: { type: integer, format: int64 }
+        thumbnail: { type: boolean, description: Whether it has a thumbnail. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
     ImageProvider:
       type: string
       enum: [codex, antigravity]
@@ -9237,7 +9846,7 @@ components:
         group: { $ref: "#/components/schemas/ListeningGroup" }
         code:
           $ref: "#/components/schemas/ListeningCode"
-          description: Why its last reading did not pass, when it is broken or was read in part.
+          description: Why its last reading did not pass, when it is broken, was read in part, or is unverified after a failed reading.
         regressed:
           type: boolean
           description: It passed on an earlier day and fails today.
@@ -9716,6 +10325,11 @@ components:
             With a provider, a machine that holds an Android emulator: at AWS a size with nested virtualization
             and at least 40 GiB of disk; its first boot installs what the emulator needs. Left out, a plain
             machine.
+        named_only:
+          type: boolean
+          description: >-
+            The node takes only Tasks that name it from the start (issues #2297, #2363), as the desktop apps pair
+            the computer they run on; left out, it takes any work it fits.
     CreatedNode:
       type: object
       required: [node]
@@ -9726,6 +10340,25 @@ components:
           description: >-
             The node's token, for a node the owner installs. It is shown only here; only its hash is kept. Left
             out for a provider's machine, which gets its token at first boot.
+    NewNodeToken:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: What the token is for, as `hypomnema nodes token list` shows it.
+    CreatedNodeToken:
+      type: object
+      required: [id, name, token]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        token:
+          type: string
+          description: The token itself. It is shown only here; only its hash is kept.
     MachineProvider:
       type: object
       required: [id, name, kind, region, size, max_machines, machines]
@@ -9809,6 +10442,18 @@ components:
         load1:
           type: number
           description: The one-minute load average; zero where the system has none.
+        others_cpu_percent:
+          type: number
+          description: >-
+            The share of all CPUs the machine's processes other than its Hypomnema workers use, 0 to 100: the CPU in
+            use less what the workers' slice used (issue #2287). Left out for a node that does not measure its
+            workers.
+        others_memory_bytes:
+          type: integer
+          format: int64
+          description: >-
+            The memory the machine's processes other than its Hypomnema workers use: the memory in use less the
+            workers' slice's, never below 0 (issue #2287). Left out for a node that does not measure its workers.
         gpus:
           type: array
           description: The machine's GPUs, by index. Left out for a machine that has none or whose node reads none.
@@ -9975,7 +10620,8 @@ components:
           description: Who read it.
         tool:
           type: boolean
-          description: Read through the agents' secret tool; its value is masked from then on.
+          description: >-
+            Read through the agents' secret tool, or for a Routine's script; its value is masked from then on.
         token_id:
           type: string
           description: The owner's token or session, the Bot's pi, the Dispatch, or "host".
@@ -9983,6 +10629,8 @@ components:
         chat_id: { type: string, description: The chat it was read in; empty otherwise. }
         run_id: { type: string, description: The Run of the Dispatch that read it; empty otherwise. }
         dispatch_id: { type: string, description: The Dispatch that read it; empty otherwise. }
+        routine_id: { type: string, description: The Routine whose script it was given to; absent otherwise. }
+        routine_run_id: { type: string, description: The run of that Routine it was read for; absent otherwise. }
         at: { type: string, format: date-time }
     NewSecretValue:
       type: object
@@ -10313,10 +10961,11 @@ components:
           items: { $ref: "#/components/schemas/WhatsAppChannel" }
     WhatsAppChannelMode:
       type: string
-      enum: [owner, allowlist, everyone]
+      enum: [owner, allowlist, groups, everyone]
       description: >-
-        Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who
-        writes to the number. In a group that is on, the same choice applies to each member.
+        Who may talk through the Channel: its owner only, the owner and the people he added, the owner and
+        current members of its switched-on groups (in the group and by direct message), or anyone who writes
+        to the number. In a group that is on, the same choice applies to each member.
     WhatsAppChannelSettings:
       type: object
       additionalProperties: false
@@ -10392,6 +11041,127 @@ components:
       properties:
         enabled: { type: boolean }
         always: { type: boolean }
+    ZaloChannel:
+      type: object
+      description: >-
+        A Zalo Channel as the owner set it up, and whether it is connected: a bot of the Zalo Bot Platform, never the
+        owner's own Zalo.
+      required: [name, bot, bot_id, mode, owner, enabled, web_link, connected, webhook, people, groups, created_at,
+        updated_at]
+      properties:
+        name: { type: string, description: The Channel's name. }
+        bot:
+          type: string
+          description: The id of the Bot a chat opened through the Channel talks with.
+        bot_id: { type: string, description: The Zalo bot's id, which Zalo's getMe named. }
+        mode: { $ref: "#/components/schemas/ZaloChannelMode" }
+        owner:
+          type: string
+          description: The owner's Zalo user id, by which his messages are known; empty until he names it.
+        enabled: { type: boolean, description: Whether the Channel takes messages. }
+        web_link:
+          type: boolean
+          description: >-
+            Whether a reply in a direct chat ends with a link to the chat in the web client. A reply in a group
+            never has one.
+        connected: { type: boolean, description: Whether the bot's updates are being taken. }
+        webhook:
+          type: boolean
+          description: >-
+            Whether updates come by a webhook at the control plane's public address; false: by polling, as the
+            control plane has no public address.
+        connected_bot_id:
+          type: string
+          description: >-
+            The bot the connection was opened as, when the Channel's token was changed since: the control plane must
+            start again to use the new one.
+        last_error:
+          type: string
+          description: Why the last attempt to connect failed.
+        people:
+          type: array
+          items: { $ref: "#/components/schemas/ZaloChannelPerson" }
+        groups:
+          type: array
+          description: The Zalo groups someone named the bot in, the most recently asked first.
+          items: { $ref: "#/components/schemas/ZaloChannelGroup" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ZaloChannelList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ZaloChannel" }
+    ZaloChannelMode:
+      type: string
+      enum: [owner, allowlist, everyone]
+      description: >-
+        Who may talk through the Channel: its owner only, the owner and the people he added, or anyone who writes
+        to the bot. In a group that is on, the same choice applies to each member.
+    ZaloChannelSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 1024
+          writeOnly: true
+          description: The bot's token from Zalo Bot Creator; needed for a new Channel.
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: The owner's Zalo user id, which the bot tells him when he writes to it.
+        bot:
+          type: string
+          maxLength: 63
+          description: >-
+            The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names
+            none.
+        mode: { $ref: "#/components/schemas/ZaloChannelMode" }
+        enabled: { type: boolean }
+        web_link: { type: boolean }
+    ZaloChannelPerson:
+      type: object
+      required: [user_id, name, created_at]
+      properties:
+        user_id: { type: string, description: Their Zalo user id. }
+        name: { type: string, description: Their name as their messages gave it; empty when none was seen. }
+        created_at: { type: string, format: date-time }
+    NewZaloChannelPerson:
+      type: object
+      required: [who]
+      additionalProperties: false
+      properties:
+        who:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Their Zalo user id, which the bot tells them when they write to it.
+    ZaloChannelGroup:
+      type: object
+      description: A Zalo group someone named the Channel's bot in; Zalo's Bot API lists no groups.
+      required: [chat_id, name, enabled, created_at]
+      properties:
+        chat_id: { type: string, description: The group's id at Zalo. }
+        name: { type: string, description: The group's name; empty, as Zalo gives none. }
+        enabled:
+          type: boolean
+          description: Whether the bot answers in the group. A group is off until the owner switches it on.
+        asked_at:
+          type: string
+          format: date-time
+          description: When someone last asked the bot in the group; absent when nobody has.
+        created_at: { type: string, format: date-time }
+    ZaloChannelGroupSettings:
+      type: object
+      required: [enabled]
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
     IntegrationList:
       type: object
       required: [data]
@@ -11224,7 +11994,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, created_at]
+      required: [name, host, path, review_status, merge_outside_on_correct, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -11245,6 +12015,18 @@ components:
           description: >-
             The SSH host's public keys the owner confirmed, one "<type>
             <base64>" a line; nodes trust the host under them alone.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their
+            verdicts.
+        merge_outside_on_correct:
+          type: boolean
+          description: >-
+            Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
+            of its current head is correct (issue #2510), when the repository requires checks and the pull request is
+            not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
         bot:
           type: string
           description: >-
@@ -11337,6 +12119,18 @@ components:
             The SSH host's public keys, as `ssh-keyscan -p <port> <host>`
             prints them; required with ssh_url. Nodes trust the host under
             them alone, never on first use.
+        review_status:
+          type: boolean
+          description: >-
+            Whether the control plane posts its review commit status on pull or merge requests of this repository
+            (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing
+            repository on the same host keeps its setting.
+        merge_outside_on_correct:
+          type: boolean
+          description: >-
+            Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
+            of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing
+            repository on the same host keeps its setting.
     NodeList:
       type: object
       required: [data]
@@ -11510,18 +12304,36 @@ components:
           description: Present when more items follow.
     StudioItem:
       type: object
-      description: A take or a video as the Studio's card shows it (issue #818, row 12).
+      description: >-
+        A take, a video or a generated video as the Studio's card shows it (issue #818, row 12; issue #2474, row 7).
       required: [kind, id, title, bot, created_at, length_ms, state]
       properties:
-        kind: { type: string, enum: [take, video] }
+        kind: { type: string, enum: [take, video, generated] }
         id: { type: string }
-        title: { type: string }
-        bot: { type: string, description: The agent that filmed the take, as the logs name agents. }
+        title: { type: string, description: "A take's or a video's title; a generated video's prompt." }
+        bot:
+          type: string
+          description: >-
+            The agent that filmed the take, as the logs name agents; for a generated video, the Bot that asked by
+            its name (its id once it is deleted), or owner.
         created_at: { type: string, format: date-time }
-        length_ms: { type: integer, format: int64, description: "A take's length; a video's latest revision's, 0 until made." }
+        length_ms:
+          type: integer
+          format: int64
+          description: >-
+            A take's length; a video's latest revision's, 0 until made; a generated video's as its provider made it,
+            0 until made.
         state:
           type: string
-          description: A take's state, or the state of a video's latest revision.
+          description: >-
+            A take's state, the state of a video's latest revision, or a generated video's (queued, running,
+            succeeded, failed).
+        model: { type: string, description: "A generated video's model: a model's name or an Ark endpoint id." }
+        tokens:
+          type: integer
+          format: int64
+          description: The tokens a generated video's provider billed, once it ended.
+        error: { type: string, description: Why a generated video failed. }
         take: { type: string, description: A video's take. }
         source:
           type: string
@@ -11531,8 +12343,8 @@ components:
         thumbnail:
           type: string
           description: >-
-            Where its first frame is read, under /api/v1/ (owner only): an available take's, or the latest made
-            revision's of a video. Absent while there is none.
+            Where its first frame is read, under /api/v1/: an available take's or the latest made revision's of a
+            video (owner only), or a generated video's once made. Absent while there is none.
     VideoMake:
       type: object
       additionalProperties: false
@@ -11934,9 +12746,10 @@ components:
           description: >-
             Why the control plane took the account out of use (status disabled) for a cause only the owner ends
             (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and
-            every account of the workspace is off; account_refused, Anthropic refused this one Claude account for
-            good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling
-            it clears this; nothing else does.
+            every account of the workspace is off; account_refused, its provider refused this one account for
+            good: a Claude token revoked that a refresh did not bring back or its organization disabled (issue
+            #1763), or an Antigravity account Google banned or wants verified (issues #1841, #2401). Enabling it
+            clears this; nothing else does.
         off_reason:
           type: string
           description: The provider's code and short message for it, without secrets, with off_code.
@@ -12144,7 +12957,7 @@ components:
       required: [id, runtime]
       properties:
         id: { type: string }
-        runtime: { type: string, description: "The account's runtime: claude, codex, antigravity, opencode_go…" }
+        runtime: { type: string, description: "The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…" }
     GatewayKeyList:
       type: object
       required: [data, live_worker_keys]
@@ -12439,7 +13252,7 @@ components:
           description: The model's or the key's name, or the account's label; empty for an account since removed.
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+          description: An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
         base:
           type: string
           description: >-
@@ -12467,7 +13280,7 @@ components:
         account_label: { type: string }
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity).
+          description: An account's runtime (claude, codex, antigravity, google-ai-ultra).
         requests: { type: integer, format: int64 }
         ok: { type: integer, format: int64 }
         failed: { type: integer, format: int64 }
@@ -12579,10 +13392,11 @@ components:
         moved_on_reason:
           type: string
           description: >-
-            Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's
-            attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters,
-            such as `provider of model "primary": no first event for 2m; provider of model "backup": connection
-            closed` (issue #1550); absent when it moved on from none.
+            Each failure the request moved on from, in attempt order joined by "; " and clipped at 500 characters: a
+            network failure or a Bot's attempt cut at its first event deadline (issue #1550), a provider's refusal
+            with its HTTP status and error text, or every account of a target resting (issue #2282), such as
+            `provider of model "primary": no first event for 2m; provider of model "backup": HTTP 503 (overloaded):
+            busy`; absent when it moved on from none.
         model_base:
           type: string
           description: >-
@@ -12767,6 +13581,87 @@ components:
         has_more:
           type: boolean
           description: Older Dispatches or chats of the period follow.
+    GatewayTokenClasses:
+      type: object
+      description: >-
+        A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read +
+        cache_write_5m + cache_write_1h.
+      required: [requests, reported, estimated, input, cache_write_5m, cache_write_1h, cache_read, output, reasoning,
+                 cost_micros, unpriced]
+      properties:
+        requests: { type: integer, format: int64, description: Requests with tokens. }
+        reported:
+          type: integer
+          format: int64
+          description: Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+        estimated:
+          type: integer
+          format: int64
+          description: Of those, the requests whose provider reported no tokens, counted from their size.
+        input: { type: integer, format: int64, description: Input tokens neither read from nor written to the cache. }
+        cache_write_5m: { type: integer, format: int64 }
+        cache_write_1h: { type: integer, format: int64 }
+        cache_read: { type: integer, format: int64 }
+        output: { type: integer, format: int64, description: "Output tokens, reasoning included." }
+        reasoning: { type: integer, format: int64, description: The part of output the model reasoned with. }
+        cost_micros: { type: integer, format: int64, description: The recorded cost at the vendor's API price. }
+        unpriced: { type: integer, format: int64, description: Requests the price book had no price for. }
+    GatewayRoleTokens:
+      allOf:
+        - $ref: "#/components/schemas/GatewayTokenClasses"
+        - type: object
+          required: [role, runtime, model]
+          properties:
+            role: { type: string, description: The Task's profile. }
+            runtime: { type: string }
+            model: { type: string, description: The model the requests named. }
+    GatewayBotTokens:
+      allOf:
+        - $ref: "#/components/schemas/GatewayTokenClasses"
+        - type: object
+          required: [bot_id, bot, model]
+          properties:
+            bot_id: { type: string }
+            bot: { type: string, description: The Bot's name; empty for a Bot no longer kept. }
+            model: { type: string }
+    GatewayFirstRequests:
+      type: object
+      description: >-
+        Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of
+        a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the
+        measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+      required: [model, measured, unmeasured, median, p25, p75, median_cache_read, median_cache_write]
+      properties:
+        role: { type: string }
+        runtime: { type: string }
+        bot_id: { type: string }
+        bot: { type: string }
+        model: { type: string }
+        measured: { type: integer }
+        unmeasured: { type: integer }
+        median: { type: integer, format: int64 }
+        p25: { type: integer, format: int64 }
+        p75: { type: integer, format: int64 }
+        median_cache_read: { type: integer, format: int64 }
+        median_cache_write: { type: integer, format: int64 }
+    GatewayTokenAccounting:
+      type: object
+      required: [since, until, roles, bots, first_requests_workers, first_requests_bots]
+      properties:
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        roles:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayRoleTokens" }
+        bots:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBotTokens" }
+        first_requests_workers:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayFirstRequests" }
+        first_requests_bots:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayFirstRequests" }
     GatewayBreaker:
       type: object
       required: [provider, model, state, failures, cycles, retry_after_seconds]
@@ -12854,7 +13749,7 @@ components:
       properties:
         runtime:
           type: string
-          enum: [claude, codex, antigravity]
+          enum: [claude, codex, antigravity, google-ai-ultra]
           description: The kind of subscription.
         label:
           type: string
@@ -12875,6 +13770,12 @@ components:
         user_code:
           type: string
           description: The code the owner enters on the page the link opens, for a sign-in that does not paste.
+        notice:
+          type: string
+          description: Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+        notice_url:
+          type: string
+          description: Link to the vendor terms referenced by notice.
         expires_in_seconds: { type: integer }
     AccountSignInCallback:
       type: object
@@ -13049,10 +13950,12 @@ components:
         Where a value comes from; codex is the window Codex itself gives a Codex
         subscription's model, antigravity the window or largest output
         CLIProxyAPI's registry gives an Antigravity subscription's model,
-        opencode_go the one OpenCode Go's model list gives a Go model, qoder
+        google_ai_ultra the fixed catalog for Google AI Ultra,
+        opencode_go the one OpenCode's model list gives an OpenCode Go or
+        OpenCode Free model, qoder
         the one a Qoder account's model list gives, else 9router-go's table of
         Qoder's models.
-      enum: [set, models_dev, codex, antigravity, opencode_go, qoder, unknown]
+      enum: [set, models_dev, codex, antigravity, google_ai_ultra, opencode_go, qoder, unknown]
     GatewayModelInputKind:
       type: string
       enum: [text, image]
@@ -13110,12 +14013,20 @@ components:
         What its tokens cost at the vendor's API, in dollars per million tokens,
         as the gateway counts its usage; a cache price the vendor does not give
         is absent.
-      required: [input, output]
+      required: [input, output, source]
       properties:
+        source: { $ref: "#/components/schemas/GatewayModelPriceSource" }
         input: { type: number, format: double }
         output: { type: number, format: double }
         cache_read: { type: number, format: double }
         cache_write: { type: number, format: double }
+    GatewayModelPriceSource:
+      type: string
+      description: >-
+        Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a
+        provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says
+        it is free (an opencode-free/ name, or one ending -free or :free).
+      enum: [set, free_provider, models_dev, free_model]
     GatewayModelSettings:
       type: object
       additionalProperties: false
@@ -13132,6 +14043,19 @@ components:
           type: array
           maxItems: 7
           items: { $ref: "#/components/schemas/GatewayModelEffort" }
+        price: { $ref: "#/components/schemas/GatewayModelPriceSettings" }
+    GatewayModelPriceSettings:
+      type: object
+      additionalProperties: false
+      description: >-
+        The model's own price in dollars per million tokens, 0 included (issue #2405); it wins over the price book. A
+        cache price left out is the input's. Left out, the price comes from a free provider, the book or a free name.
+      required: [input, output]
+      properties:
+        input: { type: number, format: double, minimum: 0 }
+        output: { type: number, format: double, minimum: 0 }
+        cache_read: { type: number, format: double, minimum: 0 }
+        cache_write: { type: number, format: double, minimum: 0 }
     GatewayModelList:
       type: object
       required: [data]
@@ -13366,7 +14290,7 @@ components:
       type: object
       description: What a Bot has that a Profile does not.
       required:
-        [id, name, main, position, memory, memory_limit, connections, workers, scopes, tool_display,
+        [id, name, main, position, memory, memory_limit, connections, workers, bots, scopes, tool_display,
          guaranteed_dispatches, created_at, updated_at]
       properties:
         id:
@@ -13395,10 +14319,6 @@ components:
           description: >-
             The id of the Bot's main chat, the one a click on the Bot opens and the web and the CLI write to (issue
             #471); absent until the first message from either makes it. Its other chats stay and open by their ids.
-        persona:
-          type: string
-          deprecated: true
-          description: The Bot's instructions under their name until 2026-11-28 (issue #1336); read instructions.
         memory:
           type: string
           description: What the Bot keeps across chats, one entry per line.
@@ -13433,6 +14353,11 @@ components:
             claim on room as room frees, not a cap: the Bot may use any free room the others do not need, and
             nothing running is stopped for it.
         owner_accounts: { $ref: "#/components/schemas/OwnerAccounts" }
+        bots:
+          $ref: "#/components/schemas/AllowList"
+          description: >-
+            The Bots this Bot may ask (issue #2250), by id. Limited with no name, the default, is none; not limited,
+            every other Bot. Only the owner changes it.
         repos:
           type: array
           items: { type: string }
@@ -13529,39 +14454,6 @@ components:
           type: array
           items: { type: string, minLength: 1, maxLength: 500 }
           description: The repositories, each as NewRun.repo takes it; empty for none.
-    BotVersion:
-      type: object
-      required: [id, version, settings, source, created_at]
-      properties:
-        id: { type: string }
-        version: { type: integer }
-        settings: { $ref: "#/components/schemas/BotSettings" }
-        source:
-          type: string
-          enum: [save, restore, undo, before_versions]
-          x-enum-varnames: [BotVersionSave, BotVersionRestore, BotVersionUndo, BotVersionBeforeVersions]
-          description: >-
-            How it was saved: a save of the settings, a restore of another version, the undo of a setup change, or
-            what a Bot had when its first save after versions began kept it.
-        saved_by:
-          type: string
-          enum: [owner, main_bot]
-          x-enum-varnames: [SavedByOwner, SavedByMainBot]
-          description: Who saved it; absent for before_versions.
-        chat_id:
-          type: string
-          description: With main_bot, the chat it was saved from.
-        restored_from:
-          type: string
-          description: With restore, the id of the version it brought back.
-        created_at: { type: string, format: date-time }
-    BotVersionList:
-      type: object
-      required: [data]
-      properties:
-        data:
-          type: array
-          items: { $ref: "#/components/schemas/BotVersion" }
     OwnerAccounts:
       type: string
       enum: [use, read]
@@ -13699,13 +14591,21 @@ components:
           description: >-
             Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890), in his
             order: each <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us or
-            zalo:main:<group id>; absent for none. A delivered output is not told in the chat the Routine was made
+            zalo:main:<group id>, or zalo-channel:<channel>:<chat id> from the bot of a Zalo Channel of the Routine's
+            Bot (issue #2267); absent for none. A delivered output is not told in the chat the Routine was made
             in; one that was not delivered is.
         deliver_approved:
           type: boolean
           description: >-
             The owner's approval of the destinations holds: he set exactly this list, and what the Routine runs, and
             when, has not changed since. When false, nothing is delivered until he sets it again.
+        secrets:
+          type: array
+          items: { type: string }
+          description: >-
+            The names of the vault secrets the owner granted the Routine's script (issue #2422), which it gets as
+            HYPOMNEMA_SECRET_<NAME> environment variables at each run; never a value. Absent for none. A change of
+            the script by anyone but the owner clears them.
         last_deliveries:
           type: array
           items: { $ref: "#/components/schemas/RoutineDelivery" }
@@ -13794,6 +14694,13 @@ components:
             Hypomnema, each whatsapp:<label>:<chat id> or zalo:<label>:<group id>, in order; an item may join
             several with commas. Setting it is his standing approval of what the Routine sends to exactly that list,
             as the Routine is now. An empty list, or none alone, delivers nowhere. Absent keeps what the Routine has.
+        secrets:
+          type: array
+          items: { type: string, maxLength: 256 }
+          description: >-
+            Only the owner may set this field (issue #2422). The names of the vault secrets a script Routine's script
+            gets as environment variables at each run; an item may join several with commas. An empty list, or none
+            alone, grants none. Absent keeps what the Routine has.
         from_routine:
           type: string
           maxLength: 64
@@ -14079,13 +14986,7 @@ components:
         effort: { type: string }
         instructions:
           type: string
-          description: What the Bot is and how it behaves; left out, with persona left out too, it is cleared.
-        persona:
-          type: string
-          deprecated: true
-          description: >-
-            The instructions under their name until 2026-11-28 (issue #1336), read for one release when instructions
-            is left out.
+          description: What the Bot is and how it behaves; left out, it is cleared.
         skills:
           type: array
           items: { type: string }
@@ -14111,6 +15012,11 @@ components:
         workers:
           $ref: "#/components/schemas/AllowList"
           description: The worker profiles the Bot may give work to; left out, the Bot keeps its list.
+        bots:
+          $ref: "#/components/schemas/AllowList"
+          description: >-
+            The Bots the Bot may ask, by id: not limited, every other Bot; limited, only those named, none when no
+            name is. Only the owner changes it; left out, the Bot keeps its list, none for a new one.
         scopes:
           type: object
           additionalProperties: { $ref: "#/components/schemas/ConnectionScope" }
@@ -14143,10 +15049,6 @@ components:
         profile:
           type: string
           description: The profile whose memory it is.
-        agent:
-          type: string
-          deprecated: true
-          description: The profile under its name until 2026-11-28 (issue #1336); read profile.
         memory:
           type: string
           description: The entries, one per line.
@@ -14244,10 +15146,6 @@ components:
         version_id: { type: string }
         version: { type: integer }
         runtime: { type: string }
-        instruction:
-          type: string
-          deprecated: true
-          description: The profile's instructions under their name until 2026-11-28 (issue #1336); read instructions.
         cpu_request_millis:
           type: integer
           format: int64
@@ -14296,7 +15194,7 @@ components:
           items: { $ref: "#/components/schemas/Profile" }
     Provider:
       type: object
-      required: [name, kind, models, hidden_models, source, updated_at]
+      required: [name, kind, models, hidden_models, free, source, updated_at]
       properties:
         name: { type: string }
         kind:
@@ -14308,6 +15206,7 @@ components:
             - claude_subscription
             - codex_subscription
             - antigravity_subscription
+            - google_ai_ultra_subscription
             - opencode_go
             - opencode_free
             - openrouter
@@ -14334,8 +15233,19 @@ components:
             The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from
             `models`: a name the vendor no longer lists stays here.
           items: { type: string }
+        free:
+          type: boolean
+          description: >-
+            The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every
+            model it serves at 0, unless the model sets its own price.
         source: { type: string }
         updated_at: { type: string, format: date-time }
+    ProviderFree:
+      type: object
+      additionalProperties: false
+      required: [free]
+      properties:
+        free: { type: boolean }
     ProviderList:
       type: object
       required: [data]
@@ -14534,8 +15444,11 @@ components:
     ChatChange:
       type: object
       additionalProperties: false
-      description: A change of the model and effort a chat runs with; a field left out stays as it is.
+      description: A change of the model and effort a chat runs with, or of its title; a field left out stays as it is.
       properties:
+        title:
+          type: string
+          description: The chat's new title, 1 to 80 characters after trimming (issue #2455).
         provider:
           type: string
           description: Where the model is found, given with the model, which needs it (issue #1002).
@@ -14669,7 +15582,7 @@ components:
         binary: { type: boolean }
     Chat:
       type: object
-      required: [id, title, bot, working, coordinator, routine, channel, created_at, updated_at]
+      required: [id, title, bot, working, coordinator, routine, channel, work, created_at, updated_at]
       properties:
         id: { type: string }
         title: { type: string }
@@ -14706,6 +15619,12 @@ components:
             A Lark chat (issue #923): a person's or a group's at a Channel, one someone other than the owner wrote
             in, or another person's from before sender ids (titled "Lark: <name>", with Lark's "[Lark message from
             <name>, who is not the owner. …]" label in its lines); it is never its Bot's main chat.
+        work:
+          type: boolean
+          description: >-
+            A work chat (issue #2250): the chat a Bot answers another Bot's question in. It is never its Bot's main
+            chat, the sidebar does not list it and a chat search leaves it out; the owner opens it from the asking
+            chat or the Bot's page.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     ChatContextUsage:
@@ -14808,6 +15727,12 @@ components:
       required: [working]
       properties:
         working: { type: boolean }
+        started_at:
+          type: string
+          format: date-time
+          description: >-
+            When the turn the coordinator works on started, by the control plane's clock; present while working is
+            true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
     QueuedChatMessage:
       type: object
       description: An owner message that waits for the coordinator's turn to settle (issue #497).
@@ -15159,11 +16084,38 @@ components:
         approval:
           $ref: "#/components/schemas/ChatApproval"
           description: What an approval row's Approval asked and how the owner answered; absent for other messages.
+        bot_ask:
+          $ref: "#/components/schemas/ChatBotAsk"
+          description: >-
+            The Bot's question a row shows, as it stands now: the row of the asking chat, the question line of the
+            work chat (issue #2250), or the notice in the asked Bot's main chat (issue #2454); absent for other messages.
         delivered_at:
           type: string
           format: date-time
           description: When the coordinator got an owner message or a wake-up.
         created_at: { type: string, format: date-time }
+    ChatBotAsk:
+      type: object
+      description: >-
+        A Bot's question to another Bot (issue #2250) as it stands now: waiting for the answer, answered, failed or
+        stopped. The asked Bot answers in the work chat; the answer comes back to from_chat.
+      required: [id, from_bot, from_chat, to_bot, work_chat, state, question]
+      properties:
+        id: { type: string }
+        from_bot: { type: string, description: The id of the Bot that asked. }
+        from_chat: { type: string, description: The chat the question was asked in. }
+        to_bot: { type: string, description: The id of the Bot asked. }
+        work_chat:
+          type: string
+          description: The chat the asked Bot answers in; empty once that chat was deleted.
+        state:
+          type: string
+          enum: [pending, answered, failed, stopped]
+        question: { type: string }
+        answer:
+          type: string
+          description: The answer once answered, else the reason it failed or stopped; absent while pending.
+        settled_at: { type: string, format: date-time }
     ChatApproval:
       type: object
       description: >-

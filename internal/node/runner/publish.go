@@ -18,7 +18,7 @@ import (
 )
 
 func canPublish(o nodeproto.Offer) bool {
-	return o.Repo != "" && o.RepoHost == githost.GitHubHost && (!o.RoleRouted || o.Profile == "implementer")
+	return o.Repo != "" && o.RepoHost == githost.GitHubHost && !isReadOnlyOffer(o)
 }
 
 // pushBranch is the branch the Task's commits go to: the branch of the Task it continues, else its own (issue #690).
@@ -45,8 +45,22 @@ func prBase(o nodeproto.Offer) string {
 	return o.Base
 }
 
+// targetRepo is the repository the Task starts from and pushes to: PushRepo when the pull request lives on a fork,
+// else the Run's own Repo (issue #2278).
+func targetRepo(o nodeproto.Offer) string {
+	if o.PushRepo != "" {
+		return o.PushRepo
+	}
+	return o.Repo
+}
+
+// isFork reports whether the Task's worktree clones and pushes to a different repository than the Run's own Repo.
+func isFork(o nodeproto.Offer) bool {
+	return o.PushRepo != "" && !strings.EqualFold(o.PushRepo, o.Repo)
+}
+
 func githubPushRemote(o nodeproto.Offer) bool {
-	if o.RepoSSHURL == "" {
+	if o.RepoSSHURL == "" || isFork(o) {
 		return true
 	}
 	remote := o.RepoSSHURL
@@ -87,10 +101,11 @@ func (s *Supervisor) freshSource(ctx context.Context, o nodeproto.Offer) (worktr
 }
 
 func (s *Supervisor) repoSourceWith(o nodeproto.Offer, token string) (worktree.Source, error) {
-	src, err := worktree.SourceOf(o.RepoHost, o.RepoKind, o.Repo, token)
+	repo := targetRepo(o)
+	src, err := worktree.SourceOf(o.RepoHost, o.RepoKind, repo, token)
 	src.Identity = githost.Identity{Name: o.GitName, Email: o.GitEmail}
 	src.Committer = githost.Identity{Name: o.GitCommitterName, Email: o.GitCommitterEmail}
-	if err != nil || o.RepoSSHURL == "" {
+	if err != nil || o.RepoSSHURL == "" || !strings.EqualFold(repo, o.Repo) {
 		return src, err
 	}
 	if s.URL == "" || o.AgentKey == "" {
@@ -136,6 +151,10 @@ func (s *Supervisor) publishBranch(ctx context.Context, w *Worker) (string, erro
 	o := w.offer
 	if !githubPushRemote(o) {
 		return "", errors.New("the configured SSH destination does not match this Run's GitHub repository")
+	}
+	if isFork(o) && !o.GitHubApp && o.RepoToken == "" {
+		return "", fmt.Errorf("cannot push to fork %s: the GitHub App is not installed on %s and no %s Connection "+
+			"token is available for this Dispatch", o.PushRepo, o.PushRepo, o.RepoHost)
 	}
 	src, err := s.freshSource(ctx, o)
 	if err != nil {

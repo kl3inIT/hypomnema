@@ -21,7 +21,10 @@ import (
 func TestEveryNodeIsToldToHaveTheAgentCLIs(t *testing.T) {
 	t.Parallel()
 
-	for _, system := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}} {
+	for _, system := range [][2]string{
+		{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}, {"windows", "amd64"},
+		{"windows", "arm64"},
+	} {
 		tools := RuntimeTools(system[0], system[1])
 
 		names := make([]string, 0, len(tools))
@@ -35,7 +38,7 @@ func TestEveryNodeIsToldToHaveTheAgentCLIs(t *testing.T) {
 		assert.Equal(t, []string{"omp", "opencode"}, names, system)
 	}
 
-	assert.Empty(t, RuntimeTools("windows", "amd64"), "a node that runs no ACP worker is told to have none")
+	assert.Empty(t, RuntimeTools("freebsd", "amd64"), "a system the CLIs are not built for is told to have none")
 }
 
 // Scenario: a release file that is no archive, as omp's binaries are, is the

@@ -76,14 +76,15 @@ func TestAnEntryWithoutEffortTakesItsRolesDefault(t *testing.T) {
 	}
 
 	// The built-in routing names no effort: each entry shows its role's default, normalized to what the model takes
-	// (DeepSeek V4.1 Flash has low, high and max; Hy4 Flash none at or below low).
+	// (DeepSeek V4.1 Flash has low, high and max). models.dev no longer lists Hy4 Flash Free (the price book of issue
+	// #2405), so its entry keeps the role's default as it is.
 	s := effortStore(t)
 	assert.Equal(t, []string{"medium", "medium"}, chainEfforts(t, s, "implementer", "broad"))
 	assert.Equal(t, []string{"xhigh", "xhigh"}, chainEfforts(t, s, "architect", "narrow"))
 	assert.Equal(t, []string{"low", "low"}, chainEfforts(t, s, "architect", "quick"))
 	assert.Equal(t, []string{"low", "low", "low"}, chainEfforts(t, s, "explorer", "broad"))
-	assert.Equal(t, []string{"xhigh", "xhigh", "high", "high"}, chainEfforts(t, s, "reviewer", "broad"))
-	assert.Equal(t, []string{"low", "low", "low", ""}, chainEfforts(t, s, "reviewer", "quick"))
+	assert.Equal(t, []string{"xhigh", "xhigh", "high", "xhigh"}, chainEfforts(t, s, "reviewer", "broad"))
+	assert.Equal(t, []string{"low", "low", "low", "low"}, chainEfforts(t, s, "reviewer", "quick"))
 }
 
 // Scenario (issue #2155): `effort:` on an entry is read from the routing file and shown beside its model; the other

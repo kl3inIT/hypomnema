@@ -6,6 +6,9 @@ replace it with `hypomnema roles routing-apply <file>`: every entry is validated
 catalog before the whole mapping is stored. The built-in mapping can refer to models that a server has not yet
 discovered; an unavailable model is reported on the Task, not silently substituted.
 
+The shipped mapping is the owner's own routing (issue #2440), so a new deployment starts from it. Tests pin
+their scenarios to `profilestore/testdata/role_routing.yaml` in `TestMain` instead of the shipped file.
+
 Each entry may name the effort it runs with (issue #2155), as every rung of an oh-my-opencode chain names its own
 reasoning level:
 
@@ -53,8 +56,7 @@ This repository documents only the built-in mapping and how routing works.
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
 Use `--since` for a different period. Costs use the existing Dispatch usage ledger (#856), at API prices; entries
 with unpriced usage are counted separately. A Dispatch without a chain entry ran with a legacy profile.
-The commands were `hypomnema profiles routing`, `routing-apply` and `metrics` until 2026-11-28 (issue #1336); those
-spellings still work for one release.
+The commands were `hypomnema profiles routing`, `routing-apply` and `metrics` until 2026-11-28 (issue #1336).
 
 A profile that names its own runtime and model runs down a chain of its own when it has fallbacks (issue #1336):
 its model first, then each `provider/model` of its `fallbacks`, on its own runtime, with its own effort. It is not
@@ -73,7 +75,11 @@ allow-lists to `architect` while keeping its stored description and instructions
 deploy/profiles/architect.yaml`) to replace the old `planner.yaml` prompt with the new whole-system architecture
 prompt. Legacy profiles with a runtime continue to use that configuration. In a separate owner-approved step, check
 active Tasks and the model catalog, export and reconcile the old profiles' memories into the corresponding roles, and
-apply the four YAML files in [`deploy/profiles`](../deploy/profiles). These new versions omit runtime, model and
+apply the four YAML files in [`deploy/profiles`](../deploy/profiles) with `hypomnema profiles apply
+deploy/profiles/<file>`. A new deployment needs no such step: the control plane embeds the four files and, at start,
+applies each whose profile is missing or still on a migration's seed version (issue #2438; Keycloak's
+`--import-realm` skips what exists, Gitea's custom layer wins over its embedded one). An existing deployment keeps
+its versions, a deleted profile stays deleted, and `profiles apply` is how an operator takes a newer file. These new versions omit runtime, model and
 profile fallbacks. The role's memory is shared across its chain; previously started Dispatches keep their original
 profile versions. Update the Bots' worker lists before retiring the old profiles. Keep the old profile versions for
 their historical Tasks.
@@ -232,6 +238,7 @@ keyed by the file, its section and the rule's first words. The reviewer's own ru
 | `guide.md` | Task specs | "Never put an explorer Task before an architect …" | omp packages/coding-agent/src/prompts/tools/task.md:33-46; no reference for the approved-design copy (owner, 2026-11-18, 2026-12-05) |
 | `guide.md` | Task specs | "Work that builds on an unmerged Task's changes …" | t3code docs/orchestration-v2/orchestrator-mcp-server.md:354-355 and orchestrationInstructions.ts:10,14 (4d5bf2d5); Orca create-github-pull-request.ts:70-110 (issue #690) |
 | `guide.md` | Task specs | "For a bug fix, ask for a test …" | pstack skills/poteto-mode/playbooks/bug-fix.md:11; skills/tdd/SKILL.md:9 (issue #952) |
+| `guide.md` | Task specs | "When a worker or Bot gets something wrong …" | claude-api `prompt-audit.md:146` ("Patch accretion"); gemini-cli `evals/*.eval.ts`; t3code `evals/` (owner, 2026-12-09, issue #2516) |
 | `guide.md` | Task specs | "Ask for the pull request's Verification section …" | OpenClaw .github/pull_request_template.md:54-62 ("a planned check is not a result") and AGENTS.md:90-94 (b7943beac); t3code CONTRIBUTING.md:89-92 ("'Tests pass' is not evidence"; screenshots for UI changes) (521056e3); omp CONTRIBUTING.md:64-75 (the exact scenario and result) (55d4bdb); pstack skills/poteto-mode/playbooks/bug-fix.md:10-15 (4d5593e); desktop and phone from `web/tests`: [conventions](conventions.md#web-client) (t3code, Omnigent) (owner, 2026-11-27, issue #1280) |
 | `guide.md` | Task specs | "Make each spec self-contained: the goal, decisions already …" | omp packages/coding-agent/src/prompts/tools/task.md:38-46 |
 | `guide.md` | Waiting | "On a review wake, read the Run again …" | OpenMausBot server/runtime/envelope.ts:184,255 (71ada2b5; the requester checks the report and sends rework itself); Orca src/main/bots/bot-pr-events.ts:1-13 (a5c191cc; nothing wakes a worker's author on its PR); owner, 2026-11-20, issues #967 and #969 |

@@ -40,8 +40,8 @@ var lookalikes = map[rune]rune{
 	'τ': 't', 'υ': 'y', 'χ': 'x', 'ζ': 'z', 'ϲ': 'c',
 }
 
-// markerOpenings are the opening words of the context's markers.
-var markerOpenings = [][]string{{"chat", "messages", "since"}, {"current", "message"}}
+// markerOpenings are the opening words of the context's and quote's markers.
+var markerOpenings = [][]string{{"chat", "messages", "since"}, {"current", "message"}, {"replying", "to"}}
 
 // defuseLabels defuses the imitations of a label in a message from the
 // platform named.

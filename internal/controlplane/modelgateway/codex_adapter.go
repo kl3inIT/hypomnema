@@ -117,6 +117,10 @@ type CoolingError struct {
 	// liveOverload says this error came from a live upstream overload failure across accounts rather than
 	// pre-existing account rests (issue #1984).
 	liveOverload bool
+	// refusedCode is why an account refused this very request before every account rested, and refusal its status
+	// and text; empty when only rests from before stopped it (issue #2282).
+	refusedCode CoolingCode
+	refusal     string
 }
 
 func (e *CoolingError) Error() string {
@@ -149,7 +153,7 @@ type Subscriptions interface {
 	NoteQuota(accountID string, left float64)
 	// NoteAnswer gives the headers of an answer served under an account, for
 	// what they say of its limits (issue #199).
-	NoteAnswer(runtime, accountID string, h http.Header)
+	NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header)
 }
 
 // LimitRefresher is Subscriptions that can read an account's subscription
@@ -269,10 +273,11 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 // codexCall sends a built request for model under an account. A token the
 // backend refuses is refreshed once and the request sent again; token is then
 // the new one. A 401 that is the provider's refusal for its safety policy is
-// the request's, not the token's: it is passed on as it came, with no refresh
-// and no second call (issue #1445), as Codex never retries its typed
-// CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs,
-// RetryPolicy::Never).
+// the request's, not the token's: by issue #1445's settled decision it is
+// passed on as it came, with no refresh and no second call (codex-rs itself
+// maps CyberPolicy/BioPolicy with RetryPolicy::Never only from 400 bodies in
+// api_bridge.rs:196-221; Hypomnema extends that no-retry guard to 401 policy
+// refusals as well).
 func (s *Server) codexCall(
 	ctx context.Context, provider string, token *AccountToken, model forModel, built codex.Request,
 ) (*http.Response, error) {
@@ -321,8 +326,10 @@ func (s *Server) codexPost(
 		return resp, nil
 	}
 
-	s.noteQuota(token, resp.Header, codexQuotaLeft)
-	s.accounts.NoteAnswer(codexRuntime, token.AccountID, resp.Header)
+	if resp.StatusCode == http.StatusOK {
+		s.noteQuota(token, resp.Header, codexQuotaLeft)
+		s.accounts.NoteAnswer(ctx, codexRuntime, token.AccountID, resp.Header)
+	}
 
 	return resp, nil
 }
@@ -342,6 +349,14 @@ func (s *Server) codexRefused(
 
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
+
+	// Note the answer's headers after codexCool so a 100% window header's reason and reset stand over the
+	// refusal's text, and a non-usage-limit refusal does not inherit a window's long reset under its own code
+	// (issue #2433).
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != "application/json" {
+		s.noteQuota(token, resp.Header, codexQuotaLeft)
+		s.accounts.NoteAnswer(ctx, codexRuntime, token.AccountID, resp.Header)
+	}
 
 	// A used-up window that names no future reset is read now, throttled, so
 	// the next request is not spent on an account still out (issues #1826,
@@ -605,6 +620,25 @@ const accountsCoolingMessage = "no account of this provider can be used for now"
 // past which a 429 fails over at once (src/llm/provider-rate-limit.ts:99-114,
 // 270).
 const codexWaitsUpTo = time.Minute
+
+// codexWorkerWaitsUpTo is the shorter wait threshold for a worker Dispatch's
+// /v1/responses request (issue #2318). Codex CLI 0.174.0 sleeps uncapped
+// Retry-After on a plain 429 whenever stream_max_retries > 0
+// (codex-rs/core/src/responses_retry.rs:178-181), but exits immediately on
+// usage_limit_reached (RetryPolicy::Never,
+// codex-rs/codex-api/src/api_bridge.rs:231-261,
+// codex-rs/core/src/responses_retry.rs:103-105). Returning usage_limit_reached
+// past 10 s lets workers keep stream_max_retries=1 for mid-stream SSE drops
+// while ending long 429s in <1 s so the scheduler falls back immediately.
+const codexWorkerWaitsUpTo = 10 * time.Second
+
+func codexWaitsUpToFor(ctx context.Context) time.Duration {
+	if isDispatchRequest(ctx) {
+		return codexWorkerWaitsUpTo
+	}
+
+	return codexWaitsUpTo
+}
 
 // retryAfter is the seconds until a usage limit ends, for the Retry-After header.
 func retryAfter(failure *codex.Failure, now time.Time) string {

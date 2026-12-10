@@ -1051,7 +1051,7 @@ func TestOnlyTheOwnerChangesProfiles(t *testing.T) {
 
 	body := openapi.Source{Source: "name: reviewer\ndescription: d\nruntime: claude\n" +
 		"model: {provider: claude-subscription, name: claude-opus-5-5, effort: max}\n" +
-		"fallbacks: [claude-subscription/claude-sonnet-5-5]\ninstruction: Review the change.\n"}
+		"fallbacks: [claude-subscription/claude-sonnet-5-5]\ninstructions: Review the change.\n"}
 
 	refused, err := laptop.ApplyProfileWithResponse(ctx, "reviewer", body)
 	require.NoError(t, err)
@@ -1063,8 +1063,7 @@ func TestOnlyTheOwnerChangesProfiles(t *testing.T) {
 	assert.Equal(t, 8, created.JSON201.Version)
 	assert.Equal(t, []string{"claude-subscription/claude-sonnet-5-5"}, created.JSON201.Fallbacks,
 		"a profile's fallbacks are models, as a Bot's (issue #1336)")
-	assert.Equal(t, "Review the change.", created.JSON201.Instructions, "instruction, its name until 2026-11-28, is read")
-	assert.Equal(t, "Review the change.", val(created.JSON201.Instruction), "and given for one release")
+	assert.Equal(t, "Review the change.", created.JSON201.Instructions)
 
 	same, err := owner.ApplyProfileWithResponse(ctx, "reviewer", body)
 	require.NoError(t, err)
@@ -1121,6 +1120,8 @@ type fakeCoordinator struct {
 	// working is the chat pi works in; stopped is the chat whose pi was last stopped, and stops every chat whose
 	// pi was stopped, in order.
 	working atomic.Value
+	// since is when the turn in the working chat started (a time.Time); unset, the turn has no start.
+	since   atomic.Value
 	stopped atomic.Value
 	stopsMu sync.Mutex
 	stops   []string
@@ -1138,6 +1139,12 @@ func (f *fakeCoordinator) Working(chatID string) bool {
 	working, _ := f.working.Load().(string)
 
 	return working != "" && working == chatID
+}
+
+func (f *fakeCoordinator) WorkingSince(chatID string) (time.Time, bool) {
+	since, _ := f.since.Load().(time.Time)
+
+	return since, f.Working(chatID)
 }
 
 func (f *fakeCoordinator) Stop(chatID string) {
@@ -1341,6 +1348,32 @@ func TestTheOwnerChoosesAChatsModel(t *testing.T) {
 	assert.Contains(t, string(refused.Body), "unknown effort")
 
 	forbidden, err := pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Model: &luna})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
+
+	// The owner renames the chat (issue #2455); the model stays, a refusal is 400, and a Bot's token is 403.
+	title := " Book the flights "
+	renamed, err := owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, renamed.StatusCode(), string(renamed.Body))
+	assert.Equal(t, "Book the flights", renamed.JSON200.Title)
+
+	reserved := "Lark: Ann"
+	refused, err = owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &reserved})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
+
+	// A title with a model the server refuses changes neither.
+	partly := "Partly applied"
+	refused, err = owner.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &partly, Effort: &huge})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, refused.StatusCode())
+
+	same, err := owner.GetChatWithResponse(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "Book the flights", same.JSON200.Title, "a refused change leaves the title")
+
+	forbidden, err = pi.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, forbidden.StatusCode())
 }
@@ -1824,6 +1857,47 @@ func TestOnlyTheOwnerChangesNodes(t *testing.T) {
 	again, err := owner.RemoveNodeWithResponse(ctx, node.ID)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, again.StatusCode())
+}
+
+// Scenario: the Mac app pairs the computer it runs on (issue #2363). It adds the node taking only the work that names
+// it, so it is never chosen by its free capacity, and after a reinstall it pairs again with the node of that name: a
+// new token authenticates the same node, and the first keeps working. Only the owner does either.
+func TestADesktopAppPairsItsComputerAndPairsAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("web", bearertoken.Owner)
+	laptop, _ := w.token("laptop", bearertoken.Coordinator)
+
+	created, err := owner.CreateNodeWithResponse(ctx, openapi.NewNode{Name: "Dat's MacBook", NamedOnly: new(true)})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, created.StatusCode(), string(created.Body))
+	assert.True(t, created.JSON201.Node.NamedOnly, "named-only from the start")
+
+	nodes, err := w.svc.ListNodes(ctx)
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.True(t, nodes[0].NamedOnly)
+
+	refused, err := laptop.CreateNodeTokenWithResponse(ctx, created.JSON201.Node.Id, openapi.NewNodeToken{Name: "mac"})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.Forbidden, errorCode(t, refused.Body, refused.StatusCode(), http.StatusForbidden))
+
+	again, err := owner.CreateNodeTokenWithResponse(ctx, created.JSON201.Node.Id, openapi.NewNodeToken{Name: "mac"})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, again.StatusCode(), string(again.Body))
+	assert.Equal(t, "mac", again.JSON201.Name)
+
+	for _, token := range []string{*created.JSON201.Token, again.JSON201.Token} {
+		node, _, err := w.svc.AuthenticateNodeToken(ctx, token)
+		require.NoError(t, err)
+		assert.Equal(t, created.JSON201.Node.Id, node.ID)
+	}
+
+	missing, err := owner.CreateNodeTokenWithResponse(ctx, "nod_missing", openapi.NewNodeToken{Name: "mac"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
 }
 
 // Scenario: a worker stops at a Gate of two decisions (issue #1219). The owner's client reads each decision with its

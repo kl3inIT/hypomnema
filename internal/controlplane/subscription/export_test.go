@@ -62,3 +62,7 @@ func (s *Service) ForgetModel(accountID, model string) {
 	r.models = slices.DeleteFunc(slices.Clone(r.models), func(m ServedModel) bool { return m.Name == model })
 	s.served[accountID] = r
 }
+
+// AntigravityClientSecret is the IDE's client secret, so a fake Google can
+// check the token request carries it.
+const AntigravityClientSecret = antigravityClientSecret

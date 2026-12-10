@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
@@ -104,6 +105,7 @@ var chatAdapters = map[string]chatAdapter{
 	"anthropic_compatible":     anthropicCompatible{},
 	"codex_subscription":       codexSubscription{},
 	"antigravity_subscription": antigravitySubscription{},
+	googleAIUltraKind:          googleAIUltraSubscription{},
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeFreeKind:           openCodeFree{},
@@ -238,6 +240,8 @@ type chatRequest struct {
 	stream bool
 	// wantsUsage says the client asked for the usage frame of a stream.
 	wantsUsage bool
+	// betas is the client's anthropic-beta header, which a Claude target forwards (issue #2528).
+	betas string
 }
 
 func parseChatRequest(raw []byte) (chatRequest, error) {
@@ -271,9 +275,15 @@ func parseChatRequest(raw []byte) (chatRequest, error) {
 }
 
 // forUpstream returns the body to send: the client's, with the provider's
-// name for the model and, for a stream, a request for its usage.
+// name for the model and, for a stream, a request for its usage. Claude's
+// signed reasoning is left out: this model is another vendor's (issue #2528).
 func (r chatRequest) forUpstream(model string) ([]byte, error) {
 	fields := maps.Clone(r.fields)
+	delete(fields, "prompt_cache_options")
+
+	if messages, changed := claude.WithoutClaudeReasoning(fields["messages"]); changed {
+		fields["messages"] = messages
+	}
 
 	name, err := json.Marshal(model)
 	if err != nil {
@@ -322,13 +332,17 @@ func codeMovesOn(code CoolingCode) bool {
 }
 
 // targetMovesOn reads a target's answer: why it refused, and whether that sends the request on (codeMovesOn); an
-// answer of 2xx is passed on unread.
-func targetMovesOn(resp *http.Response) (CoolingCode, bool) {
+// answer of 2xx is passed on unread. When the attempt's adapter already classified the refusal on ctx (for instance
+// from response headers stripped before returning), that code wins over re-classifying the body alone (issue #2307).
+func targetMovesOn(ctx context.Context, resp *http.Response) (CoolingCode, bool) {
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		return "", false
 	}
 
-	code := refusalCode(resp)
+	code := refusalCodeOf(ctx)
+	if code == "" {
+		code = refusalCode(resp)
+	}
 
 	return code, codeMovesOn(code)
 }
@@ -419,6 +433,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	req.betas = strings.Join(r.Header.Values("Anthropic-Beta"), ",")
+
 	if !key.Allows(req.model) {
 		writeError(w, http.StatusForbidden, typePermission, "model_not_allowed",
 			fmt.Sprintf("this key may not use model %q", req.model))
@@ -426,6 +442,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var retiredFallbacks []Model
 	model, err := s.modelOf(r.Context(), req.model)
 	if errors.Is(err, ErrModelNotServed) {
 		writeError(w, http.StatusNotFound, typeInvalidRequest, codeModelNotServed, notServedMessage(req.model))
@@ -433,20 +450,30 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if errors.Is(err, ErrNotFound) || (err == nil && model.Capability != CapabilityChat) {
+	if errors.Is(err, ErrNotFound) {
+		// A Bot whose primary model left its provider's list (such as a retired OpenCode Free model) falls back to
+		// its configured fallbacks instead of failing with 400 model_not_found (issue #1715; OmniRoute
+		// open-sse/services/combo/executeTargetGates.ts:373-405, src/lib/combos/staleModelRefs.ts:38-69; OpenClaw
+		// docs/concepts/model-failover.md:16-18).
+		retiredFallbacks = s.botFallbacks(r.Context(), key, Model{Name: req.model})
+	}
+
+	if (errors.Is(err, ErrNotFound) && len(retiredFallbacks) == 0) || (err == nil && model.Capability != CapabilityChat) {
 		writeError(w, http.StatusBadRequest, typeInvalidRequest, "model_not_found",
 			fmt.Sprintf("the gateway does not serve a chat model named %q", req.model))
 
 		return
 	}
 
-	if err != nil {
+	if err != nil && len(retiredFallbacks) == 0 {
 		s.internal(w, r, "modelgateway.model_failed", err)
 
 		return
 	}
 
-	if !s.svc.KeyServes(r.Context(), key, model) {
+	if len(retiredFallbacks) > 0 {
+		model = Model{Name: req.model, Capability: CapabilityChat}
+	} else if !s.svc.KeyServes(r.Context(), key, model) {
 		writeError(w, http.StatusForbidden, typePermission, "model_not_allowed", accountsRefuseMessage(req.model))
 
 		return
@@ -457,7 +484,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		trackTPM: key.hasTPMLimit(), omitErrorText: key.OmitErrorText, Effort: requestEffort(raw),
 	}
 	serving, served := withServed(withKey(r, key))
-	s.serveChat(w, serving, req, model, key, &record, served)
+	s.serveChat(w, serving, req, model, key, &record, served, retiredFallbacks)
 	served.fill(&record)
 	record.Duration = s.svc.clock.Now().Sub(started)
 
@@ -472,87 +499,123 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 // and #1550). It selects a reply before writing anything to the client.
 func (s *Server) serveChat(
 	w http.ResponseWriter, r *http.Request, req chatRequest, model Model, key Key, record *Usage, account *served,
+	retiredFallbacks []Model,
 ) {
 	ctx := r.Context()
 	reply := chatReply{account: account, bot: key.ChatID != ""}
 	defer reply.close()
 
-	// The fallbacks are read once, when first needed: after the model's targets, or before its last target's attempt
-	// for a stream, whose first event deadline depends on whether a later model follows (first_event.go).
-	var fallbacks []Model
-	read := false
-	laterModel := func() bool {
-		if !read {
-			fallbacks, read = s.botFallbacks(ctx, key, model), true
-		}
-
-		return len(fallbacks) > 0
-	}
-	// If this Bot chat fell back to a fallback model within the cache-warm window,
-	// try that fallback first so primary recovery does not bust the prompt cache
-	// mid-session (issue #1930; From: 9router-go SessionSticky).
-	now := s.svc.clock.Now()
-	pinnedIdx := -1
-	if reply.bot {
-		if pinned, ok := s.fallbackPins.get(key.ID, model.Name, now); ok {
-			laterModel()
-			pinnedIdx = slices.IndexFunc(fallbacks, func(m Model) bool { return m.Name == pinned })
-			if pinnedIdx < 0 {
-				s.fallbackPins.clear(key.ID, model.Name)
-			}
-		}
-	}
-
-	if pinnedIdx >= 0 {
-		candidates := make([]Model, 0, len(fallbacks)+1)
-		candidates = append(candidates, fallbacks[pinnedIdx], model)
-		for i, fb := range fallbacks {
-			if i != pinnedIdx {
-				candidates = append(candidates, fb)
-			}
-		}
+	if len(retiredFallbacks) > 0 {
+		s.fallbackPins.clear(key.ID, model.Name)
+		record.failure = fmt.Sprintf("model %q is not served", model.Name)
 
 		var code CoolingCode
-		for i, cand := range candidates {
+		for i, fallback := range retiredFallbacks {
 			if ctx.Err() != nil {
 				break
 			}
-			record.Model = cand.Name
-			if i > 0 {
-				record.movedOn(code)
-			}
-			more := i < len(candidates)-1
+			record.Model = fallback.Name
+			record.movedOn(code)
+			more := i < len(retiredFallbacks)-1
 			var exhausted bool
-			exhausted, code = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
+			exhausted, code, _ = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
 			if !exhausted {
-				if cand.Name != model.Name && ctx.Err() == nil && reply.response != nil &&
-					reply.response.StatusCode < http.StatusBadRequest {
-					s.fallbackPins.set(key.ID, model.Name, cand.Name, now)
-				}
 				break
-			}
-			if i == 0 {
-				s.fallbackPins.clear(key.ID, model.Name)
 			}
 		}
 	} else {
-		exhausted, code := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
-		if exhausted {
-			laterModel()
-			for i, fallback := range fallbacks {
+		// The fallbacks are read once, when first needed: after the model's targets, or before its last target's attempt
+		// for a stream, whose first event deadline depends on whether a later model follows (first_event.go).
+		var fallbacks []Model
+		read := false
+		laterModel := func() bool {
+			if !read {
+				fallbacks, read = s.botFallbacks(ctx, key, model), true
+			}
+
+			return len(fallbacks) > 0
+		}
+		// A Bot chat pinned after its primary's limit tries the pinned fallback first, so the primary's return does not
+		// throw away the fallback's prompt cache mid-session (issues #1930 and #2282; fallback_sticky.go).
+		now := s.svc.clock.Now()
+		pinnedIdx := -1
+		if reply.bot {
+			if pinned, ok := s.fallbackPins.get(key.ID, model.Name, now); ok {
+				laterModel()
+				pinnedIdx = slices.IndexFunc(fallbacks, func(m Model) bool { return m.Name == pinned })
+				if pinnedIdx < 0 {
+					s.fallbackPins.clear(key.ID, model.Name)
+				}
+			}
+		}
+
+		answered := func() bool {
+			return ctx.Err() == nil && reply.response != nil && reply.response.StatusCode < http.StatusBadRequest
+		}
+
+		if pinnedIdx >= 0 {
+			candidates := make([]Model, 0, len(fallbacks)+1)
+			candidates = append(candidates, fallbacks[pinnedIdx], model)
+			for i, fb := range fallbacks {
+				if i != pinnedIdx {
+					candidates = append(candidates, fb)
+				}
+			}
+
+			// As OpenClaw takes a sticky entry (model-fallback-sticky.ts:41-43, :100-107): the pin stays, made when it
+			// was, only while its fallback answers; another fallback is pinned anew only after the primary's limit.
+			var (
+				code           CoolingCode
+				live           CoolingCode
+				primaryLimited bool
+				winner         string
+			)
+			for i, cand := range candidates {
 				if ctx.Err() != nil {
 					break
 				}
-				record.Model = fallback.Name
-				record.movedOn(code)
-				more := i < len(fallbacks)-1
-				exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
+				record.Model = cand.Name
+				if i > 0 {
+					record.movedOn(code)
+				}
+				more := i < len(candidates)-1
+				var exhausted bool
+				exhausted, code, live = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
+				if cand.Name == model.Name {
+					primaryLimited = pinsFallback(live)
+				}
 				if !exhausted {
-					if reply.bot && ctx.Err() == nil && reply.response != nil &&
-						reply.response.StatusCode < http.StatusBadRequest {
-						s.fallbackPins.set(key.ID, model.Name, fallback.Name, now)
-					}
+					winner = cand.Name
 					break
+				}
+			}
+			switch {
+			case winner == candidates[0].Name && answered():
+				s.fallbackPins.touch(key.ID, model.Name, winner, now)
+			case winner != "" && winner != model.Name && primaryLimited && answered():
+				s.fallbackPins.set(key.ID, model.Name, winner, now)
+			default:
+				s.fallbackPins.clear(key.ID, model.Name)
+			}
+		} else {
+			exhausted, code, live := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
+			if exhausted {
+				primaryLimited := pinsFallback(live)
+				laterModel()
+				for i, fallback := range fallbacks {
+					if ctx.Err() != nil {
+						break
+					}
+					record.Model = fallback.Name
+					record.movedOn(code)
+					more := i < len(fallbacks)-1
+					exhausted, code, _ = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
+					if !exhausted {
+						if reply.bot && primaryLimited && answered() {
+							s.fallbackPins.set(key.ID, model.Name, fallback.Name, now)
+						}
+						break
+					}
 				}
 			}
 		}
@@ -646,23 +709,26 @@ func (s *Server) botFallbacks(ctx context.Context, key Key, model Model) []Model
 
 // tryChat tries a model's targets in order. It reports whether the last target
 // ended on a network failure or a code that moves on, including resting
-// accounts, and returns that code (issues #1335, #1550 and #1916). laterModel
+// accounts, and returns that code (issues #1335, #1550 and #1916), and the code
+// of the refusal made to this request, empty when only rests from before
+// stopped it (issue #2282). laterModel
 // says a Bot fallback follows the model; any streamed attempt that another
 // target or fallback follows waits firstEventTimeout for its first event
 // (first_event.go).
 func (s *Server) tryChat(
 	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage, reply *chatReply,
 	laterModel func() bool,
-) (bool, CoolingCode) {
+) (bool, CoolingCode, CoolingCode) {
 	var (
 		cooling   modelCooling
 		exhausted bool
 		code      CoolingCode
+		live      CoolingCode
 	)
 	record.Outcome, record.Error = "", ""
 	for i, target := range model.Targets {
 		if ctx.Err() != nil {
-			return false, ""
+			return false, "", ""
 		}
 		last := i == len(model.Targets)-1
 		noteServed(ctx, "")
@@ -674,7 +740,7 @@ func (s *Server) tryChat(
 		probe, retryAfter, allowed := s.modelBreakers.allow(target.Provider, target.UpstreamModel)
 		if !allowed {
 			cooling.addCircuitOpen(retryAfter)
-			exhausted, code = true, CoolingOverloaded
+			exhausted, code, live = true, CoolingOverloaded, ""
 			if !last {
 				record.movedOn(CoolingOverloaded)
 			}
@@ -702,7 +768,7 @@ func (s *Server) tryChat(
 				_ = resp.Body.Close()
 			}
 
-			return false, ""
+			return false, "", ""
 		}
 		if first != nil {
 			resp, err = first.wait(resp, err) //nolint:bodyclose // chatReply owns the body.
@@ -713,8 +779,13 @@ func (s *Server) tryChat(
 				// Every account of the target rests, or none serves the model: the next target is tried, as before.
 				// A skip that names no code keeps the code of the move before it (review of PR #1342).
 				exhausted = true
-				if c := restCode(err); c != "" {
-					code = c
+				var rest *CoolingError
+				if errors.As(err, &rest) {
+					if c := restCode(err); c != "" {
+						code = c
+					}
+					live = rest.refusedCode
+					record.failure = restFailure(model.Name, rest)
 				}
 				if !last {
 					record.movedOn(code)
@@ -723,7 +794,7 @@ func (s *Server) tryChat(
 				continue
 			}
 			network, moves := errors.AsType[*chatTransportError](err)
-			exhausted, code = moves, ""
+			exhausted, code, live = moves, "", ""
 			failed := *record
 			failed.Outcome = OutcomeTransportError
 			if moves {
@@ -748,8 +819,12 @@ func (s *Server) tryChat(
 		cooling.other = true
 
 		var moves bool
-		code, moves = targetMovesOn(resp)
+		code, moves = targetMovesOn(ctx, resp)
 		s.noteBreakerOutcome(target.Provider, target.UpstreamModel, probe, resp, code, nil)
+		if moves {
+			live = code
+			record.failure = fmt.Sprintf("provider of model %q: %s", model.Name, refusalText(resp, code))
+		}
 		reply.keep(*record, resp, true)
 		if moves && !last {
 			record.movedOn(code)
@@ -757,14 +832,40 @@ func (s *Server) tryChat(
 			continue
 		}
 
-		return moves, code
+		return moves, code, live
 	}
 
 	//nolint:bodyclose // chatReply owns the body.
 	resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record, len(req.raw))
 	reply.keep(*record, resp, false)
 
-	return exhausted, code
+	return exhausted, code, live
+}
+
+// refusalText is a provider's refusal for Usage.MovedOnReason: its status, code and error text.
+func refusalText(resp *http.Response, code CoolingCode) string {
+	if code == "" {
+		code = CoolingUnknown
+	}
+
+	return fmt.Sprintf("HTTP %d (%s): %s", resp.StatusCode, code, errorText(peekBody(resp)))
+}
+
+// restFailure is why a model's target was passed over when every account of it rested, for Usage.MovedOnReason: the
+// refusal made to this request when an account refused it, else the rest's code and the provider's words for it.
+func restFailure(model string, rest *CoolingError) string {
+	if rest.refusal != "" {
+		return fmt.Sprintf("provider of model %q: %s", model, rest.refusal)
+	}
+	code := rest.Code
+	if code == "" {
+		code = CoolingUnknown
+	}
+	if rest.Reason == "" {
+		return fmt.Sprintf("provider of model %q: every account rests (%s)", model, code)
+	}
+
+	return fmt.Sprintf("provider of model %q: every account rests (%s): %s", model, code, rest.Reason)
 }
 
 // movedOn keeps in the record the code the request moved on for (issue #1335, row 6); a move that names none, such
@@ -774,8 +875,8 @@ func (u *Usage) movedOn(code CoolingCode) {
 		u.CoolingCode = code
 	}
 
-	// A network failure, a missed first event included, that gave no answer to keep is kept beside it, after the
-	// ones moved on from before, in attempt order (issue #1550). The row clips the whole at maxErrorText, so the
+	// Why the attempt failed (a network failure or a missed first event, issue #1550; a refusal or resting accounts,
+	// issue #2282) is kept beside it, after the ones moved on from before, in attempt order. The row clips the whole at maxErrorText, so the
 	// earliest stay.
 	if u.failure != "" {
 		if u.MovedOnReason != "" {
@@ -789,11 +890,16 @@ func (u *Usage) movedOn(code CoolingCode) {
 // movedOnSeparator joins the failures a request moved on from, in attempt order (Usage.MovedOnReason).
 const movedOnSeparator = "; "
 
-// restCode is the code a target's resting accounts give (modelCooling.add): why the account free first rests, or
-// none for a target no account can serve.
+// restCode is the code a target's resting accounts give for moving on: the code of the refusal made to this request
+// when an account refused it (so CoolingCode and MovedOnReason describe the same refusal, issue #2307), else why the
+// account free first rests, or none for a target no account can serve.
 func restCode(err error) CoolingCode {
 	var cooling *CoolingError
 	if errors.As(err, &cooling) {
+		if cooling.refusedCode != "" {
+			return cooling.refusedCode
+		}
+
 		return cooling.Code
 	}
 

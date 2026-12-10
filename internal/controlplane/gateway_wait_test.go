@@ -146,7 +146,7 @@ func TestGatewayServedNameCoversOpenCodeGoAndQoder(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "Big Pickle", name)
 
-	name, ok = served(t.Context(), profilestore.ProviderOpenCodeFree, "hy4-flash-free")
+	name, ok = served(t.Context(), profilestore.ProviderOpenCodeFree, "minimax-m3.1-flash-free")
 	assert.True(t, ok)
-	assert.Equal(t, "Hy4 flash Free", name)
+	assert.Equal(t, "MiniMax M3.1 Flash Free", name)
 }

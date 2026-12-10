@@ -72,11 +72,11 @@ func (s *Server) OpenMainChat(ctx context.Context, req openapi.OpenMainChatReque
 	return openapi.OpenMainChat200JSONResponse(s.toChat(chat)), nil
 }
 
-// UpdateChat changes the model and effort the chat runs with (issue #369); the supervisor gives pi the change before
-// the chat's next message.
+// UpdateChat changes the model and effort the chat runs with (issue #369), or its title (issue #2455); the supervisor
+// gives pi the change of model before the chat's next message.
 func (s *Server) UpdateChat(ctx context.Context, req openapi.UpdateChatRequestObject,
 ) (openapi.UpdateChatResponseObject, error) {
-	chat, err := s.svc.SetChatModel(ctx, req.ChatId, orchestration.ChatModelChange{
+	chat, err := s.svc.UpdateChat(ctx, req.ChatId, req.Body.Title, orchestration.ChatModelChange{
 		Provider: req.Body.Provider, Model: req.Body.Model, Effort: req.Body.Effort,
 	})
 	if err != nil {
@@ -319,7 +319,7 @@ func chatMessageList(msgs []orchestration.ChatMessage, after int64, display orch
 func (s *Server) toChat(c orchestration.Chat) openapi.Chat {
 	out := openapi.Chat{
 		Id: c.ID, Title: c.Title, Bot: c.Bot, Provider: opt(c.Choice.Provider), Model: opt(c.Choice.Model),
-		Effort: opt(c.Choice.Effort), LastLine: opt(c.LastLine), Routine: c.Routine, Channel: c.Channel,
+		Effort: opt(c.Choice.Effort), LastLine: opt(c.LastLine), Routine: c.Routine, Channel: c.Channel, Work: c.Work,
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
 
@@ -374,6 +374,16 @@ func toChatMessage(m orchestration.ChatMessage) openapi.ChatMessage {
 		if a.Scope != "" {
 			scope := openapi.ChatApprovalScope(a.Scope)
 			out.Approval.Scope = &scope
+		}
+	}
+
+	if a := m.BotAsk; a != nil {
+		out.BotAsk = &openapi.ChatBotAsk{
+			Id: a.ID, FromBot: a.FromBot, FromChat: a.FromChat, ToBot: a.ToBot, WorkChat: a.WorkChat,
+			State: openapi.ChatBotAskState(a.State), Question: a.Question, SettledAt: a.SettledAt,
+		}
+		if a.Answer != "" {
+			out.BotAsk.Answer = &a.Answer
 		}
 	}
 
@@ -517,8 +527,24 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 	// know what the client saw.
 	shown := map[string]int{}
 
-	working := s.coordinator != nil && s.coordinator.Working(chatID)
-	if !writeSSE(w, "", openapi.ChatState{Working: working}, "state") {
+	// What this stream sent of each Bot's question (issue #2250), its state and its work chat (askSeen): an ask that
+	// changed either since is sent again, as its line shows them as they are now. A resumed stream (after > 0) checks
+	// once for asks behind its cursor; a chat with no ask skips the query until an ask arrives (issue #2399).
+	asks := map[string]string{}
+	checkAsks := after > 0
+
+	// The stream opens with whether pi works and, while it does, when its turn started (issue #2452).
+	state := openapi.ChatState{}
+	if s.coordinator != nil {
+		if since, working := s.coordinator.WorkingSince(chatID); working {
+			state.Working = true
+			if !since.IsZero() {
+				state.StartedAt = &since
+			}
+		}
+	}
+
+	if !writeSSE(w, "", state, "state") {
 		return nil
 	}
 
@@ -561,11 +587,26 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 				shown[m.Artifact.ID] = m.Artifact.Revision
 			}
 
+			if m.BotAsk != nil {
+				asks[m.BotAsk.ID] = askSeen(m.BotAsk)
+			}
+
 			after = m.Seq
 		}
 
 		if !s.sendRevised(ctx, w, chatID, after, shown) {
 			return nil
+		}
+
+		if checkAsks || len(asks) > 0 {
+			alive, checked := s.sendAskLines(ctx, w, chatID, after, display, asks)
+			if !alive {
+				return nil
+			}
+
+			if checked {
+				checkAsks = false
+			}
 		}
 
 		if !s.sendQueue(ctx, w, chatID, &queued) {
@@ -636,6 +677,45 @@ func (s *Server) sendRevised(ctx context.Context, w io.Writer, chatID string, af
 
 	return true
 }
+
+// sendAskLines sends again the line of each Bot's question of the chat whose state or work chat the stream has not
+// sent (issue #2250), as a frame without an id: its seq is behind the cursor. It reports whether the client is still
+// there and whether the query succeeded so the caller knows asks behind the cursor have been checked.
+func (s *Server) sendAskLines(ctx context.Context, w io.Writer, chatID string, after int64,
+	display orchestration.ToolDisplay, sent map[string]string,
+) (alive, checked bool) {
+	msgs, err := s.svc.ListChatBotAskMessages(ctx, chatID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "reading a chat's asks failed",
+				slog.String("event", "clientapi.chat_asks_failed"), slog.String("error", err.Error()))
+		}
+
+		return true, false
+	}
+
+	for _, m := range msgs {
+		if m.Seq > after || m.BotAsk == nil || sent[m.BotAsk.ID] == askSeen(m.BotAsk) {
+			continue
+		}
+
+		sent[m.BotAsk.ID] = askSeen(m.BotAsk)
+
+		visible, ok := shownChatMessage(display, m)
+		if !ok {
+			continue
+		}
+
+		if !writeSSE(w, "", toChatMessage(visible), "message") {
+			return false, true
+		}
+	}
+
+	return true, true
+}
+
+// askSeen is what a stream sent of an ask: its state and the chat it is answered in, which a deleted chat takes away.
+func askSeen(a *orchestration.BotAskCard) string { return string(a.State) + "/" + a.WorkChat }
 
 // writeSSE writes one frame; id is empty for frames that are not kept. It
 // reports whether the client is still there.

@@ -24,6 +24,7 @@ const chat = (id: string, title: string, minutesAgo: number, extra: Partial<Chat
   coordinator: true,
   routine: false,
   channel: false,
+  work: false,
   created_at: new Date(Date.now() - (minutesAgo + 10) * 60_000).toISOString(),
   updated_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
   ...extra,
@@ -53,12 +54,13 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks())
 
-test("peekThreads returns main chat plus up to 3 recent secondary chats, skipping routines and channels", () => {
+test("peekThreads returns main chat plus up to 3 recent secondary chats, skipping routines, channels and work chats", () => {
   const chats = [
     chat("cht_main", "Main thread", 120),
     chat("cht_r1", "Recent 1", 5),
     chat("cht_routine", "Nightly run", 6, { routine: true }),
     chat("cht_channel", "Lark: Team", 7, { channel: true }),
+    chat("cht_work", "Asked by Asker: revenue?", 8, { work: true }),
     chat("cht_r2", "Recent 2", 10),
     chat("cht_r3", "Recent 3", 15),
     chat("cht_r4", "Older 4", 30),

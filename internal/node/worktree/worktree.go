@@ -354,9 +354,7 @@ func (git mirrorGit) run(ctx context.Context, dir string, env []string, args ...
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
 	}
-	if !withHooks {
-		args = append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)
-	}
+	args = append(gitOptions(withHooks), args...)
 
 	output, err := git.runProcess(ctx, "", append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...), "git", args...)
 	if err != nil {

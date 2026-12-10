@@ -293,7 +293,7 @@ func managedByService(getenv func(string) string) bool {
 }
 
 func shouldAutoUpdate(cfg Config, u Updater, getenv func(string) string) bool {
-	return !cfg.DisableAutoUpdate && u.CanUpdate() && managedByService(getenv)
+	return !cfg.DisableAutoUpdate && !cfg.App && u.CanUpdate() && managedByService(getenv)
 }
 
 // manualRunCommand formats the by-hand `run --home` command for POSIX sh,

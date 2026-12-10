@@ -1,11 +1,13 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -77,6 +79,27 @@ func fakeCodex(mode string) int {
 		})
 
 		return 1
+	case "rate_limited_429":
+		emit(out, map[string]any{"type": "error", "message": "Reconnecting... 1/1 (" + retryLimit429Message + ")"})
+		emit(out, map[string]any{"type": "error", "message": retryLimit429Message})
+		emit(out, map[string]any{
+			"type": "turn.failed", "error": map[string]any{"message": retryLimit429Message},
+		})
+
+		return 1
+	case "stream_resumed":
+		emit(out, map[string]any{"type": "error", "message": streamReconnectMessage})
+		_ = bridge.Finish(bridgeDir(), bridge.Final{
+			Summary:  "added the button",
+			Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "kl3inIT/second-bite#7"}},
+		})
+	case "bad_gateway":
+		emit(out, map[string]any{"type": "error", "message": badGateway502Message})
+		emit(out, map[string]any{
+			"type": "turn.failed", "error": map[string]any{"message": badGateway502Message},
+		})
+
+		return 1
 	case "overflow":
 		emit(out, map[string]any{"type": "error", "message": overflowMessage})
 		emit(out, map[string]any{"type": "turn.failed", "error": map[string]any{"message": overflowMessage}})
@@ -100,6 +123,19 @@ func fakeCodex(mode string) int {
 // limitMessage is how the Codex CLI ends a turn on the gateway's usage limit
 // (issue #756): seen of codex-cli 0.169.0 against the gateway's answer.
 const limitMessage = "You’ve hit your usage limit. Try again at Nov 20th, 2099 1:12 PM."
+
+// retryLimit429Message is how codex-cli 0.174.0 ends a turn on a plain HTTP 429
+// with Retry-After after stream_max_retries=1 (issue #2318).
+const retryLimit429Message = "exceeded retry limit, last status: 429 Too Many Requests"
+
+// streamReconnectMessage is how codex-cli 0.174.0 reports a mid-stream SSE drop before
+// reconnecting and completing the turn with stream_max_retries=1 (issue #2318).
+const streamReconnectMessage = "Reconnecting... 1/1 (stream disconnected before completion: " +
+	"stream closed before response.completed)"
+
+// badGateway502Message is how codex-cli 0.174.0 ends a turn after HTTP 502 exhausts
+// request_max_retries (issue #2318).
+const badGateway502Message = "unexpected status 502 Bad Gateway: <html>502 Bad Gateway</html>"
 
 // overflowMessage is how the Codex CLI ends a turn whose thread outgrew the
 // model's context window (codex-rs/protocol/src/error.rs:146-149), as the
@@ -177,7 +213,7 @@ func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	return nil
 }
 
-func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Exited(context.Context, nodeproto.Exited) error {
 	r.mu.Lock()
 	r.exited++
 	r.mu.Unlock()
@@ -186,7 +222,7 @@ func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
 	return nil
 }
 
-func (r *reporter) Stopped(context.Context, *nodeproto.Checkpoint) error {
+func (r *reporter) Stopped(context.Context, nodeproto.Stopped) error {
 	r.mu.Lock()
 	r.stopped++
 	r.mu.Unlock()
@@ -261,6 +297,105 @@ func (g *rig) file(name string) string {
 	return string(raw)
 }
 
+// Scenario (issue #2477, rows 1, 2 and 6): a fork's review on a public repository runs without Codex's read-only
+// sandbox (so gh reaches GitHub), denies every code-running command from claude-code-action's untrusted-pr.ts plus
+// git push and apply_patch via CODEX_HOME/rules/default.rules, and blocks edit tools via CODEX_HOME/hooks.json.
+func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "success")
+	r := newReporter()
+	d := g.dispatch("")
+	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", true
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	argv := g.file("argv.txt")
+	assert.Contains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
+	assert.Contains(t, argv, "--dangerously-bypass-hook-trust")
+	assert.NotContains(t, argv, "--sandbox\nread-only")
+
+	codexHome := filepath.Join(g.rt.Home, "conversations", d.Offer.ConversationID, "codex")
+	rulesBytes, err := os.ReadFile(filepath.Join(codexHome, "rules", "default.rules")) //nolint:gosec // test temp dir
+	require.NoError(t, err, "expected CODEX_HOME/rules/default.rules for read-only review")
+	rules := string(rulesBytes)
+
+	wantPatterns := []string{
+		`["bun"]`, `["bunx"]`, `["deno"]`, `["jest"]`, `["node"]`, `["npm"]`, `["npx"]`, `["pnpm"]`,
+		`["ts-node"]`, `["tsx"]`, `["vitest"]`, `["yarn"]`,
+		`["hatch"]`, `["nox"]`, `["pip"]`, `["pip3"]`, `["pipenv"]`, `["poetry"]`, `["pytest"]`,
+		`["python"]`, `["python3"]`, `["tox"]`, `["uv"]`, `["uvx"]`,
+		`["bundle"]`, `["cargo"]`, `["cmake"]`, `["composer"]`, `["docker"]`, `["dotnet"]`, `["go"]`,
+		`["gradle"]`, `["./gradlew"]`, `["java"]`, `["just"]`, `["make"]`, `["mvn"]`, `["./mvnw"]`,
+		`["perl"]`, `["php"]`, `["rake"]`, `["rspec"]`, `["ruby"]`, `["task"]`,
+		`["bash"]`, `["dash"]`, `["sh"]`, `["zsh"]`,
+		`["git", "config"]`, `["git", "-c"]`, `["git", "push"]`, `["apply_patch"]`,
+	}
+	for _, pat := range wantPatterns {
+		assert.Contains(t, rules, `prefix_rule(pattern = `+pat+`, decision = "forbidden")`,
+			"expected forbidden rule for %s", pat)
+	}
+
+	hooksBytes, err := os.ReadFile(filepath.Join(codexHome, "hooks.json")) //nolint:gosec // test temp dir
+	require.NoError(t, err, "expected CODEX_HOME/hooks.json blocking edit tools")
+
+	var hooksCfg struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Type    string `json:"type"`
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"PreToolUse"`
+		} `json:"hooks"`
+	}
+	require.NoError(t, json.Unmarshal(hooksBytes, &hooksCfg))
+	require.Len(t, hooksCfg.Hooks.PreToolUse, 1)
+	assert.Contains(t, hooksCfg.Hooks.PreToolUse[0].Matcher, "apply_patch")
+	require.Len(t, hooksCfg.Hooks.PreToolUse[0].Hooks, 1)
+	hookCmd := hooksCfg.Hooks.PreToolUse[0].Hooks[0].Command
+	require.NotEmpty(t, hookCmd)
+
+	// Codex treats PreToolUse exit 2 as a block only when stderr carries a reason; empty stderr counts as a failed
+	// hook and lets apply_patch proceed (openai/codex codex-rs/hooks/src/events/pre_tool_use.rs:268-283).
+	if runtime.GOOS != "windows" {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCmd) //nolint:gosec // test verifies generated hook
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, runErr, &exitErr, "hook must exit non-zero")
+		assert.Equal(t, 2, exitErr.ExitCode(), "hook must exit with code 2 to block PreToolUse")
+		assert.NotEmpty(t, strings.TrimSpace(stderr.String()),
+			"hook must write a non-empty reason to stderr so Codex blocks apply_patch")
+	}
+}
+
+// Scenario (issue #2477, row 6): a reviewer whose offer is not read-only (a worker's own PR review, or a fork's
+// review on a private repository) gets no deny rules and no edit-blocking hooks.
+func TestANonReadOnlyReviewerHasNoDenyRules(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "success")
+	r := newReporter()
+	d := g.dispatch("")
+	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", false
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	argv := g.file("argv.txt")
+	assert.Contains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
+	assert.NotContains(t, argv, "--dangerously-bypass-hook-trust")
+
+	codexHome := filepath.Join(g.rt.Home, "conversations", d.Offer.ConversationID, "codex")
+	_, err := os.Stat(filepath.Join(codexHome, "rules", "default.rules"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(filepath.Join(codexHome, "hooks.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 // Scenario: a Codex worker's turn that succeeds. The CLI is pointed at the
 // control plane's gateway with the Dispatch's key in its environment, not on
 // its command line; it keeps its state in the Conversation's own directory;
@@ -296,6 +431,9 @@ func TestACodexWorkerRunsThroughTheGateway(t *testing.T) {
 		`model_providers.hypomnema.base_url="https://hypomnema.example/v1"`,
 		`model_providers.hypomnema.env_key="HYPOMNEMA_MODEL_KEY"`,
 		`model_providers.hypomnema.wire_api="responses"`,
+		`model_providers.hypomnema.supports_websockets=false`,
+		`model_providers.hypomnema.request_max_retries=6`,
+		`model_providers.hypomnema.stream_max_retries=1`,
 		`model_providers.hypomnema.supports_standalone_web_search=true`,
 		`model="gpt-sol"`,
 		`model_reasoning_effort="xhigh"`,
@@ -342,7 +480,8 @@ func TestHowACodexTurnEnds(t *testing.T) {
 	t.Parallel()
 
 	for mode, want := range map[string]string{
-		"refused": "start_failed", "limited": "rate_limited", "nofinish": "worker_error",
+		"refused": "start_failed", "limited": "rate_limited", "rate_limited_429": "rate_limited",
+		"bad_gateway": "worker_error", "nofinish": "worker_error",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -357,6 +496,22 @@ func TestHowACodexTurnEnds(t *testing.T) {
 			assert.False(t, r.finished[0].ContextOverflow)
 		})
 	}
+
+	// A mid-stream SSE drop (e.g. a control-plane restart) emits a transient Reconnecting... error
+	// before succeeding on retry; turn.completed clears it so the worker still finishes cleanly (issue #2318).
+	t.Run("stream_resumed", func(t *testing.T) {
+		t.Parallel()
+
+		g := newRig(t, "stream_resumed")
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+		r.wait(t)
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class)
+		assert.Equal(t, "added the button", r.finished[0].Summary)
+		assert.Equal(t, &nodeproto.Usage{Input: 1200, Output: 300, CacheRead: 9000}, r.finished[0].Usage)
+	})
 
 	// A thread that outgrew the window is the worker's failure, said to be one, so the next Dispatch starts a
 	// new thread instead of resuming this one (issue #1052).

@@ -97,18 +97,24 @@ func sum512(b []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-var claudePlatforms = []string{"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "linux-x64-musl"}
+var claudePlatforms = []string{
+	"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "linux-x64-musl", "win32-x64", "win32-arm64",
+}
 
 func codexAssets() []string {
 	return []string{
 		"codex-package-x86_64-unknown-linux-musl.tar.gz", "codex-package-aarch64-unknown-linux-musl.tar.gz",
 		"codex-package-x86_64-apple-darwin.tar.gz", "codex-package-aarch64-apple-darwin.tar.gz",
+		"codex-package-x86_64-pc-windows-msvc.tar.gz", "codex-package-aarch64-pc-windows-msvc.tar.gz",
 		"codex-package-x86_64-unknown-linux-musl.tar.zst",
 	}
 }
 
 func ompAssets() []string {
-	return []string{"omp-linux-x64", "omp-linux-arm64", "omp-darwin-x64", "omp-darwin-arm64", "omp-linux-musl-x64"}
+	return []string{
+		"omp-linux-x64", "omp-linux-arm64", "omp-darwin-x64", "omp-darwin-arm64", "omp-linux-musl-x64",
+		"omp-windows-x64.exe", "omp-windows-arm64.exe",
+	}
 }
 
 func (v *vendors) serve(w http.ResponseWriter, r *http.Request) {
@@ -146,8 +152,13 @@ func (v *vendors) serve(w http.ResponseWriter, r *http.Request) {
 		platforms := map[string]any{}
 
 		for _, p := range claudePlatforms {
+			binary := "claude"
+			if strings.HasPrefix(p, "win32-") {
+				binary = "claude.exe"
+			}
+
 			b := body("claude", version, p)
-			platforms[p] = map[string]any{"binary": "claude", "checksum": sum256(b), "size": len(b)}
+			platforms[p] = map[string]any{"binary": binary, "checksum": sum256(b), "size": len(b)}
 		}
 
 		writeJSON(w, map[string]any{"version": version, "platforms": platforms})
@@ -245,9 +256,14 @@ func (v *vendors) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(b) //nolint:gosec // A fake release server's file.
 		}
 	case strings.HasPrefix(path, "/agy/manifests/"):
-		// As the Antigravity CLI's installer reads it (install.sh, 2026-12-04): one manifest a platform.
+		// As the Antigravity CLI's installer reads it (install.sh, 2026-12-04): one manifest a platform; Windows's
+		// names the command itself, an .exe (its manifests, 2026-12-08).
 		platform := strings.TrimSuffix(strings.TrimPrefix(path, "/agy/manifests/"), ".json")
 		file := "cli_" + platform + ".tar.gz"
+
+		if strings.HasPrefix(platform, "windows_") {
+			file = "cli_" + platform + ".exe"
+		}
 		writeJSON(w, map[string]any{
 			"version": latest["agy"], "url": v.srv.URL + "/agy/dl/" + latest["agy"] + "/" + file,
 			"sha512": sum512(body("agy", latest["agy"], file)),
@@ -475,6 +491,51 @@ func TestANewReleaseReachesTheNodesThatKeepTheirOwnCopies(t *testing.T) {
 		SHA512: sum512(b), Binary: "antigravity", Size: int64(len(b)), Whole: true,
 	}, agy, "agy's archive whole, its command the antigravity inside (issue #1867)")
 
+	// A Windows node is told each CLI's Windows build: its .exe, and Codex's helpers with theirs (Orca's
+	// codex-managed-runtime.ts codexPackageExecutables); agy's is the command itself, not an archive.
+	windows := byName(s.Tools(t.Context(), "windows", "amd64", true))
+	require.Len(t, windows, 5)
+
+	b = body("claude", "2.1.330", "win32-x64")
+	assert.Equal(t, nodeproto.Tool{
+		Name: "claude", Version: "2.1.330", URL: w.vendors.srv.URL + "/claude/2.1.330/win32-x64/claude.exe",
+		SHA256: sum256(b), Binary: "claude.exe", Size: int64(len(b)),
+	}, windows["claude"])
+
+	asset = "codex-package-x86_64-pc-windows-msvc.tar.gz"
+	b = body("codex", "0.172.0", asset)
+	assert.Equal(t, nodeproto.Tool{
+		Name: "codex", Version: "0.172.0", URL: w.vendors.srv.URL + "/dl/codex/0.172.0/" + asset,
+		SHA256: sum256(b), Binary: "bin/codex.exe", Size: int64(len(b)), Whole: true,
+		Requires: []string{
+			"bin/codex-code-mode-host.exe", "codex-path/rg.exe", "codex-resources/codex-command-runner.exe",
+			"codex-resources/codex-windows-sandbox-setup.exe",
+		},
+	}, windows["codex"])
+
+	b = body("omp", "19.3.0", "omp-windows-x64.exe")
+	assert.Equal(t, nodeproto.Tool{
+		Name: "omp", Version: "19.3.0", URL: w.vendors.srv.URL + "/dl/omp/19.3.0/omp-windows-x64.exe",
+		SHA256: sum256(b), Binary: "omp-windows-x64.exe", Size: int64(len(b)),
+	}, windows["omp"])
+
+	file = "cli-windows-x64-baseline-2.4.3.tgz"
+	b = body("opencode", "", file)
+	assert.Equal(t, nodeproto.Tool{
+		Name: "opencode", Version: "2.4.3",
+		URL:    w.vendors.srv.URL + "/npm/@opencode/cli-windows-x64-baseline/-/" + file,
+		SHA512: sum512(b), Binary: "package/bin/opencode.exe", Size: int64(len(b)),
+	}, windows["opencode"])
+
+	file = "cli_windows_amd64.exe"
+	b = body("agy", "1.5.23", file)
+	assert.Equal(t, nodeproto.Tool{
+		Name: "agy", Version: "1.5.23", URL: w.vendors.srv.URL + "/agy/dl/1.5.23/" + file,
+		SHA512: sum512(b), Binary: file, Size: int64(len(b)),
+	}, windows["agy"])
+
+	assert.Equal(t, "omp-windows-arm64.exe", byName(s.Tools(t.Context(), "windows", "arm64", true))["omp"].Binary)
+
 	darwin := byName(s.Tools(t.Context(), "darwin", "arm64", true))
 	assert.Equal(t, []string{"bin/codex-code-mode-host", "codex-path/rg"}, darwin["codex"].Requires,
 		"bwrap is Linux's")
@@ -634,7 +695,7 @@ func TestWithoutAReleaseANodeKeepsWhatItHas(t *testing.T) {
 	assert.Equal(t, agenttool.RuntimeTools("linux", "amd64"), s.Tools(t.Context(), "linux", "amd64", true))
 
 	s.LookUp(t.Context())
-	assert.Empty(t, s.Tools(t.Context(), "windows", "amd64", true))
+	assert.Empty(t, s.Tools(t.Context(), "freebsd", "amd64", true))
 }
 
 // Scenario: the owner turns updates on, holds omp at this release's pin, and asks the machines to try it again twice

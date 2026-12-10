@@ -59,9 +59,9 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			return fmt.Errorf("listing ready tasks: %w", err)
 		}
 
-		// What a pass reads of each ready Task's Run and recent expiries is read once for all of them (issue #1586):
-		// a pass writes neither a Run's repository and Connections nor an expired Dispatch.
-		expiries, err := recentExpiries(ctx, q, now, ready)
+		// What a pass reads of each ready Task's Run and of the nodes it avoids is read once for all of them (issue
+		// #1586): a pass writes neither a Run's repository and Connections nor a settled Dispatch.
+		avoided, err := nodesToAvoid(ctx, q, now, ready)
 		if err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			task := g.tasks[0]
 			g.tasks = g.tasks[1:]
 
-			if err := s.scheduleTask(ctx, q, now, p, task.id, task.run, expiries[task.id], &out); err != nil {
+			if err := s.scheduleTask(ctx, q, now, p, task.id, task.run, avoided[task.id], &out); err != nil {
 				return err
 			}
 		}
@@ -141,10 +141,14 @@ func groupQueues(ctx context.Context, q *store.Queries, ready []store.ListSchedu
 	return out, nil
 }
 
-// recentExpiries is, for each ready Task, the nodes it expired on within TaskExpiryPenaltyWindow.
-func recentExpiries(ctx context.Context, q *store.Queries, now int64, ready []store.ListSchedulableTasksRow,
-) (map[string]map[string]bool, error) {
-	out := make(map[string]map[string]bool, len(ready))
+// avoid is what a Task's recent Dispatches on a node say of it: the Task expired there (Nomad's rescheduling
+// penalty), or its start failed there (issue #2261).
+type avoid struct{ expired, startFailed bool }
+
+// nodesToAvoid is, for each ready Task, the nodes it expired on or failed to start on within TaskExpiryPenaltyWindow.
+func nodesToAvoid(ctx context.Context, q *store.Queries, now int64, ready []store.ListSchedulableTasksRow,
+) (map[string]map[string]avoid, error) {
+	out := make(map[string]map[string]avoid, len(ready))
 	if len(ready) == 0 {
 		return out, nil
 	}
@@ -154,18 +158,25 @@ func recentExpiries(ctx context.Context, q *store.Queries, now int64, ready []st
 		ids[i] = row.TaskID
 	}
 
-	rows, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+	rows, err := q.NodesToAvoidForTasks(ctx, store.NodesToAvoidForTasksParams{
 		TaskIds: ids, Since: now - TaskExpiryPenaltyWindow.Milliseconds(),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading recent expiries of the ready tasks: %w", err)
+		return nil, fmt.Errorf("reading the nodes the ready tasks avoid: %w", err)
 	}
 
 	for _, row := range rows {
 		if out[row.TaskID] == nil {
-			out[row.TaskID] = map[string]bool{}
+			out[row.TaskID] = map[string]avoid{}
 		}
-		out[row.TaskID][row.NodeID] = true
+
+		a := out[row.TaskID][row.NodeID]
+		if row.StartFailed == 1 {
+			a.startFailed = true
+		} else {
+			a.expired = true
+		}
+		out[row.TaskID][row.NodeID] = a
 	}
 
 	return out, nil
@@ -218,10 +229,10 @@ func before(a, b *queue, used map[string]int) bool {
 }
 
 // scheduleTask gives a ready Task a Dispatch, or records why it waits. run is
-// the Task's Run and recentExpiries the nodes it expired on lately, as the
+// the Task's Run and avoided the nodes it expired or failed to start on lately, as the
 // pass read them.
 func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64, p *placement, taskID string,
-	run store.Run, recentExpiries map[string]bool, out *Scheduled,
+	run store.Run, avoided map[string]avoid, out *Scheduled,
 ) error {
 	task, err := q.GetTask(ctx, taskID)
 	if err != nil {
@@ -240,6 +251,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	}
 
 	host := hostOf(run, task)
+	r = p.sized(r, host.host, host.repo)
 
 	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
@@ -252,7 +264,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	var tried []string
 	if r.chainIndex > 0 && (held || p.roleCoolingUntil(r) != 0) {
 		var back resolved
-		spec, back, err = placeEarlierEntry(ctx, q, p, task, r, host, recentExpiries, &tried)
+		spec, back, err = placeEarlierEntry(ctx, q, p, task, r, host, avoided, &tried)
 		if err != nil {
 			return err
 		}
@@ -265,7 +277,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	// when the wait was set (issue #1446).
 	if spec == nil && held && !stale {
 		var down resolved
-		spec, down, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "", &tried)
+		spec, down, _, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, "", &tried)
 		if err != nil {
 			return err
 		}
@@ -301,7 +313,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		triedBackup := false
 		if exhausted && len(r.chain) > 0 {
 			triedBackup = true
-			spec, r, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "", &tried)
+			spec, r, _, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, "", &tried)
 			if err != nil {
 				return err
 			}
@@ -312,7 +324,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// does for a cooling account (issue #1997).
 			pinned := task.Runtime.Valid || task.Model.Valid
 			if pinned || p.failedEntryUntil(r) == 0 {
-				spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
+				spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), avoided)
 				if err != nil {
 					return err
 				}
@@ -324,19 +336,21 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// are left as they were.
 			bound := false
 			if spec == nil && !r.gateway && p.full(r.runtime) {
-				bound, err = taskBoundToAccount(ctx, q, task, r)
+				bound, err = taskBoundToAccount(ctx, q, p, task, r)
 				if err != nil {
 					return err
 				}
 			}
+			// A Task waiting for the node it names says so, however busy its accounts are (issue #2297).
 			full := spec == nil && !r.gateway && !bound && p.full(r.runtime) &&
+				!strings.HasPrefix(reason, ReasonNamedNodeOffline) &&
 				(resolvesByItself(reason) || reason == ReasonNodesLowMemory)
 
 			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 			// (issue #1336).
 			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount || full)
 			if triedChain {
-				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason, &tried)
+				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, avoided, reason, &tried)
 				if err != nil {
 					return err
 				}
@@ -470,9 +484,19 @@ func groupOfRun(ctx context.Context, q *store.Queries, run store.Run) (string, i
 // node, where the worktree is, in that worktree. No reference has more than
 // one machine; Orca and t3code keep the working directory when a session
 // moves to another agent, and here that directory is on one node (inferred).
-func placeHandoff(p *placement, conv store.Conversation, b resolved, host where) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+// A node made named-only since takes no new Conversation of a Task that does
+// not name it (issue #2297), so the backup starts as new work does instead.
+func placeHandoff(p *placement, task store.Task, conv store.Conversation, b resolved, host where,
+	avoided map[string]avoid,
+) (*DispatchSpec, string) {
+	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) {
 		return nil, ""
+	}
+	if n, ok := p.nodes[conv.NodeID]; ok && !n.chooses(host) {
+		return placeNew(p, task, b, host, avoided)
+	}
+	if p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+		return nil, p.namedDown(host)
 	}
 
 	account := profilestore.GatewayAccountRef
@@ -552,7 +576,7 @@ func handoffWithoutApprovedWrites(ctx context.Context, q *store.Queries, taskID 
 // must wait, with the reason to escalate if the wait lasts ("" for one that
 // resolves by itself, such as a cooling account).
 func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
-	recentExpiries map[string]bool,
+	avoided map[string]avoid,
 ) (*DispatchSpec, string, error) {
 	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
 		return nil, "", nil
@@ -566,7 +590,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// A Task the routing moved to another entry leaves its Conversation, which no model answered, for a new one in
 	// its worktree, as going back up its chain does (issue #1446).
 	if open && r.moved {
-		spec, reason := placeHandoff(p, conv, r, host)
+		spec, reason := placeHandoff(p, task, conv, r, host, avoided)
 		return spec, reason, nil
 	}
 
@@ -587,7 +611,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 
 		fits := p.checkNodeFit(conv.NodeID, conv.Runtime, host) == nil
 		if !fits {
-			return nil, ReasonNoNode, nil
+			return nil, or(p.namedDown(host), ReasonNoNode), nil
 		}
 		if len(r.chain) > 0 && r.gateway {
 			if !p.gatewayHasAccount(r.accounts) {
@@ -596,6 +620,16 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 		}
 
 		switch usable, cooling := p.accountUsable(conv.Runtime, conv.AccountRef); {
+		case !usable && p.accountGoneForGood(conv.Runtime, conv.AccountRef):
+			// Its account will not serve again by itself: the Task goes on under another account of its entry, in its
+			// worktree, as a session leaves its home account while that one rests (subscription.Token; issue #2401).
+			// With no other account free, it waits as a Task bound to no account does: for a busy or cooling one, or
+			// for none at all (placeNew).
+			spec, reason := placeHandoff(p, task, conv, r, host, avoided)
+			if spec == nil && reason == "" && p.noAccountFor(r) {
+				reason = ReasonNoAccount
+			}
+			return spec, reason, nil
 		case cooling:
 			return nil, "", nil
 		case !usable:
@@ -612,20 +646,20 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 	// worktree on the same node with a fresh Conversation so edited files are preserved (issue #688).
 	if last, err := q.LastDispatchOfTask(ctx, task.ID); err == nil && last.ResumeFailed == 1 {
 		if prevConv, err := q.GetConversation(ctx, last.ConversationID); err == nil {
-			spec, reason := placeHandoff(p, prevConv, r, host)
+			spec, reason := placeHandoff(p, task, prevConv, r, host, avoided)
 			if spec != nil || reason != "" {
 				return spec, reason, nil
 			}
 		}
 	}
 
-	spec, reason := placeNew(p, task, r, host, recentExpiries)
+	spec, reason := placeNew(p, task, r, host, avoided)
 
 	return spec, reason, nil
 }
 
 // placeNew chooses the node and the account of a Task's new Conversation.
-func placeNew(p *placement, task store.Task, r resolved, host where, recentExpiries map[string]bool,
+func placeNew(p *placement, task store.Task, r resolved, host where, avoided map[string]avoid,
 ) (*DispatchSpec, string) {
 	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
 		return nil, ""
@@ -636,19 +670,23 @@ func placeNew(p *placement, task store.Task, r resolved, host where, recentExpir
 		return nil, ReasonNeedsGateway
 	}
 
-	n := p.pickNode(runtime, host, recentExpiries)
+	n := p.pickNode(runtime, host, avoided)
 	if runtime == "" || n == nil {
+		if down := p.namedDown(host); down != "" {
+			return nil, down
+		}
+
 		// A Run without a repository has no host to reach: with no node connected, it has no node.
-		if host.host != "" && !p.anyReaches(host.host) {
+		if host.host != "" && !p.anyReaches(host) {
 			return nil, ReasonNoNodeReaches + host.host
 		}
 
-		if missing := p.anyHas(host.tools); missing != "" {
+		if missing := p.anyHas(host); missing != "" {
 			return nil, ReasonNoNodeHasTool + missing
 		}
 
 		if runtime != "" && p.diskPreventsPlacement(runtime, host) {
-			availability := p.availability(runtime, r.gateway, r.accounts)
+			availability := p.availability(runtime, r.gateway, r.accounts, host)
 			if availability.Reason == ReasonAccountsCooling {
 				return nil, ""
 			}
@@ -660,6 +698,10 @@ func placeNew(p *placement, task store.Task, r resolved, host where, recentExpir
 
 		if runtime != "" && p.anyAtLimit(runtime, host) {
 			return nil, ReasonNodesFull
+		}
+
+		if runtime != "" && p.anyBusy(runtime, host) {
+			return nil, ReasonNodesBusy
 		}
 
 		if runtime != "" && p.anyLowMemory(runtime, host) {
@@ -706,8 +748,10 @@ func taskHost(ctx context.Context, q *store.Queries, task store.Task) (where, er
 // hostOf is taskHost of a Run already read.
 func hostOf(run store.Run, task store.Task) where {
 	return where{
-		host: run.RepoHost.String, tools: toolsOf(splitUses(run.Uses)),
-		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid,
+		host: run.RepoHost.String, repo: or(task.PushRepo.String, run.Repo.String),
+		tools:        toolsOf(splitUses(run.Uses)),
+		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid || task.PushRepo.Valid,
+		node:         task.NodeID.String,
 	}
 }
 
@@ -754,11 +798,12 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 }
 
 // resolvesByItself reports whether a wait ends without anyone acting: a
-// cooling account, or every node that could run it full now. Such a wait is
-// not escalated.
+// cooling account, every node that could run it full or busy now, or the node it
+// names offline. Such a wait is not escalated.
 func resolvesByItself(reason string) bool {
 	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
-		reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+		reason == ReasonNodesFull || reason == ReasonNodesLowDisk || reason == ReasonNodesBusy ||
+		strings.HasPrefix(reason, ReasonNamedNodeOffline)
 }
 
 // waitingSince is when a ready Task began to wait, from what the store keeps, so that a restart of the control plane
@@ -891,12 +936,15 @@ func heldOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, last 
 }
 
 // boundToOwnAccount reports whether a Task resumes an open Conversation bound to its own worker account (not a gateway
-// model and not moved by routing to another entry; issue #2092).
-func boundToOwnAccount(conv store.Conversation, open bool, r resolved) bool {
-	return !r.gateway && !r.moved && open && conv.AccountRef != "" && conv.AccountRef != profilestore.GatewayAccountRef
+// model and not moved by routing to another entry; issue #2092). An account out of use for good binds it no more
+// (accountGoneForGood, issue #2401).
+func (p *placement) boundToOwnAccount(conv store.Conversation, open bool, r resolved) bool {
+	return !r.gateway && !r.moved && open && conv.AccountRef != "" && conv.AccountRef != profilestore.GatewayAccountRef &&
+		!p.accountGoneForGood(conv.Runtime, conv.AccountRef)
 }
 
-func taskBoundToAccount(ctx context.Context, q *store.Queries, task store.Task, r resolved) (bool, error) {
+func taskBoundToAccount(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
+) (bool, error) {
 	if r.gateway || r.moved {
 		return false, nil
 	}
@@ -904,14 +952,14 @@ func taskBoundToAccount(ctx context.Context, q *store.Queries, task store.Task, 
 	if err != nil {
 		return false, err
 	}
-	return boundToOwnAccount(conv, open, r), nil
+	return p.boundToOwnAccount(conv, open, r), nil
 }
 
 // taskCoolingWaitReason follows a Task's own account when it continues an open Conversation, and the runtime's
 // worker accounts otherwise (issue #2027).
 func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved) string {
 	if !r.gateway && !r.moved {
-		if conv, open, err := openConversation(ctx, q, task.ID); err == nil && boundToOwnAccount(conv, open, r) {
+		if conv, open, err := openConversation(ctx, q, task.ID); err == nil && p.boundToOwnAccount(conv, open, r) {
 			if p.accountOnUsageLimit(conv.Runtime, conv.AccountRef) {
 				return ReasonUsageLimit
 			}
@@ -930,7 +978,7 @@ func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, 
 // service approved for the Task keeps it where it is (mayHandOff). That a Task goes back up its chain is inference: no
 // reference has a chain held across attempts.
 func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
-	recentExpiries map[string]bool, tried *[]string,
+	avoided map[string]avoid, tried *[]string,
 ) (*DispatchSpec, resolved, error) {
 	if r.chainIndex == 0 || task.Runtime.Valid || task.Model.Valid {
 		return nil, r, nil
@@ -958,6 +1006,9 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		}
 	}
 	last, err := q.LastDispatchOfTask(ctx, task.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, r, nil
+	}
 	if err != nil {
 		return nil, r, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
 	}
@@ -987,6 +1038,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		if err != nil {
 			return nil, r, err
 		}
+		earlier = p.sized(earlier, host.host, host.repo)
 		if settledAt, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, settledAt)) {
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
@@ -999,15 +1051,15 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		var spec *DispatchSpec
 		var wait string
 		if open {
-			spec, wait = placeHandoff(p, conv, earlier, host.asking(earlier))
+			spec, wait = placeHandoff(p, task, conv, earlier, host.asking(earlier), avoided)
 		} else {
-			spec, wait = placeNew(p, task, earlier, host.asking(earlier), recentExpiries)
+			spec, wait = placeNew(p, task, earlier, host.asking(earlier), avoided)
 		}
 		if spec == nil {
 			*tried = append(*tried, p.unplacedLine(name, earlier, wait))
 			continue
 		}
-		earlier.handoff = open && last.Handoff == 1
+		earlier.handoff = open && last.Handoff == 1 && spec.NodeID == conv.NodeID
 		if index > 0 {
 			earlier.fallbackFor, earlier.fallbackUntil = r.fallbackFor, r.fallbackUntil
 		}

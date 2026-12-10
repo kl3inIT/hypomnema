@@ -133,6 +133,14 @@ func TestOwnerCreatesAMachineAtAProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, removed.StatusCode(), string(removed.Body))
 	assert.Equal(t, []string{created.JSON201.Node.Id}, cloud.deleted)
+
+	// A provider machine created with named_only: true keeps it from the start (issue #2385).
+	namedOnly, err := owner.CreateNodeWithResponse(ctx, openapi.NewNode{
+		Name: "build-named", Provider: &aws, NamedOnly: new(true),
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, namedOnly.StatusCode(), string(namedOnly.Body))
+	assert.True(t, namedOnly.JSON201.Node.NamedOnly, "named_only is preserved when provider is set")
 }
 
 // Scenario: the provider refuses a machine. The answer is the node as it is

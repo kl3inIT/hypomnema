@@ -99,6 +99,10 @@ const (
 	// ExpiriesBeforeUnavailable within NodeExpiryWindow escalate node_unavailable (Nezha's windowed offline rule).
 	ExpiriesBeforeUnavailable = 3
 	NodeExpiryWindow          = 30 * time.Minute
+	// StartFailuresBeforeUnavailable: Tasks in a row whose start failed on a node and that then started on another
+	// mark the node (issue #2261; the number is ExpiriesBeforeUnavailable's, the proof Spark's HealthTracker counts
+	// only failures of task sets that then succeeded, HealthTracker.scala:264-286).
+	StartFailuresBeforeUnavailable = 3
 	// ReceiptRetention and ReceiptKeep bound the receipts kept (Orca).
 	ReceiptRetention = 30 * 24 * time.Hour
 	ReceiptKeep      = 10000
@@ -115,6 +119,9 @@ const (
 	// and one still open as long again after that is forwarded to the owner (issue #2091; oh-my-opencode re-injects
 	// an idle session's prompt a capped number of times, docs/guide/orchestration.md:178).
 	CoordinatorQuestionWait = time.Hour
+	// QuestionInboxAfter: a question to the coordinator left open this long gets an item in the owner's Inbox, which
+	// closes when it is answered (issue #2557; the owner's ten minutes, 2026-12-10).
+	QuestionInboxAfter = 10 * time.Minute
 	// MaxQuestionText, MaxAnswerText and MaxOptions bound a question and its
 	// answer (inferred; Omnara caps an answer at 50 KB). A question's bounds
 	// are declared in nodeproto, which the worker's tools check too (issue
@@ -148,15 +155,33 @@ const (
 	// MaxDispatchesLimit bounds a node's optional cap and a Bot's guarantee, as
 	// the client API bounds a new node's (api/openapi.yaml, NewNode).
 	MaxDispatchesLimit = 64
-	// DefaultCPURequestMillis and DefaultMemoryRequest: what a worker asks of a
-	// node when its profile asks for nothing, sized for building work: the
-	// repository's checks peaked at 2.7 GiB on stc-hy-app, plus a CLI; CPU is
-	// elastic, so only the mean is asked (issue #731, measurements of
-	// 2026-11-17). From: a Kubernetes container's requests
-	// (helper/resource_fit.go:159-178) and a Nomad task's default resources
-	// (nomad/structs/structs.go:2388-2394); 1 core and 3 GiB the owner's, 2026-11-17.
-	DefaultCPURequestMillis = 1000
-	DefaultMemoryRequest    = 3 << 30
+	// Automatic VPA Initial resource sizing constants (issue #2287).
+	// From Kubernetes Vertical Pod Autoscaler (VPA):
+	//   - VPASafetyMarginFraction: SafetyMarginFraction = 0.15 (pkg/recommender/config/config.go:127,
+	//     pkg/recommender/logic/estimator.go:114-125).
+	//   - VPATargetPercentile: TargetCPUPercentile = TargetMemoryPercentile = 0.9
+	//     (pkg/recommender/config/config.go:130,134, pkg/recommender/logic/estimator.go:157-163).
+	//   - VPAHistoryWindow: 8 days (DefaultMemoryAggregationIntervalCount = 8 * 24h,
+	//     pkg/recommender/model/aggregations_config.go:67-70,85-87; HistoryLength = "8d", config.go:146).
+	//   - VPADecayHalfLife: 24h (DefaultMemoryHistogramDecayHalfLife = DefaultCPUHistogramDecayHalfLife = 24h,
+	//     pkg/recommender/model/aggregations_config.go:74,77; decaying_histogram.go:37,119).
+	//   - VPAOOMBumpUpRatio / VPAOOMMinBumpUpBytes: 1.2x, min +100 MiB (DefaultOOMBumpUpRatio = 1.2,
+	//     DefaultOOMMinBumpUp = 100 MiB, aggregations_config.go:79-81, model/container.go:206-231).
+	//   - VPAMinCPUMillis / VPAMinMemoryBytes: cold-start & lower floor (PodMinCPUMillicores = 25,
+	//     PodMinMemoryMb = 250, config.go:128-129, logic/recommender.go:86-98, logic/estimator.go:207-223,
+	//     util/histogram.go:160-163).
+	//   - VPAMaxCPUMillis / VPAMaxMemoryBytes: hard upper ceiling (inferred; VPA global MaxAllowed capping,
+	//     pkg/recommender/routines/capping_post_processor.go:27-49) so a single worker cannot starve nodes.
+	VPASafetyMarginFraction = 0.15
+	VPATargetPercentile     = 0.9
+	VPAHistoryWindow        = 8 * 24 * time.Hour
+	VPADecayHalfLife        = 24 * time.Hour
+	VPAOOMBumpUpRatio       = 1.2
+	VPAOOMMinBumpUpBytes    = 100 << 20
+	VPAMinCPUMillis         = 25
+	VPAMinMemoryBytes       = 250 << 20
+	VPAMaxCPUMillis         = 8000
+	VPAMaxMemoryBytes       = 16 << 30
 	// NodeOfflineAfter: a node not heard from for this long is not connected
 	// (Omnara, docs/agents/failure-handling.mdx).
 	NodeOfflineAfter = 30 * time.Second
@@ -168,6 +193,29 @@ const (
 	// memory-pressure:NoSchedule (kubelet/eviction/defaults_linux.go:22-27);
 	// 1 GiB, room for one worker CLI and its build, the owner's, 2026-11-17.
 	NodeMemoryFloor = 1 << 30
+	// LoadCPUThreshold and LoadMemoryThreshold, in percent: a node takes a new worker only while its measured load,
+	// the estimates of what was placed on it since, and the new worker's estimate stay within these shares of its
+	// allocatable CPU and memory (issue #2287 part 5). From Koordinator's LoadAware defaultUsageThresholds
+	// (pkg/scheduler/apis/config/v1/defaults.go:40-43), checked as its filterNodeUsage does
+	// (pkg/scheduler/plugins/loadaware/load_aware.go:316-344).
+	LoadCPUThreshold    = 65
+	LoadMemoryThreshold = 95
+	// EstimateCPUPercent and EstimateMemoryPercent: a worker its node has not measured yet counts at its request times
+	// these. From Koordinator's defaultEstimatedScalingFactors (defaults.go:45-48), applied to a pod's request
+	// (loadaware/estimator/default_estimator.go:86-116).
+	EstimateCPUPercent    = 85
+	EstimateMemoryPercent = 70
+	// NodeStatsExpire: a node whose last stats are this old takes no new worker, though it is connected. From
+	// Koordinator's defaultNodeMetricExpirationSeconds (defaults.go:33), refused as isNodeMetricExpired
+	// (loadaware/helper.go:35-39, load_aware.go:200-204).
+	NodeStatsExpire = 180 * time.Second
+	// StatsWindow: placement averages a node's heartbeats of this long, so one spike does not decide, and counts a
+	// worker made within this long before the node's last stats at its estimate. From koordlet, which reports a
+	// node's usage averaged over a window (statesinformer/impl/states_nodemetric.go:339-352) every 60 s
+	// (states_nodemetric.go:67), and the scheduler, which estimates a pod placed within that report interval
+	// (loadaware/pod_assign_cache.go:638-642); Trimaran reads a node's Average likewise
+	// (scheduler-plugins pkg/trimaran/targetloadpacking/targetloadpacking.go:131-160).
+	StatsWindow = 60 * time.Second
 	// UnplaceableAfter: a ready Task with no node or account for this long is
 	// escalated (inferred).
 	UnplaceableAfter = 5 * time.Minute

@@ -102,14 +102,22 @@ func (m *Masker) Add(value string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// A new slice each time: a reader keeps the one it took (snapshot) without holding the lock.
-	values := slices.Clone(m.values)
+	var added []string
 
 	for _, f := range forms {
-		if !slices.Contains(values, f.Text) {
-			values = append(values, f.Text)
+		if !slices.Contains(m.values, f.Text) {
+			added = append(added, f.Text)
 		}
 	}
+
+	if len(added) == 0 {
+		return
+	}
+
+	// A new slice each time: a reader keeps the one it took (snapshot) without holding the lock.
+	values := make([]string, len(m.values), len(m.values)+len(added))
+	copy(values, m.values)
+	values = append(values, added...)
 
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	m.values = values

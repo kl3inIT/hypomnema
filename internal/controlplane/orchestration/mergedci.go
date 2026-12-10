@@ -22,8 +22,9 @@ import (
 // Hermes's CI watcher notifies once, when it exits (website/docs/user-guide/features/goals.md:177). The wait ends
 // with that wake-up or when the Run is no longer open.
 
-// MergedCIWait is a merged pull request whose CI on its base an open Run waits for: the Run's repository, its Task,
-// the pull request, the branch it merged into and the commit its merge made there, in lower case.
+// MergedCIWait is a merged pull request whose CI on its base an open Run waits for: the pull request's repository, on
+// the Run's host, its Task, the pull request, the branch it merged into and the commit its merge made there, in lower
+// case.
 type MergedCIWait struct {
 	Repo        githost.Repo
 	RunID       string
@@ -83,6 +84,7 @@ func mergedCIWaits(rows []store.OpenMergedCIWaitsRow) []MergedCIWait {
 
 	for _, r := range rows {
 		var p struct {
+			Repo        string `json:"repo"`
 			PullRequest string `json:"pull_request"`
 			Base        string `json:"base"`
 			MergeCommit string `json:"merge_commit"`
@@ -92,8 +94,13 @@ func mergedCIWaits(rows []store.OpenMergedCIWaitsRow) []MergedCIWait {
 			continue
 		}
 
+		repo := githost.Repo{Host: r.RepoHost.String, Path: r.Repo.String}
+		if p.Repo != "" {
+			repo.Path = p.Repo
+		}
+
 		out = append(out, MergedCIWait{
-			Repo:  githost.Repo{Host: r.RepoHost.String, Path: r.Repo.String},
+			Repo:  repo,
 			RunID: r.RunID.String, TaskID: r.TaskID.String, DispatchID: r.DispatchID.String,
 			PullRequest: p.PullRequest, Base: p.Base, MergeCommit: strings.ToLower(p.MergeCommit),
 		})

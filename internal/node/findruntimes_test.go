@@ -13,22 +13,27 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/agentcli"
+	"github.com/kl3inIT/hypomnema/internal/node/agentcli/agentclitest"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // fakeClaude is a Claude Code of a version: it answers --version.
-func fakeClaude(version string) []byte {
-	return []byte("#!/bin/sh\necho \"" + version + " (Claude Code)\"\n")
+func fakeClaude(t *testing.T, version string) []byte {
+	t.Helper()
+
+	return agentclitest.CLI(t, version+" (Claude Code)", "", false)
 }
 
 // Scenario (issue #919): before the node has a copy of its own, it runs the Claude Code on its PATH. Once a copy is
 // installed it runs that one, and keeps it when a later install fails: it never goes back to the PATH.
 func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 	home := t.TempDir()
+	claude := agenttool.CommandName("claude")
 
 	bin := t.TempDir()
 	//nolint:gosec // a command
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), fakeClaude("2.1.300"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, claude), fakeClaude(t, "2.1.300"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	found := func(states []nodeproto.ToolState) nodeproto.RuntimeInfo {
@@ -46,10 +51,10 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 	}
 
 	assert.Equal(t, nodeproto.RuntimeInfo{
-		Runtime: "claude", Path: filepath.Join(bin, "claude"), Version: "2.1.300 (Claude Code)",
+		Runtime: "claude", Path: filepath.Join(bin, claude), Version: "2.1.300 (Claude Code)",
 	}, found(nil), "before its own copy, the node runs the one on its PATH")
 
-	body := fakeClaude("2.1.332")
+	body := fakeClaude(t, "2.1.332")
 	sum := sha256.Sum256(body)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 	defer srv.Close()
@@ -63,7 +68,7 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 	require.Equal(t, nodeproto.ToolState{Name: "claude", Version: "2.1.332"}, state)
 
 	own := nodeproto.RuntimeInfo{
-		Runtime: "claude", Path: filepath.Join(home, "tools", "claude", "2.1.332", "claude"),
+		Runtime: "claude", Path: filepath.Join(home, "tools", "claude", "2.1.332", claude),
 		Version: "2.1.332 (Claude Code)", Managed: true,
 	}
 	assert.Equal(t, own, found([]nodeproto.ToolState{state}))
@@ -79,4 +84,35 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 	for _, r := range FindRuntimes(t.Context(), home, []nodeproto.ToolState{state}) {
 		assert.NotEqual(t, "claude", r.Runtime, "no claude: the PATH's is not the node's own")
 	}
+}
+
+// Scenario (issue #2363): the node the desktop app runs never uses an agent CLI installed on the computer, however
+// it is found: with an older Claude Code on the PATH it says no claude until its own copy is whole, then that one.
+func TestTheDesktopAppsNodeRunsOnlyItsOwnCopies(t *testing.T) {
+	home := t.TempDir()
+	claude := agenttool.CommandName("claude")
+
+	bin := t.TempDir()
+	//nolint:gosec // a command
+	require.NoError(t, os.WriteFile(filepath.Join(bin, claude), fakeClaude(t, "2.1.300"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	assert.Empty(t, FindOwnRuntimes(t.Context(), home), "the PATH's claude is not the node's own")
+
+	body := fakeClaude(t, "2.1.332")
+	sum := sha256.Sum256(body)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer srv.Close()
+
+	m := &agentcli.Manager{Home: home, Client: srv.Client()}
+	state := m.Install(t.Context(), nodeproto.Tool{
+		Name: "claude", Version: "2.1.332", URL: srv.URL + "/claude", Binary: "claude",
+		SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)),
+	})
+	require.Equal(t, nodeproto.ToolState{Name: "claude", Version: "2.1.332"}, state)
+
+	assert.Equal(t, []nodeproto.RuntimeInfo{{
+		Runtime: "claude", Path: filepath.Join(home, "tools", "claude", "2.1.332", claude),
+		Version: "2.1.332 (Claude Code)", Managed: true,
+	}}, FindOwnRuntimes(t.Context(), home))
 }

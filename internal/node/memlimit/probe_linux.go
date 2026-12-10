@@ -66,7 +66,8 @@ func probe(ctx context.Context, root string, uid int,
 			".service has: " + strings.TrimSpace(string(raw)) + ")"}
 	}
 
-	l := Limit{SystemdRun: systemdRun, Systemctl: systemctl, Busctl: busctl, OOMPolicy: true}
+	l := Limit{SystemdRun: systemdRun, Systemctl: systemctl, Busctl: busctl, OOMPolicy: true,
+		Slice: filepath.Join(manager, SlicePath(nodeproto.WorkerSlice))}
 
 	// A scope that runs true proves the whole way: the user bus, the slice and the policy.
 	scope := func(l Limit) error {
@@ -161,6 +162,28 @@ func OwnOOMKills() (int64, error) {
 	}
 
 	return OOMKills(events)
+}
+
+// OwnResources is what the cgroup the calling process is in uses (ScopeResources), or nil when its cgroup cannot
+// be found.
+func OwnResources() *nodeproto.Resources {
+	dir, err := OwnCgroup()
+	if err != nil {
+		return nil
+	}
+
+	return ScopeResources(dir)
+}
+
+// TrackOwnResources starts tracking the calling process's cgroup working-set memory peak over a worker's run
+// (issue #2287), or returns nil when its cgroup cannot be found.
+func TrackOwnResources() *ResourceTracker {
+	dir, err := OwnCgroup()
+	if err != nil {
+		return nil
+	}
+
+	return StartResourceTracker(dir, DefaultSampleInterval)
 }
 
 // unifiedPath is the cgroup v2 path in a /proc/<pid>/cgroup, the line "0::<path>".

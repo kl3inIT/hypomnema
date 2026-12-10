@@ -1,11 +1,12 @@
 -- name: ListOwnerChatsOfBot :many
 -- A Bot's chats with the owner that its search and its recall read (issue #805): every chat of the Bot but a
--- Routine's and a Lark chat, by the marks GetChatMarks reads and by the same rules; with whether it is the Bot's
+-- Routine's, a Lark chat and a work chat that answers another Bot (issue #2250), by the marks GetChatMarks reads and by the same rules; with whether it is the Bot's
 -- main chat. An Inbox item's own chat is one of them.
 SELECT c.id, c.title,
        CAST(coalesce((SELECT b.main_chat FROM bots b WHERE b.id = c.bot_id), '') = c.id AS INTEGER) AS main
 FROM chats c
 WHERE c.bot_id = @bot
+  AND c.consult = 0
   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
   AND NOT EXISTS (
         SELECT 1 FROM chat_messages m
@@ -26,6 +27,15 @@ WHERE c.bot_id = @bot
     ))
 ORDER BY c.id;
 
+-- name: ListConsultChatsOfBot :many
+-- The work chats that answer other Bots' questions to a Bot (chats.consult, issue #2250), which its main chat's
+-- search reads and no other chat's does (issue #2454).
+SELECT c.id, c.title
+FROM chats c
+WHERE c.bot_id = @bot
+  AND c.consult = 1
+ORDER BY c.id;
+
 -- name: SearchChatMessages :many
 -- The messages of the chats named (a JSON array of ids) that the FTS5 query @match finds, the best first by BM25
 -- and then the latest (issue #805, after Hermes's session search and OpenMausBot's recallMessages), each with an
@@ -40,9 +50,12 @@ ORDER BY bm25(chat_messages_fts), m.seq DESC
 LIMIT @lim;
 
 -- name: ChatMessagesBefore :many
--- A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll).
-SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq < @seq ORDER BY seq DESC LIMIT @lim;
+-- A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll). The control-plane wake-ups
+-- pi is never given are left out (the ask's row and notice, issue #2454, and run_custody.go's run-transfer notice in
+-- the source chat; the one in the target chat, InsertRunAdoptionNotice, has to_coordinator = 1 and still shows):
+-- they share one shape, kept as the filter so a notice whose ask was deleted stays hidden.
+SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq < @seq AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq DESC LIMIT @lim;
 
 -- name: ChatMessagesFrom :many
 -- A window's message and the rows after it, in order.
-SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq >= @seq ORDER BY seq LIMIT @lim;
+SELECT * FROM chat_messages WHERE chat_id = @chat_id AND seq >= @seq AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq LIMIT @lim;

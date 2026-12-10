@@ -85,6 +85,9 @@ type botSettings struct {
 	// OwnerAccounts is kept only when the Bot reads the owner's accounts only (issue #1023): an undo puts that
 	// back, and a Bot that uses them keeps the revision it had before it was a setting.
 	OwnerAccounts string `json:"owner_accounts,omitempty"`
+	// Peers, the Bots it may ask, are left out for the default, none, so a Bot's revision from before they were a
+	// setting stays the same (issue #2250).
+	Peers *PeerList `json:"bots,omitempty"`
 }
 
 func settingsOfBot(b Bot) botSettings {
@@ -100,7 +103,7 @@ func settingsOfBot(b Bot) botSettings {
 		SkillsOff: b.SkillsOff, Preset: b.Preset, Tools: b.Tools, ToolsOff: b.ToolsOff,
 		Connections: b.Connections, Workers: b.Workers,
 		ToolDisplay: display, Scopes: b.Scopes, GuaranteedDispatches: b.GuaranteedDispatches,
-		OwnerAccounts: ownerAccountsKept(b.OwnerAccounts),
+		OwnerAccounts: ownerAccountsKept(b.OwnerAccounts), Peers: peersKept(b.Peers),
 	}
 }
 
@@ -128,7 +131,7 @@ func (b botSettings) bot(id string) Bot {
 		},
 		Connections: b.Connections, Workers: b.Workers,
 		ToolDisplay: b.ToolDisplay, Scopes: b.Scopes, GuaranteedDispatches: b.GuaranteedDispatches,
-		OwnerAccounts: b.OwnerAccounts,
+		OwnerAccounts: b.OwnerAccounts, Peers: peersOf(b.Peers),
 	}
 }
 
@@ -414,6 +417,11 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 			return err
 		}
 
+		// It leaves every list that names it, as removeBotRow does (issue #2250).
+		if err := q.PruneBotPeer(ctx, row.ID); err != nil {
+			return fmt.Errorf("removing bot %s from the bots others may ask: %w", row.ID, err)
+		}
+
 		return deleteBotRow(ctx, q, row)
 	}
 
@@ -446,29 +454,22 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 		return err
 	}
 
-	var had *Bot
+	// A Bot put back lists only the Bots that still exist (issue #2250).
+	if r.Action == actionRemoved && !b.Peers.Every {
+		kept := []string{}
 
-	if r.Action != actionRemoved {
-		row, err := q.GetBot(ctx, b.ID)
-		if err != nil {
-			return notFound(err, "bot", b.ID)
+		for _, id := range b.Peers.Names {
+			if _, err := q.GetBot(ctx, id); err == nil {
+				kept = append(kept, id)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 		}
 
-		current := botFromRow(row)
-		had = &current
+		b.Peers.Names = kept
 	}
 
-	if err := restoreBot(ctx, q, now, b, r.Action == actionRemoved); err != nil {
-		return err
-	}
-
-	// The undo is a save of the Bot's settings by the owner, kept as a version (issue #1336).
-	row, err := q.GetBot(ctx, b.ID)
-	if err != nil {
-		return notFound(err, "bot", b.ID)
-	}
-
-	return s.keepBotVersion(ctx, q, now, "", had, botFromRow(row), botSave{source: BotVersionUndo})
+	return restoreBot(ctx, q, now, b, r.Action == actionRemoved)
 }
 
 func (s *Service) undoProfile(ctx context.Context, q *store.Queries, now int64, r store.SetupChange) error {

@@ -513,9 +513,9 @@ func TestAFreedAccountLeavesASafetyRefusalBlocked(t *testing.T) {
 	assert.Equal(t, 2, w.dispatchCount(task.ID))
 }
 
-// Scenario (issue #1438 kept): the owner ends a Codex account's used-up limit early. #1438 ends the waits set at
-// exactly that account's time; a wait for the model the gateway stored at another time stays there, and the ended rest
-// makes it stale too: one Task asks at once.
+// Scenario (issue #1438 kept, #2401): the owner ends a Codex account's used-up limit early. The account serves the
+// model again, so the gateway's wait for it ends too, even one stored at another time than the account's rest, and a
+// Task asks at once.
 func TestARestEndedEarlyMakesTheOtherWaitsOfItsModelStale(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
@@ -532,7 +532,7 @@ func TestARestEndedEarlyMakesTheOtherWaitsOfItsModelStale(t *testing.T) {
 	require.True(t, ok)
 	ended, err := w.s.EndUsageCooldown(t.Context(), seen, func(string) bool { return true })
 	require.NoError(t, err)
-	assert.Empty(t, ended.Models, "the stored wait is at another time than the account's rest")
+	assert.NotEmpty(t, ended.Models, "a wait at another time than the account's rest ends too")
 	w.alive(w.node)
 	created := w.schedule().Created
 	require.Len(t, created, 1)

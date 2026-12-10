@@ -9,6 +9,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 )
@@ -180,6 +181,11 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 		Grants: []openapi.RoutineGrant{},
 	}
 
+	if len(r.Secrets) > 0 {
+		names := append([]string(nil), r.Secrets...)
+		out.Secrets = &names
+	}
+
 	if !r.Deliver.None() {
 		deliver := r.Deliver.Strings()
 		out.Deliver, out.DeliverApproved = &deliver, &r.DeliverApproved
@@ -277,11 +283,15 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	if b.BuiltinCheck != nil && tok.Kind != bearertoken.Owner {
 		return nil, fmt.Errorf("%w: only the owner sets a built-in pre-run check", errForbidden)
 	}
+	if b.Secrets != nil && tok.Kind != bearertoken.Owner {
+		// A grant is the owner's approval of the script (issue #2422), as a destination is (routineDestinations).
+		return nil, fmt.Errorf("%w: only the owner grants a routine secrets", errForbidden)
+	}
 	if b.Access != nil && !b.Access.Valid() {
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
 
-	deliver, err := s.routineDestinations(ctx, tok, b.Deliver)
+	deliver, err := s.routineDestinations(ctx, tok, req.BotId, b.Deliver)
 	if err != nil {
 		return nil, err
 	}
@@ -302,12 +312,15 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		// A run's result goes to the chat the Routine was made in unless the owner chose none.
 		Announce: b.Announce == nil || *b.Announce,
 		Deliver:  deliver,
+		Secrets:  b.Secrets,
 	}, routinestore.RoutineAuthor{
 		Bot: tok.Kind != bearertoken.Owner, FromRun: val(b.FromRoutine) != "" || tok.Routine != "",
 	})
 	if err != nil {
 		return nil, err
 	}
+
+	s.tellSecretsCleared(ctx, r)
 
 	shown, err := s.routine(ctx, r)
 	if err != nil {
@@ -320,8 +333,9 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 // routineDestinations reads the list of destinations a request sets: only the owner's token sets one, since setting
 // it is his standing approval of what the Routine sends to exactly that list (issue #1890; OpenClaw takes delivery
 // fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31). A Bot's, a coordinator's and a
-// worker's are refused. Each names a Connection the owner has. nil keeps what the Routine has.
-func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Token, raw *[]string,
+// worker's are refused. Each names a Connection the owner has, or a Zalo Channel of the Routine's own Bot (issue
+// #2267, #2416). nil keeps what the Routine has.
+func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Token, bot string, raw *[]string,
 ) (*routinestore.Destinations, error) {
 	if raw == nil {
 		return nil, nil //nolint:nilnil // No destination asked is an answer: the Routine keeps its own.
@@ -337,6 +351,24 @@ func (s *Server) routineDestinations(ctx context.Context, tok orchestration.Toke
 	}
 
 	for _, to := range list {
+		if to.Integration == routinestore.DeliverZaloChannel {
+			ch, err := s.svc.Channels().Channel(ctx, to.Label)
+			if err != nil {
+				return nil, err
+			}
+
+			switch {
+			case ch.Kind != channelstore.KindZalo:
+				return nil, fmt.Errorf("%w: no %s channel is named %q", orchestration.ErrNotFound,
+					channelstore.KindZalo, to.Label)
+			case ch.Bot != bot:
+				return nil, fmt.Errorf("%w: channel %s talks to bot %s, not to the routine's bot %s",
+					orchestration.ErrInvalid, to.Label, ch.Bot, bot)
+			}
+
+			continue
+		}
+
 		if _, err := s.svc.ConnectionOf(ctx, to.Integration, to.Label); err != nil {
 			return nil, err
 		}
@@ -360,6 +392,16 @@ func (s *Server) PatchRoutine(ctx context.Context, req openapi.PatchRoutineReque
 	return openapi.PatchRoutine200JSONResponse(shown), nil
 }
 
+// tellSecretsCleared tells the owner a change took back the secrets he granted a Routine; the change stands when
+// the telling fails.
+func (s *Server) tellSecretsCleared(ctx context.Context, r routinestore.Routine) {
+	if err := s.svc.TellSecretsCleared(ctx, r); err != nil {
+		s.logger.WarnContext(ctx, "telling the owner a routine's secrets were taken back failed",
+			slog.String("event", "routines.secrets_cleared_untold"), slog.String("routine", r.ID),
+			slog.String("error", err.Error()))
+	}
+}
+
 // UndoRoutine undoes a Bot's last change of a Routine.
 func (s *Server) UndoRoutine(ctx context.Context, req openapi.UndoRoutineRequestObject,
 ) (openapi.UndoRoutineResponseObject, error) {
@@ -375,6 +417,8 @@ func (s *Server) UndoRoutine(ctx context.Context, req openapi.UndoRoutineRequest
 	if removed {
 		return openapi.UndoRoutine200JSONResponse{Removed: true}, nil
 	}
+
+	s.tellSecretsCleared(ctx, r)
 
 	shown, err := s.routine(ctx, r)
 	if err != nil {

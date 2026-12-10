@@ -48,6 +48,7 @@ var accountRuntimes = map[string]string{
 	"codex_subscription":       codexRuntime,
 	"claude_subscription":      claudeAccountRuntime,
 	"antigravity_subscription": antigravityRuntime,
+	googleAIUltraKind:          googleAIUltraRuntime,
 	openCodeGoKind:             openCodeGoRuntime,
 	qoderKind:                  qoderRuntime,
 }
@@ -92,14 +93,17 @@ func accountsRefuseMessage(model string) string {
 type (
 	keyAccountsKey   struct{}
 	omitErrorTextKey struct{}
+	dispatchKey      struct{}
 )
 
-// withKey gives a request the accounts its key may use (KeyAccounts) and whether upstream text must be omitted.
+// withKey gives a request the accounts its key may use (KeyAccounts), whether upstream text must be omitted, and
+// whether it belongs to a worker Dispatch.
 func withKey(r *http.Request, k Key) *http.Request {
 	return r.WithContext(keyContext(r.Context(), k))
 }
 
-// keyContext gives ctx the accounts a key may use (KeyAccounts) and whether upstream text must be omitted.
+// keyContext gives ctx the accounts a key may use (KeyAccounts), whether upstream text must be omitted, and whether
+// it belongs to a worker Dispatch.
 func keyContext(ctx context.Context, k Key) context.Context {
 	if k.OwnAccounts() {
 		ctx = context.WithValue(ctx, keyAccountsKey{}, slices.Clone(k.Accounts))
@@ -109,7 +113,18 @@ func keyContext(ctx context.Context, k Key) context.Context {
 		ctx = context.WithValue(ctx, omitErrorTextKey{}, true)
 	}
 
+	if k.DispatchID != "" {
+		ctx = context.WithValue(ctx, dispatchKey{}, true)
+	}
+
 	return ctx
+}
+
+// isDispatchRequest reports whether ctx belongs to a worker Dispatch's virtual key (issue #2318).
+func isDispatchRequest(ctx context.Context) bool {
+	dispatch, _ := ctx.Value(dispatchKey{}).(bool)
+
+	return dispatch
 }
 
 // omitUpstreamText reports whether the request's key forbids persisting or logging upstream text (issue #2008).

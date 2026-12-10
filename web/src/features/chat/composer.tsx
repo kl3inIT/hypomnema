@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
+import type { WhenDrafted } from "./composer-put-context"
 import { AttachmentStrip } from "./attachment-strip"
 import type { Attachments } from "./attachments"
 import { ComposerSkillChip, ComposerTriggerMenu } from "./composer-mentions"
@@ -94,7 +95,7 @@ export function Composer({
   sent?: readonly string[]
   // put is a text to put in the box, once for each at: a queued message taken back to edit (issue #497, Omnigent's
   // Edit). It goes after what is typed already.
-  put?: { text: string; at: number }
+  put?: { text: string; at: number; whenDrafted?: WhenDrafted }
   // skills are the `/` slash-picker options; without them `/` does not open a menu.
   skills?: readonly ComposerSkillOption[]
   // mentions are the `@` mention-picker options (Bots and Routines).
@@ -157,10 +158,13 @@ export function Composer({
 
   const putAt = put?.at
   const putText = put?.text
+  const putWhenDrafted = put?.whenDrafted
   useEffect(() => {
     if (putAt === undefined || putText === undefined) return
     const typed = box.current?.value ?? ""
-    const next = typed.trim() === "" ? putText : `${typed}\n\n${putText}`
+    const added =
+      putWhenDrafted && typed.includes(putWhenDrafted.has) ? putWhenDrafted.use : putText
+    const next = typed.trim() === "" ? added : `${typed}\n\n${added}`
     type(next)
     caret.current = next.length
     box.current?.focus()
@@ -438,7 +442,7 @@ export function Composer({
         </div>
         <div className="flex min-w-0 items-center justify-end gap-2 px-3 pb-2.5">
           {(attachments || canStash || stashedEntries.length > 0) && (
-            <div className="me-auto flex items-center gap-1">
+            <div className="me-auto flex shrink-0 items-center gap-1">
               {attachments && (
                 <>
                   <button
@@ -494,7 +498,9 @@ export function Composer({
               )}
             </div>
           )}
-          {controls && <div className="flex min-w-0 items-center gap-0.5">{controls}</div>}
+          {controls && (
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5">{controls}</div>
+          )}
           {stop ? (
             <button
               type="button"
@@ -548,7 +554,7 @@ export function Composer({
               onBlur={(event) => {
                 if (event.relatedTarget !== null) actionFocused.current = false
               }}
-              className="relative isolate flex size-9 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed enabled:cursor-pointer enabled:inset-shadow-control-highlight enabled:shadow-message-action/24 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 motion-reduce:transition-none sm:size-8"
+              className="relative isolate flex size-9 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs transition duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:scale-105 hover:bg-message-action-hover active:shadow-none active:inset-shadow-control-pressed enabled:cursor-pointer enabled:inset-shadow-control-highlight enabled:shadow-message-action/24 disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 motion-reduce:transition-none sm:size-8"
             >
               <svg
                 width="14"

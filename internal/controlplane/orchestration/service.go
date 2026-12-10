@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/alertingstore"
@@ -74,6 +75,14 @@ type Service struct {
 	checkpointRPC CheckpointRPC
 	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
 	worktreeDiffRPC WorktreeDiffRPC
+	// nodeMarks tells the owner a node was marked unavailable for failed starts, or that the mark cleared (issue
+	// #2261); nil tells no one.
+	nodeMarks func(context.Context, NodeMark)
+	// repoAccess verifies whether a git host Connection can read a repository before creating a Run (issue #2319).
+	repoAccess RepoAccess
+	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified
+	// not to belong to that Task, so subsequent follower ticks do not re-query the host (issue #2278).
+	summaryRejected sync.Map
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -142,6 +151,23 @@ type ShareVault interface {
 // cannot be read again.
 func (s *Service) WithShareVault(v ShareVault) *Service {
 	s.shareVault = v
+
+	return s
+}
+
+// RepoAccess checks whether a git host Connection can read a repository path
+// before a Run is created (issue #2319). The control plane wires connections
+// here via WithRepoAccess so orchestration never imports the vault or makes
+// network calls itself. When nil, non-github.com Connections cannot be proven
+// to hold a repository and are treated as not holding it.
+type RepoAccess interface {
+	CanReadRepo(ctx context.Context, kind githost.Kind, conn Connection, path string) (bool, error)
+}
+
+// WithRepoAccess gives the Service the git host repository access checker
+// (issue #2319), called outside the write transaction before creating a Run.
+func (s *Service) WithRepoAccess(r RepoAccess) *Service {
+	s.repoAccess = r
 
 	return s
 }
@@ -252,17 +278,47 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 
 	asked := nr
 
+	var checked *repoAccessCheck
+	if nr.Repo != "" && s.repoAccess != nil {
+		var err error
+
+		checked, err = s.probeRunRepoAccess(ctx, nr)
+		if err != nil {
+			return Run{}, fmt.Errorf("creating a run: %w", err)
+		}
+	}
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		var err error
 
 		id, err = once(ctx, q, now, o, "runs.create", nr, func() (string, error) {
 			var (
-				repo githost.Repo
-				base string
+				repo      githost.Repo
+				base      string
+				callerBot *Bot
 			)
 
+			if nr.Bot != "" {
+				b, found, err := botIfAny(ctx, q, nr.Bot)
+				if err != nil {
+					return "", err
+				}
+
+				if !found {
+					return "", fmt.Errorf("%w: bot %s", ErrNotFound, nr.Bot)
+				}
+
+				callerBot = &b
+			} else if nr.ChatID != "" {
+				if chat, err := q.GetChat(ctx, nr.ChatID); err == nil && chat.BotID != "" {
+					if b, found, err := botIfAny(ctx, q, chat.BotID); err == nil && found {
+						callerBot = &b
+					}
+				}
+			}
+
 			if nr.Repo != "" {
-				resolved, registeredBase, err := s.resolveRepo(ctx, q, nr.Repo)
+				resolved, registeredBase, err := s.resolveRunRepo(ctx, q, nr.Repo, nr.Uses, callerBot, checked)
 				if err != nil {
 					return "", err
 				}
@@ -276,9 +332,8 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 				return "", err
 			}
 
-			var bot *Bot
-
-			if nr.Bot != "" {
+			bot := callerBot
+			if nr.Bot != "" && (bot == nil || bot.ID != nr.Bot) {
 				b, found, err := botIfAny(ctx, q, nr.Bot)
 				if err != nil {
 					return "", err
@@ -539,6 +594,11 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			return nil, err
 		}
 
+		nodeID, err := namedNode(ctx, q, nt)
+		if err != nil {
+			return nil, err
+		}
+
 		id := s.newID("tsk")
 		st, reason := initialStatus(deps, status)
 
@@ -548,7 +608,8 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			Runtime: nullString(nt.Runtime), Model: nullString(nt.Model), Effort: nullString(nt.Effort),
 			Status: string(st), BlockedReason: nullString(string(reason)), Now: now,
 			Continues: nullString(branches.continues), PushBranch: nullString(branches.push),
-			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase),
+			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase), NodeID: nullString(nodeID),
+			PushRepo: nullString(branches.pushRepo),
 		}); err != nil {
 			return nil, fmt.Errorf("inserting task %q: %w", nt.Ref, err)
 		}
@@ -576,6 +637,37 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 	}
 
 	return ids, nil
+}
+
+// namedNode is the id of the node a new Task names, by its id or its name; "" when it names none. A node removed, or
+// a name two nodes share, is refused: the Task would wait for a node that never comes, or run on one it did not mean.
+func namedNode(ctx context.Context, q *store.Queries, nt NewTask) (string, error) {
+	if nt.Node == "" {
+		return "", nil
+	}
+	ref := strings.TrimSpace(nt.Node)
+	if ref == "" {
+		return "", fmt.Errorf("%w: task %q names a blank node", ErrInvalid, nt.Ref)
+	}
+
+	ids, err := q.FindLiveNode(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("finding node %q: %w", ref, err)
+	}
+
+	if slices.Contains(ids, ref) {
+		return ref, nil
+	}
+
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("%w: task %q names node %q, which is not a node", ErrInvalid, nt.Ref, ref)
+	case 1:
+		return ids[0], nil
+	default:
+		return "", fmt.Errorf("%w: task %q names node %q, which is ambiguous: name it by its id", ErrInvalid, nt.Ref,
+			ref)
+	}
 }
 
 func validNewTask(nt NewTask, byRef map[string]string) error {
@@ -903,7 +995,8 @@ func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error
 				ErrConflict, id, task.Status)
 		}
 
-		if err := branchFree(ctx, q, pushBranchOf(task), id); err != nil {
+		if err := branchFree(ctx, q, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String),
+			pushBranchOf(task), id); err != nil {
 			return err
 		}
 
@@ -1105,6 +1198,22 @@ func nullMillis(t *time.Time) sql.NullInt64 {
 	return sql.NullInt64{Int64: t.UnixMilli(), Valid: true}
 }
 
+func nullInt(n *int64) sql.NullInt64 {
+	if n == nil {
+		return sql.NullInt64{}
+	}
+
+	return sql.NullInt64{Int64: *n, Valid: true}
+}
+
+func optionalInt(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+
+	return &v.Int64
+}
+
 func millis(ms int64) time.Time { return storeutil.Millis(ms) }
 
 // splitNames reads names stored in order, separated by commas.
@@ -1138,8 +1247,9 @@ func taskFromRow(t store.Task) Task {
 		CreatedAt: millis(t.CreatedAt), UpdatedAt: millis(t.UpdatedAt), FinishedAt: optionalTime(t.FinishedAt),
 		NotBefore: optionalTime(t.NotBefore), CancelRequestedAt: optionalTime(t.CancelRequestedAt),
 		WaitingReason: waitingReason(t),
-		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, StartFrom: t.StartFrom.String,
-		PRBase: t.PrBase.String,
+		Continues:     t.Continues.String, PushBranch: t.PushBranch.String, PushRepo: t.PushRepo.String,
+		StartFrom: t.StartFrom.String,
+		PRBase:    t.PrBase.String, NodeID: t.NodeID.String, ReadOnly: t.ReadOnly == 1, ForkReview: t.ForkReview == 1,
 	}
 }
 

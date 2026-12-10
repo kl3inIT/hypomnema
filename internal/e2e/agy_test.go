@@ -25,6 +25,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
@@ -36,7 +37,7 @@ import (
 // internal/node/agy's tests), and the turn's text and its end come back to the control plane. The account's token
 // pair is written into the account's own home on the node.
 func TestAnAgyTurnRunsOnTheNodeThroughItsDaemon(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "agy")
+	bin := filepath.Join(t.TempDir(), agenttool.CommandName("agy"))
 	//nolint:gosec // The test's own scripted agy.
 	out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../node/agy/testdata/fakeagy").CombinedOutput()
 	require.NoError(t, err, string(out))

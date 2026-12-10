@@ -124,6 +124,9 @@ type Server struct {
 	// audio hears and makes speech, audioSettings is the Audio page (issue #694); nil when the control plane wired none.
 	audio         Audio
 	audioSettings AudioSettings
+	// videoGen makes videos from a prompt (issue #2474); videoGenSettings changes its providers.
+	videoGen         VideoGenerator
+	videoGenSettings VideoProviderSettings
 	// botTools are the tools a Bot's pi gets in any chat (issue #723, agentapi.Server.BotTools); nil gives none.
 	botTools           func(ctx context.Context, bot orchestration.Bot) []string
 	toolUnavailability func(context.Context, string) map[string]string
@@ -156,6 +159,8 @@ type Server struct {
 	larkChannels LarkChannels
 	// whatsAppChannels are the WhatsApp Channels' settings (issue #2153).
 	whatsAppChannels WhatsAppChannels
+	// zaloChannels are the Zalo Channels' settings (issue #2267).
+	zaloChannels ZaloChannels
 	// accounts shows the accounts with the state of their sign-ins and removes one; nil when the control plane
 	// wired none, and then an account shows what orchestration knows of it.
 	accounts Accounts
@@ -339,6 +344,8 @@ func (s *Server) WithGitSSHKey(k GitSSHKey) *Server {
 type Coordinator interface {
 	Enabled() bool
 	Working(chatID string) bool
+	// WorkingSince reports whether pi is working on a turn of the chat and when that turn started.
+	WorkingSince(chatID string) (time.Time, bool)
 	// Watch returns the chat's live frames until stop is called.
 	Watch(chatID string) (frames <-chan coordinator.Frame, stop func())
 	// Abort asks pi to stop its current turn in the chat.
@@ -486,6 +493,10 @@ func bodyLimit(r *http.Request) int64 {
 
 	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/audio/transcriptions" {
 		return maxTranscribeBody
+	}
+
+	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/video/generations" {
+		return maxVideoGenerationBody
 	}
 
 	if r.Method == http.MethodPost && r.URL.Path == BasePath+"/meetings" {

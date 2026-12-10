@@ -5,6 +5,8 @@ import {
   CirclePlay,
   Ellipsis,
   Gauge,
+  Pin,
+  PinOff,
   Pencil,
   Power,
   PowerOff,
@@ -54,19 +56,26 @@ export function MachineActions({ node }: { node: Node }) {
   const [removing, setRemoving] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [limiting, setLimiting] = useState(false)
-  const drained = node.status === "drained"
+  // A node marked for expiries or failed starts is resumed as a drained one is (nodes resume clears both marks).
+  const resumable = node.status === "drained" || machineState(node) === "starts_failing"
 
   const toggle = useMutation({
     mutationFn: async () =>
-      drained
+      resumable
         ? await resumeNode({ path: { node_id: node.id } })
         : await drainNode({ path: { node_id: node.id } }),
+    onSettled: refresh,
+  })
+  // A machine that takes only the work that names it (issue #2297), such as the owner's own computer, is switched as
+  // Drain and Resume are: at once, from the menu; what it runs goes on.
+  const namedOnly = useMutation({
+    ...updateNodeMutation(),
     onSettled: refresh,
   })
   const power = useMachinePower(node)
   const state = machineState(node)
   const unreachable = noTerminal(node)
-  const refused = toggle.error ?? power.error
+  const refused = toggle.error ?? power.error ?? namedOnly.error
 
   return (
     <div className="flex items-center justify-end gap-2">
@@ -90,7 +99,7 @@ export function MachineActions({ node }: { node: Node }) {
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onClick={() => toggle.mutate()}>
-                {drained ? (
+                {resumable ? (
                   <>
                     <CirclePlay />
                     Resume
@@ -116,6 +125,26 @@ export function MachineActions({ node }: { node: Node }) {
             <DropdownMenuItem onClick={() => setLimiting(true)}>
               <Gauge />
               Change cap
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() =>
+                namedOnly.mutate({
+                  path: { node_id: node.id },
+                  body: { named_only: !node.named_only },
+                })
+              }
+            >
+              {node.named_only ? (
+                <>
+                  <PinOff />
+                  Take any work
+                </>
+              ) : (
+                <>
+                  <Pin />
+                  Take only work that names it
+                </>
+              )}
             </DropdownMenuItem>
             {unreachable === undefined ? (
               <DropdownMenuItem

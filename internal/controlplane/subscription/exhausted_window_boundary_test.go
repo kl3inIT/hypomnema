@@ -38,7 +38,7 @@ func TestAWeeklyExhaustedClaudeAccountGetsNoModelCallBeforeItsReset(t *testing.T
 	now := w.clock.Now()
 
 	weekReset := now.Add(4 * 24 * time.Hour)
-	w.subs.NoteAnswer("claude", account.ID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer(t.Context(), "claude", account.ID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
 
 	var calls atomic.Int32
 
@@ -87,7 +87,7 @@ func TestAWeeklyExhaustedCodexAccountGetsNoModelCallBeforeItsReset(t *testing.T)
 	h.Set("X-Codex-Secondary-Used-Percent", "100")
 	h.Set("X-Codex-Secondary-Window-Minutes", "10080")
 	h.Set("X-Codex-Secondary-Reset-At", fmt.Sprint(now.Add(19*24*time.Hour).Unix()))
-	w.subs.NoteAnswer("codex", account.ID, h)
+	w.subs.NoteAnswer(t.Context(), "codex", account.ID, h)
 
 	var calls atomic.Int32
 
@@ -107,6 +107,114 @@ func TestAWeeklyExhaustedCodexAccountGetsNoModelCallBeforeItsReset(t *testing.T)
 
 	_, _ = server.SubscriptionSearch().Search(t.Context(), websearch.ProviderCodex, "query", 1)
 	assert.Equal(t, int32(1), calls.Load(), "at the weekly reset the account serves again")
+}
+
+// Scenario (issue #2433): when a refusal carries a 100% window header, claudeCool/codexCool runs before NoteAnswer,
+// so a 429's stored window reason ("The <window> usage window is used up.") is not overwritten by vendor text, and
+// a non-usage-limit error with a 100% future-reset header records code "usage_limit" instead of keeping the long
+// reset under the error's code.
+func TestRefusalWithExhaustedWindowHeaderKeepsWindowReasonAndCode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("claude 429 keeps window reason", func(t *testing.T) {
+		t.Parallel()
+		w := newClaudeWorld(t)
+		account, err := w.login()
+		require.NoError(t, err)
+		now := w.clock.Now()
+		fiveHourReset := now.Add(2 * time.Hour)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			for k, vals := range claudeWindows(now, 1, 2*time.Hour, 0.2, 4*24*time.Hour) {
+				for _, v := range vals {
+					rw.Header().Add(k, v)
+				}
+			}
+			rw.Header().Set("Anthropic-Ratelimit-Unified-Status", "rejected")
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(http.StatusTooManyRequests)
+			_, _ = rw.Write([]byte(`{"type":"error","error":{"type":"rate_limit_error","message":"vendor 429 text"}}`))
+		}))
+		t.Cleanup(backend.Close)
+
+		server, key := ownerGateway(t, w.clock, gatewaySubs{w.subs}, "claude-subscription", "claude-sonnet-5-5",
+			modelgateway.Config{ClaudeBaseURL: backend.URL})
+
+		status, _, _ := askClaudeThrough(t, server, key)
+		require.Equal(t, http.StatusTooManyRequests, status)
+
+		cd, cooling, err := w.orch.AccountCooldown(t.Context(), "claude", account.ID)
+		require.NoError(t, err)
+		require.True(t, cooling)
+		assert.Equal(t, "usage_limit", cd.Code)
+		assert.Equal(t, fiveHourReset, cd.Until)
+		assert.Equal(t, "The 5-hour usage window is used up.", cd.Reason)
+	})
+
+	t.Run("claude 500 with 100% week header keeps usage_limit code", func(t *testing.T) {
+		t.Parallel()
+		w := newClaudeWorld(t)
+		account, err := w.login()
+		require.NoError(t, err)
+		now := w.clock.Now()
+		weekReset := now.Add(4 * 24 * time.Hour)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			for k, vals := range claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour) {
+				for _, v := range vals {
+					rw.Header().Add(k, v)
+				}
+			}
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(http.StatusInternalServerError)
+			_, _ = rw.Write([]byte(`{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}`))
+		}))
+		t.Cleanup(backend.Close)
+
+		server, key := ownerGateway(t, w.clock, gatewaySubs{w.subs}, "claude-subscription", "claude-sonnet-5-5",
+			modelgateway.Config{ClaudeBaseURL: backend.URL})
+
+		status, _, _ := askClaudeThrough(t, server, key)
+		require.Equal(t, http.StatusInternalServerError, status)
+
+		cd, cooling, err := w.orch.AccountCooldown(t.Context(), "claude", account.ID)
+		require.NoError(t, err)
+		require.True(t, cooling)
+		assert.Equal(t, "usage_limit", cd.Code, "long window reset must not be stored under overloaded")
+		assert.Equal(t, weekReset, cd.Until)
+		assert.Equal(t, "The weekly usage window is used up.", cd.Reason)
+	})
+
+	t.Run("codex 429 keeps window reason and 500 keeps usage_limit code", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		account := w.login()
+		now := w.clock.Now()
+		fiveHourReset := now.Add(2 * time.Hour)
+
+		backend := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.Header().Set("X-Codex-Primary-Used-Percent", "100")
+			rw.Header().Set("X-Codex-Primary-Window-Minutes", "300")
+			rw.Header().Set("X-Codex-Primary-Reset-At", fmt.Sprint(fiveHourReset.Unix()))
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(http.StatusTooManyRequests)
+			_, _ = rw.Write([]byte(`{"error":{"type":"usage_limit_reached","message":"vendor codex 429 text"}}`))
+		}))
+		t.Cleanup(backend.Close)
+
+		server, key := ownerGateway(t, w.clock, gatewaySubs{w.subs}, "codex-subscription", "gpt-6.1-sol",
+			modelgateway.Config{CodexBaseURL: backend.URL})
+
+		status, _, _ := askClaudeThrough(t, server, key)
+		require.Equal(t, http.StatusTooManyRequests, status)
+
+		cd, cooling, err := w.orch.AccountCooldown(t.Context(), "codex", account.ID)
+		require.NoError(t, err)
+		require.True(t, cooling)
+		assert.Equal(t, "usage_limit", cd.Code)
+		assert.Equal(t, fiveHourReset, cd.Until)
+		assert.Equal(t, "The 5-hour usage window is used up.", cd.Reason)
+	})
 }
 
 // ownerGateway is a gateway over the world's database that serves `sol` from a
@@ -231,8 +339,8 @@ func (g gatewaySubs) Quota(ctx context.Context, accountID string) (map[string]fl
 
 func (g gatewaySubs) NoteQuota(accountID string, left float64) { g.subs.NoteQuota(accountID, left) }
 
-func (g gatewaySubs) NoteAnswer(runtime, accountID string, h http.Header) {
-	g.subs.NoteAnswer(runtime, accountID, h)
+func (g gatewaySubs) NoteAnswer(ctx context.Context, runtime, accountID string, h http.Header) {
+	g.subs.NoteAnswer(ctx, runtime, accountID, h)
 }
 
 func gatewayToken(token subscription.Token, err error) (modelgateway.AccountToken, error) {

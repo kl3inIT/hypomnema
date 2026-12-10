@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,13 +62,9 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 	}
 
 	self := quote(filepath.ToSlash(exe))
-	scripts := map[string]string{
-		"gh":        "#!/bin/sh\nexec " + self + " " + GHSubcommand + " " + quote(bin) + " \"$@\"\n",
-		"hypomnema": "#!/bin/sh\nexec " + self + " " + CLISubcommand + " " + quote(bin) + " \"$@\"\n",
-	}
 
-	for name, body := range scripts {
-		if err := platform.WriteExecutable(filepath.Join(bin, name), body); err != nil {
+	for name, sub := range map[string]string{"gh": GHSubcommand, "hypomnema": CLISubcommand} {
+		if err := writeWrappers(bin, name, exe, sub); err != nil {
 			return nil, fmt.Errorf("writing the GitHub App's %s: %w", name, err)
 		}
 	}
@@ -100,8 +97,7 @@ func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
 		return nil, fmt.Errorf("making the worker's hypomnema command: %w", err)
 	}
 
-	body := "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + CLISubcommand + " " + quote(bin) + " \"$@\"\n"
-	if err := platform.WriteExecutable(filepath.Join(bin, "hypomnema"), body); err != nil {
+	if err := writeWrappers(bin, "hypomnema", exe, CLISubcommand); err != nil {
 		return nil, fmt.Errorf("writing the worker's hypomnema command: %w", err)
 	}
 
@@ -112,6 +108,26 @@ func PrepareCLI(dir, exe, apiURL, key, path string) ([]string, error) {
 	}
 
 	return []string{"PATH=" + path, agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key}, nil
+}
+
+// writeWrappers writes the command name into bin, which runs `<exe> <sub> <bin> <args>`: a shell script, and on
+// Windows a batch file beside it as well, which cmd.exe, PowerShell and a program's own spawn find, as agy's nc
+// fallback (internal/node/agy/nc.go); Git for Windows' bash, the shell Claude Code runs commands in there, finds the
+// script by its name.
+func writeWrappers(bin, name, exe, sub string) error {
+	script := "#!/bin/sh\nexec " + quote(filepath.ToSlash(exe)) + " " + sub + " " + quote(bin) + " \"$@\"\n"
+	if err := platform.WriteExecutable(filepath.Join(bin, name), script); err != nil {
+		return err
+	}
+
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+
+	q := func(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+	return platform.WriteExecutable(filepath.Join(bin, name+".cmd"),
+		"@echo off\r\n"+q(exe)+" "+sub+" "+q(bin)+" %*\r\n")
 }
 
 // quote quotes s for a POSIX shell.
@@ -239,12 +255,44 @@ func pathWithout(bin string) string {
 	var dirs []string
 
 	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-		if filepath.Clean(d) != filepath.Clean(bin) {
+		if !samePath(d, bin) {
 			dirs = append(dirs, d)
 		}
 	}
 
 	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+// samePath says whether two directories of PATH are one: Windows' paths ignore case, and a shell may write the drive
+// letter in either.
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+
+	return a == b
+}
+
+// replaceWith runs the command at path as name with args in place of this process. Windows has no exec
+// (syscall.Exec returns EWINDOWS there), so it runs it as a child with this process's standard streams and ends with
+// its exit code, as the launcher runs a tool (agenttool's Launcher).
+func replaceWith(ctx context.Context, path, name string, args []string) error {
+	if runtime.GOOS != "windows" {
+		return syscall.Exec(path, append([]string{name}, args...), os.Environ()) //nolint:gosec // found on PATH
+	}
+
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // found on PATH
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	err := cmd.Run()
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return &agenttool.ExitError{Code: exit.ExitCode()}
+	}
+
+	return err
 }
 
 // MainGH runs the real gh with a fresh token as GH_TOKEN: `hypomnema-node gh <bin> <gh's arguments>`.
@@ -277,7 +325,7 @@ func MainGH(ctx context.Context, args []string) error {
 		}
 	}
 
-	return syscall.Exec(gh, append([]string{"gh"}, args...), os.Environ()) //nolint:gosec // gh, found on PATH
+	return replaceWith(ctx, gh, "gh", args)
 }
 
 func (c Client) ghToken(ctx context.Context, args []string) (string, error) {
@@ -388,7 +436,7 @@ func MainCLI(ctx context.Context, args []string, out, errOut io.Writer) error {
 			return errors.New("only `hypomnema ci wait <pr>` and `hypomnema secret` are here")
 		}
 
-		return syscall.Exec(next, append([]string{"hypomnema"}, rest...), os.Environ()) //nolint:gosec // found on PATH
+		return replaceWith(ctx, next, "hypomnema", rest)
 	}
 
 	pr, timeout, err := waitArgs(rest[2:])

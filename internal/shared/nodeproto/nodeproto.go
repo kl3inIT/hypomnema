@@ -262,6 +262,12 @@ type SystemStats struct {
 	Load1 float64 `json:"load1"`
 	// GPUs are the machine's GPUs, by index; none for a machine without one.
 	GPUs []GPUStats `json:"gpus,omitempty"`
+	// WorkersCPUPercent and WorkersMemoryBytes are what the node's workers use together, read from WorkerSlice's
+	// cgroup (issue #2287 part 5): its cpu.stat usage_usec since the heartbeat before as a share of all CPUs, 0 to
+	// 100, and its non-cache memory (inactive_anon + active_anon + unevictable from memory.stat). Left out by a node
+	// whose workers do not run in the slice, and the CPU at the first heartbeat, which has nothing to compare with.
+	WorkersCPUPercent  *float64 `json:"workers_cpu_percent,omitempty"`
+	WorkersMemoryBytes *int64   `json:"workers_memory_bytes,omitempty"`
 }
 
 // GPUStats is what one GPU measured, after Beszel's GPUData.
@@ -409,6 +415,9 @@ type HelloRequest struct {
 	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
 	// token, as before, since an App's token ends after an hour.
 	GitHubApp bool `json:"github_app,omitempty"`
+	// ReadOnly says the node keeps an offer's ReadOnly (issue #2262). A node of an earlier release does not say it,
+	// and is never sent a read-only offer, which it would run with a shell.
+	ReadOnly bool `json:"read_only,omitempty"`
 	// ConfirmsExits says the node reports a worker's end only from an exit record that proves it, and keeps the
 	// worker until one does (N1, N2 and N3 of the joint design for issues #1546 and #1548): its exited report during a
 	// stop the control plane could not confirm then confirms that stop. A node of an earlier release does not say it,
@@ -538,6 +547,9 @@ type AgyRequest struct {
 	Credentials AgyCredentials  `json:"credentials"`
 	Model       string          `json:"model,omitempty"`
 	Body        json.RawMessage `json:"body,omitempty"`
+	// Session names the conversation a turn belongs to (the gateway's chat session, issue #2277): the node keeps an
+	// agy session for it and reuses it only for a turn of the same Session. Empty from a control plane before it.
+	Session string `json:"session,omitempty"`
 }
 
 // AgyCredentials is an Antigravity account's OAuth pair, as agy's file token store keeps it.
@@ -581,6 +593,8 @@ const (
 	AgyErrBusy = "busy"
 	// AgyErrUnavailable: the node has no agy it can run, or one too old.
 	AgyErrUnavailable = "unavailable"
+	// AgyErrContextOverflow: the folded prompt is longer than agy keeps whole (issue #2277); the client compacts.
+	AgyErrContextOverflow = "context_overflow"
 	// AgyErrFailed: any other failure.
 	AgyErrFailed = "failed"
 )
@@ -998,8 +1012,8 @@ type Offer struct {
 	RepoSSHURL string `json:"repo_ssh_url,omitempty"`
 	// ModelKey is the model gateway's key for this Dispatch, when AccountRef
 	// is "gateway": the worker's CLI calls <control plane URL>/v1 with it (a
-	// Claude Code worker its /v1/messages), for the offer's Model only. It is made as the offer is sent and revoked when
-	// the Dispatch settles; the node keeps it with the offer until then.
+	// Claude Code worker its /v1/messages), reaching every gateway model (issue #2400). It is made as the offer is sent
+	// and revoked when the Dispatch settles; the node keeps it with the offer until then.
 	ModelKey string `json:"model_key,omitempty"`
 	// ModelAPI is the wire a worker that can choose one speaks to the gateway for the model: "anthropic-messages"
 	// for a Claude subscription's, "openai-responses" for a Codex subscription's, empty for chat (issue #549).
@@ -1027,8 +1041,10 @@ type Offer struct {
 	Base   string `json:"base,omitempty"`
 	// PushBranch is the branch publish_branch pushes the Task's commits to, when it is not the Task's own hyp/<id>:
 	// the branch of the Task it continues. StartFrom is the branch its worktree starts from and PRBase the base of
-	// the pull request it opens, when they are not Base (issue #690).
+	// the pull request it opens, when they are not Base (issue #690). PushRepo is the repository that holds StartFrom
+	// and PushBranch when the pull request comes from a fork; empty for Repo (issue #2278).
 	PushBranch     string `json:"push_branch,omitempty"`
+	PushRepo       string `json:"push_repo,omitempty"`
 	StartFrom      string `json:"start_from,omitempty"`
 	PRBase         string `json:"pr_base,omitempty"`
 	ConversationID string `json:"conversation_id"`
@@ -1062,6 +1078,15 @@ type Offer struct {
 	// MemoryLimit is the worker's own memory ceiling, in bytes, from its profile's limits.memory (issue #1313): the
 	// node makes it the MemoryMax of the worker's scope. Zero: none of its own, only the node's WorkerSlice.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
+	// ReadOnly says the worker reviews a fork's pull request on a public repository and runs none of its code
+	// (issues #2262, #2477): Claude Code keeps its shell with --disallowedTools denying code-running commands and
+	// edit tools; Codex denies them via CODEX_HOME/rules/default.rules and blocks edit tools via hooks.json; any
+	// other runtime refuses the offer. Sent only to a node that said ReadOnly at hello.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// ForkReview says the worker reviews a pull request from a fork, on either a public or private repository
+	// (issue #2477, rows 3 and 6): the node sets GH_TOKEN in the worker's process environment from the read-only
+	// GitHub App token, and never for a worker's own PR review or any other Task.
+	ForkReview bool `json:"fork_review,omitempty"`
 }
 
 // Skill is one skill a worker is given, at one revision; its digest names
@@ -1157,11 +1182,26 @@ const (
 type Exited struct {
 	Confirmed  bool        `json:"confirmed,omitempty"`
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
 }
 
 // Stopped is the optional payload of a stopped report (earlier nodes send none).
 type Stopped struct {
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
+}
+
+// Resources is what a worker's scope used over its run, read from its cgroup v2 (issue #2287): peak working-set
+// memory observed over the run (inactive_anon + active_anon + unevictable from memory.stat, sampled every 1 s plus
+// initial/final reads, excluding reclaimable page cache and working on every cgroup v2 kernel including 5.15), and
+// cpu.stat's usage_usec, user_usec and system_usec read as the worker ended. A value the node could not read (no
+// scope of its own, macOS, Windows) is left out, never guessed. A node before issue #2287 sends none, and a control
+// plane before it ignores it.
+type Resources struct {
+	MemoryPeakBytes *int64 `json:"memory_peak_bytes,omitempty"`
+	CPUUsec         *int64 `json:"cpu_usec,omitempty"`
+	CPUUserUsec     *int64 `json:"cpu_user_usec,omitempty"`
+	CPUSystemUsec   *int64 `json:"cpu_system_usec,omitempty"`
 }
 
 // DispatchHeartbeat is the optional payload of a ReportHeartbeat report (issue #2057; earlier nodes send none).
@@ -1384,6 +1424,7 @@ type Finished struct {
 	CoolingCode string `json:"cooling_code,omitempty"`
 	// Checkpoint is the post-turn hidden Git snapshot captured after the worker settled (issue #1980).
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
+	Resources  *Resources  `json:"resources,omitempty"`
 }
 
 // Reattach is the payload of a reattach report.

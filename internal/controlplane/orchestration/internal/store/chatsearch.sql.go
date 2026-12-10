@@ -11,7 +11,7 @@ import (
 )
 
 const chatMessagesBefore = `-- name: ChatMessagesBefore :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages WHERE chat_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages WHERE chat_id = ?1 AND seq < ?2 AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq DESC LIMIT ?3
 `
 
 type ChatMessagesBeforeParams struct {
@@ -20,7 +20,10 @@ type ChatMessagesBeforeParams struct {
 	Lim    int64
 }
 
-// A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll).
+// A window's rows before the message it is around, the nearest first (issue #805, Hermes's scroll). The control-plane wake-ups
+// pi is never given are left out (the ask's row and notice, issue #2454, and run_custody.go's run-transfer notice in
+// the source chat; the one in the target chat, InsertRunAdoptionNotice, has to_coordinator = 1 and still shows):
+// they share one shape, kept as the filter so a notice whose ask was deleted stays hidden.
 func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBeforeParams) ([]ChatMessage, error) {
 	rows, err := q.db.QueryContext(ctx, chatMessagesBefore, arg.ChatID, arg.Seq, arg.Lim)
 	if err != nil {
@@ -66,7 +69,7 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 }
 
 const chatMessagesFrom = `-- name: ChatMessagesFrom :many
-SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages WHERE chat_id = ?1 AND seq >= ?2 ORDER BY seq LIMIT ?3
+SELECT seq, chat_id, role, text, parts, event_seq, delivered_at, created_at, to_coordinator, attachments, approval_id, sender_id, sender_name, read_run, recall, wake_by, wake_todo, via, kind, display_text FROM chat_messages WHERE chat_id = ?1 AND seq >= ?2 AND NOT (role = 'system' AND kind = 'wake' AND event_seq IS NULL AND to_coordinator = 0) ORDER BY seq LIMIT ?3
 `
 
 type ChatMessagesFromParams struct {
@@ -120,11 +123,50 @@ func (q *Queries) ChatMessagesFrom(ctx context.Context, arg ChatMessagesFromPara
 	return items, nil
 }
 
+const listConsultChatsOfBot = `-- name: ListConsultChatsOfBot :many
+SELECT c.id, c.title
+FROM chats c
+WHERE c.bot_id = ?1
+  AND c.consult = 1
+ORDER BY c.id
+`
+
+type ListConsultChatsOfBotRow struct {
+	ID    string
+	Title string
+}
+
+// The work chats that answer other Bots' questions to a Bot (chats.consult, issue #2250), which its main chat's
+// search reads and no other chat's does (issue #2454).
+func (q *Queries) ListConsultChatsOfBot(ctx context.Context, bot string) ([]ListConsultChatsOfBotRow, error) {
+	rows, err := q.db.QueryContext(ctx, listConsultChatsOfBot, bot)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConsultChatsOfBotRow{}
+	for rows.Next() {
+		var i ListConsultChatsOfBotRow
+		if err := rows.Scan(&i.ID, &i.Title); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOwnerChatsOfBot = `-- name: ListOwnerChatsOfBot :many
 SELECT c.id, c.title,
        CAST(coalesce((SELECT b.main_chat FROM bots b WHERE b.id = c.bot_id), '') = c.id AS INTEGER) AS main
 FROM chats c
 WHERE c.bot_id = ?1
+  AND c.consult = 0
   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
   AND NOT EXISTS (
         SELECT 1 FROM chat_messages m
@@ -153,7 +195,7 @@ type ListOwnerChatsOfBotRow struct {
 }
 
 // A Bot's chats with the owner that its search and its recall read (issue #805): every chat of the Bot but a
-// Routine's and a Lark chat, by the marks GetChatMarks reads and by the same rules; with whether it is the Bot's
+// Routine's, a Lark chat and a work chat that answers another Bot (issue #2250), by the marks GetChatMarks reads and by the same rules; with whether it is the Bot's
 // main chat. An Inbox item's own chat is one of them.
 func (q *Queries) ListOwnerChatsOfBot(ctx context.Context, bot string) ([]ListOwnerChatsOfBotRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOwnerChatsOfBot, bot)

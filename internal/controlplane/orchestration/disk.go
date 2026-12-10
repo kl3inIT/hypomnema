@@ -150,7 +150,7 @@ func (p *placement) lowDisk(id string) bool {
 
 func (p *placement) diskPreventsPlacement(runtime string, host where) bool {
 	for _, n := range p.order {
-		if n.row.WorktreeRoot.String != "" && p.checkNodeFit(n.row.ID, runtime, host) == nil &&
+		if n.chooses(host) && n.row.WorktreeRoot.String != "" && p.checkNodeFit(n.row.ID, runtime, host) == nil &&
 			!p.lowMemory(n) && p.lowDisk(n.row.ID) {
 			return true
 		}

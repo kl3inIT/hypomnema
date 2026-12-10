@@ -26,7 +26,14 @@ import (
 //     the head they are of and the standing rules. At the limit nothing is made: the owner's Inbox item (#871) stands;
 //   - correct, the head green as the review start judges it (reviewDue), auto-merge off, no conflict, not a draft:
 //     a follow-up to the author's Task asking it to turn auto-merge on, as the review reference's step 5 asked the
-//     coordinator to. A conflict or a red check after that is the armed auto-merge follow-ups' (pullrequests.go).
+//     coordinator to. A conflict or a red check after that is the armed auto-merge follow-ups' (pullrequests.go);
+//   - no verdict of the head, or a correct one, the pull request open with auto-merge off, not a draft, conflicting
+//     or with a required check failed (issue #2370): settling leaves it to a review, which never starts on such a
+//     head, so nothing moved (PRs #2352, #2281, #2340 sat 9-12 h). A Task continuing the author's, as for an
+//     incorrect verdict, whose spec says what settling's follow-up says and that a canceled check is run again once
+//     before it counts as failed. A Task, not a follow-up, so it starts on the pull request's real head branch and
+//     fork (fixRoundTask, issue #2278) and is not refused when the author's conversation is closed. At the review
+//     round limit no Task is made, and the coordinator is told that the owner decides.
 //
 // The coordinator is woken by an escalation of kind review_round, to know, not to act. Each step is taken once per
 // head, kept in review_rounds, so a second read or a restart never repeats it, nor makes again a fix round the owner
@@ -40,13 +47,18 @@ import (
 const (
 	reviewRoundFix       = "fix_round"
 	reviewRoundAutoMerge = "auto_merge"
+	// reviewRoundCIFix: a head with auto-merge off that conflicts or failed a required check, and no incorrect
+	// verdict (issue #2370; see redWithoutAutoMerge).
+	reviewRoundCIFix = "ci_fix"
 )
 
-// reviewRoundPlanned is the step to take after the verdict of a read head, if any.
+// reviewRoundPlanned is the step to take after the verdict of a read head, or on a red head without one, if any.
 type reviewRoundPlanned struct {
 	action  string
 	author  store.Task
-	verdict store.ReviewVerdict
+	verdict *store.ReviewVerdict
+	// held: a ci_fix at the review round limit, which makes no Task: the owner decides (issue #871).
+	held bool
 }
 
 // takeReviewRound takes the step after the verdict of what was read of f's pull request, when one is due. It
@@ -67,7 +79,7 @@ func (s *Service) takeReviewRound(ctx context.Context, f FollowedRequest, st git
 			return err
 		}
 
-		return s.applyReviewRound(ctx, q, now, f, head, plan)
+		return s.applyReviewRound(ctx, q, now, f, head, st, plan)
 	})
 	if err != nil {
 		return fmt.Errorf("acting on the review of %s at %s: %w", f.URL, short(head), err)
@@ -95,7 +107,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
-	if stale, err := staleRead(ctx, q, f, author, head); err != nil || stale {
+	if stale, err := staleRead(ctx, q, f, author, st.HeadRepo, st.Branch, head); err != nil || stale {
 		return plan, err
 	}
 
@@ -107,18 +119,17 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 	// The verdict of the head read: a later verdict of an older head, such as a review of it run again (the review
 	// reference's step 6), does not take the step of this one away.
 	last := verdictOfHead(verdicts, head)
-	if last == nil {
-		return plan, nil
-	}
 
 	var action string
 
 	switch {
-	case last.Verdict == "incorrect":
+	case last != nil && last.Verdict == "incorrect":
 		action = reviewRoundFix
-	case last.Verdict == "correct" && !st.AutoMerge && !st.Conflict && !st.Draft &&
+	case last != nil && last.Verdict == "correct" && !st.AutoMerge && !st.Conflict && !st.Draft &&
 		reviewDue(st, s.clock.Now()) == reviewDueNow:
 		action = reviewRoundAutoMerge
+	case redWithoutAutoMerge(st):
+		action = reviewRoundCIFix
 	default:
 		return plan, nil
 	}
@@ -128,7 +139,7 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, err
 	}
 
-	if pushing, err := anotherTaskPushes(ctx, q, author); err != nil || pushing {
+	if pushing, err := anotherTaskPushes(ctx, q, f, author, st.HeadRepo, st.Branch); err != nil || pushing {
 		return plan, err
 	}
 
@@ -141,13 +152,25 @@ func (s *Service) reviewRoundPlan(ctx context.Context, q *store.Queries, f Follo
 		return plan, nil
 	}
 
-	if action == reviewRoundFix {
-		if held, err := reviewLimitReached(ctx, q, author.RunID, f.URL, verdicts, reviewers); err != nil || held {
-			return plan, err
+	plan = reviewRoundPlanned{action: action, author: author, verdict: last}
+
+	if action == reviewRoundFix || action == reviewRoundCIFix {
+		held, err := reviewLimitReached(ctx, q, author.RunID, f.URL, verdicts, reviewers)
+		if err != nil || (held && action == reviewRoundFix) {
+			return reviewRoundPlanned{}, err
 		}
+
+		plan.held = held
 	}
 
-	return reviewRoundPlanned{action: action, author: author, verdict: *last}, nil
+	return plan, nil
+}
+
+// redWithoutAutoMerge says whether st is an open pull request, not a draft, with auto-merge off that conflicts or
+// failed a required check: settling leaves it to a review (pullrequests.go), which never starts on a red head
+// (reviewDue), so its step is the control plane's (issue #2370).
+func redWithoutAutoMerge(st githost.RequestState) bool {
+	return st.Status == githost.RequestOpen && !st.AutoMerge && !st.Draft && (st.Conflict || len(st.Failed) > 0)
 }
 
 // verdictOfHead is the newest verdict of verdicts, newest first, that is not blocked and covers head, or nil.
@@ -163,7 +186,8 @@ func verdictOfHead(verdicts []store.ReviewVerdict, head string) *store.ReviewVer
 
 // staleRead says whether a newer read of the host, or a push a node reported after the read, saw another head of
 // f's pull request: what was read is not its head then (reviewstart.go's rule).
-func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task, head string,
+func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch, head string,
 ) (bool, error) {
 	seen, err := q.ObservedHeadOfRequest(ctx, f.URL)
 
@@ -175,7 +199,7 @@ func staleRead(ctx context.Context, q *store.Queries, f FollowedRequest, author 
 		return true, nil
 	}
 
-	return pushedSinceRead(ctx, q, author, f.readAt, head)
+	return pushedSinceRead(ctx, q, f, author, prRepo, prBranch, f.readAt, head)
 }
 
 // reviewOfRequestUnderway says whether a reviewer Task of an open Run reviews pr and has not ended, such as a review
@@ -195,7 +219,7 @@ func reviewOfRequestUnderway(ctx context.Context, q *store.Queries, pr string, r
 // applyReviewRound records the step, takes it and wakes the coordinator with what was done. A fix round or a
 // follow-up refused before any write is told to the coordinator, which then acts as the review reference says.
 func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head string,
-	plan reviewRoundPlanned,
+	st githost.RequestState, plan reviewRoundPlanned,
 ) error {
 	if err := q.RecordReviewRound(ctx, store.RecordReviewRoundParams{
 		PullRequest: f.URL, Head: head, Action: plan.action, TaskID: plan.author.ID, At: now,
@@ -203,20 +227,38 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		return fmt.Errorf("recording the %s of %s at %s: %w", plan.action, f.URL, short(head), err)
 	}
 
-	review, err := q.GetTask(ctx, plan.verdict.TaskID)
-	if err != nil {
-		return notFound(err, "task", plan.verdict.TaskID)
-	}
-
 	payload := map[string]any{
 		"kind": string(EscalationReviewRound), "state": plan.action, "pull_request": f.URL, "head": head,
-		"review_task": review.ID,
 	}
+
+	var review store.Task
+
+	if plan.verdict != nil && plan.action != reviewRoundCIFix {
+		var err error
+		if review, err = q.GetTask(ctx, plan.verdict.TaskID); err != nil {
+			return notFound(err, "task", plan.verdict.TaskID)
+		}
+
+		payload["review_task"] = review.ID
+	}
+
+	var nt NewTask
 
 	switch plan.action {
 	case reviewRoundFix:
-		nt := fixRoundTask(ctx, q, plan.author, review, f.URL, head)
+		nt = fixRoundTask(ctx, q, plan.author, review, f, head, st)
+	case reviewRoundCIFix:
+		payload["reason"] = redReason(head, st)
+		if plan.held {
+			payload["held"] = true
 
+			break
+		}
+
+		nt = ciFixTask(ctx, q, plan.author, f, head, st)
+	}
+
+	if nt.Spec != "" {
 		ids, err := s.insertTasks(ctx, q, now, plan.author.RunID, []NewTask{nt})
 
 		switch {
@@ -228,6 +270,9 @@ func (s *Service) applyReviewRound(ctx context.Context, q *store.Queries, now in
 		default:
 			return err
 		}
+	}
+
+	switch plan.action {
 	case reviewRoundAutoMerge:
 		fid := s.newID("fup")
 
@@ -264,16 +309,19 @@ func originOf(ctx context.Context, q *store.Queries, author store.Task) store.Ta
 	return origin
 }
 
-// fixRoundTask is the Task that fixes review's findings on author's pull request pr at head: it continues author, with
+// fixRoundTask is the Task that fixes review's findings on author's pull request at head: it continues author, with
 // its profile, kind and routing, as the review reference's step 6 has the coordinator create one when a follow-up is
-// refused.
-func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Task, pr, head string) NewTask {
+// refused. When the pull request's real head branch or fork repository differs from author's own branch, it starts
+// from and pushes back there (issue #2278, case 4).
+func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Task, f FollowedRequest, head string,
+	st githost.RequestState,
+) NewTask {
 	origin := originOf(ctx, q, author)
 
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Fix the findings of review Task %s on your pull request.\n\nPull request: %s\nHead: %s\n\n",
-		review.ID, pr, head)
+		review.ID, f.URL, head)
 	fmt.Fprintf(&b, "The control plane started this fix round: review Task %s found the pull request incorrect at this "+
 		"head. You continue Task %s's branch, so your commits go to that pull request.\n\n", review.ID, author.ID)
 	b.WriteString("## Rules\n\n" +
@@ -290,10 +338,87 @@ func fixRoundTask(ctx context.Context, q *store.Queries, author, review store.Ta
 	fmt.Fprintf(&b, "## Findings (review Task %s)\n\n%s\n", review.ID, strings.TrimSpace(review.Result.String))
 	fmt.Fprintf(&b, "\n## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
 
-	return NewTask{
-		Ref: "fix-round", Profile: author.Profile, Kind: author.Kind, Runtime: author.Runtime.String,
-		Model: author.Model.String, Effort: author.Effort.String, Continues: author.ID, Spec: b.String(),
+	return continuingTask("fix-round", author, f, st, b.String())
+}
+
+// continuingTask is a Task continuing author with spec, with its profile, kind and routing. When the pull request's
+// real head branch or fork repository differs from author's own branch, it starts from and pushes back there (issue
+// #2278, case 4).
+func continuingTask(ref string, author store.Task, f FollowedRequest, st githost.RequestState, spec string) NewTask {
+	pushBranch := strings.TrimSpace(st.Branch)
+	if pushBranch != "" && !ValidBranchName(pushBranch) {
+		pushBranch = ""
 	}
+
+	pushRepo := strings.TrimSpace(st.HeadRepo)
+	if pushRepo == "" {
+		pushRepo = f.Repo.Path
+	}
+
+	return NewTask{
+		Ref: ref, Profile: author.Profile, Kind: author.Kind, Runtime: author.Runtime.String,
+		Model: author.Model.String, Effort: author.Effort.String, Continues: author.ID, Spec: spec,
+		pushBranch: pushBranch, pushRepo: pushRepo,
+	}
+}
+
+// ciFixTask is the Task that makes author's pull request at head mergeable again: it conflicts or failed a required
+// check with auto-merge off (issue #2370). Its spec says what settling's follow-up says (pullrequests.go), and that a
+// canceled check is run again once before it counts as failed.
+func ciFixTask(ctx context.Context, q *store.Queries, author store.Task, f FollowedRequest, head string,
+	st githost.RequestState,
+) NewTask {
+	origin := originOf(ctx, q, author)
+
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Make your pull request mergeable again.\n\nPull request: %s\nHead: %s\n\n", f.URL, head)
+	fmt.Fprintf(&b, "The control plane started this Task: the pull request %s, with auto-merge off, after Task %s "+
+		"finished. You continue Task %s's branch, so your commits go to that pull request.\n\n## What to fix\n\n",
+		redReason(head, st), author.ID, author.ID)
+
+	if st.Conflict {
+		fmt.Fprintf(&b, "- It conflicts with its base at %s. %s\n", short(head), conflictFix)
+	}
+
+	if len(st.Failed) > 0 {
+		fmt.Fprintf(&b, "- The required checks of pull request %s failed at %s: %s. %s\n", f.URL, short(head),
+			strings.Join(st.Failed, ", "), failedFix)
+	}
+
+	if len(st.Canceled) > 0 {
+		fmt.Fprintf(&b, "- These checks of its head were canceled: %s. Rerun them once (`gh run rerun <run-id> "+
+			"--failed`; if that is refused, push an empty commit) and wait for their result. If one is canceled or "+
+			"fails again, it counts as failed: fix it as above.\n", strings.Join(st.Canceled, ", "))
+	}
+
+	b.WriteString("\n## Rules\n\n" +
+		"- Regenerate generated files from their source; never edit them by hand.\n" +
+		"- Push to the same branch with `publish_branch`; do not open another pull request.\n" +
+		"- Do not merge, and do not turn on auto-merge: the control plane starts the review of the new head once its " +
+		"checks are green.\n")
+	fmt.Fprintf(&b, "\n## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
+
+	return continuingTask("ci-fix", author, f, st, b.String())
+}
+
+// redReason says why st at head is not mergeable, as settling's reasons say it.
+func redReason(head string, st githost.RequestState) string {
+	var why []string
+
+	if st.Conflict {
+		why = append(why, "conflicts with its base at "+short(head))
+	}
+
+	if len(st.Failed) > 0 {
+		why = append(why, "failed required checks at "+short(head)+": "+strings.Join(st.Failed, ", "))
+	}
+
+	if len(st.Canceled) > 0 {
+		why = append(why, "had checks canceled: "+strings.Join(st.Canceled, ", "))
+	}
+
+	return strings.Join(why, ", and ")
 }
 
 // autoMergeNote is the follow-up that asks the author to turn auto-merge on once its review passed, as the review
@@ -312,6 +437,10 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 	str := func(k string) string { v, _ := p[k].(string); return v }
 
 	at := fmt.Sprintf("pull request %s at head %s", str("pull_request"), short(str("head")))
+
+	if str("state") == reviewRoundCIFix {
+		return ciFixWakeText(e, p)
+	}
 
 	if str("state") == reviewRoundFix {
 		if refused := str("refused"); refused != "" {
@@ -336,4 +465,27 @@ func reviewRoundWakeText(e store.Event, p map[string]any) string {
 		"plane sent its worker follow-up %s, asking task %s to turn auto-merge on. Nothing to do: its end wakes you. "+
 		"Keep the Run open: hypomnema tasks show %s --json", str("review_task"), at, str("follow_up"), e.TaskID.String,
 		e.TaskID.String)
+}
+
+// ciFixWakeText is what a ci_fix review_round escalation tells the coordinator.
+func ciFixWakeText(e store.Event, p map[string]any) string {
+	str := func(k string) string { v, _ := p[k].(string); return v }
+
+	at := fmt.Sprintf("Pull request %s at head %s %s, with auto-merge off", str("pull_request"), short(str("head")),
+		str("reason"))
+
+	if held, _ := p["held"].(bool); held {
+		return fmt.Sprintf("%s, and it reached the review round limit: the control plane made no Task. Keep the Run "+
+			"open and wait for the owner's decision: hypomnema tasks show %s --json", at, e.TaskID.String)
+	}
+
+	if refused := str("refused"); refused != "" {
+		return fmt.Sprintf("%s. The control plane could not create the Task continuing task %s (%s): create a Task "+
+			"with \"continues\": %q that fixes it, and keep the Run open: hypomnema tasks show %s --json", at,
+			e.TaskID.String, refused, e.TaskID.String, e.TaskID.String)
+	}
+
+	return fmt.Sprintf("%s: the control plane created Task %s, continuing task %s, to fix it. Nothing to do: its end "+
+		"and the review of its new head wake you. Keep the Run open: hypomnema tasks show %s --json", at,
+		str("fix_task"), e.TaskID.String, str("fix_task"))
 }

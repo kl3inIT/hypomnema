@@ -487,10 +487,9 @@ func TestAChatARequestWaitsInIsListed(t *testing.T) {
 	assert.Contains(t, ids, asked.Chat)
 }
 
-// Scenario (issue #2230): a Bot asks for a library skill not yet enabled on it. Granting enables the skill, records a
-// BotVersionSave audit, marks the wake-up notice with wake_by = 'owner', and emits a Web Push notice. Declining keeps
-// wake_by = NULL so the Bot cannot re-ask in the same or non-owner turn. Deleting or enabling the skill before Decide
-// fails closed to stale.
+// Scenario (issue #2230): a Bot asks for a library skill not yet enabled on it. Granting enables the skill, marks
+// the wake-up notice with wake_by = 'owner', and emits a Web Push notice. Declining keeps wake_by = NULL so the Bot
+// cannot re-ask in the same or non-owner turn. Deleting or enabling the skill before Decide fails closed to stale.
 func TestSkillGrantDeclineAndStaleFlows(t *testing.T) {
 	t.Parallel()
 
@@ -560,10 +559,7 @@ func TestSkillGrantDeclineAndStaleFlows(t *testing.T) {
 	assert.Equal(t, "hr asks for a skill", pushes[len(pushes)-1].Title)
 	assert.Contains(t, pushes[len(pushes)-1].Body, "sql-audit: audit SQL")
 
-	versionsBefore, err := w.s.ListBotVersions(ctx, bot.ID)
-	require.NoError(t, err)
-
-	// Grant enables sql-audit, creates BotVersionSave, and wakes with wake_by = 'owner'.
+	// Grant enables sql-audit and wakes with wake_by = 'owner'.
 	decided, err := w.s.DecideConnectionRequest(ctx, asked.ID, true)
 	require.NoError(t, err)
 	assert.Equal(t, RequestGranted, decided.State)
@@ -571,10 +567,6 @@ func TestSkillGrantDeclineAndStaleFlows(t *testing.T) {
 	updated, err := w.s.GetBot(ctx, bot.ID)
 	require.NoError(t, err)
 	assert.Contains(t, updated.Skills, "sql-audit")
-
-	versionsAfter, err := w.s.ListBotVersions(ctx, bot.ID)
-	require.NoError(t, err)
-	assert.Greater(t, len(versionsAfter), len(versionsBefore), "skill grant records BotVersionSave")
 
 	w.wakes(t)
 	turn, err := w.s.OwnerTurn(ctx, w.main.ID)
@@ -657,13 +649,13 @@ func TestRepoGrantDeclineStaleAndNeverSteals(t *testing.T) {
 	w := newRequestWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.AddRepo(ctx, "free-app", "acme/free-app", "main", "", "", "")
+	_, err := w.s.AddRepo(ctx, "free-app", "acme/free-app", "main", "", "", "", nil, nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "taken-app", "acme/taken-app", "main", "", "", "")
+	_, err = w.s.AddRepo(ctx, "taken-app", "acme/taken-app", "main", "", "", "", nil, nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "race-app", "acme/race-app", "main", "", "", "")
+	_, err = w.s.AddRepo(ctx, "race-app", "acme/race-app", "main", "", "", "", nil, nil)
 	require.NoError(t, err)
-	_, err = w.s.AddRepo(ctx, "gone-app", "acme/gone-app", "main", "", "", "")
+	_, err = w.s.AddRepo(ctx, "gone-app", "acme/gone-app", "main", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	rival, err := w.s.PutBot(ctx, Bot{Name: "rival", AgentSpec: AgentSpec{Instructions: "code"}})

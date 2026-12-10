@@ -32,6 +32,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogPanel,
   DialogTitle,
@@ -140,6 +141,9 @@ export function ConnectService({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Set up {service.name}</DialogTitle>
+          <DialogDescription>
+            Finish configuring {service.name} before connecting an account.
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <ServiceSetup service={service} />

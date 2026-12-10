@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Hypomnema</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIconFile</key>
+    <string>Hypomnema</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$(PRODUCT_NAME)</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Hypomnema</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <!-- Sparkle 2 in-app updates (issue #2366): fixed-tag appcast feed (never /releases/latest) and EdDSA public key
+         from the owner's key; its private half is the SPARKLE_ED_PRIVATE_KEY Actions secret. -->
+    <key>SUFeedURL</key>
+    <string>https://github.com/kl3inIT/hypomnema/releases/download/mac-stable/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>JpX9Wy4zOFzIk+mHoRllx8vzUbN37w7gyz09GsnyXmE=</string>
+    <key>SUScheduledCheckInterval</key>
+    <integer>43200</integer>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <!-- The app's own address check (HypomnemaKit ServerAddress) refuses plain HTTP to public hosts; ATS has no
+         exception for the private ranges it allows (10/8, 100.64/10, .ts.net), so ATS is left to that check. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

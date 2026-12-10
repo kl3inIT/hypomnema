@@ -4,6 +4,7 @@ package routines_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"io"
 	"os"
 	"os/exec"
@@ -241,7 +242,7 @@ func TestARoutinesScriptRunsInItsBoxWithItsOwnToken(t *testing.T) {
 	// The script names the world's own paths, known once the world is made.
 	boxWrite(t, filepath.Join(w.root, "kept", "sync.sh"), reporter(w.home, w.outside), 0o600)
 
-	seen, stderr, err := w.run(t, "hyp_bot_v1_run\nmore of the control plane's pipe\n")
+	seen, stderr, err := w.run(t, "hyp_bot_v1_run\n\nmore of the control plane's pipe\n")
 
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, stderr)
@@ -294,7 +295,7 @@ func TestARoutinesScriptIsStoppedWithItsBox(t *testing.T) {
 
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
-	err := held(t, cmd, "hyp_bot_v1_run\n")
+	err := held(t, cmd, "hyp_bot_v1_run\n\n")
 
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, out.String())
@@ -306,7 +307,7 @@ func TestARoutinesScriptIsStoppedWithItsBox(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
 
-	_, err = io.WriteString(stdin, "hyp_bot_v1_run\n")
+	_, err = io.WriteString(stdin, "hyp_bot_v1_run\n\n")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(filepath.Join(work(stopped), "started"))
@@ -340,7 +341,7 @@ func TestARoutinesScriptIsToldItCatchesUpACutRun(t *testing.T) {
 
 	w := newBoxWorld(t, bwrapPath, "#!/bin/sh\necho \"resumed=${HYPOMNEMA_ROUTINE_RESUMED:-unset}\"\n")
 
-	seen, stderr, err := w.run(t, "hyp_bot_v1_run\n", "ROUTINE_RESUMED=1")
+	seen, stderr, err := w.run(t, "hyp_bot_v1_run\n\n", "ROUTINE_RESUMED=1")
 	require.NoError(t, err, stderr)
 	assert.Equal(t, "1", seen["resumed"])
 }
@@ -353,14 +354,14 @@ func TestARoutinesScriptDoesNotRunWithoutItsTokenOrItsBox(t *testing.T) {
 
 	w := newBoxWorld(t, bwrapPath, ran)
 
-	seen, stderr, err := w.run(t, "hyp_coordinator_v1_shared\n")
+	seen, stderr, err := w.run(t, "hyp_coordinator_v1_shared\n\n")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "is not the run's token")
 	assert.Empty(t, seen["ran"], "the script did not run")
 
 	unboxed := newBoxWorld(t, filepath.Join(t.TempDir(), "no-bwrap"), ran)
 
-	seen, stderr, err = unboxed.run(t, "hyp_bot_v1_run\n")
+	seen, stderr, err = unboxed.run(t, "hyp_bot_v1_run\n\n")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "bubblewrap is not installed")
 	assert.Empty(t, seen["ran"], "the script did not run outside a box")
@@ -387,7 +388,7 @@ exit ${FAIL:-0}
 	cmd := w.command(t)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
-	require.NoError(t, held(t, cmd, "hyp_bot_v1_run\n"), errOut.String())
+	require.NoError(t, held(t, cmd, "hyp_bot_v1_run\n\n"), errOut.String())
 
 	dir := filepath.Join(w.home, "run", boxRoutine, "out")
 	assert.Contains(t, out.String(), "run=read-only", "only the output directory is the script's to write")
@@ -401,7 +402,72 @@ exit ${FAIL:-0}
 	assert.NoDirExists(t, filepath.Join(w.home, "run", boxRoutine), "the run's folder and its file are gone")
 
 	failed := newBoxWorld(t, bwrapPath, strings.Replace(script, "${FAIL:-0}", "4", 1))
-	_, stderr, err := failed.run(t, "hyp_bot_v1_run\n")
+	_, stderr, err := failed.run(t, "hyp_bot_v1_run\n\n")
 	require.Error(t, err, stderr)
 	assert.NoFileExists(t, filepath.Join(failed.root, "attached"), "a script that failed delivers nothing")
+}
+
+// Scenario (issue #2422): the control plane gives the secrets the owner granted the Routine's script on stdin after
+// the run's token, each its variable's name and its value in base64, up to an empty line. The script gets each as an
+// environment variable, the value whole (its newlines included), and no value is on a command line, which every
+// user of the machine may read. A line that names no secret's variable fails the run before the script starts.
+func TestARoutinesScriptGetsTheSecretsGrantedToIt(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+
+	script := `#!/bin/sh
+echo "shop=$HYPOMNEMA_SECRET_SHOP_ADMIN"
+echo "token=$HYPOMNEMA_SECRET_GOOGLE_ACCESS_TOKEN"
+echo "multi=$(printf '%s' "$HYPOMNEMA_SECRET_PEM" | tr '\n' '|')"
+sleep 1
+`
+	w := newBoxWorld(t, bwrapPath, script)
+
+	enc := func(v string) string { return base64.StdEncoding.EncodeToString([]byte(v)) }
+	stdin := "hyp_bot_v1_run\n" +
+		"HYPOMNEMA_SECRET_SHOP_ADMIN " + enc("sk-shop-1234") + "\n" +
+		"HYPOMNEMA_SECRET_GOOGLE_ACCESS_TOKEN " + enc("ya29.token") + "\n" +
+		"HYPOMNEMA_SECRET_PEM " + enc("line one\nline two\n") + "\n" +
+		"\n"
+
+	cmd := w.command(t)
+
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+
+	in, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+
+	_, err = io.WriteString(in, stdin)
+	require.NoError(t, err)
+
+	// While the script sleeps, no process shows a value on its command line.
+	time.Sleep(500 * time.Millisecond)
+
+	cmdlines, err := filepath.Glob("/proc/[0-9]*/cmdline")
+	require.NoError(t, err)
+
+	for _, c := range cmdlines {
+		line, err := os.ReadFile(c) //nolint:gosec // The machine's processes' command lines.
+		if err != nil {
+			continue
+		}
+
+		for _, value := range []string{"sk-shop-1234", enc("sk-shop-1234"), "ya29.token", enc("ya29.token")} {
+			assert.NotContains(t, string(line), value, "a secret on the command line of %s", c)
+		}
+	}
+
+	require.NoError(t, cmd.Wait(), errOut.String())
+	assert.Contains(t, out.String(), "shop=sk-shop-1234\n")
+	assert.Contains(t, out.String(), "token=ya29.token\n")
+	assert.Contains(t, out.String(), "multi=line one|line two|\n", "a value is given whole, its last newline too")
+
+	bad := newBoxWorld(t, bwrapPath, "#!/bin/sh\necho ran=yes\n")
+
+	seen, stderr, err := bad.run(t, "hyp_bot_v1_run\nPATH "+enc("/evil")+"\n\n")
+	require.Error(t, err)
+	assert.Contains(t, stderr, "names no variable")
+	assert.Empty(t, seen["ran"], "the script did not run")
 }

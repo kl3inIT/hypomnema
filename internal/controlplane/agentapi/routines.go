@@ -487,6 +487,12 @@ func (s *Server) setRoutine(ctx context.Context, a agent, in agenttool.RoutineCa
 		return "", err
 	}
 
+	if err := s.store.TellSecretsCleared(ctx, r); err != nil {
+		s.logger.WarnContext(ctx, "telling the owner a routine's secrets were taken back failed",
+			slog.String("event", "agentapi.routine_secrets_cleared_untold"), slog.String("routine", r.ID),
+			slog.String("error", err.Error()))
+	}
+
 	s.logger.InfoContext(ctx, "a bot set a routine", slog.String("event", "agentapi.routine_set"),
 		slog.String("agent", a.name), slog.String("routine", r.ID), slog.Bool("made", had == nil))
 

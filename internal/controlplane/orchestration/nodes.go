@@ -114,7 +114,16 @@ type SystemStats struct {
 	Load1 float64
 	// GPUs are the machine's GPUs, by index; none for a machine without one.
 	GPUs []GPUStats
-	At   time.Time
+	// WorkersCPUPercent and WorkersMemoryBytes are what the node's own workers used, read from their slice (issue
+	// #2287 part 5): nil from a node that does not run them in one.
+	WorkersCPUPercent  *float64
+	WorkersMemoryBytes *int64
+	// OthersCPUPercent and OthersMemoryBytes are what the node's other processes use: its use less its workers', never
+	// below 0, as Koordinator's System.Used = Node.Used - Pod(All).Used
+	// (slo-controller/noderesource/plugins/batchresource/plugin.go:161-163). Only read, nil where the workers' use is.
+	OthersCPUPercent  *float64
+	OthersMemoryBytes *int64
+	At                time.Time
 }
 
 // GPUStats is what one GPU measured.
@@ -164,6 +173,9 @@ type Node struct {
 	// MaxDispatches is the node's optional cap on its unsettled Dispatches, 0
 	// for none: the requests against its allocatable decide (issue #731).
 	MaxDispatches int
+	// NamedOnly says the node takes only a Task that names it (issue #2297): placement never chooses it by its free
+	// room, for a Task that names no node, a retry, a hand-off or a recovery.
+	NamedOnly bool
 	// Reserved is what the owner keeps back from its capacity; Allocatable
 	// what its Dispatches may ask for in all (placement.allocatable); and
 	// Requested what its unsettled Dispatches ask for.
@@ -196,8 +208,10 @@ type Node struct {
 	// Machine is set for a node created at a provider; nil for one the owner installed.
 	Machine    *Machine
 	LastSeenAt *time.Time
-	// UnavailableAt is set when the node let Dispatches expire in a row.
-	UnavailableAt *time.Time
+	// UnavailableAt is set when the node let Dispatches expire in a row, or its starts failed for Tasks that then
+	// started elsewhere; UnavailableReason says which (issue #2261).
+	UnavailableAt     *time.Time
+	UnavailableReason UnavailableReason
 	// Connected: heard from within NodeOfflineAfter.
 	Connected bool
 	// Active counts its Dispatches that have not settled.
@@ -212,6 +226,9 @@ const CoolingRateLimit = "rate_limit"
 // CoolingAuth is the code of an account its vendor refused, such as an Antigravity account Google suspended for its
 // terms, as the model gateway parks one (modelgateway.CoolingAuth; issue #1956).
 const CoolingAuth = "auth"
+
+// CoolingBilling is the code of an account whose plan or credits its vendor refused (modelgateway.CoolingBilling).
+const CoolingBilling = "billing"
 
 // AccountStatus says whether placement may use an account.
 type AccountStatus string
@@ -278,7 +295,21 @@ const firstNodeTokenName = "first"
 // AddNode records a node and returns it with its first token. The token is
 // shown only here; only its hash is kept.
 func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (Node, string, error) {
-	name = strings.TrimSpace(name)
+	return s.AddNodeWith(ctx, NewNode{Name: name, MaxDispatches: maxDispatches})
+}
+
+// NewNode is a node the owner adds.
+type NewNode struct {
+	Name          string
+	MaxDispatches int
+	// NamedOnly adds it taking only the Tasks that name it (issue #2297), as a desktop app pairs its computer
+	// (issue #2363), so that it is never chosen by its free capacity, not even before its first change.
+	NamedOnly bool
+}
+
+// AddNodeWith registers a node and returns it with its first token, as AddNode does.
+func (s *Service) AddNodeWith(ctx context.Context, nn NewNode) (Node, string, error) {
+	name, maxDispatches := strings.TrimSpace(nn.Name), nn.MaxDispatches
 	if name == "" || maxDispatches < 0 || maxDispatches > MaxDispatchesLimit {
 		return Node{}, "", fmt.Errorf("%w: a node needs a name, and a cap of 1 to %d or none (0)", ErrInvalid,
 			MaxDispatchesLimit)
@@ -296,6 +327,14 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 			ID: id, Name: name, MaxDispatches: storedLimit(maxDispatches), Now: now,
 		}); err != nil {
 			return fmt.Errorf("%w: inserting node %q: %w", ErrConflict, name, err)
+		}
+
+		if nn.NamedOnly {
+			if _, err := q.SetNodeNamedOnly(ctx, store.SetNodeNamedOnlyParams{
+				Now: now, NamedOnly: boolInt(true), ID: id,
+			}); err != nil {
+				return err
+			}
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{
@@ -387,9 +426,11 @@ type NodeChange struct {
 	// from its capacity (issue #731); each part may be changed alone.
 	ReservedCPUMillis   *int64
 	ReservedMemoryBytes *int64
+	// NamedOnly turns on or off taking only the Tasks that name the node (issue #2297).
+	NamedOnly *bool
 }
 
-// UpdateNode renames a node, or changes its cap or its reserve. Every part is
+// UpdateNode renames a node, or changes its cap, its reserve or whether it takes only work that names it. Every part is
 // checked before anything is written, and all are written in one transaction,
 // so a part that is refused changes nothing; a reserve part left out keeps
 // what the node has when the change is written (PR #759).
@@ -426,6 +467,15 @@ func (s *Service) UpdateNode(ctx context.Context, nodeID string, c NodeChange) (
 			})
 			if err := oneRow(n, err, "node", nodeID); err != nil {
 				return fmt.Errorf("changing its cap: %w", err)
+			}
+		}
+
+		if c.NamedOnly != nil {
+			n, err := q.SetNodeNamedOnly(ctx, store.SetNodeNamedOnlyParams{
+				Now: now, NamedOnly: boolInt(*c.NamedOnly), ID: nodeID,
+			})
+			if err := oneRow(n, err, "node", nodeID); err != nil {
+				return fmt.Errorf("changing whether it takes only work that names it: %w", err)
 			}
 		}
 
@@ -653,7 +703,14 @@ func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, 
 	}
 
 	rebooted := false
+	var cleared NodeMark
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		// Any hello clears the mark (queries/nodes.sql NodeHello): the repair of a node restarts its daemon.
+		var err error
+		if cleared, err = startFailedMark(ctx, q, nodeID, ClearedByHello); err != nil {
+			return err
+		}
+
 		var terminal, kvm int64
 		if h.Terminal {
 			terminal = 1
@@ -691,6 +748,9 @@ func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, 
 
 		return err
 	})
+	if err == nil {
+		s.tellNodeMark(ctx, cleared)
+	}
 
 	return rebooted && err == nil, err
 }
@@ -765,7 +825,8 @@ func (s *Service) NodeHeartbeat(ctx context.Context, nodeID string) error {
 // NodeStats records what a node measured, replacing its last measurement.
 func (s *Service) NodeStats(ctx context.Context, nodeID string, st SystemStats) error {
 	if st.CPUPercent < 0 || st.CPUPercent > 100 || st.MemoryUsedBytes < 0 || st.DiskUsedBytes < 0 || st.Load1 < 0 ||
-		!validGPUs(st.GPUs) {
+		!validGPUs(st.GPUs) || st.WorkersCPUPercent != nil && (*st.WorkersCPUPercent < 0 || *st.WorkersCPUPercent > 100) ||
+		st.WorkersMemoryBytes != nil && *st.WorkersMemoryBytes < 0 {
 		return fmt.Errorf("%w: a measurement out of range", ErrInvalid)
 	}
 
@@ -782,10 +843,26 @@ func (s *Service) NodeStats(ctx context.Context, nodeID string, st SystemStats) 
 	}
 
 	return s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetNode(ctx, nodeID)
+		if err != nil {
+			return notFound(err, "node", nodeID)
+		}
+
+		recent, err := json.Marshal(withSample(recentOf(row), loadSample{
+			At: now, CPUPercent: st.CPUPercent, MemoryBytes: st.MemoryUsedBytes,
+			WorkersCPUPercent: st.WorkersCPUPercent, WorkersMemoryBytes: st.WorkersMemoryBytes,
+		}))
+		if err != nil {
+			return fmt.Errorf("encoding the recent stats of node %s: %w", nodeID, err)
+		}
+
 		n, err := q.SetNodeStats(ctx, store.SetNodeStatsParams{
 			CpuPercent:      sql.NullFloat64{Float64: st.CPUPercent, Valid: true},
 			MemoryUsedBytes: validInt(st.MemoryUsedBytes), DiskUsedBytes: validInt(st.DiskUsedBytes),
 			Load1: sql.NullFloat64{Float64: st.Load1, Valid: true}, Gpus: gpus, Now: validInt(now), ID: nodeID,
+			WorkersCpuPercent:  nullFloat(st.WorkersCPUPercent),
+			WorkersMemoryBytes: nullInt(st.WorkersMemoryBytes),
+			RecentStats:        sql.NullString{String: string(recent), Valid: true},
 		})
 
 		return oneRow(n, err, "node", nodeID)
@@ -896,11 +973,91 @@ func (s *Service) DrainNode(ctx context.Context, nodeID string) error {
 
 // ResumeNode lets a node take new work again and clears its unavailable mark.
 func (s *Service) ResumeNode(ctx context.Context, nodeID string) error {
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	var cleared NodeMark
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		var err error
+		if cleared, err = startFailedMark(ctx, q, nodeID, ClearedByResume); err != nil {
+			return err
+		}
+
 		n, err := q.ResumeNode(ctx, store.ResumeNodeParams{Now: now, ID: nodeID})
 
 		return oneRow(n, err, "node", nodeID)
 	})
+	if err == nil {
+		s.tellNodeMark(ctx, cleared)
+	}
+
+	return err
+}
+
+// UnavailableReason is why a node is marked unavailable (issue #2261).
+type UnavailableReason string
+
+const (
+	// UnavailableExpired: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow.
+	UnavailableExpired UnavailableReason = "expired"
+	// UnavailableStartFailed: the starts of StartFailuresBeforeUnavailable Tasks in a row failed on the node, and each
+	// of them then started on another node.
+	UnavailableStartFailed UnavailableReason = "start_failed"
+)
+
+// How a mark for failed starts cleared (issue #2261).
+const (
+	ClearedByHello  = "hello"
+	ClearedByResume = "resume"
+	ClearedByStart  = "start"
+)
+
+// NodeMark is a node marked unavailable for failed starts, or that mark cleared, as the owner is told of it (issue
+// #2261). The mark for expiries is not told, as before.
+type NodeMark struct {
+	NodeID string
+	// Node is the node's name.
+	Node   string
+	Reason UnavailableReason
+	// Cleared is a mark that ended, By says how: a hello, the owner's resume, or a worker that started on the node.
+	Cleared bool
+	By      string
+	// Tasks counts the Tasks in a row whose start failed there and then started elsewhere, and LastError is what the
+	// last failed start said; both are set when the node is marked.
+	Tasks     int
+	LastError string
+}
+
+// WithNodeMarks sets how the owner is told of a node marked for failed starts and of the mark clearing.
+func (s *Service) WithNodeMarks(tell func(context.Context, NodeMark)) *Service {
+	s.nodeMarks = tell
+
+	return s
+}
+
+// tellNodeMark tells the owner of each mark, once their transaction committed; a zero mark is nothing to tell.
+func (s *Service) tellNodeMark(ctx context.Context, marks ...NodeMark) {
+	for _, m := range marks {
+		if m.NodeID != "" && s.nodeMarks != nil {
+			s.nodeMarks(ctx, m)
+		}
+	}
+}
+
+// startFailedMark is the clearing, by, of the node's mark for failed starts; zero when the node has no such mark.
+func startFailedMark(ctx context.Context, q *store.Queries, nodeID, by string) (NodeMark, error) {
+	n, err := q.GetNode(ctx, nodeID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NodeMark{}, nil // the caller's own write says the node is missing
+	}
+
+	if err != nil {
+		return NodeMark{}, fmt.Errorf("reading node %s: %w", nodeID, err)
+	}
+
+	if !n.UnavailableAt.Valid || UnavailableReason(n.UnavailableReason.String) != UnavailableStartFailed {
+		return NodeMark{}, nil
+	}
+
+	return NodeMark{NodeID: n.ID, Node: n.Name, Reason: UnavailableStartFailed, Cleared: true, By: by}, nil
 }
 
 // GetNode returns one node, with whether it is connected and its load.
@@ -962,9 +1119,28 @@ func (s *Service) DisableAccount(ctx context.Context, id string) error {
 	return s.setAccountStatus(ctx, id, AccountDisabled)
 }
 
-// EnableAccount lets placement use an account again.
+// EnableAccount lets placement use an account again, clearing any auth rest left by a prior ban or refusal
+// (issue #2433).
 func (s *Service) EnableAccount(ctx context.Context, id string) error {
-	return s.setAccountStatus(ctx, id, AccountActive)
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		acct, err := q.GetAccount(ctx, id)
+		if err != nil {
+			return notFound(err, "account", id)
+		}
+
+		n, err := q.SetAccountStatus(ctx, store.SetAccountStatusParams{Now: now, Status: string(AccountActive), ID: id})
+		if err := oneRow(n, err, "account", id); err != nil {
+			return err
+		}
+
+		if err := q.DeleteCooldownByCode(ctx, store.DeleteCooldownByCodeParams{
+			Runtime: acct.Runtime, AccountRef: id, Code: CoolingAuth,
+		}); err != nil {
+			return fmt.Errorf("clearing auth cooldown of account %s: %w", id, err)
+		}
+
+		return nil
+	})
 }
 
 func (s *Service) setAccountStatus(ctx context.Context, id string, status AccountStatus) error {

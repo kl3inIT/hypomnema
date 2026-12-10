@@ -245,6 +245,51 @@ func TestAWorkerWhoseAccountsAllCoolGetsAUsageLimit(t *testing.T) {
 	assert.NotEmpty(t, headers.Get("Retry-After"))
 }
 
+// Scenario (issue #2318): a worker Dispatch's /v1/responses request gets
+// usage_limit_reached (with resets_at preserved) once account cooling exceeds
+// 10 s so Codex CLI exits immediately instead of sleeping Retry-After, while
+// non-worker clients keep the 1-minute threshold and worker waits <= 10 s stay
+// rate_limit_error.
+func TestACodexWorkerDispatchGetsUsageLimitPastTenSeconds(t *testing.T) {
+	t.Parallel()
+
+	clock := fixedClock{}
+	resets30 := clock.Now().Add(30 * time.Second)
+	backend30, _ := codexBackend(t, plain(http.StatusTooManyRequests,
+		`{"error":{"type":"usage_limit_reached","message":"limit","resets_at":`+jsonInt(resets30.Unix())+`}}`))
+	g := newCodexGatewayWithClock(t, backend30, clock, modelgateway.Config{Subscriptions: &accounts{clock: clock.Now}})
+	workerKey, err := g.svc.AddDispatchKey(t.Context(), "dsp_codex_30s", "sol")
+	require.NoError(t, err)
+
+	status, headers, body := g.respond(t, workerKey, codexAsks)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.JSONEq(t, `{"error":{"type":"usage_limit_reached","code":"account_unavailable",`+
+		`"message":"no account of this provider can be used for now (usage limit)","resets_at":`+
+		jsonInt(resets30.Unix())+`,"cooling_code":"usage_limit"}}`, body)
+	assert.NotEmpty(t, headers.Get("Retry-After"))
+
+	// Non-worker client with the same 30 s cooling keeps rate_limit_error + Retry-After.
+	status, headers, body = g.respond(t, g.key, codexAsks)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, `"type":"rate_limit_error"`)
+	assert.Contains(t, body, "account_unavailable")
+	assert.NotEmpty(t, headers.Get("Retry-After"))
+
+	// Worker client with a short 5 s cooling stays rate_limit_error.
+	resets5 := clock.Now().Add(5 * time.Second)
+	backend5, _ := codexBackend(t, plain(http.StatusTooManyRequests,
+		`{"error":{"type":"usage_limit_reached","message":"limit","resets_at":`+jsonInt(resets5.Unix())+`}}`))
+	g5 := newCodexGatewayWithClock(t, backend5, clock, modelgateway.Config{Subscriptions: &accounts{clock: clock.Now}})
+	workerKey5, err := g5.svc.AddDispatchKey(t.Context(), "dsp_codex_5s", "sol")
+	require.NoError(t, err)
+
+	status, headers, body = g5.respond(t, workerKey5, codexAsks)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, `"type":"rate_limit_error"`)
+	assert.Contains(t, body, "account_unavailable")
+	assert.NotEmpty(t, headers.Get("Retry-After"))
+}
+
 // Scenario: what the route refuses itself. It answers as a stream only; a key
 // that may not use the model, and no key, are refused as on the chat route. A
 // model it does not reach is refused in TestGoPassesARouteItsOwnWire.

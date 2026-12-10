@@ -42,3 +42,28 @@ func (s *Service) WakeMainChat(ctx context.Context, bot, text string) (string, e
 
 	return chat, nil
 }
+
+// WakeChat writes text as a wake-up of the control plane in a chat, the one a background command's end writes
+// (wakeForBackground), for work the chat started that ended outside its turn: a video it asked for (issue #2474,
+// row 4). A chat that does not exist is ErrNotFound.
+func (s *Service) WakeChat(ctx context.Context, chatID, text string) error {
+	switch {
+	case strings.TrimSpace(text) == "":
+		return fmt.Errorf("%w: a wake-up needs text", ErrInvalid)
+	case len(text) > MaxChatText:
+		return fmt.Errorf("%w: a wake-up is at most %d bytes", ErrInvalid, MaxChatText)
+	}
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		if _, err := q.GetChat(ctx, chatID); err != nil {
+			return notFound(err, "chat", chatID)
+		}
+
+		return wakeForBackground(ctx, q, chatID, s.mask.String(text), now)
+	})
+	if err != nil {
+		return fmt.Errorf("waking chat %s: %w", chatID, err)
+	}
+
+	return nil
+}

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,12 +63,17 @@ func TestReadRequest(t *testing.T) {
 	assert.Equal(t, map[string]any{"owner": "kl3inIT", "name": "hypomnema", "number": float64(1054)}, sent.Variables)
 
 	host = &answering{body: `{"data":{"repository":{"pullRequest":{"state":"MERGED","mergeable":"UNKNOWN",
-		"headRefOid":"abc1234def","baseRefName":"main","mergeCommit":{"oid":"c124f205"},"commits":{"nodes":[]}}}}}`}
+		"headRefOid":"abc1234def","headRefName":"hyp/tsk_5h23","headRepository":{"nameWithOwner":"nhuxuanviet/hypomnema"},
+		"baseRefName":"main","createdAt":"2026-12-07T09:15:00Z","author":{"login":"kl3inIT"},
+		"mergeCommit":{"oid":"c124f205"},"commits":{"nodes":[]}}}}}`}
 	r.Repo.Host = "github.company.example"
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitHub, r, "the-token")
 	require.NoError(t, err)
-	assert.Equal(t, RequestState{Status: RequestMerged, Head: "abc1234def", Base: "main", MergeCommit: "c124f205"}, got,
-		"a merged pull request says the branch it merged into and its merge commit (issue #1780)")
+	assert.Equal(t, RequestState{
+		Status: RequestMerged, Head: "abc1234def", Branch: "hyp/tsk_5h23", HeadRepo: "nhuxuanviet/hypomnema",
+		Base: "main", MergeCommit: "c124f205", Author: "kl3inIT", CreatedAt: "2026-12-07T09:15:00Z",
+	}, got,
+		"a merged pull request says its head branch, head repository, base, merge commit, author and creation time (issues #1780, #2278)")
 	assert.Equal(t, "https://github.company.example/api/graphql", host.asked.URL.String())
 
 	host = &answering{body: `{"state":"opened","has_conflicts":false,"sha":"0123abcd",
@@ -144,6 +150,87 @@ func TestReadRequestPendsOnEveryRunningCheckAndWorkflowRun(t *testing.T) {
 	assert.Empty(t, got.Failing, "only the required checks fail the wait")
 	assert.Equal(t, 2, got.Checks)
 	assert.Equal(t, "2026-11-29T19:40:09Z", got.Completed)
+}
+
+// Scenario (issue #2370, PR #2352): a job the required check waits for is canceled, so the required check fails. Both
+// are said: the required check as failed, and the canceled one, not required, as canceled; a check canceled then run
+// again green is not. GitLab's canceled pipeline is in TestGitLabHeadPipelineChecks.
+func TestReadRequestNamesTheCanceledChecks(t *testing.T) {
+	t.Parallel()
+
+	//nolint:misspell // GitHub's value
+	body := `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+		"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[
+		{"__typename":"CheckRun","name":"Changes","status":"COMPLETED","conclusion":"CANCELLED",
+		 "startedAt":"2026-12-07T17:40:00Z","isRequired":false},
+		{"__typename":"CheckRun","name":"Static","status":"COMPLETED","conclusion":"CANCELLED",
+		 "startedAt":"2026-12-07T17:40:00Z","isRequired":false},
+		{"__typename":"CheckRun","name":"Static","status":"COMPLETED","conclusion":"SUCCESS",
+		 "startedAt":"2026-12-07T17:45:00Z","isRequired":false},
+		{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"FAILURE",
+		 "startedAt":"2026-12-07T17:41:00Z","isRequired":true}
+		]}}}}]}}}}}`
+	r := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 2352}
+
+	got, err := ReadRequest(t.Context(), &http.Client{Transport: &answering{body: body}}, GitHub, r, "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Required"}, got.Failed)
+	assert.Equal(t, []string{"Changes"}, got.Canceled, "Static's rerun passed")
+}
+
+// Scenario (issue #1670): ReadRequest paginates checkSuites so a queued workflow run on a later page is not missed
+// when a pull request head has more than 100 check suites.
+func TestReadRequestPaginatesCheckSuites(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string]string{
+		"": `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+			"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},
+			"nodes":[{"__typename":"StatusContext","context":"migrations-current","state":"SUCCESS",
+			"createdAt":"2026-11-29T19:32:48Z","isRequired":true}]}},
+			"checkSuites":{"pageInfo":{"hasNextPage":true,"endCursor":"suite_p1"},
+			"nodes":[{"status":"COMPLETED","workflowRun":{"workflow":{"name":"Migration numbers on main"}}}]}}}]}}}}}`,
+		"suite_p1": `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+			"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},
+			"nodes":[]}},
+			"checkSuites":{"pageInfo":{"hasNextPage":false,"endCursor":"suite_p2"},
+			"nodes":[{"status":"QUEUED","workflowRun":{"workflow":{"name":"CI"}}}]}}}]}}}}}`,
+	}
+
+	var cursors []string
+
+	transport := &suitePaging{pages: pages, cursors: &cursors}
+	r := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 1670}
+
+	got, err := ReadRequest(t.Context(), &http.Client{Transport: transport}, GitHub, r, "the-token")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"", "suite_p1"}, cursors)
+	assert.Equal(t, 1, got.Checks)
+	assert.Equal(t, []string{"CI"}, got.Pending)
+}
+
+type suitePaging struct {
+	pages   map[string]string
+	cursors *[]string
+}
+
+func (p *suitePaging) RoundTrip(r *http.Request) (*http.Response, error) {
+	var sent struct {
+		Variables map[string]any `json:"variables"`
+	}
+
+	body, _ := io.ReadAll(r.Body)
+	_ = json.Unmarshal(body, &sent)
+
+	cursor, _ := sent.Variables["suitesAfter"].(string)
+	*p.cursors = append(*p.cursors, cursor)
+
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(p.pages[cursor])),
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+	}, nil
 }
 
 // paging answers GitHub's GraphQL by the cursor asked for: the first page without one, the next with it.
@@ -241,8 +328,8 @@ func (h *hosting) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Scenario (issue #1168): the control plane finds a Task's pull request by its branch, as Coder's gitsync does. A
 // hint whose head is the Task's branch is read alone, even once it merged and left the branch's open list; a hint
-// naming a pull request of another branch is dropped for the branch's own, looked up with head=owner:branch; a
-// branch with no open pull request is ErrNoRequest. Whether auto-merge is armed is read from the host.
+// naming a pull request of another branch is dropped for the branch's own, looked up with head=owner:branch, and
+// kept when the branch has none open (issue #2278); a branch with no open pull request and no hint is ErrNoRequest. Whether auto-merge is armed is read from the host.
 func TestFindRequestFindsTheBranchsPullRequest(t *testing.T) {
 	t.Parallel()
 
@@ -292,6 +379,16 @@ func TestFindRequestFindsTheBranchsPullRequest(t *testing.T) {
 	_, _, err = FindRequest(t.Context(), client, GitHub, repo, "hyp/tsk_c", nil, "the-token")
 	require.ErrorIs(t, err, ErrNoRequest)
 
+	// Issue #2278: the worker pushed a branch it named itself; the branch has none open, so the one it named is kept.
+	host.asked = nil
+	r, st, err = FindRequest(t.Context(), client, GitHub, repo, "hyp/tsk_c", &other, "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, other, r)
+	assert.Equal(t, "hyp/tsk_b", st.Branch)
+	assert.Equal(t, []string{
+		"graphql #1156", "api.github.com/repos/kl3inIT/hypomnema/pulls?head=kl3inIT:hyp/tsk_c&state=open",
+	}, host.asked)
+
 	host.asked = nil
 	enterprise := Repo{Host: "github.company.example", Path: "team/app"}
 	_, _, err = FindRequest(t.Context(), client, GitHub, enterprise, "hyp/tsk_a", nil, "the-token")
@@ -315,10 +412,14 @@ func TestFindRequestOnGitLab(t *testing.T) {
 		"order_by=updated_at&per_page=1&sort=desc&source_branch=hyp%2Ftsk_a&state=opened", list.asked.URL.String())
 
 	mr := &answering{body: `{"state":"opened","has_conflicts":false,"sha":"0123abcd","source_branch":"hyp/tsk_a",
-		"merge_when_pipeline_succeeds":true,"head_pipeline":null}`}
+		"merge_when_pipeline_succeeds":true,"created_at":"2026-12-07T09:15:00.123Z","author":{"username":"worker-bot"},
+		"head_pipeline":null}`}
 	st, err := ReadRequest(t.Context(), &http.Client{Transport: mr}, GitLab, r, "the-token")
 	require.NoError(t, err)
-	assert.Equal(t, RequestState{Status: RequestOpen, Head: "0123abcd", Branch: "hyp/tsk_a", AutoMerge: true}, st)
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Branch: "hyp/tsk_a", AutoMerge: true,
+		Author: "worker-bot", CreatedAt: "2026-12-07T09:15:00.123Z",
+	}, st)
 }
 
 // Scenario (issue #1820, P2 3): GitLab's head_pipeline populates Checks, Pending, Failing, Failed and Completed so
@@ -355,11 +456,14 @@ func TestGitLabHeadPipelineChecks(t *testing.T) {
 		}, read(`{"status":"`+status+`"}`), "status %q", status)
 	}
 
-	for _, status := range []string{"failed", "canceled"} {
-		assert.Equal(t, RequestState{
-			Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
-		}, read(`{"status":"`+status+`"}`), "status %q", status)
-	}
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
+	}, read(`{"status":"failed"}`))
+
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
+		Canceled: []string{"pipeline"},
+	}, read(`{"status":"canceled"}`), "a canceled pipeline is said as such (issue #2370)")
 
 	assert.Equal(t, RequestState{
 		Status: RequestOpen, Head: "0123abcd",

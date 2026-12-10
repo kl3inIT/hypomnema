@@ -22,14 +22,17 @@ import (
 //
 // It does so when all of these hold, read from the host by the follower's minute pass (pullrequests.go) and by the
 // GitHub App's check_suite and workflow_run deliveries (githubapp, App.handle):
-//   - the pull request is the one found on the branch of a succeeded `narrow` or `broad` Task of an open Run, the
-//     one of the open Runs' Tasks that pushed to that branch last, still open, at a full SHA head, and no Task of an
-//     open Run that has not ended pushes to that branch;
+//   - the pull request is one followed for a succeeded `narrow` or `broad` Task of an open Run (found on its branch
+//     or named by its report, in any repository of the Run's host, issue #2278), the one of the open Runs' Tasks
+//     that pushed to that branch last, still open, at a full SHA head, and no Task of an open Run that has not ended
+//     pushes to that branch; when Tasks that push to it are not known by their branch (a branch the worker named),
+//     whichever of their reads sees a green head first starts its one review;
 //   - what was read is still the head: no read of another head of that pull request was made after this one, no
 //     reviewer Task of another head was made after it, and no push of another head was reported after it (a stale
 //     read changes nothing);
 //   - its CI is green at that head, as a wait for it judges (githost.ciOf; `gh pr checks --watch`), CodeRabbit's
-//     check and the review status left aside;
+//     check and the review status left aside, and it does not conflict with its base (a conflicting or red head
+//     gets a Task continuing its author instead, reviewrounds.go, issue #2370);
 //   - no verdict covers that head, and no reviewer Task of an open Run reviews it: one reviewer Task per head,
 //     across the open Runs (a Task may continue a branch from another Run). Orca reports one CI result per head,
 //     deduplicated by each check's run id (src/main/github/pr-watch/pr-check-occurrence.ts:72-117,
@@ -78,7 +81,8 @@ const (
 )
 
 // reviewDue says whether st is a head whose review may start now: open, at a full SHA, its CI green but for
-// CodeRabbit, and CodeRabbit not reviewing it, or reviewing it for longer than codeRabbitWait.
+// CodeRabbit, no conflict with its base, and CodeRabbit not reviewing it, or reviewing it for longer than
+// codeRabbitWait.
 func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 	others := func(names []string) []string {
 		return slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == codeRabbitCheck })
@@ -88,6 +92,9 @@ func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 	case st.Status != githost.RequestOpen || !fullSHA.MatchString(strings.ToLower(st.Head)):
 		return reviewNotDue
 	case st.Checks == 0 || len(st.Failed) > 0 || len(others(st.Failing)) > 0 || len(others(st.Pending)) > 0:
+		return reviewNotDue
+	case st.Conflict:
+		// Its fix makes a new head, which is the one to review (issue #2370).
 		return reviewNotDue
 	case !slices.Contains(st.Pending, codeRabbitCheck):
 		return reviewDueNow
@@ -118,13 +125,13 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 
 	due := reviewDue(st, s.clock.Now())
 
-	plan, err := s.reviewPlan(ctx, s.read(), f, head, due)
+	plan, err := s.reviewPlan(ctx, s.read(), f, head, st.HeadRepo, st.Branch, due)
 	if err != nil || (len(plan.supersede) == 0 && !plan.create && !plan.observe && plan.outcome != reviewHeld) {
 		return plan.outcome, err
 	}
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
-		if plan, err = s.reviewPlan(ctx, q, f, head, due); err != nil {
+		if plan, err = s.reviewPlan(ctx, q, f, head, st.HeadRepo, st.Branch, due); err != nil {
 			return err
 		}
 
@@ -153,7 +160,8 @@ type reviewSuperseded struct {
 	head string
 }
 
-func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head string, due reviewStart,
+func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head, prRepo, prBranch string,
+	due reviewStart,
 ) (reviewPlanned, error) {
 	plan := reviewPlanned{outcome: reviewNotDue}
 
@@ -200,7 +208,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	}
 
 	// A node reported pushing another head after the read: the read is stale too.
-	if pushed, err := pushedSinceRead(ctx, q, plan.author, f.readAt, head); err != nil || pushed {
+	if pushed, err := pushedSinceRead(ctx, q, f, plan.author, prRepo, prBranch, f.readAt, head); err != nil || pushed {
 		return reviewPlanned{outcome: reviewNotDue}, err
 	}
 
@@ -277,7 +285,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		plan.outcome = due
 	default:
 		// Another Task pushes to the branch, or pushed to it after the author: its own read starts the review.
-		pushing, err := anotherTaskPushes(ctx, q, plan.author)
+		pushing, err := anotherTaskPushes(ctx, q, f, plan.author, prRepo, prBranch)
 		if err != nil || pushing {
 			return plan, err
 		}
@@ -299,24 +307,64 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	return plan, nil
 }
 
-// pushedSinceRead says whether a node reported pushing author's branch to a commit other than head after readAt:
-// what was read is not its head then, and neither starts nor cancels a review (issue #1801, review round 2).
-func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, readAt int64, head string,
+// branchTarget keys a branch by its repository path and branch name so identically named branches on different
+// repositories (or upstream vs fork) never collide (issue #2376).
+type branchTarget struct {
+	repo   string
+	branch string
+}
+
+// authorBranches are the (repo, branch) targets to check for pushes and other pushers of author's pull request:
+// author's own push branch, plus the pull request's real head branch when an author without continues pushed elsewhere
+// (issues #2278, #2376).
+func authorBranches(author store.Task, runRepo, prRepo, prBranch string) []branchTarget {
+	ownRepo := strings.TrimSpace(author.PushRepo.String)
+	if ownRepo == "" {
+		ownRepo = strings.TrimSpace(runRepo)
+	}
+	own := branchTarget{repo: ownRepo, branch: pushBranchOf(author)}
+
+	prBranch = strings.TrimSpace(prBranch)
+	if prBranch == "" {
+		return []branchTarget{own}
+	}
+
+	prRepo = strings.TrimSpace(prRepo)
+	if prRepo == "" {
+		prRepo = strings.TrimSpace(runRepo)
+	}
+	pr := branchTarget{repo: prRepo, branch: prBranch}
+	if pr.branch == own.branch && strings.EqualFold(pr.repo, own.repo) {
+		return []branchTarget{own}
+	}
+
+	return []branchTarget{own, pr}
+}
+
+// pushedSinceRead says whether a node reported pushing author's branch (or the pull request's real head branch) on its
+// repository to a commit other than head after readAt: what was read is not its head then, and neither starts nor
+// cancels a review (issue #1801, review round 2; issue #2278, case 4; issue #2376).
+func pushedSinceRead(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch string, readAt int64, head string,
 ) (bool, error) {
 	if readAt == 0 {
 		return false, nil
 	}
 
-	branch := pushBranchOf(author)
+	for _, target := range authorBranches(author, f.Repo.Path, prRepo, prBranch) {
+		pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
+			Branch: target.branch, RepoHost: f.Repo.Host, Repo: target.repo, Sha: head, Since: readAt,
+		})
+		if err != nil {
+			return false, fmt.Errorf("reading the pushes of %s (%s): %w", target.branch, target.repo, err)
+		}
 
-	pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
-		Branch: branch, Sha: head, Since: readAt,
-	})
-	if err != nil {
-		return false, fmt.Errorf("reading the pushes of %s: %w", branch, err)
+		if pushed > 0 {
+			return true, nil
+		}
 	}
 
-	return pushed > 0, nil
+	return false, nil
 }
 
 // readOnlyProfile reports whether profile is a read-only role (reviewer, architect, explorer) that never pushes
@@ -328,23 +376,28 @@ func readOnlyProfile(profile string) bool {
 		profile == "explorer" || strings.HasPrefix(profile, "explorer-")
 }
 
-// anotherTaskPushes says whether another Task of an open Run pushes to author's branch: it has not ended, or it
-// succeeded after author did (its own read then starts the review of the head it pushed).
-func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task) (bool, error) {
-	branch := pushBranchOf(author)
+// anotherTaskPushes says whether another Task of an open Run pushes to author's branch (or the pull request's real
+// head branch) on its repository: it has not ended, or it succeeded after author did (its own read then starts the
+// review of the head it pushed).
+func anotherTaskPushes(ctx context.Context, q *store.Queries, f FollowedRequest, author store.Task,
+	prRepo, prBranch string,
+) (bool, error) {
+	for _, target := range authorBranches(author, f.Repo.Path, prRepo, prBranch) {
+		pushers, err := q.TasksPushingToOfOpenRuns(ctx, store.TasksPushingToOfOpenRunsParams{
+			RepoHost: f.Repo.Host, Repo: target.repo, Branch: target.branch,
+		})
+		if err != nil {
+			return false, fmt.Errorf("reading the tasks that push to %s (%s): %w", target.branch, target.repo, err)
+		}
 
-	pushers, err := q.TasksPushingToOfOpenRuns(ctx, branch)
-	if err != nil {
-		return false, fmt.Errorf("reading the tasks that push to %s: %w", branch, err)
-	}
-
-	for _, t := range pushers {
-		switch {
-		case t.ID == author.ID || readOnlyProfile(t.Profile):
-		case !TaskStatus(t.Status).terminal():
-			return true, nil
-		case t.Status == string(TaskSucceeded) && t.FinishedAt.Int64 > author.FinishedAt.Int64:
-			return true, nil
+		for _, t := range pushers {
+			switch {
+			case t.ID == author.ID || readOnlyProfile(t.Profile):
+			case !TaskStatus(t.Status).terminal():
+				return true, nil
+			case t.Status == string(TaskSucceeded) && t.FinishedAt.Int64 > author.FinishedAt.Int64:
+				return true, nil
+			}
 		}
 	}
 
@@ -377,60 +430,9 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 		return true, nil
 	}
 
-	type reviewRound struct {
-		verdict string
-		at      int64
-	}
-
-	rounds := make(map[string]reviewRound, len(verdicts))
-
-	// ListReviewVerdicts is newest first (created_at DESC, task_id DESC), so the first non-blocked entry for a Task
-	// is its newest verdict.
-	for _, v := range verdicts {
-		if v.Verdict == "blocked" {
-			continue
-		}
-
-		if _, seen := rounds[v.TaskID]; !seen {
-			rounds[v.TaskID] = reviewRound{verdict: v.Verdict, at: v.CreatedAt}
-		}
-	}
-
-	for _, t := range reviewers {
-		if t.Status != string(TaskSucceeded) {
-			continue
-		}
-
-		if _, seen := rounds[t.ID]; seen {
-			continue
-		}
-
-		rep, err := reviewReport(ctx, q, t, t.Result.String)
-		if err != nil {
-			return false, err
-		}
-
-		if !strings.EqualFold(rep.PullRequest, pr) {
-			continue
-		}
-
-		verdict := rep.Verdict
-		if verdict == "unknown" {
-			if word := reviewWord(t.Result.String, "Verdict"); word == "correct" || word == "incorrect" {
-				verdict = word
-			}
-		}
-
-		if verdict == "unknown" {
-			continue
-		}
-
-		at := t.FinishedAt.Int64
-		if !t.FinishedAt.Valid {
-			at = t.UpdatedAt
-		}
-
-		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
+	rounds, err := completedReviewRounds(ctx, q, pr, verdicts, reviewers)
+	if err != nil {
+		return false, err
 	}
 
 	if len(rounds) < maxReviewRounds {
@@ -438,13 +440,13 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 	}
 
 	var (
-		newestID string
-		newest   reviewRound
+		newestKey string
+		newest    reviewRound
 	)
 
-	for id, r := range rounds {
-		if newestID == "" || r.at > newest.at || (r.at == newest.at && id > newestID) {
-			newestID, newest = id, r
+	for key, r := range rounds {
+		if newestKey == "" || r.at > newest.at || (r.at == newest.at && key > newestKey) {
+			newestKey, newest = key, r
 		}
 	}
 
@@ -506,6 +508,18 @@ func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int
 	}
 }
 
+// ReviewSpec is the first round's spec of the review the control plane starts for pull request pr at head: the spec
+// of Task origin, which the change was made from. The reviewer eval (evals/reviewer) plays it as written here.
+func ReviewSpec(pr, head, origin, spec string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Review pull request: %s\nHead: %s\n\n", pr, head)
+	b.WriteString("The control plane started this review: the pull request's checks are green at this head.\n\n")
+	fmt.Fprintf(&b, "## The spec the change was made from (Task %s)\n\n%s\n", origin, strings.TrimSpace(spec))
+
+	return b.String()
+}
+
 // reviewTask is the reviewer Task of author's pull request pr at head, with the spec the `review` reference has the
 // coordinator write (steps 3 and 7). Its last verdict on another head, if any, makes it a later round.
 func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, head string,
@@ -515,9 +529,7 @@ func reviewTask(ctx context.Context, q *store.Queries, author store.Task, pr, he
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "Review pull request: %s\nHead: %s\n\n", pr, head)
-	b.WriteString("The control plane started this review: the pull request's checks are green at this head.\n\n")
-	fmt.Fprintf(&b, "## The spec the change was made from (Task %s)\n\n%s\n", origin.ID, strings.TrimSpace(origin.Spec))
+	b.WriteString(ReviewSpec(pr, head, origin.ID, origin.Spec))
 
 	kind := author.Kind
 	if kind == "quick" {

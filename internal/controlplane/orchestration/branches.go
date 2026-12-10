@@ -19,9 +19,9 @@ const (
 )
 
 // taskBranches are the branches a Task works with, as stored: an empty one is the default (its own hyp/<id>, the
-// Run's base).
+// Run's base, the Run's repository).
 type taskBranches struct {
-	continues, push, start, prBase string
+	continues, push, pushRepo, start, prBase string
 }
 
 // TaskPushBranch is the branch a Task's publish_branch pushes to: the branch it continues, else its own.
@@ -58,7 +58,7 @@ func resolveBranches(ctx context.Context, q *store.Queries, run store.Run, nt Ne
 		return taskBranches{}, fmt.Errorf("%w: task %q: pr_base is %s or %s", ErrInvalid, nt.Ref,
 			PRBaseStartFrom, PRBaseRunBase)
 	case nt.Continues != "":
-		return continuedBranches(ctx, q, run, nt.Continues)
+		return continuedBranches(ctx, q, run, nt)
 	}
 
 	start, err := startBranch(ctx, q, run, nt.StartFrom)
@@ -78,20 +78,38 @@ func resolveBranches(ctx context.Context, q *store.Queries, run store.Run, nt Ne
 	return b, nil
 }
 
-// continuedBranches are the branches of a Task that continues id: it starts from and pushes to id's branch, and a
-// pull request it has to open targets what id's targeted.
-func continuedBranches(ctx context.Context, q *store.Queries, run store.Run, id string) (taskBranches, error) {
-	earlier, earlierRun, err := repoTask(ctx, q, run, id)
+// continuedBranches are the branches of a Task that continues nt.Continues: it starts from and pushes to that Task's
+// branch (or the pull request's real head branch and fork repository when a fix round supplies them, issue #2278),
+// and a pull request it has to open targets what the earlier Task's targeted.
+func continuedBranches(ctx context.Context, q *store.Queries, run store.Run, nt NewTask) (taskBranches, error) {
+	earlier, earlierRun, err := repoTask(ctx, q, run, nt.Continues)
 	if err != nil {
 		return taskBranches{}, err
 	}
 
 	push := pushBranchOf(earlier)
-	if err := branchFree(ctx, q, push, ""); err != nil {
+	if nt.pushBranch != "" {
+		if !ValidBranchName(nt.pushBranch) {
+			return taskBranches{}, fmt.Errorf("%w: %q is not a branch name", ErrInvalid, nt.pushBranch)
+		}
+
+		push = nt.pushBranch
+	}
+
+	pushRepo := earlier.PushRepo.String
+	if nt.pushRepo != "" {
+		pushRepo = nt.pushRepo
+	}
+
+	if strings.EqualFold(pushRepo, run.Repo.String) {
+		pushRepo = ""
+	}
+
+	if err := branchFree(ctx, q, run.RepoHost.String, or(pushRepo, run.Repo.String), push, ""); err != nil {
 		return taskBranches{}, err
 	}
 
-	b := taskBranches{continues: earlier.ID, push: push, start: push}
+	b := taskBranches{continues: earlier.ID, push: push, pushRepo: pushRepo, start: push}
 	if base := or(earlier.PrBase.String, earlierRun.Base.String); base != run.Base.String {
 		b.prBase = base
 	}
@@ -139,11 +157,13 @@ func repoTask(ctx context.Context, q *store.Queries, run store.Run, id string) (
 	return t, r, nil
 }
 
-// branchFree fails when an unfinished Task other than except pushes to branch: two workers pushing to one branch
-// would race, as t3code refuses a second worktree on an existing branch (ThreadLaunchService.ts:443-448). The
-// node's push is never forced, so a push on a branch that moved is refused anyway.
-func branchFree(ctx context.Context, q *store.Queries, branch, except string) error {
-	other, err := q.UnfinishedTaskPushingTo(ctx, store.UnfinishedTaskPushingToParams{Except: except, Branch: branch})
+// branchFree fails when an unfinished Task other than except pushes to branch on (host, repo): two workers pushing to
+// one branch would race, as t3code refuses a second worktree on an existing branch (ThreadLaunchService.ts:443-448).
+// The node's push is never forced, so a push on a branch that moved is refused anyway.
+func branchFree(ctx context.Context, q *store.Queries, host, repo, branch, except string) error {
+	other, err := q.UnfinishedTaskPushingTo(ctx, store.UnfinishedTaskPushingToParams{
+		Except: except, RepoHost: host, Repo: repo, Branch: branch,
+	})
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

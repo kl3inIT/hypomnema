@@ -189,8 +189,8 @@ func (s *Store) LatestDelivery(ctx context.Context) (Delivery, bool, error) {
 // CIState is where a pull request's CI is.
 type CIState string
 
-// The states of a pull request's CI: its head's required checks are still running, all passed, or one failed; or
-// the request merged or closed, and has no more CI to wait for.
+// The states of a pull request's CI: a check (required or not) or workflow run on its head is still running, all
+// passed, or a required check failed; or the request merged or closed, and has no more CI to wait for.
 const (
 	CIPending CIState = "pending"
 	CIPassed  CIState = "passed"

@@ -4,7 +4,6 @@ import { choose } from "./choose.js"
 import { shot } from "./shot.js"
 import type {
   Bot,
-  BotVersion,
   SetupChange as Change,
   LookAround,
   ChatMessage as Message,
@@ -34,6 +33,7 @@ const bot = (name: string, m: Partial<Bot> = {}): Bot => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   tool_display: "on",
   guaranteed_dispatches: 4,
@@ -151,7 +151,6 @@ async function fakeServer(
     changes?: Change[]
     integrations?: object[]
     notes?: Record<string, string>
-    versions?: Record<string, BotVersion[]>
     looks?: Record<string, Partial<LookAround>>
   } = {},
 ) {
@@ -198,26 +197,6 @@ async function fakeServer(
 
       // The memory as kept, in the shape a profile's has (issue #1336).
       return json({ bot: memoryOf[1], memory: kept, memory_limit: 2200 })
-    }
-
-    // A Bot's saved settings, newest first (issue #1336), and a restore that saves one again.
-    const versionsOf = /^\/bots\/([^/]+)\/versions$/.exec(path)
-    if (versionsOf && request.method() === "GET") {
-      return json({ data: opts.versions?.[versionsOf[1]!] ?? [] })
-    }
-    const restore = /^\/bots\/([^/]+)\/versions\/([^/]+)\/restore$/.exec(path)
-    if (restore && request.method() === "POST") {
-      const version = opts.versions?.[restore[1]!]?.find((v) => v.id === restore[2])
-      const had = bots.find((b) => b.id === restore[1])!
-      const stored = {
-        ...had,
-        ...version!.settings,
-        instructions: version!.settings.instructions ?? "",
-        updated_at: hours(0),
-      }
-      bots = bots.map((b) => (b.id === restore[1] ? stored : b))
-
-      return json(stored)
     }
 
     // A Bot's Look around (issue #1811): on for the main Bot by default, off for the others; a change keeps what
@@ -408,6 +387,8 @@ async function fakeServer(
         return json({ id: "usr_1", name: "admin", kind: "owner" })
       case "GET /bots":
         return json({ data: bots })
+      case "GET /departments":
+        return json({ data: [{ id: "dep_ops", name: "Operations", position: 0 }] })
       case "GET /models":
         return json({ data: models })
       case "GET /skills":
@@ -998,6 +979,51 @@ test("a Bot's Connections and workers are limited on its page", async ({ page })
   ])
 })
 
+// Scenario: the owner chooses which Bots a Bot may ask (issue #2250). It starts with none: the card says so and
+// lists the other Bots, each by name and department, with every switch off. A switch saves at once as the Bot's
+// bots list, with its model and instructions only; "Limit bots" off lets it ask every other Bot. The Bot itself is
+// not offered.
+test("a Bot asks no Bot until the owner switches some on", async ({ page }) => {
+  const researcher = bot("researcher", { instructions: "You find sources and say where they are." })
+  const writer = bot("writer", { department: "dep_ops" })
+  const calls = await fakeServer(page, [coordinator, researcher, writer])
+  await page.goto("/bots/researcher")
+
+  const peers = page.getByRole("region", { name: "Bots it may ask" })
+  await peers.scrollIntoViewIfNeeded()
+  await expect(peers).toContainText("No Bot: this Bot asks nobody until you switch one on.")
+  await expect(peers.getByRole("switch", { name: "Bots it may ask: writer" })).not.toBeChecked()
+  await expect(peers).toContainText("Operations")
+  await expect(peers.getByRole("switch", { name: "Bots it may ask: researcher" })).toHaveCount(0)
+  expect(await fits(page)).toBe(true)
+  await shot(page, "bot-peers")
+
+  await peers.getByRole("switch", { name: "Bots it may ask: writer" }).click()
+  await expect(peers).toContainText("1 of 2 on")
+  await peers.scrollIntoViewIfNeeded()
+  await shot(page, "bot-peers-on")
+
+  await peers.getByRole("switch", { name: "Limit bots" }).click()
+  await expect(peers).toContainText("Every other Bot.")
+
+  expect(calls.slice(-2)).toEqual([
+    {
+      call: "PUT /bots/researcher",
+      body: {
+        instructions: "You find sources and say where they are.",
+        bots: { limited: true, names: ["writer"] },
+      },
+    },
+    {
+      call: "PUT /bots/researcher",
+      body: {
+        instructions: "You find sources and say where they are.",
+        bots: { limited: false, names: [] },
+      },
+    },
+  ])
+})
+
 // The dashboards a Superset account sees (issue #562).
 const dashboards = [
   { id: 8, title: "Đóng góp VMAP — Cộng đồng", slug: "vmap-dong-gop", published: true },
@@ -1235,69 +1261,6 @@ test("a Bot owns repositories set on its page, and a taken one is refused", asyn
   await expect(main).toContainText("The main Bot owns no repository")
   await main.scrollIntoViewIfNeeded()
   await shot(page, "bot-repositories-main")
-})
-
-// Scenario (issue #1336): the owner opens a Bot's versions, each saying who saved it and when, opens an older one
-// and restores it: the form shows its instructions and model again, and the Bot keeps its name and memory.
-test("a Bot's versions say who saved them, and an older one is restored", async ({ page }) => {
-  const version = (
-    n: number,
-    at: number,
-    settings: BotVersion["settings"],
-    m: Partial<BotVersion> = {},
-  ) => ({
-    id: `bov_${n}`,
-    version: n,
-    settings: { preset: "full" as const, ...settings },
-    source: "save" as const,
-    saved_by: "owner" as const,
-    created_at: hours(at),
-    ...m,
-  })
-  await fakeServer(page, [coordinator], {
-    versions: {
-      coordinator: [
-        version(
-          3,
-          1,
-          { provider: "gateway", model: "gpt-luna", instructions: coordinator.instructions },
-          {
-            saved_by: "main_bot",
-            chat_id: "cht_main_coordinator",
-          },
-        ),
-        version(2, 26, {
-          provider: "claude-subscription",
-          model: "claude-opus-5-5",
-          effort: "high",
-          fallbacks: ["opencode-go/deepseek-v4.1-flash"],
-          instructions: "Plan the work and give it to workers. Answer in Vietnamese.",
-        }),
-        version(1, 200, {}, { source: "before_versions", saved_by: undefined }),
-      ],
-    },
-  })
-  await page.goto("/bots/coordinator")
-
-  const versions = page.getByRole("list", { name: "Versions" })
-  await versions.scrollIntoViewIfNeeded()
-  await expect(versions.getByRole("listitem")).toHaveCount(3)
-  await expect(versions.getByRole("listitem").first()).toContainText("Saved by the main Bot")
-  await versions.getByText("Version 2", { exact: true }).click()
-  await expect(versions.getByText("claude-subscription/claude-opus-5-5 (high)")).toBeVisible()
-  await versions.getByText("Version 2", { exact: true }).scrollIntoViewIfNeeded()
-  await shot(page, "bot-versions")
-
-  await versions.getByRole("button", { name: "Restore this version" }).click()
-  const dialog = page.getByRole("alertdialog")
-  await expect(dialog).toContainText("Its name and memory stay")
-  await shot(page, "bot-version-restore")
-  await dialog.getByRole("button", { name: "Restore", exact: true }).click()
-  await expect(page.getByLabel("Instructions")).toHaveValue(
-    "Plan the work and give it to workers. Answer in Vietnamese.",
-  )
-  await page.getByLabel("Instructions").scrollIntoViewIfNeeded()
-  await shot(page, "bot-version-restored")
 })
 
 // Qoder's models as the server lists them (issue #1750): each with the full name Qoder's list gives it.

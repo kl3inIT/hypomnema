@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 )
 
@@ -48,6 +49,8 @@ type Options struct {
 	// body is the translation alone, for a Messages API that is not a Claude
 	// subscription (OpenCode Go, issue #854).
 	Plain bool
+	// Betas is the caller's anthropic-beta header, forwarded beside the gateway's own (issue #2528).
+	Betas string
 }
 
 // Request is a Messages body with what is needed to read its answer.
@@ -89,6 +92,12 @@ type chatBody struct {
 	ResponseFormat    json.RawMessage   `json:"response_format"`
 	OutputConfig      item              `json:"output_config"`
 	System            json.RawMessage   `json:"system"`
+	Thinking          struct {
+		BlockBinding json.RawMessage `json:"block_binding"`
+	} `json:"thinking"`
+	PromptCacheOptions *struct {
+		Mode string `json:"mode"`
+	} `json:"prompt_cache_options"`
 }
 
 // BuildRequest turns a chat completions body into a Messages body under an
@@ -108,7 +117,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 
 	body := item{"model": opt.Model, "stream": true, "max_tokens": maxTokens(in)}
 
-	system, messages := convertMessages(in.Messages)
+	system, messages := convertMessages(in.Messages, opt.Model)
 	body["messages"] = messages
 
 	if len(system) > 0 {
@@ -126,6 +135,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
+	applyBlockBinding(body, opt.Model, in.Thinking.BlockBinding)
 	applyResponseFormat(body, opt.Model, in.ResponseFormat, in.OutputConfig)
 
 	if supportsSampling(opt.Model) {
@@ -183,8 +193,15 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	// The prompt-cache breakpoints go on last, over the final tools and system.
+	// OpenRouter's explicit mode opts out of the gateway's automatic breakpoints
+	// so one-off prompts (such as pi's compaction summary) are billed as uncached
+	// input instead of a 1-hour cache write (issue #2551).
 	if !probe {
-		applyCache(body, caller)
+		if in.PromptCacheOptions != nil && in.PromptCacheOptions.Mode == "explicit" {
+			settleCache(body)
+		} else {
+			applyCache(body, caller)
+		}
 	}
 
 	unsigned, err := json.Marshal(body)
@@ -204,6 +221,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 		Wire: BuildWire(WireOptions{
 			Kind: WireCloaked, AccountID: accountScope(opt), Session: opt.Session, Entrypoint: entrypoint,
 			Body: body, OAuth: true, Plan: plan,
+			Incoming: http.Header{"Anthropic-Beta": {opt.Betas}}, Requested: RequestedBetas(opt.Betas, nil),
 		}),
 	}, nil
 }
@@ -343,8 +361,9 @@ func maxTokens(in chatBody) int {
 // role, as 9router-go does (convertOpenAIMessagesToClaude). A developer message
 // ranks with a system one in OpenAI's instruction hierarchy, and pi sends its
 // system prompt as one to a model that reasons (issue #504; CLIProxyAPI
-// claude_openai_request.go, the "system", "developer" case).
-func convertMessages(raw []json.RawMessage) (system []any, messages []any) {
+// claude_openai_request.go, the "system", "developer" case). An assistant message's reasoning_details become the
+// thinking blocks model produced, first in its turn (issue #2528).
+func convertMessages(raw []json.RawMessage, model string) (system []any, messages []any) {
 	ids := map[string]string{}
 
 	var turns []item
@@ -355,6 +374,7 @@ func convertMessages(raw []json.RawMessage) (system []any, messages []any) {
 			Content      json.RawMessage `json:"content"`
 			CacheControl json.RawMessage `json:"cache_control"`
 			ToolCallID   string          `json:"tool_call_id"`
+			Reasoning    json.RawMessage `json:"reasoning_details"`
 			ToolCalls    []struct {
 				ID       string `json:"id"`
 				Function struct {
@@ -379,7 +399,7 @@ func convertMessages(raw []json.RawMessage) (system []any, messages []any) {
 			hoistToolCache(result, msg.Content, msg.CacheControl)
 			turns = append(turns, item{"role": "user", "content": []any{result}})
 		case msg.Role == "assistant" && len(msg.ToolCalls) > 0:
-			blocks := contentBlocks(msg.Content)
+			blocks := append(replayedReasoning(msg.Reasoning, model), contentBlocks(msg.Content)...)
 			for _, tc := range msg.ToolCalls {
 				var input any = item{}
 				if strings.TrimSpace(tc.Function.Arguments) != "" {
@@ -400,6 +420,10 @@ func convertMessages(raw []json.RawMessage) (system []any, messages []any) {
 			}
 
 			blocks := contentBlocks(msg.Content)
+			if role == "assistant" {
+				blocks = append(replayedReasoning(msg.Reasoning, model), blocks...)
+			}
+
 			attachMessageCache(blocks, msg.CacheControl)
 			turns = append(turns, item{"role": role, "content": blocks})
 		}

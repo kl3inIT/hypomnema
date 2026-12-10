@@ -10,18 +10,12 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from "@/components/ui/attachment"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { imageType, useImage } from "@/features/files/files-state"
 import { useObjectURL } from "@/hooks/use-object-url"
 import { cn } from "@/lib/utils"
 
 import { botFolder, formatSize } from "./attachments"
+import { ExpandedImageDialog } from "./expanded-image-dialog"
 import { useOpenFile } from "./open-file-context"
 
 // The files of the owner's message (issue #343), as t3code's TimelineUserMessageRow.tsx shows a message's images
@@ -128,19 +122,13 @@ function Thumbnail({ chat, file, alone }: { chat: string; file: ChatAttachment; 
           className={cn("block object-cover", alone ? "h-48 w-auto max-w-full min-w-24" : box)}
         />
       </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent size="image">
-          <DialogHeader>
-            <DialogTitle>{file.name}</DialogTitle>
-            <DialogDescription>{formatSize(file.size)}</DialogDescription>
-          </DialogHeader>
-          <img
-            src={src}
-            alt={file.name}
-            className="block max-h-[calc(100dvh-8rem)] max-w-[calc(92vw-1rem)] rounded-lg object-contain"
-          />
-        </DialogContent>
-      </Dialog>
+      <ExpandedImageDialog
+        open={open}
+        onOpenChange={setOpen}
+        src={src}
+        name={file.name}
+        size={file.size}
+      />
     </>
   )
 }

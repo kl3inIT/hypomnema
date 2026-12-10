@@ -80,7 +80,8 @@ type LimitReading struct {
 type LimitReadingLoader func(ctx context.Context) ([]LimitReading, error)
 
 // LoadLimitHistory reads what the history last stored of the accounts' windows before the service serves its first
-// request, so a restarted control plane still keeps a used-up window's account out until its reset (issue #1826).
+// request, so a restarted control plane still keeps a used-up window's account out until its reset (issue #1826),
+// in the store of accounts as well.
 // A read error is logged and ignored so a transient failure does not prevent startup.
 func (s *Service) LoadLimitHistory(ctx context.Context, load LimitReadingLoader) {
 	readings, err := load(ctx)
@@ -92,6 +93,15 @@ func (s *Service) LoadLimitHistory(ctx context.Context, load LimitReadingLoader)
 	}
 
 	s.RestoreLimitReadings(readings)
+
+	// A window still used up is the account's rest in the store too, as a reading's is (issue #2401).
+	restored := map[string]bool{}
+	for _, r := range readings {
+		if !restored[r.AccountID] {
+			restored[r.AccountID] = true
+			s.keepExhaustedRestOf(ctx, r.AccountID)
+		}
+	}
 }
 
 // RestoreLimitReadings keeps what the history last stored of each account's windows before the service serves its

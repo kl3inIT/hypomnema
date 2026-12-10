@@ -84,13 +84,261 @@ type GitHub struct {
 	// heldReviews are the next answers to a review made held back, in order (HoldNextReview).
 	heldReviews []*heldRead
 	// parents are main's commits, each by its parent (MainCommit); commitCI the workflow runs of each commit (MainCI);
-	// commitReads and compares count the reads of a commit's checks and the comparisons of two commits.
-	parents     map[string]string
-	commitCI    map[string][]Run
-	commitReads int
-	compares    int
+	// commitCheckRuns overrides the REST check-runs?filter=all list for a commit (MainCheckRuns); commitReads and
+	// compares count the reads of a commit's checks and the comparisons of two commits.
+	parents         map[string]string
+	commitCI        map[string][]Run
+	commitCheckRuns map[string][]CheckRun
+	commitReads     int
+	compares        int
 	// branchHeads maps branch name to its head SHA (BranchHead, MainHead); "" answers that the branch is not found.
 	branchHeads map[string]string
+	// conversation is every comment of the pull requests' and issues' conversations, in order, and edits counts their
+	// edits (PATCH .../issues/comments/{id}); diffs are the pull requests' diffs by number (SetDiff).
+	conversation []ConversationComment
+	edits        int
+	diffs        map[int]string
+	// onDiff runs once, without g.mu, when a diff is next read (OnDiff).
+	onDiff func()
+	// nextReadStatus, when nonzero, is the HTTP status the next GraphQL pull request read answers once (FailNextRead).
+	nextReadStatus int
+	// outside are the places off every pull request's diff, "path:line" (OutsideDiff).
+	outside map[string]bool
+	// prContexts holds optional linked issues, comments and review threads for GraphQL review context reads.
+	prContexts map[int]PRContext
+	// Auto-merge (issue #2510): noAutoMerge says the repository's "Allow auto-merge" is off, required the contexts
+	// main's branch protection requires, draft that the pull request is a draft, refuseAutoMerge what GitHub answers
+	// enablePullRequestAutoMerge with when set, autoMerge the head auto-merge is armed for ("" off), and
+	// autoMerges each change of it, in order.
+	noAutoMerge     bool
+	required        []string
+	draft           bool
+	refuseAutoMerge string
+	autoMerge       string
+	autoMerges      []string
+	// threads are the review threads of the pull requests, in order: each a review's line comment and its replies
+	// (Threads, Reply).
+	threads []*Thread
+}
+
+// RequireChecks makes main's branch protection require contexts, as GET /repos/{owner}/{repo}/branches/main answers
+// it (protection.required_status_checks).
+func (g *GitHub) RequireChecks(contexts ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.required = contexts
+}
+
+// DisallowAutoMerge turns the repository's "Allow auto-merge" off (allow_auto_merge).
+func (g *GitHub) DisallowAutoMerge() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.noAutoMerge = true
+}
+
+// SetDraft makes the pull request a draft, or ready for review.
+func (g *GitHub) SetDraft(draft bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.draft = draft
+}
+
+// Draft says whether the pull request is a draft.
+func (g *GitHub) Draft() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.draft
+}
+
+// RefuseAutoMerge makes enablePullRequestAutoMerge answer a GraphQL error with message, as GitHub refuses a pull
+// request whose checks passed already ("Pull request is in clean status").
+func (g *GitHub) RefuseAutoMerge(message string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.refuseAutoMerge = message
+}
+
+// AutoMerge is the head auto-merge is armed for, "" when it is off.
+func (g *GitHub) AutoMerge() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.autoMerge
+}
+
+// AutoMerges are the changes of auto-merge asked, in order: "enable <expectedHeadOid> <mergeMethod> <author>" or
+// "disable <author>".
+func (g *GitHub) AutoMerges() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return append([]string(nil), g.autoMerges...)
+}
+
+// Thread is a review thread on a line of a pull request, as the fake keeps it: its comments, the first one the line
+// comment that started it, and whether it was resolved.
+type Thread struct {
+	ID       string
+	Number   int
+	Resolved bool
+	Comments []ThreadComment
+}
+
+// ThreadComment is a comment of a review thread.
+type ThreadComment struct {
+	ID   int64
+	By   Person
+	Body string
+}
+
+// Threads are the review threads of pull request number, copied.
+func (g *GitHub) Threads(number int) []Thread {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	var out []Thread
+
+	for _, t := range g.threads {
+		if t.Number == number {
+			c := *t
+			c.Comments = slices.Clone(t.Comments)
+			out = append(out, c)
+		}
+	}
+
+	return out
+}
+
+// Reply adds by's reply to the review thread whose first comment is root, as a person answering on GitHub does.
+func (g *GitHub) Reply(by Person, root int64, body string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if t := g.threadOf(root); t != nil {
+		t.Comments = append(t.Comments, ThreadComment{ID: g.commentID(), By: by, Body: body})
+	}
+}
+
+// threadOf is the thread whose first comment is root, or nil. g.mu is held.
+func (g *GitHub) threadOf(root int64) *Thread {
+	for _, t := range g.threads {
+		if t.Comments[0].ID == root {
+			return t
+		}
+	}
+
+	return nil
+}
+
+// commentID is the id of the next review comment. g.mu is held.
+func (g *GitHub) commentID() int64 {
+	n := int64(0)
+	for _, t := range g.threads {
+		n += int64(len(t.Comments))
+	}
+
+	return 5000 + n
+}
+
+// PRContext is the extra GraphQL pull request context served by the fake GitHub (issue #2477).
+type PRContext struct {
+	LinkedIssues  []map[string]any
+	Comments      []map[string]any
+	ReviewThreads []map[string]any
+}
+
+// SetPRContext configures the GraphQL linked issues, comments and review threads returned for pull request number.
+func (g *GitHub) SetPRContext(number int, rc PRContext) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.prContexts == nil {
+		g.prContexts = map[int]PRContext{}
+	}
+
+	g.prContexts[number] = rc
+}
+
+// ConversationComment is a comment of a pull request's or issue's conversation, as the fake keeps it.
+type ConversationComment struct {
+	ID     int64
+	Number int
+	By     Person
+	Body   string
+}
+
+// Conversation is every comment of the conversations, as they are now, in order of their making.
+func (g *GitHub) Conversation() []ConversationComment {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return append([]ConversationComment(nil), g.conversation...)
+}
+
+// Edits counts the comments edited.
+func (g *GitHub) Edits() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.edits
+}
+
+// SetDiff makes the diff of pull request number, as GET /repos/{owner}/{repo}/pulls/{n} answers it with the diff
+// media type.
+func (g *GitHub) SetDiff(number int, diff string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.diffs == nil {
+		g.diffs = map[int]string{}
+	}
+
+	g.diffs[number] = diff
+}
+
+// author is who GitHub takes a request to be made by: the App's account for an installation's token, else the
+// owner's.
+func author(auth string) Person {
+	if strings.HasPrefix(auth, "Bearer ghs_installation_token_") {
+		return Person{Login: Slug + "[bot]", ID: BotUserID, Type: "Bot"}
+	}
+
+	return Person{Login: "kl3inIT", ID: OwnerUserID}
+}
+
+// OnDiff runs fn once, when a pull request's diff is next read and before it is answered: what GitHub receives while
+// the control plane waits for a diff, such as a push and its delivery.
+func (g *GitHub) OnDiff(fn func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.onDiff = fn
+}
+
+// FailNextRead makes the next GraphQL pull request read answer with HTTP status once.
+func (g *GitHub) FailNextRead(status int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.nextReadStatus = status
+}
+
+// OutsideDiff makes path:line a place off the diff: a review with a line comment there is refused whole, with 422, as
+// GitHub refuses one ("Line could not be resolved").
+func (g *GitHub) OutsideDiff(path string, line int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.outside == nil {
+		g.outside = map[string]bool{}
+	}
+
+	g.outside[path+":"+strconv.Itoa(line)] = true
 }
 
 // BranchHead moves branch to sha, as GET /repos/{owner}/{repo}/branches/{branch} answers it.
@@ -167,6 +415,69 @@ func (g *GitHub) contains(base, head string) bool {
 	return false
 }
 
+// CheckRun is one REST check-run attempt on a commit (GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all).
+type CheckRun struct {
+	ID         int64
+	Name       string
+	Conclusion string
+	StartedAt  string
+	SuiteID    int64
+}
+
+// MainCheckRuns sets the REST check-run attempts returned for commit sha on check-runs?filter=all (issue #1788).
+func (g *GitHub) MainCheckRuns(sha string, runs ...CheckRun) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.commitCheckRuns == nil {
+		g.commitCheckRuns = map[string][]CheckRun{}
+	}
+
+	g.commitCheckRuns[sha] = runs
+}
+
+// commitCheckRunsAnswer answers REST GET /repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all. g.mu is held.
+func (g *GitHub) commitCheckRunsAnswer(sha string) (*http.Response, error) {
+	var list []any
+
+	if custom, ok := g.commitCheckRuns[sha]; ok {
+		for _, c := range custom {
+			status, conclusion, completed := "in_progress", any(nil), any(nil)
+			if c.Conclusion != "" {
+				status, conclusion, completed = "completed", strings.ToLower(c.Conclusion), "2026-12-03T06:22:00Z"
+			}
+
+			started := c.StartedAt
+			if started == "" {
+				started = "2026-12-03T06:16:03Z"
+			}
+
+			list = append(list, map[string]any{
+				"id": c.ID, "name": c.Name, "status": status, "conclusion": conclusion,
+				"started_at": started, "completed_at": completed,
+				"check_suite": map[string]any{"id": c.SuiteID},
+			})
+		}
+
+		return answer(http.StatusOK, map[string]any{"total_count": len(list), "check_runs": list})
+	}
+
+	for _, r := range g.commitCI[sha] {
+		status, conclusion, completed := "in_progress", any(nil), any(nil)
+		if r.Conclusion != "" {
+			status, conclusion, completed = "completed", strings.ToLower(r.Conclusion), "2026-12-03T06:22:00Z"
+		}
+
+		list = append(list, map[string]any{
+			"id": r.ID, "name": r.Name, "status": status, "conclusion": conclusion,
+			"started_at": "2026-12-03T06:16:03Z", "completed_at": completed,
+			"check_suite": map[string]any{"id": r.ID},
+		})
+	}
+
+	return answer(http.StatusOK, map[string]any{"total_count": len(list), "check_runs": list})
+}
+
 // commit answers the GraphQL read of a commit's checks: each workflow run's check suite and check run, and the
 // suite an installed App without a run of its own leaves QUEUED for ever. g.mu is held.
 func (g *GitHub) commit(sha string) (*http.Response, error) {
@@ -186,9 +497,11 @@ func (g *GitHub) commit(sha string) (*http.Response, error) {
 			status, conclusion, completed = "COMPLETED", r.Conclusion, "2026-12-03T06:22:00Z"
 		}
 
-		suites = append(suites, map[string]any{"status": status, "conclusion": conclusion, "workflowRun": map[string]any{
-			"databaseId": r.ID, "url": RunURL(r.ID), "workflow": map[string]any{"name": r.Name},
-		}})
+		suites = append(suites, map[string]any{
+			"databaseId": r.ID, "status": status, "conclusion": conclusion, "workflowRun": map[string]any{
+				"databaseId": r.ID, "event": "push", "url": RunURL(r.ID), "workflow": map[string]any{"name": r.Name},
+			},
+		})
 		contexts = append(contexts, map[string]any{
 			"__typename": "CheckRun", "name": r.Name, "status": status, "conclusion": conclusion,
 			"startedAt": "2026-12-03T06:16:03Z", "completedAt": completed,
@@ -226,6 +539,20 @@ type Made struct {
 	By    Person
 	URL   string
 	Event []byte
+	// Number is the pull request's, Body, CommitID and Comments what was asked: its line comments, each a path, a
+	// line and a body.
+	Number   int
+	Body     string
+	CommitID string
+	Comments []LineComment
+}
+
+// LineComment is a review's comment on a line of a file.
+type LineComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Side string `json:"side"`
+	Body string `json:"body"`
 }
 
 // Refuse makes every POST to path answer status, and nothing is posted; 0 lets it through again.
@@ -531,14 +858,94 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, map[string]any{
 			"permission": c.permission, "user": map[string]any{"login": parts[5], "id": c.id},
 		})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/comments") &&
+		strings.Contains(path, "/issues/"):
+		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		list := []any{}
+		for _, c := range g.conversation {
+			if c.Number == number {
+				list = append(list, map[string]any{"id": c.ID, "body": c.Body, "user": person(c.By)})
+			}
+		}
+
+		return answer(http.StatusOK, list)
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/issues/comments/"):
+		parts := strings.Split(path, "/")
+		id, _ := strconv.ParseInt(parts[len(parts)-1], 10, 64)
+
+		var body struct {
+			Body string `json:"body"`
+		}
+
+		_ = json.Unmarshal(sent, &body)
+
+		for i, c := range g.conversation {
+			if c.ID == id {
+				if c.By != author(auth) {
+					return answer(http.StatusForbidden, map[string]any{"message": "not the comment's author"})
+				}
+
+				g.conversation[i].Body = body.Body
+				g.edits++
+
+				return answer(http.StatusOK, map[string]any{"id": id})
+			}
+		}
+
+		return answer(http.StatusNotFound, map[string]any{"message": "Not Found"})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/reviews"):
+		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		list := []any{}
+		for i, m := range g.reviews {
+			if m.Number == number {
+				list = append(list, map[string]any{"id": 880 + i, "body": m.Body, "user": person(m.By)})
+			}
+		}
+
+		return answer(http.StatusOK, list)
+	case r.Method == http.MethodGet && r.Header.Get("Accept") == "application/vnd.github.diff" &&
+		strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/pulls/"):
+		number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+		if fn := g.onDiff; fn != nil {
+			g.onDiff = nil
+
+			g.mu.Unlock()
+			fn()
+			g.mu.Lock()
+		}
+
+		diff, ok := g.diffs[number]
+		if !ok {
+			return answer(http.StatusNotAcceptable, map[string]any{"message": "too large"})
+		}
+
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/plain"}},
+			Body: io.NopCloser(strings.NewReader(diff))}, nil
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/reviews"):
 		return g.review(path, auth, sent, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip"))
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/comments") &&
+		strings.Contains(path, "/pulls/"):
+		return g.lineComments(path)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/pulls/") &&
+		strings.HasSuffix(path, "/replies") && g.threadOf(replyRoot(path)) != nil:
+		return g.reply(path, auth, sent)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") &&
 		(strings.HasSuffix(path, "/reactions") || strings.HasSuffix(path, "/comments") ||
 			strings.HasSuffix(path, "/replies")):
 		var body map[string]any
 		_ = json.Unmarshal(sent, &body)
 		g.posted = append(g.posted, Post{Path: path, Auth: auth, Body: body})
+
+		if parts := strings.Split(path, "/"); len(parts) == 7 && parts[4] == "issues" && parts[6] == "comments" {
+			number, _ := strconv.Atoi(parts[5])
+			text, _ := body["body"].(string)
+			g.conversation = append(g.conversation, ConversationComment{
+				ID: int64(70000 + len(g.posted)), Number: number, By: author(auth), Body: text,
+			})
+		}
 
 		if strings.HasSuffix(path, "/reactions") {
 			return answer(http.StatusCreated, map[string]any{"id": len(g.posted), "content": body["content"]})
@@ -564,6 +971,11 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		default:
 			return answer(http.StatusOK, map[string]any{"status": "diverged"})
 		}
+	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/commits/") &&
+		strings.HasSuffix(path, "/check-runs"):
+		sha := strings.TrimSuffix(path[len("/repos/kl3inIT/hypomnema/commits/"):], "/check-runs")
+
+		return g.commitCheckRunsAnswer(sha)
 	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/branches/"):
 		branch := path[len("/repos/kl3inIT/hypomnema/branches/"):]
 
@@ -572,7 +984,15 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			return answer(http.StatusNotFound, map[string]any{"message": "Branch not found"})
 		}
 
-		return answer(http.StatusOK, map[string]any{"name": branch, "commit": map[string]any{"sha": head}})
+		found := map[string]any{"name": branch, "commit": map[string]any{"sha": head}}
+		if branch == "main" && len(g.required) > 0 {
+			found["protected"] = true
+			found["protection"] = map[string]any{"enabled": true, "required_status_checks": map[string]any{
+				"enforcement_level": "non_admins", "contexts": g.required,
+			}}
+		}
+
+		return answer(http.StatusOK, found)
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "object(oid:"):
 		var asked struct {
 			Variables struct {
@@ -583,9 +1003,21 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		_ = json.Unmarshal(sent, &asked)
 
 		return g.commit(asked.Variables.OID)
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "PullRequestAutoMerge("):
+		return g.autoMergeMutation(sent, auth)
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "resolveReviewThread"):
+		return g.resolve(sent)
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "reviewThreads(first:"):
+		return g.reviewThreads(sent)
 	case r.Method == http.MethodPost && path == "/graphql":
 		g.reads++
 		g.asked = append(g.asked, auth)
+
+		if status := g.nextReadStatus; status != 0 {
+			g.nextReadStatus = 0
+
+			return answer(status, map[string]any{"message": http.StatusText(status)})
+		}
 
 		status, conclusion, completed, suite := "IN_PROGRESS", any(nil), any(nil), "IN_PROGRESS"
 		if g.checks != "" {
@@ -628,9 +1060,22 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			map[string]any{"status": "QUEUED", "workflowRun": nil},
 		}
 
+		var askedPR struct {
+			Variables struct {
+				Number int `json:"number"`
+			} `json:"variables"`
+		}
+		_ = json.Unmarshal(sent, &askedPR)
+		prCtx := g.prContexts[askedPR.Variables.Number]
+
 		resp, err := answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
 			"pullRequest": map[string]any{
-				"state": g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
+				"id": fmt.Sprintf("PR_node_%d", askedPR.Variables.Number), "isDraft": g.draft, "baseRefName": "main",
+				"autoMergeRequest": g.autoMergeRequest(),
+				"state":            g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
+				"closingIssuesReferences": map[string]any{"nodes": prCtx.LinkedIssues},
+				"comments":                map[string]any{"nodes": prCtx.Comments},
+				"reviewThreads":           map[string]any{"nodes": prCtx.ReviewThreads},
 				"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 					"statusCheckRollup": map[string]any{"contexts": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": false}, "nodes": contexts,
@@ -680,7 +1125,62 @@ func (g *GitHub) repository(name, auth string) (*http.Response, error) {
 		}
 	}
 
-	return answer(http.StatusOK, map[string]any{"full_name": name})
+	return answer(http.StatusOK, map[string]any{
+		"full_name": name, "allow_auto_merge": !g.noAutoMerge, "allow_merge_commit": true, "allow_squash_merge": true,
+	})
+}
+
+// autoMergeRequest is the pull request's autoMergeRequest as GraphQL answers it: null when auto-merge is off. g.mu is
+// held.
+func (g *GitHub) autoMergeRequest() any {
+	if g.autoMerge == "" {
+		return nil
+	}
+
+	return map[string]any{"enabledAt": "2026-12-09T10:00:00Z"}
+}
+
+// autoMergeMutation answers enablePullRequestAutoMerge and disablePullRequestAutoMerge as GitHub does: the first is
+// refused when RefuseAutoMerge says so, or when the pull request's head is not its expectedHeadOid. g.mu is held.
+func (g *GitHub) autoMergeMutation(sent []byte, auth string) (*http.Response, error) {
+	var asked struct {
+		Query     string `json:"query"`
+		Variables struct {
+			Head   string `json:"head"`
+			Method string `json:"method"`
+		} `json:"variables"`
+	}
+
+	_ = json.Unmarshal(sent, &asked)
+	by := author(auth).Login
+
+	if strings.Contains(asked.Query, "disablePullRequestAutoMerge(") {
+		g.autoMerge = ""
+		g.autoMerges = append(g.autoMerges, "disable "+by)
+
+		return answer(http.StatusOK, map[string]any{"data": map[string]any{
+			"disablePullRequestAutoMerge": map[string]any{"clientMutationId": nil},
+		}})
+	}
+
+	refusal := g.refuseAutoMerge
+	if refusal == "" && asked.Variables.Head != g.head {
+		refusal = "Head sha didn't match expected head sha"
+	}
+
+	if refusal != "" {
+		return answer(http.StatusOK, map[string]any{
+			"data":   map[string]any{"enablePullRequestAutoMerge": nil},
+			"errors": []any{map[string]any{"type": "UNPROCESSABLE", "message": refusal}},
+		})
+	}
+
+	g.autoMerge = asked.Variables.Head
+	g.autoMerges = append(g.autoMerges, "enable "+asked.Variables.Head+" "+asked.Variables.Method+" "+by)
+
+	return answer(http.StatusOK, map[string]any{"data": map[string]any{
+		"enablePullRequestAutoMerge": map[string]any{"clientMutationId": nil},
+	}})
 }
 
 // review makes a review on a pull request as GitHub's POST /repos/{owner}/{repo}/pulls/{n}/reviews does: by the
@@ -696,16 +1196,23 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 	}
 
 	var asked struct {
-		Event string `json:"event"`
-		Body  string `json:"body"`
+		Event    string        `json:"event"`
+		Body     string        `json:"body"`
+		CommitID string        `json:"commit_id"`
+		Comments []LineComment `json:"comments"`
 	}
 
 	_ = json.Unmarshal(sent, &asked)
 
-	by := Person{Login: "kl3inIT", ID: OwnerUserID}
-	if strings.HasPrefix(auth, "Bearer ghs_installation_token_") {
-		by = Person{Login: Slug + "[bot]", ID: BotUserID, Type: "Bot"}
+	for _, c := range asked.Comments {
+		if g.outside[c.Path+":"+strconv.Itoa(c.Line)] {
+			return answer(http.StatusUnprocessableEntity, map[string]any{
+				"message": "Unprocessable Entity", "errors": []string{"Line could not be resolved"},
+			})
+		}
 	}
+
+	by := author(auth)
 
 	id := int64(880 + len(g.reviews))
 	state := map[string]string{"APPROVE": "approved", "REQUEST_CHANGES": "changes_requested"}[asked.Event]
@@ -714,7 +1221,17 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 		state = "commented"
 	}
 
-	made := Made{By: by, URL: ReviewURL(number, id), Event: ReviewAt(by, number, id, state, asked.Body, time.Now())}
+	for _, c := range asked.Comments {
+		g.threads = append(g.threads, &Thread{
+			ID: fmt.Sprintf("PRRT_%d", len(g.threads)+1), Number: number,
+			Comments: []ThreadComment{{ID: g.commentID(), By: by, Body: c.Body}},
+		})
+	}
+
+	made := Made{
+		By: by, URL: ReviewURL(number, id), Event: ReviewAt(by, number, id, state, asked.Body, time.Now()),
+		Number: number, Body: asked.Body, CommitID: asked.CommitID, Comments: asked.Comments,
+	}
 	g.reviews = append(g.reviews, made)
 
 	resp, err := answer(http.StatusOK, map[string]any{
@@ -750,6 +1267,113 @@ func (g *GitHub) review(path, auth string, sent []byte, gzipped bool) (*http.Res
 	}
 
 	return resp, nil
+}
+
+// lineComments lists a pull request's review comments as GET /repos/{owner}/{repo}/pulls/{n}/comments does: every
+// thread's comments, a reply naming its thread's first comment in in_reply_to_id. g.mu is held.
+func (g *GitHub) lineComments(path string) (*http.Response, error) {
+	number, _ := strconv.Atoi(strings.Split(path, "/")[5])
+
+	list := []any{}
+
+	for _, t := range g.threads {
+		if t.Number != number {
+			continue
+		}
+
+		for i, c := range t.Comments {
+			comment := map[string]any{"id": c.ID, "body": c.Body, "user": person(c.By)}
+			if i > 0 {
+				comment["in_reply_to_id"] = t.Comments[0].ID
+			}
+
+			list = append(list, comment)
+		}
+	}
+
+	return answer(http.StatusOK, list)
+}
+
+// replyRoot is the comment id a POST /repos/{owner}/{repo}/pulls/{n}/comments/{id}/replies answers, or 0.
+func replyRoot(path string) int64 {
+	parts := strings.Split(path, "/")
+	if len(parts) != 9 || parts[6] != "comments" {
+		return 0
+	}
+
+	root, _ := strconv.ParseInt(parts[7], 10, 64)
+
+	return root
+}
+
+// reply answers a reply to a thread a review of the fake started; a reply to any other comment is only recorded
+// (Posted), as the replies to a webhook's review comment are. g.mu is held.
+func (g *GitHub) reply(path, auth string, sent []byte) (*http.Response, error) {
+	root := replyRoot(path)
+	t := g.threadOf(root)
+
+	var body struct {
+		Body string `json:"body"`
+	}
+
+	_ = json.Unmarshal(sent, &body)
+
+	id := g.commentID()
+	t.Comments = append(t.Comments, ThreadComment{ID: id, By: author(auth), Body: body.Body})
+
+	return answer(http.StatusCreated, map[string]any{"id": id, "in_reply_to_id": root})
+}
+
+// reviewThreads answers the GraphQL read of a pull request's review threads: each thread's node id, whether it is
+// resolved and its first comment's databaseId. g.mu is held.
+func (g *GitHub) reviewThreads(sent []byte) (*http.Response, error) {
+	var asked struct {
+		Variables struct {
+			Number int `json:"number"`
+		} `json:"variables"`
+	}
+
+	_ = json.Unmarshal(sent, &asked)
+
+	nodes := []any{}
+
+	for _, t := range g.threads {
+		if t.Number == asked.Variables.Number {
+			nodes = append(nodes, map[string]any{
+				"id": t.ID, "isResolved": t.Resolved,
+				"comments": map[string]any{"nodes": []any{map[string]any{"databaseId": t.Comments[0].ID}}},
+			})
+		}
+	}
+
+	return answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
+		"pullRequest": map[string]any{"reviewThreads": map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil}, "nodes": nodes,
+		}},
+	}}})
+}
+
+// resolve answers the GraphQL mutation resolveReviewThread. g.mu is held.
+func (g *GitHub) resolve(sent []byte) (*http.Response, error) {
+	var asked struct {
+		Variables struct {
+			ID string `json:"id"`
+		} `json:"variables"`
+	}
+
+	_ = json.Unmarshal(sent, &asked)
+
+	for _, t := range g.threads {
+		if t.ID == asked.Variables.ID {
+			t.Resolved = true
+
+			return answer(http.StatusOK, map[string]any{"data": map[string]any{
+				"resolveReviewThread": map[string]any{"thread": map[string]any{"isResolved": true}},
+			}})
+		}
+	}
+
+	return answer(http.StatusOK, map[string]any{"errors": []any{map[string]any{"message": "no such thread"}}})
 }
 
 func answer(status int, body any) (*http.Response, error) {

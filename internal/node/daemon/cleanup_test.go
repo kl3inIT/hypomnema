@@ -1,14 +1,17 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -88,6 +91,9 @@ func TestReconnectedSessionWaitsForPreviousCleanup(t *testing.T) {
 
 func TestReconnectBackfillsOnlyConfirmedStoppedWorktrees(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("mount identity is unavailable on Windows: the node finds no worktree to clean")
+	}
 	root := t.TempDir()
 	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
 	require.NoError(t, err)
@@ -183,6 +189,9 @@ func TestReconnectBackfillsOnlyConfirmedStoppedWorktrees(t *testing.T) {
 
 func TestOversizedCleanupBatchRetriesWithoutDroppingSibling(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("mount identity is unavailable on Windows: the node finds no worktree to clean")
+	}
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
@@ -522,4 +531,91 @@ func TestWhileIdleIgnoresStopUnprovenAndGatesOnLiveDispatches(t *testing.T) {
 	r = CleanupReport{}
 	d.trimCaches(ctx, &r)
 	assert.False(t, pruned, "live dispatch in state.db must block pnpm prune")
+}
+
+// Scenario (issue #1756): countLeftovers queries live state on demand rather than snapshotting state.db once before
+// scanning, so a Dispatch that arrives while Leftovers is running is seen as live on re-check.
+func TestCountLeftoversReadsFreshLiveState(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	lateID := platform.NewID("dsp")
+	var before, after bool
+	d := New(Config{Maintenance: &Maintenance{
+		Leftovers: func(lctx context.Context, isLive func(string) bool) Leftovers {
+			before = isLive(lateID)
+			added, addErr := db.AddOffer(lctx, nodeproto.Offer{DispatchID: lateID}, nodeproto.Report{
+				ReportID: platform.NewID("rep"), Kind: nodeproto.ReportAccept, DispatchID: lateID,
+			})
+			require.NoError(t, addErr)
+			require.True(t, added)
+			after = isLive(lateID)
+
+			return Leftovers{}
+		},
+	}}, db, nil, slog.New(slog.DiscardHandler))
+
+	var r CleanupReport
+	d.countLeftovers(ctx, &r)
+	require.NotNil(t, r.Leftovers)
+	assert.False(t, before, "absent dispatch is not live before it is added")
+	assert.True(t, after, "dispatch added during the dry run must be seen as live")
+}
+
+// Scenario (issue #1693): node.cleanup_failed logs class, id, and reason without logging a raw filesystem path.
+func TestOutcomeCleanupFailedLogOmitsPath(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	d := &Daemon{logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	var r CleanupReport
+
+	err := errors.New("remove /secret/worktree/file: permission denied")
+	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", 0, err)
+
+	require.Len(t, r.Failed, 1)
+	assert.Equal(t, ClassDispatchTemp, r.Failed[0].Class)
+	assert.Equal(t, "dsp_1", r.Failed[0].ID)
+
+	logged := buf.String()
+	assert.Contains(t, logged, "event=node.cleanup_failed")
+	assert.Contains(t, logged, "id=dsp_1")
+	assert.NotContains(t, logged, "path=")
+	assert.NotContains(t, logged, "/secret/worktree/file")
+}
+
+// Scenario (issue #1693): a dry run still reports Blocked=true from the last real trim even when requestCleanup or
+// cleanupProtection fails.
+func TestDryRunReportsBlockedWhenProtectionRequestFails(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	d := New(Config{Maintenance: &Maintenance{}}, db, nil, slog.New(slog.DiscardHandler))
+	d.diskMu.Lock()
+	d.diskBlocked = true
+	d.diskMu.Unlock()
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+
+	go func() {
+		msg := <-out
+		var check nodeproto.CleanupCheck
+		if json.Unmarshal(msg.Payload, &check) == nil {
+			acks <- nodeproto.CleanupAck{ID: check.ID} // Protected == nil -> cleanupProtection fails
+		}
+	}()
+
+	report := d.cleanupPass(diskguard.WithDryRun(ctx), out, acks)
+	assert.True(t, report.DryRun)
+	assert.True(t, report.Blocked, "dry run must preserve Blocked=true even when protection lookup fails")
+	assert.NotEmpty(t, report.NotLookedAt)
 }

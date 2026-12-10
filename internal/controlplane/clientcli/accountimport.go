@@ -27,8 +27,9 @@ const maxImportBytes = 64 << 10
 
 // serverShared are first words the control plane's own commands use too: one
 // goes to this package only when one of its commands matches, as
-// `accounts import` does while `accounts list` stays the control plane's.
-var serverShared = map[string]bool{"accounts": true}
+// `accounts import` does while `accounts list` stays the control plane's, and `nodes token new` while
+// `nodes token add` does.
+var serverShared = map[string]bool{"accounts": true, "nodes": true}
 
 // Handles says whether args name one of this package's commands.
 func Handles(args []string) bool {

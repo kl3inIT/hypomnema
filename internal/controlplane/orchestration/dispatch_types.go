@@ -149,6 +149,19 @@ type Dispatch struct {
 	// StalledReason says why the control plane stopped the worker, which
 	// looped (issue #359): the Dispatch ends failed with it as its summary.
 	StalledReason string
+	// Used is what its worker used, as its node reported with its end (issue #2287).
+	Used WorkerUsage
+}
+
+// WorkerUsage is what a Dispatch's worker used over its run, read by its node from the worker's cgroup v2 scope as it
+// ended (issue #2287), as VPA's recommender reads a container's peak usage: the most memory the scope held at once
+// (memory.peak), and its CPU time in microseconds (cpu.stat usage_usec, user_usec, system_usec). A value the node
+// could not read is nil, never a guess.
+type WorkerUsage struct {
+	MemoryPeakBytes *int64
+	CPUUsec         *int64
+	CPUUserUsec     *int64
+	CPUSystemUsec   *int64
 }
 
 // Conversation is the worker's CLI session for one Task: one node, worktree,
@@ -236,6 +249,9 @@ type NodeCall struct {
 	// escalate a healthy silent turn. Like ConfirmsExits and Checkpoint, it is excluded from receipt payload
 	// hashing so retries stay backwards-compatible.
 	BackgroundWork bool
+	// Used is what the worker used, reported with its end (issue #2287). Like Checkpoint, it is excluded from
+	// receipt payload hashing, so a control plane and a node on either side of it agree on a repeat.
+	Used *WorkerUsage
 }
 
 // Outcome is a worker's final report: success when Class is FailureNone.
@@ -306,7 +322,8 @@ const (
 	EscalationStalled EscalationKind = "stalled"
 	// EscalationOverrun: a Dispatch has run for MaxDuration.
 	EscalationOverrun EscalationKind = "overrun"
-	// EscalationNodeUnavailable: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow.
+	// EscalationNodeUnavailable: the node let ExpiriesBeforeUnavailable Dispatches expire within NodeExpiryWindow, or
+	// the starts of StartFailuresBeforeUnavailable Tasks in a row failed there; Reason is its UnavailableReason.
 	EscalationNodeUnavailable EscalationKind = "node_unavailable"
 	// EscalationQuestionReminder: a question to the owner is still open (after ReminderFirst, then every ReminderEvery),
 	// or one to the coordinator has been open CoordinatorQuestionWait, once (reason unanswered_by_coordinator, issue #2091).
@@ -336,7 +353,8 @@ const (
 	EscalationReview EscalationKind = "review"
 	// EscalationReviewRound: after the verdict of a followed pull request's head the control plane created the fix
 	// round of an incorrect one, or asked the author to turn auto-merge on after a correct one with its checks green
-	// (issue #2091, reviewrounds.go); once per head and step.
+	// (issue #2091, reviewrounds.go), or, on a conflicting or red head with auto-merge off, created a Task continuing
+	// its author (ci_fix, issue #2370); once per head and step.
 	EscalationReviewRound EscalationKind = "review_round"
 )
 
@@ -361,6 +379,10 @@ const (
 	// ReasonNoNodeHasTool is followed by the tool: "no_node_has_tool:gws". The
 	// Run uses an account whose tool no connected node has installed yet.
 	ReasonNoNodeHasTool = "no_node_has_tool:"
+	// ReasonNamedNodeOffline is followed by the node's name: "named_node_offline:laptop". The Task names a node that
+	// is not connected now, or whose machine is off, and waits for it rather than run elsewhere (issue #2297). The
+	// owner's computer being off is expected, so the wait is not escalated.
+	ReasonNamedNodeOffline = "named_node_offline:"
 	// ReasonNodesFull: a node could run the Task and would fit its request
 	// when empty, but every such node is full now, by the requests of what it
 	// runs or by its cap (issues #660, #731). Unlike ReasonNoNode it resolves
@@ -377,6 +399,14 @@ const (
 	// is sure to free the memory, so it is escalated after UnplaceableAfter
 	// like ReasonNoNode.
 	ReasonNodesLowMemory = "nodes_low_memory"
+	// ReasonNodesBusy: a node could run the Task and would fit its request,
+	// but every such node is busy by what it measured, its own workers' and
+	// other processes' use, over LoadCPUThreshold or LoadMemoryThreshold with
+	// the Task's estimate, or its stats are NodeStatsExpire old (issue #2287
+	// part 5; Koordinator's "node(s) %s usage exceed threshold" and
+	// "nodeMetric expired", loadaware/load_aware.go:48-49). Like
+	// ReasonNodesFull it resolves by itself and is not escalated.
+	ReasonNodesBusy = "nodes_busy"
 )
 
 // Escalation is one thing the reaper or the scheduler found.

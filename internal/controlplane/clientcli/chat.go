@@ -307,6 +307,26 @@ func printChatMessage(e *env, m openapi.ChatMessage) {
 			e.printf("  attached: %s\n", a.Path)
 		}
 	default:
+		// A Bot's question (issue #2250): the line says whom was asked, then how it stands and where it is answered;
+		// the control plane's notices carry plain words in display_text, as the web shows them.
+		if a := m.BotAsk; a != nil {
+			if m.ChatId == a.WorkChat {
+				e.printf("  · %s [%s; asked in chat %s]\n", val(m.DisplayText), a.State, a.FromChat)
+			} else if a.WorkChat != "" {
+				e.printf("  · %s [%s; answered in chat %s]\n", val(m.DisplayText), a.State, a.WorkChat)
+			} else {
+				e.printf("  · %s [%s]\n", val(m.DisplayText), a.State)
+			}
+
+			return
+		}
+
+		if d := val(m.DisplayText); d != "" {
+			e.printf("  · %s\n", d)
+
+			return
+		}
+
 		e.printf("  · %s\n", m.Text)
 	}
 }
@@ -392,6 +412,23 @@ func chatsMain(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, resp.JSON200, func() { e.printf("chat %s is the main chat of bot %s\n", id, bot) })
 }
 
+// chatsRename gives a chat another title (issue #2455), the web's Rename. The server refuses an empty or too long
+// title, one that starts with "Lark:" or "Routine " in any case, the title "Chat", and a Channel chat's.
+func chatsRename(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	id, title := fs.Arg(0), fs.Arg(1)
+
+	resp, err := e.api.UpdateChatWithResponse(ctx, id, openapi.ChatChange{Title: &title})
+	if err != nil {
+		return fmt.Errorf("renaming chat %s: %w", id, err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("renaming chat "+id, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return e.print(fs, resp.JSON200, func() { e.printf("chat %s is titled %q\n", id, resp.JSON200.Title) })
+}
+
 func durationFlag(fs *flag.FlagSet, name string) time.Duration {
 	d, _ := time.ParseDuration(str(fs, name))
 
@@ -428,6 +465,12 @@ func chatCommands() []command {
 			name: "chats rm", args: "<chat>", min: 1, max: 1,
 			summary: "delete a chat for good, with its messages and its files; runs started in it stay (owner)",
 			flags:   jsonFlag, run: chatsRemove,
+		},
+		{
+			name: "chats rename", args: "<chat> <title>", min: 2, max: 2,
+			summary: "give a chat another title, 1 to 80 characters; not one that starts with \"Lark:\" or " +
+				"\"Routine \" in any case, not \"Chat\", and not a Channel chat's (owner)",
+			flags: jsonFlag, run: chatsRename,
 		},
 		{
 			name: "chats main", args: "<chat>", min: 1, max: 1,

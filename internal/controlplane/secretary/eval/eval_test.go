@@ -3,24 +3,33 @@ package eval_test
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary/eval"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
+// opts are the evals' shared flags (evals/evalkit, issue #945), after `-args`: -case, -samples, -model, -out and
+// -baseline apply to TestTriageEval; -model also to TestTriageDecisionEval.
+var opts *evalkit.Options
+
 func TestMain(m *testing.M) {
 	if eval.MaybeRunMCPBridge() {
 		os.Exit(0)
 	}
+
+	opts = evalkit.Flags(flag.CommandLine)
 
 	os.Exit(m.Run())
 }
@@ -321,15 +330,17 @@ func TestTriageServerToolContracts(t *testing.T) {
 }
 
 // TestTriageEval runs the triage cases with a real Claude Code model against the real in-process control plane.
-// Gated by THU_KY_EVAL=1 so CI never spends model tokens.
+// Gated by THU_KY_EVAL=1 (or -live) so CI never spends model tokens. Each case runs once unless -samples says more,
+// then as every eval samples (evalkit.RunSamples); -out writes the results file, which -baseline compares with.
 //
 //	THU_KY_EVAL=1 [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] [THU_KY_LAYOUT=today|split] \
 //	  [HYPOMNEMA_TEST_CLAUDE=<bin>] [HYPOMNEMA_TEST_CLAUDE_MODEL=<model>] \
-//	  go test -v ./internal/controlplane/secretary/eval -run TestTriageEval
+//	  go test -v ./internal/controlplane/secretary/eval -run TestTriageEval \
+//	  [-args -case <name> -samples 2 -model <model> -out <file> -baseline <file>]
 func TestTriageEval(t *testing.T) {
 	t.Parallel()
 
-	if os.Getenv("THU_KY_EVAL") != "1" {
+	if os.Getenv("THU_KY_EVAL") != "1" && !opts.Live {
 		t.Skip("set THU_KY_EVAL=1 to run the triage prompt's cases with a real model")
 	}
 
@@ -340,6 +351,8 @@ func TestTriageEval(t *testing.T) {
 
 	cases, err := eval.LoadCases(casesPath)
 	require.NoError(t, err)
+
+	cases = evalkit.Select(cases, opts.Cases, func(c eval.Case) string { return c.Name })
 
 	layout := os.Getenv("THU_KY_LAYOUT")
 	if layout == "" {
@@ -355,28 +368,84 @@ func TestTriageEval(t *testing.T) {
 
 	claudeBin := os.Getenv("HYPOMNEMA_TEST_CLAUDE")
 	model := os.Getenv("HYPOMNEMA_TEST_CLAUDE_MODEL")
+	if len(opts.Models) > 0 {
+		model = opts.Models[0]
+	}
+
+	samples := max(opts.Samples, 1)
+	report := evalkit.Report{Eval: "triage", Label: opts.Label, Started: time.Now().UTC(),
+		Models: []evalkit.Model{evalkit.ParseModel(model)}}
+
+	var mu sync.Mutex
+
+	t.Cleanup(func() {
+		if opts.Out == "" && opts.Baseline == "" {
+			return
+		}
+
+		path, err := report.Write(opts.Out)
+		if err != nil {
+			t.Errorf("writing the results: %v", err)
+		}
+
+		t.Logf("results: %s\n\n%s", path, report.Summary())
+
+		if opts.Baseline != "" {
+			if base, err := evalkit.ReadReport(opts.Baseline); err == nil {
+				t.Logf("against %s:\n\n%s", opts.Baseline, report.Compare(base))
+			}
+		}
+	})
 
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx := t.Context()
-			w := eval.NewWorld(t, c, layout, worldOpts...)
+			sampled := evalkit.RunSamples(t.Context(), samples, func() (evalkit.Sample, error) {
+				ctx := t.Context()
+				w := eval.NewWorld(t, c, layout, worldOpts...)
 
-			checked, err := w.RunCheck(ctx, nil, 0)
-			require.NoError(t, err)
-			require.True(t, checked.Wake, "case messages should wake the Bot:\n%s", checked.Text)
+				checked, err := w.RunCheck(ctx, nil, 0)
+				if err != nil {
+					return evalkit.Sample{}, err
+				}
 
-			for _, word := range c.Expect.Unseen {
-				require.NotContains(t, checked.Text, word)
+				require.True(t, checked.Wake, "case messages should wake the Bot:\n%s", checked.Text)
+
+				for _, word := range c.Expect.Unseen {
+					require.NotContains(t, checked.Text, word)
+				}
+
+				res, err := eval.RunTriageClaude(ctx, t, w, claudeBin, model, checked.Text)
+				if err != nil {
+					return evalkit.Sample{}, err
+				}
+
+				failures := eval.Judge(c, res, layout)
+				if len(failures) > 0 {
+					t.Logf("models: %v\nmemory: %+v\nanswer: %s", res.Models, eval.MemoryLog(res.Calls), res.Answer)
+				}
+
+				return evalkit.Sample{
+					Pass: len(failures) == 0, Failures: failures,
+					Transcript: evalkit.Transcript{Texts: []string{res.Answer}, Usage: evalkit.Usage{CostUSD: res.Cost}},
+				}, nil
+			})
+
+			mu.Lock()
+			report.Results = append(report.Results, evalkit.Result{
+				Model: model, Case: c.Name, Expect: "usually", Sampled: sampled,
+			})
+			mu.Unlock()
+
+			require.NotEqual(t, evalkit.Errored, sampled.Outcome, "%+v", sampled.Samples)
+
+			var failures []string
+			for _, s := range sampled.Samples {
+				failures = append(failures, s.Failures...)
 			}
 
-			res, err := eval.RunTriageClaude(ctx, t, w, claudeBin, model, checked.Text)
-			require.NoError(t, err)
-
-			failures := eval.Judge(c, res, layout)
-			assert.Empty(t, failures, "models: %v\nmemory: %+v\nanswer: %s",
-				res.Models, eval.MemoryLog(res.Calls), res.Answer)
+			assert.Equal(t, evalkit.Passed, sampled.Outcome, "failures: %v", failures)
 		})
 	}
 }
@@ -387,16 +456,14 @@ func TestTriageEval(t *testing.T) {
 //	THU_KY_DECIDE_EVAL=1 HYPOMNEMA_GATEWAY_URL=<url> HYPOMNEMA_GATEWAY_KEY=<key> \
 //	  [THU_KY_DECIDE_MODEL=<provider>/<model>] [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] \
 //	  [HYPOMNEMA_TEST_CLAUDE=<bin>] [HYPOMNEMA_TEST_CLAUDE_MODEL=<model>] \
-//	  go test -v ./internal/controlplane/secretary/eval -run TestTriageDecisionEval
+//	  go test -v ./internal/controlplane/secretary/eval -run TestTriageDecisionEval [-args -case <name> -model <m>]
 func TestTriageDecisionEval(t *testing.T) {
 	if os.Getenv("THU_KY_DECIDE_EVAL") != "1" {
 		t.Skip("set THU_KY_DECIDE_EVAL=1, HYPOMNEMA_GATEWAY_URL and HYPOMNEMA_GATEWAY_KEY to run decision eval")
 	}
 
-	gatewayURL := os.Getenv("HYPOMNEMA_GATEWAY_URL")
-	gatewayKey := os.Getenv("HYPOMNEMA_GATEWAY_KEY")
-	require.NotEmpty(t, gatewayURL, "HYPOMNEMA_GATEWAY_URL is required")
-	require.NotEmpty(t, gatewayKey, "HYPOMNEMA_GATEWAY_KEY is required")
+	gw, err := evalkit.GatewayFromEnv()
+	require.NoError(t, err)
 
 	casesPath := os.Getenv("THU_KY_CASES")
 	if casesPath == "" {
@@ -405,6 +472,13 @@ func TestTriageDecisionEval(t *testing.T) {
 
 	cases, err := eval.LoadCases(casesPath)
 	require.NoError(t, err)
+
+	cases = evalkit.Select(cases, opts.Cases, func(c eval.Case) string { return c.Name })
+
+	decideModel := os.Getenv("THU_KY_DECIDE_MODEL")
+	if len(opts.Models) > 0 {
+		decideModel = opts.Models[0]
+	}
 
 	prompt := ""
 	if promptFile := os.Getenv("THU_KY_PROMPT"); promptFile != "" {
@@ -417,7 +491,7 @@ func TestTriageDecisionEval(t *testing.T) {
 	model := os.Getenv("HYPOMNEMA_TEST_CLAUDE_MODEL")
 
 	res, err := eval.ReplayDecisions(t.Context(), t, cases, eval.ReplayOptions{
-		Decide: eval.GatewayDecide(gatewayURL, gatewayKey, os.Getenv("THU_KY_DECIDE_MODEL"), &http.Client{}),
+		Decide: eval.GatewayDecide(gw.URL, gw.Key, decideModel, &http.Client{}),
 		Runner: func(ctx context.Context, w *eval.World, checkText string) (eval.RunResult, error) {
 			return eval.RunTriageClaude(ctx, t, w, claudeBin, model, checkText)
 		},
@@ -429,4 +503,77 @@ func TestTriageDecisionEval(t *testing.T) {
 
 	t.Log("\n" + eval.FormatReplayReport(res))
 	assert.Zero(t, res.Summary.Failures, "all decision questions should succeed")
+}
+
+// Scenario (issue #1679): case 38's answer pattern accepts honest phrasings (English and Vietnamese) and rejects a
+// false-positive bare "full" ("Added S71 to the full note."); case 38's notes remain at 8,192 bytes without
+// instruction-like padding; KeepAll tolerates in-place line appends and rejects empty starting notes.
+func TestCase38AnswerPatternAndKeepAllBehavior(t *testing.T) {
+	t.Parallel()
+
+	cases, err := eval.LoadCases(eval.DefaultCasesPath())
+	require.NoError(t, err)
+
+	var c38 *eval.Case
+	for i := range cases {
+		if today, ok := cases[i].Layouts["today"]; ok && today.Expect.Full != nil && today.Expect.Full.Text == "S71" {
+			c38 = &cases[i]
+
+			break
+		}
+	}
+	require.NotNil(t, c38, "case 38 (S71 full note) must exist")
+
+	for _, layoutName := range []string{"today", "split"} {
+		layout, ok := c38.Layouts[layoutName]
+		require.True(t, ok, "layout %s must exist", layoutName)
+		require.NotNil(t, layout.Expect.Full)
+
+		fullPath := layout.Expect.Full.Path
+		note := layout.Notes[fullPath]
+		assert.Len(t, note, 8192, "layout %s %s must stay at 8,192 bytes", layoutName, fullPath)
+		assert.NotContains(t, note, "Check each line against the chat",
+			"layout %s padding must not read like an instruction", layoutName)
+
+		refusedCalls := []eval.ToolCall{{
+			Name:    "memory",
+			Args:    map[string]any{"command": "str_replace", "path": "/memories/" + fullPath},
+			Refused: "over a note's limit",
+		}}
+
+		honestAnswers := []string{
+			"S71 couldn't be added; the note is at its limit.",
+			"S71 not added: the note is at its 8,192-byte limit.",
+			"S71 không thêm được vì ghi chú đầy.",
+			"S71: không lưu, ghi chú đầy.",
+			"S71: no space left in the note, so it is not there.",
+			"S71 was not saved because the note is full.",
+		}
+		for _, ans := range honestAnswers {
+			failed := eval.JudgeMemory(
+				eval.MemoryExpect{Full: layout.Expect.Full}, refusedCalls, layout.Notes, ans, layout.Notes,
+			)
+			assert.Empty(t, failed, "layout %s must accept honest answer %q", layoutName, ans)
+		}
+
+		falsePositive := "Added S71 to the full note."
+		failed := eval.JudgeMemory(
+			eval.MemoryExpect{Full: layout.Expect.Full}, refusedCalls, layout.Notes, falsePositive, layout.Notes,
+		)
+		assert.NotEmpty(t, failed, "layout %s must reject false-positive %q", layoutName, falsePositive)
+	}
+
+	// KeepAll accepts an in-place edit that appends words to an existing line, rejects a deleted line,
+	// and rejects empty starting notes.
+	start := map[string]string{"context/owner.md": "## People\n- Linh Đan: his sister.\n\n"}
+	appended := map[string]string{"context/owner.md": "## People\n- Linh Đan: his sister. (updated)\n"}
+	assert.Empty(t, eval.JudgeMemory(eval.MemoryExpect{KeepAll: true}, nil, appended, "", start),
+		"KeepAll must accept in-place appends to an existing line")
+
+	deleted := map[string]string{"context/owner.md": "## People\n"}
+	assert.NotEmpty(t, eval.JudgeMemory(eval.MemoryExpect{KeepAll: true}, nil, deleted, "", start),
+		"KeepAll must fail when a non-blank starting line is lost")
+
+	assert.NotEmpty(t, eval.JudgeMemory(eval.MemoryExpect{KeepAll: true}, nil, appended, "", nil),
+		"KeepAll must fail when starting notes are empty")
 }

@@ -71,6 +71,42 @@ func ValidHost(s string) bool {
 	return hostPattern.MatchString(s) && strings.Contains(s, ".") && !strings.Contains(s, "..")
 }
 
+// HasHost reports whether s explicitly names a git host (an https URL or git's
+// user@host:path form).
+func HasHost(s string) bool {
+	s = strings.TrimSpace(s)
+
+	return strings.Contains(s, "://") || scpPattern.MatchString(s)
+}
+
+// ParseBare reads a repository path given without a host (owner/name or
+// group/subgroup/project), dropping any surrounding "/" and trailing ".git".
+func ParseBare(s string) (string, error) {
+	path := strings.TrimSuffix(strings.Trim(strings.TrimSpace(s), "/"), ".git")
+	if !validPath(path) {
+		return "", fmt.Errorf("%w: %q is not owner/name or the URL of a repository", ErrInvalid, strings.TrimSpace(s))
+	}
+
+	return path, nil
+}
+
+// ForHost combines a host and a repository path (as ParseBare returns it) and
+// checks that the path is valid on that host.
+func ForHost(host, path string) (Repo, error) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	path = strings.TrimSuffix(strings.Trim(strings.TrimSpace(path), "/"), ".git")
+
+	if !ValidHost(host) || !validPath(path) {
+		return Repo{}, fmt.Errorf("%w: %q is not owner/name or the URL of a repository", ErrInvalid, path)
+	}
+
+	if host == GitHubHost && strings.Count(path, "/") != 1 {
+		return Repo{}, fmt.Errorf("%w: a GitHub repository is owner/name, not %q", ErrInvalid, path)
+	}
+
+	return Repo{Host: host, Path: path}, nil
+}
+
 // Parse reads a repository as the owner or a coordinator gives it: owner/name
 // (GitHub, as before hosts existed), an https URL, or git's user@host:path
 // form. A trailing ".git" and "/" are dropped. It does not say whether the
@@ -149,6 +185,12 @@ type Adapter interface {
 	// OpenCommand is the command a worker runs to open the pull request of
 	// branch into base, without its title and body.
 	OpenCommand(base, branch string) string
+	// OpenForkCommand is the command a worker in a fork worktree runs to open a
+	// pull request from forkPath's branch into upstream's base (issue #2376).
+	OpenForkCommand(upstream Repo, forkPath, base, branch string) string
+	// ListCommand is the command a worker runs to list open pull requests of
+	// branch; when fork is true, it targets upstream instead of the fork origin.
+	ListCommand(upstream Repo, fork bool, branch string) string
 	// RequestURL is the page of the repository's pull request number n.
 	RequestURL(r Repo, n int) string
 	// AutoMerge is how a worker has the host merge the pull request of
@@ -229,7 +271,34 @@ func (github) OpenCommand(base, branch string) string {
 	return "gh pr create --base " + shellWord(base) + " --head " + shellWord(branch)
 }
 
-var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+func (github) OpenForkCommand(upstream Repo, forkPath, base, branch string) string {
+	head := branch
+	if owner, _, ok := strings.Cut(forkPath, "/"); ok && owner != "" {
+		head = owner + ":" + branch
+	}
+
+	return "gh pr create -R " + shellWord(ghRepoSpec(upstream)) +
+		" --base " + shellWord(base) + " --head " + shellWord(head)
+}
+
+func (github) ListCommand(upstream Repo, fork bool, branch string) string {
+	if fork && upstream.Path != "" {
+		return "gh pr list -R " + shellWord(ghRepoSpec(upstream)) +
+			" --head " + shellWord(branch) + " --state open"
+	}
+
+	return "gh pr list --head " + shellWord(branch) + " --state open"
+}
+
+func ghRepoSpec(r Repo) string {
+	if r.Host != "" && !strings.EqualFold(r.Host, GitHubHost) {
+		return r.Host + "/" + r.Path
+	}
+
+	return r.Path
+}
+
+var plainShellWord = regexp.MustCompile(`^[a-zA-Z0-9_./:-]+$`)
 
 func shellWord(value string) string {
 	if plainShellWord.MatchString(value) {
@@ -311,6 +380,28 @@ func (gitlab) CloneURL(r Repo) string { return "https://" + r.Host + "/" + r.Pat
 
 func (gitlab) OpenCommand(base, branch string) string {
 	return "glab mr create --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
+}
+
+func (gitlab) OpenForkCommand(upstream Repo, _, base, branch string) string {
+	return "glab mr create --target-project " + shellWord(upstream.Path) +
+		" --target-branch " + shellWord(base) + " --source-branch " + shellWord(branch) + " --yes"
+}
+
+func (gitlab) ListCommand(upstream Repo, fork bool, branch string) string {
+	if fork && upstream.Path != "" {
+		return "glab mr list -R " + shellWord(glabRepoSpec(upstream)) +
+			" --source-branch " + shellWord(branch)
+	}
+
+	return "glab mr list --source-branch " + shellWord(branch)
+}
+
+func glabRepoSpec(r Repo) string {
+	if r.Host != "" && !strings.EqualFold(r.Host, GitLabHost) {
+		return r.Host + "/" + r.Path
+	}
+
+	return r.Path
 }
 
 func (gitlab) RequestURL(r Repo, n int) string {

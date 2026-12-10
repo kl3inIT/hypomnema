@@ -75,6 +75,10 @@ func (m meow) JoinedGroups(ctx context.Context) ([]*types.GroupInfo, error) {
 	return m.c.GetJoinedGroups(ctx)
 }
 
+func (m meow) GroupInfo(ctx context.Context, jid types.JID) (*types.GroupInfo, error) {
+	return m.c.GetGroupInfo(ctx, jid)
+}
+
 func (m meow) Upload(ctx context.Context, data []byte, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
 	return m.c.Upload(ctx, data, kind)
 }

@@ -29,6 +29,9 @@ const (
 	// ProviderAntigravitySubscription is served by the model gateway, and runs agy workers, which sign in with its
 	// accounts themselves from their node (issue #1956): no other worker's CLI runs under an Antigravity account.
 	ProviderAntigravitySubscription = "antigravity_subscription"
+	// ProviderGoogleAIUltraSubscription is Google AI Ultra per-user quota (issue #2533), served by the model gateway
+	// over the Interactions API; completely separate from Antigravity.
+	ProviderGoogleAIUltraSubscription = "google_ai_ultra_subscription"
 	// ProviderOpenCodeGo is OpenCode Go (issue #854), served by the model gateway only under the Go keys the
 	// owner pastes (the root's OpenCodeGoRuntime).
 	ProviderOpenCodeGo = "opencode_go"
@@ -60,8 +63,8 @@ const GatewayAccountRef = "gateway"
 // active connection and CLIProxyAPI's registry fills from its logged-in accounts), so a model chosen under a
 // subscription runs through the gateway: no subscription token leaves the control plane (issue #381).
 var subscriptionKinds = []string{
-	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo,
-	ProviderOpenCodeFree, ProviderQoder,
+	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription,
+	ProviderGoogleAIUltraSubscription, ProviderOpenCodeGo, ProviderOpenCodeFree, ProviderQoder,
 }
 
 // ThroughGateway reports whether a provider of the kind is reached through the model gateway: the gateway itself,
@@ -93,6 +96,7 @@ var providerRuntimes = []providerRuntimeEntry{
 	{kind: ProviderClaudeSubscription, runtime: "claude", subscription: true},
 	{kind: ProviderCodexSubscription, runtime: "codex", subscription: true},
 	{kind: ProviderAntigravitySubscription, runtime: "antigravity", subscription: true},
+	{kind: ProviderGoogleAIUltraSubscription, runtime: "google-ai-ultra", subscription: true},
 	{kind: ProviderOpenCodeGo, runtime: "opencode_go", subscription: true},
 	{kind: ProviderQoder, runtime: "qoder", subscription: true},
 	{kind: ProviderOpenRouter, runtime: "openrouter", subscription: false},
@@ -229,8 +233,11 @@ type Provider struct {
 	// apart from Models so that reading the vendor's list again does not bring them back. A request that names one
 	// is still served.
 	HiddenModels []string
-	Source       string
-	UpdatedAt    time.Time
+	// Free says the owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts
+	// every model it serves at 0 unless the model sets its own price. Kept apart from the YAML, as HiddenModels is.
+	Free      bool
+	Source    string
+	UpdatedAt time.Time
 }
 
 // Model is one model a provider offers.
@@ -547,7 +554,8 @@ func padded(v []int, n int) []int {
 func validProvider(in providerSource) error {
 	kinds := []string{
 		ProviderAnthropic, ProviderOpenAICompatible, ProviderAnthropicCompatible, ProviderClaudeSubscription,
-		ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeFree,
+		ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderGoogleAIUltraSubscription,
+		ProviderOpenCodeGo, ProviderOpenCodeFree,
 		ProviderOpenRouter, ProviderQoder,
 		ProviderModelGateway,
 	}
@@ -718,7 +726,12 @@ func (s *Store) GetProvider(ctx context.Context, name string) (Provider, error) 
 		return Provider{}, err
 	}
 
-	return providerFromRow(row, models, hidden), nil
+	free, err := q.ListFreeProviders(ctx)
+	if err != nil {
+		return Provider{}, fmt.Errorf("reading the free providers: %w", err)
+	}
+
+	return providerFromRow(row, models, hidden, free), nil
 }
 
 // HideModel hides one of a provider's models from the lists offered to clients and pickers (issue #1401), as
@@ -769,6 +782,33 @@ func (s *Store) ShowModel(ctx context.Context, provider, model string) (Provider
 	return s.GetProvider(ctx, provider)
 }
 
+// SetFree marks a provider free or not (issue #2405): the gateway counts every model a free provider serves at 0,
+// unless the model sets its own price. Applying the provider's YAML again, or reading its vendor's list, keeps it.
+// An unknown provider is ErrNotFound.
+func (s *Store) SetFree(ctx context.Context, provider string, free bool) (Provider, error) {
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if _, err := q.GetProvider(ctx, provider); err != nil {
+			return storeutil.NotFound(err, "provider", provider)
+		}
+
+		mark := q.UnmarkProviderFree
+		if free {
+			mark = q.MarkProviderFree
+		}
+
+		if err := mark(ctx, provider); err != nil {
+			return fmt.Errorf("marking provider %s free: %w", provider, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Provider{}, err
+	}
+
+	return s.GetProvider(ctx, provider)
+}
+
 // ProvidersUsingKeyRef names the providers whose api_key_ref is ref, so the
 // vault can refuse to delete a secret a provider still names.
 func (s *Store) ProvidersUsingKeyRef(ctx context.Context, ref string) ([]string, error) {
@@ -797,18 +837,24 @@ func (s *Store) ListProviders(ctx context.Context) ([]Provider, error) {
 		return nil, err
 	}
 
+	free, err := s.read().ListFreeProviders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the free providers: %w", err)
+	}
+
 	out := make([]Provider, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, providerFromRow(r, models, hidden))
+		out = append(out, providerFromRow(r, models, hidden, free))
 	}
 
 	return out, nil
 }
 
-func providerFromRow(r store.Provider, models []Model, hidden []store.HiddenModel) Provider {
+func providerFromRow(r store.Provider, models []Model, hidden []store.HiddenModel, free []string) Provider {
 	p := Provider{
 		Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl.String, APIKeyRef: r.ApiKeyRef.String, Source: r.Source,
 		UpdatedAt: storeutil.Millis(r.UpdatedAt), Models: []string{}, HiddenModels: []string{},
+		Free: slices.Contains(free, r.Name),
 	}
 
 	var in providerSource

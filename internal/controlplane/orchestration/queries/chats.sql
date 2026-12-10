@@ -6,6 +6,10 @@ VALUES (@id, @title, @bot, @provider, @model, @effort, @now, @now);
 -- The chat's own model and effort (issue #369); NULL is the Bot's.
 UPDATE chats SET provider = @provider, model = @model, effort = @effort WHERE id = @id;
 
+-- name: RenameChat :exec
+-- The owner's new title for a chat (issue #2455); updated_at stays, as it orders the list by what was said.
+UPDATE chats SET title = @title WHERE id = @id;
+
 -- name: SetChatContextUsage :exec
 -- pi's last report of the chat's context window (issue #384); the chat's updated_at stays, as it orders the list by
 -- what was said.
@@ -14,6 +18,22 @@ WHERE id = @id;
 
 -- name: GetChat :one
 SELECT * FROM chats WHERE id = @id;
+
+-- name: LastChatReplyAt :one
+-- When pi last answered or ran a tool in the chat: the stand-in for last_turn_at on a chat whose turn never settled
+-- since that column was added (issue #2550). Excludes non-pi coordinator notices written by TellChat (parts IS NULL or
+-- type = 'routine_run'); pi replies always carry text or thinking parts (coordinator/activity.go:keepReply).
+SELECT CAST(coalesce(MAX(created_at), 0) AS INTEGER) AS replied_at
+FROM chat_messages
+WHERE chat_id = @chat_id
+  AND (
+      role = 'tool'
+      OR (
+          role = 'coordinator'
+          AND parts IS NOT NULL
+          AND json_extract(parts, '$[0].type') IN ('text', 'thinking')
+      )
+  );
 
 -- name: GetChatMarks :one
 -- What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
@@ -26,7 +46,8 @@ SELECT * FROM chats WHERE id = @id;
 -- opens with the label the Channel put on another person's direct message then, "[Lark message from <name>, who is
 -- not the owner. ...]" (channels/channels.go before commit 49050bf6, unchanged since issue #136). The label is asked
 -- too, since the web titles a chat by its first line and the owner may begin one with "Lark: ". The label is
--- compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. ListChats reads the same marks by the same rules.
+-- compared to the letter, not with LIKE, so that a % or an _ in the name is no wildcard. work: the chat answers another
+-- Bot's question (chats.consult, issue #2250), set when it was made. ListChats reads the same marks by the same rules.
 SELECT
     CAST(EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = c.id)
         OR EXISTS (
@@ -44,7 +65,8 @@ SELECT
             WHERE m.chat_id = c.id AND m.role = 'owner' AND m.sender_id IS NULL
               AND substr(m.text, 1, length('[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'))
                   = '[Lark message from ' || substr(c.title, 7) || ', who is not the owner.'
-        )) AS INTEGER) AS channel
+        )) AS INTEGER) AS channel,
+    c.consult AS work
 FROM chats c WHERE c.id = @id;
 
 -- name: ListChats :many
@@ -73,6 +95,7 @@ SELECT sqlc.embed(chats),
                  AND substr(m.text, 1, length('[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'))
                      = '[Lark message from ' || substr(chats.title, 7) || ', who is not the owner.'
            )) AS INTEGER) AS channel,
+       chats.consult AS work,
        CAST(coalesce((
            SELECT substr(m.text, 1, 400) FROM chat_messages m
            WHERE m.chat_id = chats.id AND m.role IN ('owner', 'coordinator') AND trim(m.text) <> ''
@@ -94,6 +117,7 @@ WHERE (CAST(@bot AS TEXT) = '' OR chats.bot_id = CAST(@bot AS TEXT))
             SELECT (
                 SELECT l.id FROM chats l
                 WHERE l.bot_id = b.id
+                  AND l.consult = 0
                   AND NOT EXISTS (SELECT 1 FROM routine_runs rr WHERE rr.chat_id = l.id)
                   AND NOT EXISTS (
                       SELECT 1 FROM chat_messages m
@@ -219,7 +243,7 @@ FROM chats WHERE id = @chat_id;
 -- Each wake-up with the event it reports (issue #303): the event never changes, so it is read here rather than kept
 -- on the row. Other rows have empty event columns. An answered Approval's row is read with its Approval, which no
 -- longer changes once answered (issue #465). A page of older history is the rows between ChatPageStart and @before
--- (issue #502).
+-- (issue #502). A Bot's question and its row in the asking chat come with their ask (issue #2250).
 SELECT sqlc.embed(chat_messages),
        CAST(coalesce(events.kind, '') AS TEXT)        AS event_kind,
        CAST(coalesce(events.run_id, '') AS TEXT)      AS event_run_id,
@@ -240,7 +264,16 @@ SELECT sqlc.embed(chat_messages),
        CAST(coalesce(mcp_apps.id, '') AS TEXT)           AS mcp_app_id,
        CAST(coalesce(mcp_apps.label, '') AS TEXT)        AS mcp_app_label,
        CAST(coalesce(mcp_apps.tool, '') AS TEXT)         AS mcp_app_tool,
-       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title
+       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title,
+       CAST(coalesce(bot_asks.id, '') AS TEXT)           AS bot_ask_id,
+       CAST(coalesce(bot_asks.from_bot, '') AS TEXT)     AS bot_ask_from_bot,
+       CAST(coalesce(bot_asks.from_chat, '') AS TEXT)    AS bot_ask_from_chat,
+       CAST(coalesce(bot_asks.to_bot, '') AS TEXT)       AS bot_ask_to_bot,
+       CAST(coalesce(bot_asks.work_chat, '') AS TEXT)    AS bot_ask_work_chat,
+       CAST(coalesce(bot_asks.state, '') AS TEXT)        AS bot_ask_state,
+       CAST(coalesce(bot_asks.question, '') AS TEXT)     AS bot_ask_question,
+       CAST(coalesce(bot_asks.answer, '') AS TEXT)       AS bot_ask_answer,
+       bot_asks.settled_at                               AS bot_ask_settled_at
 FROM chat_messages
 LEFT JOIN events ON chat_messages.kind = 'wake' AND events.seq = chat_messages.event_seq
 LEFT JOIN artifacts ON chat_messages.kind = 'artifact' AND artifacts.message_seq = chat_messages.seq
@@ -248,6 +281,11 @@ LEFT JOIN artifact_revisions ON artifact_revisions.artifact_id = artifacts.id
     AND artifact_revisions.revision = artifacts.revision
 LEFT JOIN approvals ON chat_messages.kind = 'approval' AND approvals.id = chat_messages.approval_id
 LEFT JOIN mcp_apps ON chat_messages.kind = 'mcp_app' AND mcp_apps.message_seq = chat_messages.seq
+LEFT JOIN bot_asks ON chat_messages.kind = 'wake' AND chat_messages.role = 'system' AND chat_messages.event_seq IS NULL
+    AND ((bot_asks.from_chat = chat_messages.chat_id AND bot_asks.row_seq = chat_messages.seq)
+      OR (bot_asks.work_chat = chat_messages.chat_id AND bot_asks.asked_seq = chat_messages.seq)
+      OR (bot_asks.notice_seq = chat_messages.seq
+          AND bot_asks.to_bot = (SELECT chats.bot_id FROM chats WHERE chats.id = chat_messages.chat_id)))
 WHERE chat_messages.chat_id = @chat_id AND chat_messages.seq > @after AND chat_messages.seq < @before
 ORDER BY chat_messages.seq
 LIMIT @lim;

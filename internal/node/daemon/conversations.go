@@ -107,7 +107,7 @@ func (d *Daemon) cleanConversationTemps(ctx context.Context, r *CleanupReport) {
 		}
 		_, bytes := diskguard.TreeSize(ctx, c.path)
 		err := diskguard.RemoveManagedTree(ctx, c.path, home, c.path, unused)
-		d.outcome(ctx, r, ClassConversationTemp, c.id, c.path, bytes, err)
+		d.outcome(ctx, r, ClassConversationTemp, c.id, bytes, err)
 	}
 }
 
@@ -224,7 +224,7 @@ func (d *Daemon) cleanConversationDirs(ctx context.Context, r *CleanupReport) {
 			return nowKnown && !nowInUse[c.path]
 		}
 		err := diskguard.RemoveManagedTree(ctx, c.path, home, c.path, unused)
-		d.outcome(ctx, r, ClassConversationDir, c.id, c.path, c.bytes, err)
+		d.outcome(ctx, r, ClassConversationDir, c.id, c.bytes, err)
 	}
 }
 

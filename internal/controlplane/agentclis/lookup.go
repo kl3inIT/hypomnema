@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,6 +40,8 @@ var (
 	sha512Hex = regexp.MustCompile(`^[0-9a-f]{128}$`)
 	codexTag  = regexp.MustCompile(`^rust-v(\d+\.\d+\.\d+)$`)
 	ompTag    = regexp.MustCompile(`^v(\d+\.\d+\.\d+)$`)
+	// exeName is a Windows command published as itself, such as agy's cli_windows_x64.exe.
+	exeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.exe$`)
 	// contentRange is a ranged answer's total for the first byte (Orca's /^bytes 0-0\/(\d+)$/).
 	contentRange = regexp.MustCompile(`^bytes 0-0/(\d+)$`)
 )
@@ -229,23 +232,29 @@ func (s *Service) claude(ctx context.Context) (Release, error) {
 
 	files := map[string]File{}
 
-	// The glibc builds: every node seen runs glibc (2026-11-30).
+	// The glibc builds: every node seen runs glibc (2026-11-30). Windows's command is claude.exe (Orca's
+	// claudeManagedPlatform and its manifest schema, /^claude(\.exe)?$/).
 	for system, platform := range map[string]string{
 		"linux/amd64": "linux-x64", "linux/arm64": "linux-arm64", "darwin/amd64": "darwin-x64",
-		"darwin/arm64": "darwin-arm64",
+		"darwin/arm64": "darwin-arm64", "windows/amd64": "win32-x64", "windows/arm64": "win32-arm64",
 	} {
 		build, ok := manifest.Platforms[platform]
 		if !ok {
 			continue
 		}
 
-		if build.Binary != "claude" || !sha256Hex.MatchString(build.Checksum) || build.Size <= 0 {
+		binary := "claude"
+		if strings.HasPrefix(system, "windows/") {
+			binary = "claude.exe"
+		}
+
+		if build.Binary != binary || !sha256Hex.MatchString(build.Checksum) || build.Size <= 0 {
 			return Release{}, fmt.Errorf("claude %s's manifest has no checksum and size for %s", version, platform)
 		}
 
 		files[system] = File{
-			URL: s.ends.Claude + "/" + version + "/" + platform + "/claude", SHA256: build.Checksum,
-			Binary: "claude", Size: build.Size,
+			URL: s.ends.Claude + "/" + version + "/" + platform + "/" + binary, SHA256: build.Checksum,
+			Binary: binary, Size: build.Size,
 		}
 	}
 
@@ -253,8 +262,15 @@ func (s *Service) claude(ctx context.Context) (Release, error) {
 }
 
 // codexHelpers are the files Codex's package must have beside its command, as its own installer checks (Orca's
-// codexPackageExecutables); bwrap is Linux's.
+// codexPackageExecutables); bwrap is Linux's, the command runner and sandbox setup Windows's.
 func codexHelpers(os string) []string {
+	if os == "windows" {
+		return []string{
+			"bin/codex-code-mode-host.exe", "codex-path/rg.exe", "codex-resources/codex-command-runner.exe",
+			"codex-resources/codex-windows-sandbox-setup.exe",
+		}
+	}
+
 	out := []string{"bin/codex-code-mode-host", "codex-path/rg"}
 	if os == "linux" {
 		out = append(out, "codex-resources/bwrap")
@@ -264,20 +280,27 @@ func codexHelpers(os string) []string {
 }
 
 // codex looks up Codex's latest GitHub release: its whole package for each system, hashed by the release's
-// SHA256SUMS (Orca's codex-managed-runtime.ts). Linux takes the static musl build.
+// SHA256SUMS (Orca's codex-managed-runtime.ts). Linux takes the static musl build, Windows the MSVC one.
 func (s *Service) codex(ctx context.Context) (Release, error) {
 	assets := map[string]string{
-		"linux/amd64":  "codex-package-x86_64-unknown-linux-musl.tar.gz",
-		"linux/arm64":  "codex-package-aarch64-unknown-linux-musl.tar.gz",
-		"darwin/amd64": "codex-package-x86_64-apple-darwin.tar.gz",
-		"darwin/arm64": "codex-package-aarch64-apple-darwin.tar.gz",
+		"linux/amd64":   "codex-package-x86_64-unknown-linux-musl.tar.gz",
+		"linux/arm64":   "codex-package-aarch64-unknown-linux-musl.tar.gz",
+		"darwin/amd64":  "codex-package-x86_64-apple-darwin.tar.gz",
+		"darwin/arm64":  "codex-package-aarch64-apple-darwin.tar.gz",
+		"windows/amd64": "codex-package-x86_64-pc-windows-msvc.tar.gz",
+		"windows/arm64": "codex-package-aarch64-pc-windows-msvc.tar.gz",
 	}
 
 	return s.github(ctx, "codex", "openai/codex", codexTag, assets,
 		"codex-package_SHA256SUMS", func(system, _ string) File {
 			os, _, _ := strings.Cut(system, "/")
 
-			return File{Binary: "bin/codex", Whole: true, Requires: codexHelpers(os)}
+			command := "bin/codex"
+			if os == "windows" {
+				command += ".exe"
+			}
+
+			return File{Binary: command, Whole: true, Requires: codexHelpers(os)}
 		})
 }
 
@@ -286,7 +309,8 @@ func (s *Service) codex(ctx context.Context) (Release, error) {
 func (s *Service) omp(ctx context.Context) (Release, error) {
 	assets := map[string]string{
 		"linux/amd64": "omp-linux-x64", "linux/arm64": "omp-linux-arm64", "darwin/amd64": "omp-darwin-x64",
-		"darwin/arm64": "omp-darwin-arm64",
+		"darwin/arm64": "omp-darwin-arm64", "windows/amd64": "omp-windows-x64.exe",
+		"windows/arm64": "omp-windows-arm64.exe",
 	}
 
 	return s.github(ctx, "omp", "can1357/oh-my-pi", ompTag, assets,
@@ -390,10 +414,10 @@ func (s *Service) checksums(ctx context.Context, url string) (map[string]string,
 }
 
 // opencodeTargets are opencode's npm packages by system, @opencode/cli-<target>, as its own installer picks them;
-// Linux x64 takes the baseline build, which needs no AVX2 (agenttool.Opencode).
+// Linux and Windows x64 take the baseline build, which needs no AVX2 (agenttool.Opencode).
 var opencodeTargets = map[string]string{
 	"linux/amd64": "linux-x64-baseline", "linux/arm64": "linux-arm64", "darwin/amd64": "darwin-x64",
-	"darwin/arm64": "darwin-arm64",
+	"darwin/arm64": "darwin-arm64", "windows/amd64": "windows-x64-baseline", "windows/arm64": "windows-arm64",
 }
 
 // opencode looks up opencode's latest npm release and each system's package, checked by npm's SHA-512 integrity;
@@ -436,7 +460,12 @@ func (s *Service) opencode(ctx context.Context) (Release, error) {
 			return Release{}, err
 		}
 
-		files[system] = File{URL: pkg.Dist.Tarball, SHA512: sum, Binary: "package/bin/opencode", Size: size}
+		binary := "package/bin/opencode"
+		if strings.HasPrefix(system, "windows/") {
+			binary += ".exe"
+		}
+
+		files[system] = File{URL: pkg.Dist.Tarball, SHA512: sum, Binary: binary, Size: size}
 	}
 
 	return Release{Version: latest.Version, Files: files}, nil
@@ -501,14 +530,17 @@ var agyMinimum = [3]int{1, 5, 5}
 
 // agy looks up the Antigravity CLI's latest release as its installer does (https://antigravity.google/cli/install.sh,
 // read 2026-12-04): one manifest for each platform, {version, url, sha512}, the URL a .tar.gz whose `antigravity` is
-// the command. Every platform must name the same version. agy's own updater stays off on the nodes
+// the command; Windows's URL is the command itself, an .exe (its windows_amd64 and windows_arm64 manifests, read
+// 2026-12-08). Every platform must name the same version. agy's own updater stays off on the nodes
 // (AGY_CLI_DISABLE_AUTO_UPDATE): the fleet names its version.
 func (s *Service) agy(ctx context.Context) (Release, error) {
 	var version string
 
 	files := map[string]File{}
 
-	for _, system := range []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"} {
+	for _, system := range []string{
+		"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64", "windows/arm64",
+	} {
 		platform := strings.ReplaceAll(system, "/", "_")
 
 		var manifest struct {
@@ -532,13 +564,24 @@ func (s *Service) agy(ctx context.Context) (Release, error) {
 			return Release{}, fmt.Errorf("agy's manifests name %s and %s", version, manifest.Version)
 		}
 
-		if !sha512Hex.MatchString(manifest.SHA512) || !strings.Contains(manifest.URL, ".tar.gz") {
-			return Release{}, fmt.Errorf("agy %s's manifest for %s has no .tar.gz and SHA-512", version, platform)
+		windows := strings.HasPrefix(system, "windows/")
+		exe := path.Base(manifest.URL)
+
+		if !sha512Hex.MatchString(manifest.SHA512) ||
+			(!windows && !strings.Contains(manifest.URL, ".tar.gz")) || (windows && !exeName.MatchString(exe)) {
+			return Release{}, fmt.Errorf("agy %s's manifest for %s has no .tar.gz or .exe and SHA-512", version,
+				platform)
 		}
 
 		size, err := s.size(ctx, manifest.URL)
 		if err != nil {
 			return Release{}, err
+		}
+
+		if windows {
+			files[system] = File{URL: manifest.URL, SHA512: manifest.SHA512, Binary: exe, Size: size}
+
+			continue
 		}
 
 		files[system] = File{URL: manifest.URL, SHA512: manifest.SHA512, Binary: "antigravity", Size: size, Whole: true}

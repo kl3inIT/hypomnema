@@ -285,8 +285,8 @@ func TestListModelsOverHTTP(t *testing.T) {
 }
 
 // Scenario: a Dispatch's worker gets a key of its own. It opens the gateway
-// for the Dispatch's model and no other; an offer sent again brings a new key
-// and the old one stops; when the Dispatch settles none of its keys works,
+// for every gateway model (issue #2400); an offer sent again brings a new key
+// while earlier keys stay live; when the Dispatch settles none of its keys works,
 // and the owner's keys are untouched.
 // Scenario: pi is started for a chat, started again, and the control plane
 // restarts. Each pi has a key of its own, good for its Bot's model; the key
@@ -365,8 +365,9 @@ func TestADispatchHasAKeyOfItsOwn(t *testing.T) {
 		k, err := g.Authenticate(ctx, secret)
 		require.NoError(t, err)
 		assert.Equal(t, "dsp_1", k.DispatchID)
+		assert.Equal(t, []string{modelgateway.AllModels}, k.Models)
 		assert.True(t, k.Allows("gpt-sol"))
-		assert.False(t, k.Allows("small"))
+		assert.True(t, k.Allows("small"))
 	}
 
 	_, err = g.AddDispatchKey(ctx, "dsp_2", "small")

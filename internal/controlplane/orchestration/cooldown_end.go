@@ -64,10 +64,8 @@ func (s *Service) AccountCooldown(ctx context.Context, runtime, id string) (Cool
 // EndUsageCooldown ends an account's usage-limit cooldown, the one read as seen, and in the same transaction the
 // waits it caused, so that work held back by it goes on:
 //
-//   - the gateway's word that a model is free again only at the cooldown's time (gateway_model_cooling), for a model
-//     with a target the account serves. The gateway writes the first moment an account of the model's targets is
-//     free (modelgateway coolingResponse, recordResponsesCooling): one at exactly the cooldown's until is this
-//     account's. One at another time is another account's, or a model's own rest, and stays;
+//   - the gateway's word that every account of a model rests (gateway_model_cooling), whatever its time, for a model
+//     with a target the account serves: the account serves it again (endModelWaits, issue #2401);
 //   - the stored wait of a ready Task whose last Dispatch ran through the gateway on such a model and ended on a rate
 //     limit at the cooldown's time (resolve's gatewayUntil, afterSettle's not_before). A retry's back-off, a wait for
 //     another time and a running fallback's times stay.
@@ -100,8 +98,21 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 			return ErrCooldownChanged
 		}
 
-		// A wait stored at another time than this cooldown's is left here, and the account's freed time makes it
-		// stale in placement, which lets one Task ask (issue #1424, placement.freedSince).
+		// A manually disabled account cannot serve models, so clearing its own cooldown must not clear
+		// model-wide waits or release tasks held on the gateway (issue #2433).
+		acct, err := q.GetAccount(ctx, seen.AccountRef)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading account %s: %w", seen.AccountRef, err)
+		}
+		if acct.Runtime != seen.Runtime || AccountStatus(acct.Status) != AccountActive {
+			return nil
+		}
+
+		// A Task's own wait for another time than this cooldown's is left here, and the account's freed time makes
+		// it stale in placement, which lets one Task ask (issue #1424, placement.freedSince).
 		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
 			Now: sql.NullInt64{Int64: now, Valid: true}, ID: seen.AccountRef,
 		}); err != nil {
@@ -110,28 +121,8 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 
 		served := modelsServed{q: q, runtime: seen.Runtime, serves: serves, known: map[string]bool{}}
 
-		facts, err := q.ListGatewayModelCoolingUntil(ctx, until)
-		if err != nil {
-			return fmt.Errorf("reading the gateway's waits until %d: %w", until, err)
-		}
-
-		for _, fact := range facts {
-			ok, err := served.by(ctx, fact.Model)
-			if err != nil {
-				return err
-			}
-
-			if !ok {
-				continue
-			}
-
-			if _, err := q.DeleteGatewayModelCoolingUntil(ctx, store.DeleteGatewayModelCoolingUntilParams{
-				Route: fact.Route, Model: fact.Model, ResetsAt: until,
-			}); err != nil {
-				return fmt.Errorf("ending the gateway's wait for %s: %w", fact.Model, err)
-			}
-
-			ended.Models = append(ended.Models, fact.Model)
+		if ended.Models, err = endModelWaits(ctx, q, now, now+1, served); err != nil {
+			return err
 		}
 
 		waiting, err := q.ListGatewayTasksWaitingUntil(ctx, store.ListGatewayTasksWaitingUntilParams{
@@ -170,6 +161,152 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 	})
 
 	return ended, err
+}
+
+// AccountUsableAgain ends the gateway's waits that say every account of a model rests (gateway_model_cooling), for
+// the models an account serves, when a reading made at readAt shows the account usable again: every window of its
+// limits below 100 %, as a quota that came back before its reset. The account must be in use and rest for no cause
+// of its own; a wait found after the reading stands. Ending one marks the account freed, so that the Tasks held by
+// the same wait see it stale (placement.freedSince). A wrong release costs one refused request, which writes the
+// wait again. CLIProxyAPI clears an auth's cooldown on its first success (sdk/cliproxy/auth/conductor_cooldown.go,
+// clearAuthStateOnSuccess), and omp lets a fresh usage report heal a quota block (packages/ai/src/auth/health.ts,
+// canHeal; issue #2401).
+func (s *Service) AccountUsableAgain(ctx context.Context, runtime, id string, readAt time.Time,
+	serves func(upstream string) bool,
+) (EndedCooldown, error) {
+	var ended EndedCooldown
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		ended = EndedCooldown{}
+
+		acct, err := q.GetAccount(ctx, id)
+		if err != nil {
+			return notFound(err, "account", id)
+		}
+
+		if acct.Runtime != runtime || AccountStatus(acct.Status) != AccountActive {
+			return nil
+		}
+
+		_, err = q.GetCooldown(ctx, store.GetCooldownParams{Runtime: runtime, AccountRef: id, Now: now})
+		switch {
+		case err == nil:
+			return nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("reading the cooldown of account %s: %w", id, err)
+		}
+
+		served := modelsServed{q: q, runtime: runtime, serves: serves, known: map[string]bool{}}
+		if ended.Models, err = endModelWaits(ctx, q, now, readAt.UnixMilli(), served); err != nil {
+			return err
+		}
+
+		// A wait ended before, by the model's answer or its time, leaves the Tasks it held waiting for their own
+		// times: the account's freed time lets them go too (placement.freedSince).
+		if ended.Tasks, err = tasksHeldOn(ctx, q, now, readAt.UnixMilli(), served); err != nil {
+			return err
+		}
+
+		if len(ended.Models) == 0 && len(ended.Tasks) == 0 {
+			return nil
+		}
+
+		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
+			Now: sql.NullInt64{Int64: now, Valid: true}, ID: id,
+		}); err != nil {
+			return fmt.Errorf("recording that account %s serves again: %w", id, err)
+		}
+
+		return nil
+	})
+
+	return ended, err
+}
+
+// tasksHeldOn is the ready Tasks a rate limit of the gateway, met before a moment, still holds on a model served
+// serves.
+func tasksHeldOn(ctx context.Context, q *store.Queries, now, before int64, served modelsServed) ([]string, error) {
+	held, err := q.ListGatewayTasksHeld(ctx, store.ListGatewayTasksHeldParams{
+		AccountRef: profilestore.GatewayAccountRef, Before: sql.NullInt64{Int64: before, Valid: true},
+		Now: sql.NullInt64{Int64: now, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the tasks the gateway's limits hold: %w", err)
+	}
+
+	var tasks []string
+
+	for _, h := range held {
+		ok, err := served.by(ctx, h.Model.String)
+		if err != nil {
+			return nil, err
+		}
+
+		if ok {
+			tasks = append(tasks, h.TaskID)
+		}
+	}
+
+	return tasks, nil
+}
+
+// AccountServed records that an account served a model the gateway had written as resting on every account, whose
+// answer ended that wait (modelgateway.WithModelServed): the account is able to serve again from now, so the Tasks the
+// same wait held see it stale (placement.freedSince), as CLIProxyAPI clears an auth's cooldown on its first success
+// (sdk/cliproxy/auth/conductor_cooldown.go, clearAuthStateOnSuccess; issue #2401). An account not in use is left.
+func (s *Service) AccountServed(ctx context.Context, id string) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		acct, err := q.GetAccount(ctx, id)
+		if err != nil {
+			return notFound(err, "account", id)
+		}
+
+		if AccountStatus(acct.Status) != AccountActive {
+			return nil
+		}
+
+		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
+			Now: sql.NullInt64{Int64: now, Valid: true}, ID: id,
+		}); err != nil {
+			return fmt.Errorf("recording that account %s serves again: %w", id, err)
+		}
+
+		return nil
+	})
+}
+
+// endModelWaits ends the waits still to come that were found before a moment, for the models served serves, and
+// returns those models, one for each route.
+func endModelWaits(ctx context.Context, q *store.Queries, now, before int64, served modelsServed) ([]string, error) {
+	facts, err := q.ListGatewayModelCoolingBefore(ctx, store.ListGatewayModelCoolingBeforeParams{
+		Now: now, Before: before,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading the gateway's waits: %w", err)
+	}
+
+	var models []string
+
+	for _, fact := range facts {
+		ok, err := served.by(ctx, fact.Model)
+		if err != nil {
+			return nil, err
+		}
+
+		if !ok {
+			continue
+		}
+
+		if _, err := q.DeleteGatewayModelCoolingBefore(ctx, store.DeleteGatewayModelCoolingBeforeParams{
+			Route: fact.Route, Model: fact.Model, Before: before,
+		}); err != nil {
+			return nil, fmt.Errorf("ending the gateway's wait for %s: %w", fact.Model, err)
+		}
+
+		models = append(models, fact.Model)
+	}
+
+	return models, nil
 }
 
 // modelsServed says whether an account serves a gateway model: one of the model's targets is on a provider of the

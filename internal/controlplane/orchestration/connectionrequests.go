@@ -686,11 +686,7 @@ func (s *Service) grantConnection(
 		return "", fmt.Errorf("giving bot %s connection %s: %w", r.BotID, use, err)
 	}
 
-	// The owner's grant saves the Bot's list, kept as a version (issue #1336).
-	granted := bot
-	granted.Connections = AllowList{Limited: true, Names: names}
-
-	return "", s.keepBotVersion(ctx, q, now, "", &bot, granted, botSave{source: BotVersionSave})
+	return "", nil
 }
 
 // grantSkill enables a request's library skill on its Bot after re-verifying inside the transaction; why is the check
@@ -741,11 +737,7 @@ func (s *Service) grantSkill(
 		return "", fmt.Errorf("giving bot %s skill %s: %w", r.BotID, r.Target, err)
 	}
 
-	granted := bot
-	granted.Skills = skills
-	granted.SkillsOff = skillsOff
-
-	return "", s.keepBotVersion(ctx, q, now, "", &bot, granted, botSave{source: BotVersionSave})
+	return "", nil
 }
 
 // grantRepo assigns a registered unowned repository to its non-main Bot after re-verifying inside the transaction;

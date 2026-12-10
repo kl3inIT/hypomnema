@@ -39,10 +39,15 @@ import (
 
 const (
 	antigravityRuntime = "antigravity"
-	// antigravityClientID is the Antigravity IDE's OAuth client. Its secret
-	// is configuration (AntigravityOptions.ClientSecret), never source.
-	//nolint:gosec // A public client id, as every client of Google's carries; the secret is configuration.
+	// antigravityClientID and antigravityClientSecret are the Antigravity
+	// IDE's own OAuth client, an installed app's pair that Google ships inside
+	// the IDE and that is the same for every installation, so source as
+	// CLIProxyAPI (internal/auth/antigravity/constants.go:8-9) and
+	// opencode-antigravity-auth (src/constants.ts:4-5) keep it (issue #2425).
+	//nolint:gosec // A public installed-app client id, as every client of Google's carries.
 	antigravityClientID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+	//nolint:gosec // The installed-app secret shipped in the Antigravity IDE, not a credential of ours (issue #2425).
+	antigravityClientSecret = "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"
 	// antigravityRedirect is where the IDE listens. Nothing listens here: the
 	// owner copies the address the browser ends on.
 	antigravityRedirect     = "http://localhost:51121/oauth-callback"
@@ -66,12 +71,9 @@ var antigravityScopes = []string{
 	"https://www.googleapis.com/auth/experimentsandconfigs",
 }
 
-// AntigravityOptions configures the Antigravity vendor. Only ClientSecret is
-// set outside tests.
+// AntigravityOptions configures the Antigravity vendor's addresses; only
+// tests set them.
 type AntigravityOptions struct {
-	// ClientSecret is the OAuth secret of the Antigravity IDE's client, from
-	// HYPOMNEMA_ANTIGRAVITY_CLIENT_SECRET. Without it no login can be made.
-	ClientSecret string
 	// AuthURL, TokenURL and UserInfoURL are Google's; CodeAssistHosts are the
 	// Cloud Code hosts tried in order for the project.
 	AuthURL         string
@@ -141,11 +143,6 @@ func (a *Antigravity) Identify(context.Context, vault.Payload) (Identity, error)
 // Begin implements Vendor: Google's consent page, whose loopback address the
 // owner pastes back.
 func (a *Antigravity) Begin(context.Context) (*Attempt, error) {
-	if a.opt.ClientSecret == "" {
-		return nil, errors.New("the Antigravity client secret is not configured " +
-			"(HYPOMNEMA_ANTIGRAVITY_CLIENT_SECRET in the control plane's environment)")
-	}
-
 	state := hex.EncodeToString(randomBytes(16))
 	started := a.clock.Now()
 
@@ -263,7 +260,7 @@ func (a *Antigravity) expiry(tokens googleTokens) time.Time {
 // vault.ErrLoginRejected; its errors hold the status and the error code only.
 func (a *Antigravity) token(ctx context.Context, doing string, form url.Values) (googleTokens, error) {
 	form.Set("client_id", antigravityClientID)
-	form.Set("client_secret", a.opt.ClientSecret)
+	form.Set("client_secret", antigravityClientSecret)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.opt.TokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -367,8 +364,16 @@ func (a *Antigravity) Models(ctx context.Context, token Token) ([]ServedModel, e
 			continue
 		}
 
+		window, output := max(info.MaxTokens, 0), max(info.MaxOutputTokens, 0)
+		// A context window at or below maxOutputTokens is impossible (issue #2529: live
+		// fetchAvailableModels returned maxTokens=63000 alongside maxOutputTokens=128000/262144).
+		// Drop Window so modelgateway falls back to its static table or models.dev while keeping Output.
+		if output > 0 && window <= output {
+			window = 0
+		}
+
 		model := ServedModel{
-			Name: name, Remaining: -1, Window: max(info.MaxTokens, 0), Output: max(info.MaxOutputTokens, 0),
+			Name: name, Remaining: -1, Window: window, Output: output,
 		}
 
 		if q := info.QuotaInfo; q != nil {

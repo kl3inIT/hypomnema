@@ -450,7 +450,7 @@ func decisionMovesOn(ctx context.Context, try *decisionTry) (CoolingCode, bool) 
 		// A refusal for the provider's safety policy is the request's, on any status: it moves nowhere (issue #1413).
 		return CoolingUnknown, false
 	case try.err == nil:
-		code, moves := targetMovesOn(try.resp)
+		code, moves := targetMovesOn(ctx, try.resp)
 		if !moves && try.resp.StatusCode == http.StatusNotFound {
 			// The provider has no endpoint for the model now ("No endpoints found", the design's live check): the
 			// next model may serve the request. A refusal for the provider's safety policy is the request's and
@@ -523,11 +523,13 @@ func errorStatus(raw json.RawMessage) int {
 	return http.StatusBadGateway
 }
 
-// safetyRefusal says a refusal is one for the provider's safety policy, whatever its status: the codes and words the
-// gateway already reads as one (classifyFailure's contentCodes and contentText; policyrefusal, issue #1413). It is
-// the request's, and never moves to the next model (review round 2 of PR #1713).
+// safetyRefusal says a refusal is one for the provider's safety policy, whatever its status: the structured codes and
+// parsed message words the gateway reads as one (isSafetyRefusal; issue #1413, #1717; Bifrost
+// core/failureclass.go:243-263; CLIProxyAPI internal/clienterror/client_error.go:18-33,122-130). Raw JSON metadata
+// (such as metadata.diagnostic_label) is not scanned. It is the request's, and never moves to the next model (review
+// round 2 of PR #1713).
 func safetyRefusal(body []byte) bool {
-	return refusedForPolicy(body) || hasCode(providerCodes(body), contentCodes) || contentText.Match(body)
+	return isSafetyRefusal(providerCodes(body), structuredErrorText(string(body)))
 }
 
 // decisionInvalid answers a model that is no decision model, or a failure to read its provider.

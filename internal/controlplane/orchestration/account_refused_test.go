@@ -1,8 +1,10 @@
 package orchestration
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -230,4 +232,27 @@ func TestTheAccountRefusedMigrationGoesDownAndUp(t *testing.T) {
 
 	_, err = db.ExecContext(ctx, `UPDATE accounts SET off_code = 'nope' WHERE id = ?`, refused.ID)
 	require.Error(t, err, "a code nobody knows")
+}
+
+// Scenario (issue #2433): a gateway-backed Dispatch settling with CoolingAuth does not try to tell the owner that
+// the synthetic "gateway" account was turned off, so no spurious account_off_untold warning is logged.
+func TestGatewayDispatchAuthCoolingDoesNotLogAccountOffUntold(t *testing.T) {
+	w := roleWorld(t)
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	created := w.tasks(NewTask{Ref: "gw-auth", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
+	out := w.schedule().Created
+	require.Len(t, out, 1)
+	d := w.dispatchOf(out[0])
+	call := w.begin(d.ID)
+	require.NoError(t, w.finish(call, Outcome{
+		Class:  FailureRateLimited,
+		Result: Result{CoolingCode: CoolingAuth, Summary: "auth refused"},
+	}))
+	assert.Equal(t, TaskReady, w.task(created.ID).Status)
+	assert.NotContains(t, buf.String(), "account_off_untold")
 }

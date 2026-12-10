@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
@@ -82,4 +83,96 @@ func TestTheCIAfterAMergeIsToldOnceWhileTheRunIsOpen(t *testing.T) {
 	}, ci)
 	require.NoError(t, err)
 	assert.False(t, woken, "a finished Run is told nothing")
+}
+
+// Scenario (issue #2278; review of PR #2290): a Task's pull request in another repository of the Run's host merged.
+// Its wait is of that repository, whose CI the App reads, not of the Run's.
+func TestTheCIAfterAMergeInAnotherRepositoryIsWaitedThere(t *testing.T) {
+	t.Parallel()
+
+	const pr = "https://github.com/kl3inIT/second-bite/pull/7"
+
+	w := newWorld(t)
+	ctx := t.Context()
+	chat, err := w.s.CreateChat(ctx, "", "Ship")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+
+	task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix the bug"})[0]
+	_, c := w.start(task.ID)
+	require.NoError(t, w.finish(c, withPR(success("Merged."), pr)))
+
+	other := githost.Repo{Host: "github.com", Path: "kl3inIT/second-bite"}
+	merged := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Repo != other {
+			return githost.Request{}, githost.RequestState{}, githost.ErrNoRequest
+		}
+
+		return githost.Request{Repo: other, Number: 7}, githost.RequestState{
+			Status: githost.RequestMerged, Head: "abc1234", Base: "main", MergeCommit: "c124f20541cda620",
+		}, nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(ctx, merged, true))
+
+	here, err := w.s.MergedCIWaits(ctx, githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+	assert.Empty(t, here, "not a wait of the Run's repository")
+
+	there, err := w.s.MergedCIWaits(ctx, githost.Repo{Host: "github.com", Path: "kl3init/second-bite"})
+	require.NoError(t, err)
+	require.Len(t, there, 1)
+	assert.Equal(t, other, there[0].Repo)
+
+	all, err := w.s.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, there, all)
+}
+
+// Scenario (issue #2347, P2): a Task whose pull request in another repository of the Run's host was already found
+// ends unsuccessfully (canceled). When that pull request merges, the post-merge CI wait is recorded under the target
+// repository, not the Run's.
+func TestTheCIAfterAnEndedTasksMergeInAnotherRepositoryIsWaitedThere(t *testing.T) {
+	t.Parallel()
+
+	const pr = "https://github.com/kl3inIT/second-bite/pull/7"
+
+	w := newWorld(t)
+	ctx := t.Context()
+	chat, err := w.s.CreateChat(ctx, "", "Ship")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+
+	task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix the bug"})[0]
+	d, _ := w.start(task.ID)
+	require.NoError(t, w.s.write(ctx, func(q *store.Queries, now int64) error {
+		return notePullRequestLookup(ctx, q, now, d.ID, pr)
+	}))
+	require.NoError(t, w.s.CancelTask(ctx, task.ID))
+
+	other := githost.Repo{Host: "github.com", Path: "kl3inIT/second-bite"}
+	merged := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Repo != other {
+			return githost.Request{}, githost.RequestState{}, githost.ErrNoRequest
+		}
+
+		return githost.Request{Repo: other, Number: 7}, githost.RequestState{
+			Status: githost.RequestMerged, Head: "abc1234", Base: "main", MergeCommit: "c124f20541cda620",
+		}, nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(ctx, merged, true))
+
+	here, err := w.s.MergedCIWaits(ctx, githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+	assert.Empty(t, here, "not a wait of the Run's repository")
+
+	there, err := w.s.MergedCIWaits(ctx, githost.Repo{Host: "github.com", Path: "kl3init/second-bite"})
+	require.NoError(t, err)
+	require.Len(t, there, 1)
+	assert.Equal(t, other, there[0].Repo)
+
+	all, err := w.s.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, there, all)
 }

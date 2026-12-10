@@ -270,7 +270,7 @@ func success(summary string) Outcome {
 
 	return Outcome{Result: Result{
 		Summary:  summary,
-		Evidence: []Evidence{{Kind: "pull_request", Ref: "kl3inIT/second-bite#7"}},
+		Evidence: []Evidence{{Kind: "commit", Ref: "b5abccde5aee"}},
 		Exit:     Exit{Kind: "exited", Code: &code},
 		Usage:    &Usage{Input: 1200, Output: 300, CacheRead: 9000},
 	}}
@@ -806,7 +806,9 @@ func TestRecentExpiriesMakeTheNodeUnavailableWithARunningClaim(t *testing.T) {
 
 	reaped := w.reap()
 	assert.Equal(t, []string{queued.ID}, reaped.Expired)
-	assert.Equal(t, []Escalation{{Kind: EscalationNodeUnavailable, NodeID: w.node.ID}}, reaped.Escalations)
+	assert.Equal(t, []Escalation{{
+		Kind: EscalationNodeUnavailable, NodeID: w.node.ID, Reason: string(UnavailableExpired),
+	}}, reaped.Escalations)
 	node, err := w.s.GetNode(t.Context(), w.node.ID)
 	require.NoError(t, err)
 	assert.NotNil(t, node.UnavailableAt)

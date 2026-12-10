@@ -203,7 +203,7 @@ func TestFailuresMapToTheClosedSetOfCodes(t *testing.T) {
 	h.Set("X-Ratelimit-Reset", "42")
 
 	for status, want := range map[int]listening.Code{
-		401: "need_login", 403: "refused", 404: "not_found", 410: "not_found", 429: "rate_limited",
+		401: "need_login", 403: "refused", 404: "not_found", 410: "broken", 429: "rate_limited",
 		402: "limit_reached", 408: "timeout", 504: "timeout", 500: "broken", 502: "broken",
 	} {
 		f := listening.HTTPFailure(status, h, start)

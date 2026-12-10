@@ -213,31 +213,93 @@ func reviewAfterTask(ctx context.Context, q *store.Queries, now int64, task stor
 		return ReviewStall{}, fmt.Errorf("reading review rounds: %w", err)
 	}
 
-	rounds := 0
 	for _, candidate := range tasks {
 		if !TaskStatus(candidate.Status).terminal() {
 			return ReviewStall{}, nil
 		}
-		if candidate.Status != string(TaskSucceeded) {
-			continue
-		}
-		earlier := review
-		if candidate.ID != task.ID {
-			earlier, err = reviewReport(ctx, q, candidate, candidate.Result.String)
-			if err != nil {
-				return ReviewStall{}, err
-			}
-		}
-		if earlier.Verdict != "unknown" &&
-			strings.EqualFold(earlier.PullRequest, review.PullRequest) {
-			rounds++
-		}
 	}
 
 	review.TaskID = task.ID
-	review.WaitingForOwner = review.Verdict == "incorrect" && rounds >= maxReviewRounds
+	if review.Verdict == "incorrect" {
+		verdicts, err := q.ListReviewVerdicts(ctx, review.PullRequest)
+		if err != nil {
+			return ReviewStall{}, fmt.Errorf("reading the review verdicts of %s: %w", review.PullRequest, err)
+		}
+
+		reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
+		if err != nil {
+			return ReviewStall{}, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+		}
+
+		rounds, err := completedReviewRounds(ctx, q, review.PullRequest, verdicts, reviewers)
+		if err != nil {
+			return ReviewStall{}, err
+		}
+
+		review.WaitingForOwner = len(rounds) >= maxReviewRounds
+	}
 
 	return review, nil
+}
+
+type reviewRound struct {
+	verdict string
+	at      int64
+}
+
+// completedReviewRounds counts the completed review rounds of pr, keyed by (task_id, head_sha) for non-blocked rows
+// in review_verdicts and falling back to task_id for succeeded reviewer Tasks of open Runs with no non-blocked verdict
+// row (headless summaries or pre-review_verdicts history; issues #1891, #2548). Both reviewAfterTask and
+// reviewLimitReached share this count so the Inbox hold and the follower's hold never diverge.
+func completedReviewRounds(ctx context.Context, q *store.Queries, pr string, verdicts []store.ReviewVerdict,
+	reviewers []store.Task,
+) (map[string]reviewRound, error) {
+	rounds := make(map[string]reviewRound, len(verdicts))
+	recorded := make(map[string]bool, len(verdicts))
+
+	for _, v := range verdicts {
+		if v.Verdict == "blocked" {
+			continue
+		}
+
+		recorded[v.TaskID] = true
+		rounds[v.TaskID+"@"+v.HeadSha] = reviewRound{verdict: v.Verdict, at: v.CreatedAt}
+	}
+
+	for _, t := range reviewers {
+		if t.Status != string(TaskSucceeded) || recorded[t.ID] {
+			continue
+		}
+
+		rep, err := reviewReport(ctx, q, t, t.Result.String)
+		if err != nil {
+			return nil, err
+		}
+
+		if !strings.EqualFold(rep.PullRequest, pr) {
+			continue
+		}
+
+		verdict := rep.Verdict
+		if verdict == "unknown" {
+			if word := reviewWord(t.Result.String, "Verdict"); word == "correct" || word == "incorrect" {
+				verdict = word
+			}
+		}
+
+		if verdict == "unknown" {
+			continue
+		}
+
+		at := t.FinishedAt.Int64
+		if !t.FinishedAt.Valid {
+			at = t.UpdatedAt
+		}
+
+		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
+	}
+
+	return rounds, nil
 }
 
 // The coordinator's review reference uses this same recommendation and reply path (issue #1331).
@@ -352,6 +414,12 @@ func reviewHead(text string) string {
 	return head
 }
 
+// ReviewVerdict is the verdict and head a review summary names, as the control plane records them; either is "" when
+// the summary has no readable one. The reviewer eval (evals/reviewer) grades with it.
+func ReviewVerdict(summary string) (verdict, head string) {
+	return reviewWord(summary, "Verdict"), reviewHead(summary)
+}
+
 // sameCommit reports whether two SHAs, either of them abbreviated, name one commit, as git resolves a prefix.
 func sameCommit(a, b string) bool {
 	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
@@ -370,6 +438,9 @@ func recordReviewVerdict(ctx context.Context, q *store.Queries, now int64, taskI
 		TaskID: taskID, PullRequest: pr, HeadSha: head, Verdict: verdict, Now: now,
 	}); err != nil {
 		return fmt.Errorf("recording the review verdict: %w", err)
+	}
+	if err := recordFindings(ctx, q, now, taskID, pr, head, result); err != nil {
+		return err
 	}
 	return queueVerdictStatus(ctx, q, now, taskID, pr, head, verdict)
 }
@@ -392,6 +463,14 @@ func reviewedHead(ctx context.Context, q *store.Queries, nt NewTask) (string, er
 		return "", fmt.Errorf("reading the review verdicts of %s: %w", pr, err)
 	}
 
+	// Every review of the pull request, automatic or made by hand, is given its open findings (issue #2503, row 2).
+	ledger, err := openFindings(ctx, q, pr)
+	if err != nil {
+		return "", err
+	}
+	var open strings.Builder
+	writeOpenFindings(&open, ledger)
+
 	head := reviewHead(nt.Spec)
 	var last *store.ReviewVerdict
 	for i, verdict := range verdicts {
@@ -408,10 +487,10 @@ func reviewedHead(ctx context.Context, q *store.Queries, nt NewTask) (string, er
 		}
 	}
 	if last == nil {
-		return nt.Spec, nil
+		return nt.Spec + open.String(), nil
 	}
 
 	return strings.TrimRight(nt.Spec, "\n") + fmt.Sprintf("\n\n## Reviewed head\nTask %s gave the verdict %s "+
 		"at head %s. Check its findings and review `git diff %s..<head>`, where <head> is the pull request's head "+
-		"now.", last.TaskID, last.Verdict, last.HeadSha, last.HeadSha), nil
+		"now.\n", last.TaskID, last.Verdict, last.HeadSha, last.HeadSha) + open.String(), nil
 }

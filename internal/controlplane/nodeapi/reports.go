@@ -112,6 +112,7 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		// The report's own word that its exit was confirmed counts whatever the hello said (issue #1548).
 		call.ConfirmsExits = call.ConfirmsExits || p.Confirmed
 		call.Checkpoint = checkpointOf(p.Checkpoint)
+		call.Used = usedOf(p.Resources)
 
 		return nil, svc.ReportExited(ctx, call)
 	case nodeproto.ReportStopped:
@@ -120,6 +121,7 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 			return nil, err
 		}
 		call.Checkpoint = checkpointOf(p.Checkpoint)
+		call.Used = usedOf(p.Resources)
 
 		return nil, svc.ReportStopped(ctx, call)
 	case nodeproto.ReportStarted:
@@ -175,6 +177,7 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 			return nil, err
 		}
 		call.Checkpoint = checkpointOf(p.Checkpoint)
+		call.Used = usedOf(p.Resources)
 
 		return nil, svc.ReportFinished(ctx, call, outcomeOf(p))
 	case nodeproto.ReportTurnUsage:
@@ -208,6 +211,17 @@ func checkpointOf(cp *nodeproto.Checkpoint) *orchestration.ReportedCheckpoint {
 		RefName:   cp.Ref,
 		CommitOID: cp.CommitOID,
 		HeadOID:   cp.HeadOID,
+	}
+}
+
+// usedOf is what a worker used, from its end report; nil from a node before issue #2287, or one that read nothing.
+func usedOf(r *nodeproto.Resources) *orchestration.WorkerUsage {
+	if r == nil {
+		return nil
+	}
+
+	return &orchestration.WorkerUsage{
+		MemoryPeakBytes: r.MemoryPeakBytes, CPUUsec: r.CPUUsec, CPUUserUsec: r.CPUUserUsec, CPUSystemUsec: r.CPUSystemUsec,
 	}
 }
 

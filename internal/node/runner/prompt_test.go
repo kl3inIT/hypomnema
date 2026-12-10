@@ -231,26 +231,50 @@ func TestPromptCarriesTheFollowUp(t *testing.T) {
 		"without a repository there is no pull request to update")
 }
 
-// Scenario: the coordinator sends a reviewer a follow-up to review the same
-// head again (references/review.md step 6; issue #1479). A read-only worker
-// reports again and is never told to update the pull request, after Polly's
-// reviewer, which "SURFACES issues; it does not fix them" and "never edits;
-// only the implementer opens a PR" (omnigent
-// examples/polly/skills/cross-review/SKILL.md:49,74-75).
-func TestPromptFollowUpOfAReviewerAsksForAReport(t *testing.T) {
+// Scenario: the coordinator sends a read-only role-routed worker (reviewer, architect, explorer) a follow-up
+// (references/review.md step 6; issues #1479, #1682). Read-only workers report again and are never told to update the
+// pull request, while role-routed implementers and non-role-routed profiles continue updating the pull request.
+func TestPromptFollowUpReadOnlyAndWritableProfiles(t *testing.T) {
 	t.Parallel()
 
-	d := offered()
-	d.Offer.RoleRouted, d.Offer.Profile = true, "reviewer"
-	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
-	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
-	d.Accepted = &nodeproto.Accepted{Epoch: 1, FollowUp: "The author answered: the test is in auth_test.go."}
+	cases := []struct {
+		name       string
+		roleRouted bool
+		profile    string
+		readOnly   bool
+	}{
+		{name: "reviewer", roleRouted: true, profile: "reviewer", readOnly: true},
+		{name: "architect", roleRouted: true, profile: "architect", readOnly: true},
+		{name: "explorer", roleRouted: true, profile: "explorer", readOnly: true},
+		{name: "role-routed implementer", roleRouted: true, profile: "implementer", readOnly: false},
+		{name: "non-role-routed custom profile", roleRouted: false, profile: "custom", readOnly: false},
+	}
 
-	p := Prompt(d)
-	assert.Contains(t, p, "The author answered: the test is in auth_test.go.\n"+
-		"Continue in this worktree and leave it unchanged: do not edit, commit or push. Report through `finish` "+
-		"again.\n")
-	assert.NotContains(t, p, "update the same pull request", "a reviewer never pushes")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			d := offered()
+			d.Offer.RoleRouted, d.Offer.Profile = tc.roleRouted, tc.profile
+			d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
+			d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+			d.Accepted = &nodeproto.Accepted{Epoch: 1, FollowUp: "The author answered: the test is in auth_test.go."}
+
+			p := Prompt(d)
+			if tc.readOnly {
+				assert.Contains(t, p, "The author answered: the test is in auth_test.go.\n"+
+					"Continue in this worktree and leave it unchanged: do not edit, commit or push. "+
+					"Report through `finish` again.\n")
+				assert.NotContains(t, p, "update the same pull request")
+				assert.False(t, canPublish(d.Offer))
+			} else {
+				assert.Contains(t, p, "Continue in this worktree and on this branch; update the same pull request, "+
+					"then call `finish` again.\n")
+				assert.NotContains(t, p, "leave it unchanged: do not edit, commit or push")
+				assert.True(t, canPublish(d.Offer))
+			}
+		})
+	}
 }
 
 // Scenario: a worker ends with a report the coordinator can act on (issue
@@ -482,6 +506,43 @@ func TestPromptOfATaskThatContinuesAnotherBranch(t *testing.T) {
 	assert.Contains(t, p, "`glab ci status --live --branch hyp/tsk_old`")
 }
 
+// Scenario (issue #2278): a fix round continues a contributor's fork branch. The worktree clones the fork, so its
+// origin is the fork; gh commands without -R would act on the fork and open a new pull request there instead of
+// finding the upstream pull request.
+func TestPromptOfAForkContinuationTargetsUpstreamRepo(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/hypomnema", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+	d.Offer.PushRepo = "nhuxuanviet/hypomnema"
+	d.Offer.PushBranch, d.Offer.StartFrom = "hyp/tsk_5h23", "hyp/tsk_5h23"
+
+	p := Prompt(d)
+	for _, want := range []string{
+		"a git worktree of nhuxuanviet/hypomnema on branch hyp/tsk_1, started from hyp/tsk_5h23.",
+		"Find it with `gh pr list -R kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`",
+		"if none is open, open one with `gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`",
+	} {
+		assert.Contains(t, p, want)
+	}
+	assert.NotContains(t, p, "`gh pr list --head ")
+	assert.NotContains(t, p, "`gh pr create --base ")
+
+	d.Offer.RepoHost = "ghe.company.example"
+	p = Prompt(d)
+	assert.Contains(t, p,
+		"`gh pr list -R ghe.company.example/kl3inIT/hypomnema --head hyp/tsk_5h23 --state open`")
+	assert.Contains(t, p,
+		"`gh pr create -R ghe.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_5h23`")
+
+	d.Offer.RepoHost = "github.com"
+	d.Offer.PushRepo = "KL3INIT/hypomnema"
+	p = Prompt(d)
+	assert.Contains(t, p, "`gh pr list --head hyp/tsk_5h23 --state open`")
+	assert.Contains(t, p, "`gh pr create --base main --head hyp/tsk_5h23`")
+}
+
 // Scenario (issue #690, case b): stacked work. The Task starts from its parent's branch and opens its pull request
 // against it, or against the Run's base when the coordinator chose that.
 func TestPromptOfAStackedTask(t *testing.T) {
@@ -561,4 +622,111 @@ func TestPromptCarriesUniversalWorkerRules(t *testing.T) {
 	ro.Offer.RoleRouted, ro.Offer.Profile = true, "reviewer"
 	roPrompt := Prompt(ro)
 	assert.NotContains(t, roPrompt, "Stage only intended files", "write rules are omitted for read-only workers")
+}
+
+// Scenario (issue #2261): every worker (readers and writers alike) gets the safe-delete rule before the task.
+func TestPromptCarriesSafeDeleteRuleForAllWorkers(t *testing.T) {
+	t.Parallel()
+
+	const want = "- Before you delete (`rm -rf`, `find -delete`, `git clean`), make sure the path cannot be empty " +
+		"or `/`: write a fixed path or `\"${VAR:?}\"`, never `$VAR/*` with a variable that may be unset.\n"
+
+	for _, tc := range []struct {
+		name       string
+		roleRouted bool
+		profile    string
+	}{
+		{name: "unrouted implementer", roleRouted: false, profile: "implementer"},
+		{name: "routed implementer", roleRouted: true, profile: "implementer"},
+		{name: "architect", roleRouted: true, profile: "architect"},
+		{name: "explorer", roleRouted: true, profile: "explorer"},
+		{name: "reviewer", roleRouted: true, profile: "reviewer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			d := offered()
+			d.Offer.RoleRouted = tc.roleRouted
+			d.Offer.Profile = tc.profile
+
+			p := Prompt(d)
+			assert.Contains(t, p, want)
+			assert.Equal(t, 1, strings.Count(p, want), "safe-delete rule appears exactly once")
+			assert.Less(t, strings.Index(p, want), strings.Index(p, "Task ("+tc.profile+"):"),
+				"safe-delete rule comes before the task, for the prompt cache")
+		})
+	}
+}
+
+// Scenario (issue #2376): a fork fix round merges the upstream base (not the fork's stale origin/<base>), and GitLab
+// forks pass --target-project to glab mr create and -R to glab mr list.
+func TestPromptForkUpstreamBaseAndGitLabCommands(t *testing.T) {
+	t.Parallel()
+
+	ghFork := offered()
+	ghFork.Offer.RepoKind, ghFork.Offer.RepoHost = "github", "github.com"
+	ghFork.Offer.Repo, ghFork.Offer.Base = "kl3inIT/hypomnema", "main"
+	ghFork.Offer.PushRepo = "nhuxuanviet/hypomnema"
+	ghFork.Offer.StartFrom, ghFork.Offer.PushBranch = "hyp/tsk_fork", "hyp/tsk_fork"
+
+	ghPrompt := Prompt(ghFork)
+	assert.Contains(t, ghPrompt, "git fetch https://github.com/kl3inIT/hypomnema.git main && git merge FETCH_HEAD",
+		"GitHub fork conflict step fetches and merges the upstream base")
+	assert.Contains(t, ghPrompt, "not `origin/main`, which is the fork's")
+	assert.Contains(t, ghPrompt, "gh pr list -R kl3inIT/hypomnema --head hyp/tsk_fork --state open")
+	assert.Contains(t, ghPrompt, "gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_fork")
+
+	glFork := offered()
+	glFork.Offer.RepoKind, glFork.Offer.RepoHost = "gitlab", "gitlab.company.example"
+	glFork.Offer.Repo, glFork.Offer.Base = "team/platform/api", "develop"
+	glFork.Offer.PushRepo = "contrib/api"
+	glFork.Offer.StartFrom, glFork.Offer.PushBranch = "fix/mr-12", "fix/mr-12"
+
+	glPrompt := Prompt(glFork)
+	assert.Contains(t, glPrompt,
+		"git fetch https://gitlab.company.example/team/platform/api.git develop && git merge FETCH_HEAD",
+		"GitLab fork conflict step fetches and merges the upstream base")
+	assert.Contains(t, glPrompt, "glab mr list -R gitlab.company.example/team/platform/api --source-branch fix/mr-12")
+	assert.Contains(t, glPrompt,
+		"glab mr create --target-project team/platform/api --target-branch develop --source-branch fix/mr-12 --yes")
+}
+
+// Scenario (issue #2400): a worker with a model gateway key is told it can call other gateway models with the same key
+// and list them via GET /v1/models; a worker without a gateway key (e.g. agy) is not.
+func TestPromptTellsGatewayWorkerAboutOtherModels(t *testing.T) {
+	t.Parallel()
+
+	const want = "- Other gateway models can be called with the same model gateway key; `GET /v1/models` lists them.\n"
+
+	noKey := offered()
+	assert.NotContains(t, Prompt(noKey), want)
+
+	withKey := offered()
+	withKey.Offer.ModelKey = "hyp_gateway_v1_dispatch"
+	p := Prompt(withKey)
+	assert.Contains(t, p, want)
+	assert.Less(t, strings.Index(p, want), strings.Index(p, "Task (implementer):"),
+		"the gateway models line comes before the task, for the prompt cache")
+}
+
+// Scenario (issue #2516): an implementer is told that a worker or Bot prompt-surface fix starts as an eval case from
+// the real Run with names replaced, and a text change is kept only when that case and the rest pass on every routed
+// model. The line comes once, before the task (for prompt caching), and read-only workers do not receive write rules.
+func TestPromptTurnsPromptFailureIntoEvalCase(t *testing.T) {
+	t.Parallel()
+
+	const want = "- For a worker or Bot prompt-surface fix, start with an eval case from the real Run (names replaced) " +
+		"and keep a text change only when that case and the rest pass on every routed model.\n"
+
+	impl := offered()
+	p := Prompt(impl)
+	assert.Contains(t, p, want)
+	assert.Equal(t, 1, strings.Count(p, want), "eval-case-first rule appears exactly once")
+	assert.Less(t, strings.Index(p, want), strings.Index(p, "Task (implementer):"),
+		"eval-case-first rule comes before the task, for the prompt cache")
+
+	rev := offered()
+	rev.Offer.RoleRouted = true
+	rev.Offer.Profile = "reviewer"
+	assert.NotContains(t, Prompt(rev), want, "read-only workers do not receive write rules")
 }

@@ -93,10 +93,6 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 			d.cleanRunDirs(guarded, &r, keptWorktreeDispatches)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
-				// What the last real trim found, which a heartbeat's recovery clears (issue #1517).
-				d.diskMu.Lock()
-				r.Blocked = d.diskBlocked
-				d.diskMu.Unlock()
 			} else {
 				r.Blocked = d.trimCaches(guarded, &r)
 			}
@@ -113,6 +109,11 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
 	}
 	if r.DryRun {
+		// What the last real trim found, which a heartbeat's recovery clears (issue #1517; also when
+		// requestCleanup or cleanupProtection fails, issue #1693).
+		d.diskMu.Lock()
+		r.Blocked = d.diskBlocked
+		d.diskMu.Unlock()
 		d.countLeftovers(ctx, &r)
 	}
 	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
@@ -122,23 +123,18 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 }
 
 // countLeftovers counts, for a dry run, what the Dispatches the node does not hold live left running (issue #1705, D5).
-// It needs no control plane: a Dispatch is live while the node's state holds it and it has not ended.
+// It needs no control plane: a Dispatch is live while the node's state holds it and it has not ended. Each live check
+// queries state.db directly via d.Live rather than a pre-scan snapshot so a Dispatch that starts during the scan is
+// seen as live (issue #1756).
 func (d *Daemon) countLeftovers(ctx context.Context, r *CleanupReport) {
 	if d.cfg.Maintenance.Leftovers == nil || ctx.Err() != nil {
 		return
 	}
-	held, err := d.db.List(ctx)
-	if err != nil {
+	if _, err := d.db.List(ctx); err != nil {
 		r.notLookedAt(ClassLeftovers, "the node's state could not be read")
 		return
 	}
-	live := map[string]bool{}
-	for _, h := range held {
-		if h.State != statedb.StateEnded {
-			live[h.ID] = true
-		}
-	}
-	count := d.cfg.Maintenance.Leftovers(ctx, func(id string) bool { return live[id] })
+	count := d.cfg.Maintenance.Leftovers(ctx, func(id string) bool { return d.Live(ctx, id) })
 	r.Leftovers = &count
 }
 
@@ -277,7 +273,7 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		}
 		_, bytes := diskguard.TreeSize(ctx, tree.Path)
 		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
-		d.outcome(ctx, r, ClassWorktree, id, tree.Path, bytes, err)
+		d.outcome(ctx, r, ClassWorktree, id, bytes, err)
 		if err != nil || r.DryRun {
 			keepDispatches(kept, tree.Dispatches)
 			continue
@@ -403,7 +399,7 @@ func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
 			continue
 		}
 		_, bytes := diskguard.TreeSize(ctx, path)
-		d.outcome(ctx, r, ClassDispatchTemp, id, path, bytes, d.cfg.Maintenance.CleanTemp(ctx, id))
+		d.outcome(ctx, r, ClassDispatchTemp, id, bytes, d.cfg.Maintenance.CleanTemp(ctx, id))
 	}
 }
 

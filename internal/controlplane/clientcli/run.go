@@ -162,7 +162,8 @@ func runCommands() []command {
 			summary: "create a Run with one Task and follow it until the Task ends; from a bot's chat, a Run that goes " +
 				"to another bot's chat (routed_by) takes no Task from this one: use runs create and hand it off",
 			flags: func(fs *flag.FlagSet) {
-				fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
+				fs.String("repo", "", "repository the work happens in: a registered name, its URL, or owner/name (without "+
+					"a host, resolved from --use, registered repositories, or the bot's git host connections)")
 				fs.String("base", "", "branch the worktree starts from (default main)")
 				fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
 					"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+

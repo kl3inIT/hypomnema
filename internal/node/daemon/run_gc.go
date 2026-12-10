@@ -143,7 +143,7 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport, keptWorktre
 			return
 		}
 		err := d.cfg.Maintenance.CleanRunDir(ctx, c.id)
-		d.outcome(ctx, r, ClassDispatchRun, c.id, c.path, c.bytes, err)
+		d.outcome(ctx, r, ClassDispatchRun, c.id, c.bytes, err)
 	}
 }
 

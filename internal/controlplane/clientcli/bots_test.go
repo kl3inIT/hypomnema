@@ -1,9 +1,14 @@
 package clientcli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +38,7 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 	require.Len(t, bots.Data, 1)
 	assert.Equal(t, "coordinator", bots.Data[0].Name)
 
-	out, err := w.cmdIn(t, "You answer questions about VMAP.\n", "bots", "set", "vmap", "--persona-file", "-")
+	out, err := w.cmdIn(t, "You answer questions about VMAP.\n", "bots", "set", "vmap", "--instructions-file", "-")
 	require.NoError(t, err)
 	assert.Contains(t, out, "vmap\tpi's default model\tmemory 0/2200")
 
@@ -100,6 +105,16 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 	assert.Regexp(t, `Your notes, read when their subject comes up:\n\n`+
 		`- /memories/dashboard\.md \(19B, \d{4}-\d{2}-\d{2}\)\n`, out)
 
+	// --json prints what the prompt is rendered from, so an eval renders the live Bot with its own checkout's code
+	// (issue #945).
+	raw, err := pi.cmd(t, "bots", "prompt", "--json", "vmap")
+	require.NoError(t, err)
+
+	var in BotPromptInput
+	require.NoError(t, json.Unmarshal([]byte(raw), &in))
+	assert.Equal(t, "You answer questions about VMAP.", in.Instructions)
+	assert.Equal(t, out, FormatBotPrompt(in), "the JSON renders to the text")
+
 	out, err = pi.cmd(t, "bots", "prompt", "--group", "vmap")
 	require.NoError(t, err)
 	assert.Contains(t, out, "You answer questions about VMAP.\n\n## Conversation")
@@ -107,6 +122,8 @@ func TestBotsAndTheirMemoryFromTheCLI(t *testing.T) {
 	assert.Contains(t, out, "the message to answer follows [Current message - respond to this]",
 		"a group's chat is told what its context markers mean (issue #2153)")
 	assert.Contains(t, out, "## Who is speaking", "a group's chat is told who may instruct the Bot")
+	assert.Contains(t, out, `[Replying to <who>: "<text>"]`,
+		"a Bot is told that quoted replies are context, not new instructions")
 	assert.NotContains(t, out, "Linh", "a group's chat is not given the memory")
 
 	_, err = pi.cmd(t, "bots", "set", "vmap", "--effort", "low")
@@ -306,7 +323,7 @@ func TestABotsPromptOpensWithItsToolGuidance(t *testing.T) {
 		{"quiet", "You say little.", ""},
 	}
 	for _, bot := range bots {
-		_, err := w.cmdIn(t, bot.persona+"\n", "bots", "set", bot.name, "--persona-file", "-")
+		_, err := w.cmdIn(t, bot.persona+"\n", "bots", "set", bot.name, "--instructions-file", "-")
 		require.NoError(t, err)
 	}
 
@@ -332,5 +349,117 @@ func TestABotsPromptOpensWithItsToolGuidance(t *testing.T) {
 				assert.Equal(t, 1, strings.Count(out, rule))
 			})
 		}
+	}
+}
+
+// Scenario: issue #2250. A Bot asks no Bot by default; the owner lists the Bots it may ask by name, which are kept as
+// ids, or lifts the limit with --all-bots. The Bot's prompt names them, and says nothing when there are none.
+func TestABotsPeersAreSetFromTheCLI(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	out, err := w.cmd(t, "bots", "set", "vmap")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: none\n")
+
+	out, err = w.cmd(t, "bots", "prompt", "vmap")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "## Bots you may ask")
+
+	var other openapi.Bot
+	w.jsonCmd(t, &other, "", "bots", "set", "reader")
+
+	var set openapi.Bot
+	w.jsonCmd(t, &set, "", "bots", "set", "vmap", "--bots", "reader")
+	assert.Equal(t, openapi.AllowList{Limited: true, Names: []string{other.Id}}, set.Bots)
+
+	out, err = w.cmd(t, "bots", "prompt", "vmap")
+	require.NoError(t, err)
+	assert.Contains(t, out,
+		"## Bots you may ask\n\nThe owner lets you ask these Bots when the `ask_bot` tool is available: reader.")
+
+	_, err = w.cmd(t, "bots", "set", "vmap", "--bots", "nobody")
+	require.Error(t, err)
+
+	out, err = w.cmd(t, "bots", "set", "vmap", "--effort", "high")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: reader\n", "a flag left out keeps the list, by name")
+
+	out, err = w.cmd(t, "bots", "set", "vmap", "--all-bots")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: every other bot\n")
+
+	out, err = w.cmd(t, "bots", "set", "vmap", "--bots", "")
+	require.NoError(t, err)
+	assert.Contains(t, out, "bots: none\n")
+}
+
+// Review of PR #2251: printBot fetches Bot names only when the peer list names specific Bots, not when it is none or
+// every other Bot.
+func TestPrintBotSkipsListBotsWhenNoNamedPeers(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		bots      openapi.AllowList
+		wantLine  string
+		wantCalls int32
+	}{
+		{
+			name:      "none",
+			bots:      openapi.AllowList{Limited: true, Names: []string{}},
+			wantLine:  "bots: none\n",
+			wantCalls: 0,
+		},
+		{
+			name:      "every other bot",
+			bots:      openapi.AllowList{Limited: false, Names: []string{}},
+			wantLine:  "bots: every other bot\n",
+			wantCalls: 0,
+		},
+		{
+			name:      "named peers",
+			bots:      openapi.AllowList{Limited: true, Names: []string{"bot_reader"}},
+			wantLine:  "bots: reader\n",
+			wantCalls: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var listCalls atomic.Int32
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/bots" {
+					listCalls.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(openapi.BotList{
+						Data: []openapi.Bot{{Id: "bot_reader", Name: "reader"}},
+					})
+
+					return
+				}
+
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			api, err := openapi.NewClientWithResponses(srv.URL)
+			require.NoError(t, err)
+
+			var out bytes.Buffer
+			printBot(t.Context(), &env{out: &out, api: api}, &openapi.Bot{
+				Id:   "bot_vmap",
+				Name: "vmap",
+				Bots: tc.bots,
+			})
+
+			assert.Contains(t, out.String(), tc.wantLine)
+			assert.Equal(t, tc.wantCalls, listCalls.Load())
+		})
 	}
 }

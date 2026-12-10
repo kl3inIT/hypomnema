@@ -12,8 +12,6 @@ GOOSE_OFFLINE_BUILD_TAGS := no_clickhouse,no_libsql,no_mssql,no_mysql,no_postgre
 GOOSE = GOFLAGS='-tags=$(GOOSE_OFFLINE_BUILD_TAGS)' $(GO) tool -modfile=$(GOOSE_TOOL_MOD) github.com/pressly/goose/v3/cmd/goose
 OPENAPI_GEN := internal/controlplane/clientapi/openapi
 MIGRATIONS := internal/controlplane/orchestration/migrations
-SQLC_OUT := internal/controlplane/orchestration/internal/store internal/controlplane/vault/internal/store \
-	internal/controlplane/modelgateway/internal/store internal/controlplane/videos/internal/store
 MODULE := github.com/kl3inIT/hypomnema
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X $(MODULE)/internal/shared/platform.Version=$(VERSION)
@@ -22,7 +20,8 @@ BINARIES := hypomnema hypomnema-node
 .PHONY: help verify verify-static fmt-check tidy-check lint deps-check cross-build-check sqlc-generate sqlc-check migration-check \
 	migration-create migration-fix goose-version-check \
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
-	web-api-check web-build web-e2e release-node release-controlplane web-doctor \
+	web-api-check swift-api-generate swift-api-check swift-format swift-lint web-build web-e2e release-node release-controlplane web-doctor \
+	macos-node \
 	zalo-bridge-install zalo-bridge-check zalo-bridge-build pi-extension-check catalogs-generate
 
 help: ## List the targets
@@ -82,8 +81,11 @@ sqlc-generate: ## Regenerate the typed queries from the migrations and queries
 
 sqlc-check: ## Fail when the generated queries are not what sqlc would generate
 	$(SQLC) generate
-	@git diff --exit-code -- $(SQLC_OUT)
-	@test -z "$$(git status --porcelain -- $(SQLC_OUT))" || \
+	@set -e; \
+	out="$$(awk '/^[[:space:]]*out:[[:space:]]*/ { sub(/^[[:space:]]*out:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$$/, ""); gsub(/^["'\'']|["'\'']$$/, ""); if (length) print }' sqlc.yaml)"; \
+	test -n "$$out" || { echo 'no sqlc outputs found in sqlc.yaml'; exit 1; }; \
+	git diff --exit-code -- $$out; \
+	test -z "$$(git status --porcelain -- $$out)" || \
 		{ echo 'sqlc generated files that are not committed'; exit 1; }
 
 openapi-generate: ## Regenerate the client API's types, server and client from api/openapi.yaml
@@ -173,6 +175,19 @@ RELEASE_REPO ?= kl3inIT/hypomnema
 release-node: ## Build the node for every platform into dist/, with the manifests the install script reads
 	sh deploy/release/release-node.sh "$(VERSION)" "$(RELEASE_REPO)" "$(LDFLAGS)"
 
+# The node the Mac app carries (issue #2363): darwin-arm64 and darwin-amd64 built as release-node.sh builds them, in one
+# universal binary that the app's build copies into its bundle (apps/macos/project.yml). lipo comes with Xcode.
+MACOS_NODE := apps/macos/build/hypomnema-node
+
+macos-node: ## Build the node the Mac app carries, as one universal binary (on a Mac)
+	@mkdir -p apps/macos/build
+	@for arch in arm64 amd64; do \
+		GOOS=darwin GOARCH=$$arch CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" \
+			-o $(MACOS_NODE)-$$arch ./cmd/hypomnema-node || exit 1; \
+	done
+	lipo -create -output $(MACOS_NODE) $(MACOS_NODE)-arm64 $(MACOS_NODE)-amd64
+	rm -f $(MACOS_NODE)-arm64 $(MACOS_NODE)-amd64
+
 release-controlplane: ## Build the control plane for Linux into dist/, with the manifests `hypomnema update` reads
 	sh deploy/release/release-controlplane.sh "$(VERSION)" "$(RELEASE_REPO)" "$(LDFLAGS)"
 
@@ -192,6 +207,31 @@ web-api-check: ## Fail when the web client's generated API client is not what th
 	$(WEB) generate:api
 	@git diff --exit-code -- web/src/api/generated
 	@test -z "$$(git status --porcelain -- web/src/api/generated)" || 		{ echo 'the web API client has generated files that are not committed'; exit 1; }
+
+SWIFT_API_GEN := apps/shared/HypomnemaKit/Sources/HypomnemaAPI/Generated
+
+swift-api-generate: ## Regenerate the Swift apps' Client API client from api/openapi.yaml (needs Swift 6.2)
+	swift run --package-path apps/shared/tools swift-openapi-generator generate \
+		--config apps/shared/HypomnemaKit/openapi-generator-config.yaml --output-directory $(SWIFT_API_GEN) \
+		api/openapi.yaml
+	python3 apps/shared/tools/normalize-generated-imports.py $(SWIFT_API_GEN)
+
+# As web-api-check, for the Swift apps' generated client; it runs in the Mac app job, which has Swift.
+swift-api-check: swift-api-generate ## Fail when the Swift apps' generated API client is not what the contract generates
+	@git diff --exit-code -- $(SWIFT_API_GEN)
+	@test -z "$$(git status --porcelain -- $(SWIFT_API_GEN))" || \
+		{ echo 'the Swift API client has generated files that are not committed'; exit 1; }
+
+# Every hand-written Swift file; the generated client is left as its generator writes it. swift-format comes with the
+# Swift toolchain and reads apps/.swift-format.
+SWIFT_SOURCES := apps/macos apps/shared/HypomnemaKit/Package.swift apps/shared/HypomnemaKit/Sources/HypomnemaKit \
+	apps/shared/HypomnemaKit/Tests apps/shared/tools
+
+swift-format: ## Format the Swift apps' code in place
+	swift format format --in-place --recursive $(SWIFT_SOURCES)
+
+swift-lint: ## Fail when the Swift apps' code is not formatted or breaks swift-format's lint rules
+	swift format lint --strict --recursive $(SWIFT_SOURCES)
 
 web-build: ## Build the web client into web/dist
 	$(WEB) build

@@ -9,6 +9,58 @@ import (
 	"context"
 )
 
+const anotherTaskOwnsBranchOrCommit = `-- name: AnotherTaskOwnsBranchOrCommit :one
+SELECT EXISTS (
+    SELECT 1 FROM tasks t
+    JOIN runs r ON r.id = t.run_id
+    WHERE t.id <> ?1
+      AND CAST(?2 AS TEXT) <> ''
+      AND t.push_branch = CAST(?2 AS TEXT)
+      AND (t.run_id = ?3 OR (r.status = 'open' AND lower(coalesce(r.repo_host, '')) = lower(CAST(?4 AS TEXT))))
+    UNION ALL
+    SELECT 1 FROM dispatch_effects e
+    JOIN dispatches d ON d.id = e.dispatch_id
+    JOIN tasks t ON t.id = d.task_id
+    JOIN runs r ON r.id = t.run_id
+    WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.payload IS NOT NULL
+      AND CAST(?2 AS TEXT) <> '' AND e.ref = CAST(?2 AS TEXT)
+      AND t.id <> ?1
+      AND (t.run_id = ?3 OR (r.status = 'open' AND lower(coalesce(r.repo_host, '')) = lower(CAST(?4 AS TEXT))))
+    UNION ALL
+    SELECT 1 FROM dispatch_effects e
+    JOIN dispatches d ON d.id = e.dispatch_id
+    JOIN tasks t ON t.id = d.task_id
+    JOIN runs r ON r.id = t.run_id
+    WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.payload = CAST(?5 AS TEXT)
+      AND CAST(?5 AS TEXT) <> ''
+      AND t.id <> ?1
+      AND (t.run_id = ?3 OR lower(coalesce(r.repo_host, '')) = lower(CAST(?4 AS TEXT)))
+)
+`
+
+type AnotherTaskOwnsBranchOrCommitParams struct {
+	TaskID   string
+	Branch   string
+	RunID    string
+	RepoHost string
+	Sha      string
+}
+
+// Whether another Task owns branch (as its push branch or a completed git_push effect in this Run or an open Run on
+// the same host) or commit sha (as a completed git_push effect on the same host) (issue #2347).
+func (q *Queries) AnotherTaskOwnsBranchOrCommit(ctx context.Context, arg AnotherTaskOwnsBranchOrCommitParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, anotherTaskOwnsBranchOrCommit,
+		arg.TaskID,
+		arg.Branch,
+		arg.RunID,
+		arg.RepoHost,
+		arg.Sha,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getDispatchCheckpoint = `-- name: GetDispatchCheckpoint :one
 SELECT id, task_id, dispatch_id, phase, ref_name, commit_oid, head_oid, status, created_at FROM dispatch_checkpoints
 WHERE id = ?1

@@ -237,6 +237,8 @@ func TestOnlyAUsageLimitAndItsOwnWaitsEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, ended.Tasks, "the first account free at another time is another's")
 		assert.Equal(t, other, *w.task(task.ID).NotBefore)
+		assert.Empty(t, w.coolingRows(), "an account serving the model is usable again, whatever the wait's time "+
+			"(issue #2401)")
 	})
 }
 
@@ -263,4 +265,154 @@ func TestCooldownRevisionMigrationKeepsCooldowns(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT until, code FROM account_cooldowns").Scan(&until, &code))
 	assert.Equal(t, int64(5), until)
 	assert.Equal(t, "usage_limit", code)
+}
+
+// Scenario (issue #2401, row 1, seen on zm on 2026-12-08): the gateway wrote that its Codex model rests on every
+// account until two days from now, and a chain Task waits on it. Then a Codex account reads as usable again (every
+// window below 100 %) with no cooldown of its own to end, as a weekly quota that came back early: the wait is gone for
+// the next pick, which places the Task on the same entry. A reading older than the wait, an account still resting for
+// another cause, and a model the account does not serve end nothing.
+func TestAnAccountReadUsableAgainEndsTheModelsWait(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*world, Task) {
+		t.Helper()
+		w := roleWorld(t)
+		w.gatewayCooling("/v1/messages", claudeModel, t0.Add(60*time.Hour))
+		task := w.waitOnTheGateway(NewTask{Ref: "role", Kind: "narrow", Spec: "work"}, "/v1/responses", codexModel,
+			t0.Add(50*time.Hour))
+		w.alive(w.node)
+		require.Empty(t, w.schedule().Created, "every account rests")
+		return w, task
+	}
+
+	t.Run("usable again", func(t *testing.T) {
+		t.Parallel()
+		w, task := setup(t)
+		w.advance(time.Minute)
+
+		ended, err := w.s.AccountUsableAgain(t.Context(), "codex", codexRef, w.clock.Now(), servesCodex)
+		require.NoError(t, err)
+		assert.Equal(t, []string{codexModel}, ended.Models)
+		assert.Equal(t, map[string]int64{"/v1/messages " + claudeModel: t0.Add(60 * time.Hour).UnixMilli()},
+			w.coolingRows(), "another provider's wait stays")
+
+		w.alive(w.node)
+		created := w.schedule().Created
+		require.Len(t, created, 1, "the wait is gone for the next pick")
+		d := w.dispatchOf(created[0])
+		assert.Equal(t, task.ID, d.TaskID)
+		assert.Equal(t, codexModel, d.Model, "the same entry, not a backup")
+	})
+
+	// The model answered a request: the gateway ended its wait (EndModelCooling) and says which account served it. The
+	// Task held by the same wait goes on with the next pick, not at the old reset.
+	t.Run("the model answered", func(t *testing.T) {
+		t.Parallel()
+		w, task := setup(t)
+		w.advance(time.Minute)
+		_, err := w.db.ExecContext(t.Context(), `DELETE FROM gateway_model_cooling WHERE model = ?`, codexModel)
+		require.NoError(t, err)
+
+		require.NoError(t, w.s.AccountServed(t.Context(), codexRef))
+
+		w.alive(w.node)
+		created := w.schedule().Created
+		require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+		assert.Equal(t, task.ID, w.dispatchOf(created[0]).TaskID)
+	})
+
+	// The model's wait ended already, and a reading then shows an account usable: the Task its wait held goes on.
+	t.Run("usable after the wait ended", func(t *testing.T) {
+		t.Parallel()
+		w, task := setup(t)
+		w.advance(time.Minute)
+		_, err := w.db.ExecContext(t.Context(), `DELETE FROM gateway_model_cooling WHERE model = ?`, codexModel)
+		require.NoError(t, err)
+
+		ended, err := w.s.AccountUsableAgain(t.Context(), "codex", codexRef, w.clock.Now(), servesCodex)
+		require.NoError(t, err)
+		assert.Equal(t, []string{task.ID}, ended.Tasks)
+
+		w.alive(w.node)
+		created := w.schedule().Created
+		require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+		assert.Equal(t, task.ID, w.dispatchOf(created[0]).TaskID)
+	})
+
+	t.Run("nothing ends", func(t *testing.T) {
+		t.Parallel()
+		w, _ := setup(t)
+		ctx := t.Context()
+		older := w.clock.Now().Add(-time.Minute)
+		w.advance(time.Minute)
+
+		ended, err := w.s.AccountUsableAgain(ctx, "codex", codexRef, older, servesCodex)
+		require.NoError(t, err)
+		assert.Empty(t, ended.Models, "a reading from before the wait says nothing of it")
+
+		ended, err = w.s.AccountUsableAgain(ctx, "codex", codexRef, w.clock.Now(), func(string) bool { return false })
+		require.NoError(t, err)
+		assert.Empty(t, ended.Models, "another account's model")
+
+		require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, w.clock.Now().Add(time.Hour), CoolingAuth, "refused"))
+		ended, err = w.s.AccountUsableAgain(ctx, "codex", codexRef, w.clock.Now(), servesCodex)
+		require.NoError(t, err)
+		assert.Empty(t, ended.Models, "an account resting for another cause is not usable")
+		assert.Len(t, w.coolingRows(), 2)
+	})
+}
+
+// Scenario (issue #2433): a manually disabled account cannot serve models, so ending its own usage_limit cooldown
+// must not clear gateway_model_cooling or release Tasks held on the gateway.
+func TestDisabledAccountEndUsageCooldownKeepsModelWait(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	until := t0.Add(3 * time.Hour)
+
+	task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "narrow", Runtime: "codex", Spec: "work"},
+		"/v1/responses", codexModel, until)
+	require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, until, CoolingUsageLimit, "used up"))
+	require.NoError(t, w.s.DisableAccount(ctx, codexRef))
+
+	seen, cooling, err := w.s.AccountCooldown(ctx, "codex", codexRef)
+	require.NoError(t, err)
+	require.True(t, cooling)
+
+	ended, err := w.s.EndUsageCooldown(ctx, seen, servesCodex)
+	require.NoError(t, err)
+	assert.Empty(t, ended.Models, "a disabled account must not clear model-wide waits")
+	assert.Empty(t, ended.Tasks, "a disabled account must not release waiting tasks")
+	assert.Equal(t, map[string]int64{"/v1/responses " + codexModel: until.UnixMilli()}, w.coolingRows())
+	require.NotNil(t, w.task(task.ID).NotBefore)
+	assert.Equal(t, until, *w.task(task.ID).NotBefore)
+}
+
+// Scenario (issue #2433): turning a banned account back on clears its 24h auth rest so it can serve right away,
+// while leaving any usage_limit rest on another account intact.
+func TestEnableAccountClearsAuthCooldownOnly(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+
+	banned, err := w.s.AddAccount(ctx, "agy", "banned@example.com")
+	require.NoError(t, err)
+	require.NoError(t, w.s.CoolAccount(ctx, "agy", banned.ID, t0.Add(24*time.Hour), CoolingAuth, "banned"))
+	require.NoError(t, w.s.DisableAccount(ctx, banned.ID))
+
+	limited, err := w.s.AddAccount(ctx, "codex", "limited@example.com")
+	require.NoError(t, err)
+	require.NoError(t, w.s.CoolAccount(ctx, "codex", limited.ID, t0.Add(3*time.Hour), CoolingUsageLimit, "used up"))
+	require.NoError(t, w.s.DisableAccount(ctx, limited.ID))
+
+	require.NoError(t, w.s.EnableAccount(ctx, banned.ID))
+	_, cooling, err := w.s.AccountCooldown(ctx, "agy", banned.ID)
+	require.NoError(t, err)
+	assert.False(t, cooling, "re-enabling clears the auth cooldown")
+
+	require.NoError(t, w.s.EnableAccount(ctx, limited.ID))
+	_, cooling, err = w.s.AccountCooldown(ctx, "codex", limited.ID)
+	require.NoError(t, err)
+	assert.True(t, cooling, "re-enabling keeps a non-auth cooldown")
 }

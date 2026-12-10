@@ -71,8 +71,20 @@ func TestEachKindOfHostHasItsOwnWays(t *testing.T) {
 	repo := Repo{GitHubHost, "kl3inIT/hypomnema"}
 	assert.Equal(t, "https://github.com/kl3inIT/hypomnema.git", gh.CloneURL(repo))
 	assert.Equal(t, "gh pr create --base main --head hyp/tsk_1", gh.OpenCommand("main", "hyp/tsk_1"))
+	assert.Equal(t, "gh pr create --base main --head fork-owner:hyp/tsk_1",
+		gh.OpenCommand("main", "fork-owner:hyp/tsk_1"))
 	assert.Equal(t, `gh pr create --base 'release/$next' --head 'team'"'"'s/feature'`,
 		gh.OpenCommand("release/$next", "team's/feature"))
+	assert.Equal(t, "gh pr create -R kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_1",
+		gh.OpenForkCommand(repo, "nhuxuanviet/hypomnema", "main", "hyp/tsk_1"))
+	ghe := Repo{"github.company.example", "kl3inIT/hypomnema"}
+	assert.Equal(t, "gh pr create -R github.company.example/kl3inIT/hypomnema --base main --head nhuxuanviet:hyp/tsk_1",
+		gh.OpenForkCommand(ghe, "nhuxuanviet/hypomnema", "main", "hyp/tsk_1"))
+	assert.Equal(t, "gh pr list --head hyp/tsk_1 --state open", gh.ListCommand(repo, false, "hyp/tsk_1"))
+	assert.Equal(t, "gh pr list -R kl3inIT/hypomnema --head hyp/tsk_1 --state open",
+		gh.ListCommand(repo, true, "hyp/tsk_1"))
+	assert.Equal(t, "gh pr list -R github.company.example/kl3inIT/hypomnema --head hyp/tsk_1 --state open",
+		gh.ListCommand(ghe, true, "hyp/tsk_1"))
 	assert.Equal(t, "https://github.com/kl3inIT/hypomnema/pull/78", gh.RequestURL(repo, 78))
 
 	gl, ok := For(GitLab)
@@ -84,6 +96,15 @@ func TestEachKindOfHostHasItsOwnWays(t *testing.T) {
 		gl.OpenCommand("develop", "hyp/tsk_1"))
 	assert.Equal(t, `glab mr create --target-branch 'release/$next' --source-branch 'team'"'"'s/feature' --yes`,
 		gl.OpenCommand("release/$next", "team's/feature"))
+	assert.Equal(t,
+		"glab mr create --target-project team/platform/api --target-branch develop --source-branch hyp/tsk_1 --yes",
+		gl.OpenForkCommand(own, "contrib/api", "develop", "hyp/tsk_1"))
+	assert.Equal(t, "glab mr list --source-branch hyp/tsk_1", gl.ListCommand(own, false, "hyp/tsk_1"))
+	assert.Equal(t, "glab mr list -R gitlab.company.example/team/platform/api --source-branch hyp/tsk_1",
+		gl.ListCommand(own, true, "hyp/tsk_1"))
+	glPublic := Repo{GitLabHost, "group/sub/project"}
+	assert.Equal(t, "glab mr list -R group/sub/project --source-branch hyp/tsk_1",
+		gl.ListCommand(glPublic, true, "hyp/tsk_1"))
 	assert.Equal(t, "https://gitlab.company.example/team/platform/api/-/merge_requests/12", gl.RequestURL(own, 12))
 
 	_, ok = For("bitbucket")

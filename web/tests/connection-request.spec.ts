@@ -40,6 +40,7 @@ const bot = (id: string, position: number, more: object = {}) => ({
   tools_off: [],
   connections: { limited: false, names: [] },
   workers: { limited: false, names: [] },
+  bots: { limited: true, names: [] },
   scopes: {},
   created_at: ago(86400),
   updated_at: ago(86400),

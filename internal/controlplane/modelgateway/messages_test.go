@@ -39,7 +39,7 @@ func (g chatGateway) send(t *testing.T, path, body string, headers ...string) (i
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
 	for i := 0; i+1 < len(headers); i += 2 {
-		req.Header.Set(headers[i], headers[i+1])
+		req.Header.Add(headers[i], headers[i+1])
 	}
 
 	rec := httptest.NewRecorder()

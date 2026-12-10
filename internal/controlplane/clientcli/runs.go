@@ -412,6 +412,8 @@ func waitingCode(code string) string {
 		return "it asks for more CPU or memory than any node that can run it has to give"
 	case "nodes_low_memory":
 		return "every node that can run it is low on memory"
+	case "nodes_busy":
+		return "every node that can run it is under heavy load by what it measured"
 	case "nodes_low_disk":
 		return "no suitable node has enough measured free disk space"
 	case "accounts_cooling":
@@ -428,6 +430,8 @@ func waitingCode(code string) string {
 		return "no node reaches " + arg
 	case "no_node_has_tool":
 		return "no node has " + arg + " installed"
+	case "named_node_offline":
+		return "node " + arg + ", the only one it runs on, is offline"
 	}
 
 	return code
@@ -447,7 +451,8 @@ func runsCommands() []command {
 		{
 			name: "runs create", args: "[objective]", max: -1, summary: "create a Run with a chat to continue it",
 			flags: func(fs *flag.FlagSet) {
-				fs.String("repo", "", "repository the work happens in: a registered name, owner/name, or its URL")
+				fs.String("repo", "", "repository the work happens in: a registered name, its URL, or owner/name (without "+
+					"a host, resolved from --use, registered repositories, or the bot's git host connections)")
 				fs.String("base", "", "branch the worktrees start from (default main)")
 				fs.String("chat", "", "the chat to wake, kept whatever bot owns the repository (default: in a bot's "+
 					"chat, that chat when its bot owns the repository, or owns none and no bot owns it; else the main "+

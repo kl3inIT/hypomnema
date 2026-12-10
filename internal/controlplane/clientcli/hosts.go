@@ -281,8 +281,9 @@ func reposList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				bot = cmp.Or(bots[id], id)
 			}
 
-			e.printf("%s\t%s\t%s\t%s\t%s\tbot: %s\n", r.Name, githost.Repo{Host: r.Host, Path: r.Path}.String(),
-				val(r.Base), val(r.Connection), val(r.SshUrl), bot)
+			e.printf("%s\t%s\t%s\t%s\t%s\tbot: %s\treview status: %s\tmerge outside on correct: %s\n", r.Name,
+				githost.Repo{Host: r.Host, Path: r.Path}.String(), val(r.Base), val(r.Connection), val(r.SshUrl),
+				bot, onOff(r.ReviewStatus), onOff(r.MergeOutsideOnCorrect))
 		}
 	})
 }
@@ -306,9 +307,19 @@ func reposAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
+	reviewStatus, err := optionalOnOff(fs, "review-status")
+	if err != nil {
+		return err
+	}
+
+	mergeOutside, err := optionalOnOff(fs, "merge-outside-on-correct")
+	if err != nil {
+		return err
+	}
+
 	resp, err := e.api.PutRepoWithResponse(ctx, name, openapi.NewRepo{
 		Repo: repo, Base: optional(fs, "base"), Connection: optional(fs, "connection"), SshUrl: optional(fs, "ssh-url"),
-		SshHostKey: hostKey,
+		SshHostKey: hostKey, ReviewStatus: reviewStatus, MergeOutsideOnCorrect: mergeOutside,
 	})
 	if err != nil {
 		return fmt.Errorf("registering repository %s: %w", name, err)
@@ -392,8 +403,11 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	r := list.JSON200.Data[i]
 	body := openapi.NewRepo{
 		Repo: githost.Repo{Host: r.Host, Path: r.Path}.String(), Base: r.Base, Connection: r.Connection,
-		SshUrl: r.SshUrl, SshHostKey: r.SshHostKey,
+		SshUrl: r.SshUrl, SshHostKey: r.SshHostKey, ReviewStatus: new(r.ReviewStatus),
+		MergeOutsideOnCorrect: new(r.MergeOutsideOnCorrect),
 	}
+
+	var flagErr error
 
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -406,8 +420,25 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			if body.SshUrl = optional(fs, "ssh-url"); body.SshUrl == nil {
 				body.SshHostKey = nil
 			}
+		case "review-status", "merge-outside-on-correct":
+			v, err := optionalOnOff(fs, f.Name)
+			if err != nil || v == nil {
+				flagErr = fmt.Errorf("--%s takes on or off", f.Name)
+
+				return
+			}
+
+			if f.Name == "review-status" {
+				body.ReviewStatus = v
+			} else {
+				body.MergeOutsideOnCorrect = v
+			}
 		}
 	})
+
+	if flagErr != nil {
+		return flagErr
+	}
 
 	if hostKey, err := sshHostKey(e, fs); err != nil {
 		return err
@@ -432,10 +463,33 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			over = "over SSH from " + *changed.SshUrl
 		}
 
-		e.printf("repository %s is %s, cloned %s\n", changed.Name,
-			githost.Repo{Host: changed.Host, Path: changed.Path}.String(), over)
+		e.printf("repository %s is %s, cloned %s, review status %s, merge outside on correct %s\n", changed.Name,
+			githost.Repo{Host: changed.Host, Path: changed.Path}.String(), over, onOff(changed.ReviewStatus),
+			onOff(changed.MergeOutsideOnCorrect))
 		printHostKeys(e, changed.SshHostKey)
 	})
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+
+	return "off"
+}
+
+func optionalOnOff(fs *flag.FlagSet, name string) (*bool, error) {
+	v := str(fs, name)
+	switch v {
+	case "":
+		return nil, nil //nolint:nilnil // Flag omitted: let the server choose its default.
+	case "on":
+		return new(true), nil
+	case "off":
+		return new(false), nil
+	default:
+		return nil, fmt.Errorf("--%s takes on or off", name)
+	}
 }
 
 // gitSSHKey prints the public key nodes clone over SSH with (issue #625),
@@ -547,6 +601,11 @@ func reposCommands() []command {
 					"shows, such as ssh://git@host:222/group/name.git")
 				fs.String("ssh-host-key-file", "", "with --ssh-url: the SSH host's keys as `ssh-keyscan -p <port> <host>` "+
 					"prints them, in a file or - for standard input; check the fingerprints it prints")
+				fs.String("review-status", "", "on or off: post the review commit status on pull or merge requests "+
+					"(default: on for GitHub, off for GitLab)")
+				fs.String("merge-outside-on-correct", "", "on or off: turn the host's auto-merge on for a pull "+
+					"request no worker made once its current head is reviewed correct, when the repository requires "+
+					"checks and it is not a draft; a new push turns it off (default: off)")
 				jsonFlag(fs)
 			},
 			run: reposAdd,
@@ -560,6 +619,10 @@ func reposCommands() []command {
 				fs.String("ssh-url", "", "clone it over SSH from this address; empty clones it over HTTPS")
 				fs.String("ssh-host-key-file", "", "the SSH host's keys as `ssh-keyscan -p <port> <host>` prints them, "+
 					"in a file or - for standard input; check the fingerprints it prints")
+				fs.String("review-status", "", "on or off: post the review commit status on pull or merge requests")
+				fs.String("merge-outside-on-correct", "", "on or off: turn the host's auto-merge on for a pull "+
+					"request no worker made once its current head is reviewed correct, when the repository requires "+
+					"checks and it is not a draft; a new push turns it off")
 				jsonFlag(fs)
 			},
 			run: reposSet,

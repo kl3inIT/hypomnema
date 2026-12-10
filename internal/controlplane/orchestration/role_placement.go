@@ -118,7 +118,7 @@ func (p *placement) asksAlone(r resolved) bool {
 }
 
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
-	recentExpiries map[string]bool, reason string, tried *[]string,
+	avoided map[string]avoid, reason string, tried *[]string,
 ) (*DispatchSpec, resolved, string, error) {
 	if task.Runtime.Valid || task.Model.Valid || current.routingAt+1 >= len(current.routing) {
 		return nil, current, reason, nil
@@ -134,7 +134,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	}
 	// An entry that is only full waits EntryFullWait for a slot, then is left as a rate-limited one is (issue #2067).
 	// A Task resuming a session bound to its own account waits on that account instead (issue #2092).
-	fullTooLong := !boundToOwnAccount(conv, open, current) && p.fullTooLong(task, current)
+	fullTooLong := !p.boundToOwnAccount(conv, open, current) && p.fullTooLong(task, current)
 	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted && !fullTooLong {
 		return nil, current, reason, nil
 	}
@@ -159,6 +159,15 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if err != nil {
 		return nil, current, reason, err
 	}
+	// A hand-off stays on conv's node only when the Task may still choose it; once the node is named-only for an
+	// untargeted Task, each backup starts fresh through placeNew so a per-entry wait does not skip later entries
+	// and the new worker is not marked as a same-worktree hand-off (issue #2357).
+	inPlace := started
+	if inPlace {
+		if n, ok := p.nodes[conv.NodeID]; ok && !n.chooses(host) {
+			inPlace = false
+		}
+	}
 	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
 	// as omp moves to each fallback once, and any vendor that already refused this Task skipped (issue #1917).
 	for index := current.routingAt + 1; index < len(current.routing); index++ {
@@ -177,6 +186,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		if err != nil {
 			return nil, current, reason, err
 		}
+		backup = p.sized(backup, host.host, host.repo)
 		if worked[[2]string{backup.runtime, backup.model}] {
 			*tried = append(*tried, name+": skipped, it already answered this Task")
 			continue
@@ -193,9 +203,9 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			continue
 		}
 		var spec *DispatchSpec
-		if started {
+		if inPlace {
 			var wait string
-			spec, wait = placeHandoff(p, conv, backup, host.asking(backup))
+			spec, wait = placeHandoff(p, task, conv, backup, host.asking(backup), avoided)
 			if wait != "" {
 				*tried = append(*tried, p.unplacedLine(name, backup, wait))
 				return nil, current, wait, nil
@@ -207,14 +217,14 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			}
 		} else {
 			var wait string
-			spec, wait = placeNew(p, task, backup, host.asking(backup), recentExpiries)
+			spec, wait = placeNew(p, task, backup, host.asking(backup), avoided)
 			if spec == nil {
 				reason = wait
 				*tried = append(*tried, p.unplacedLine(name, backup, wait))
 				continue
 			}
 		}
-		backup.fallbackFor, backup.fallbackUntil, backup.handoff = task.Profile, max(until, task.UpdatedAt), started
+		backup.fallbackFor, backup.fallbackUntil, backup.handoff = task.Profile, max(until, task.UpdatedAt), inPlace
 		return spec, backup, "", nil
 	}
 	return nil, current, reason, nil

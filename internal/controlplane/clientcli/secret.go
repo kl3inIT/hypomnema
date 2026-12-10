@@ -59,6 +59,8 @@ func secretReads(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				if r.RunId != "" {
 					where += " of run " + r.RunId
 				}
+			case val(r.RoutineId) != "":
+				where = "bot " + r.Bot + " for routine " + val(r.RoutineId) + " run " + val(r.RoutineRunId)
 			case r.ChatId != "":
 				where = "bot " + r.Bot + " in chat " + r.ChatId
 			default:

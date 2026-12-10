@@ -39,6 +39,9 @@ type placement struct {
 	// failed are the chain entries whose Dispatch ended worker_error lately, with until when the Tasks of their role
 	// and kind skip them (issue #1997).
 	failed map[entryCooling]int64
+	// vpa recommends automatic CPU and memory requests for newly placed workers from recent finished Dispatches
+	// (issue #2287; Kubernetes VPA UpdateModeInitial).
+	vpa *vpaRecommender
 }
 
 type nodeLoad struct {
@@ -53,6 +56,10 @@ type nodeLoad struct {
 	active int
 	// requested is the sum of the requests of its unsettled Dispatches (issue #731).
 	requested request
+	// recent are its kept heartbeats, and pending the estimates of its workers its stats do not show yet (issue #2287
+	// part 5; load.go).
+	recent  []loadSample
+	pending usage
 }
 
 // request is what a Dispatch asks of a node: CPU in thousandths of a core,
@@ -66,10 +73,11 @@ func (r request) plus(o request) request {
 	return request{cpuMillis: r.cpuMillis + o.cpuMillis, memoryBytes: r.memoryBytes + o.memoryBytes}
 }
 
-// requestOf is a profile version's request, each part the default for
-// building work when the profile asks for nothing.
+// requestOf is a profile version's request before VPA sizing: any part declared
+// in YAML, else VPA's cold-start floor (VPAMinCPUMillis, VPAMinMemoryBytes;
+// issue #2287).
 func requestOf(v store.ProfileVersion) request {
-	r := request{cpuMillis: DefaultCPURequestMillis, memoryBytes: DefaultMemoryRequest}
+	r := request{cpuMillis: VPAMinCPUMillis, memoryBytes: VPAMinMemoryBytes}
 
 	if v.CpuRequestMillis.Valid {
 		r.cpuMillis = v.CpuRequestMillis.Int64
@@ -77,6 +85,26 @@ func requestOf(v store.ProfileVersion) request {
 
 	if v.MemoryRequestBytes.Valid {
 		r.memoryBytes = v.MemoryRequestBytes.Int64
+	} else if v.MemoryLimitBytes.Valid && v.MemoryLimitBytes.Int64 > 0 && v.MemoryLimitBytes.Int64 < r.memoryBytes {
+		r.memoryBytes = v.MemoryLimitBytes.Int64
+	}
+
+	return r
+}
+
+// sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
+// profile's YAML did not explicitly declare that resource (issue #2287).
+func (p *placement) sized(r resolved, host, repo string) resolved {
+	if p == nil || p.vpa == nil {
+		return r
+	}
+
+	rec := p.vpa.recommend(r.profile, host, repo, r.memoryLimit)
+	if !r.explicitCPU {
+		r.req.cpuMillis = rec.cpuMillis
+	}
+	if !r.explicitMemory {
+		r.req.memoryBytes = rec.memoryBytes
 	}
 
 	return r
@@ -121,7 +149,20 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		return nil, err
 	}
 
-	p := &placement{failed: failed,
+	// A worker made before this is either measured by now or on a node whose stats are stale.
+	recent, err := q.ListRecentActiveDispatches(ctx, store.ListRecentActiveDispatchesParams{
+		Statuses: activeDispatchStatuses(), Since: now - (NodeStatsExpire + StatsWindow).Milliseconds(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing recent active dispatches: %w", err)
+	}
+
+	vpaRows, err := q.ListRecentDispatchResourceSamples(ctx, now-VPAHistoryWindow.Milliseconds())
+	if err != nil {
+		return nil, fmt.Errorf("listing recent dispatch resource samples: %w", err)
+	}
+
+	p := &placement{failed: failed, vpa: newVPARecommender(now, vpaRows),
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
@@ -159,7 +200,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 	}
 
 	for _, row := range nodes {
-		n := &nodeLoad{row: row}
+		n := &nodeLoad{row: row, recent: recentOf(row)}
 		if err := json.Unmarshal([]byte(row.Runtimes), &n.runtimes); err != nil {
 			return nil, fmt.Errorf("decoding the runtimes of node %s: %w", row.ID, err)
 		}
@@ -191,6 +232,12 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		if n, ok := p.nodes[l.NodeID]; ok {
 			n.active = int(l.N)
 			n.requested = request{cpuMillis: l.CpuMillis, memoryBytes: l.MemoryBytes}
+		}
+	}
+
+	for _, d := range recent {
+		if n, ok := p.nodes[d.NodeID]; ok {
+			n.pend(d.CreatedAt, request{cpuMillis: d.CpuMillis, memoryBytes: d.MemoryBytes})
 		}
 	}
 
@@ -462,6 +509,8 @@ func (p *placement) serves(n *nodeLoad, runtime string) error {
 		return fmt.Errorf("%w: node %s is not connected", ErrUnavailable, id)
 	case n.row.MachinePower.Valid:
 		return fmt.Errorf("%w: the machine of node %s is %s", ErrUnavailable, id, n.row.MachinePower.String)
+	case n.row.UnavailableAt.Valid && UnavailableReason(n.row.UnavailableReason.String) == UnavailableStartFailed:
+		return fmt.Errorf("%w: node %s failed the starts of tasks that started elsewhere", ErrUnavailable, id)
 	case n.row.UnavailableAt.Valid:
 		return fmt.Errorf("%w: node %s let its dispatches expire", ErrUnavailable, id)
 	case !n.offers(runtime):
@@ -476,13 +525,13 @@ func (p *placement) serves(n *nodeLoad, runtime string) error {
 // root, then an account that is not cooling down, or none for a model the
 // gateway serves. A node at its limit still counts: the Task waits its turn.
 // A runtime that runs only through the gateway cannot start without it.
-func (p *placement) availability(runtime string, gateway bool, accounts string) profilestore.Availability {
+func (p *placement) availability(runtime string, gateway bool, accounts string, w where) profilestore.Availability {
 	if !gateway && profilestore.GatewayOnly(runtime) {
 		return profilestore.Availability{Reason: ReasonNeedsGateway}
 	}
 
 	if !slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return p.serves(n, runtime) == nil && n.row.WorktreeRoot.String != ""
+		return n.chooses(w) && p.serves(n, runtime) == nil && n.row.WorktreeRoot.String != ""
 	}) {
 		return profilestore.Availability{Reason: ReasonNoNode}
 	}
@@ -557,7 +606,7 @@ func (p *placement) tooSmall(id, runtime string, w where) bool {
 // Conversation of the runtime but is full now.
 func (p *placement) anyAtLimit(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.row.WorktreeRoot.String != "" && p.atLimit(n.row.ID, runtime, w)
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.atLimit(n.row.ID, runtime, w)
 	})
 }
 
@@ -565,7 +614,7 @@ func (p *placement) anyAtLimit(runtime string, w where) bool {
 // Conversation of the runtime but for its size.
 func (p *placement) anyTooSmall(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.row.WorktreeRoot.String != "" && p.tooSmall(n.row.ID, runtime, w)
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.tooSmall(n.row.ID, runtime, w)
 	})
 }
 
@@ -579,9 +628,25 @@ func (p *placement) nodeReady(id, runtime string, w where) bool {
 // the Dispatch (issue #731).
 type where struct {
 	host         string
+	repo         string
 	tools        []string
 	req          request
 	taskBranches bool
+	// node is the node the Task names, "" for none (issue #2297).
+	node string
+}
+
+// chooses reports whether placement may choose the node for a new Conversation of the work: the node the Task names,
+// and only it, or for a Task that names none, any node that is not named-only (issue #2297). pickNode, placeHandoff
+// and conversationFor ask it before a new Conversation, so a retry, a hand-off and a recovery after a node is lost
+// keep to it too. As a cordon in Kubernetes keeps new pods off a node and lets those on it run, a Conversation that
+// goes on stays on its node.
+func (n *nodeLoad) chooses(w where) bool {
+	if w.node != "" {
+		return n.row.ID == w.node
+	}
+
+	return n.row.NamedOnly == 0
 }
 
 func (n *nodeLoad) supportsBranches(w where) bool {
@@ -607,10 +672,11 @@ func (n *nodeLoad) lacks(tools []string) string {
 	return ""
 }
 
-// anyHas reports whether a node that takes work has every one of the tools.
-func (p *placement) anyHas(tools []string) (missing string) {
+// anyHas reports whether a node that takes the work has every one of its tools.
+func (p *placement) anyHas(w where) (missing string) {
+	tools := w.tools
 	for _, n := range p.order {
-		if !p.takesWork(n) {
+		if !n.chooses(w) || !p.takesWork(n) {
 			continue
 		}
 
@@ -628,11 +694,27 @@ func (p *placement) anyHas(tools []string) (missing string) {
 	return missing
 }
 
-// anyReaches reports whether a node that takes work reaches the git host.
-func (p *placement) anyReaches(host string) bool {
+// anyReaches reports whether a node that takes the work reaches its git host.
+func (p *placement) anyReaches(w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return p.takesWork(n) && n.reaches(host)
+		return n.chooses(w) && p.takesWork(n) && n.reaches(w.host)
 	})
+}
+
+// namedDown is why a Task that names a node waits for it to come back: not connected, or its machine is off; "" for
+// a node that is up, or a Task that names none (issue #2297). It never goes to another node meanwhile, as an Omnara
+// agent bound to a machine waits for it unless it is moved (docs/agents/failure-handling.mdx:17).
+func (p *placement) namedDown(w where) string {
+	n, ok := p.nodes[w.node]
+	if w.node == "" || !ok || NodeStatus(n.row.Status) != NodeActive {
+		return ""
+	}
+
+	if !p.connected(n) || n.row.MachinePower.Valid {
+		return ReasonNamedNodeOffline + n.row.Name
+	}
+
+	return ""
 }
 
 // accountUsable reports whether an account can take a Dispatch now, and
@@ -648,23 +730,46 @@ func (p *placement) accountUsable(runtime, id string) (usable, cooling bool) {
 // scores, as Kubernetes filters with NodeResourcesFit before scoring
 // (helper/resource_fit.go:136-145) and Nomad ranks only Ready() nodes
 // (structs.go:2168-2170). The filter is checkNode, the fit by requests among
-// it; a node low on memory is skipped (lowMemory). The highest-ranked node
-// wins (better).
-func (p *placement) pickNode(runtime string, host where, recentExpiries map[string]bool) *nodeLoad {
+// it; a node low on memory (lowMemory) or busy by its measured load (busy) is
+// skipped. The highest-ranked node wins (better).
+//
+// A node where the Task's start failed lately is skipped while another node
+// could run it, even one that is full now, for which the Task then waits
+// (issue #2261): Spark does not retry a task on the executor it failed on
+// (TaskSetManager.scala:370-373). When no other node could, the node is
+// used again, as Nomad falls back to its penalized nodes (select.go:55-57).
+func (p *placement) pickNode(runtime string, host where, avoided map[string]avoid) *nodeLoad {
+	skipFailed := p.anyOtherCould(runtime, host, avoided)
+
 	var best *nodeLoad
 
 	for _, n := range p.order {
-		if !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid || n.row.WorktreeRoot.String == "" ||
-			p.lowMemory(n) {
+		if !n.chooses(host) || !p.nodeReady(n.row.ID, runtime, host) || !n.row.WorktreeRoot.Valid ||
+			n.row.WorktreeRoot.String == "" || p.lowMemory(n) || p.busy(n, host.req) ||
+			(skipFailed && avoided[n.row.ID].startFailed) {
 			continue
 		}
 
-		if best == nil || p.better(n, best, host.req, recentExpiries) {
+		if best == nil || p.better(n, best, host.req, avoided) {
 			best = n
 		}
 	}
 
 	return best
+}
+
+// anyOtherCould reports whether a node where the Task's start has not failed lately could run it, whatever room it
+// has now, when its start failed on some node.
+func (p *placement) anyOtherCould(runtime string, host where, avoided map[string]avoid) bool {
+	failed := false
+	for _, a := range avoided {
+		failed = failed || a.startFailed
+	}
+
+	return failed && slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
+		return n.chooses(host) && !avoided[n.row.ID].startFailed && n.row.WorktreeRoot.String != "" &&
+			p.could(n, runtime, host) && n.fitsEmpty(host.req)
+	})
 }
 
 // better reports whether node a goes before node b for a Dispatch of the
@@ -682,9 +787,9 @@ func (p *placement) pickNode(runtime string, host where, recentExpiries map[stri
 // as Jenkins Least Load ranks by idle executors (LeastLoadBalancer.java:443-470),
 // then by id, as Orca's relay does (assignment-store.ts:8164), to keep
 // placement reproducible.
-func (p *placement) better(a, b *nodeLoad, r request, recentExpiries map[string]bool) bool {
-	if recentExpiries[a.row.ID] != recentExpiries[b.row.ID] {
-		return !recentExpiries[a.row.ID]
+func (p *placement) better(a, b *nodeLoad, r request, avoided map[string]avoid) bool {
+	if ea, eb := avoided[a.row.ID].expired, avoided[b.row.ID].expired; ea != eb {
+		return !ea
 	}
 
 	// The sum of the three shares orders as their mean does. Each sum is
@@ -762,7 +867,17 @@ func (p *placement) lowMemory(n *nodeLoad) bool {
 // Conversation of the runtime but for its memory.
 func (p *placement) anyLowMemory(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && p.lowMemory(n)
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && p.lowMemory(n)
+	})
+}
+
+// anyBusy reports whether a node with a worktree root could take a new
+// Conversation of the runtime but for its measured load: one low on memory
+// says so instead, as it frees by nothing Hypomnema does.
+func (p *placement) anyBusy(runtime string, w where) bool {
+	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
+		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.nodeReady(n.row.ID, runtime, w) && !p.lowMemory(n) &&
+			p.busy(n, w.req)
 	})
 }
 
@@ -847,6 +962,38 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
+// noAccountFor reports whether an entry has no account to serve it, not even one that is busy or cooling, as placeNew
+// tells ReasonNoAccount from a wait that ends by itself.
+func (p *placement) noAccountFor(r resolved) bool {
+	if r.gateway {
+		return !p.gatewayHasAccount(r.accounts)
+	}
+	account, cooling := p.pickAccount(r.runtime)
+	return account == "" && !cooling
+}
+
+// accountGoneForGood reports whether a worker account will not serve again until the owner acts: it is no longer an active
+// account (removed or disabled), or it rests for auth or billing (banned, signed out, unpaid), the codes
+// allCoolingOnUsageLimit counts as unable to recover on their own (issue #2401). A rate or usage limit ends by itself.
+func (p *placement) accountGoneForGood(runtime, accountRef string) bool {
+	if profilestore.GatewayOnly(runtime) || accountRef == "" || accountRef == profilestore.GatewayAccountRef {
+		return false
+	}
+	accounts, _ := accountsOf(runtime)
+	i := slices.IndexFunc(p.accounts, func(a store.Account) bool { return a.ID == accountRef })
+	if i < 0 || AccountStatus(p.accounts[i].Status) != AccountActive {
+		return true
+	}
+	if _, ok := p.cooling[[2]string{accounts, accountRef}]; !ok {
+		return false
+	}
+	switch p.codes[[2]string{accounts, accountRef}] {
+	case CoolingAuth, CoolingBilling:
+		return true
+	}
+	return false
+}
+
 // accountOnUsageLimit reports whether one worker account currently rests on CoolingUsageLimit (issue #2027, #2040).
 // Distinguished from a transient throttle by its cooldown code rather than remaining time, so a genuine quota stays
 // counted until its reset passes.
@@ -892,7 +1039,7 @@ func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 		switch p.codes[key] {
 		case CoolingUsageLimit:
 			usageLimit = true
-		case CoolingAuth, "billing":
+		case CoolingAuth, CoolingBilling:
 			// Also cannot recover on its own without owner intervention.
 		default:
 			// Ordinary transient throttle (rate_limit, overloaded, unknown): will recover on its own.
@@ -920,6 +1067,7 @@ func (p *placement) take(nodeID, group string, r request) {
 	if n, ok := p.nodes[nodeID]; ok {
 		n.active++
 		n.requested = n.requested.plus(r)
+		n.pend(p.now, r)
 	}
 }
 
@@ -929,7 +1077,9 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 		stats = &SystemStats{
 			CPUPercent: n.row.CpuPercent.Float64, MemoryUsedBytes: n.row.MemoryUsedBytes.Int64,
 			DiskUsedBytes: n.row.DiskUsedBytes.Int64, Load1: n.row.Load1.Float64, At: millis(n.row.StatsAt.Int64),
+			WorkersCPUPercent: ptrFloat(n.row.WorkersCpuPercent), WorkersMemoryBytes: ptrInt(n.row.WorkersMemoryBytes),
 		}
+		stats.OthersCPUPercent, stats.OthersMemoryBytes = othersOut(n.row)
 
 		// A list that does not decode is dropped: the rest of the measurement still stands.
 		if n.row.Gpus.Valid {
@@ -942,6 +1092,7 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 	return Node{
 		Stats: stats, Machine: machineOut(n.row), Disk: diskStatus(n.row, p.now),
 		ID: n.row.ID, Name: n.row.Name, Status: NodeStatus(n.row.Status), MaxDispatches: int(n.row.MaxDispatches.Int64),
+		NamedOnly:    n.row.NamedOnly == 1,
 		Reserved:     Resources{CPUMillis: n.row.ReservedCpuMillis, MemoryBytes: n.row.ReservedMemoryBytes},
 		Allocatable:  Resources{CPUMillis: alloc.cpuMillis, MemoryBytes: alloc.memoryBytes},
 		Requested:    Resources{CPUMillis: n.requested.cpuMillis, MemoryBytes: n.requested.memoryBytes},
@@ -951,8 +1102,10 @@ func (p *placement) nodeOut(n *nodeLoad) Node {
 			DaemonVersion: n.row.DaemonVersion.String, OS: n.row.Os.String, Arch: n.row.Arch.String,
 			CPUs: int(n.row.Cpus.Int64), MemoryBytes: n.row.MemoryBytes.Int64, DiskBytes: n.row.DiskBytes.Int64,
 		},
-		LastSeenAt:    optionalTime(n.row.LastSeenAt),
-		UnavailableAt: optionalTime(n.row.UnavailableAt), Connected: p.connected(n), Active: n.active,
+		LastSeenAt:        optionalTime(n.row.LastSeenAt),
+		UnavailableAt:     optionalTime(n.row.UnavailableAt),
+		UnavailableReason: UnavailableReason(n.row.UnavailableReason.String),
+		Connected:         p.connected(n), Active: n.active,
 		Terminal: n.row.Terminal == 1, Device: n.row.Device, KVM: n.row.Kvm == 1,
 		TempIsolation: tempIsolationOut(n.row), MemoryLimit: memoryLimitOut(n.row),
 		CreatedAt: millis(n.row.CreatedAt), UpdatedAt: millis(n.row.UpdatedAt),

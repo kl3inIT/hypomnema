@@ -60,18 +60,11 @@ func TestLookAroundFromTheCLI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "look around: off", "another Bot starts off")
 
-	var versions openapi.BotVersionList
-	w.jsonCmd(t, &versions, "", "bots", "versions", "vmap")
-	saved := len(versions.Data)
-
 	out, err = w.cmd(t, "bots", "set", "vmap", "--look-around", "on", "--look-around-every", "2h",
 		"--look-around-focus", "pull requests waiting on me", "--look-around-zone", "Asia/Ho_Chi_Minh")
 	require.NoError(t, err)
 	assert.Contains(t, out, "look around: on, every 2h, 8 AM to 8 PM Asia/Ho_Chi_Minh, next ")
 	assert.Contains(t, out, "looking for: pull requests waiting on me")
-
-	w.jsonCmd(t, &versions, "", "bots", "versions", "vmap")
-	assert.Len(t, versions.Data, saved, "the look around is no setting of the Bot's: no version is saved")
 
 	for _, bad := range [][]string{
 		{"--look-around", "maybe"}, {"--look-around-every", "3h"}, {"--look-around-zone", "Mars/Olympus"},
@@ -112,4 +105,37 @@ func TestLookAroundFromTheCLI(t *testing.T) {
 
 	_, err = pi.cmd(t, "bots", "look", "coordinator", "--now")
 	require.ErrorContains(t, err, "forbidden")
+}
+
+// Scenario (issue #1933): bots set --json with --look-around flags includes the updated look_around setting alongside
+// the Bot fields; without --look-around flags, it prints only the Bot.
+func TestBotsSetJSONIncludesLookAroundWhenSet(t *testing.T) {
+	t.Parallel()
+
+	looks := &fakeLooks{}
+	w := newWorldWith(t, nil, func(srv *clientapi.Server) { srv.WithLookAround(looks) })
+	looks.svc = w.svc
+	w.login(t, bearertoken.Owner)
+
+	_, err := w.cmd(t, "bots", "set", "vmap", "--effort", "high")
+	require.NoError(t, err)
+
+	var withLook struct {
+		openapi.Bot
+		LookAround *openapi.LookAround `json:"look_around"`
+	}
+	w.jsonCmd(t, &withLook, "", "bots", "set", "vmap", "--look-around", "on", "--look-around-every", "2h",
+		"--look-around-focus", "pull requests waiting on me", "--look-around-zone", "Asia/Ho_Chi_Minh")
+	assert.Equal(t, "vmap", withLook.Name)
+	require.NotNil(t, withLook.LookAround, "bots set --json with --look-around includes look_around")
+	assert.True(t, withLook.LookAround.On)
+	assert.Equal(t, openapi.LookEvery2h, withLook.LookAround.Every)
+	assert.Equal(t, "pull requests waiting on me", withLook.LookAround.Focus)
+	assert.Equal(t, "Asia/Ho_Chi_Minh", withLook.LookAround.Zone)
+	assert.True(t, withLook.LookAround.Stored)
+
+	var botOnly map[string]any
+	w.jsonCmd(t, &botOnly, "", "bots", "set", "vmap", "--effort", "low")
+	assert.Equal(t, "vmap", botOnly["name"])
+	assert.NotContains(t, botOnly, "look_around", "without --look-around flags, JSON output is unchanged")
 }

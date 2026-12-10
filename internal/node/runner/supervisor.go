@@ -195,13 +195,20 @@ type Worker struct {
 	// adopted says an earlier daemon started the worker: its shim may run outside the workers' slice and is moved
 	// into its scope (issue #1313, review round 1).
 	adopted bool
-	// started says the journal reader has durably queued the start report, or an earlier reader did; startFailure
-	// is why it could not, and stoppedUnstarted that the worker was stopped for it.
-	started          bool
-	startFailure     string
-	stoppedUnstarted bool
+	// started says the journal reader has durably queued the start report, or an earlier reader did; startSession
+	// remembers the CLI's session id so a retried start report keeps it (issue #1721); startReportFailed says a
+	// Started call failed to queue (as opposed to a shim launch failure before init); startFailure is why it could
+	// not, and stoppedUnstarted that the worker was stopped for it.
+	started           bool
+	startSession      string
+	startReportFailed bool
+	startFailure      string
+	stoppedUnstarted  bool
 	// preCheckpoint holds the best-effort hidden Git snapshot captured before the shim launched (issue #1980).
 	preCheckpoint *nodeproto.Checkpoint
+	// used is what the worker's scope used, from its shim's exit record, set as it ended for its end report (issue
+	// #2287).
+	used *nodeproto.Resources
 	// startCause is the cancel cause of the context the worker's start ran with, nil while it is not canceled (nil
 	// for an adopted worker): read whenever it is asked, it says whether a release or the daemon's shutdown canceled
 	// the start (spared).
@@ -270,10 +277,25 @@ func (w *Worker) Dir() string { return w.dir }
 // Logger is the node's logger.
 func (w *Worker) Logger() *slog.Logger { return w.logger }
 
+// Done is closed when the worker's tail goroutine exits (normal end, crash, stop, or release).
+func (w *Worker) Done() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+
+	return w.done
+}
+
 // Started reports the worker started with the CLI's session, once.
 func (w *Worker) Started(ctx context.Context, session string) {
 	if w.started {
 		return
+	}
+
+	if session != "" {
+		w.startSession = session
+	} else {
+		session = w.startSession
 	}
 
 	pid := w.shimPID()
@@ -296,6 +318,7 @@ func (w *Worker) Started(ctx context.Context, session string) {
 }
 
 func (w *Worker) startFailed(ctx context.Context, err error) {
+	w.startReportFailed = true
 	w.startFailure = "the start report could not be queued: " + err.Error()
 	w.Report(ctx, err)
 }
@@ -384,6 +407,14 @@ func (s *Supervisor) put(w *Worker) bool {
 	s.jobs[w.id] = w
 
 	return true
+}
+
+// Running is how many workers the node runs now, as the desktop app shows its node (issue #2363).
+func (s *Supervisor) Running() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return len(s.jobs)
 }
 
 func (s *Supervisor) get(id string) *Worker {

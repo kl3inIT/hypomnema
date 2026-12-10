@@ -312,7 +312,7 @@ func (s *Server) serveResponses(
 
 		record.Status = resp.StatusCode
 		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
-		code, moves := targetMovesOn(resp)
+		code, moves := targetMovesOn(ctx, resp)
 		s.noteBreakerOutcome(target.Provider, target.Model, probe, resp, code, nil)
 		if moves && !last {
 			record.movedOn(code)
