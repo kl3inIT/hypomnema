@@ -49,6 +49,7 @@ type arkCreate struct {
 	Resolution    string       `json:"resolution,omitempty"`
 	Ratio         string       `json:"ratio,omitempty"`
 	GenerateAudio *bool        `json:"generate_audio,omitempty"`
+	Seed          *int64       `json:"seed,omitempty"`
 }
 
 type arkErrorBody struct {
@@ -114,7 +115,7 @@ func (e *arkError) caller() bool {
 func (s *Service) create(ctx context.Context, key, model string, req Request) (string, error) {
 	body := arkCreate{
 		Model: model, Content: []arkContent{{Type: "text", Text: req.Prompt}}, Duration: req.Duration,
-		Resolution: req.Resolution, Ratio: req.Ratio, GenerateAudio: req.Audio,
+		Resolution: req.Resolution, Ratio: req.Ratio, GenerateAudio: req.Audio, Seed: req.Seed,
 	}
 
 	for _, img := range req.Images {

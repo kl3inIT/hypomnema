@@ -26,6 +26,7 @@ type GatewayUsage interface {
 	UsageByTask(
 		ctx context.Context, period string, filter modelgateway.UsageByTaskFilter, limit, offset int,
 	) ([]modelgateway.TaskUsage, bool, error)
+	TokenAccounting(ctx context.Context, period string) (modelgateway.TokenAccounting, error)
 }
 
 // WithGatewayUsage lets the owner read the gateway's usage.
@@ -414,6 +415,72 @@ func toPerformance(
 		}
 
 		out = append(out, item)
+	}
+
+	return out
+}
+
+// GetGatewayTokenAccounting answers a period's tokens by billing class and first-request sizes (issue #2518).
+func (s *Server) GetGatewayTokenAccounting(ctx context.Context, req openapi.GetGatewayTokenAccountingRequestObject,
+) (openapi.GetGatewayTokenAccountingResponseObject, error) {
+	if s.gatewayUsage == nil {
+		return nil, fmt.Errorf("%w: this control plane runs no model gateway", orchestration.ErrUnavailable)
+	}
+
+	report, err := s.gatewayUsage.TokenAccounting(ctx, string(req.Params.Period))
+	if err != nil {
+		return nil, gatewayKeyError(err)
+	}
+
+	out := openapi.GetGatewayTokenAccounting200JSONResponse{
+		Since: report.Since, Until: report.Until,
+		Roles:                make([]openapi.GatewayRoleTokens, 0, len(report.Roles)),
+		Bots:                 make([]openapi.GatewayBotTokens, 0, len(report.Bots)),
+		FirstRequestsWorkers: make([]openapi.GatewayFirstRequests, 0, len(report.FirstWorkers)),
+		FirstRequestsBots:    make([]openapi.GatewayFirstRequests, 0, len(report.FirstBots)),
+	}
+
+	for _, r := range report.Roles {
+		c := r.TokenClasses
+		out.Roles = append(out.Roles, openapi.GatewayRoleTokens{
+			Role: r.Role, Runtime: r.Runtime, Model: r.Model, Requests: c.Requests, Reported: c.Reported,
+			Estimated: c.Estimated, Input: c.Input, CacheWrite5m: c.CacheWrite5m, CacheWrite1h: c.CacheWrite1h,
+			CacheRead: c.CacheRead, Output: c.Output, Reasoning: c.Reasoning, CostMicros: c.CostMicros,
+			Unpriced: c.Unpriced,
+		})
+	}
+
+	for _, r := range report.Bots {
+		c := r.TokenClasses
+		out.Bots = append(out.Bots, openapi.GatewayBotTokens{
+			BotId: r.BotID, Bot: r.Bot, Model: r.Model, Requests: c.Requests, Reported: c.Reported,
+			Estimated: c.Estimated, Input: c.Input, CacheWrite5m: c.CacheWrite5m, CacheWrite1h: c.CacheWrite1h,
+			CacheRead: c.CacheRead, Output: c.Output, Reasoning: c.Reasoning, CostMicros: c.CostMicros,
+			Unpriced: c.Unpriced,
+		})
+	}
+
+	for _, r := range report.FirstWorkers {
+		out.FirstRequestsWorkers = append(out.FirstRequestsWorkers, toFirstRequests(r))
+	}
+
+	for _, r := range report.FirstBots {
+		out.FirstRequestsBots = append(out.FirstRequestsBots, toFirstRequests(r))
+	}
+
+	return out, nil
+}
+
+func toFirstRequests(r modelgateway.FirstRequests) openapi.GatewayFirstRequests {
+	out := openapi.GatewayFirstRequests{
+		Model: r.Model, Measured: r.Measured, Unmeasured: r.Unmeasured, Median: r.Median, P25: r.P25, P75: r.P75,
+		MedianCacheRead: r.MedianCacheRead, MedianCacheWrite: r.MedianCacheWrite,
+	}
+
+	if r.BotID != "" {
+		out.BotId, out.Bot = &r.BotID, &r.Bot
+	} else {
+		out.Role, out.Runtime = &r.Role, &r.Runtime
 	}
 
 	return out

@@ -31,6 +31,7 @@ A failed, cancelled, or unexpectedly skipped job makes the gate fail.
 | Windows app | On `windows-latest`: `cargo fmt --check`, `clippy -D warnings` and `cargo test` of `apps/windows/src-tauri`, the NSIS installer (`tauri build`), and `apps/windows/tests/smoke.mjs`, which drives the built app over WebView2's DevTools port against the control plane with the web client from `Web build` (`web/tests/server`, built on the runner, behind `tests/front.mjs`'s HTTPS), a stand-in second server (`tests/fake-server.mjs`) and a stand-in GitHub for the GitHub App's registration and installation (`tests/fake-github.mjs`, reached through its proxy), with a certificate the runner trusts. Uploads the installer and the smoke screenshots as artifacts. |
 | Node on Windows | On `windows-latest`: `go test -p 2` of `cmd/hypomnema-node`, `internal/node/...`, `internal/shared/...` and `internal/e2e/...`, the node's tests on a real Windows machine and not only its cross-build in `Static`. A second step runs the scenarios of a downloaded agent CLI running a Task to its end and of a shim leaving the node's Job Object by name, verbose, and fails if either skips. Tests that need what a Windows node lacks skip there with the reason ([Windows limits](internals/node-and-disk.md#what-a-windows-node-cannot-do)). |
 | Web e2e (server) | Runs Playwright's `server` project (`web/tests/server.spec.ts`) against the Go control plane (`go run ./tests/server`) embedding the shared web build. |
+| prompt-eval-check | On pull requests that touch the prompt surface (`internal/node/runner/prompt.go`, `deploy/profiles/`, `deploy/coordinator/AGENTS.md`, `internal/controlplane/clientcli/skills/hypomnema-coordinator/`, `agenttool` and `agentapi` tool descriptions, or `FormatBotPrompt`), verifies the PR Verification section carries an `evals/` results file name or a before/after table (`go run ./evals/promptcheck`). Comment-only diffs are exempt. |
 
 All Go jobs (`Static`, `Unit`, `Race`, `Web e2e (server)`) share one `~/go/pkg/mod` cache
 (populated by `Static` on `main` via `.github/actions/setup-go`) and keep
@@ -95,11 +96,36 @@ pipeline stage; when enabled on GitLab it posts `review`). When off, reviews of 
 and record their verdicts for the Run and coordinator Bot, while no pending, success, or failed status
 is posted; a head no worker made is not reviewed and gets no comment.
 
+A pull request no worker made can be merged by its host once its current head is reviewed `correct`
+(`hypomnema repos set <name> --merge-outside-on-correct on|off`, API `merge_outside_on_correct`, the web
+Repositories form; issue #2510; off by default, and it needs the review status on). Before posting the
+passing status, the control plane turns the host's auto-merge on for that head (GitHub with the owner's
+App, pinned with `expectedHeadOid`; GitLab "merge when the pipeline succeeds" with the Connection's
+token); the host then merges it once its required checks pass, and the control plane never merges it.
+It does so only when the repository allows auto-merge and requires checks (a ruleset's
+`required_status_checks` or the branch protection's required checks on the base; on GitLab "Pipelines
+must succeed" and a pipeline on the merge request), and never for a draft; otherwise the review summary
+says why it was not turned on. GitHub refuses auto-merge on a pull request whose checks passed already
+("clean status"), so it works best with `hypomnema/review` required on the base. Any other status of
+the pull request (a new head waiting for its review, a verdict other than `correct`) turns auto-merge
+off. Once on, the review's Run waits for the pull request and gets its merged or closed event, as a
+worker's Run does.
+
 Each verdict also goes on the GitHub pull request, posted by the control plane with the App's token from
 the reviewer Task's result, for every reviewed pull request: one summary comment, found by its `<!--
 hypomnema-review -->` marker and edited in place on each new review, and one review holding a line
-comment for each finding that names a `path:line` on the diff; a finding elsewhere stays in the summary
-only. A reviewer's own token never writes: on a repository the App covers it is the App's, read-only.
+comment for each new finding that names a `path:line` on the diff; a finding elsewhere stays in the
+summary only. A reviewer's own token never writes: on a repository the App covers it is the App's,
+read-only.
+
+Later rounds follow up the earlier findings instead of posting them again (issue #2503). Each finding has
+an id, in a hidden `<!-- hypomnema-finding <id> -->` marker in its line comment; the next reviewer gets the
+open ones in its spec, or in the follow-up that asks it to review the same head again, and says of each
+`fixed <sha>`, `open` or `withdrawn: <reason>`. The summary states what was fixed, withdrawn, still open
+and new. A fixed or withdrawn finding's thread gets one reply and is resolved, only when the App started it
+and nobody else wrote in it; an open one gets nothing new. Each finding and its state is kept in
+`review_findings` as its verdict is recorded, so a follow-up's verdict on the same Task keeps the ids its
+first one gave.
 
 The repository's Connection token posts the status. It needs “Commit statuses: write” or a classic token
 with `repo` scope. The GitHub App reads PRs, receives webhook deliveries and posts the review comments.

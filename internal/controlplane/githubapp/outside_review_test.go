@@ -18,22 +18,35 @@ import (
 
 // reviewHost is the follower's status host over the fake GitHub (issue #2262): it reads each pull request's head as
 // heads says, records the statuses posted, and posts a review's comments with the App, as the control plane wires it.
+// When gh is set, a read says auto-merge is armed as gh has it, and armed records, for each status posted, the head
+// auto-merge was armed for then (issue #2510).
 type reviewHost struct {
 	heads  map[int]githost.RequestState
 	posted []orchestration.ReviewStatus
+	gh     *githubapptest.GitHub
+	armed  []string
 }
 
 func (h *reviewHost) host(app *githubapp.App) orchestration.ReviewStatusHost {
 	return orchestration.ReviewStatusHost{
 		Read: func(_ context.Context, _ githost.Kind, r githost.Request) (githost.RequestState, error) {
-			return h.heads[r.Number], nil
+			st := h.heads[r.Number]
+			if h.gh != nil {
+				st.AutoMerge = h.gh.AutoMerge() != ""
+			}
+
+			return st, nil
 		},
 		Post: func(_ context.Context, s orchestration.ReviewStatus) error {
 			h.posted = append(h.posted, s)
+			if h.gh != nil {
+				h.armed = append(h.armed, h.gh.AutoMerge())
+			}
 
 			return nil
 		},
-		Review: app.PostReview,
+		Review:    app.PostReview,
+		AutoMerge: app.AutoMerge,
 	}
 }
 
@@ -170,10 +183,12 @@ func TestAPullRequestMadeByHandIsReviewedAndTheReviewGoesOnIt(t *testing.T) {
 	require.Len(t, reviews, 1, "one review holds the line comments")
 	assert.Equal(t, "Bot", reviews[0].By.Type, "the control plane posts it with the App's token")
 	assert.Equal(t, outsideHead, reviews[0].CommitID)
-	assert.Equal(t, []githubapptest.LineComment{{
-		Path: "internal/x/retry.go", Line: 42, Side: "RIGHT",
-		Body: "P1 `internal/x/retry.go:42`: the retry never stops when the context ends.\nIt loops on the same error.",
-	}}, reviews[0].Comments, "a finding without a place stays in the summary only")
+	require.Len(t, reviews[0].Comments, 1, "a finding without a place stays in the summary only")
+	assert.Equal(t, "internal/x/retry.go", reviews[0].Comments[0].Path)
+	assert.Equal(t, 42, reviews[0].Comments[0].Line)
+	assert.Equal(t, "RIGHT", reviews[0].Comments[0].Side)
+	assert.Regexp(t, "^P1 `internal/x/retry.go:42`: the retry never stops when the context ends.\nIt loops on the "+
+		"same error.\n\n<!-- hypomnema-finding [0-9a-f]{8} -->$", reviews[0].Comments[0].Body)
 
 	w.gh.Push(outsideNext)
 	h.heads[1802] = githost.RequestState{Status: githost.RequestOpen, Branch: "docs/faster", Head: outsideNext}

@@ -8,9 +8,10 @@ package eval
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/kl3inIT/hypomnema/evals/evalkit"
 )
 
 // Layouts are the supported owner-context memory layouts (issue #1585).
@@ -18,12 +19,6 @@ const (
 	LayoutToday = "today"
 	LayoutSplit = "split"
 )
-
-// CaseFile is the top-level JSON structure of triage-cases.json.
-type CaseFile struct {
-	About string `json:"about,omitempty"`
-	Cases []Case `json:"cases"`
-}
 
 // Case is one triage replay case.
 type Case struct {
@@ -395,17 +390,7 @@ func DefaultCasesPath() string {
 	return filepath.Join(filepath.Dir(file), "testdata", "triage-cases.json")
 }
 
-// LoadCases reads and parses a triage cases JSON file.
+// LoadCases reads and parses a triage cases JSON file with the evals' shared loader (evals/evalkit, issue #945).
 func LoadCases(path string) ([]Case, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // eval runner reads user-selected or repo-bundled cases file
-	if err != nil {
-		return nil, fmt.Errorf("reading triage cases %s: %w", path, err)
-	}
-
-	var cf CaseFile
-	if err := json.Unmarshal(raw, &cf); err != nil {
-		return nil, fmt.Errorf("parsing triage cases %s: %w", path, err)
-	}
-
-	return cf.Cases, nil
+	return evalkit.LoadCases[Case](path)
 }

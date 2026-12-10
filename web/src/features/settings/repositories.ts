@@ -14,6 +14,7 @@ export const repoSchema = z
     sshUrl: z.string().trim(),
     sshHostKey: z.string().trim(),
     reviewStatus: z.enum(["default", "on", "off"]),
+    mergeOutside: z.enum(["on", "off"]),
   })
   .superRefine((value, ctx) => {
     if (value.over !== "ssh") return
@@ -55,6 +56,7 @@ export function formOf(repo?: Repo): RepoForm {
       sshUrl: "",
       sshHostKey: "",
       reviewStatus: "default",
+      mergeOutside: "off",
     }
   }
 
@@ -66,6 +68,7 @@ export function formOf(repo?: Repo): RepoForm {
     sshUrl: repo.ssh_url ?? "",
     sshHostKey: repo.ssh_host_key ?? "",
     reviewStatus: repo.review_status ? "on" : "off",
+    mergeOutside: repo.merge_outside_on_correct ? "on" : "off",
   }
 }
 
@@ -81,6 +84,7 @@ export function bodyOf(value: RepoForm, connection?: string): NewRepo {
       ? { ssh_url: value.sshUrl.trim(), ssh_host_key: value.sshHostKey.trim() }
       : {}),
     ...(value.reviewStatus === "default" ? {} : { review_status: value.reviewStatus === "on" }),
+    merge_outside_on_correct: value.mergeOutside === "on",
   }
 }
 

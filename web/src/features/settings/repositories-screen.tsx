@@ -246,6 +246,9 @@ function RepoRow({ repo }: { repo: Repo }) {
           {repo.name}
           <Badge variant="outline">{repo.ssh_url ? "SSH" : "HTTPS"}</Badge>
           {!repo.review_status && <Badge variant="secondary">Review status off</Badge>}
+          {repo.merge_outside_on_correct && (
+            <Badge variant="secondary">Auto-merge when reviewed correct</Badge>
+          )}
         </ItemTitle>
         <ItemDescription>
           <Link to="/settings/integrations" className="text-link hover:underline">
@@ -453,6 +456,31 @@ function RepoDialog({ repo }: { repo?: Repo }) {
                     <FieldDescription>
                       Posts a review commit status on pull or merge requests. Default: on for
                       GitHub, off for GitLab. Reviews still run when off.
+                    </FieldDescription>
+                  </Field>
+                )}
+              </form.Field>
+              <form.Field name="mergeOutside">
+                {(field) => (
+                  <Field>
+                    <FieldLabel>Auto-merge outside pull requests reviewed correct</FieldLabel>
+                    <ToggleGroup
+                      aria-label="Auto-merge outside pull requests reviewed correct"
+                      value={[field.state.value]}
+                      onValueChange={(next: string[]) =>
+                        next[0] && field.handleChange(next[0] as RepoForm["mergeOutside"])
+                      }
+                      variant="choice"
+                      size="sm"
+                      spacing={1}
+                    >
+                      <ToggleGroupItem value="on">On</ToggleGroupItem>
+                      <ToggleGroupItem value="off">Off</ToggleGroupItem>
+                    </ToggleGroup>
+                    <FieldDescription>
+                      Turns the host's auto-merge on for a pull request no worker made once its
+                      latest push is reviewed correct, if the repository requires checks and it is
+                      not a draft. A new push turns it off. Needs the review commit status on.
                     </FieldDescription>
                   </Field>
                 )}

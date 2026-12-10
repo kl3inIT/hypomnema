@@ -307,7 +307,7 @@ function Measurements({ node }: { node: Node }) {
               <dt className="pe-3 text-muted-foreground">
                 <Hinted column={column}>{column.name}:</Hinted>
               </dt>
-              <dd className="flex min-w-0 items-center">{column.cell(node)}</dd>
+              <dd className="flex min-w-0 items-center [&>*]:w-full">{column.cell(node)}</dd>
             </div>
           )
         })}

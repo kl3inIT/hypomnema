@@ -457,3 +457,42 @@ func TestGetVideoGenerationResolvesBotName(t *testing.T) {
 		assert.Equal(t, tc.wantBy, resp.JSON200.RequestedBy, tc.id)
 	}
 }
+
+// Scenario: issue #2505, rows 1 to 3: the providers answer what their model takes and its price, for the form; a
+// generated video answers the seed asked beside the one made with, and what its billed tokens cost; the Studio's
+// card has the tokens.
+func TestTheFormReadsTheModelsCapabilitiesAndAVideoItsCost(t *testing.T) {
+	t.Parallel()
+
+	w, _, _, owner := studioWorld(t)
+	w.withGenerated()
+
+	providers, err := owner.GetVideoProvidersWithResponse(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, providers.JSON200, string(providers.Body))
+	require.Len(t, providers.JSON200.Providers, 1)
+
+	c := providers.JSON200.Providers[0].Capabilities
+	assert.Equal(t, "Seedance 2.5", c.Name)
+	assert.True(t, c.Known)
+	assert.Equal(t, 4, c.MinDuration)
+	assert.True(t, c.Audio)
+	assert.Contains(t, c.Prices, openapi.VideoPrice{Resolution: "720p", UsdPerMillionTokens: 10})
+
+	w.exec(`INSERT INTO video_generations (id, state, provider, model, prompt, params, task_id, key_name, requested_by,
+		expires_at, seed, completion_tokens, duration_s, resolution, created_at, updated_at)
+		VALUES ('vgen_dddddddddddddddddddddddddd', 'succeeded', 'seedance', 'doubao-seedance-2-5-260628', 'A cat',
+		'{"seed":42}', 'cgt-1', 'video-seedance', 'owner', 0, 78674, 108000, 5, '720p', 1, 1)`)
+
+	got, err := owner.GetVideoGenerationWithResponse(t.Context(), "vgen_dddddddddddddddddddddddddd")
+	require.NoError(t, err)
+	require.NotNil(t, got.JSON200, string(got.Body))
+	assert.Equal(t, ptr(int64(42)), got.JSON200.RequestedSeed)
+	assert.Equal(t, ptr(int64(78674)), got.JSON200.Seed)
+	require.NotNil(t, got.JSON200.CostUsd)
+	assert.InDelta(t, 1.08, *got.JSON200.CostUsd, 1e-9)
+
+	items := studioList(t, owner, openapi.ListStudioItemsParams{})
+	require.Len(t, items.Data, 1)
+	assert.Equal(t, ptr(int64(108000)), items.Data[0].Tokens)
+}

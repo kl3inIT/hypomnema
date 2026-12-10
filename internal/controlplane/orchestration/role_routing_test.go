@@ -544,7 +544,7 @@ func TestOutsideReviewStartsAndSchedulesWithoutReviewOfWhileHandMadeReviewNeedsI
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorContains(t, err, "needs review_of")
 
-	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "main", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	req := githost.Request{

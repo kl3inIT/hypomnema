@@ -515,6 +515,104 @@ LEFT JOIN chats c ON c.id = g.chat_id
 LEFT JOIN bots b ON b.id = COALESCE(c.bot_id, g.bot_id)
 ORDER BY g.last_active_at DESC, g.group_id DESC;
 
+-- Tokens by billing class (issue #2518), from the request rows still kept: input is the prompt less what was read
+-- from and written to the cache (prompt_tokens includes both, usage.go's Tokens); an estimated row's cached count is
+-- not a reading, as in ListUsageByTask. Rows a worker's node reported (source worker, the native agy worker, issue
+-- #2118) count too, since the gateway saw none of their requests. Rows without tokens (search, audio) are left out.
+
+-- name: TokenClassesByRole :many
+SELECT t.profile AS role, CAST(COALESCE(conv.runtime, '') AS TEXT) AS runtime, u.model,
+       CAST(COUNT(*) AS INTEGER) AS requests,
+       CAST(SUM(u.source = 'worker') AS INTEGER) AS reported,
+       CAST(SUM(u.estimated) AS INTEGER) AS estimated,
+       CAST(SUM(MAX(u.prompt_tokens - CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END
+                    - u.cache_write_tokens, 0)) AS INTEGER) AS input,
+       CAST(SUM(u.cache_write_tokens - u.cache_write_1h_tokens) AS INTEGER) AS cache_write_5m,
+       CAST(SUM(u.cache_write_1h_tokens) AS INTEGER) AS cache_write_1h,
+       CAST(SUM(CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END) AS INTEGER) AS cache_read,
+       CAST(SUM(u.completion_tokens) AS INTEGER) AS output,
+       CAST(SUM(u.reasoning_tokens) AS INTEGER) AS reasoning,
+       CAST(COALESCE(SUM(u.cost_micros), 0) AS INTEGER) AS cost_micros,
+       CAST(SUM(u.cost_micros IS NULL) AS INTEGER) AS unpriced
+FROM gateway_usage u
+JOIN gateway_keys k ON k.id = u.key_id
+JOIN dispatches d ON d.id = k.dispatch_id
+JOIN tasks t ON t.id = d.task_id
+LEFT JOIN conversations conv ON conv.id = d.conversation_id
+WHERE u.created_at >= @since AND u.prompt_tokens + u.completion_tokens > 0
+GROUP BY t.profile, conv.runtime, u.model
+ORDER BY t.profile, conv.runtime, u.model;
+
+-- name: TokenClassesByBot :many
+SELECT CAST(k.bot_id AS TEXT) AS bot_id, CAST(COALESCE(b.name, '') AS TEXT) AS bot, u.model,
+       CAST(COUNT(*) AS INTEGER) AS requests,
+       CAST(SUM(u.source = 'worker') AS INTEGER) AS reported,
+       CAST(SUM(u.estimated) AS INTEGER) AS estimated,
+       CAST(SUM(MAX(u.prompt_tokens - CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END
+                    - u.cache_write_tokens, 0)) AS INTEGER) AS input,
+       CAST(SUM(u.cache_write_tokens - u.cache_write_1h_tokens) AS INTEGER) AS cache_write_5m,
+       CAST(SUM(u.cache_write_1h_tokens) AS INTEGER) AS cache_write_1h,
+       CAST(SUM(CASE WHEN u.estimated = 0 THEN u.cached_tokens ELSE 0 END) AS INTEGER) AS cache_read,
+       CAST(SUM(u.completion_tokens) AS INTEGER) AS output,
+       CAST(SUM(u.reasoning_tokens) AS INTEGER) AS reasoning,
+       CAST(COALESCE(SUM(u.cost_micros), 0) AS INTEGER) AS cost_micros,
+       CAST(SUM(u.cost_micros IS NULL) AS INTEGER) AS unpriced
+FROM gateway_usage u
+JOIN gateway_keys k ON k.id = u.key_id
+LEFT JOIN bots b ON b.id = k.bot_id
+WHERE u.created_at >= @since AND k.bot_id IS NOT NULL AND u.prompt_tokens + u.completion_tokens > 0
+GROUP BY k.bot_id, u.model
+ORDER BY b.name, k.bot_id, u.model;
+
+-- The first request of each new Dispatch and Bot chat (issue #2518), as the starting-cost query of
+-- docs/research/2026-12-09-starting-cost.md (issue #2497) takes it: in start order (created_at - duration_ms),
+-- answered, sent through the gateway, on the Dispatch's own model, and carrying the prompt (at least 1,000 prompt
+-- tokens: omp first sends four ~44-token side calls). A new Dispatch is no follow-up, handoff or recovery, of a Task
+-- that continues none; a new chat is one created in the period (a later key of an older chat resumes its history).
+-- One row a Dispatch or chat, its sizes NULL when it has no such request.
+
+-- name: FirstRequestsOfDispatches :many
+WITH fresh AS (
+    SELECT d.id, t.profile, CAST(COALESCE(conv.runtime, '') AS TEXT) AS runtime,
+           CAST(COALESCE(d.model, '') AS TEXT) AS model
+    FROM dispatches d
+    JOIN tasks t ON t.id = d.task_id
+    LEFT JOIN conversations conv ON conv.id = d.conversation_id
+    WHERE d.created_at >= @since AND d.follow_up_id IS NULL AND d.handoff = 0 AND d.recovery = 0
+      AND t.continues IS NULL
+),
+firsts AS (
+    SELECT f.id, u.prompt_tokens, u.cached_tokens, u.cache_write_tokens,
+           ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY u.created_at - u.duration_ms, u.id) AS rn
+    FROM fresh f
+    JOIN gateway_keys k ON k.dispatch_id = f.id
+    JOIN gateway_usage u ON u.key_id = k.id
+    WHERE u.outcome = 'ok' AND u.source = 'gateway' AND u.prompt_tokens >= 1000
+      AND (f.model = '' OR (u.upstream_model != '' AND instr(f.model, u.upstream_model) > 0))
+)
+SELECT f.profile AS role, f.runtime, f.model, x.prompt_tokens, x.cached_tokens, x.cache_write_tokens
+FROM fresh f LEFT JOIN firsts x ON x.id = f.id AND x.rn = 1
+ORDER BY f.id;
+
+-- name: FirstRequestsOfChats :many
+WITH fresh AS (
+    SELECT ch.id, CAST(ch.bot_id AS TEXT) AS bot_id, CAST(COALESCE(b.name, '') AS TEXT) AS bot
+    FROM chats ch LEFT JOIN bots b ON b.id = ch.bot_id
+    WHERE ch.created_at >= @since AND ch.bot_id IS NOT NULL
+),
+firsts AS (
+    SELECT f.id, u.model, u.prompt_tokens, u.cached_tokens, u.cache_write_tokens,
+           ROW_NUMBER() OVER (PARTITION BY f.id ORDER BY u.created_at - u.duration_ms, u.id) AS rn
+    FROM fresh f
+    JOIN gateway_keys k ON k.chat_id = f.id
+    JOIN gateway_usage u ON u.key_id = k.id
+    WHERE k.bot_id IS NOT NULL AND u.outcome = 'ok' AND u.source = 'gateway' AND u.prompt_tokens >= 1000
+)
+SELECT f.bot_id, f.bot, CAST(COALESCE(x.model, '') AS TEXT) AS model, x.prompt_tokens, x.cached_tokens,
+       x.cache_write_tokens
+FROM fresh f LEFT JOIN firsts x ON x.id = f.id AND x.rn = 1
+ORDER BY f.id;
+
 -- What the owner set for the web search providers (issues #354, #393).
 -- name: ListGatewaySearchProviders :many
 SELECT * FROM gateway_search_providers ORDER BY provider;

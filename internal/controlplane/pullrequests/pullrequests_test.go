@@ -35,6 +35,10 @@ func (a *fakeApp) ReadMergedCI(_ context.Context) error { return nil }
 
 func (a *fakeApp) PostReview(_ context.Context, _ orchestration.ReviewComments) error { return nil }
 
+func (a *fakeApp) AutoMerge(_ context.Context, _ orchestration.AutoMergeChange) (githost.AutoMergeResult, error) {
+	return githost.AutoMergeResult{}, orchestration.ErrCannotFollow
+}
+
 func TestReadPullRequestPrefersGitHubAppWhenCovered(t *testing.T) {
 	t.Parallel()
 

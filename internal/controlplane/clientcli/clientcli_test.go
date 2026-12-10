@@ -680,7 +680,7 @@ func TestSeveralAccountsOfAHostFromTheCLI(t *testing.T) {
 
 	out, err = w.cmd(t, "repos", "list")
 	require.NoError(t, err)
-	assert.Equal(t, "shop\tacme/shop\t\twork\t\tbot: main bot\treview status: on\n", out)
+	assert.Equal(t, "shop\tacme/shop\t\twork\t\tbot: main bot\treview status: on\tmerge outside on correct: off\n", out)
 
 	_, err = w.cmd(t, "integrations", "disconnect", "github.com")
 	require.ErrorContains(t, err, "<integration>:<label>")
@@ -796,8 +796,8 @@ func TestHostsAndRepositoriesFromTheCLI(t *testing.T) {
 
 	out, err = w.cmd(t, "repos", "list")
 	require.NoError(t, err)
-	assert.Equal(t, "hyp\tkl3inIT/hypomnema\t\t\t\tbot: main bot\treview status: on\n"+
-		"platform-api\thttps://gitlab.company.example/team/Platform-API\tdevelop\t\t\tbot: main bot\treview status: off\n", out)
+	assert.Equal(t, "hyp\tkl3inIT/hypomnema\t\t\t\tbot: main bot\treview status: on\tmerge outside on correct: off\n"+
+		"platform-api\thttps://gitlab.company.example/team/Platform-API\tdevelop\t\t\tbot: main bot\treview status: off\tmerge outside on correct: off\n", out)
 
 	// Per-repository review status switch (issue #2265): GitLab defaults to off, GitHub to on; `repos set` toggles
 	// it and keeps the setting across other flag edits.
@@ -807,12 +807,29 @@ func TestHostsAndRepositoriesFromTheCLI(t *testing.T) {
 	out, err = w.cmd(t, "repos", "set", "platform-api", "--review-status", "on")
 	require.NoError(t, err)
 	assert.Equal(t, "repository platform-api is https://gitlab.company.example/team/Platform-API, cloned over "+
-		"HTTPS, review status on\n", out)
+		"HTTPS, review status on, merge outside on correct off\n", out)
 
 	out, err = w.cmd(t, "repos", "set", "platform-api", "--review-status", "off")
 	require.NoError(t, err)
 	assert.Equal(t, "repository platform-api is https://gitlab.company.example/team/Platform-API, cloned over "+
-		"HTTPS, review status off\n", out)
+		"HTTPS, review status off, merge outside on correct off\n", out)
+
+	// Auto-merge of a pull request no worker made reviewed correct (issue #2510): off by default, toggled by `repos
+	// set`, and kept across other flag edits.
+	_, err = w.cmd(t, "repos", "set", "hyp", "--merge-outside-on-correct", "yes")
+	require.ErrorContains(t, err, "--merge-outside-on-correct takes on or off")
+
+	out, err = w.cmd(t, "repos", "set", "hyp", "--merge-outside-on-correct", "on")
+	require.NoError(t, err)
+	assert.Equal(t, "repository hyp is kl3inIT/hypomnema, cloned over HTTPS, review status on, merge outside on "+
+		"correct on\n", out)
+
+	out, err = w.cmd(t, "repos", "set", "hyp", "--base", "main")
+	require.NoError(t, err)
+	assert.Contains(t, out, "merge outside on correct on\n", "another flag keeps the switch")
+
+	_, err = w.cmd(t, "repos", "set", "hyp", "--merge-outside-on-correct", "off", "--base", "")
+	require.NoError(t, err)
 
 	// The host cuts a large clone over HTTPS, so the repository is cloned over SSH (issue #625); what else it
 	// says is kept, and an empty address clones it over HTTPS again.
@@ -829,18 +846,18 @@ func TestHostsAndRepositoriesFromTheCLI(t *testing.T) {
 		"--ssh-host-key-file", "-")
 	require.NoError(t, err)
 	assert.Regexp(t, `^repository platform-api is https://gitlab.company.example/team/Platform-API, cloned over SSH `+
-		`from ssh://git@167.254.68.172:222/team/Platform-API.git, review status off\n  trusts the SSH host key ssh-ed25519 SHA256:\S{43}\n$`,
+		`from ssh://git@167.254.68.172:222/team/Platform-API.git, review status off, merge outside on correct off\n  trusts the SSH host key ssh-ed25519 SHA256:\S{43}\n$`,
 		out)
 
 	out, err = w.cmd(t, "repos", "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "platform-api\thttps://gitlab.company.example/team/Platform-API\tdevelop\t\t"+
-		"ssh://git@167.254.68.172:222/team/Platform-API.git\tbot: main bot\treview status: off\n")
+		"ssh://git@167.254.68.172:222/team/Platform-API.git\tbot: main bot\treview status: off\tmerge outside on correct: off\n")
 
 	out, err = w.cmd(t, "repos", "set", "platform-api", "--ssh-url", "")
 	require.NoError(t, err)
 	assert.Equal(t, "repository platform-api is https://gitlab.company.example/team/Platform-API, cloned over "+
-		"HTTPS, review status off\n", out)
+		"HTTPS, review status off, merge outside on correct off\n", out)
 
 	_, err = w.cmd(t, "repos", "set", "missing", "--ssh-url", "")
 	require.ErrorContains(t, err, "hypomnema repos add")

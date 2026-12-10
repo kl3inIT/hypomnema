@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 )
 
@@ -196,13 +196,10 @@ func NoRunResult(ctx context.Context, w *World) (RunResult, error) {
 	return RunResult{Items: items, Notes: notes}, nil
 }
 
-// GatewayDecide returns an inbox.TriageDecider calling POST /v1/systemone on the model gateway.
+// GatewayDecide returns an inbox.TriageDecider calling POST /v1/systemone on the model gateway through the evals'
+// shared gateway client (evals/evalkit, issue #945).
 func GatewayDecide(gatewayURL, key, model string, client *http.Client) inbox.TriageDecider {
-	if client == nil {
-		client = &http.Client{}
-	}
-
-	endpoint := strings.TrimRight(gatewayURL, "/") + "/v1/systemone"
+	gw := evalkit.Gateway{URL: gatewayURL, Key: key, HTTP: client}
 
 	return func(ctx context.Context, body []byte) ([]byte, error) {
 		payload := body
@@ -224,35 +221,7 @@ func GatewayDecide(gatewayURL, key, model string, client *http.Client) inbox.Tri
 			}
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+key)
-
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-
-		respBody, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			snippet := string(respBody)
-			if len(snippet) > 300 {
-				snippet = snippet[:300]
-			}
-
-			return nil, fmt.Errorf("the gateway answered %d: %s", resp.StatusCode, snippet)
-		}
-
-		return respBody, nil
+		return gw.Post(ctx, "/v1/systemone", payload)
 	}
 }
 

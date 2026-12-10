@@ -568,6 +568,19 @@ func ownerOnly(msgs []orchestration.ChatMessage) []orchestration.ChatMessage {
 	return out
 }
 
+// WakePrompt is what pi is given for a turn of the control plane's wake-up lines. The coordinator eval
+// (evals/coordinator) plays it.
+func WakePrompt(lines ...string) string {
+	msgs := make([]orchestration.ChatMessage, 0, len(lines))
+	for _, l := range lines {
+		msgs = append(msgs, orchestration.ChatMessage{
+			Role: orchestration.ChatSystem, Kind: orchestration.ChatWake, Text: l,
+		})
+	}
+
+	return promptText(msgs)
+}
+
 // promptText is a turn of one kind (nextTurn). The owner's messages go as they were written. The control plane's
 // lines say they come from it, so pi follows the skill's rule for them: act, then end the turn, an instruction that
 // speaks for that turn alone (t3code pullRequestWatch.ts ends its wake turn the same way). The line that wakes a chat

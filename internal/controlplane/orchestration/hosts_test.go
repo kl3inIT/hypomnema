@@ -83,7 +83,7 @@ func TestAHostInUseIsNotForgotten(t *testing.T) {
 	run, err := w.runOn("https://gitlab.company.example/team/app", "")
 	require.NoError(t, err)
 
-	_, err = w.s.AddRepo(ctx, "app", "https://gitlab.company.example/team/app", "develop", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "app", "https://gitlab.company.example/team/app", "develop", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	require.ErrorIs(t, w.s.RemoveGitHost(ctx, "gitlab.company.example"), ErrConflict)
@@ -108,18 +108,19 @@ func TestARunNamesARegisteredRepository(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "", nil)
+	_, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "", nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "a repository on a host that is not known")
 
 	_, err = w.s.AddGitHost(ctx, "gitlab.company.example", githost.GitLab)
 	require.NoError(t, err)
 
-	api, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "", nil)
+	api, err := w.s.AddRepo(ctx, "api", "https://gitlab.company.example/team/platform/api", "develop", "", "", "",
+		nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, [4]string{"api", "gitlab.company.example", "team/platform/api", "develop"},
 		[4]string{api.Name, api.Host, api.Path, api.Base})
 
-	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "hypomnema", "kl3inIT/hypomnema", "", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	run, err := w.runOn("api", "")
@@ -143,7 +144,7 @@ func TestARunNamesARegisteredRepository(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, repos, 2)
 
-	_, err = w.s.AddRepo(ctx, "Not A Name", "kl3inIT/hypomnema", "", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "Not A Name", "kl3inIT/hypomnema", "", "", "", "", nil, nil)
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorIs(t, w.s.RemoveRepo(ctx, "missing"), ErrNotFound)
 }
@@ -200,17 +201,18 @@ func TestARepositoryRegisteredWithAnSSHAddressIsClonedFromIt(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "",
-		"https://gitlab.company.example/mobility/platform.git", hostKey, nil)
+		"https://gitlab.company.example/mobility/platform.git", hostKey, nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "an HTTPS address is not an SSH one")
 
-	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", sshURL, "", nil)
+	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", sshURL, "", nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "an SSH address needs the host's key")
 
-	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", hostKey, nil)
+	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", hostKey,
+		nil, nil)
 	require.ErrorIs(t, err, ErrInvalid, "a host key goes with an SSH address")
 
 	platform, err := w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", sshURL,
-		"# 167.254.68.172:222 SSH-2.0-OpenSSH_9.6\n[167.254.68.172]:222 "+hostKey+"\n", nil)
+		"# 167.254.68.172:222 SSH-2.0-OpenSSH_9.6\n[167.254.68.172]:222 "+hostKey+"\n", nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, sshURL, platform.SSHURL)
 	assert.Equal(t, hostKey, platform.SSHHostKey)
@@ -233,7 +235,7 @@ func TestARepositoryRegisteredWithAnSSHAddressIsClonedFromIt(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, hostKey, got)
 
-	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "platform", "https://gitlab.company.example/mobility/platform", "", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	_, ok, err = w.s.SSHOfDispatch(ctx, pending.Offers[0].DispatchID)
@@ -458,7 +460,7 @@ func TestBareGitHubRepoDoesNotInheritRegisteredAliasBase(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = w.s.AddRepo(ctx, "release", "kl3inIT/hypomnema", "release", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "release", "kl3inIT/hypomnema", "release", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	byAlias, err := w.s.CreateRun(ctx, NewRun{
@@ -529,7 +531,7 @@ func TestBotGitHubScopeWithoutGitHubConnectionRefusesWithGuidance(t *testing.T) 
 	_, err = w.s.RemoveConnection(ctx, githost.GitHubHost, DefaultConnection)
 	require.NoError(t, err)
 
-	_, err = w.s.AddRepo(ctx, "allowed", "https://github.com/o/allowed", "", "", "", "", nil)
+	_, err = w.s.AddRepo(ctx, "allowed", "https://github.com/o/allowed", "", "", "", "", nil, nil)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
