@@ -14,7 +14,8 @@ import (
 )
 
 // Scenario: an agy worker's Dispatch (issue #1956). Its offer names the Antigravity account it runs under and carries
-// that account's token pair, read as it is sent, and no gateway key: agy signs in from the node. Its worker meets a
+// that account's token pair, read as it is sent: agy signs in from the node (its gateway key, which every offer gets,
+// is internal/e2e's TestAnAgyWorkerReachesTheGatewayWithItsDispatchKey). Its worker meets a
 // ban and reports it rate_limited with the code auth: the account cools under its own runtime for the gateway's day.
 func TestAnAgyOfferCarriesItsAccountsTokenPair(t *testing.T) {
 	t.Parallel()
@@ -50,7 +51,6 @@ func TestAnAgyOfferCarriesItsAccountsTokenPair(t *testing.T) {
 	assert.Equal(t, "agy", offer.Runtime)
 	assert.Equal(t, account.ID, offer.AccountRef)
 	assert.Equal(t, "gemini-4-neon-high", offer.Model)
-	assert.Empty(t, offer.ModelKey, "no gateway between agy and Google")
 	require.NotNil(t, offer.AgyCredentials)
 	assert.Equal(t, "ya29.worker", offer.AgyCredentials.AccessToken)
 	assert.Equal(t, account.ID, <-asked)

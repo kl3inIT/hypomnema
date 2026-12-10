@@ -311,7 +311,8 @@ func main() {
 
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
 		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
-		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
+		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " TOOLS_GATEWAY=" + os.Getenv("HYPOMNEMA_GATEWAY_URL") + "," +
+		os.Getenv("HYPOMNEMA_GATEWAY_KEY") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
 
 	sessions := 0
 	tools := map[string]string{}

@@ -247,6 +247,8 @@ func (rt *ClaudeRuntime) credentials(o nodeproto.Offer) ([]string, error) {
 			"ANTHROPIC_DEFAULT_HAIKU_MODEL="+o.Model)
 	}
 
+	out = append(out, runner.GatewayEnv(rt.URL, o.ModelKey)...)
+
 	// Claude Code cannot learn a gateway model's window: it is told the gateway's (issue #1019), as Settings →
 	// Connect a tool writes it and as t3code (ClaudeAdapterV2.ts) and OpenClaw (cli-backend.ts) set it.
 	if o.ModelContextWindow > 0 {

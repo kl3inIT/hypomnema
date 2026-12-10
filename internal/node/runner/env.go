@@ -84,3 +84,22 @@ func PathOf(env []string) string {
 
 	return Path()
 }
+
+// The worker's own way to the model gateway (issue #2557): its Dispatch's key and the control plane's URL, under the
+// names a live eval and a script read (evals/evalkit.GatewayFromEnv), whatever the worker's runtime and however its
+// CLI reaches its own model.
+const (
+	EnvGatewayURL = "HYPOMNEMA_GATEWAY_URL"
+	EnvGatewayKey = "HYPOMNEMA_GATEWAY_KEY"
+)
+
+// GatewayEnv is EnvGatewayURL and EnvGatewayKey for a Dispatch's key; none when the offer carries no key or the node
+// knows no control plane URL.
+func GatewayEnv(url, key string) []string {
+	url = strings.TrimRight(url, "/")
+	if url == "" || key == "" {
+		return nil
+	}
+
+	return []string{EnvGatewayURL + "=" + url, EnvGatewayKey + "=" + key}
+}
