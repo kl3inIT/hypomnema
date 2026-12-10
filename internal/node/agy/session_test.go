@@ -274,18 +274,29 @@ func TestServeWaitsForInFlightRefill(t *testing.T) {
 		return strings.Contains(readLog(t, log), "session/new s-2")
 	}, 3*time.Second, 5*time.Millisecond, "background refill started session/new")
 
+	req := sessionTurn(t, "chat-b", user("second"))
 	done := make(chan []nodeproto.AgyEvent, 1)
+	errCh := make(chan error, 1)
 
 	go func() {
-		done <- serve(t, s, t.Context(), sessionTurn(t, "chat-b", user("second")))
+		var events []nodeproto.AgyEvent
+
+		errCh <- s.Serve(t.Context(), req, func(ev nodeproto.AgyEvent) error {
+			events = append(events, ev)
+
+			return nil
+		})
+		done <- events
 	}()
 
 	assert.Never(t, func() bool {
 		return strings.Contains(readLog(t, log), "session/new s-3")
-	}, 200*time.Millisecond, 5*time.Millisecond, "the next turn must wait for the in-flight refill instead of opening a third session")
+	}, 200*time.Millisecond, 5*time.Millisecond,
+		"the next turn must wait for the in-flight refill instead of opening a third session")
 
 	require.NoError(t, os.WriteFile(gate, nil, 0o600))
 
 	second := texts(waitTurn(t, done))
+	require.NoError(t, <-errCh)
 	assert.Equal(t, "OK:s-2", second)
 }
