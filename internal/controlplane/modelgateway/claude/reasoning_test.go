@@ -293,3 +293,24 @@ func TestAnAliasKeepsTheThinkingOfItsSnapshot(t *testing.T) {
 	assert.Equal(t, map[string]any{"type": "thinking", "thinking": "t", "signature": "sig-1"}, blocks[0])
 	assert.Equal(t, "text", blocks[1]["type"])
 }
+
+// Scenario: two dated snapshots share a base name. A request naming one snapshot never gets the other's blocks; only
+// an alias stands for the snapshot it resolved to.
+func TestADatedSnapshotDoesNotTakeAnotherSnapshotsThinking(t *testing.T) {
+	t.Parallel()
+
+	chat := `{"model":"m","messages":[{"role":"user","content":"go"},
+		{"role":"assistant","content":"hello","reasoning_details":[
+			{"type":"reasoning.text","text":"old","signature":"older-sig","format":"anthropic-claude-v1",` +
+		`"model":"claude-haiku-4-5-20251001"},
+			{"type":"reasoning.text","text":"new","signature":"newer-sig","format":"anthropic-claude-v1",` +
+		`"model":"claude-haiku-4-5-20251002"}]},
+		{"role":"user","content":"next"}]}`
+	built, err := claude.BuildRequest([]byte(chat), claude.Options{Model: "claude-haiku-4-5-20251002", Token: "tok"})
+	require.NoError(t, err)
+
+	blocks := blocksOfMessage(t, decode(t, built), 1)
+	require.Len(t, blocks, 2)
+	assert.Equal(t, map[string]any{"type": "thinking", "thinking": "new", "signature": "newer-sig"}, blocks[0])
+	assert.Equal(t, "text", blocks[1]["type"])
+}
