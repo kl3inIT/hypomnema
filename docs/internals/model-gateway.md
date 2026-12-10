@@ -56,10 +56,12 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `thinking` block as OpenRouter's `reasoning_details` entries (`reasoning.text` with its text and signature,
   `reasoning.encrypted` with a redacted block's data, format `anthropic-claude-v1`, and the `model` that wrote it), as
   well as `reasoning_content`. Entries on an assistant message become those blocks again, in order, before its text and
-  tool calls; an entry without a signature or data, of another format, or of another model is dropped, so a fallback
+  tool calls; an entry without a signature or data, of another format, or of another model (a snapshot such as
+  `claude-haiku-4-5-20251001` counts as its alias) is dropped, so a fallback
   back to Claude sends only that model's blocks. A target of another vendor gets the request without the Claude entries
-  (`forUpstream`). The caller's `anthropic-beta` and `thinking.block_binding` are forwarded; Claude's
-  `input_transformations` come back on the usage frame and the whole completion.
+  (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
+  Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
+  completion.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
