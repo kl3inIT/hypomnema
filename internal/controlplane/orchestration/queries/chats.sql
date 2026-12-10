@@ -19,6 +19,11 @@ WHERE id = @id;
 -- name: GetChat :one
 SELECT * FROM chats WHERE id = @id;
 
+-- name: LastChatReplyAt :one
+-- When pi last answered in the chat: the stand-in for last_turn_at on a chat whose turn never settled since that
+-- column was added (issue #2550).
+SELECT CAST(MAX(created_at) AS INTEGER) AS replied_at FROM chat_messages WHERE chat_id = @chat_id AND role = 'coordinator';
+
 -- name: GetChatMarks :one
 -- What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
 -- run nor a Slack channel's thread (server/main-thread.ts mainThread, server/index.ts mainThreadTasks). routine: the

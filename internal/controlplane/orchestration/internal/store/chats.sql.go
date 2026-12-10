@@ -777,6 +777,19 @@ func (q *Queries) IsReadRun(ctx context.Context, chatID string) (bool, error) {
 	return exists, err
 }
 
+const lastChatReplyAt = `-- name: LastChatReplyAt :one
+SELECT CAST(MAX(created_at) AS INTEGER) AS replied_at FROM chat_messages WHERE chat_id = ?1 AND role = 'coordinator'
+`
+
+// When pi last answered in the chat: the stand-in for last_turn_at on a chat whose turn never settled since that
+// column was added (issue #2550).
+func (q *Queries) LastChatReplyAt(ctx context.Context, chatID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lastChatReplyAt, chatID)
+	var replied_at int64
+	err := row.Scan(&replied_at)
+	return replied_at, err
+}
+
 const lastTurnInput = `-- name: LastTurnInput :one
 WITH candidate AS (
     SELECT role, sender_id, wake_by, wake_todo, 1 AS pending, 0 AS delivered_at, seq
