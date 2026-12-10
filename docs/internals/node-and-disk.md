@@ -113,6 +113,11 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   an emergency 15-minute oldest-first eviction pass only when the volume remains below `FloorBytes` (issue #2410), runs
   `pnpm store prune` only when idle, and keeps `go-mod`, state DBs, accounts, mirrors, and active Conversations
   protected.
+- **Build-cache byte ceiling (not only low-disk).** Go itself trims only entries unused for 5 days, and the low-disk
+  passes start only below the free-space threshold, so on a big volume `<nodeHome>/cache/go-build` grew to 116 GB
+  (issue #2578). Every cleanup pass (at most once per 15 minutes per cache) now also holds `cache/go-build` and
+  `cache/golangci-lint` each to `Caches.GoBuildCap` (default 20 GiB, below 0 off), removing Go's own entries oldest
+  first and never one used in the last 2 hours, with the same README and hex-layout checks as the low-disk passes.
 - **Linux `/proc` scan holds `syscall.ForkLock`.** Conversation temp cleanup scans `/proc` under `syscall.ForkLock` so
   forking children do not race open directory handles (valid because the node never spawns with `CLONE_NEWUSER`).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never

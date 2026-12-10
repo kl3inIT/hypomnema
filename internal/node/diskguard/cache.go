@@ -40,7 +40,16 @@ const (
 	emergencyCacheAge = 15 * time.Minute
 	// goCacheBatch is how many Go cache entries are unlinked between free-space checks.
 	goCacheBatch = 128
+	// DefaultGoBuildCapBytes is the ceiling of the node-shared build caches (<nodeHome>/cache/go-build and golangci-lint),
+	// each one, kept whether or not the volume is low: Go itself trims only what is unused for 5 days, so a busy node's
+	// cache grew to 116 GB (issue #2578). Sccache's and ccache's max_size are the same kind of byte ceiling.
+	DefaultGoBuildCapBytes int64 = 20 << 30
+	// capPassEvery is the least time between two cap scans of one cache, which read every entry's metadata.
+	capPassEvery = 15 * time.Minute
 )
+
+// lastCapPass is when each cache root was last scanned for the byte ceiling.
+var lastCapPass sync.Map
 
 // regenerableSharedCaches are the node-shared caches under <nodeHome>/cache that do not have a
 // specialized trimmer (unlike go-build, golangci-lint, and pnpm-store) and are safe to evict
@@ -109,6 +118,8 @@ type Caches struct {
 	UserHome     string
 	WorkerPath   func() string
 	Logger       *slog.Logger
+	// GoBuildCap is the byte ceiling of each node-shared build cache; 0 means DefaultGoBuildCapBytes, below 0 none.
+	GoBuildCap int64
 
 	// measure stands for Policy.Measure of the worktree root when set: a test's free space, which a real volume
 	// cannot be made to show.
@@ -136,6 +147,8 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	if ctx.Err() != nil {
 		return false
 	}
+
+	c.trimToCap(ctx)
 
 	space, _ := c.space(ctx)
 	if (space.FreeBytes == nil || *space.FreeBytes >= space.TrimBytes) && !space.LowInodes() {
@@ -219,6 +232,43 @@ func (c Caches) Trim(ctx context.Context, whileIdle func(func())) (blocked bool)
 	}
 	c.Logger.WarnContext(ctx, "the worktree volume still takes no new work", slog.String("event", "node.disk_blocked"))
 	return true
+}
+
+// trimToCap keeps each build cache the node owns (<nodeHome>/cache/{go-build,golangci-lint}) at or under its byte
+// ceiling, removing entries oldest first and none used in the last 2 hours, whatever the free space (issue #2578).
+// Only Go's own entry names are taken, as in the low-disk passes; entries of a running build are rebuilt if lost.
+func (c Caches) trimToCap(ctx context.Context) {
+	limit := c.GoBuildCap
+	if limit == 0 {
+		limit = DefaultGoBuildCapBytes
+	}
+	if limit < 0 || c.NodeHome == "" || !filepath.IsAbs(c.NodeHome) {
+		return
+	}
+	volume := c.worktreeVolume()
+	var protected []string
+	if sharedMod := SharedCacheDir(c.NodeHome, "go-mod"); sharedMod != "" {
+		protected = append(protected, sharedMod)
+	}
+	guarded := WithProtection(ctx, protected...)
+	for _, root := range []cacheRoot{
+		{path: SharedCacheDir(c.NodeHome, "go-build"), readme: goCacheReadme, managed: true},
+		{path: SharedCacheDir(c.NodeHome, "golangci-lint"), readme: lintCacheReadme, managed: true},
+	} {
+		if ctx.Err() != nil {
+			return
+		}
+		if last, ok := lastCapPass.Load(root.path); ok {
+			if at, isTime := last.(time.Time); isTime && time.Since(at) < capPassEvery {
+				continue
+			}
+		}
+		if !RealDir(root.path) || !SameVolume(volume, root.path) {
+			continue
+		}
+		lastCapPass.Store(root.path, time.Now())
+		c.trimGoCacheTo(guarded, root, volume, youngCacheAge, func() bool { return true }, limit)
+	}
 }
 
 // defaultCaches are the caches the guard trims: Go's and golangci-lint's, at the node's shared cache root
@@ -360,6 +410,12 @@ func (c Caches) fallbackGoCaches(paths []string, cause error) ([]string, string,
 func (c Caches) trimGoCache(ctx context.Context, root cacheRoot, worktreeVolume string, age time.Duration,
 	needsRoom func() bool,
 ) {
+	c.trimGoCacheTo(ctx, root, worktreeVolume, age, needsRoom, 0)
+}
+
+func (c Caches) trimGoCacheTo(ctx context.Context, root cacheRoot, worktreeVolume string, age time.Duration,
+	needsRoom func() bool, capBytes int64,
+) {
 	if !RealDir(root.path) || !SameVolume(worktreeVolume, root.path) {
 		return
 	}
@@ -369,7 +425,7 @@ func (c Caches) trimGoCache(ctx context.Context, root cacheRoot, worktreeVolume 
 	}
 	protected, err := deletionIdentities(ctx, root.path, c.NodeHome, allowed, false)
 	if err == nil {
-		err = trimGo(ctx, worktreeVolume, root.path, root.readme, time.Now().Add(-age), needsRoom, protected)
+		err = trimGoLimited(ctx, worktreeVolume, root.path, root.readme, time.Now().Add(-age), needsRoom, protected, capBytes)
 	}
 	if errors.Is(err, errNotACache) {
 		if _, said := unconfirmedCaches.LoadOrStore(root.path, true); !said {
@@ -414,8 +470,24 @@ type cacheEntry struct {
 	executable os.FileInfo
 }
 
+// size is the bytes the entry holds: its file, or the executable in its directory.
+func (e cacheEntry) size() int64 {
+	if e.executable != nil {
+		return e.executable.Size()
+	}
+	return e.info.Size()
+}
+
 func trimGo(ctx context.Context, volumePath, root, readme string, olderThan time.Time, needsRoom func() bool,
 	protected []os.FileInfo,
+) error {
+	return trimGoLimited(ctx, volumePath, root, readme, olderThan, needsRoom, protected, 0)
+}
+
+// trimGoLimited is trimGo; with capBytes > 0 it removes entries oldest first, none newer than olderThan, until the
+// entries left total at most capBytes (needsRoom then only gates the start).
+func trimGoLimited(ctx context.Context, volumePath, root, readme string, olderThan time.Time, needsRoom func() bool,
+	protected []os.FileInfo, capBytes int64,
 ) error {
 	if !RealDir(root) || !SameVolume(volumePath, root) || !needsRoom() {
 		return nil
@@ -461,9 +533,20 @@ func trimGo(ctx context.Context, volumePath, root, readme string, olderThan time
 		return first.info.ModTime().Compare(second.info.ModTime())
 	})
 
+	var excess int64
+	if capBytes > 0 {
+		for _, entry := range candidates {
+			excess += entry.size()
+		}
+		excess -= capBytes
+		if excess <= 0 {
+			return nil
+		}
+	}
+
 	var removalErr error
 	for start := 0; start < len(candidates); start += goCacheBatch {
-		if !needsRoom() {
+		if (capBytes > 0 && excess <= 0) || (capBytes <= 0 && !needsRoom()) {
 			break
 		}
 		for _, entry := range candidates[start:min(start+goCacheBatch, len(candidates))] {
@@ -474,9 +557,15 @@ func trimGo(ctx context.Context, volumePath, root, readme string, olderThan time
 			if !entry.info.ModTime().Before(olderThan) {
 				return removalErr
 			}
+			if capBytes > 0 && excess <= 0 {
+				return removalErr
+			}
 			err := removeGoEntry(ctx, cache, mount, entry, protected)
 			if err != nil && !os.IsNotExist(err) && removalErr == nil {
 				removalErr = err
+			}
+			if err == nil || os.IsNotExist(err) {
+				excess -= entry.size()
 			}
 		}
 	}
