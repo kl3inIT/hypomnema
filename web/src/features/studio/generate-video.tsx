@@ -252,9 +252,16 @@ function Form({
               <Dropzone
                 id={`${formId}-frame`}
                 accept={frameTypes}
+                maxFiles={1}
+                invalid={reason("frame") || unreadable ? true : undefined}
                 src={frame ? [frame.file] : undefined}
                 onDrop={(files) => files[0] && void choose(files[0])}
                 onDropRejected={(rejected) => {
+                  if (rejected.some((r) => r.errors.some((e) => e.code === "too-many-files"))) {
+                    remove()
+                    setUnreadable("Choose one image.")
+                    return
+                  }
                   const name = rejected[0]?.file.name ?? "The file"
                   remove()
                   setUnreadable(`${name} is not a PNG, JPEG or WebP image.`)

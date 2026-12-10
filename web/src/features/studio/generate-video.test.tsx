@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, test, vi } from "vitest"
 
@@ -234,6 +234,10 @@ test("a first frame that is not an image is refused by its type before it is rea
   expect(await screen.findByText("brief.pdf is not a PNG, JPEG or WebP image.")).toBeVisible()
   expect(read).not.toHaveBeenCalled()
   expect(generate()).toBeDisabled()
+  expect(screen.getByText(/Drop an image/).closest("button")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  )
 
   const png = new File([new Uint8Array([137, 80, 78, 71])], "frame.png", { type: "image/png" })
   await user.upload(screen.getByLabelText("First frame (optional)"), png)
@@ -381,4 +385,16 @@ test("Ark's codes in plain words", () => {
     "The sound track was refused",
   )
   expect(plain("the task expired")).toBeUndefined()
+})
+
+test("several first frames are refused with a message that asks for one", async () => {
+  serve(link("doubao-seedance-2-5-260628"))
+  open()
+  const input = await screen.findByLabelText("First frame (optional)")
+  expect(input).not.toHaveAttribute("multiple")
+  const a = new File(["a"], "a.png", { type: "image/png" })
+  const b = new File(["b"], "b.png", { type: "image/png" })
+  fireEvent.change(input, { target: { files: [a, b] } })
+
+  expect(await screen.findByText("Choose one image.")).toBeVisible()
 })

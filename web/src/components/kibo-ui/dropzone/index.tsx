@@ -42,11 +42,13 @@ export type DropzoneProps = Omit<DropzoneOptions, "onDrop"> & {
   onDrop?: (acceptedFiles: File[], fileRejections: FileRejection[], event: DropEvent) => void
   children?: ReactNode
   id?: string
+  invalid?: boolean
 }
 
 export const Dropzone = ({
   accept,
   maxFiles = 1,
+  multiple = maxFiles !== 1,
   maxSize,
   minSize,
   onDrop,
@@ -56,11 +58,13 @@ export const Dropzone = ({
   className,
   children,
   id,
+  invalid,
   ...props
 }: DropzoneProps) => {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     accept,
     maxFiles,
+    multiple,
     maxSize,
     minSize,
     onError,
@@ -90,10 +94,12 @@ export const Dropzone = ({
         className={cn(
           "relative h-auto w-full flex-col overflow-hidden p-8",
           isDragActive && "ring-1 ring-ring outline-none",
+          invalid && "border-destructive",
           className,
         )}
         disabled={disabled}
         type="button"
+        aria-invalid={invalid || undefined}
         variant="outline"
         {...getRootProps()}
       >
