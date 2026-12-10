@@ -36,3 +36,21 @@ func TestAShimThatDiedAtThePidsLimitIsSaidPidsLimited(t *testing.T) {
 	require.Len(t, report.finished, 1)
 	assert.Equal(t, "pids_limited", report.finished[0].Exit.Reason)
 }
+
+// Scenario (issue #2576, review round 1): the shim died at the pids limit before the daemon first read its scope, so
+// no scope path was kept; the scope, still holding the worker's other processes, is found by its unit's name, and the
+// death names the pids limit.
+func TestAShimThatDiedBeforeItsScopeWasReadIsSaidPidsLimited(t *testing.T) {
+	t.Parallel()
+
+	scope := filepath.Join(t.TempDir(), "hypomnema-workers.slice", memlimit.ScopeName("dsp_1"))
+	require.NoError(t, os.MkdirAll(scope, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(scope, "memory.events"), []byte("oom_kill 0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(scope, "pids.events"), []byte("max 4\n"), 0o600))
+
+	sup := newTestSupervisor(t, &Supervisor{scopes: &fakeScopes{byID: map[string]string{"dsp_1": scope}}})
+	w := &Worker{id: "dsp_1", dir: t.TempDir(), r: newReporter(), turn: &fakeTurn{}, started: true}
+
+	assert.Equal(t, "the shim died: pids_limited: this worker's scope refused 4 forks at its limit of tasks "+
+		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(w, "the shim died"))
+}

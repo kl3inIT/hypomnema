@@ -212,3 +212,28 @@ func TestCeilingIsAppliedWhenItChanges(t *testing.T) {
 	}}
 	off.Apply(t.Context(), 8<<30)
 }
+
+// Scenario (issue #2576, review round 1): another worker reached its own scope's memory.max while this one started.
+// The kernel adds that scope's events to the slice's hierarchical memory.events, but the slice itself was not full:
+// its memory.events.local did not move, so the start's error does not say the slice was full.
+func TestPressureDoesNotBlameTheSliceForAnotherScopesLimit(t *testing.T) {
+	t.Parallel()
+
+	slice := t.TempDir()
+	scope := filepath.Join(slice, ScopeName("dsp_1"))
+	require.NoError(t, os.MkdirAll(scope, 0o700))
+	write := func(dir, name, content string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+	}
+	l := Limit{SystemdRun: "systemd-run", Slice: slice}
+
+	write(slice, "memory.max", "32623456256\n")
+	write(slice, "memory.current", "4294967296\n")
+	write(slice, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	write(slice, "memory.events.local", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	write(scope, "memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
+	before := l.Pressure("dsp_1")
+
+	write(slice, "memory.events", "low 0\nhigh 0\nmax 40\noom 1\noom_kill 1\n")
+	assert.Empty(t, l.Pressure("dsp_1").Since(before), "another scope's limit is not the slice's")
+}
