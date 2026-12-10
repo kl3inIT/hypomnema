@@ -59,6 +59,7 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 		func(token AccountToken) (*http.Response, error) {
 			built, err := claude.BuildRequest(call.req.raw, claude.Options{
 				Model: call.upstream.Model, Token: token.AccessToken, AccountID: token.AccountID, Session: session,
+				Betas: call.req.betas,
 			})
 			if err != nil {
 				//nolint:nilerr // The same body that failed translation above; the client's 400.

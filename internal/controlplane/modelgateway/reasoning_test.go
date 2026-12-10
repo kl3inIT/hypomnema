@@ -47,7 +47,9 @@ func TestAClaudeChatReturnsAndRecordsDroppedThinking(t *testing.T) {
 		assert.Contains(t, headers.Get("Anthropic-Beta"), "context-management-2025-06-27",
 			"the caller's beta reaches Claude")
 
-		assert.EqualValues(t, 1, g.lastUsage(t).Tokens.ThinkingDropped, "streamed %v", streamed)
+		dropped := g.lastUsage(t).Tokens.ThinkingDropped
+		require.NotNil(t, dropped, "streamed %v", streamed)
+		assert.EqualValues(t, 1, *dropped, "streamed %v", streamed)
 	}
 }
 

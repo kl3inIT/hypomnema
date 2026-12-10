@@ -794,6 +794,7 @@ type GatewayUsage struct {
 	MovedOnReason      string
 	Source             string
 	Effort             sql.NullString
+	ThinkingDropped    sql.NullInt64
 }
 
 type GatewayUsageDaily struct {

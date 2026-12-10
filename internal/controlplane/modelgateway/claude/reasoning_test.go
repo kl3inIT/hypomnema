@@ -244,6 +244,12 @@ func TestInputTransformationsReturnToTheCaller(t *testing.T) {
 	require.True(t, ok)
 	assert.EqualValues(t, 2, usage["thinking_dropped"])
 
+	// A history kept whole counts none, which the meter records as 0, not as no report.
+	cleanChunks, _ := answerWithThinking(t)
+	cleanUsage, ok := cleanChunks[len(cleanChunks)-1]["usage"].(map[string]any)
+	require.True(t, ok)
+	assert.EqualValues(t, 0, cleanUsage["thinking_dropped"])
+
 	var completion map[string]any
 	require.NoError(t, json.Unmarshal(s.Completion(), &completion))
 	assert.Len(t, completion["input_transformations"], 2)

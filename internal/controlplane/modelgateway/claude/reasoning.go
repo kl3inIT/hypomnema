@@ -1,0 +1,183 @@
+package claude
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// Claude's signed thinking over the chat route (issue #2528). A thinking block travels to a chat client as
+// OpenRouter's reasoning_details entries (a `reasoning.text` entry with its text and signature, a
+// `reasoning.encrypted` one with a redacted block's data), which pi keeps and sends back on the assistant message
+// (pi-ai api/openai-completions.js:99-116, 976-982). The entries on an assistant message become those blocks again,
+// in order, before the turn's text and tool calls; one Claude could not verify is left out, as LiteLLM replays only
+// signed blocks (_replayable_thinking_blocks, litellm_core_utils/prompt_templates/factory.py:3331).
+
+// ReasoningFormat is OpenRouter's format name for an entry holding an Anthropic thinking block.
+const ReasoningFormat = "anthropic-claude-v1"
+
+// reasoningDetail is one reasoning_details entry. Model is the model that produced the block: a block is replayed
+// only to that model, so a fallback back to Claude sends only its own blocks (#2528 row 2; the claude-api skill's
+// preserved-thinking-migration/causes.md, "Switching models mid-conversation").
+type reasoningDetail struct {
+	Type      string  `json:"type"`
+	Text      *string `json:"text,omitempty"`
+	Signature string  `json:"signature,omitempty"`
+	Data      string  `json:"data,omitempty"`
+	Format    string  `json:"format"`
+	Model     string  `json:"model,omitempty"`
+	Index     int     `json:"index"`
+}
+
+// replayedReasoning turns an assistant message's reasoning_details back into the thinking and redacted_thinking
+// blocks model produced, in their order. An entry without a signature or data, in another format, or of another
+// model is dropped: Claude would refuse or ignore it.
+func replayedReasoning(raw json.RawMessage, model string) []any {
+	blocks := []any{}
+
+	var details []reasoningDetail
+	if len(raw) == 0 || json.Unmarshal(raw, &details) != nil {
+		return blocks
+	}
+
+	for _, d := range details {
+		if d.Format != ReasoningFormat || d.Model == "" || d.Model != model {
+			continue
+		}
+
+		switch d.Type {
+		case "reasoning.text":
+			if d.Signature == "" {
+				continue
+			}
+
+			text := ""
+			if d.Text != nil {
+				text = *d.Text
+			}
+
+			blocks = append(blocks, item{"type": "thinking", "thinking": text, "signature": d.Signature})
+		case "reasoning.encrypted":
+			if d.Data != "" {
+				blocks = append(blocks, item{"type": "redacted_thinking", "data": d.Data})
+			}
+		}
+	}
+
+	return blocks
+}
+
+// WithoutClaudeReasoning removes the Claude entries from the reasoning_details of a chat request's messages, for a
+// model of another vendor (#2528 row 2). It reports false, with messages as they were, when none was there.
+func WithoutClaudeReasoning(messages json.RawMessage) (json.RawMessage, bool) {
+	if !strings.Contains(string(messages), ReasoningFormat) {
+		return messages, false
+	}
+
+	var list []map[string]json.RawMessage
+	if json.Unmarshal(messages, &list) != nil {
+		return messages, false
+	}
+
+	changed := false
+
+	for _, msg := range list {
+		raw, ok := msg["reasoning_details"]
+		if !ok {
+			continue
+		}
+
+		var details []json.RawMessage
+		if json.Unmarshal(raw, &details) != nil {
+			continue
+		}
+
+		kept := details[:0]
+
+		for _, d := range details {
+			var head struct {
+				Format string `json:"format"`
+			}
+
+			if json.Unmarshal(d, &head) == nil && head.Format == ReasoningFormat {
+				changed = true
+
+				continue
+			}
+
+			kept = append(kept, d)
+		}
+
+		if len(kept) == len(details) {
+			continue
+		}
+
+		if len(kept) == 0 {
+			delete(msg, "reasoning_details")
+
+			continue
+		}
+
+		if msg["reasoning_details"], ok = marshalRaw(kept); !ok {
+			return messages, false
+		}
+	}
+
+	if !changed {
+		return messages, false
+	}
+
+	out, ok := marshalRaw(list)
+	if !ok {
+		return messages, false
+	}
+
+	return out, true
+}
+
+func marshalRaw(v any) (json.RawMessage, bool) {
+	out, err := json.Marshal(v)
+
+	return out, err == nil
+}
+
+// applyBlockBinding forwards the caller's thinking.block_binding unchanged (#2528 row 3; causes.md, "A library,
+// proxy or gateway that rewrites what it forwards"). A model that thinks without being asked to gets the adaptive
+// thinking it runs anyway; on any other the field has no thinking to bind and is left out.
+func applyBlockBinding(body item, model string, binding json.RawMessage) {
+	if len(binding) == 0 || string(binding) == "null" {
+		return
+	}
+
+	thinking, ok := body["thinking"].(item)
+	if !ok {
+		if !modelUsesProgressDisplay(model) {
+			return
+		}
+
+		thinking = item{"type": "adaptive"}
+	}
+
+	thinking["block_binding"] = binding
+	body["thinking"] = thinking
+}
+
+// countDropped counts the thinking_dropped entries of an answer's input_transformations.
+func countDropped(transformations json.RawMessage) int64 {
+	var list []struct {
+		Type string `json:"type"`
+	}
+
+	if json.Unmarshal(transformations, &list) != nil {
+		return 0
+	}
+
+	var n int64
+
+	for _, t := range list {
+		if t.Type == "thinking_dropped" {
+			n++
+		}
+	}
+
+	return n
+}
