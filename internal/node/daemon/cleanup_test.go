@@ -619,3 +619,119 @@ func TestDryRunReportsBlockedWhenProtectionRequestFails(t *testing.T) {
 	assert.True(t, report.Blocked, "dry run must preserve Blocked=true even when protection lookup fails")
 	assert.NotEmpty(t, report.NotLookedAt)
 }
+
+func TestCleanupKeptLoggedOnceAndCountedInSummary(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+	dspID := platform.NewID("dsp")
+	tmpDir := filepath.Join(shimRoot, dspID, "tmp")
+	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	reason := "the shim's recorded identity cannot be read"
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root,
+			ShimRoot: shimRoot,
+			CleanTemp: func(_ context.Context, _ string) error {
+				return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, reason)
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	type logEntry struct {
+		Event  string `json:"event"`
+		Class  string `json:"class"`
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+		Kept   int    `json:"kept"`
+	}
+	runSweep := func() (keptLogs []logEntry, summary logEntry) {
+		t.Helper()
+		logBuf.Reset()
+		d.saveReport(ctx, d.cleanupPass(ctx, out, acks))
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e logEntry
+			require.NoError(t, json.Unmarshal(line, &e))
+			switch e.Event {
+			case "node.cleanup_kept":
+				keptLogs = append(keptLogs, e)
+			case "node.cleanup_report":
+				summary = e
+			}
+		}
+		return keptLogs, summary
+	}
+
+	// Sweep 1: kept item is logged once and counted in the summary.
+	kept, summary := runSweep()
+	require.Len(t, kept, 1)
+	assert.Equal(t, ClassDispatchTemp, kept[0].Class)
+	assert.Equal(t, dspID, kept[0].ID)
+	assert.Contains(t, kept[0].Reason, reason)
+	assert.Equal(t, 1, summary.Kept)
+
+	// Sweep 2: same item and same reason is not logged again, but still counted in the summary.
+	kept, summary = runSweep()
+	assert.Empty(t, kept, "repeated keep with the same reason must not log again")
+	assert.Equal(t, 1, summary.Kept)
+
+	// Sweep 3: when the reason changes, the item is logged again.
+	reason = "run directory is missing"
+	kept, summary = runSweep()
+	require.Len(t, kept, 1)
+	assert.Contains(t, kept[0].Reason, reason)
+	assert.Equal(t, 1, summary.Kept)
+
+	// Sweep 4: item is gone; its remembered entry is dropped.
+	require.NoError(t, os.RemoveAll(tmpDir))
+	kept, summary = runSweep()
+	assert.Empty(t, kept)
+	assert.Equal(t, 0, summary.Kept)
+
+	// Sweep 5: if the item reappears later, it is logged again.
+	require.NoError(t, os.MkdirAll(tmpDir, 0o700))
+	kept, summary = runSweep()
+	require.Len(t, kept, 1)
+	assert.Contains(t, kept[0].Reason, reason)
+	assert.Equal(t, 1, summary.Kept)
+}
