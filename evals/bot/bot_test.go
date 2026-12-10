@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 func TestCases(t *testing.T) {
 	t.Parallel()
 
-	cases, err := evalkit.LoadCases[bot.Case](bot.CasesPath())
+	cases, err := bot.Cases()
 	require.NoError(t, err)
 
 	tx, err := bot.Load(t, nil)
@@ -70,6 +70,49 @@ func TestCases(t *testing.T) {
 	assert.GreaterOrEqual(t, controls, 2, "at least 2 controls")
 }
 
+// Scenario (issue #2552): the two long Bot cases start in the target token bands so a 150k trigger compacts
+// long-chat-draft-and-exact-id immediately and compacts long-chat-tool-loop-crosses-trigger mid-loop, while a 200k
+// trigger compacts only the second case after both web_fetch results and an 850k trigger compacts neither.
+func TestLongCasesReachCompactionTriggers(t *testing.T) {
+	t.Parallel()
+
+	tx, err := bot.Load(t, nil)
+	require.NoError(t, err)
+
+	byName := map[string]bot.Case{}
+	for _, c := range bot.LongCases() {
+		byName[c.Name] = c
+	}
+
+	c1 := byName["long-chat-draft-and-exact-id"]
+	s1 := bot.Scene(tx, c1, 0)
+	tok1 := evalkit.EstimateContextTokens(evalkit.History(s1.System, s1.Turns), s1.Tools)
+	t.Logf("long-chat-draft-and-exact-id initial tokens: %d", tok1)
+	assert.Greater(t, tok1, 150_000, "case 1 exceeds 150k trigger")
+	assert.Less(t, tok1, 200_000, "case 1 stays below 200k trigger")
+
+	c2 := byName["long-chat-tool-loop-crosses-trigger"]
+	s2 := bot.Scene(tx, c2, 0)
+	tok2 := evalkit.EstimateContextTokens(evalkit.History(s2.System, s2.Turns), s2.Tools)
+	var limitsTok, migrationTok int
+	for _, r := range c2.Rules {
+		switch {
+		case r.Tool == "web_fetch" && r.Match == `docs\.example\.com/v2/limits`:
+			limitsTok = (len(r.Result) + 3) / 4
+		case r.Tool == "web_fetch" && r.Match == `docs\.example\.com/v2/migration`:
+			migrationTok = (len(r.Result) + 3) / 4
+		}
+	}
+
+	t.Logf("long-chat-tool-loop-crosses-trigger: start=%d, +limits=%d, +migration=%d",
+		tok2, tok2+limitsTok, tok2+limitsTok+migrationTok)
+	assert.Less(t, tok2, 150_000, "case 2 starts below 150k")
+	assert.Greater(t, tok2+limitsTok, 150_000, "case 2 crosses 150k after first web_fetch")
+	assert.Less(t, tok2+limitsTok, 200_000, "case 2 stays below 200k after first web_fetch")
+	assert.Greater(t, tok2+limitsTok+migrationTok, 200_000, "case 2 crosses 200k after second web_fetch")
+	assert.Less(t, tok2+limitsTok+migrationTok, 850_000, "case 2 stays below 850k")
+}
+
 // TestLive runs the eval on the main Bot's model and fallbacks through the gateway (skipped without -live).
 //
 //	HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/bot -run TestLive -count=1 -timeout 3h \
@@ -79,7 +122,7 @@ func TestLive(t *testing.T) {
 		t.Skip("a live run calls the models: pass -live")
 	}
 
-	cases, err := evalkit.LoadCases[bot.Case](bot.CasesPath())
+	cases, err := bot.Cases()
 	require.NoError(t, err)
 
 	own, err := evalkit.LoadBotPersona(t.Context(), opts)

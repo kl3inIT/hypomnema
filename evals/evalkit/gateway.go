@@ -133,15 +133,21 @@ type chatRequest struct {
 
 // Usage is what a call or a run spent: tokens, and its cost in US dollars at the vendor's API prices.
 type Usage struct {
-	PromptTokens     int     `json:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
-	CostUSD          float64 `json:"cost_usd"`
+	PromptTokens       int     `json:"prompt_tokens"`
+	CompletionTokens   int     `json:"completion_tokens"`
+	CachedTokens       int     `json:"cached_tokens,omitempty"`
+	CacheWriteTokens   int     `json:"cache_write_tokens,omitempty"`
+	CacheWrite1hTokens int     `json:"cache_write_1h_tokens,omitempty"`
+	CostUSD            float64 `json:"cost_usd"`
 }
 
 // Add adds u2 to u.
 func (u *Usage) Add(u2 Usage) {
 	u.PromptTokens += u2.PromptTokens
 	u.CompletionTokens += u2.CompletionTokens
+	u.CachedTokens += u2.CachedTokens
+	u.CacheWriteTokens += u2.CacheWriteTokens
+	u.CacheWrite1hTokens += u2.CacheWrite1hTokens
 	u.CostUSD += u2.CostUSD
 }
 
@@ -151,7 +157,10 @@ type chatUsage struct {
 	Cost                *float64 `json:"cost"`
 	CacheCreationTokens int      `json:"cache_creation_input_tokens"`
 	PromptTokensDetails struct {
-		CachedTokens int `json:"cached_tokens"`
+		CachedTokens              int `json:"cached_tokens"`
+		CacheCreationTokenDetails *struct {
+			Ephemeral1hInputTokens int `json:"ephemeral_1h_input_tokens"`
+		} `json:"cache_creation_token_details"`
 	} `json:"prompt_tokens_details"`
 }
 
