@@ -219,10 +219,10 @@ func TestContinuingWaitsForItsNode(t *testing.T) {
 	assert.Empty(t, w.schedule().Created, "node_a is not connected")
 
 	w.alive(w.node)
-	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID, ByServer("")))
 	assert.Empty(t, w.schedule().Created, "node_a is drained")
 
-	require.NoError(t, w.s.ResumeNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.ResumeNode(t.Context(), w.node.ID, ByServer("")))
 
 	created := w.schedule().Created
 	require.Len(t, created, 1)
@@ -266,7 +266,7 @@ func TestPlacementPicksTheLeastLoadedNodeThatCanRun(t *testing.T) {
 	t.Parallel()
 
 	w := newSchedWorld(t)
-	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID, ByServer("")))
 
 	offline := w.addNode("node_offline", 2, "claude")
 	w.advance(NodeOfflineAfter)
@@ -1041,7 +1041,7 @@ func TestProfilesSayWhetherAWorkerCanStartNow(t *testing.T) {
 	require.NoError(t, w.s.DisableAccount(ctx, second.ID))
 
 	// A drained node runs no new worker.
-	require.NoError(t, w.s.DrainNode(ctx, codexNode.ID))
+	require.NoError(t, w.s.DrainNode(ctx, codexNode.ID, ByServer("")))
 	assert.Equal(t, &profilestore.Availability{Reason: ReasonNoNode}, availability()["codex-own"])
 }
 

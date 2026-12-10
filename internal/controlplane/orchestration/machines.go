@@ -337,8 +337,10 @@ func (s *Service) MachineProvisionFailed(ctx context.Context, nodeID, reason str
 // BeginMachineRemoval starts removing a provider's node: it takes no more
 // work and its tokens stop working, and its machine is to be destroyed. It
 // is refused while the node runs Dispatches. Starting again is not an error.
-func (s *Service) BeginMachineRemoval(ctx context.Context, nodeID string) error {
-	return s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
+func (s *Service) BeginMachineRemoval(ctx context.Context, nodeID string, change NodeStatusChange) error {
+	var entry NodeStatusEntry
+
+	err := s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		row, err := q.GetNode(ctx, nodeID)
 		if err != nil {
 			return notFound(err, "node", nodeID)
@@ -364,8 +366,24 @@ func (s *Service) BeginMachineRemoval(ctx context.Context, nodeID string) error 
 			return fmt.Errorf("marking machine %s as deleting: %w", nodeID, err)
 		}
 
+		// The removal is the actor's from here: the provider's destroy only finishes it. A removal started again
+		// is the first one's.
+		if again := row.MachineState.String == string(MachineDeleting) ||
+			row.MachineState.String == string(MachineDeleteFailed); again {
+			return s.revokeNodeCredentials(ctx, tx, q, nodeID, now)
+		}
+
+		if entry, err = recordNodeStatus(ctx, q, now, row, NodeDeleted, change); err != nil {
+			return err
+		}
+
 		return s.revokeNodeCredentials(ctx, tx, q, nodeID, now)
 	})
+	if err == nil {
+		s.logNodeStatus(ctx, entry)
+	}
+
+	return err
 }
 
 // MachineRemoved records that the provider no longer has the machine: the

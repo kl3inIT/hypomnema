@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -78,6 +79,8 @@ type Service struct {
 	// nodeMarks tells the owner a node was marked unavailable for failed starts, or that the mark cleared (issue
 	// #2261); nil tells no one.
 	nodeMarks func(context.Context, NodeMark)
+	// nodeStatusLog is where a node's status change is logged (issue #2557); nil logs none.
+	nodeStatusLog *slog.Logger
 	// repoAccess verifies whether a git host Connection can read a repository before creating a Run (issue #2319).
 	repoAccess RepoAccess
 	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified

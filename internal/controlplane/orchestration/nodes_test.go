@@ -99,18 +99,18 @@ func TestRemovedNodeIsGoneAndItsNameIsFree(t *testing.T) {
 	task := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "s"})[0]
 	w.dispatch(task.ID)
 
-	require.ErrorIs(t, w.s.RemoveNode(t.Context(), w.node.ID), ErrConflict)
+	require.ErrorIs(t, w.s.RemoveNode(t.Context(), w.node.ID, ByServer("")), ErrConflict)
 
 	n, token, err := w.s.AddNode(t.Context(), "node_idle", 0)
 	require.NoError(t, err)
-	require.NoError(t, w.s.RemoveNode(t.Context(), n.ID))
+	require.NoError(t, w.s.RemoveNode(t.Context(), n.ID, ByServer("")))
 
 	_, _, err = w.s.AuthenticateNodeToken(t.Context(), token)
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, w.s.NodeHeartbeat(t.Context(), n.ID), ErrNotFound)
 	require.ErrorIs(t, w.s.NodeHello(t.Context(), n.ID, Hello{WorktreeRoot: "/srv/wt"}), ErrNotFound)
-	require.ErrorIs(t, w.s.ResumeNode(t.Context(), n.ID), ErrNotFound)
-	require.ErrorIs(t, w.s.RemoveNode(t.Context(), n.ID), ErrNotFound)
+	require.ErrorIs(t, w.s.ResumeNode(t.Context(), n.ID, ByServer("")), ErrNotFound)
+	require.ErrorIs(t, w.s.RemoveNode(t.Context(), n.ID, ByServer("")), ErrNotFound)
 
 	nodes, err := w.s.ListNodes(t.Context())
 	require.NoError(t, err)
@@ -211,7 +211,7 @@ func TestRenamedNodeKeepsEverythingButItsName(t *testing.T) {
 
 	gone, _, err := s.AddNode(ctx, "old-name", 0)
 	require.NoError(t, err)
-	require.NoError(t, s.RemoveNode(ctx, gone.ID))
+	require.NoError(t, s.RemoveNode(ctx, gone.ID, ByServer("")))
 
 	renamed, err := s.RenameNode(ctx, n.ID, "  stc-dev  ")
 	require.NoError(t, err)

@@ -129,7 +129,7 @@ func TestOwnerCreatesAMachineAtAProvider(t *testing.T) {
 	assert.Equal(t, 1, got.Machines)
 	assert.Equal(t, 2, got.MaxMachines)
 
-	removed, err := owner.RemoveNodeWithResponse(ctx, created.JSON201.Node.Id)
+	removed, err := owner.RemoveNodeWithResponse(ctx, created.JSON201.Node.Id, nil)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, removed.StatusCode(), string(removed.Body))
 	assert.Equal(t, []string{created.JSON201.Node.Id}, cloud.deleted)

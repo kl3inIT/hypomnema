@@ -186,11 +186,14 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 		}
 
 		return nil
-	case len(args) == 2 && (args[0] == "drain" || args[0] == "resume" || args[0] == "rm"):
+	case len(args) >= 2 && (args[0] == "drain" || args[0] == "resume" || args[0] == "rm"):
 		n, err := o.node(ctx, args[1])
 		if err != nil {
 			return err
 		}
+
+		// Whatever follows the node is why, kept in its status trail (issue #2557).
+		why := orchestration.ByServer(strings.Join(args[2:], " "))
 
 		change, done := o.svc.DrainNode, "drained: it takes no new work"
 
@@ -201,11 +204,32 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 			change, done = o.machines.Remove, "removed; its tokens no longer work"
 		}
 
-		if err := change(ctx, n.ID); err != nil {
+		if err := change(ctx, n.ID, why); err != nil {
 			return err
 		}
 
 		o.printf("node %s (%s) %s\n", n.Name, n.ID, done)
+
+		return nil
+	case len(args) == 2 && args[0] == "history":
+		n, err := o.node(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		changes, err := o.svc.NodeStatusChanges(ctx, n.ID)
+		if err != nil {
+			return err
+		}
+
+		for _, c := range changes {
+			who := string(c.Actor.Kind) + " " + c.Actor.ID
+			if c.Actor.Name != "" {
+				who += " (" + c.Actor.Name + ")"
+			}
+
+			o.printf("%s\t%s -> %s\t%s\t%s\n", c.At.UTC().Format(time.RFC3339), c.From, c.Status, who, c.Reason)
+		}
 
 		return nil
 	case len(args) == 3 && args[0] == "rename":

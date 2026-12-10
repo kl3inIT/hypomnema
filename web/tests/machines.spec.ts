@@ -247,6 +247,41 @@ async function fakeServer(
 
         return json({ node: added, token: "hnt_shown_once" }, 201)
       }
+      case "GET /nodes/nod_2/status-changes":
+        // Issue #2557: who drained gpu-box and why, and the Bot's resume before it, approved by the owner.
+        return json({
+          data: [
+            {
+              id: 3,
+              from: "active",
+              status: "drained",
+              actor_kind: "server",
+              actor: "hypomnema nodes",
+              reason: "hung at RAM 98.7 % beside the GPU models",
+              created_at: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+            },
+            {
+              id: 2,
+              from: "drained",
+              status: "active",
+              actor_kind: "bot",
+              actor: "coordinator",
+              actor_name: "bot coordinator in chat cht_1",
+              reason: "the owner asked for more workers",
+              created_at: new Date(Date.now() - 26 * 3_600_000).toISOString(),
+            },
+            {
+              id: 1,
+              from: "active",
+              status: "drained",
+              actor_kind: "user",
+              actor: "usr_1",
+              actor_name: "admin",
+              reason: "",
+              created_at: new Date(Date.now() - 50 * 3_600_000).toISOString(),
+            },
+          ],
+        })
       case "POST /nodes/nod_2/resume":
         nodes = nodes.map((n) => (n.id === "nod_2" ? { ...n, status: "active" } : n))
 
@@ -536,6 +571,32 @@ test("the owner adds, resumes and fails to remove a machine", async ({ page, bas
   await expect(confirm.getByRole("alert")).toHaveText("the node still runs 3 Dispatches")
 
   expect(calls).toEqual(["POST /nodes", "POST /nodes/nod_2/resume", "DELETE /nodes/nod_1"])
+})
+
+// Scenario (issue #2557): the owner reads who drained gpu-box and why, from its menu: each change, newest first,
+// names who made it (the server's command, a Bot, a user signed in to the web) and the reason, or says none was given.
+test("the owner reads who changed a machine's status", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/machines")
+
+  await page.getByRole("button", { name: "Actions for gpu-box" }).click()
+  await page.getByRole("menuitem", { name: "Status history" }).click()
+
+  const dialog = page.getByRole("dialog", { name: "Status history of gpu-box" })
+  const changes = dialog
+    .getByRole("list", { name: "Status history of gpu-box" })
+    .getByRole("listitem")
+  await expect(changes).toHaveCount(3)
+  await expect(changes.nth(0)).toContainText("Drained by hypomnema nodes (server command)")
+  await expect(changes.nth(0)).toContainText("hung at RAM 98.7 % beside the GPU models")
+  await expect(changes.nth(1)).toContainText("Resumed by bot coordinator in chat cht_1 (Bot)")
+  await expect(changes.nth(1)).toContainText("the owner asked for more workers")
+  await expect(changes.nth(2)).toContainText("Drained by admin (signed in to the web)")
+  await expect(changes.nth(2)).toContainText("No reason given.")
+  await shot(page, "machines-status-history")
+
+  await dialog.getByRole("button", { name: "Close" }).click()
+  await expect(dialog).toHaveCount(0)
 })
 
 // Scenario: the owner's laptop is made to take only the work that names it (issue #2297), from its menu: its card says

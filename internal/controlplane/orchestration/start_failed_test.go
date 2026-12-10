@@ -317,7 +317,7 @@ func TestAHelloOrAResumeClearsTheMarkUntilTheNextProvenFailure(t *testing.T) {
 	w.provenFailure("after-hello")
 	assert.Equal(t, UnavailableStartFailed, w.nodeRow(w.node).UnavailableReason)
 
-	require.NoError(t, w.s.ResumeNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.ResumeNode(t.Context(), w.node.ID, ByServer("")))
 	assert.Nil(t, w.nodeRow(w.node).UnavailableAt)
 
 	w.provenFailure("after-resume")

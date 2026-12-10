@@ -727,6 +727,43 @@ export type Runtime = {
   managed?: boolean;
 };
 
+export type NodeStatusRequest = {
+  /**
+   * Why the node's status changes, kept in its status trail (issue
+   */
+  reason?: string;
+};
+
+export type NodeStatusChange = {
+  id: number;
+  /**
+   * The node's status before the change.
+   */
+  from: string;
+  /**
+   * The node's status after the change: active, drained or deleted.
+   */
+  status: string;
+  /**
+   * Who made the change: user (signed in to the web), key (an owner's API token), bot (a Bot's token), or server (the server's own `hypomnema nodes` command).
+   */
+  actor_kind: string;
+  /**
+   * The user's or token's id, the Bot's id, or the command.
+   */
+  actor: string;
+  /**
+   * The user's or token's name, or the Bot's chat or Routine.
+   */
+  actor_name?: string;
+  reason: string;
+  created_at: string;
+};
+
+export type NodeStatusChangeList = {
+  data: Array<NodeStatusChange>;
+};
+
 export type Node = {
   id: string;
   name: string;
@@ -9995,7 +10032,12 @@ export type RemoveNodeData = {
   path: {
     node_id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Why the node is removed, kept in its status trail (issue
+     */
+    reason?: string;
+  };
   url: '/nodes/{node_id}';
 };
 
@@ -10071,8 +10113,35 @@ export type CreateNodeTokenResponses = {
 
 export type CreateNodeTokenResponse = CreateNodeTokenResponses[keyof CreateNodeTokenResponses];
 
-export type DrainNodeData = {
+export type ListNodeStatusChangesData = {
   body?: never;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/nodes/{node_id}/status-changes';
+};
+
+export type ListNodeStatusChangesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListNodeStatusChangesError = ListNodeStatusChangesErrors[keyof ListNodeStatusChangesErrors];
+
+export type ListNodeStatusChangesResponses = {
+  /**
+   * The changes.
+   */
+  200: NodeStatusChangeList;
+};
+
+export type ListNodeStatusChangesResponse = ListNodeStatusChangesResponses[keyof ListNodeStatusChangesResponses];
+
+export type DrainNodeData = {
+  body?: NodeStatusRequest;
   path: {
     node_id: string;
   };
@@ -10959,7 +11028,7 @@ export type ReadVideoThumbnailResponses = {
 export type ReadVideoThumbnailResponse = ReadVideoThumbnailResponses[keyof ReadVideoThumbnailResponses];
 
 export type ResumeNodeData = {
-  body?: never;
+  body?: NodeStatusRequest;
   path: {
     node_id: string;
   };

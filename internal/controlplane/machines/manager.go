@@ -31,13 +31,13 @@ const (
 // Registry is what the manager needs of the orchestration service.
 type Registry interface {
 	GetNode(ctx context.Context, id string) (orchestration.Node, error)
-	RemoveNode(ctx context.Context, nodeID string) error
+	RemoveNode(ctx context.Context, nodeID string, change orchestration.NodeStatusChange) error
 	GetMachineProvider(ctx context.Context, id string) (orchestration.MachineProvider, error)
 	GetMachineProviderByName(ctx context.Context, name string) (orchestration.MachineProvider, error)
 	BeginMachine(ctx context.Context, n orchestration.NewMachine) (orchestration.Node, string, string, error)
 	MachineProvisioned(ctx context.Context, nodeID, resourceID string) error
 	MachineProvisionFailed(ctx context.Context, nodeID, reason string) error
-	BeginMachineRemoval(ctx context.Context, nodeID string) error
+	BeginMachineRemoval(ctx context.Context, nodeID string, change orchestration.NodeStatusChange) error
 	MachineRemoved(ctx context.Context, nodeID string) error
 	MachineRemovalFailed(ctx context.Context, nodeID, reason string, retryAt time.Time) error
 	BeginMachineStop(ctx context.Context, nodeID string) error
@@ -171,17 +171,17 @@ func (m *Manager) failed(ctx context.Context, node orchestration.Node, cause err
 // Remove takes a node out of the registry. A provider's machine is destroyed
 // first; when the provider does not destroy it now, the node stays listed as
 // `delete_failed`, the loop tries again, and the error is returned.
-func (m *Manager) Remove(ctx context.Context, nodeID string) error {
+func (m *Manager) Remove(ctx context.Context, nodeID string, change orchestration.NodeStatusChange) error {
 	node, err := m.reg.GetNode(ctx, nodeID)
 	if err != nil {
 		return err
 	}
 
 	if node.Machine == nil {
-		return m.reg.RemoveNode(ctx, nodeID)
+		return m.reg.RemoveNode(ctx, nodeID, change)
 	}
 
-	if err := m.reg.BeginMachineRemoval(ctx, nodeID); err != nil {
+	if err := m.reg.BeginMachineRemoval(ctx, nodeID, change); err != nil {
 		return err
 	}
 

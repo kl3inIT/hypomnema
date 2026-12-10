@@ -356,8 +356,10 @@ func (s *Service) AddNodeWith(ctx context.Context, nn NewNode) (Node, string, er
 // that still runs Dispatches is refused: drain it and let them end first. So
 // is a node created at a provider, whose machine must be destroyed first
 // (BeginMachineRemoval).
-func (s *Service) RemoveNode(ctx context.Context, nodeID string) error {
-	return s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
+func (s *Service) RemoveNode(ctx context.Context, nodeID string, change NodeStatusChange) error {
+	var entry NodeStatusEntry
+
+	err := s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		row, err := q.GetNode(ctx, nodeID)
 		if err != nil {
 			return notFound(err, "node", nodeID)
@@ -384,8 +386,17 @@ func (s *Service) RemoveNode(ctx context.Context, nodeID string) error {
 			return err
 		}
 
+		if entry, err = recordNodeStatus(ctx, q, now, row, NodeDeleted, change); err != nil {
+			return err
+		}
+
 		return s.revokeNodeCredentials(ctx, tx, q, nodeID, now)
 	})
+	if err == nil {
+		s.logNodeStatus(ctx, entry)
+	}
+
+	return err
 }
 
 // revokeNodeCredentials ends what a node being removed holds (issue #996), each with the reason node_removed: its
@@ -963,30 +974,60 @@ func (s *Service) NodeTools(ctx context.Context, nodeID string, tools []NodeTool
 }
 
 // DrainNode stops new work on a node; its running Dispatches go on.
-func (s *Service) DrainNode(ctx context.Context, nodeID string) error {
-	return s.write(ctx, func(q *store.Queries, now int64) error {
-		n, err := q.SetNodeStatus(ctx, store.SetNodeStatusParams{Now: now, Status: string(NodeDrained), ID: nodeID})
+func (s *Service) DrainNode(ctx context.Context, nodeID string, change NodeStatusChange) error {
+	var entry NodeStatusEntry
 
-		return oneRow(n, err, "node", nodeID)
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetNode(ctx, nodeID)
+		if err != nil {
+			return notFound(err, "node", nodeID)
+		}
+
+		n, err := q.SetNodeStatus(ctx, store.SetNodeStatusParams{Now: now, Status: string(NodeDrained), ID: nodeID})
+		if err := oneRow(n, err, "node", nodeID); err != nil {
+			return err
+		}
+
+		entry, err = recordNodeStatus(ctx, q, now, row, NodeDrained, change)
+
+		return err
 	})
+	if err == nil {
+		s.logNodeStatus(ctx, entry)
+	}
+
+	return err
 }
 
 // ResumeNode lets a node take new work again and clears its unavailable mark.
-func (s *Service) ResumeNode(ctx context.Context, nodeID string) error {
-	var cleared NodeMark
+func (s *Service) ResumeNode(ctx context.Context, nodeID string, change NodeStatusChange) error {
+	var (
+		cleared NodeMark
+		entry   NodeStatusEntry
+	)
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		var err error
+		row, err := q.GetNode(ctx, nodeID)
+		if err != nil {
+			return notFound(err, "node", nodeID)
+		}
+
 		if cleared, err = startFailedMark(ctx, q, nodeID, ClearedByResume); err != nil {
 			return err
 		}
 
 		n, err := q.ResumeNode(ctx, store.ResumeNodeParams{Now: now, ID: nodeID})
+		if err := oneRow(n, err, "node", nodeID); err != nil {
+			return err
+		}
 
-		return oneRow(n, err, "node", nodeID)
+		entry, err = recordNodeStatus(ctx, q, now, row, NodeActive, change)
+
+		return err
 	})
 	if err == nil {
 		s.tellNodeMark(ctx, cleared)
+		s.logNodeStatus(ctx, entry)
 	}
 
 	return err

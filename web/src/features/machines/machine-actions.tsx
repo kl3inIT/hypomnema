@@ -5,6 +5,7 @@ import {
   CirclePlay,
   Ellipsis,
   Gauge,
+  History,
   Pin,
   PinOff,
   Pencil,
@@ -44,6 +45,7 @@ import { Spinner } from "@/components/ui/spinner"
 
 import { errorText } from "@/lib/server-error"
 import { machineState, noTerminal } from "./machines-state"
+import { StatusHistory } from "./status-history"
 import { useMachinePower, useRefreshMachines } from "./use-machines"
 
 // MachineActions is a machine's menu, after Beszel's ActionsButton (MIT, Copyright (c) 2024 henrygd,
@@ -56,6 +58,7 @@ export function MachineActions({ node }: { node: Node }) {
   const [removing, setRemoving] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [limiting, setLimiting] = useState(false)
+  const [history, setHistory] = useState(false)
   // A node marked for expiries or failed starts is resumed as a drained one is (nodes resume clears both marks).
   const resumable = node.status === "drained" || machineState(node) === "starts_failing"
 
@@ -126,6 +129,10 @@ export function MachineActions({ node }: { node: Node }) {
               <Gauge />
               Change cap
             </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setHistory(true)}>
+              <History />
+              Status history
+            </DropdownMenuItem>
             <DropdownMenuItem
               onClick={() =>
                 namedOnly.mutate({
@@ -185,6 +192,7 @@ export function MachineActions({ node }: { node: Node }) {
       <RemoveMachine node={node} open={removing} onOpenChange={setRemoving} />
       {renaming && <RenameMachine node={node} onClose={() => setRenaming(false)} />}
       {limiting && <LimitMachine node={node} onClose={() => setLimiting(false)} />}
+      {history && <StatusHistory node={node} onClose={() => setHistory(false)} />}
     </div>
   )
 }

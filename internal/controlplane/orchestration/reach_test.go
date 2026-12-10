@@ -65,7 +65,7 @@ func TestATaskGoesOnlyToANodeThatReachesItsGitHost(t *testing.T) {
 
 	// The node inside loses its way to the server: what it says now replaces what it said.
 	require.NoError(t, w.s.NodeReaches(ctx, inside.ID, []string{}))
-	require.NoError(t, w.s.DrainNode(ctx, old.ID))
+	require.NoError(t, w.s.DrainNode(ctx, old.ID, ByServer("")))
 	w.tasks(NewTask{Ref: "d", Profile: "implementer", Spec: "d"})
 	assert.Empty(t, w.schedule().Created)
 

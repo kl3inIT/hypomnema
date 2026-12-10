@@ -647,6 +647,37 @@ func (q *Queries) InsertNode(ctx context.Context, arg InsertNodeParams) error {
 	return err
 }
 
+const insertNodeStatusChange = `-- name: InsertNodeStatusChange :exec
+INSERT INTO node_status_changes (node_id, from_status, status, actor_kind, actor, actor_name, reason, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+`
+
+type InsertNodeStatusChangeParams struct {
+	NodeID     string
+	FromStatus string
+	Status     string
+	ActorKind  string
+	Actor      string
+	ActorName  string
+	Reason     string
+	Now        int64
+}
+
+// Who changed a node's status and why (issue #2557).
+func (q *Queries) InsertNodeStatusChange(ctx context.Context, arg InsertNodeStatusChangeParams) error {
+	_, err := q.db.ExecContext(ctx, insertNodeStatusChange,
+		arg.NodeID,
+		arg.FromStatus,
+		arg.Status,
+		arg.ActorKind,
+		arg.Actor,
+		arg.ActorName,
+		arg.Reason,
+		arg.Now,
+	)
+	return err
+}
+
 const insertNodeToken = `-- name: InsertNodeToken :exec
 INSERT INTO node_tokens (id, node_id, name, token_hash, created_at) VALUES (?1, ?2, ?3, ?4, ?5)
 `
@@ -983,6 +1014,49 @@ func (q *Queries) ListAnsweredModelsOfTask(ctx context.Context, taskID string) (
 	for rows.Next() {
 		var i ListAnsweredModelsOfTaskRow
 		if err := rows.Scan(&i.Runtime, &i.Model); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNodeStatusChanges = `-- name: ListNodeStatusChanges :many
+SELECT id, node_id, from_status, status, actor_kind, actor, actor_name, reason, created_at FROM node_status_changes WHERE node_id = ?1 ORDER BY id DESC LIMIT ?2
+`
+
+type ListNodeStatusChangesParams struct {
+	NodeID string
+	Lim    int64
+}
+
+// A node's status changes, newest first (issue #2557).
+func (q *Queries) ListNodeStatusChanges(ctx context.Context, arg ListNodeStatusChangesParams) ([]NodeStatusChange, error) {
+	rows, err := q.db.QueryContext(ctx, listNodeStatusChanges, arg.NodeID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NodeStatusChange{}
+	for rows.Next() {
+		var i NodeStatusChange
+		if err := rows.Scan(
+			&i.ID,
+			&i.NodeID,
+			&i.FromStatus,
+			&i.Status,
+			&i.ActorKind,
+			&i.Actor,
+			&i.ActorName,
+			&i.Reason,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -7,7 +7,9 @@
 //	hypomnema doctor [--json]                  inspect the running install read-only and report its health (#511)
 //	hypomnema nodes add <name> [--max N]       register a node; prints its token once
 //	hypomnema nodes list
-//	hypomnema nodes drain|resume|rm <node>     stop new work on it, take work again, or remove it
+//	hypomnema nodes drain|resume|rm <node> [reason]   stop new work on it, take work again, or remove it; the
+//	                                           reason is kept with who made the change
+//	hypomnema nodes history <node>             its status changes, newest first, with who made each and why
 //	hypomnema nodes rename <node> <new name>   give it another name; nothing else about it changes
 //	hypomnema nodes set <node> [--max N|none] [--reserve-cpu C] [--reserve-memory M] [--named-only on|off]   its
 //	                                           optional cap, what is kept back from its CPUs and memory for what

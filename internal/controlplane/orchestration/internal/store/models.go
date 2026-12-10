@@ -1204,6 +1204,18 @@ type Node struct {
 	RecentStats         sql.NullString
 }
 
+type NodeStatusChange struct {
+	ID         int64
+	NodeID     string
+	FromStatus string
+	Status     string
+	ActorKind  string
+	Actor      string
+	ActorName  string
+	Reason     string
+	CreatedAt  int64
+}
+
 type NodeToken struct {
 	ID           string
 	NodeID       string

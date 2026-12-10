@@ -22,7 +22,7 @@ func fallbackWorld(t *testing.T) *world {
 	t.Helper()
 
 	w := newSeedWorld(t)
-	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID, ByServer("")))
 	w.node = w.addNode("node_writer", 8, "claude")
 	w.gatewayAccount("claude")
 
@@ -288,7 +288,7 @@ func TestTheSchedulerSkipsARetiredFreePrimaryWhenABackupIsServed(t *testing.T) {
 
 	ctx := t.Context()
 	w := newSeedWorld(t)
-	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
+	require.NoError(t, w.s.DrainNode(ctx, w.node.ID, ByServer("")))
 	w.node = w.addNode("node_omp", 8, "omp")
 
 	const freeProfile = "name: free-worker\ndescription: d\nruntime: omp\n" +

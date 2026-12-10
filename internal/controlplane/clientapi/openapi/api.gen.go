@@ -9329,6 +9329,38 @@ type NodeStats struct {
 	OthersMemoryBytes *int64 `json:"others_memory_bytes,omitempty"`
 }
 
+// NodeStatusChange defines model for NodeStatusChange.
+type NodeStatusChange struct {
+	// Actor The user's or token's id, the Bot's id, or the command.
+	Actor string `json:"actor"`
+
+	// ActorKind Who made the change: user (signed in to the web), key (an owner's API token), bot (a Bot's token), or server (the server's own `hypomnema nodes` command).
+	ActorKind string `json:"actor_kind"`
+
+	// ActorName The user's or token's name, or the Bot's chat or Routine.
+	ActorName *string   `json:"actor_name,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// From The node's status before the change.
+	From   string `json:"from"`
+	Id     int64  `json:"id"`
+	Reason string `json:"reason"`
+
+	// Status The node's status after the change: active, drained or deleted.
+	Status string `json:"status"`
+}
+
+// NodeStatusChangeList defines model for NodeStatusChangeList.
+type NodeStatusChangeList struct {
+	Data []NodeStatusChange `json:"data"`
+}
+
+// NodeStatusRequest defines model for NodeStatusRequest.
+type NodeStatusRequest struct {
+	// Reason Why the node's status changes, kept in its status trail (issue
+	Reason *string `json:"reason,omitempty"`
+}
+
 // NodeSystem What the node said about itself at its last connect. A field it could not find is left out.
 type NodeSystem struct {
 	Arch          *string `json:"arch,omitempty"`
@@ -13384,6 +13416,12 @@ type PutMemoryNoteParams struct {
 	Path string `form:"path" json:"path"`
 }
 
+// RemoveNodeParams defines parameters for RemoveNode.
+type RemoveNodeParams struct {
+	// Reason Why the node is removed, kept in its status trail (issue
+	Reason *string `form:"reason,omitempty" json:"reason,omitempty"`
+}
+
 // WaitPullRequestCIParams defines parameters for WaitPullRequestCI.
 type WaitPullRequestCIParams struct {
 	// PullRequest The pull request's URL, or owner/name#number.
@@ -13956,6 +13994,12 @@ type CreateNodeJSONRequestBody = NewNode
 
 // UpdateNodeJSONRequestBody defines body for UpdateNode for application/json ContentType.
 type UpdateNodeJSONRequestBody = NodeChange
+
+// DrainNodeJSONRequestBody defines body for DrainNode for application/json ContentType.
+type DrainNodeJSONRequestBody = NodeStatusRequest
+
+// ResumeNodeJSONRequestBody defines body for ResumeNode for application/json ContentType.
+type ResumeNodeJSONRequestBody = NodeStatusRequest
 
 // OpenNodeTerminalJSONRequestBody defines body for OpenNodeTerminal for application/json ContentType.
 type OpenNodeTerminalJSONRequestBody = NewTerminal
@@ -17368,7 +17412,7 @@ type ClientInterface interface {
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	//
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
-	RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RemoveNode(ctx context.Context, nodeId NodeID, params *RemoveNodeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateNodeWithBody Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
@@ -17394,20 +17438,47 @@ type ClientInterface interface {
 	// Corresponds with POST /nodes/{node_id}/device/stop (the `StopNodeDevice` operationId).
 	StopNodeDevice(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DrainNode Stop new work on a node; what it runs goes on (owner only)
+	// DrainNodeWithBody Stop new work on a node; what it runs goes on (owner only)
+	//
+	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
-	DrainNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DrainNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResumeNode Let a node take new work again (owner only)
+	// DrainNode Stop new work on a node; what it runs goes on (owner only)
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
+	DrainNode(ctx context.Context, nodeId NodeID, body DrainNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeNodeWithBody Let a node take new work again (the owner, or a Bot with the owner's approval)
+	//
+	// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+	//
+	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
-	ResumeNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ResumeNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeNode Let a node take new work again (the owner, or a Bot with the owner's approval)
+	//
+	// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
+	ResumeNode(ctx context.Context, nodeId NodeID, body ResumeNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StartNodeMachine Turn a stopped machine on (owner only); it takes work again once its node connects, unless drained
 	//
 	// Corresponds with POST /nodes/{node_id}/start (the `StartNodeMachine` operationId).
 	StartNodeMachine(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListNodeStatusChanges A node's latest status changes, newest first, each with who made it and why (issue
+	//
+	// Corresponds with GET /nodes/{node_id}/status-changes (the `ListNodeStatusChanges` operationId).
+	ListNodeStatusChanges(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StopNodeMachine Turn a provider's machine off, keeping its disk (owner only). Its node takes no more work and keeps its status; refused with 409 while it runs a Dispatch
 	//
@@ -25507,8 +25578,8 @@ func (c *Client) CreateNode(ctx context.Context, body CreateNodeJSONRequestBody,
 // RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 //
 // Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
-func (c *Client) RemoveNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRemoveNodeRequest(c.Server, nodeId)
+func (c *Client) RemoveNode(ctx context.Context, nodeId NodeID, params *RemoveNodeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveNodeRequest(c.Server, nodeId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -25583,11 +25654,13 @@ func (c *Client) StopNodeDevice(ctx context.Context, nodeId NodeID, reqEditors .
 	return c.Client.Do(req)
 }
 
-// DrainNode Stop new work on a node; what it runs goes on (owner only)
+// DrainNodeWithBody Stop new work on a node; what it runs goes on (owner only)
+//
+// Takes any type of body and a specified content type.
 //
 // Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
-func (c *Client) DrainNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDrainNodeRequest(c.Server, nodeId)
+func (c *Client) DrainNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDrainNodeRequestWithBody(c.Server, nodeId, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -25598,11 +25671,51 @@ func (c *Client) DrainNode(ctx context.Context, nodeId NodeID, reqEditors ...Req
 	return c.Client.Do(req)
 }
 
-// ResumeNode Let a node take new work again (owner only)
+// DrainNode Stop new work on a node; what it runs goes on (owner only)
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
+func (c *Client) DrainNode(ctx context.Context, nodeId NodeID, body DrainNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDrainNodeRequest(c.Server, nodeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeNodeWithBody Let a node take new work again (the owner, or a Bot with the owner's approval)
+//
+// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+//
+// Takes any type of body and a specified content type.
 //
 // Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
-func (c *Client) ResumeNode(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewResumeNodeRequest(c.Server, nodeId)
+func (c *Client) ResumeNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeNodeRequestWithBody(c.Server, nodeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeNode Let a node take new work again (the owner, or a Bot with the owner's approval)
+//
+// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
+func (c *Client) ResumeNode(ctx context.Context, nodeId NodeID, body ResumeNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeNodeRequest(c.Server, nodeId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -25618,6 +25731,21 @@ func (c *Client) ResumeNode(ctx context.Context, nodeId NodeID, reqEditors ...Re
 // Corresponds with POST /nodes/{node_id}/start (the `StartNodeMachine` operationId).
 func (c *Client) StartNodeMachine(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStartNodeMachineRequest(c.Server, nodeId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListNodeStatusChanges A node's latest status changes, newest first, each with who made it and why (issue
+//
+// Corresponds with GET /nodes/{node_id}/status-changes (the `ListNodeStatusChanges` operationId).
+func (c *Client) ListNodeStatusChanges(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListNodeStatusChangesRequest(c.Server, nodeId)
 	if err != nil {
 		return nil, err
 	}
@@ -41291,7 +41419,7 @@ func NewCreateNodeRequestWithBody(server string, contentType string, body io.Rea
 }
 
 // NewRemoveNodeRequest constructs an http.Request for the RemoveNode method
-func NewRemoveNodeRequest(server string, nodeId NodeID) (*http.Request, error) {
+func NewRemoveNodeRequest(server string, nodeId NodeID, params *RemoveNodeParams) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -41314,6 +41442,33 @@ func NewRemoveNodeRequest(server string, nodeId NodeID) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Reason != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "reason", *params.Reason, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
@@ -41439,8 +41594,19 @@ func NewStopNodeDeviceRequest(server string, nodeId NodeID) (*http.Request, erro
 	return req, nil
 }
 
-// NewDrainNodeRequest constructs an http.Request for the DrainNode method
-func NewDrainNodeRequest(server string, nodeId NodeID) (*http.Request, error) {
+// NewDrainNodeRequest calls the generic DrainNode builder with application/json body
+func NewDrainNodeRequest(server string, nodeId NodeID, body DrainNodeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDrainNodeRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewDrainNodeRequestWithBody constructs an http.Request for the DrainNode method, with any body, and a specified content type
+func NewDrainNodeRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -41465,16 +41631,29 @@ func NewDrainNodeRequest(server string, nodeId NodeID) (*http.Request, error) {
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
 
+	req.Header.Add("Content-Type", contentType)
+
 	return req, nil
 }
 
-// NewResumeNodeRequest constructs an http.Request for the ResumeNode method
-func NewResumeNodeRequest(server string, nodeId NodeID) (*http.Request, error) {
+// NewResumeNodeRequest calls the generic ResumeNode builder with application/json body
+func NewResumeNodeRequest(server string, nodeId NodeID, body ResumeNodeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResumeNodeRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewResumeNodeRequestWithBody constructs an http.Request for the ResumeNode method, with any body, and a specified content type
+func NewResumeNodeRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -41499,10 +41678,12 @@ func NewResumeNodeRequest(server string, nodeId NodeID) (*http.Request, error) {
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -41534,6 +41715,40 @@ func NewStartNodeMachineRequest(server string, nodeId NodeID) (*http.Request, er
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListNodeStatusChangesRequest constructs an http.Request for the ListNodeStatusChanges method
+func NewListNodeStatusChangesRequest(server string, nodeId NodeID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "node_id", nodeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/nodes/%s/status-changes", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -50032,7 +50247,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
-	RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error)
+	RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, params *RemoveNodeParams, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error)
 
 	// UpdateNodeWithBodyWithResponse Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	//
@@ -50062,19 +50277,37 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /nodes/{node_id}/device/stop (the `StopNodeDevice` operationId).
 	StopNodeDeviceWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*StopNodeDeviceResponse, error)
 
-	// DrainNodeWithResponse Stop new work on a node; what it runs goes on (owner only)
+	// DrainNodeWithBodyWithResponse Stop new work on a node; what it runs goes on (owner only)
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
-	DrainNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*DrainNodeResponse, error)
+	DrainNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DrainNodeResponse, error)
 
-	// ResumeNodeWithResponse Let a node take new work again (owner only)
+	// DrainNodeWithResponse Stop new work on a node; what it runs goes on (owner only)
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
+	DrainNodeWithResponse(ctx context.Context, nodeId NodeID, body DrainNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*DrainNodeResponse, error)
+
+	// ResumeNodeWithBodyWithResponse Let a node take new work again (the owner, or a Bot with the owner's approval)
+	//
+	// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
-	ResumeNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*ResumeNodeResponse, error)
+	ResumeNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResumeNodeResponse, error)
+
+	// ResumeNodeWithResponse Let a node take new work again (the owner, or a Bot with the owner's approval)
+	//
+	// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
+	ResumeNodeWithResponse(ctx context.Context, nodeId NodeID, body ResumeNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*ResumeNodeResponse, error)
 
 	// StartNodeMachineWithResponse Turn a stopped machine on (owner only); it takes work again once its node connects, unless drained
 	//
@@ -50082,6 +50315,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /nodes/{node_id}/start (the `StartNodeMachine` operationId).
 	StartNodeMachineWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*StartNodeMachineResponse, error)
+
+	// ListNodeStatusChangesWithResponse A node's latest status changes, newest first, each with who made it and why (issue
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /nodes/{node_id}/status-changes (the `ListNodeStatusChanges` operationId).
+	ListNodeStatusChangesWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*ListNodeStatusChangesResponse, error)
 
 	// StopNodeMachineWithResponse Turn a provider's machine off, keeping its disk (owner only). Its node takes no more work and keeps its status; refused with 409 while it runs a Dispatch
 	//
@@ -64646,6 +64886,54 @@ func (r StartNodeMachineResponse) ContentType() string {
 	return ""
 }
 
+type ListNodeStatusChangesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NodeStatusChangeList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListNodeStatusChangesResponse) GetJSON200() *NodeStatusChangeList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListNodeStatusChangesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListNodeStatusChangesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListNodeStatusChangesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListNodeStatusChangesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListNodeStatusChangesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type StopNodeMachineResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -75979,8 +76267,8 @@ func (c *ClientWithResponses) CreateNodeWithResponse(ctx context.Context, body C
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with DELETE /nodes/{node_id} (the `RemoveNode` operationId).
-func (c *ClientWithResponses) RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error) {
-	rsp, err := c.RemoveNode(ctx, nodeId, reqEditors...)
+func (c *ClientWithResponses) RemoveNodeWithResponse(ctx context.Context, nodeId NodeID, params *RemoveNodeParams, reqEditors ...RequestEditorFn) (*RemoveNodeResponse, error) {
+	rsp, err := c.RemoveNode(ctx, nodeId, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -76039,26 +76327,56 @@ func (c *ClientWithResponses) StopNodeDeviceWithResponse(ctx context.Context, no
 	return ParseStopNodeDeviceResponse(rsp)
 }
 
-// DrainNodeWithResponse Stop new work on a node; what it runs goes on (owner only)
+// DrainNodeWithBodyWithResponse Stop new work on a node; what it runs goes on (owner only)
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
-func (c *ClientWithResponses) DrainNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*DrainNodeResponse, error) {
-	rsp, err := c.DrainNode(ctx, nodeId, reqEditors...)
+func (c *ClientWithResponses) DrainNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DrainNodeResponse, error) {
+	rsp, err := c.DrainNodeWithBody(ctx, nodeId, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseDrainNodeResponse(rsp)
 }
 
-// ResumeNodeWithResponse Let a node take new work again (owner only)
+// DrainNodeWithResponse Stop new work on a node; what it runs goes on (owner only)
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/drain (the `DrainNode` operationId).
+func (c *ClientWithResponses) DrainNodeWithResponse(ctx context.Context, nodeId NodeID, body DrainNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*DrainNodeResponse, error) {
+	rsp, err := c.DrainNode(ctx, nodeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDrainNodeResponse(rsp)
+}
+
+// ResumeNodeWithBodyWithResponse Let a node take new work again (the owner, or a Bot with the owner's approval)
+//
+// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
-func (c *ClientWithResponses) ResumeNodeWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*ResumeNodeResponse, error) {
-	rsp, err := c.ResumeNode(ctx, nodeId, reqEditors...)
+func (c *ClientWithResponses) ResumeNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResumeNodeResponse, error) {
+	rsp, err := c.ResumeNodeWithBody(ctx, nodeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeNodeResponse(rsp)
+}
+
+// ResumeNodeWithResponse Let a node take new work again (the owner, or a Bot with the owner's approval)
+//
+// A Bot's token resumes a drained node only with the owner's approval (issue #2557): the first call is refused with 403 and leaves an Approval card in the Bot's chat; once the owner approves it, the same call resumes the node.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /nodes/{node_id}/resume (the `ResumeNode` operationId).
+func (c *ClientWithResponses) ResumeNodeWithResponse(ctx context.Context, nodeId NodeID, body ResumeNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*ResumeNodeResponse, error) {
+	rsp, err := c.ResumeNode(ctx, nodeId, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -76076,6 +76394,19 @@ func (c *ClientWithResponses) StartNodeMachineWithResponse(ctx context.Context, 
 		return nil, err
 	}
 	return ParseStartNodeMachineResponse(rsp)
+}
+
+// ListNodeStatusChangesWithResponse A node's latest status changes, newest first, each with who made it and why (issue
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /nodes/{node_id}/status-changes (the `ListNodeStatusChanges` operationId).
+func (c *ClientWithResponses) ListNodeStatusChangesWithResponse(ctx context.Context, nodeId NodeID, reqEditors ...RequestEditorFn) (*ListNodeStatusChangesResponse, error) {
+	rsp, err := c.ListNodeStatusChanges(ctx, nodeId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListNodeStatusChangesResponse(rsp)
 }
 
 // StopNodeMachineWithResponse Turn a provider's machine off, keeping its disk (owner only). Its node takes no more work and keeps its status; refused with 409 while it runs a Dispatch
@@ -87451,6 +87782,39 @@ func ParseStartNodeMachineResponse(rsp *http.Response) (*StartNodeMachineRespons
 	return response, nil
 }
 
+// ParseListNodeStatusChangesResponse parses an HTTP response from a ListNodeStatusChangesWithResponse call
+func ParseListNodeStatusChangesResponse(rsp *http.Response) (*ListNodeStatusChangesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListNodeStatusChangesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NodeStatusChangeList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseStopNodeMachineResponse parses an HTTP response from a StopNodeMachineWithResponse call
 func ParseStopNodeMachineResponse(rsp *http.Response) (*StopNodeMachineResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -92170,7 +92534,7 @@ type ServerInterface interface {
 	CreateNode(w http.ResponseWriter, r *http.Request)
 	// RemoveNode Remove a node that runs no Dispatch; its tokens stop working (owner only)
 	// (DELETE /nodes/{node_id})
-	RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID, params RemoveNodeParams)
 	// UpdateNode Rename a node, change how many Dispatches it runs at once, its reserve, or whether it takes only Tasks that name it (owner only); its id, its tokens and what it runs stay
 	// (PATCH /nodes/{node_id})
 	UpdateNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
@@ -92183,12 +92547,15 @@ type ServerInterface interface {
 	// DrainNode Stop new work on a node; what it runs goes on (owner only)
 	// (POST /nodes/{node_id}/drain)
 	DrainNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
-	// ResumeNode Let a node take new work again (owner only)
+	// ResumeNode Let a node take new work again (the owner, or a Bot with the owner's approval)
 	// (POST /nodes/{node_id}/resume)
 	ResumeNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// StartNodeMachine Turn a stopped machine on (owner only); it takes work again once its node connects, unless drained
 	// (POST /nodes/{node_id}/start)
 	StartNodeMachine(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	// ListNodeStatusChanges A node's latest status changes, newest first, each with who made it and why (issue
+	// (GET /nodes/{node_id}/status-changes)
+	ListNodeStatusChanges(w http.ResponseWriter, r *http.Request, nodeId NodeID)
 	// StopNodeMachine Turn a provider's machine off, keeping its disk (owner only). Its node takes no more work and keeps its status; refused with 409 while it runs a Dispatch
 	// (POST /nodes/{node_id}/stop)
 	StopNodeMachine(w http.ResponseWriter, r *http.Request, nodeId NodeID)
@@ -101169,8 +101536,24 @@ func (siw *ServerInterfaceWrapper) RemoveNode(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveNodeParams
+
+	// ------------- Optional query parameter "reason" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "reason", r.URL.Query(), &params.Reason, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "reason"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "reason", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RemoveNode(w, r, nodeId)
+		siw.Handler.RemoveNode(w, r, nodeId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -101327,6 +101710,32 @@ func (siw *ServerInterfaceWrapper) StartNodeMachine(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartNodeMachine(w, r, nodeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNodeStatusChanges operation middleware
+func (siw *ServerInterfaceWrapper) ListNodeStatusChanges(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "node_id" -------------
+	var nodeId NodeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node_id", r.PathValue("node_id"), &nodeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNodeStatusChanges(w, r, nodeId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -105053,6 +105462,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/nodes/{node_id}", wrapper.RemoveNode)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/nodes/{node_id}", wrapper.UpdateNode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/tokens", wrapper.CreateNodeToken)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/nodes/{node_id}/status-changes", wrapper.ListNodeStatusChanges)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/drain", wrapper.DrainNode)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/terminal", wrapper.OpenNodeTerminal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes/{node_id}/stop", wrapper.StopNodeMachine)
@@ -116224,6 +116634,7 @@ func (response CreateNodedefaultJSONResponse) VisitCreateNodeResponse(w http.Res
 
 type RemoveNodeRequestObject struct {
 	NodeId NodeID `json:"node_id"`
+	Params RemoveNodeParams
 }
 
 type RemoveNodeResponseObject interface {
@@ -116375,6 +116786,7 @@ func (response StopNodeDevicedefaultJSONResponse) VisitStopNodeDeviceResponse(w 
 
 type DrainNodeRequestObject struct {
 	NodeId NodeID `json:"node_id"`
+	Body   *DrainNodeJSONRequestBody
 }
 
 type DrainNodeResponseObject interface {
@@ -116414,6 +116826,7 @@ func (response DrainNodedefaultJSONResponse) VisitDrainNodeResponse(w http.Respo
 
 type ResumeNodeRequestObject struct {
 	NodeId NodeID `json:"node_id"`
+	Body   *ResumeNodeJSONRequestBody
 }
 
 type ResumeNodeResponseObject interface {
@@ -116479,6 +116892,45 @@ type StartNodeMachinedefaultJSONResponse struct {
 }
 
 func (response StartNodeMachinedefaultJSONResponse) VisitStartNodeMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodeStatusChangesRequestObject struct {
+	NodeId NodeID `json:"node_id"`
+}
+
+type ListNodeStatusChangesResponseObject interface {
+	VisitListNodeStatusChangesResponse(w http.ResponseWriter) error
+}
+
+type ListNodeStatusChanges200JSONResponse NodeStatusChangeList
+
+func (response ListNodeStatusChanges200JSONResponse) VisitListNodeStatusChangesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodeStatusChangesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListNodeStatusChangesdefaultJSONResponse) VisitListNodeStatusChangesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -122171,12 +122623,15 @@ type StrictServerInterface interface {
 	// DrainNode Stop new work on a node; what it runs goes on (owner only)
 	// (POST /nodes/{node_id}/drain)
 	DrainNode(ctx context.Context, request DrainNodeRequestObject) (DrainNodeResponseObject, error)
-	// ResumeNode Let a node take new work again (owner only)
+	// ResumeNode Let a node take new work again (the owner, or a Bot with the owner's approval)
 	// (POST /nodes/{node_id}/resume)
 	ResumeNode(ctx context.Context, request ResumeNodeRequestObject) (ResumeNodeResponseObject, error)
 	// StartNodeMachine Turn a stopped machine on (owner only); it takes work again once its node connects, unless drained
 	// (POST /nodes/{node_id}/start)
 	StartNodeMachine(ctx context.Context, request StartNodeMachineRequestObject) (StartNodeMachineResponseObject, error)
+	// ListNodeStatusChanges A node's latest status changes, newest first, each with who made it and why (issue
+	// (GET /nodes/{node_id}/status-changes)
+	ListNodeStatusChanges(ctx context.Context, request ListNodeStatusChangesRequestObject) (ListNodeStatusChangesResponseObject, error)
 	// StopNodeMachine Turn a provider's machine off, keeping its disk (owner only). Its node takes no more work and keeps its status; refused with 409 while it runs a Dispatch
 	// (POST /nodes/{node_id}/stop)
 	StopNodeMachine(ctx context.Context, request StopNodeMachineRequestObject) (StopNodeMachineResponseObject, error)
@@ -130528,10 +130983,11 @@ func (sh *strictHandler) CreateNode(w http.ResponseWriter, r *http.Request) {
 }
 
 // RemoveNode operation middleware
-func (sh *strictHandler) RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+func (sh *strictHandler) RemoveNode(w http.ResponseWriter, r *http.Request, nodeId NodeID, params RemoveNodeParams) {
 	var request RemoveNodeRequestObject
 
 	request.NodeId = nodeId
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.RemoveNode(ctx, request.(RemoveNodeRequestObject))
@@ -130644,6 +131100,16 @@ func (sh *strictHandler) DrainNode(w http.ResponseWriter, r *http.Request, nodeI
 
 	request.NodeId = nodeId
 
+	var body DrainNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.DrainNode(ctx, request.(DrainNodeRequestObject))
 	}
@@ -130669,6 +131135,16 @@ func (sh *strictHandler) ResumeNode(w http.ResponseWriter, r *http.Request, node
 	var request ResumeNodeRequestObject
 
 	request.NodeId = nodeId
+
+	var body ResumeNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ResumeNode(ctx, request.(ResumeNodeRequestObject))
@@ -130709,6 +131185,32 @@ func (sh *strictHandler) StartNodeMachine(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(StartNodeMachineResponseObject); ok {
 		if err := validResponse.VisitStartNodeMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNodeStatusChanges operation middleware
+func (sh *strictHandler) ListNodeStatusChanges(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+	var request ListNodeStatusChangesRequestObject
+
+	request.NodeId = nodeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNodeStatusChanges(ctx, request.(ListNodeStatusChangesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNodeStatusChanges")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNodeStatusChangesResponseObject); ok {
+		if err := validResponse.VisitListNodeStatusChangesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

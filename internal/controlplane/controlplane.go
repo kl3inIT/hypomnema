@@ -589,6 +589,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// hello, which do not wait for a channel, while keeping one node's notices in order (issue #2374).
 	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
+	// Who changed a node's status, and why, goes to the log as well as to the node's trail (issue #2557).
+	svc.WithNodeStatusLog(logger)
+
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
 

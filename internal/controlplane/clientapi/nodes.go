@@ -2,8 +2,11 @@ package clientapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/machines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -178,7 +181,7 @@ func (s *Server) RemoveNode(ctx context.Context, req openapi.RemoveNodeRequestOb
 		remove = s.machines.Remove
 	}
 
-	if err := remove(ctx, req.NodeId); err != nil {
+	if err := remove(ctx, req.NodeId, statusChange(ctx, req.Params.Reason)); err != nil {
 		return nil, err
 	}
 
@@ -188,7 +191,7 @@ func (s *Server) RemoveNode(ctx context.Context, req openapi.RemoveNodeRequestOb
 // DrainNode stops new work on a node.
 func (s *Server) DrainNode(ctx context.Context, req openapi.DrainNodeRequestObject,
 ) (openapi.DrainNodeResponseObject, error) {
-	if err := s.svc.DrainNode(ctx, req.NodeId); err != nil {
+	if err := s.svc.DrainNode(ctx, req.NodeId, statusChange(ctx, reasonOf(req.Body))); err != nil {
 		return nil, err
 	}
 
@@ -200,10 +203,18 @@ func (s *Server) DrainNode(ctx context.Context, req openapi.DrainNodeRequestObje
 	return openapi.DrainNode200JSONResponse(toNode(n)), nil
 }
 
-// ResumeNode lets a node take new work again.
+// ResumeNode lets a node take new work again. A Bot resumes one only with the owner's approval (issue #2557).
 func (s *Server) ResumeNode(ctx context.Context, req openapi.ResumeNodeRequestObject,
 ) (openapi.ResumeNodeResponseObject, error) {
-	if err := s.svc.ResumeNode(ctx, req.NodeId); err != nil {
+	change := statusChange(ctx, reasonOf(req.Body))
+
+	if tok := principal(ctx); tok.Kind == bearertoken.Bot {
+		if err := s.approveBotResume(ctx, tok, req.NodeId, change.Reason); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := s.svc.ResumeNode(ctx, req.NodeId, change); err != nil {
 		return nil, err
 	}
 
@@ -213,4 +224,96 @@ func (s *Server) ResumeNode(ctx context.Context, req openapi.ResumeNodeRequestOb
 	}
 
 	return openapi.ResumeNode200JSONResponse(toNode(n)), nil
+}
+
+// The Approval a Bot's resume of a node asks for: not a Connection's action, so it is named by the control plane's
+// own integration, as an act's Approval is named by its Connection (serviceproxy.Act).
+const (
+	nodeApprovalIntegration = "hypomnema"
+	nodeApprovalLabel       = "nodes"
+	nodeResumeAction        = "nodes.resume"
+)
+
+// approveBotResume lets a Bot's resume of a node through only once the owner approved it on its card in the Bot's
+// chat (issue #2557; the owner, 2026-12-10: any node, whoever drained it). Until then the call is refused, as a
+// held request of a Connection is (serviceproxy's waitingMessage), and the Bot is woken when he answers.
+func (s *Server) approveBotResume(ctx context.Context, tok orchestration.Token, nodeID, reason string) error {
+	if tok.Chat == "" {
+		return fmt.Errorf("%w: a Bot resumes a node from its chat, where the owner approves it", errForbidden)
+	}
+
+	n, err := s.svc.GetNode(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+
+	fields := []orchestration.Field{{Label: "Node", Value: n.Name}, {Label: "Status", Value: string(n.Status)}}
+	if reason != "" {
+		fields = append(fields, orchestration.Field{Label: "Reason", Value: reason})
+	}
+
+	hash := sha256.Sum256([]byte(nodeResumeAction + "\x00" + n.ID))
+	title := "Resume node " + n.Name
+
+	approval, granted, err := s.svc.AskApproval(ctx, orchestration.NewApproval{
+		Integration: nodeApprovalIntegration, Label: nodeApprovalLabel, Action: nodeResumeAction,
+		ActionName: "Resume a node", ChatID: tok.Chat, AskedBy: "pi", Title: title, Payload: fields,
+		MatchHash: hex.EncodeToString(hash[:]),
+	})
+	if err != nil {
+		return err
+	}
+
+	if granted {
+		return nil
+	}
+
+	return fmt.Errorf("%w: waiting for the owner's approval (%s): %q was NOT done. Tell the owner in one line that "+
+		"it waits for his approval in this chat, then end your turn. You are woken when he answers; then run the "+
+		"same command again, unchanged", errForbidden, approval.ID, title)
+}
+
+// statusChange is a node's status change as the request's caller makes it: a user signed in to the web, an owner's
+// token, or a Bot's.
+func statusChange(ctx context.Context, reason *string) orchestration.NodeStatusChange {
+	tok := principal(ctx)
+
+	actor := orchestration.NodeActor{Kind: orchestration.ActorKey, ID: tok.ID, Name: tok.Name}
+
+	switch {
+	case tok.Kind == bearertoken.Bot:
+		actor = orchestration.NodeActor{Kind: orchestration.ActorBot, ID: tok.Bot, Name: callerName(tok)}
+	case callerOf(ctx).sessionID != "":
+		actor.Kind = orchestration.ActorUser
+	}
+
+	return orchestration.NodeStatusChange{Actor: actor, Reason: val(reason)}
+}
+
+func reasonOf(body *openapi.NodeStatusRequest) *string {
+	if body == nil {
+		return nil
+	}
+
+	return body.Reason
+}
+
+// ListNodeStatusChanges returns a node's status trail (issue #2557).
+func (s *Server) ListNodeStatusChanges(ctx context.Context, req openapi.ListNodeStatusChangesRequestObject,
+) (openapi.ListNodeStatusChangesResponseObject, error) {
+	changes, err := s.svc.NodeStatusChanges(ctx, req.NodeId)
+	if err != nil {
+		return nil, err
+	}
+
+	out := openapi.ListNodeStatusChanges200JSONResponse{Data: make([]openapi.NodeStatusChange, 0, len(changes))}
+	for _, c := range changes {
+		out.Data = append(out.Data, openapi.NodeStatusChange{
+			Id: c.ID, From: string(c.From), Status: string(c.Status),
+			ActorKind: string(c.Actor.Kind), Actor: c.Actor.ID, ActorName: opt(c.Actor.Name),
+			Reason: c.Reason, CreatedAt: c.At,
+		})
+	}
+
+	return out, nil
 }

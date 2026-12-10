@@ -412,8 +412,8 @@ func TestADrainedNodeStillLendsItsAddress(t *testing.T) {
 	w.switchOn("claude-subscription")
 	require.NoError(t, w.svc.SetEgressEnabled(t.Context(), "opencode-free", "", true))
 
-	require.NoError(t, w.svc.DrainNode(t.Context(), a.ID))
-	require.NoError(t, w.svc.DrainNode(t.Context(), b.ID))
+	require.NoError(t, w.svc.DrainNode(t.Context(), a.ID, orchestration.ByServer("")))
+	require.NoError(t, w.svc.DrainNode(t.Context(), b.ID, orchestration.ByServer("")))
 	require.NoError(t, w.svc.SetNodeEgress(t.Context(), off.ID, false))
 
 	got, err := w.res.NodeForAccount(t.Context(), "claude-subscription", "claude", acc.ID)
@@ -439,8 +439,8 @@ func TestADrainedNodeThatIsOfflineLendsNothing(t *testing.T) {
 	w.switchOn("claude-subscription")
 	require.NoError(t, w.svc.SetEgressEnabled(t.Context(), "opencode-free", "", true))
 
-	require.NoError(t, w.svc.DrainNode(t.Context(), live.ID))
-	require.NoError(t, w.svc.DrainNode(t.Context(), gone.ID))
+	require.NoError(t, w.svc.DrainNode(t.Context(), live.ID, orchestration.ByServer("")))
+	require.NoError(t, w.svc.DrainNode(t.Context(), gone.ID, orchestration.ByServer("")))
 
 	// Only the first keeps its connection past the offline window.
 	w.clock.now = w.clock.now.Add(orchestration.NodeOfflineAfter + time.Minute)

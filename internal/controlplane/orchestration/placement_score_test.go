@@ -36,7 +36,7 @@ func newScoreWorld(t *testing.T) *world {
 	t.Helper()
 
 	w := newSchedWorld(t)
-	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID, ByServer("")))
 
 	return w
 }
@@ -73,7 +73,7 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 			w.measure(nodeA, 16*gib, 10, 4*gib)
 			w.measure(nodeB, 16*gib, 50, 4*gib)
 			if !scenario.bFits {
-				require.NoError(t, w.s.DrainNode(t.Context(), nodeB.ID))
+				require.NoError(t, w.s.DrainNode(t.Context(), nodeB.ID, ByServer("")))
 			}
 
 			wantNode := nodeA.ID
@@ -283,8 +283,8 @@ func TestPlacementRanksStaleStatsLast(t *testing.T) {
 	assert.Equal(t, map[string]string{"a": fresh.ID}, w.placed(w.schedule().Created),
 		"a node with fresh stats wins over an idle one whose stats are stale or missing")
 
-	require.NoError(t, w.s.DrainNode(t.Context(), fresh.ID))
-	require.NoError(t, w.s.DrainNode(t.Context(), never.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), fresh.ID, ByServer("")))
+	require.NoError(t, w.s.DrainNode(t.Context(), never.ID, ByServer("")))
 	w.tasks(NewTask{Ref: "b", Profile: "implementer", Spec: "b"})
 	assert.Equal(t, map[string]string{"b": stale.ID}, w.placed(w.schedule().Created),
 		"stale stats are not refused")
@@ -311,7 +311,7 @@ func TestPlacementSkipsANodeLowOnMemory(t *testing.T) {
 	assert.Empty(t, w.schedule().Created, "node_roomy is full, node_low has no memory")
 	assert.Equal(t, ReasonNodesFull, w.task(b.ID).WaitingReason, "a full node frees by itself")
 
-	require.NoError(t, w.s.DrainNode(t.Context(), roomy.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), roomy.ID, ByServer("")))
 	assert.Empty(t, w.schedule().Created)
 	assert.Equal(t, ReasonNodesLowMemory, w.task(b.ID).WaitingReason)
 	assert.Empty(t, w.schedule().Escalations, "not yet")

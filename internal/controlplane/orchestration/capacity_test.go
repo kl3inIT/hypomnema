@@ -157,7 +157,7 @@ func TestARequestLargerThanEveryNodeWaitsAndIsEscalated(t *testing.T) {
 	w.tasks(specs(1)...)
 	assert.Equal(t, map[string]string{"a": stc.ID}, w.placed(w.schedule().Created))
 
-	require.NoError(t, w.s.DrainNode(t.Context(), stc.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), stc.ID, ByServer("")))
 
 	b := w.tasks(NewTask{Ref: "b", Profile: "implementer", Spec: "b"})[0]
 	out := w.schedule()

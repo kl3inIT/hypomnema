@@ -66,7 +66,7 @@ func TestWorkThatNamesNoNodeNeverGoesToANamedOnlyNode(t *testing.T) {
 	first := w.tasks(specs(1)...)[0]
 	assert.Equal(t, map[string]string{first.Spec: server.ID}, w.placed(w.schedule().Created))
 
-	require.NoError(t, w.s.DrainNode(t.Context(), server.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), server.ID, ByServer("")))
 	second := w.tasks(NewTask{Ref: "b", Profile: "implementer", Spec: "b"})[0]
 	w.measureBoth(server, laptop)
 	require.Empty(t, w.schedule().Created)
@@ -120,7 +120,7 @@ func TestATaskNamingAnUnknownNodeIsRefused(t *testing.T) {
 		Node: "no-such-node"}})
 	require.ErrorIs(t, err, ErrInvalid)
 
-	require.NoError(t, w.s.RemoveNode(t.Context(), laptop.ID))
+	require.NoError(t, w.s.RemoveNode(t.Context(), laptop.ID, ByServer("")))
 	_, err = w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{{Ref: "a", Profile: "implementer", Spec: "a",
 		Node: laptop.ID}})
 	require.ErrorIs(t, err, ErrInvalid)
@@ -143,7 +143,7 @@ func TestARetryKeepsToItsNodes(t *testing.T) {
 	}
 
 	// The server is drained and the laptop is offline: neither Task has anywhere to go.
-	require.NoError(t, w.s.DrainNode(t.Context(), server.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), server.ID, ByServer("")))
 	w.advance(BackoffMax + NodeOfflineAfter)
 	w.measure(server, 16*gib, 1, 1*gib)
 	require.Empty(t, w.schedule().Created)
@@ -172,7 +172,7 @@ func TestRecoveryAfterANodeLossKeepsToItsNodes(t *testing.T) {
 	require.Len(t, w.reap().Unknown, 2)
 	w.advance(UnknownTimeout)
 	require.Len(t, w.reap().Lost, 2)
-	require.NoError(t, w.s.DrainNode(t.Context(), server.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), server.ID, ByServer("")))
 	w.advance(BackoffMax)
 	w.measure(server, 16*gib, 1, 1*gib)
 	require.Empty(t, w.schedule().Created)
@@ -220,13 +220,13 @@ func TestAHandOffDownTheChainKeepsToItsNodes(t *testing.T) {
 				Result: Result{Summary: "stopped without finish"}}))
 
 			// Its own Node goes away; the other is connected and free.
-			require.NoError(t, w.s.DrainNode(t.Context(), home.ID))
+			require.NoError(t, w.s.DrainNode(t.Context(), home.ID, ByServer("")))
 			w.alive(away)
 			w.alive(home)
 			assert.Empty(t, w.schedule().Created)
 			assert.Equal(t, TaskReady, w.task(task.ID).Status)
 
-			require.NoError(t, w.s.ResumeNode(t.Context(), home.ID))
+			require.NoError(t, w.s.ResumeNode(t.Context(), home.ID, ByServer("")))
 			w.alive(away)
 			w.alive(home)
 			created = w.schedule().Created
@@ -426,7 +426,7 @@ func TestAvailabilityRespectsNamedOnly(t *testing.T) {
 	t.Parallel()
 
 	w, server, laptop := namedOnlyWorld(t)
-	require.NoError(t, w.s.DrainNode(t.Context(), server.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), server.ID, ByServer("")))
 	w.measureBoth(server, laptop)
 
 	profiles, err := w.s.Profiles().ListProfiles(t.Context())

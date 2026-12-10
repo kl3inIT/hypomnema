@@ -1806,13 +1806,15 @@ func TestAWakeUpIsSentWithItsEvent(t *testing.T) {
 
 // Scenario: the owner manages nodes from the web. Adding one answers with a
 // token that authenticates the node; draining, resuming and removing it show
-// in the list. A coordinator token reads the nodes and changes none.
+// in the list, and each is kept in the node's status trail with the token that
+// made it and why (issue #2557). A coordinator token reads the nodes and
+// changes none.
 func TestOnlyTheOwnerChangesNodes(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	ctx := t.Context()
-	owner, _ := w.token("web", bearertoken.Owner)
+	owner, ownerTok := w.token("web", bearertoken.Owner)
 	laptop, _ := w.token("laptop", bearertoken.Coordinator)
 
 	refused, err := laptop.CreateNodeWithResponse(ctx, openapi.NewNode{Name: "zm"})
@@ -1831,30 +1833,54 @@ func TestOnlyTheOwnerChangesNodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created.JSON201.Node.Id, node.ID)
 
-	drained, err := owner.DrainNodeWithResponse(ctx, node.ID)
+	drained, err := owner.DrainNodeWithResponse(ctx, node.ID,
+		openapi.NodeStatusRequest{Reason: ptr("hung at RAM 98.7 %")})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, drained.StatusCode(), string(drained.Body))
 	assert.Equal(t, openapi.NodeStatusDrained, drained.JSON200.Status)
 
-	resumed, err := owner.ResumeNodeWithResponse(ctx, node.ID)
+	resumed, err := owner.ResumeNodeWithResponse(ctx, node.ID,
+		openapi.NodeStatusRequest{Reason: ptr("its worker share is capped")})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resumed.StatusCode(), string(resumed.Body))
 	assert.Equal(t, openapi.NodeStatusActive, resumed.JSON200.Status)
 
-	blocked, err := laptop.RemoveNodeWithResponse(ctx, node.ID)
+	refusedResume, err := laptop.ResumeNodeWithResponse(ctx, node.ID, openapi.NodeStatusRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, openapi.Forbidden,
+		errorCode(t, refusedResume.Body, refusedResume.StatusCode(), http.StatusForbidden))
+
+	blocked, err := laptop.RemoveNodeWithResponse(ctx, node.ID, nil)
 	require.NoError(t, err)
 	assert.Equal(t, openapi.Forbidden, errorCode(t, blocked.Body, blocked.StatusCode(), http.StatusForbidden))
 
-	removed, err := owner.RemoveNodeWithResponse(ctx, node.ID)
+	removed, err := owner.RemoveNodeWithResponse(ctx, node.ID, &openapi.RemoveNodeParams{Reason: ptr("retired")})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNoContent, removed.StatusCode(), string(removed.Body))
+
+	trail, err := laptop.ListNodeStatusChangesWithResponse(ctx, node.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, trail.StatusCode(), string(trail.Body))
+
+	type change struct{ From, Status, Kind, Actor, Name, Reason string }
+
+	got := make([]change, 0, len(trail.JSON200.Data))
+	for _, c := range trail.JSON200.Data {
+		got = append(got, change{c.From, c.Status, c.ActorKind, c.Actor, val(c.ActorName), c.Reason})
+	}
+
+	assert.Equal(t, []change{
+		{"active", "deleted", "key", ownerTok.ID, "web", "retired"},
+		{"drained", "active", "key", ownerTok.ID, "web", "its worker share is capped"},
+		{"active", "drained", "key", ownerTok.ID, "web", "hung at RAM 98.7 %"},
+	}, got)
 
 	list, err := laptop.ListNodesWithResponse(ctx)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, list.StatusCode())
 	assert.Empty(t, list.JSON200.Data)
 
-	again, err := owner.RemoveNodeWithResponse(ctx, node.ID)
+	again, err := owner.RemoveNodeWithResponse(ctx, node.ID, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, again.StatusCode())
 }

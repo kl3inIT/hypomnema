@@ -21,7 +21,7 @@ func TestACodexReviewTheGatewayRefusesWaitsAndDoesNotLoop(t *testing.T) {
 	w.gatewayAccount("codex")
 
 	both := w.addNode("node_both", 4, "claude", "codex")
-	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
+	require.NoError(t, w.s.DrainNode(ctx, w.node.ID, ByServer("")))
 
 	_, _, err := w.s.Profiles().ApplyProfile(ctx, "",
 		"name: reviewer-claude\ndescription: legacy reviewer\nruntime: claude\n"+

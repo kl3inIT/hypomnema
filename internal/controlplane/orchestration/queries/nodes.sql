@@ -382,3 +382,12 @@ GROUP BY d.model;
 -- The account may serve again from now: its rest ended early (issue #1438), which makes the waits stored before it
 -- stale (freed_at, issue #1424).
 UPDATE accounts SET freed_at = @now WHERE id = @id;
+
+-- name: InsertNodeStatusChange :exec
+-- Who changed a node's status and why (issue #2557).
+INSERT INTO node_status_changes (node_id, from_status, status, actor_kind, actor, actor_name, reason, created_at)
+VALUES (@node_id, @from_status, @status, @actor_kind, @actor, @actor_name, @reason, @now);
+
+-- name: ListNodeStatusChanges :many
+-- A node's status changes, newest first (issue #2557).
+SELECT * FROM node_status_changes WHERE node_id = @node_id ORDER BY id DESC LIMIT @lim;

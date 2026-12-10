@@ -96,6 +96,16 @@ worker itself.
   worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
   (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
   never marked.
+- **A node's status trail** (issue #2557). Every drain, resume and removal is kept in `node_status_changes` with its
+  actor (`user` for a web session, `key` for an owner token, `bot`, `server` for the server's `hypomnema nodes`) and
+  reason, in the write that changes the status (`nodestatus.go`), and logged as `event=node.status_changed` by
+  `serve`; a change that leaves the status as it was is not kept. `nodes history <node>` and the Machines page show
+  it. A Bot may call ResumeNode, but its resume of any node waits for the owner's Approval card in its chat
+  (`clientapi/nodes.go`, Approval `hypomnema`/`nodes`/`nodes.resume`), and is refused until he approves it once.
+- **Unanswered worker questions reach the Inbox** (issue #2557). A question to the coordinator open
+  `QuestionInboxAfter` (10 min) gets one open Inbox item given to the owner (`inboxstore/questions.go`, keyed
+  `hypomnema:question:<id>`); the coordinator may still answer. The item closes done on the answer and dropped when
+  the question ends unanswered; the reminder and forward of issue #2091 go on beside it.
 - **Named-only nodes and Tasks that name a node.** A Task may name a node (`tasks.node_id`, `tasks create --node`, by
   id or name, checked at create); a node may be `named_only` (`hypomnema nodes set <node> --named-only on|off`, the
   API's `named_only`, the Machines page menu). `nodeLoad.chooses` (`placement.go`) filters every new Conversation:

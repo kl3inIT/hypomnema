@@ -155,7 +155,7 @@ func TestASignInEndsTheNotBeforeOfAGatewayRateLimit(t *testing.T) {
 		"model: {provider: codex-subscription, name: gpt-6.1-sol}\n")
 	require.NoError(t, err)
 	both := w.addNode("node_codex", 4, "codex")
-	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), w.node.ID, ByServer("")))
 	task := w.tasks(NewTask{Ref: "c", Profile: "coder", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)

@@ -17,7 +17,7 @@ func roleWorld(t *testing.T) *world {
 	t.Helper()
 	w := newSeedWorld(t)
 	ctx := t.Context()
-	require.NoError(t, w.s.DrainNode(ctx, w.node.ID))
+	require.NoError(t, w.s.DrainNode(ctx, w.node.ID, ByServer("")))
 	w.node = w.addNode("node_roles", 12, "claude", "codex", "omp")
 	w.gatewayAccount("claude")
 	w.gatewayAccount("codex")

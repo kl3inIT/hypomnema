@@ -347,7 +347,7 @@ func TestRemovingANodeEndsTheKeysOfItsDispatches(t *testing.T) {
 	keys := liveDispatchKeys(t, g, d.ID)
 	require.NoError(t, w.finish(c, success("done")))
 
-	require.NoError(t, w.s.RemoveNode(ctx, n.ID))
+	require.NoError(t, w.s.RemoveNode(ctx, n.ID, ByServer("")))
 
 	_, _, err = w.s.AuthenticateNodeToken(ctx, nodeToken)
 	require.ErrorIs(t, err, ErrNotFound)
@@ -557,7 +557,7 @@ func TestNoKeyIsMadeForADispatchWhoseParentEnded(t *testing.T) {
 
 		d, c := w.start(w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0].ID)
 		require.NoError(t, w.finish(c, success("done")))
-		require.NoError(t, w.s.RemoveNode(ctx, w.node.ID))
+		require.NoError(t, w.s.RemoveNode(ctx, w.node.ID, ByServer("")))
 
 		_, err := w.s.AddAgentSession(ctx, d.ID, nil)
 		require.ErrorIs(t, err, ErrConflict)
@@ -678,7 +678,7 @@ func TestAMachineBeingRemovedGetsNoCredentialAndItsKeysEndWhenItIsGone(t *testin
 	_, err = w.db.ExecContext(ctx, "UPDATE nodes SET provider_id = ?, machine_state = 'ready' WHERE id = ?",
 		provider.ID, w.node.ID)
 	require.NoError(t, err)
-	require.NoError(t, w.s.BeginMachineRemoval(ctx, w.node.ID))
+	require.NoError(t, w.s.BeginMachineRemoval(ctx, w.node.ID, ByServer("")))
 
 	refused := func(state string) {
 		t.Helper()

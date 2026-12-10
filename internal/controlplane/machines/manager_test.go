@@ -339,7 +339,7 @@ func TestRefusedCreateLeavesAFailedNodeTheOwnerRemoves(t *testing.T) {
 	assert.Equal(t, orchestration.MachineProvisionFailed, n.Machine.State)
 	assert.Contains(t, n.Machine.Error, "VcpuLimitExceeded")
 
-	require.NoError(t, w.mgr.Remove(t.Context(), n.ID))
+	require.NoError(t, w.mgr.Remove(t.Context(), n.ID, orchestration.ByServer("")))
 	assert.Equal(t, 1, w.cloud.deletes)
 	assert.Empty(t, w.listed())
 }
@@ -355,12 +355,12 @@ func TestRemoveKeepsTheNodeUntilTheMachineIsDestroyed(t *testing.T) {
 	n := w.create("build-1")
 	token := tokenInScript.FindStringSubmatch(w.cloud.specs[0].UserData)[1]
 
-	require.ErrorIs(t, w.svc.RemoveNode(t.Context(), n.ID), orchestration.ErrConflict,
+	require.ErrorIs(t, w.svc.RemoveNode(t.Context(), n.ID, orchestration.ByServer("")), orchestration.ErrConflict,
 		"a plain removal would leave the machine running")
 	require.ErrorIs(t, w.svc.RemoveMachineProvider(t.Context(), w.provider.ID), orchestration.ErrConflict)
 
 	w.cloud.deleteErr = errors.New("RequestLimitExceeded")
-	require.ErrorContains(t, w.mgr.Remove(t.Context(), n.ID), "RequestLimitExceeded")
+	require.ErrorContains(t, w.mgr.Remove(t.Context(), n.ID, orchestration.ByServer("")), "RequestLimitExceeded")
 
 	got := w.node(n.ID)
 	assert.Equal(t, orchestration.MachineDeleteFailed, got.Machine.State)
@@ -394,7 +394,7 @@ func TestRemoveOfAnOwnNodeAsksNoProvider(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, own.Machine)
 
-	require.NoError(t, w.mgr.Remove(t.Context(), own.ID))
+	require.NoError(t, w.mgr.Remove(t.Context(), own.ID, orchestration.ByServer("")))
 	assert.Empty(t, w.listed())
 	assert.Zero(t, w.cloud.deletes)
 }
@@ -514,7 +514,7 @@ func TestStoppedMachineKeepsItsNodeAndStartsAgain(t *testing.T) {
 
 	_, err = w.mgr.Stop(t.Context(), n.ID)
 	require.NoError(t, err)
-	require.NoError(t, w.mgr.Remove(t.Context(), n.ID))
+	require.NoError(t, w.mgr.Remove(t.Context(), n.ID, orchestration.ByServer("")))
 	assert.Empty(t, w.listed())
 	assert.Empty(t, w.cloud.machines)
 }
@@ -554,7 +554,7 @@ func TestAStopAndAStartKeepTheOwnersDrain(t *testing.T) {
 
 	w := newWorld(t, publicURL)
 	n := w.ready("phone")
-	require.NoError(t, w.svc.DrainNode(t.Context(), n.ID))
+	require.NoError(t, w.svc.DrainNode(t.Context(), n.ID, orchestration.ByServer("")))
 
 	for range 2 {
 		stopped, err := w.mgr.Stop(t.Context(), n.ID)
@@ -570,7 +570,7 @@ func TestAStopAndAStartKeepTheOwnersDrain(t *testing.T) {
 		assert.Equal(t, orchestration.NodeDrained, w.node(n.ID).Status)
 	}
 
-	require.NoError(t, w.svc.ResumeNode(t.Context(), n.ID))
+	require.NoError(t, w.svc.ResumeNode(t.Context(), n.ID, orchestration.ByServer("")))
 	assert.Equal(t, orchestration.NodeActive, w.node(n.ID).Status)
 }
 
