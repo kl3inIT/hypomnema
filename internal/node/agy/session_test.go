@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -274,6 +275,18 @@ func TestServeWaitsForInFlightRefill(t *testing.T) {
 		return strings.Contains(readLog(t, log), "session/new s-2")
 	}, 3*time.Second, 5*time.Millisecond, "background refill started session/new")
 
+	inAcquire := make(chan struct{})
+	var markAcquire sync.Once
+
+	s.pool.mu.Lock()
+	origNow := s.pool.now
+	s.pool.now = func() time.Time {
+		markAcquire.Do(func() { close(inAcquire) })
+
+		return origNow()
+	}
+	s.pool.mu.Unlock()
+
 	req := sessionTurn(t, "chat-b", user("second"))
 	done := make(chan []nodeproto.AgyEvent, 1)
 	errCh := make(chan error, 1)
@@ -289,14 +302,17 @@ func TestServeWaitsForInFlightRefill(t *testing.T) {
 		done <- events
 	}()
 
-	assert.Never(t, func() bool {
-		return strings.Contains(readLog(t, log), "session/new s-3")
-	}, 200*time.Millisecond, 5*time.Millisecond,
-		"the next turn must wait for the in-flight refill instead of opening a third session")
+	select {
+	case <-inAcquire:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second turn did not reach Pool.acquire")
+	}
 
 	require.NoError(t, os.WriteFile(gate, nil, 0o600))
 
 	second := texts(waitTurn(t, done))
 	require.NoError(t, <-errCh)
 	assert.Equal(t, "OK:s-2", second)
+	assert.NotContains(t, readLog(t, log), "session/new s-3",
+		"the next turn must wait for the in-flight refill instead of opening a third session")
 }
