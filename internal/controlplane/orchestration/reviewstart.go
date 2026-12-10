@@ -430,61 +430,9 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 		return true, nil
 	}
 
-	type reviewRound struct {
-		verdict string
-		at      int64
-		id      string
-	}
-
-	rounds := make(map[string]reviewRound, len(verdicts))
-
-	// A round is a verdict on a head: a reviewer Task sent a follow-up for a later head records a second one under
-	// the same Task (primary key task_id, head_sha), and it is a round of its own (issue #2548).
-	recorded := make(map[string]bool, len(verdicts))
-
-	for _, v := range verdicts {
-		recorded[v.TaskID] = true
-
-		if v.Verdict != "blocked" {
-			rounds[v.TaskID+"@"+v.HeadSha] = reviewRound{verdict: v.Verdict, at: v.CreatedAt, id: v.TaskID}
-		}
-	}
-
-	for _, t := range reviewers {
-		if t.Status != string(TaskSucceeded) {
-			continue
-		}
-
-		if recorded[t.ID] {
-			continue
-		}
-
-		rep, err := reviewReport(ctx, q, t, t.Result.String)
-		if err != nil {
-			return false, err
-		}
-
-		if !strings.EqualFold(rep.PullRequest, pr) {
-			continue
-		}
-
-		verdict := rep.Verdict
-		if verdict == "unknown" {
-			if word := reviewWord(t.Result.String, "Verdict"); word == "correct" || word == "incorrect" {
-				verdict = word
-			}
-		}
-
-		if verdict == "unknown" {
-			continue
-		}
-
-		at := t.FinishedAt.Int64
-		if !t.FinishedAt.Valid {
-			at = t.UpdatedAt
-		}
-
-		rounds[t.ID] = reviewRound{verdict: verdict, at: at, id: t.ID}
+	rounds, err := completedReviewRounds(ctx, q, pr, verdicts, reviewers)
+	if err != nil {
+		return false, err
 	}
 
 	if len(rounds) < maxReviewRounds {
@@ -492,13 +440,13 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 	}
 
 	var (
-		newestID string
-		newest   reviewRound
+		newestKey string
+		newest    reviewRound
 	)
 
-	for _, r := range rounds {
-		if newestID == "" || r.at > newest.at || (r.at == newest.at && r.id > newestID) {
-			newestID, newest = r.id, r
+	for key, r := range rounds {
+		if newestKey == "" || r.at > newest.at || (r.at == newest.at && key > newestKey) {
+			newestKey, newest = key, r
 		}
 	}
 
