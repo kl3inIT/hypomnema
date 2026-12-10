@@ -384,12 +384,19 @@ func (s *Service) resolve(
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {
-			if window > 0 && m.Attributes.ContextWindow == nil {
-				out.ContextWindow = Value[int64]{Value: &window, Source: source, ModelsDev: out.ContextWindow.ModelsDev}
-			}
-
 			if output > 0 && m.Attributes.MaxOutput == nil {
 				out.MaxOutput = Value[int64]{Value: &output, Source: source, ModelsDev: out.MaxOutput.ModelsDev}
+			}
+
+			// A context window at or below max output is impossible (issue #2529);
+			// ignore it so the static table or models.dev fallback stands.
+			maxOutput := output
+			if maxOutput <= 0 && out.MaxOutput.Value != nil {
+				maxOutput = *out.MaxOutput.Value
+			}
+
+			if window > 0 && (maxOutput <= 0 || window > maxOutput) && m.Attributes.ContextWindow == nil {
+				out.ContextWindow = Value[int64]{Value: &window, Source: source, ModelsDev: out.ContextWindow.ModelsDev}
 			}
 		}
 	}
