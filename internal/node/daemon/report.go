@@ -142,11 +142,95 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id string
 	}
 }
 
+// maxKeptLogged bounds the in-memory set of already-logged kept items, matching Kubernetes client-go's
+// event deduplication cache cap (staging/src/k8s.io/client-go/tools/record/events_cache.go:36 at b63bb470;
+// issue #2577).
+const maxKeptLogged = 4096
+
+type keptKey struct {
+	class string
+	id    string
+}
+
+// keptLog remembers which kept items were already logged with which reason so a sweep logs each once and
+// again only when its reason changes (issue #2577, item 4). Sweep-end pruning of items no longer present
+// follows kubelet image GC's imageRecords cleanup (pkg/kubelet/images/image_gc_manager.go:315-320 at
+// b63bb470); the cap-eviction policy (evict an unseen entry when full, otherwise keep the active set stable
+// without thrashing) is inference.
+type keptLog struct {
+	limit  int
+	logged map[keptKey]string
+	seen   map[keptKey]struct{}
+}
+
+func (l *keptLog) shouldLog(dryRun bool, class, id, reason string) bool {
+	key := keptKey{class: class, id: id}
+	if prev, ok := l.logged[key]; ok && prev == reason {
+		if !dryRun {
+			if l.seen == nil {
+				l.seen = make(map[keptKey]struct{})
+			}
+			l.seen[key] = struct{}{}
+		}
+		return false
+	}
+	if dryRun {
+		return true
+	}
+	if l.logged == nil {
+		l.logged = make(map[keptKey]string)
+	}
+	if l.seen == nil {
+		l.seen = make(map[keptKey]struct{})
+	}
+	limit := l.limit
+	if limit <= 0 {
+		limit = maxKeptLogged
+	}
+	if _, exists := l.logged[key]; exists || len(l.logged) < limit {
+		l.logged[key] = reason
+		l.seen[key] = struct{}{}
+		return true
+	}
+	for old := range l.logged {
+		if _, active := l.seen[old]; !active {
+			delete(l.logged, old)
+			l.logged[key] = reason
+			l.seen[key] = struct{}{}
+			return true
+		}
+	}
+	return true
+}
+
+func (l *keptLog) finishPass(ctx context.Context, r CleanupReport) {
+	if r.DryRun {
+		return
+	}
+	if ctx.Err() == nil {
+		skipped := make(map[string]bool, len(r.NotLookedAt))
+		for _, item := range r.NotLookedAt {
+			skipped[item.Class] = true
+		}
+		for key := range l.logged {
+			if !skipped[key.class] {
+				if _, ok := l.seen[key]; !ok {
+					delete(l.logged, key)
+				}
+			}
+		}
+	}
+	clear(l.seen)
+}
+
 // stopUnproven records what an ended Dispatch's unproven stop keeps, with why: the reason names what was found or
 // what cannot be proven, never a file (issue #1705). id is the folder's ids: the Dispatch's, or its worktree's.
 func (d *Daemon) stopUnproven(ctx context.Context, r *CleanupReport, class, id string, err error) {
 	why := strings.TrimPrefix(err.Error(), diskguard.ErrStopUnproven.Error())
 	r.kept(class, id, KeepStopUnproven+why)
+	if !d.kept.shouldLog(r.DryRun, class, id, err.Error()) {
+		return
+	}
 	d.logger.WarnContext(ctx, "keeping what an ended Dispatch used: its worker's stop is not proven",
 		slog.String("event", "node.cleanup_kept"), slog.String("class", class), slog.String("id", id),
 		slog.String("reason", err.Error()), slog.Bool("dry_run", r.DryRun))

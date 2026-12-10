@@ -119,6 +119,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
 		r.GoCache = d.cfg.Maintenance.CacheAges(ctx)
 	}
+	d.kept.finishPass(ctx, r)
 	return r
 }
 

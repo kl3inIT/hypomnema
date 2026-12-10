@@ -735,3 +735,130 @@ func TestCleanupKeptLoggedOnceAndCountedInSummary(t *testing.T) {
 	assert.Contains(t, kept[0].Reason, reason)
 	assert.Equal(t, 1, summary.Kept)
 }
+
+func TestCleanupKeptLogBoundedAndKeepsSkippedClass(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("diskguard.RealDir requires Unix mount identity")
+	}
+
+	ctx := t.Context()
+	root := t.TempDir()
+	shimRoot := filepath.Join(root, "run")
+	ids := []string{platform.NewID("dsp"), platform.NewID("dsp"), platform.NewID("dsp")}
+	for _, id := range ids {
+		require.NoError(t, os.MkdirAll(filepath.Join(shimRoot, id, "tmp"), 0o700))
+	}
+
+	db, err := statedb.Open(ctx, filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	var logBuf bytes.Buffer
+	d := New(Config{
+		WorktreeRoot: filepath.Join(root, "worktrees"),
+		Maintenance: &Maintenance{
+			NodeHome: root,
+			ShimRoot: shimRoot,
+			CleanTemp: func(_ context.Context, _ string) error {
+				return fmt.Errorf("%w: the shim's recorded identity cannot be read", diskguard.ErrStopUnproven)
+			},
+			TrimCaches: func(context.Context, func(func())) bool { return false },
+		},
+	}, db, nil, slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	d.kept.limit = 2
+
+	out := make(chan nodeproto.Message, 1)
+	acks := make(chan nodeproto.CleanupAck, 1)
+	var failProtect sync.Mutex
+	omitProtected := false
+	stopAck := make(chan struct{})
+	ackDone := make(chan struct{})
+	go func() {
+		defer close(ackDone)
+		empty := []string{}
+		for {
+			select {
+			case <-stopAck:
+				return
+			case msg := <-out:
+				var check nodeproto.CleanupCheck
+				if json.Unmarshal(msg.Payload, &check) == nil {
+					failProtect.Lock()
+					omit := omitProtected
+					failProtect.Unlock()
+					if omit {
+						acks <- nodeproto.CleanupAck{ID: check.ID}
+					} else {
+						acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &empty}
+					}
+				}
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopAck)
+		<-ackDone
+	})
+
+	countKeptLogs := func(passCtx context.Context) int {
+		t.Helper()
+		logBuf.Reset()
+		r := d.cleanupPass(passCtx, out, acks)
+		if !r.DryRun {
+			d.saveReport(passCtx, r)
+		}
+		var n int
+		for line := range bytes.SplitSeq(bytes.TrimSpace(logBuf.Bytes()), []byte("\n")) {
+			if len(line) == 0 {
+				continue
+			}
+			var e struct {
+				Event string `json:"event"`
+			}
+			require.NoError(t, json.Unmarshal(line, &e))
+			if e.Event == "node.cleanup_kept" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Pass 1: 3 kept items exceed limit=2; all 3 log, map stays bounded at 2.
+	assert.Equal(t, 3, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 2)
+
+	// Pass 2: the 2 tracked items stay suppressed (no thrashing); only the 1 overflow logs.
+	assert.Equal(t, 1, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 2)
+
+	// Remove one tracked item so the overflow item can take its slot.
+	var trackedID string
+	for k := range d.kept.logged {
+		trackedID = k.id
+		break
+	}
+	require.NoError(t, os.RemoveAll(filepath.Join(shimRoot, trackedID, "tmp")))
+
+	// Pass 3: the 3rd item replaces the gone item and logs once; Pass 4 logs 0.
+	assert.Equal(t, 1, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 2)
+	assert.Equal(t, 0, countKeptLogs(ctx))
+
+	// Dry run must not re-log already-tracked items or drop them.
+	assert.Equal(t, 0, countKeptLogs(diskguard.WithDryRun(ctx)))
+	assert.Len(t, d.kept.logged, 2)
+
+	// Pass with missing control-plane protections skips ClassDispatchTemp (NotLookedAt):
+	// existing entries must not be dropped, so the next normal pass still logs 0.
+	failProtect.Lock()
+	omitProtected = true
+	failProtect.Unlock()
+	_ = countKeptLogs(ctx)
+	assert.Len(t, d.kept.logged, 2)
+
+	failProtect.Lock()
+	omitProtected = false
+	failProtect.Unlock()
+	assert.Equal(t, 0, countKeptLogs(ctx))
+}
