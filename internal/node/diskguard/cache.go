@@ -258,8 +258,10 @@ func (c Caches) trimToCap(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if last, ok := lastCapPass.Load(root.path); ok && time.Since(last.(time.Time)) < capPassEvery {
-			continue
+		if last, ok := lastCapPass.Load(root.path); ok {
+			if at, isTime := last.(time.Time); isTime && time.Since(at) < capPassEvery {
+				continue
+			}
 		}
 		if !RealDir(root.path) || !SameVolume(volume, root.path) {
 			continue
