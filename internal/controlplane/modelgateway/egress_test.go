@@ -18,6 +18,15 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 )
 
+// parkedEgress records one Park call made against fakeEgress.
+type parkedEgress struct {
+	provider string
+	node     string
+	until    time.Time
+	code     modelgateway.CoolingCode
+	reason   string
+}
+
 // fakeEgress is a node pool in the test: it names a node and dials the target through it (or fails).
 type fakeEgress struct {
 	node    string
@@ -26,9 +35,10 @@ type fakeEgress struct {
 	exclude []map[string]bool
 	free    []string
 	// nodes names each account's node when the accounts differ; down holds the nodes that cannot be dialed now.
-	nodes map[string]string
-	mu    sync.Mutex
-	down  map[string]bool
+	nodes  map[string]string
+	mu     sync.Mutex
+	down   map[string]bool
+	parked []parkedEgress
 }
 
 func (e *fakeEgress) setDown(node string, down bool) {
@@ -83,8 +93,27 @@ func (e *fakeEgress) Dial(ctx context.Context, node, addr string) (net.Conn, err
 	return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 }
 
-func (e *fakeEgress) Park(context.Context, string, string, time.Time, modelgateway.CoolingCode, string) error {
+func (e *fakeEgress) Park(
+	_ context.Context, provider, node string, until time.Time, code modelgateway.CoolingCode, reason string,
+) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.parked = append(e.parked, parkedEgress{
+		provider: provider, node: node, until: until, code: code, reason: reason,
+	})
+
 	return nil
+}
+
+func (e *fakeEgress) parkedCalls() []parkedEgress {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	out := make([]parkedEgress, len(e.parked))
+	copy(out, e.parked)
+
+	return out
 }
 
 // Scenario: an account's request leaves through its node, and a node that cannot be reached cools the account and
@@ -187,4 +216,100 @@ func TestAFreeTierRefusalRetriesTheNextNodeInTheSameRequest(t *testing.T) {
 	status, _, body := g.call(t, g.key, ask)
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Equal(t, int64(2), hits.Load())
+}
+
+// Scenario (issue #2555): the Bun relay answers 502 "relay upstream failure" for one dead egress node (both with
+// the X-Opencode-Relay-Error header and without it for legacy relays). The adapter parks that node for 5 minutes,
+// logs the failing node without the proxy URL, retries the next node in the same request, and leaves the model's
+// circuit breaker unchanged.
+func TestRelayUpstreamFailureParksNodeRetriesNextAndLeavesBreakerUnchanged(t *testing.T) {
+	t.Parallel()
+
+	for name, setHeader := range map[string]bool{
+		"with_relay_error_header": true,
+		"legacy_body_fallback":    false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var hits atomic.Int64
+
+			relay := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				proxy, err := url.Parse(r.Header.Get("X-Opencode-Relay-Proxy"))
+				assert.NoError(t, err)
+				hits.Add(1)
+
+				if proxy != nil && proxy.User != nil && proxy.User.Username() == "node_dead" {
+					if setHeader {
+						w.Header().Set("X-Opencode-Relay-Error", "transport")
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = w.Write([]byte(`{"error":"relay upstream failure"}`))
+
+					return
+				}
+
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\n"))
+				_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			})
+
+			pool := &fakeEgress{free: []string{"node_dead", "node_live"}}
+			g := newFreeGateway(t, relay, func(cfg *modelgateway.Config) {
+				cfg.Egress = pool
+				cfg.EgressRelayProxy = func(node string) string {
+					return "http://" + node + ":secret-proxy-pass@127.0.0.1:1"
+				}
+			})
+
+			ask := `{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}],"stream":true}`
+			before := time.Now()
+			status, _, body := g.call(t, g.key, ask)
+			require.Equal(t, http.StatusOK, status, body)
+			assert.Equal(t, int64(2), hits.Load(), "retried on node_live after node_dead failed")
+
+			parked := pool.parkedCalls()
+			require.Len(t, parked, 1, "node_dead was parked")
+			assert.Equal(t, "opencode-free", parked[0].provider)
+			assert.Equal(t, "node_dead", parked[0].node)
+			assert.InDelta(t, (5 * time.Minute).Seconds(), parked[0].until.Sub(before).Seconds(), 5,
+				"parked for 5 minutes (egressDeadCooldown)")
+
+			assert.Empty(t, g.server.ListModelBreakers(), "model circuit breaker is unchanged")
+
+			logged := g.logs.String()
+			assert.Contains(t, logged, `"event":"modelgateway.egress_node_parked"`)
+			assert.Contains(t, logged, `"provider":"opencode-free"`)
+			assert.Contains(t, logged, `"node_id":"node_dead"`)
+			assert.NotContains(t, logged, "secret-proxy-pass", "proxy URL/password must never be logged")
+		})
+	}
+}
+
+// Scenario (issue #2555, control): a 502 from OpenCode itself, passed through the relay without
+// X-Opencode-Relay-Error and without the relay's error body, must NOT park the node.
+func TestOpenCode502DoesNotParkNode(t *testing.T) {
+	t.Parallel()
+
+	var hits atomic.Int64
+
+	relay := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"type":"server_error","message":"opencode upstream bad gateway"}}`))
+	})
+
+	pool := &fakeEgress{free: []string{"node_a", "node_b"}}
+	g := newFreeGateway(t, relay, func(cfg *modelgateway.Config) {
+		cfg.Egress = pool
+		cfg.EgressRelayProxy = func(node string) string { return "http://" + node + ":pass@127.0.0.1:1" }
+	})
+
+	ask := `{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}],"stream":true}`
+	status, _, body := g.call(t, g.key, ask)
+	require.Equal(t, http.StatusBadGateway, status, body)
+	assert.Equal(t, int64(1), hits.Load(), "OpenCode's own 502 is not retried on another node")
+	assert.Empty(t, pool.parkedCalls(), "OpenCode's own 502 must not park the node")
 }

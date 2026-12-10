@@ -161,6 +161,7 @@ type gatewayStack struct {
 	gateway          *modelgateway.Service
 	workerKeys       dispatchKeys
 	limitHistoryDone <-chan struct{}
+	pinsDone         <-chan struct{}
 }
 
 // initGateway wires subscription accounts, vendor model discovery, the model
@@ -183,6 +184,7 @@ func initGateway(
 		WithModelServed(gatewayModelServed(svc, logger))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	subscriptions.LoadLimitHistory(ctx, gatewayLimitReadings(gateway))
+	pinsDone := subscriptions.StartPins(ctx, gatewayPins{gateway: gateway})
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	return gatewayStack{
@@ -191,6 +193,7 @@ func initGateway(
 		gateway:          gateway,
 		workerKeys:       workerKeys,
 		limitHistoryDone: limitHistoryDone,
+		pinsDone:         pinsDone,
 	}
 }
 

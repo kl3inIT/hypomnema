@@ -30,6 +30,14 @@ const upstream = http.createServer(async (req, res) => {
     res.end('{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free models work in OpenCode"}}');
     return;
   }
+  if (req.url.startsWith("/upstream-502")) {
+    res.writeHead(502, {
+      "content-type": "application/json",
+      "x-opencode-relay-error": "transport",
+    });
+    res.end('{"error":{"type":"server_error","message":"opencode bad gateway"}}');
+    return;
+  }
   res.writeHead(200, { "content-type": "text/event-stream", "x-upstream": "yes" });
   res.write('data: {"choices":[{"delta":{"content":"o"}}]}\n\n');
   // The rest waits until the test has read the first event through the relay: an answer it buffered would never
@@ -126,6 +134,28 @@ test("GET /health answers, and only POST is relayed", async () => {
 
   const other = await handler()(new Request("http://127.0.0.1:20199/inference/v1/models"));
   assert.equal(other.status, 405);
+});
+
+test("relay-made proxy/transport errors set X-Opencode-Relay-Error, and upstream responses cannot spoof it", async () => {
+  const badScheme = await handler()(
+    new Request("http://127.0.0.1:20199/inference/v1/chat/completions", {
+      method: "POST",
+      headers: { "x-opencode-relay-proxy": "socks5://127.0.0.1:1080" },
+      body: "{}",
+    }),
+  );
+  assert.equal(badScheme.status, 502);
+  assert.equal(badScheme.headers.get("x-opencode-relay-error"), "proxy");
+
+  const upstream502 = await handler()(
+    new Request("http://127.0.0.1:20199/upstream-502", { method: "POST", body: "{}" }),
+  );
+  assert.equal(upstream502.status, 502);
+  assert.equal(
+    upstream502.headers.get("x-opencode-relay-error"),
+    null,
+    "upstream cannot spoof X-Opencode-Relay-Error",
+  );
 });
 
 test("only a loopback bind starts without a token", () => {

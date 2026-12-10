@@ -795,6 +795,8 @@ type GatewayUsage struct {
 	Source             string
 	Effort             sql.NullString
 	ThinkingDropped    sql.NullInt64
+	PrefixDivergedAt   sql.NullInt64
+	PromptMessages     sql.NullInt64
 }
 
 type GatewayUsageDaily struct {
@@ -1649,6 +1651,14 @@ type SubscriptionLimitReading struct {
 	UsedPercent float64
 	ResetsAt    sql.NullInt64
 	ReadAt      int64
+}
+
+type SubscriptionPin struct {
+	Runtime   string
+	Kind      string
+	PinKey    string
+	AccountID string
+	UsedAt    int64
 }
 
 type Task struct {

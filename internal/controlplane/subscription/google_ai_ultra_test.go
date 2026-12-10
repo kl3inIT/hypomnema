@@ -647,3 +647,82 @@ func TestGoogleAIUltraModelsFixedRosterAndUsagePolling(t *testing.T) {
 	assert.InDelta(t, 57.5, windows[0].UsedPercent, 1e-6)
 	assert.Equal(t, resetTime, windows[0].ResetsAt)
 }
+
+func TestGoogleAIUltraForcesConsentAfterMissingRefreshToken(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu    sync.Mutex
+		nonce string
+		calls int
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		calls++
+		first := calls == 1
+		n := nonce
+		mu.Unlock()
+
+		resp := map[string]any{
+			"access_token": "at-1",
+			"id_token": makeUnsignedTestJWT(t, map[string]any{
+				"iss": "https://accounts.google.com", "aud": ultraTestClientID,
+				"exp": t0.Add(time.Hour).Unix(), "nonce": n, "sub": "sub-1",
+			}),
+			"scope":      "openid email profile " + subscription.GoogleAIUltraQuotaScope,
+			"expires_in": 3600,
+		}
+		if !first {
+			resp["refresh_token"] = "rt-1"
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	t.Cleanup(srv.Close)
+
+	w := newUltraWorld(t, subscription.GoogleAIUltraOptions{
+		ClientID:     ultraTestClientID,
+		ClientSecret: ultraTestClientSecret,
+		AuthURL:      srv.URL + "/auth",
+		TokenURL:     srv.URL + "/token",
+	})
+
+	signIn := func() (url.Values, error) {
+		attempt, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
+		require.NoError(t, err)
+
+		authURL, err := url.Parse(attempt.URL)
+		require.NoError(t, err)
+
+		q := authURL.Query()
+
+		mu.Lock()
+		nonce = q.Get("nonce")
+		mu.Unlock()
+
+		_, err = w.subs.Complete(t.Context(), attempt, q.Get("redirect_uri")+"?code=c1&state="+q.Get("state"), "test")
+
+		return q, err
+	}
+
+	q, err := signIn()
+	require.ErrorContains(t, err, "no refresh token")
+	assert.Empty(t, q.Get("prompt"))
+
+	q, err = signIn()
+	require.NoError(t, err)
+	assert.Equal(t, "consent", q.Get("prompt"), "the retry after a missing refresh token must force consent")
+
+	q = func() url.Values {
+		attempt, err := w.subs.Begin(t.Context(), subscription.ProviderGoogleAIUltra)
+		require.NoError(t, err)
+
+		authURL, err := url.Parse(attempt.URL)
+		require.NoError(t, err)
+
+		return authURL.Query()
+	}()
+	assert.Empty(t, q.Get("prompt"), "consent is forced once, after a successful sign-in it is dropped")
+}

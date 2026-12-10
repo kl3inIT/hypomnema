@@ -80,6 +80,10 @@ const writeRules =
 	// bug-fix.md:11 "Skip it when the test would be expensive, integration-heavy, or unclear", tdd/SKILL.md:11.
 	"- For a bug fix, commit a test that fails without the fix first, then the fix; skip it when no cheap test " +
 	"reaches the bug, and say so.\n" +
+	// Issue #2516 (#945 piece 1): a worker or Bot failure becomes an eval case before any prompt text changes, after
+	// claude-api prompt-audit.md:146 ("Patch accretion"), gemini-cli evals/*.eval.ts and t3code evals/.
+	"- For a worker or Bot prompt-surface fix, start with an eval case from the real Run (names replaced) " +
+	"and keep a text change only when that case and the rest pass on every routed model.\n" +
 	// Issue #1280 (owner, 2026-11-27): a pull request shows what was run and seen. OpenClaw
 	// .github/pull_request_template.md:54-62 ("a planned check is not a result") and AGENTS.md:90-94 (a fix's
 	// tests red on the base, green with the fix; inspected screenshots for visual changes) (b7943beac); t3code

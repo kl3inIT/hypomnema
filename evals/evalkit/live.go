@@ -9,9 +9,10 @@ import (
 
 // Env is what a case's run is given in a live run.
 type Env struct {
-	Gateway Gateway
-	Judge   Judge
-	Steps   int
+	Gateway        Gateway
+	Judge          Judge
+	Steps          int
+	CompactTrigger int
 }
 
 // Eval is one eval: its cases, the models it runs on, and how a case is run and graded on a model.
@@ -56,7 +57,12 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 		samples = e.Samples
 	}
 
-	env := Env{Gateway: gw, Judge: Judge{Chat: gw, Model: ParseModel(o.Judge)}, Steps: o.Steps}
+	env := Env{
+		Gateway:        gw,
+		Judge:          Judge{Chat: gw, Model: ParseModel(o.Judge)},
+		Steps:          o.Steps,
+		CompactTrigger: o.CompactTrigger,
+	}
 	report := Report{Eval: e.Name, Label: o.Label, Started: time.Now().UTC(), Models: models}
 
 	results := make([]Result, len(models)*len(cases))

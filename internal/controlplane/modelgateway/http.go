@@ -136,6 +136,8 @@ type Server struct {
 	overflows *overflows
 	// fallbackPins keeps a Bot chat on the fallback model it fell over to during its warm window (issue #1930).
 	fallbackPins *fallbackPins
+	// claudePrefixes hashes Claude chat request messages per (key, account) to locate prefix divergence (issue #2549).
+	claudePrefixes *claudePrefixes
 	// egress is the node pool providers' requests leave through (issue #1825); nil: direct.
 	egress Egress
 	// egressRelayProxy gives the loopback proxy the OpenCode Free relay dials for a node.
@@ -248,6 +250,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		imageRests:                newImageRests(),
 		overflows:                 newOverflows(),
 		fallbackPins:              newFallbackPins(),
+		claudePrefixes:            newClaudePrefixes(),
 		speech:                    cfg.Speech,
 		egress:                    cfg.Egress,
 		egressRelayProxy:          cfg.EgressRelayProxy,

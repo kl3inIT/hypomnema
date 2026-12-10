@@ -128,3 +128,11 @@ type GatewayVideoProvider struct {
 	Model     string
 	UpdatedAt int64
 }
+
+type SubscriptionPin struct {
+	Runtime   string
+	Kind      string
+	PinKey    string
+	AccountID string
+	UsedAt    int64
+}
