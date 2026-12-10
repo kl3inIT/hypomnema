@@ -64,6 +64,7 @@ func (d *Daemon) cleanConversationTemps(ctx context.Context, r *CleanupReport) {
 		for _, name := range regenerableConversationDirs {
 			path := filepath.Join(root, id, name)
 			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				d.kept.markPresent(r.DryRun, ClassConversationTemp, id)
 				candidates = append(candidates, candidate{id: id, conversation: filepath.Join(root, id), path: path})
 			}
 		}
@@ -167,6 +168,7 @@ func (d *Daemon) cleanConversationDirs(ctx context.Context, r *CleanupReport) {
 		if ctx.Err() != nil {
 			return
 		}
+		d.kept.markPresent(r.DryRun, ClassConversationDir, id)
 		if active[id] {
 			continue
 		}
