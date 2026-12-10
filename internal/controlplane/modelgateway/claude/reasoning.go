@@ -40,7 +40,7 @@ func replayedReasoning(raw json.RawMessage, model string) []any {
 	}
 
 	for _, d := range details {
-		if d.Format != ReasoningFormat || d.Model == "" || withoutSnapshotDate(d.Model) != withoutSnapshotDate(model) {
+		if d.Format != ReasoningFormat || !sameModel(d.Model, model) {
 			continue
 		}
 
@@ -66,15 +66,32 @@ func replayedReasoning(raw json.RawMessage, model string) []any {
 	return blocks
 }
 
-// withoutSnapshotDate names a Claude model as its alias: Claude answers an alias (claude-haiku-4-5) with the
-// snapshot it resolved to (claude-haiku-4-5-20251001), whose blocks are the alias's own.
-func withoutSnapshotDate(model string) string {
-	n := len(model) - len("-20251001")
-	if n <= 0 || model[n] != '-' || strings.Trim(model[n+1:], "0123456789") != "" {
-		return model
+// sameModel says whether blocks of the entry's model are the request model's own. Claude answers an alias
+// (claude-haiku-4-5) with the snapshot it resolved to (claude-haiku-4-5-20251001), whose blocks are the alias's;
+// two snapshots of different dates are different models.
+func sameModel(entry, model string) bool {
+	if entry == "" {
+		return false
 	}
 
-	return model[:n]
+	if entry == model {
+		return true
+	}
+
+	entryBase, entryDated := withoutSnapshotDate(entry)
+	modelBase, modelDated := withoutSnapshotDate(model)
+
+	return entryDated != modelDated && entryBase == modelBase
+}
+
+// withoutSnapshotDate names a Claude model without its snapshot's date, and says whether it had one.
+func withoutSnapshotDate(model string) (string, bool) {
+	n := len(model) - len("-20251001")
+	if n <= 0 || model[n] != '-' || strings.Trim(model[n+1:], "0123456789") != "" {
+		return model, false
+	}
+
+	return model[:n], true
 }
 
 // WithoutClaudeReasoning removes the Claude entries from the reasoning_details of a chat request's messages, for a
