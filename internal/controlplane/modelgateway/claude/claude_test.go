@@ -1085,7 +1085,7 @@ func TestBuildRequestExplicitCacheModeSkipsGatewayBreakpoints(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ttlsInOrder(t, decode(t, built)), "explicit mode with tools carries no automatic breakpoints")
 
-	// Explicit mode still honours a breakpoint the client placed itself.
+	// Explicit mode still honors a breakpoint the client placed itself.
 	clientMarked := `{"model":"m","prompt_cache_options":{"mode":"explicit"},` +
 		`"messages":[{"role":"user","content":"hi","cache_control":{"type":"ephemeral"}}]}`
 	built, err = claude.BuildRequest([]byte(clientMarked), claude.Options{Model: "claude-opus-5-5", Token: "tok"})

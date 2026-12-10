@@ -66,6 +66,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
   Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
   completion.
+- **Opting out of Claude's automatic cache breakpoints** (issue #2551, `claude/cache.go`). A chat request carrying
+  OpenRouter's `prompt_cache_options: {"mode": "explicit"}` (used by `deploy/coordinator/pi-compaction.mts` for one-off
+  compaction summaries) skips the gateway's automatic 1-hour breakpoints while keeping any client-placed marks;
+  `forUpstream` strips the field before forwarding to other OpenAI-compatible vendors.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
