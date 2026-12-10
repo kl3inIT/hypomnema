@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -332,4 +334,85 @@ test("pi's fallback after a split turn does not carry the previous summary's pre
   const [first] = convertToLlm(manager.buildSessionContext().messages).filter((m) => m.role === "user");
   const text = (first.content as { type: string; text: string }[]).map((c) => c.text).join("");
   assert.ok(!text.includes(PREFIX_START), `the fallback context has no prefix: ${text.slice(0, 300)}`);
+});
+
+// Issue #2551: pi's openai-completions route sends no wire signal for cacheRetention: "none" on a custom provider,
+// so pi-compaction.mts adds OpenRouter's explicit cache mode (prompt_cache_options: { mode: "explicit" }) to let the
+// gateway omit its automatic Claude cache breakpoints.
+test("openai-completions: summary request sends prompt_cache_options.mode = explicit and no cache_control", async (t) => {
+  const bodies: string[] = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      bodies.push(Buffer.concat(chunks).toString("utf8"));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: RECORDED }, finish_reason: null }] })}\n\n`,
+      );
+      res.write(
+        `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } })}\n\n`,
+      );
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "pi-compaction-wire-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const loader = new DefaultResourceLoader({
+    cwd: dir,
+    agentDir: dir,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+    additionalExtensionPaths: [EXTENSION],
+    extensionFactories: [
+      (pi) =>
+        pi.registerProvider("hypomnema-fallback", {
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          apiKey: "test-key",
+          api: "openai-completions",
+          models: [
+            {
+              id: "claude-opus-5-5",
+              name: "claude-opus-5-5",
+              reasoning: false,
+              input: ["text"],
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              contextWindow: 200_000,
+              maxTokens: 8_000,
+            },
+          ],
+        }),
+    ],
+  });
+  await loader.reload();
+
+  const manager = SessionManager.inMemory(dir);
+  for (const entry of REPLAY) manager.appendMessage(entry as never);
+
+  const { session } = await createAgentSession({
+    cwd: dir,
+    agentDir: dir,
+    resourceLoader: loader,
+    sessionManager: manager,
+    noTools: "all",
+    settingsManager: SettingsManager.inMemory({
+      compaction: { enabled: false, keepRecentTokens: 12 },
+    }),
+  });
+  t.after(() => session.dispose());
+  await session.setModel(session.modelRuntime.getModel("hypomnema-fallback", "claude-opus-5-5")!);
+
+  await session.compact();
+
+  assert.equal(bodies.length, 1, "one summary request sent over openai-completions");
+  const sent = JSON.parse(bodies[0]) as Record<string, unknown>;
+  assert.deepEqual(sent.prompt_cache_options, { mode: "explicit" });
+  assert.ok(!bodies[0].includes("cache_control"), "summary request sends no cache_control");
 });
