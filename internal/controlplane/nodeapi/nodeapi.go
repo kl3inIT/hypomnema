@@ -914,8 +914,10 @@ func (c *session) push(ctx context.Context) error {
 		delete(c.identityWaits, o.DispatchID)
 		delete(c.identityDeadline, o.DispatchID)
 
-		// So is the gateway's key: made now, for this Dispatch (reaching every gateway model, issue #2400).
-		if c.srv.modelKey != nil && o.AccountRef == profilestore.GatewayAccountRef {
+		// So is the gateway's key: made now, for this Dispatch (reaching every gateway model, issue #2400), whatever
+		// its runtime. An agy worker signs in to Google itself and never calls the gateway for its own model, but its
+		// tools and evals do, with this key (issue #2557).
+		if c.srv.modelKey != nil {
 			if key, ok := c.srv.modelKey(ctx, o.DispatchID, o.Model); ok {
 				o.ModelKey = key
 			}
