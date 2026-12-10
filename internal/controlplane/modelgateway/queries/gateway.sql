@@ -145,12 +145,12 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, moved_on_reason, effort, created_at)
+                           refusal, moved_on_reason, effort, thinking_dropped, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
         @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
-        @refusal, @moved_on_reason, sqlc.narg('effort'), @now);
+        @refusal, @moved_on_reason, sqlc.narg('effort'), sqlc.narg('thinking_dropped'), @now);
 
 -- name: InsertWorkerUsage :execrows
 -- A turn of a worker that called its model from its node (issue #2118), under an id its Dispatch and turn make, so a

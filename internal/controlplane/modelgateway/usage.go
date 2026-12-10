@@ -48,6 +48,9 @@ type Tokens struct {
 	CacheWrite   int64
 	CacheWrite1h int64
 	Reasoning    int64
+	// ThinkingDropped counts the earlier thinking blocks Claude left unread because the history before them changed
+	// (its input_transformations' thinking_dropped entries; issue #2528); nil when the answer named none.
+	ThinkingDropped *int64
 	// Estimated says the provider reported none and the counts are bytes
 	// divided by four, as 9router-go estimates
 	// (internal/handlers/chat/usage.go): a rough size, not a bill.
@@ -215,7 +218,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
-			Effort: nullableText(u.Effort),
+			Effort: nullableText(u.Effort), ThinkingDropped: nullable(u.Tokens.ThinkingDropped),
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -417,7 +420,7 @@ func usageOf(r store.ListGatewayUsageRow, kind string) Usage {
 		Tokens: Tokens{
 			Prompt: r.PromptTokens, Completion: r.CompletionTokens, Cached: r.CachedTokens,
 			CacheWrite: r.CacheWriteTokens, CacheWrite1h: r.CacheWrite1hTokens, Reasoning: r.ReasoningTokens,
-			Estimated: r.Estimated == 1,
+			Estimated: r.Estimated == 1, ThinkingDropped: fromNullable(r.ThinkingDropped),
 		},
 		Audio:         time.Duration(r.AudioMs) * time.Millisecond,
 		Characters:    r.Characters,
@@ -463,6 +466,8 @@ type openAIUsage struct {
 		ReasoningTokens int64 `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	// ThinkingDropped is the chat route's Claude count (claude.Usage), outside OpenAI's shape.
+	ThinkingDropped *int64 `json:"thinking_dropped"`
 }
 
 // merge keeps the largest count seen and reports whether raw held a usage
@@ -486,6 +491,11 @@ func (t *Tokens) merge(raw json.RawMessage) bool {
 	t.Reasoning = max(t.Reasoning, u.CompletionTokensDetails.ReasoningTokens)
 	t.CacheWrite = max(t.CacheWrite, u.CacheCreationInputTokens)
 	t.CacheWrite1h = max(t.CacheWrite1h, u.PromptTokensDetails.CacheCreationTokenDetails.Ephemeral1hInputTokens)
+
+	if u.ThinkingDropped != nil && (t.ThinkingDropped == nil || *u.ThinkingDropped > *t.ThinkingDropped) {
+		dropped := *u.ThinkingDropped
+		t.ThinkingDropped = &dropped
+	}
 
 	return true
 }

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -9,8 +10,9 @@ import (
 
 // The Messages event stream turned into OpenAI chat chunks (9router-go
 // translator/claude_response.go, executor/claude_messages.go). A text block
-// becomes content, a thinking block reasoning_content, a tool_use block a tool
-// call whose name is the client's again. The last event carries the usage and
+// becomes content, a thinking block reasoning_content and reasoning_details
+// entries with its signature (reasoning.go), a tool_use block a tool call
+// whose name is the client's again. The last event carries the usage and
 // the stop reason: the finish chunk, then one chunk with no choices and the
 // usage, as the Codex stream ends (issue #389). Without it the gateway's meter
 // would estimate the answer and see no cache.
@@ -39,6 +41,9 @@ type Usage struct {
 	// CacheCreationInputTokens is what was written to the cache, part of the
 	// prompt; outside OpenAI's shape, as LiteLLM and 9router-go carry it.
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens,omitempty"`
+	// ThinkingDropped counts the input_transformations entries saying Claude
+	// left an earlier thinking block unread (issue #2528), for the meter.
+	ThinkingDropped *int64 `json:"thinking_dropped,omitempty"`
 }
 
 // CacheCreation splits a cache write by how long it lasts, in LiteLLM's
@@ -69,6 +74,16 @@ type Stream struct {
 	text   strings.Builder
 	reason strings.Builder
 	tools  []toolCall
+	// producer is the model that wrote the answer (message_start), and
+	// details the answer's thinking blocks as reasoning_details entries, by
+	// their block index in thinking.
+	producer string
+	details  []*reasoningDetail
+	thinking map[int]*reasoningDetail
+	// transformations is what Claude says it did to the request's history
+	// (input_transformations), returned to the caller as it came; nil when
+	// the answer named none.
+	transformations json.RawMessage
 }
 
 type toolCall struct {
@@ -80,7 +95,9 @@ type toolCall struct {
 // NewStream starts a translation. names turns a tool's disguised name back
 // into the client's.
 func NewStream(id string, created int64, model string, names Names) *Stream {
-	return &Stream{id: id, created: created, model: model, names: names, blocks: map[int]int{}}
+	return &Stream{
+		id: id, created: created, model: model, names: names, blocks: map[int]int{}, thinking: map[int]*reasoningDetail{},
+	}
 }
 
 // Finished reports whether Anthropic ended the answer.
@@ -96,21 +113,26 @@ type messagesEvent struct {
 	Type    string `json:"type"`
 	Index   int    `json:"index"`
 	Message struct {
-		ID    string   `json:"id"`
-		Model string   `json:"model"`
-		Usage rawUsage `json:"usage"`
-		Role  string   `json:"role"`
+		ID                   string          `json:"id"`
+		Model                string          `json:"model"`
+		Usage                rawUsage        `json:"usage"`
+		Role                 string          `json:"role"`
+		InputTransformations json.RawMessage `json:"input_transformations"`
 	} `json:"message"`
 	ContentBlock struct {
-		Type  string          `json:"type"`
-		ID    string          `json:"id"`
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Input     json.RawMessage `json:"input"`
+		Thinking  string          `json:"thinking"`
+		Signature string          `json:"signature"`
+		Data      string          `json:"data"`
 	} `json:"content_block"`
 	Delta struct {
 		Type        string `json:"type"`
 		Text        string `json:"text"`
 		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
 		PartialJSON string `json:"partial_json"`
 		StopReason  string `json:"stop_reason"`
 	} `json:"delta"`
@@ -149,7 +171,14 @@ func (s *Stream) Event(data []byte) [][]byte {
 	switch e.Type {
 	case "message_start":
 		s.messageID = e.Message.ID
+		s.producer = e.Message.Model
 		s.recordUsage(e.Message.Usage)
+
+		if t := e.Message.InputTransformations; len(t) > 0 && string(t) != "null" {
+			s.transformations = t
+			dropped := countDropped(t)
+			s.usage.ThinkingDropped = &dropped
+		}
 
 		return nil
 	case "content_block_start":
@@ -162,7 +191,7 @@ func (s *Stream) Event(data []byte) [][]byte {
 		if e.Delta.StopReason != "" {
 			s.finish = finishReason(e.Delta.StopReason)
 
-			return append(s.chunk(item{}, s.finish), s.usageChunk()...)
+			return append(s.finishChunk(), s.usageChunk()...)
 		}
 
 		return nil
@@ -191,8 +220,20 @@ func (s *Stream) blockStart(e messagesEvent) [][]byte {
 		return nil
 	case "thinking":
 		s.blocks[e.Index] = -1
+		empty := ""
+		s.openDetail(e.Index, &reasoningDetail{Type: "reasoning.text", Text: &empty})
 
-		return nil
+		if e.ContentBlock.Thinking == "" && e.ContentBlock.Signature == "" {
+			return nil
+		}
+
+		return s.thinkingDelta(e.Index, e.ContentBlock.Thinking, e.ContentBlock.Signature)
+	case "redacted_thinking":
+		s.blocks[e.Index] = -1
+		d := &reasoningDetail{Type: "reasoning.encrypted", Data: e.ContentBlock.Data}
+		s.openDetail(e.Index, d)
+
+		return s.chunk(item{"reasoning_details": []any{*d}}, "")
 	case "tool_use":
 		at := s.calls
 		s.calls++
@@ -227,9 +268,13 @@ func (s *Stream) blockDelta(e messagesEvent) [][]byte {
 			return nil
 		}
 
-		s.reason.WriteString(e.Delta.Thinking)
+		return s.thinkingDelta(e.Index, e.Delta.Thinking, "")
+	case "signature_delta":
+		if e.Delta.Signature == "" {
+			return nil
+		}
 
-		return s.chunk(item{"reasoning_content": e.Delta.Thinking}, "")
+		return s.thinkingDelta(e.Index, "", e.Delta.Signature)
 	case "input_json_delta":
 		at, ok := s.blocks[e.Index]
 		if !ok || at < 0 || e.Delta.PartialJSON == "" {
@@ -246,6 +291,44 @@ func (s *Stream) blockDelta(e messagesEvent) [][]byte {
 	default:
 		return nil
 	}
+}
+
+// openDetail starts the reasoning_details entry of the thinking block at index.
+func (s *Stream) openDetail(index int, d *reasoningDetail) {
+	d.Format, d.Model, d.Index = ReasoningFormat, s.producer, index
+	s.thinking[index] = d
+	s.details = append(s.details, d)
+}
+
+// thinkingDelta adds text or a signature to the thinking block at index, and
+// streams the part as a reasoning_details entry pi merges by its index; the
+// text also as reasoning_content, for a client that only shows it.
+func (s *Stream) thinkingDelta(index int, text, signature string) [][]byte {
+	d, ok := s.thinking[index]
+	if !ok {
+		empty := ""
+		d = &reasoningDetail{Type: "reasoning.text", Text: &empty}
+		s.openDetail(index, d)
+	}
+
+	part := reasoningDetail{
+		Type: d.Type, Text: &text, Signature: signature, Format: d.Format, Model: d.Model, Index: index,
+	}
+	if d.Text != nil {
+		joined := *d.Text + text
+		d.Text = &joined
+	}
+
+	d.Signature += signature
+
+	delta := item{"reasoning_details": []any{part}}
+
+	if text != "" {
+		s.reason.WriteString(text)
+		delta["reasoning_content"] = text
+	}
+
+	return s.chunk(delta, "")
 }
 
 func (s *Stream) recordUsage(u rawUsage) {
@@ -281,10 +364,12 @@ func (s *Stream) usageChunk() [][]byte {
 		return nil
 	}
 
-	out, err := json.Marshal(item{
+	frame := item{
 		"id": s.id, "object": "chat.completion.chunk", "created": s.created, "model": s.model,
 		"choices": []any{}, "usage": s.usage,
-	})
+	}
+
+	out, err := json.Marshal(frame)
 	if err != nil {
 		return nil
 	}
@@ -292,9 +377,25 @@ func (s *Stream) usageChunk() [][]byte {
 	return [][]byte{out}
 }
 
+// finishChunk ends the answer and carries Claude's input_transformations: a
+// caller that did not ask for usage never sees the usage chunk, which the
+// gateway drops for it (#2528 row 3).
+func (s *Stream) finishChunk() [][]byte {
+	var extra item
+	if s.transformations != nil {
+		extra = item{"input_transformations": s.transformations}
+	}
+
+	return s.frame(item{}, s.finish, extra)
+}
+
 // chunk is one chat completion chunk with the delta and, at the end, the
 // finish reason.
 func (s *Stream) chunk(delta item, finish string) [][]byte {
+	return s.frame(delta, finish, nil)
+}
+
+func (s *Stream) frame(delta item, finish string, extra item) [][]byte {
 	choice := item{"index": 0, "delta": delta}
 	if finish != "" {
 		choice["finish_reason"] = finish
@@ -302,10 +403,13 @@ func (s *Stream) chunk(delta item, finish string) [][]byte {
 		choice["finish_reason"] = nil
 	}
 
-	out, err := json.Marshal(item{
+	frame := item{
 		"id": s.id, "object": "chat.completion.chunk", "created": s.created, "model": s.model,
 		"choices": []any{choice},
-	})
+	}
+	maps.Copy(frame, extra)
+
+	out, err := json.Marshal(frame)
 	if err != nil {
 		return nil
 	}
@@ -324,6 +428,15 @@ func (s *Stream) Completion() []byte {
 
 	if s.reason.Len() > 0 {
 		message["reasoning_content"] = s.reason.String()
+	}
+
+	if len(s.details) > 0 {
+		details := make([]reasoningDetail, 0, len(s.details))
+		for _, d := range s.details {
+			details = append(details, *d)
+		}
+
+		message["reasoning_details"] = details
 	}
 
 	if len(s.tools) > 0 {
@@ -355,6 +468,10 @@ func (s *Stream) Completion() []byte {
 
 	if s.usage != nil {
 		body["usage"] = s.usage
+	}
+
+	if s.transformations != nil {
+		body["input_transformations"] = s.transformations
 	}
 
 	out, _ := json.Marshal(body) //nolint:errchkjson // maps of simple values

@@ -142,7 +142,10 @@ func Play(ctx context.Context, c Chatter, m Model, s Scene) (Transcript, error) 
 			tr.Texts = append(tr.Texts, text)
 		}
 
-		messages = append(messages, Message{Role: "assistant", Content: msg.Content, ToolCalls: msg.ToolCalls})
+		messages = append(messages, Message{
+			Role: "assistant", Content: msg.Content, ToolCalls: msg.ToolCalls,
+			ReasoningContent: msg.ReasoningContent, ReasoningDetails: msg.ReasoningDetails,
+		})
 
 		if len(msg.ToolCalls) == 0 {
 			break

@@ -133,6 +133,29 @@ func TestPlay(t *testing.T) {
 }
 
 // Scenario: the judge's reply is read when fenced or bare, and refused without a verdict.
+// Scenario: a model's answer carries its reasoning; the next turn sends it back with the answer, as pi does, so a
+// gateway that carries Claude's signed thinking is measured with it (#2528).
+func TestPlaySendsTheReasoningBack(t *testing.T) {
+	t.Parallel()
+
+	first := callMsg("bash", `{"command":"ls"}`)
+	first.ReasoningContent = "look first"
+	first.ReasoningDetails = json.RawMessage(`[{"type":"reasoning.text","text":"look first","signature":"s"}]`)
+	chat := &fakeChat{replies: []evalkit.Message{first}}
+
+	_, err := evalkit.Play(t.Context(), chat, evalkit.Model{Model: "m"}, evalkit.Scene{
+		Turns:   []evalkit.Turn{{User: "task"}},
+		Default: func(string, map[string]any) string { return "ok" },
+	})
+	require.NoError(t, err)
+
+	require.Len(t, chat.sent, 2)
+	replayed := chat.sent[1][len(chat.sent[1])-2]
+	assert.Equal(t, "assistant", replayed.Role)
+	assert.Equal(t, "look first", replayed.ReasoningContent)
+	assert.JSONEq(t, string(first.ReasoningDetails), string(replayed.ReasoningDetails))
+}
+
 func TestReadVerdict(t *testing.T) {
 	t.Parallel()
 

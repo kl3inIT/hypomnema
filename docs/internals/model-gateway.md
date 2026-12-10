@@ -56,6 +56,16 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.
+- **Claude's signed thinking crosses the chat route** (issue #2528, `claude/reasoning.go`). The chat stream gives each
+  `thinking` block as OpenRouter's `reasoning_details` entries (`reasoning.text` with its text and signature,
+  `reasoning.encrypted` with a redacted block's data, format `anthropic-claude-v1`, and the `model` that wrote it), as
+  well as `reasoning_content`. Entries on an assistant message become those blocks again, in order, before its text and
+  tool calls; an entry without a signature or data, of another format, or of another model (a snapshot such as
+  `claude-haiku-4-5-20251001` counts as its alias, though not as another dated snapshot) is dropped, so a fallback
+  back to Claude sends only that model's blocks. A target of another vendor gets the request without the Claude entries
+  (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
+  Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
+  completion.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
@@ -127,3 +137,6 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   Usage page groups the model breakdown by base model (`base`, `effort` on each by-model group, one group per model and
   effort in every period including 90d/12m), expands to the per-effort split, and shows a dash for no effort; filters
   still take the full id.
+- **Thinking Claude dropped (issue #2528).** `gateway_usage.thinking_dropped` (nullable, no backfill) counts the
+  `thinking_dropped` entries of a Claude chat answer's `input_transformations`: 0 when Claude read the whole history,
+  NULL when the answer named none (another vendor, the Messages route).
