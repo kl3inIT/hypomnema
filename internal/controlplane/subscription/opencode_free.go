@@ -11,11 +11,11 @@ import (
 
 // OpenCode Free (issue #1706): OpenCode's free models, served by the gateway with no account through a Bun relay
 // (modelgateway opencode_free_adapter.go). Its list of models is OpenCode's public one, GET /zen/v1/models, read
-// with no key, of which a model is served when it is a chat model on the chat completions wire, priced 0 in and out
-// and not deprecated (decision 2 of issue #1706): the free tier rotates, so a fixed list goes stale overnight
+// with no key, of which a model is served when it is a chat model on the chat completions or Responses wire, priced
+// 0 in and out and not deprecated (decision 2 of issue #1706): the free tier rotates, so a fixed list goes stale overnight
 // (OmniRoute open-sse/executors/opencodeFreeTierContract.ts:95-180 deriveFreeIdsFromCatalog: available, free, not
 // deprecated; 9Router providers/registry/opencode.js modelsFetcher of the same URL). A model served on another wire,
-// such as jev-1.13-free on /zen/v1/systemone (issue #1216), is left out: the relay serves chat alone.
+// such as jev-1.13-free on /zen/v1/systemone (issue #1216), is left out: the relay serves chat and Responses.
 
 // OpenCodeFree reads OpenCode's public list of models for the free ones.
 type OpenCodeFree struct {
@@ -29,6 +29,8 @@ type OpenCodeFree struct {
 	limits map[string][2]int64
 	// names are the full display names the latest list read gives each free model (issue #2021).
 	names map[string]string
+	// wires are the wire the latest list read gives each free model it serves (issue #2580).
+	wires map[string]string
 }
 
 // NewOpenCodeFree returns the reader of OpenCode's free models; base is OpenCode's origin, empty for opencode.ai.
@@ -58,20 +60,24 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 	models := []ServedModel{}
 	limits := map[string][2]int64{}
 	names := map[string]string{}
+	wires := map[string]string{}
 
 	for _, m := range answer.Data {
-		if !freeChat(m) {
+		wire, ok := freeWire(m)
+		if !ok {
 			continue
 		}
 
 		models = append(models, ServedModel{
-			Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: WireChat, Free: true,
+			Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: wire, Free: true,
 			DisplayName: m.Name,
 		})
 
 		if m.Limit.Context > 0 || m.Limit.Output > 0 {
 			limits[m.ID] = [2]int64{m.Limit.Context, m.Limit.Output}
 		}
+
+		wires[m.ID] = wire
 
 		if m.Name != "" {
 			names[m.ID] = m.Name
@@ -81,6 +87,7 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 	f.mu.Lock()
 	f.limits = limits
 	f.names = names
+	f.wires = wires
 	f.mu.Unlock()
 
 	return sortedModels(models), nil
@@ -108,10 +115,32 @@ func (f *OpenCodeFree) ServedDisplayName(_ context.Context, model string) (name 
 	return name, ok && name != ""
 }
 
-// freeChat says a model of the list is one the relay serves: a chat model on the chat completions wire, priced 0
-// in and out, not deprecated.
-func freeChat(m openCodeModel) bool {
-	_, chat := m.API[WireChat]
+// ServedWire is the wire the latest list read gives a free model, chat completions or Responses (issue #2580); ok is
+// false when it served none, or no list was read yet.
+func (f *OpenCodeFree) ServedWire(_ context.Context, model string) (wire string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
-	return m.ID != "" && chat && (m.Type == "" || m.Type == "chat") && m.free() && m.Status != "deprecated"
+	wire, ok = f.wires[model]
+
+	return wire, ok
+}
+
+// freeWire is the wire the relay serves a model of the list on, or ok false for a model it does not serve: a chat
+// model priced 0 in and out, not deprecated, on the chat completions wire or, when it has no such wire, on Responses
+// (issue #2580: muse-ember-1.1-free has `api.responses` alone; OmniRoute opencodeFreeTierContract.ts keeps the same
+// free-tier contract on both surfaces, and 9Router registers a free Muse model as openai-responses). Chat is
+// preferred when a model has both, as openCodeModel.wire does for Go.
+func freeWire(m openCodeModel) (string, bool) {
+	if m.ID == "" || (m.Type != "" && m.Type != "chat") || !m.free() || m.Status == "deprecated" {
+		return "", false
+	}
+
+	for _, wire := range []string{WireChat, WireResponses} {
+		if _, ok := m.API[wire]; ok {
+			return wire, true
+		}
+	}
+
+	return "", false
 }

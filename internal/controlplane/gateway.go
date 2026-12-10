@@ -337,6 +337,10 @@ type (
 	servedFreeNames interface {
 		ServedDisplayName(ctx context.Context, model string) (name string, ok bool)
 	}
+	// servedFreeWires is the wire OpenCode's public list gives each free model (issue #2580).
+	servedFreeWires interface {
+		ServedWire(ctx context.Context, model string) (wire string, ok bool)
+	}
 )
 
 // subscriptionsServed is what the subscriptions say of the models their vendors serve, for the gateway and the
@@ -357,12 +361,14 @@ func gatewayVendorModels(
 	*subscription.VendorModels,
 	func(ctx context.Context, kind, upstream string) (int64, int64, bool),
 	func(ctx context.Context, kind, upstream string) (string, bool),
+	servedFreeWires,
 ) {
 	free := subscription.NewOpenCodeFree(freeBase)
 
 	return subscription.NewVendorModels(subs, svc.Profiles(), logger).WithFreeModels(free.Models),
 		gatewayServedLimits(subs, free),
-		gatewayServedName(subs, free)
+		gatewayServedName(subs, free),
+		free
 }
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
@@ -392,16 +398,26 @@ func gatewayServedLimits(
 }
 
 // gatewayServedWire gives the gateway the wire OpenCode Go (issue #854) serves each model on, from its model list,
-// waiting as gatewayServedLimits does.
-func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstream string) (string, bool) {
+// waiting as gatewayServedLimits does, and the wire OpenCode's public list gives a free model (issue #2580); a nil
+// free knows none.
+func gatewayServedWire(
+	subs servedWires, free servedFreeWires,
+) func(ctx context.Context, kind, upstream string) (string, bool) {
 	return func(ctx context.Context, kind, upstream string) (string, bool) {
-		if kind != profilestore.ProviderOpenCodeGo {
+		switch kind {
+		case profilestore.ProviderOpenCodeFree:
+			if free == nil {
+				return "", false
+			}
+
+			return free.ServedWire(ctx, upstream)
+		case profilestore.ProviderOpenCodeGo:
+			runtime, _ := profilestore.SubscriptionRuntime(kind)
+
+			return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
+		default:
 			return "", false
 		}
-
-		runtime, _ := profilestore.SubscriptionRuntime(kind)
-
-		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
 }
 

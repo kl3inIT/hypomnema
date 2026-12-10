@@ -39,7 +39,7 @@ func TestOpenCodeGosListIsReadWithinTheRequestsWait(t *testing.T) {
 	ctx := modelgateway.WithAccountWait(t.Context(), ends)
 	seen := &waitsSeen{}
 
-	gatewayServedWire(seen)(ctx, profilestore.ProviderOpenCodeGo, "glm-5.2")
+	gatewayServedWire(seen, nil)(ctx, profilestore.ProviderOpenCodeGo, "glm-5.2")
 	gatewayServedLimits(seen, nil)(ctx, profilestore.ProviderOpenCodeGo, "glm-5.2")
 	gatewayServedLimits(seen, nil)(ctx, profilestore.ProviderAntigravitySubscription, "gemini-4-carbon-high")
 

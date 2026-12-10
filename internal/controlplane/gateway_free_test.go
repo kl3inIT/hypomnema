@@ -13,6 +13,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -72,7 +74,7 @@ func TestAnOpenCodeFreeModelsWindowComesFromTheListTheUpdateRead(t *testing.T) {
 	t.Cleanup(opencode.Close)
 
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
-	vendor, servedLimits, servedNames := gatewayVendorModels(
+	vendor, servedLimits, servedNames, freeWires := gatewayVendorModels(
 		noAccounts{}, svc, slog.New(slog.DiscardHandler), opencode.URL,
 	)
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
@@ -109,4 +111,17 @@ func TestAnOpenCodeFreeModelsWindowComesFromTheListTheUpdateRead(t *testing.T) {
 	none := resolve("free-nolimit")
 	assert.Nil(t, none.ContextWindow.Value, "a list with no limit gives none, never 0")
 	assert.Nil(t, none.MaxOutput.Value)
+
+	// Issue #2580: the gateway also asks which wire the list gives a free model; a paid one, or any other kind, none.
+	wire := gatewayServedWire(nil, freeWires)
+
+	got, ok := wire(ctx, profilestore.ProviderOpenCodeFree, "big-pickle")
+	assert.True(t, ok)
+	assert.Equal(t, subscription.WireChat, got)
+
+	_, ok = wire(ctx, profilestore.ProviderOpenCodeFree, "glm-5.3")
+	assert.False(t, ok)
+
+	_, ok = wire(ctx, profilestore.ProviderCodexSubscription, "big-pickle")
+	assert.False(t, ok)
 }
