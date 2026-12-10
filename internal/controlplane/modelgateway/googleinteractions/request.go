@@ -68,8 +68,8 @@ type Options struct {
 	// HideThinkingSummary omits thinking_summaries: "auto" when true
 	// (omp google-interactions.ts:70,304).
 	HideThinkingSummary bool
-	// Signatures returns a cached thought signature for a tool call ID, or "" if none.
-	Signatures func(callID string) string
+	// Signatures returns a cached thought signature for (upstream model, tool call ID), or "" if none.
+	Signatures func(model, callID string) string
 }
 
 // Request is a translated Interactions API request body and its tool name reverse map.
@@ -209,7 +209,7 @@ func convertSteps(
 	in chatBody,
 	model string,
 	names sentNames,
-	signatures func(callID string) string,
+	signatures func(model, callID string) string,
 ) (steps []object, systemPrompts []string) {
 	steps = []object{}
 
@@ -266,7 +266,7 @@ func appendAssistantSteps(
 	msg chatMessage,
 	model string,
 	names sentNames,
-	signatures func(callID string) string,
+	signatures func(model, callID string) string,
 ) ([]object, []openCall) {
 	signed := false
 
@@ -343,7 +343,7 @@ func appendAssistantSteps(
 			"arguments": parseArguments(call.Function.Arguments),
 		}
 
-		sig := resolveCallSignature(call, signatures, signed)
+		sig := resolveCallSignature(model, call, signatures, signed)
 		if sig != "" {
 			step["signature"] = sig
 			signed = true
@@ -361,7 +361,9 @@ func appendAssistantSteps(
 	return steps, open
 }
 
-func resolveCallSignature(call chatToolCall, signatures func(callID string) string, signed bool) string {
+func resolveCallSignature(
+	model string, call chatToolCall, signatures func(model, callID string) string, signed bool,
+) string {
 	if IsValidThoughtSignature(call.ThoughtSignature) {
 		return call.ThoughtSignature
 	}
@@ -372,7 +374,7 @@ func resolveCallSignature(call chatToolCall, signatures func(callID string) stri
 	}
 
 	if !signed && signatures != nil && call.ID != "" {
-		if cached := signatures(call.ID); IsValidThoughtSignature(cached) {
+		if cached := signatures(model, call.ID); IsValidThoughtSignature(cached) {
 			return cached
 		}
 	}

@@ -303,8 +303,8 @@ func TestBuildRequest_ThoughtSignatureReplayAndSentinelFallback(t *testing.T) {
 
 	req, err := BuildRequest([]byte(chat), Options{
 		Model: "gemini-4-neon",
-		Signatures: func(callID string) string {
-			if callID == "call_2" {
+		Signatures: func(model, callID string) string {
+			if model == "gemini-4-neon" && callID == "call_2" {
 				return validCallSig
 			}
 
@@ -360,8 +360,8 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 
 	kept := map[string]string{}
 	stream := NewStream("chatcmpl-1", 1700000000, "gemini-4-hydrogen", Names{"mcp_read": "mcp.read"})
-	stream.KeepSignatures(func(callID, signature string) {
-		kept[callID] = signature
+	stream.KeepSignatures(func(model, callID, signature string) {
+		kept[model+":"+callID] = signature
 	})
 
 	events := []string{
@@ -398,7 +398,7 @@ func TestStream_ThinkingTextToolCallsUsageAndCompletion(t *testing.T) {
 	assert.True(t, stream.Finished())
 	assert.Nil(t, stream.Failed())
 	assert.Equal(t, "int_abc", stream.InteractionID())
-	assert.Equal(t, map[string]string{"fc_1": "YWJjZGVm"}, kept)
+	assert.Equal(t, map[string]string{"gemini-4-hydrogen:fc_1": "YWJjZGVm"}, kept)
 
 	// Expect chunks: reasoning, reasoning_details, text, tool start, args delta 1, args delta 2, finish, usage.
 	require.Len(t, chunks, 8)
@@ -509,14 +509,18 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 	}
 
 	runTurn1 := func(
-		t *testing.T, model string, frames []string,
+		t *testing.T, clientModel, upstreamModel string, frames []string,
 	) (assistantMsg map[string]any, kept map[string]string, streamedDetails []any) {
 		t.Helper()
 
 		kept = map[string]string{}
-		stream := NewStream("chatcmpl-replay", 1700000000, model, nil)
-		stream.KeepSignatures(func(callID, signature string) {
-			kept[callID] = signature
+		stream := NewStream("chatcmpl-replay", 1700000000, clientModel, nil)
+		if upstreamModel != "" {
+			stream.WithUpstreamModel(upstreamModel)
+		}
+
+		stream.KeepSignatures(func(model, callID, signature string) {
+			kept[model+":"+callID] = signature
 		})
 
 		for _, frame := range frames {
@@ -550,7 +554,8 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 	t.Run("tool call turn replays user_input thought(signed) function_call function_result", func(t *testing.T) {
 		t.Parallel()
 
-		assistantMsg, kept, streamedDetails := runTurn1(t, "gemini-4-hydrogen", toolCallTurn)
+		assistantMsg, kept, streamedDetails := runTurn1(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen", "gemini-4-hydrogen", toolCallTurn)
 		assert.Len(t, streamedDetails, 1, "SSE stream must emit reasoning_details for signed thought")
 
 		turn2Chat, err := json.Marshal(map[string]any{
@@ -569,8 +574,8 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 
 		req, err := BuildRequest(turn2Chat, Options{
 			Model: "gemini-4-hydrogen",
-			Signatures: func(callID string) string {
-				return kept[callID]
+			Signatures: func(model, callID string) string {
+				return kept[model+":"+callID]
 			},
 		})
 		require.NoError(t, err)
@@ -607,7 +612,8 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 	t.Run("text-only turn replays user_input thought(signed, summary) model_output user_input", func(t *testing.T) {
 		t.Parallel()
 
-		assistantMsg, _, streamedDetails := runTurn1(t, "gemini-4-hydrogen", summaryTurn)
+		assistantMsg, _, streamedDetails := runTurn1(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen", "gemini-4-hydrogen", summaryTurn)
 		assert.Len(t, streamedDetails, 1, "SSE stream must emit reasoning_details for signed thought")
 
 		turn2Chat, err := json.Marshal(map[string]any{
@@ -644,7 +650,8 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 	t.Run("signature from another model is not replayed", func(t *testing.T) {
 		t.Parallel()
 
-		assistantMsg, _, _ := runTurn1(t, "gemini-4-hydrogen", toolCallTurn)
+		assistantMsg, kept, _ := runTurn1(t,
+			"google-ai-ultra-subscription/gemini-4-hydrogen", "gemini-4-hydrogen", toolCallTurn)
 
 		turn2Chat, err := json.Marshal(map[string]any{
 			"messages": []any{
@@ -660,7 +667,12 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		req, err := BuildRequest(turn2Chat, Options{Model: "gemini-4-carbon"})
+		req, err := BuildRequest(turn2Chat, Options{
+			Model: "gemini-4-carbon",
+			Signatures: func(model, callID string) string {
+				return kept[model+":"+callID]
+			},
+		})
 		require.NoError(t, err)
 
 		var body map[string]any
@@ -694,7 +706,7 @@ func TestTwoTurnReplay_RecordedPayloads(t *testing.T) {
 			`[DONE]`,
 		}
 
-		assistantMsg, _, streamedDetails := runTurn1(t, "gemini-4-hydrogen", unsignedTurn)
+		assistantMsg, _, streamedDetails := runTurn1(t, "gemini-4-hydrogen", "", unsignedTurn)
 		assert.Empty(t, streamedDetails)
 
 		turn2Chat, err := json.Marshal(map[string]any{

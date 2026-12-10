@@ -60,6 +60,7 @@ type Stream struct {
 	id            string
 	created       int64
 	model         string
+	upstreamModel string
 	names         Names
 	interactionID string
 
@@ -73,7 +74,7 @@ type Stream struct {
 	finish           string
 	usage            *Usage
 	failure          *Failure
-	keep             func(callID, signature string)
+	keep             func(model, callID, signature string)
 	lastSignature    string
 }
 
@@ -89,8 +90,25 @@ func NewStream(id string, created int64, model string, names Names) *Stream {
 	}
 }
 
-// KeepSignatures registers a callback invoked with each tool call's ID and thought signature.
-func (s *Stream) KeepSignatures(keep func(callID, signature string)) { s.keep = keep }
+// WithUpstreamModel sets the upstream Google model ID used to tag thought
+// signatures for same-model replay while keeping `model` on OpenAI responses.
+func (s *Stream) WithUpstreamModel(model string) *Stream {
+	s.upstreamModel = strings.TrimSpace(model)
+
+	return s
+}
+
+func (s *Stream) signatureModel() string {
+	if s.upstreamModel != "" {
+		return s.upstreamModel
+	}
+
+	return s.model
+}
+
+// KeepSignatures registers a callback invoked with the upstream model, tool call ID,
+// and thought signature.
+func (s *Stream) KeepSignatures(keep func(model, callID, signature string)) { s.keep = keep }
 
 // Finished reports whether `interaction.completed` has ended the stream.
 func (s *Stream) Finished() bool { return s.finish != "" }
@@ -112,6 +130,7 @@ type sseEvent struct {
 	Usage       *rawUsage      `json:"usage"`
 	Interaction *struct {
 		ID     string    `json:"id"`
+		Model  string    `json:"model"`
 		Status string    `json:"status"`
 		Usage  *rawUsage `json:"usage"`
 		Errors []struct {
@@ -175,8 +194,14 @@ func (s *Stream) Event(data []byte) [][]byte {
 
 	switch ev.EventType {
 	case "interaction.created":
-		if ev.Interaction != nil && ev.Interaction.ID != "" {
-			s.interactionID = ev.Interaction.ID
+		if ev.Interaction != nil {
+			if ev.Interaction.ID != "" {
+				s.interactionID = ev.Interaction.ID
+			}
+
+			if s.upstreamModel == "" && strings.TrimSpace(ev.Interaction.Model) != "" {
+				s.upstreamModel = strings.TrimSpace(ev.Interaction.Model)
+			}
 		}
 
 		return nil
@@ -425,7 +450,7 @@ func (s *Stream) finalizeThought(step *openStep) [][]byte {
 		Text:      step.summary.String(),
 		Signature: step.signature,
 		Format:    ReasoningDetailFormat,
-		Model:     s.model,
+		Model:     s.signatureModel(),
 		Index:     len(s.reasoningDetails),
 	}
 	s.reasoningDetails = append(s.reasoningDetails, detail)
@@ -468,7 +493,7 @@ func (s *Stream) finalizeCall(call *streamedToolCall) {
 	}
 
 	if sig != "" {
-		s.keep(call.id, sig)
+		s.keep(s.signatureModel(), call.id, sig)
 		call.kept = true
 	}
 }
