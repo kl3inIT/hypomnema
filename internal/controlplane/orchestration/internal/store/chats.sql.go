@@ -778,11 +778,22 @@ func (q *Queries) IsReadRun(ctx context.Context, chatID string) (bool, error) {
 }
 
 const lastChatReplyAt = `-- name: LastChatReplyAt :one
-SELECT CAST(MAX(created_at) AS INTEGER) AS replied_at FROM chat_messages WHERE chat_id = ?1 AND role = 'coordinator'
+SELECT CAST(coalesce(MAX(created_at), 0) AS INTEGER) AS replied_at
+FROM chat_messages
+WHERE chat_id = ?1
+  AND (
+      role = 'tool'
+      OR (
+          role = 'coordinator'
+          AND parts IS NOT NULL
+          AND json_extract(parts, '$[0].type') IN ('text', 'thinking')
+      )
+  )
 `
 
-// When pi last answered in the chat: the stand-in for last_turn_at on a chat whose turn never settled since that
-// column was added (issue #2550).
+// When pi last answered or ran a tool in the chat: the stand-in for last_turn_at on a chat whose turn never settled
+// since that column was added (issue #2550). Excludes non-pi coordinator notices written by TellChat (parts IS NULL or
+// type = 'routine_run'); pi replies always carry text or thinking parts (coordinator/activity.go:keepReply).
 func (q *Queries) LastChatReplyAt(ctx context.Context, chatID string) (int64, error) {
 	row := q.db.QueryRowContext(ctx, lastChatReplyAt, chatID)
 	var replied_at int64
