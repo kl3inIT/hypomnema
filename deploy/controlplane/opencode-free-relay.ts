@@ -68,6 +68,7 @@ const UPSTREAM = (process.env.OPENCODE_FREE_RELAY_UPSTREAM || "https://opencode.
 );
 const PROXY_HEADER = "x-opencode-relay-proxy";
 const AUTH_HEADER = "x-opencode-relay-auth";
+const ERROR_HEADER = "x-opencode-relay-error";
 const HOP_BY_HOP = new Set([
   "host",
   "connection",
@@ -77,12 +78,17 @@ const HOP_BY_HOP = new Set([
   PROXY_HEADER,
   AUTH_HEADER,
 ]);
-const STRIP_RESPONSE = new Set(["content-encoding", "content-length", "transfer-encoding"]);
+const STRIP_RESPONSE = new Set([
+  "content-encoding",
+  "content-length",
+  "transfer-encoding",
+  ERROR_HEADER,
+]);
 
-function json(status: number, body: unknown): Response {
+function json(status: number, body: unknown, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
   });
 }
 
@@ -182,11 +188,19 @@ async function handleWith(req: Request, guard: RelayGuard): Promise<Response> {
   }
   const proxy = req.headers.get(PROXY_HEADER) || undefined;
   if (proxy && !/^https?:\/\//i.test(proxy)) {
-    return json(502, { error: "unsupported upstream proxy scheme (http/https only)" });
+    return json(
+      502,
+      { error: "unsupported upstream proxy scheme (http/https only)" },
+      { [ERROR_HEADER]: "proxy" }
+    );
   }
 
   if (proxy && guard.exposed && !proxyAllowed(proxy, guard.proxyAllowlist)) {
-    return json(403, { error: "upstream proxy not in OPENCODE_FREE_RELAY_PROXY_ALLOWLIST" });
+    return json(
+      403,
+      { error: "upstream proxy not in OPENCODE_FREE_RELAY_PROXY_ALLOWLIST" },
+      { [ERROR_HEADER]: "proxy" }
+    );
   }
 
   let upstream: Response;
@@ -203,7 +217,7 @@ async function handleWith(req: Request, guard: RelayGuard): Promise<Response> {
   } catch (err) {
     // Transport errors can quote the proxy URL, credentials included: the detail stays here.
     console.warn(`[opencode-free-relay] upstream failure: ${redactedDetail(err)}`);
-    return json(502, { error: "relay upstream failure" });
+    return json(502, { error: "relay upstream failure" }, { [ERROR_HEADER]: "transport" });
   }
   const out = new Headers();
   for (const [name, value] of upstream.headers) {

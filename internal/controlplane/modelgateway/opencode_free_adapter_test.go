@@ -109,12 +109,13 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 		f(&cfg)
 	}
 
-	modelgateway.NewServer(svc, platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test"),
-		cfg).Register(mux)
+	logger := platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test")
+	server := modelgateway.NewServer(svc, logger, cfg)
+	server.Register(mux)
 
 	g := freeGateway{
-		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,
-		logs: logs,
+		chatGateway: chatGateway{db: db, svc: svc, server: server, mux: mux, key: key},
+		relay:       backend, backup: backup, orch: orch, logs: logs,
 	}
 	g.chat(t, "chat_free", "")
 

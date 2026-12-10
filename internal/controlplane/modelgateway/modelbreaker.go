@@ -559,7 +559,7 @@ func (s *Server) noteBreakerOutcome(
 		s.modelBreakers.recordSuccess(provider, upstreamModel)
 		return
 	}
-	if isBreakerFailureResponse(resp.StatusCode, code) {
+	if isBreakerFailureResponse(resp.StatusCode, code) && !isEgressUnavailableResponse(resp) {
 		reason := fmt.Sprintf("HTTP %d", resp.StatusCode)
 		if code != "" {
 			reason = fmt.Sprintf("HTTP %d (%s)", resp.StatusCode, code)

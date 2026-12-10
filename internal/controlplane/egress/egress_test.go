@@ -1,12 +1,16 @@
 package egress_test
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -456,4 +460,53 @@ func TestADrainedNodeThatIsOfflineLendsNothing(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, live.ID, id)
 	}
+}
+
+type failingDialer struct {
+	err func(nodeID string) error
+}
+
+func (d failingDialer) Dial(_ context.Context, nodeID, _ string) (net.Conn, error) {
+	return nil, d.err(nodeID)
+}
+
+// Scenario (issue #2555): when RelayProxy cannot open the tunnel through a node, it logs the node and the dial
+// reason (e.g. node offline / agent not connected) and never logs the proxy password.
+func TestRelayProxyLogsDialFailureReason(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	logger := platform.NewLogger(&logs, platform.LogConfig{}, "test")
+
+	proxy, err := egress.NewRelayProxy(t.Context(), failingDialer{
+		err: func(nodeID string) error {
+			return fmt.Errorf("%w: node %s is not connected", orchestration.ErrUnavailable, nodeID)
+		},
+	}, logger)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = proxy.Close(context.Background()) })
+
+	proxyURL, err := url.Parse(proxy.URL("nod_dead"))
+	require.NoError(t, err)
+	password, _ := proxyURL.User.Password()
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", proxyURL.Host)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	auth := base64.StdEncoding.EncodeToString([]byte("nod_dead:" + password))
+	_, err = fmt.Fprintf(conn,
+		"CONNECT opencode.ai:443 HTTP/1.1\r\nHost: opencode.ai:443\r\nProxy-Authorization: Basic %s\r\n\r\n", auth)
+	require.NoError(t, err)
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
+
+	logged := logs.String()
+	assert.Contains(t, logged, `"event":"egress.relay_tunnel_failed"`)
+	assert.Contains(t, logged, `"node_id":"nod_dead"`)
+	assert.Contains(t, logged, "node nod_dead is not connected")
+	assert.NotContains(t, logged, password, "proxy password must never be logged")
 }

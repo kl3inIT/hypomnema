@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,6 +45,9 @@ const (
 	// freeModelRest is how long a refused free model rests when OpenCode names no reset: 9router-go's cooldown for a
 	// refusal (refusedCooldown), as long as an account rests after a 401, 402 or 403.
 	freeModelRest = refusedCooldown
+	// opencodeRelayErrorHeader is set by the Bun relay on its own proxy/transport errors (issue #2555) and stripped
+	// from upstream responses so OpenCode's own 502 cannot trigger node parking.
+	opencodeRelayErrorHeader = "X-Opencode-Relay-Error"
 )
 
 // openCodeFree serves chat from OpenCode's free models through the relay.
@@ -104,8 +108,7 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 			if node != "" && ctx.Err() == nil {
 				// A node that fails at the transport layer is skipped for five minutes (9router-go
 				// deadProxyCooldown), for this provider only.
-				s.parkEgress(ctx, call.upstream.Provider, node, s.egressNow().Add(egressDeadCooldown),
-					CoolingUnknown, "egress transport failure")
+				s.parkFailedEgressNode(ctx, call.upstream.Provider, node, "egress transport failure")
 				excluded[node] = true
 
 				continue
@@ -140,6 +143,13 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 
 		resp.Body = io.NopCloser(bytes.NewReader(refusal))
 
+		if node != "" && relayTransportFailure(resp, refusal) {
+			s.parkFailedEgressNode(ctx, call.upstream.Provider, node, "relay upstream failure")
+			excluded[node] = true
+
+			continue
+		}
+
 		if freeTierRefusal(resp.StatusCode, refusal) && node != "" {
 			s.parkEgress(ctx, call.upstream.Provider, node, s.freeTierParkUntil(resp.Header, refusal, now),
 				classifyFailure(resp.StatusCode, providerCodes(refusal), string(refusal)), "free-tier refusal")
@@ -157,6 +167,47 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 
 // egressDeadCooldown parks a node after a transport failure: 9router-go deadProxyCooldown.
 const egressDeadCooldown = 5 * time.Minute
+
+// parkFailedEgressNode parks an egress node for egressDeadCooldown and logs the failing node without the proxy URL
+// (issue #2555; 9router-go deadProxyCooldown and dead-proxy log).
+func (s *Server) parkFailedEgressNode(ctx context.Context, provider, node, reason string) {
+	s.parkEgress(ctx, provider, node, s.egressNow().Add(egressDeadCooldown), CoolingUnknown, reason)
+	s.logger.WarnContext(ctx, "egress node failed transport, parking for cooldown",
+		slog.String("event", "modelgateway.egress_node_parked"),
+		slog.String("provider", provider),
+		slog.String("node_id", node),
+		slog.Duration("cooldown", egressDeadCooldown),
+		slog.String("reason", reason))
+}
+
+// relayTransportFailure reports whether resp is a relay-made proxy/transport error rather than OpenCode's own
+// response (issue #2555). Current relays set X-Opencode-Relay-Error; the JSON body fallback handles older relays.
+func relayTransportFailure(resp *http.Response, body []byte) bool {
+	if kind := strings.TrimSpace(resp.Header.Get(opencodeRelayErrorHeader)); kind != "" {
+		return strings.EqualFold(kind, "transport") || strings.EqualFold(kind, "proxy")
+	}
+
+	if resp.StatusCode != http.StatusBadGateway && resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+
+	var envelope struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return false
+	}
+
+	switch resp.StatusCode {
+	case http.StatusBadGateway:
+		return envelope.Error == "relay upstream failure" ||
+			envelope.Error == "unsupported upstream proxy scheme (http/https only)"
+	case http.StatusForbidden:
+		return envelope.Error == "upstream proxy not in OPENCODE_FREE_RELAY_PROXY_ALLOWLIST"
+	default:
+		return false
+	}
+}
 
 // openCodeEgressMaxCooldown caps a free-tier park: 9router-go openCodeProxyMaxCooldown. OpenCode's real reset is
 // about 21.5 h, so six hours returns the node the same day rather than writing it off until tomorrow.
