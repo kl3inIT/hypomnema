@@ -213,31 +213,93 @@ func reviewAfterTask(ctx context.Context, q *store.Queries, now int64, task stor
 		return ReviewStall{}, fmt.Errorf("reading review rounds: %w", err)
 	}
 
-	rounds := 0
 	for _, candidate := range tasks {
 		if !TaskStatus(candidate.Status).terminal() {
 			return ReviewStall{}, nil
 		}
-		if candidate.Status != string(TaskSucceeded) {
-			continue
-		}
-		earlier := review
-		if candidate.ID != task.ID {
-			earlier, err = reviewReport(ctx, q, candidate, candidate.Result.String)
-			if err != nil {
-				return ReviewStall{}, err
-			}
-		}
-		if earlier.Verdict != "unknown" &&
-			strings.EqualFold(earlier.PullRequest, review.PullRequest) {
-			rounds++
-		}
 	}
 
 	review.TaskID = task.ID
-	review.WaitingForOwner = review.Verdict == "incorrect" && rounds >= maxReviewRounds
+	if review.Verdict == "incorrect" {
+		verdicts, err := q.ListReviewVerdicts(ctx, review.PullRequest)
+		if err != nil {
+			return ReviewStall{}, fmt.Errorf("reading the review verdicts of %s: %w", review.PullRequest, err)
+		}
+
+		reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
+		if err != nil {
+			return ReviewStall{}, fmt.Errorf("reading the reviewer tasks of the open runs: %w", err)
+		}
+
+		rounds, err := completedReviewRounds(ctx, q, review.PullRequest, verdicts, reviewers)
+		if err != nil {
+			return ReviewStall{}, err
+		}
+
+		review.WaitingForOwner = len(rounds) >= maxReviewRounds
+	}
 
 	return review, nil
+}
+
+type reviewRound struct {
+	verdict string
+	at      int64
+}
+
+// completedReviewRounds counts the completed review rounds of pr, keyed by (task_id, head_sha) for non-blocked rows
+// in review_verdicts and falling back to task_id for succeeded reviewer Tasks of open Runs with no non-blocked verdict
+// row (headless summaries or pre-review_verdicts history; issues #1891, #2548). Both reviewAfterTask and
+// reviewLimitReached share this count so the Inbox hold and the follower's hold never diverge.
+func completedReviewRounds(ctx context.Context, q *store.Queries, pr string, verdicts []store.ReviewVerdict,
+	reviewers []store.Task,
+) (map[string]reviewRound, error) {
+	rounds := make(map[string]reviewRound, len(verdicts))
+	recorded := make(map[string]bool, len(verdicts))
+
+	for _, v := range verdicts {
+		if v.Verdict == "blocked" {
+			continue
+		}
+
+		recorded[v.TaskID] = true
+		rounds[v.TaskID+"@"+v.HeadSha] = reviewRound{verdict: v.Verdict, at: v.CreatedAt}
+	}
+
+	for _, t := range reviewers {
+		if t.Status != string(TaskSucceeded) || recorded[t.ID] {
+			continue
+		}
+
+		rep, err := reviewReport(ctx, q, t, t.Result.String)
+		if err != nil {
+			return nil, err
+		}
+
+		if !strings.EqualFold(rep.PullRequest, pr) {
+			continue
+		}
+
+		verdict := rep.Verdict
+		if verdict == "unknown" {
+			if word := reviewWord(t.Result.String, "Verdict"); word == "correct" || word == "incorrect" {
+				verdict = word
+			}
+		}
+
+		if verdict == "unknown" {
+			continue
+		}
+
+		at := t.FinishedAt.Int64
+		if !t.FinishedAt.Valid {
+			at = t.UpdatedAt
+		}
+
+		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
+	}
+
+	return rounds, nil
 }
 
 // The coordinator's review reference uses this same recommendation and reply path (issue #1331).
