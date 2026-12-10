@@ -40,7 +40,7 @@ func replayedReasoning(raw json.RawMessage, model string) []any {
 	}
 
 	for _, d := range details {
-		if d.Format != ReasoningFormat || d.Model == "" || d.Model != model {
+		if d.Format != ReasoningFormat || d.Model == "" || withoutSnapshotDate(d.Model) != withoutSnapshotDate(model) {
 			continue
 		}
 
@@ -64,6 +64,17 @@ func replayedReasoning(raw json.RawMessage, model string) []any {
 	}
 
 	return blocks
+}
+
+// withoutSnapshotDate names a Claude model as its alias: Claude answers an alias (claude-haiku-4-5) with the
+// snapshot it resolved to (claude-haiku-4-5-20251001), whose blocks are the alias's own.
+func withoutSnapshotDate(model string) string {
+	n := len(model) - len("-20251001")
+	if n <= 0 || model[n] != '-' || strings.Trim(model[n+1:], "0123456789") != "" {
+		return model
+	}
+
+	return model[:n]
 }
 
 // WithoutClaudeReasoning removes the Claude entries from the reasoning_details of a chat request's messages, for a
