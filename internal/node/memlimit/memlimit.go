@@ -375,7 +375,7 @@ func (l Limit) Pressure(dispatchID string) Pressure {
 		p.SliceMax = cgroupValue(l.Slice, "memory.max")
 	}
 
-	scope := filepath.Join(l.Slice, ScopeName(dispatchID))
+	scope := l.ScopePath(dispatchID)
 	if events, err = os.ReadFile(filepath.Join(scope, "memory.events")); err == nil { //nolint:gosec // the kernel's
 		p.ScopeRead = true
 		p.ScopeOOMKill, _ = eventCount(events, "oom_kill")
@@ -384,6 +384,16 @@ func (l Limit) Pressure(dispatchID string) Pressure {
 	}
 
 	return p
+}
+
+// ScopePath is where systemd puts the Dispatch's scope in the workers' slice, by its unit's name; empty without a
+// slice. Read only: a stop kills or takes as proof only a scope it verified (OwnScope).
+func (l Limit) ScopePath(dispatchID string) string {
+	if l.Slice == "" {
+		return ""
+	}
+
+	return filepath.Join(l.Slice, ScopeName(dispatchID))
 }
 
 // Since says what of p, read when a start timed out, tells why, against before, read as it began: the kernel killed

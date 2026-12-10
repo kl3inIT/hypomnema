@@ -30,7 +30,7 @@ func TestAShimThatDiedAtThePidsLimitIsSaidPidsLimited(t *testing.T) {
 		scopeTried: true}
 
 	assert.Equal(t, "the shim died: pids_limited: this worker's scope refused 212 forks at its limit of tasks "+
-		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(t.Context(), w, "the shim died"))
+		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(w, "the shim died"))
 
 	sup.ended(t.Context(), w, shim.Exit{Code: -1, Error: "the shim died"})
 	require.Len(t, report.finished, 1)
@@ -43,14 +43,15 @@ func TestAShimThatDiedAtThePidsLimitIsSaidPidsLimited(t *testing.T) {
 func TestAShimThatDiedBeforeItsScopeWasReadIsSaidPidsLimited(t *testing.T) {
 	t.Parallel()
 
-	scope := filepath.Join(t.TempDir(), "hypomnema-workers.slice", memlimit.ScopeName("dsp_1"))
+	slice := filepath.Join(t.TempDir(), "hypomnema-workers.slice")
+	scope := filepath.Join(slice, memlimit.ScopeName("dsp_1"))
 	require.NoError(t, os.MkdirAll(scope, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(scope, "memory.events"), []byte("oom_kill 0\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(scope, "pids.events"), []byte("max 4\n"), 0o600))
 
-	sup := newTestSupervisor(t, &Supervisor{scopes: &fakeScopes{byID: map[string]string{"dsp_1": scope}}})
+	sup := newTestSupervisor(t, &Supervisor{Memory: memlimit.Limit{SystemdRun: "systemd-run", Slice: slice}})
 	w := &Worker{id: "dsp_1", dir: t.TempDir(), r: newReporter(), turn: &fakeTurn{}, started: true}
 
 	assert.Equal(t, "the shim died: pids_limited: this worker's scope refused 4 forks at its limit of tasks "+
-		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(t.Context(), w, "the shim died"))
+		"(TasksMax, the node's default or its profile's limits.pids)", sup.whyGone(w, "the shim died"))
 }

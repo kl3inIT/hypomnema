@@ -295,6 +295,13 @@ func StartHolder(dir string) (Holder, error) {
 	return h, nil
 }
 
+// HeldScope is the scope a worker's holder is in, from its run directory; empty when it has none in the slice.
+func HeldScope(dir string) string {
+	scope, _ := Held(dir)
+
+	return scope
+}
+
 // Held is the scope a worker's holder is in and the holder's pid, from its run directory; empty and 0 when it has
 // none in the slice. A stop takes the holder for the one process that may be left in the scope of a worker that
 // ended (the joint design for issues #1546 and #1548, N3 (b)).

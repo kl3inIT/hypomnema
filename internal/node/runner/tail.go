@@ -83,7 +83,7 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 		// made up while a process of the worker may live.
 		if !forceStopping && n == 0 && ctx.Err() == nil && !w.isConfirming() {
 			if gone, why := shimGone(w); gone {
-				w.Report(ctx, s.stopShim(ctx, w, s.whyGone(ctx, w, why)))
+				w.Report(ctx, s.stopShim(ctx, w, s.whyGone(w, why)))
 				w.confirm()
 
 				continue
@@ -120,8 +120,19 @@ func shimGone(w *Worker) (bool, string) {
 
 // whyGone adds to why a shim is gone the pids hits read in its scope: a Go shim that cannot make a thread at its
 // scope's pids limit dies (newosproc, issue #2576), and its Dispatch is then told so rather than an unexplained death.
-func (s *Supervisor) whyGone(ctx context.Context, w *Worker, why string) string {
-	if _, hits := s.scopeCounts(ctx, w); hits > 0 {
+// A shim that died before the daemon first read its scope left no path: the scope, while the worker's other
+// processes keep it, is read where systemd puts it by its unit's name (memlimit.Limit.ScopePath), without asking
+// systemd, so the tail does not wait on it; its counts are kept for the worker's end.
+func (s *Supervisor) whyGone(w *Worker, why string) string {
+	w.mu.Lock()
+	known := w.scope != ""
+	w.mu.Unlock()
+
+	if dir := s.Memory.ScopePath(w.id); !known && dir != "" {
+		s.readScope(w, dir)
+	}
+
+	if _, hits := s.scopeCounts(w); hits > 0 {
 		return why + ": " + pidsSummary(hits)
 	}
 

@@ -51,7 +51,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	// it was, as containerd says OOMKilled for a container whose child was (internal/cri/server/events.go:197-200).
 	// The count is the shim's, read in its scope as it exited, or what the Supervisor read of the scope while the
 	// worker ran, for a shim that could not count it (one an earlier daemon started, one the kernel killed).
-	scopeKills, scopeHits := s.scopeCounts(ctx, w)
+	scopeKills, scopeHits := s.scopeCounts(w)
 	kills := max(exit.OOMKills, scopeKills)
 	if kills > 0 && !stopping {
 		ex.Reason = nodeproto.ExitOOMKilled
