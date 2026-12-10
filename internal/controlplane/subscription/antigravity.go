@@ -364,8 +364,16 @@ func (a *Antigravity) Models(ctx context.Context, token Token) ([]ServedModel, e
 			continue
 		}
 
+		window, output := max(info.MaxTokens, 0), max(info.MaxOutputTokens, 0)
+		// A context window at or below maxOutputTokens is impossible (issue #2529: live
+		// fetchAvailableModels returned maxTokens=63000 alongside maxOutputTokens=128000/262144).
+		// Drop Window so modelgateway falls back to its static table or models.dev while keeping Output.
+		if output > 0 && window <= output {
+			window = 0
+		}
+
 		model := ServedModel{
-			Name: name, Remaining: -1, Window: max(info.MaxTokens, 0), Output: max(info.MaxOutputTokens, 0),
+			Name: name, Remaining: -1, Window: window, Output: output,
 		}
 
 		if q := info.QuotaInfo; q != nil {

@@ -153,10 +153,10 @@ func TestAHostWithSeveralConnections(t *testing.T) {
 	_, ok = tokenOf(ctx, tokens, githost.GitHubHost, "acme/shop")
 	assert.False(t, ok, "with two connections and none named, none is used")
 
-	_, err = svc.AddRepo(ctx, "shop", "acme/shop", "", "nobody", "", "", nil)
+	_, err = svc.AddRepo(ctx, "shop", "acme/shop", "", "nobody", "", "", nil, nil)
 	require.ErrorIs(t, err, orchestration.ErrInvalid, "a repository can only name a connection its host has")
 
-	repo, err := svc.AddRepo(ctx, "shop", "acme/shop", "", "work", "", "", nil)
+	repo, err := svc.AddRepo(ctx, "shop", "acme/shop", "", "work", "", "", nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "work", repo.Connection)
 

@@ -128,6 +128,14 @@ func (s *Server) BeginAccountSignIn(ctx context.Context, req openapi.BeginAccoun
 		out.UserCode = &attempt.UserCode
 	}
 
+	if attempt.Notice != "" {
+		out.Notice = &attempt.Notice
+	}
+
+	if attempt.NoticeURL != "" {
+		out.NoticeUrl = &attempt.NoticeURL
+	}
+
 	return openapi.BeginAccountSignIn200JSONResponse(out), nil
 }
 

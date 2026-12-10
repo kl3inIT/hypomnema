@@ -140,7 +140,9 @@ test("a generated video's card shows its first frame, prompt, model, length and 
 
   const broken = screen.getByRole("article", { name: "A crowd at a concert" })
   expect(broken).toHaveTextContent("Failed")
-  expect(broken).toHaveTextContent("the video may contain sensitive content")
+  // Ark's code in plain words (issue #2505, row 6), its answer kept on hover.
+  expect(broken).toHaveTextContent("Moderation refused the video")
+  expect(within(broken).getByTitle(/the video may contain sensitive content/)).toBeVisible()
 
   await user.click(within(card).getByRole("link", { name: "A cat surfing at sunset" }))
   expect(router.state.location.pathname).toBe("/studio/generated/vgen_made")
@@ -153,7 +155,7 @@ test("the Studio table view shows a generated video's model and failure error", 
 
   try {
     await screen.findByRole("article", { name: "A cat surfing at sunset" })
-    await user.click(screen.getByRole("button", { name: "table" }))
+    await user.click(screen.getByRole("button", { name: "Table" }))
 
     const rows = screen.getAllByTestId("studio-item")
     expect(rows).toHaveLength(2)
@@ -161,7 +163,7 @@ test("the Studio table view shows a generated video's model and failure error", 
     expect(rows[0]).toHaveTextContent("ep-20261026142005-2gr72")
     expect(rows[1]).toHaveTextContent("A crowd at a concert")
     expect(rows[1]).toHaveTextContent("ep-20261026142005-2gr72")
-    expect(rows[1]).toHaveTextContent("the video may contain sensitive content")
+    expect(rows[1]).toHaveTextContent("Moderation refused the video")
   } finally {
     localStorage.clear()
   }
@@ -208,6 +210,7 @@ test("a video still at the provider says so, and has no player", async () => {
   expect(screen.queryByRole("button", { name: "Download the video" })).toBeNull()
 })
 
+// Issue #2505, row 6: Ark's code in plain words with what to do, and its answer folded below.
 test("a video that failed says why", async () => {
   serve(() =>
     json(
@@ -221,7 +224,9 @@ test("a video that failed says why", async () => {
   renderAt("/studio/generated/vgen_made")
 
   const alert = await screen.findByRole("alert")
-  expect(alert).toHaveTextContent("The video was not made")
+  expect(alert).toHaveTextContent("Moderation refused the video")
+  expect(alert).toHaveTextContent(/try another seed/i)
+  expect(within(alert).getByText("The provider's answer")).toBeVisible()
   expect(alert).toHaveTextContent("the video may contain sensitive content")
   expect(screen.queryByTestId("generated-player")).toBeNull()
 })

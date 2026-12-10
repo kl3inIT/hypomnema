@@ -1,4 +1,6 @@
-import { CircleAlert, Download, LoaderCircle, Sparkles } from "lucide-react"
+import { useNavigate } from "@tanstack/react-router"
+import { Download, LoaderCircle, RotateCcw, Sparkles } from "lucide-react"
+import { useState } from "react"
 
 import "@/api/client"
 import type { VideoGeneration } from "@/api/generated/types.gen"
@@ -10,6 +12,10 @@ import { clock } from "@/features/takes/take-state"
 import { errorText } from "@/lib/server-error"
 import { since } from "@/lib/time"
 
+import { dollars, tokenCount } from "./generate-state"
+import { GenerateVideo } from "./generate-video"
+import { LazyStudioPlayer } from "./lazy-studio-player"
+import { ProviderError } from "./provider-error"
 import {
   generatedPosterUrl,
   generatedVideoUrl,
@@ -21,11 +27,15 @@ import {
 // GeneratedView is a video generated from a prompt on its own page (issue #2474, row 7), laid out as VideoView is: a
 // bar with what it is and the MP4's download, then the player, from GET /video/generations/{id}/video.mp4 with
 // ranges, beside or under what was asked and what the provider made. While the provider makes it, it says queued or
-// being generated and reads again; one that failed says why.
+// being generated and reads again; one that failed says why in plain words (issue #2505, row 6). "Make again" opens
+// the form with its settings (row 5), as LobeChat's "reuse settings" and Replicate's "Tweak it" do; the video made
+// then shows in the Studio.
 export function GeneratedView({ id }: { id: string }) {
   const read = useGeneration(id)
   const g = read.data
   const made = g?.state === "succeeded"
+  const [again, setAgain] = useState(false)
+  const navigate = useNavigate()
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="generated-view">
@@ -37,6 +47,12 @@ export function GeneratedView({ id }: { id: string }) {
             <span className="ms-2 text-muted-foreground">{clock(g.video_seconds * 1000)}</span>
           )}
         </p>
+        {g && (
+          <Button variant="ghost" size="sm" aria-label="Make again" onClick={() => setAgain(true)}>
+            <RotateCcw />
+            <span className="max-sm:hidden">Make again</span>
+          </Button>
+        )}
         {made && (
           <Button
             variant="ghost"
@@ -71,16 +87,11 @@ export function GeneratedView({ id }: { id: string }) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col @3xl/video:flex-row">
             <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-muted p-3">
               {made ? (
-                // oxlint-disable-next-line jsx-a11y/media-has-caption -- a generated video has no captions to give
-                <video
+                <LazyStudioPlayer
                   src={generatedVideoUrl(id)}
                   poster={g.thumbnail ? generatedPosterUrl(id) : undefined}
-                  aria-label={`The video generated from: ${g.prompt}`}
-                  data-testid="generated-player"
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="max-h-full max-w-full rounded-lg bg-black shadow-lg"
+                  label={`The video generated from: ${g.prompt}`}
+                  testId="generated-player"
                 />
               ) : (
                 <Progress g={g} />
@@ -90,6 +101,14 @@ export function GeneratedView({ id }: { id: string }) {
           </div>
         </div>
       )}
+      {g && (
+        <GenerateVideo
+          open={again}
+          onOpenChange={setAgain}
+          from={g}
+          onMade={() => void navigate({ to: "/studio" })}
+        />
+      )}
     </div>
   )
 }
@@ -98,12 +117,8 @@ export function GeneratedView({ id }: { id: string }) {
 function Progress({ g }: { g: VideoGeneration }) {
   if (g.state === "failed") {
     return (
-      <div className="w-full max-w-xl break-words">
-        <Alert variant="destructive">
-          <CircleAlert />
-          <AlertTitle>The video was not made</AlertTitle>
-          <AlertDescription>{g.error || "The provider gave no reason."}</AlertDescription>
-        </Alert>
+      <div className="w-full max-w-xl">
+        <ProviderError raw={g.error} />
       </div>
     )
   }
@@ -141,6 +156,21 @@ function Details({ g }: { g: VideoGeneration }) {
     ["Resolution", g.video_resolution || g.resolution],
     ["Ratio", g.video_ratio || g.ratio],
     ["Sound", g.audio === undefined ? undefined : g.audio ? "On" : "Off"],
+    [
+      "Seed",
+      g.seed !== undefined
+        ? String(g.seed)
+        : g.requested_seed !== undefined
+          ? `${g.requested_seed} asked`
+          : undefined,
+    ],
+    [
+      "Tokens",
+      g.completion_tokens > 0
+        ? tokenCount(g.completion_tokens) +
+          (g.cost_usd === undefined ? "" : ` · ${dollars(g.cost_usd)}`)
+        : undefined,
+    ],
     [
       "Reference images",
       g.images.length ? g.images.map((i) => i.role.replace("_", " ")).join(", ") : undefined,

@@ -182,6 +182,62 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 	assert.Empty(t, asked, "only Antigravity's models are asked of")
 }
 
+// Scenario (issue #2529): when a vendor's live list reports a bogus context window at or below max output
+// (e.g. Antigravity returning maxTokens=63000 with maxOutputTokens=128000/262144, or 63000 with omitted output
+// against a static 65536 output), ContextWindow falls back to the static table / models.dev while live MaxOutput
+// is still adopted.
+func TestServedWindowAtOrBelowMaxOutputFallsBack(t *testing.T) {
+	t.Parallel()
+
+	g := newSubscriptionGateway(t).WithServedLimits(func(_ context.Context, _, upstream string) (int64, int64, bool) {
+		switch upstream {
+		case "claude-opus-5-5-high":
+			return 63000, 128000, true
+		case "gemini-4-carbon-high":
+			return 63000, 262144, true
+		case "gemini-3.8-flash-high":
+			return 63000, 0, true
+		case "claude-sonnet-4-6":
+			return 250000, 64000, true
+		}
+
+		return 0, 0, false
+	})
+	ctx := t.Context()
+
+	resolve := func(upstream string) modelgateway.Resolved {
+		t.Helper()
+
+		got, err := g.Resolve(ctx, modelgateway.Model{
+			Name:    "antigravity-subscription/" + upstream,
+			Targets: []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: upstream}},
+		})
+		require.NoError(t, err)
+
+		return got
+	}
+
+	opus := resolve("claude-opus-5-5-high")
+	require.NotNil(t, opus.ContextWindow.Value)
+	assert.Equal(t, modelgateway.MaxContextWindow, *opus.ContextWindow.Value, "falls back to static 1M capped at 400k")
+	assert.Equal(t, modelgateway.SourceAntigravity, opus.ContextWindow.Source)
+	assert.Equal(t, ptr[int64](128000), opus.MaxOutput.Value, "live max_output kept")
+
+	carbon := resolve("gemini-4-carbon-high")
+	require.NotNil(t, carbon.ContextWindow.Value)
+	assert.Equal(t, modelgateway.MaxContextWindow, *carbon.ContextWindow.Value, "falls back to static 1M capped at 400k")
+	assert.Equal(t, ptr[int64](262144), carbon.MaxOutput.Value, "live 262144 max_output adopted over static 65536")
+
+	flash := resolve("gemini-3.8-flash-high")
+	require.NotNil(t, flash.ContextWindow.Value)
+	assert.Equal(t, modelgateway.MaxContextWindow, *flash.ContextWindow.Value, "63k <= static 65536 output falls back")
+	assert.Equal(t, ptr[int64](65536), flash.MaxOutput.Value)
+
+	sonnet := resolve("claude-sonnet-4-6")
+	assert.Equal(t, ptr[int64](250000), sonnet.ContextWindow.Value, "valid live window > output still wins")
+	assert.Equal(t, ptr[int64](64000), sonnet.MaxOutput.Value)
+}
+
 // Scenario: issue #1764. An OpenCode Free model takes the window and largest output OpenCode's public list gives it,
 // as a Go model takes Go's (issue #854), under the same source; a model the list gives none of stays unknown, never 0.
 func TestAnOpenCodeFreeModelHasTheWindowOpenCodesListGives(t *testing.T) {

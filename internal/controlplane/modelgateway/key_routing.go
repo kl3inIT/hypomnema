@@ -48,6 +48,7 @@ var accountRuntimes = map[string]string{
 	"codex_subscription":       codexRuntime,
 	"claude_subscription":      claudeAccountRuntime,
 	"antigravity_subscription": antigravityRuntime,
+	googleAIUltraKind:          googleAIUltraRuntime,
 	openCodeGoKind:             openCodeGoRuntime,
 	qoderKind:                  qoderRuntime,
 }

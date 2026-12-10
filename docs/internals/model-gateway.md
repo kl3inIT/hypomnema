@@ -26,6 +26,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
     translation.
   - `modelgateway/antigravity`, `internal/controlplane/cloudcode`, `agy_adapter.go`: Antigravity / Cloud Code format,
     schema cleaning, quota-group tracking (`antigravity_quota_group.go`), and 429 guards.
+  - `modelgateway/googleinteractions`, `google_ai_ultra_adapter.go`: Google AI Ultra per-user quota Interactions API
+    (`/v1beta/interactions:createPerUserQuota`), RFC 9449 DPoP-bound refresh tokens (`subscription/dpop.go`,
+    `subscription/google_ai_ultra.go`), 3-way 429 allowance cooldown, and fixed 4-model catalog (separate from
+    Antigravity).
   - `modelgateway/opencodefree`, `opencode_adapter.go`, `qoder_adapter.go`, `anthropic_compatible.go`: OpenAI- and
     Anthropic-compatible providers.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
@@ -52,6 +56,16 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.
+- **Claude's signed thinking crosses the chat route** (issue #2528, `claude/reasoning.go`). The chat stream gives each
+  `thinking` block as OpenRouter's `reasoning_details` entries (`reasoning.text` with its text and signature,
+  `reasoning.encrypted` with a redacted block's data, format `anthropic-claude-v1`, and the `model` that wrote it), as
+  well as `reasoning_content`. Entries on an assistant message become those blocks again, in order, before its text and
+  tool calls; an entry without a signature or data, of another format, or of another model (a snapshot such as
+  `claude-haiku-4-5-20251001` counts as its alias, though not as another dated snapshot) is dropped, so a fallback
+  back to Claude sends only that model's blocks. A target of another vendor gets the request without the Claude entries
+  (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
+  Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
+  completion.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
@@ -87,6 +101,17 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `gateway_usage_created` index. Keys of chats deleted before migration `00261_gateway_keys_deleted_chat_id.sql` have
   `deleted_chat_id = NULL` and are intentionally left unbackfilled (each chat key carries its own random `chat-*` name
   from `AddChatKeyUnder`, not the chat ID), aging out with the 31-day retention window.
+- **Tokens by billing class and first-request size (issue #2518, `usage_tokens.go`).** `GET
+  /gateway/usage/tokens?period=` and `hypomnema usage tokens` read the request rows (24h, 7d, 30d) and split each role
+  × runtime × model and each Bot × model into uncached input (`prompt_tokens` less cache reads and writes, which it
+  includes), cache writes for 5 minutes and for an hour, cache reads and output. Rows a node reported (the native agy
+  worker, source `worker`) count there, marked `reported`. The first request of each new Dispatch (role × runtime ×
+  the Dispatch's model) and Bot chat is #2497's starting-cost query (`docs/research/2026-12-09-starting-cost.md`):
+  answered, through the gateway, on the Dispatch's model, at least 1,000 prompt tokens, which skips omp's ~44-token
+  side calls. A native agy Dispatch has no such request and counts as `unmeasured`. Codex's first request usually
+  reads 0 from the cache because its cache is keyed by the session (`prompt_cache_key`, `codex/passthrough.go`), new
+  for a new Dispatch; its later requests report cache reads (zm, 2026-12-09, 14 days: 686 of 1,033 first requests
+  read 0, 2,635 of 45,549 later ones). The daily ledger still counts all workers under `workers`.
 - **Generated price book (`modelgateway/prices`).** Model pricing, context windows, output limits, and capabilities come
   from `models.dev` via the generator under `prices/gen/`. Do not hand-edit generated price tables. Refresh it with
   `curl -sSo "$TMPDIR/api.json" https://models.dev/api.json` and `go run ./internal/controlplane/modelgateway/prices/gen
@@ -112,3 +137,6 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   Usage page groups the model breakdown by base model (`base`, `effort` on each by-model group, one group per model and
   effort in every period including 90d/12m), expands to the per-effort split, and shows a dash for no effort; filters
   still take the full id.
+- **Thinking Claude dropped (issue #2528).** `gateway_usage.thinking_dropped` (nullable, no backfill) counts the
+  `thinking_dropped` entries of a Claude chat answer's `input_transformations`: 0 when Claude read the whole history,
+  NULL when the answer named none (another vendor, the Messages route).

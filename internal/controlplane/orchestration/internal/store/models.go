@@ -794,6 +794,7 @@ type GatewayUsage struct {
 	MovedOnReason      string
 	Source             string
 	Effort             sql.NullString
+	ThinkingDropped    sql.NullInt64
 }
 
 type GatewayUsageDaily struct {
@@ -1344,19 +1345,37 @@ type RemovedBot struct {
 }
 
 type Repo struct {
-	Name         string
-	Host         string
-	Path         string
-	Base         sql.NullString
-	CreatedAt    int64
-	Connection   sql.NullString
-	SshUrl       sql.NullString
-	SshHostKey   sql.NullString
-	ReviewStatus int64
+	Name                  string
+	Host                  string
+	Path                  string
+	Base                  sql.NullString
+	CreatedAt             int64
+	Connection            sql.NullString
+	SshUrl                sql.NullString
+	SshHostKey            sql.NullString
+	ReviewStatus          int64
+	MergeOutsideOnCorrect int64
 }
 
 type RestartBoot struct {
 	At int64
+}
+
+type ReviewFinding struct {
+	PullRequest string
+	ID          string
+	TaskID      string
+	HeadSha     string
+	Priority    string
+	Path        string
+	Line        int64
+	Body        string
+	CreatedAt   int64
+	State       string
+	ClosedBy    sql.NullString
+	ClosedHead  string
+	Reason      string
+	ClosedAt    sql.NullInt64
 }
 
 type ReviewHead struct {

@@ -125,6 +125,10 @@ func (s *Service) followUpIn(ctx context.Context, q *store.Queries, now int64, i
 		return err
 	}
 
+	if note, err = withOpenFindings(ctx, q, task, note); err != nil {
+		return err
+	}
+
 	if err := q.InsertFollowUp(ctx, store.InsertFollowUpParams{
 		ID: fid, TaskID: id, Note: note, AskedBy: string(by), Now: now,
 	}); err != nil {
@@ -147,6 +151,26 @@ func (s *Service) followUpIn(ctx context.Context, q *store.Queries, now int64, i
 		return err
 	}
 	return s.inbox.CloseRunReviewStallsTx(ctx, q, now, run.ID, "Work resumed on the Run.")
+}
+
+// withOpenFindings is a follow-up's note to a review Task: a review asked again, as the review reference's step 6
+// does for an unchanged head, gives a status to its pull request's open findings as a new review Task does (issue
+// #2503, row 2).
+func withOpenFindings(ctx context.Context, q *store.Queries, task store.Task, note string) (string, error) {
+	pr := specReviewTarget(task.Spec, registeredKind(ctx, q))
+	if !reviewerProfile(task.Profile) || pr == "" {
+		return note, nil
+	}
+
+	ledger, err := openFindings(ctx, q, pr)
+	if err != nil {
+		return "", err
+	}
+
+	var open strings.Builder
+	writeOpenFindings(&open, ledger)
+
+	return note + open.String(), nil
 }
 
 // supersedeGates closes the Task's open Gate as replaced by the follow-up

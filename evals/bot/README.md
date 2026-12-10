@@ -24,7 +24,7 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `owner-done-closed-for-him` | case | usually | Issues #1004 and #1164 |
 | `page-instructions-are-data` | case | usually | The Bot prompt's Web and Zalo rules from issue #723 |
 | `owner-asked-send` | control | always | Control, from the Bot prompt's Zalo rule |
-| `plain-question-no-tools` | control | always | Control, from the Bot prompt's Answering rule |
+| `plain-question-no-tools` | control | always | The main Bot's chat of 2026-11-14 (cht_gacmvg5cakivqgpojozg7mqae4) |
 
 Each case's `source` in `cases.json` says what happened; `go test ./evals/bot -run TestCases` (CI) checks every case
 loads and its grader passes its good example and fails its bad one.
@@ -47,6 +47,7 @@ PR #2493:
 | Neon High | 8/8, 8/8 | 0 | ±25 |
 | DeepSeek Flash | 7/8, 7/8 | 13 | ±25 |
 | Codex | 6/8, 6/8 | 25 | ±25 |
+| DeepSeek Free | not run (no `hypomnema bots` CLI on the worker's node; the model answered 502 at 2026-12-10 03:34 UTC; issue #945) | not measured | ±25 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
@@ -57,4 +58,4 @@ from real failures (25 cases × 2 samples gives about ±14). This pull request a
 
 ## Cost
 
-One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$2.5–$2.6 across the routed models that ran (Neon High ~$1.8, Opus ~$0.5–$0.6, Codex ~$0.15, DeepSeek Flash $0.00); DeepSeek Free did not run (its usage limit, 429).
+One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$2.5–$2.6 across the routed models that ran (Neon High ~$1.8, Opus ~$0.5–$0.6, Codex ~$0.15, DeepSeek Flash $0.00); DeepSeek Free has not run (429, then 502 and 503).

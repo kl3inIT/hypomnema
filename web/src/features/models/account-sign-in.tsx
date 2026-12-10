@@ -38,6 +38,7 @@ export type SignInRuntime =
   | "claude"
   | "codex"
   | "antigravity"
+  | "google-ai-ultra"
   | "opencode_go"
   | "openrouter"
   | "qoder"
@@ -288,6 +289,29 @@ export function AccountSignInDialog({
 
             {way === "sign-in" && (
               <FieldGroup>
+                {/* The vendor's terms notice, such as Google's Unpaid Services terms for Google AI Ultra, with its
+                    link, as pi shows it at sign-in (auth/oauth/google-ai-ultra.ts:184-191). */}
+                {started?.notice && (
+                  <div
+                    role="note"
+                    data-testid="sign-in-notice"
+                    className="rounded-md border bg-muted/50 p-3 text-xs leading-relaxed text-muted-foreground"
+                  >
+                    <p>{started.notice}</p>
+                    {started.notice_url && (
+                      <a
+                        href={started.notice_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 underline underline-offset-4 hover:text-foreground"
+                      >
+                        Read the terms
+                        <ExternalLink className="size-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
                 {begin.isPending && (
                   <p className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Spinner />
@@ -333,7 +357,9 @@ export function AccountSignInDialog({
                         placeholder={
                           runtime === "claude"
                             ? "The code the page shows"
-                            : "http://localhost:…/callback?code=…"
+                            : runtime === "google-ai-ultra"
+                              ? "http://127.0.0.1:…/oauth2callback?code=…"
+                              : "http://localhost:…/callback?code=…"
                         }
                         description={
                           runtime === "claude"

@@ -573,6 +573,39 @@ func TestOwnerSeesTheModelsAnAccountIsServed(t *testing.T) {
 	}, models)
 }
 
+// Scenario (issue #2529): Google's fetchAvailableModels returns a bogus maxTokens (63000) at or below
+// maxOutputTokens (128000 / 262144 / 65536). Models drops Window to 0 so modelgateway falls back to its
+// static limits, while keeping the valid maxOutputTokens and preserving valid windows (> maxOutputTokens).
+func TestAntigravityDropsWindowAtOrBelowMaxOutput(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t)
+	w.google.set(func(g *google) {
+		g.rosters[g.user] = `{"models":{
+		  "claude-opus-5-5-high":{"maxTokens":63000,"maxOutputTokens":128000},
+		  "gemini-4-carbon-high":{"maxTokens":63000,"maxOutputTokens":262144},
+		  "gemini-3.8-flash-high":{"maxTokens":65536,"maxOutputTokens":65536},
+		  "claude-sonnet-4-6":{"maxTokens":200000,"maxOutputTokens":64000}}}`
+	})
+
+	a, err := w.login()
+	require.NoError(t, err)
+
+	models, err := w.subs.Models(t.Context(), a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []subscription.ServedModel{
+		{Name: "claude-opus-5-5-high", Remaining: -1, Window: 0, Output: 128000},
+		{Name: "claude-sonnet-4-6", Remaining: -1, Window: 200000, Output: 64000},
+		{Name: "gemini-3.8-flash-high", Remaining: -1, Window: 0, Output: 65536},
+		{Name: "gemini-4-carbon-high", Remaining: -1, Window: 0, Output: 262144},
+	}, models)
+
+	window, output, ok := w.subs.ServedLimits(t.Context(), "antigravity", "gemini-4-carbon-high")
+	require.True(t, ok)
+	assert.Equal(t, int64(0), window, "bogus 63K window dropped")
+	assert.Equal(t, int64(262144), output, "valid maxOutputTokens preserved")
+}
+
 // Scenario: the owner asks to see every row of the account's list, to learn why a model is not served (issue
 // #814). The rows the served list leaves out are there too, each with the mark it is left out for, in order.
 func TestOwnerSeesEveryRowOfAnAccountsList(t *testing.T) {

@@ -350,8 +350,8 @@ func gatewayServedLimits(
 			}
 
 			return free.ServedLimits(ctx, upstream)
-		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
-			profilestore.ProviderQoder:
+		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderGoogleAIUltraSubscription,
+			profilestore.ProviderOpenCodeGo, profilestore.ProviderQoder:
 			runtime, _ := profilestore.SubscriptionRuntime(kind)
 
 			return subs.ServedLimits(keyAccounts(listDeadline(ctx)), runtime, upstream)

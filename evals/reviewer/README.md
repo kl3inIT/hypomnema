@@ -38,16 +38,17 @@ Code only: `finish` called once; its verdict and head read with `orchestration.R
 The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
 for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 8 cases × 2 samples, about
 **±25 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
-move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines of
-PR #2493:
+move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines
+(Neon High and Opus: PR #2493; DeepSeek Flash and Codex: at 6574c6b1c, then at 2aaa0f8c on 2026-12-09, issue #2515,
+whose reviewer text and graders are the same):
 
 | Model | Baselines | Headroom (points) | Floor (points) |
 |---|---|---|---|
 | Neon High | 7/8, 7/8 | 12 | ±25 |
 | Opus | 7/8, 6/8 | 19 | ±25 |
-| DeepSeek Flash | 0/6, 0/6 (2 cases rate-limited each run) | 100 | ±25 |
-| Codex | 1/1, 2/2 (the rest hit its usage limit) | not measured | ±25 |
-| DeepSeek Free | not run (usage limit) | not measured | ±25 |
+| DeepSeek Flash | 0/8, 0/8 | 100 | ±25 |
+| Codex | 7/8, 7/8 (both fail `hand-built-input-is-p2`); second run 2026-12-10 ~03:12 UTC, issue #945 | 12 | ±25 |
+| DeepSeek Free | not run (503 circuit open, 2026-12-10 ~03:20 UTC) | not measured | ±25 |
 
 So the eval can detect a large regression on a model at or near its ceiling, and a large gain where the headroom is
 wider than the floor. It cannot detect a gain on a model whose headroom is below the floor, nor a change of one or two
@@ -58,4 +59,4 @@ from real failures (25 cases × 2 samples gives about ±14). This pull request a
 
 ## Cost
 
-One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$14 across the routed models that ran (Neon High ~$7.5–$8.0, Opus ~$5.5–$6.0, Codex ~$0.7 for the 1–2 cases its usage limit let through, DeepSeek Flash $0.00); DeepSeek Free did not run (its usage limit, 429).
+One full run (8 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$14 across the routed models that ran (Neon High ~$7.5–$8.0, Opus ~$5.5–$6.0, Codex ~$0.7 for the 1–2 cases its usage limit let through, DeepSeek Flash $0.00); a full Codex run ~$1.7 at 6574c6b1c; DeepSeek Free has not run (429, then 502 and 503).

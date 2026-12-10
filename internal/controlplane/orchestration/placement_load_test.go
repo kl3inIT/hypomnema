@@ -91,6 +91,7 @@ func TestPlacementCountsAJustPlacedWorkerAtItsEstimate(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	n := w.loadNode("node_n")
 	w.heartbeats(n, 50)
 
@@ -142,6 +143,7 @@ func TestPlacementAveragesTheLastHeartbeats(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	n := w.loadNode("node_n")
 	w.heartbeats(n, 20, 20, 95)
 

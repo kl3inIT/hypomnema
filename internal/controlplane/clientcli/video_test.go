@@ -199,7 +199,7 @@ func TestTheVideoCommands(t *testing.T) {
 	require.NoError(t, os.WriteFile(frame, pngImage, 0o600))
 
 	out, err = w.cmd(t, "video", "generate", "a", "cat", "surfing", "--duration", "5", "--resolution", "720p",
-		"--ratio", "16:9", "--audio", "on", "--image", frame)
+		"--ratio", "16:9", "--audio", "on", "--seed", "42", "--image", frame)
 	require.NoError(t, err)
 
 	lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -215,6 +215,7 @@ func TestTheVideoCommands(t *testing.T) {
 	assert.Equal(t, "ark-key", ark.key)
 	assert.Equal(t, "ep-20261026142005-2gr72", ark.body["model"])
 	assert.Equal(t, true, ark.body["generate_audio"])
+	assert.InDelta(t, 42, ark.body["seed"], 0)
 	content, _ := ark.body["content"].([]any)
 	require.Len(t, content, 2)
 	assert.Equal(t, map[string]any{"type": "text", "text": "a cat surfing"}, content[0])

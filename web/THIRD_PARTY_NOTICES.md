@@ -80,6 +80,8 @@ Each adapted file names its source.
 - The OpenRouter, Qoder, Perplexity, Nvidia, Tencent Hunyuan and TypeSafe AI marks there are LobeHub's mono icons too
   (@lobehub/icons 6.21.0, commit 5034719d101444e1e5931831bdc1a858c9111f8a), under the same license. Each mark
   belongs to its brand.
+- ByteDance's mark there is LobeHub's colour icon (src/ByteDance/components/Color.tsx of the same release), under
+  the same license. It belongs to its brand.
 - Apache Superset's mark there is the path of Simple Icons (https://github.com/simple-icons/simple-icons,
   icons/apachesuperset.svg), CC0 1.0. Apache Superset and its logo are trademarks of The Apache Software
   Foundation.
@@ -180,6 +182,13 @@ Each adapted file names its source.
   steps (`src/components/chain-of-thought.tsx`) are adapted from AI Elements' packages/elements/src/
   chain-of-thought.tsx (https://github.com/vercel/ai-elements, Apache License 2.0, Copyright 2023 Vercel, Inc.);
   the file says what was changed.
+- The Studio's video player (`src/features/studio/studio-player.tsx`) and the first frame's drop area of its "Make a
+  video" form (`src/features/studio/generate-video.tsx`, issue #2531) are Kibo UI's video player and dropzone
+  (`src/components/kibo-ui/video-player/index.tsx`, `src/components/kibo-ui/dropzone/index.tsx`, installed with
+  `shadcn add @kibo-ui/video-player @kibo-ui/dropzone`; https://github.com/haydenbleasel/kibo, MIT, Copyright (c) 2023
+  — Present shadcnblocks, its license below as [Kibo UI](#kibo-ui)), on Mux's media-chrome (MIT, Copyright (c) 2020
+  Mux, Inc.) and react-dropzone (MIT, Copyright (c) 2018 Param Aggarwal), dependencies, not copied. The dropzone's
+  file says what was changed.
 - An MCP app's height bounds and their clamp (`src/features/mcp-apps/mcp-app-state.ts`, issue #1772) are adapted
   from LibreChat's client/src/utils/mcpApps.ts (`MIN_APP_VIEW_HEIGHT`, `MAX_APP_VIEW_HEIGHT`, `clampAppViewHeight`)
   at 7e8c879 (https://github.com/danny-avila/LibreChat, MIT, Copyright (c) 2026 LibreChat). See
@@ -220,6 +229,20 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## Kibo UI
+
+```text
+MIT License
+
+Copyright (c) 2023 — Present shadcnblocks
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ## LobeHub

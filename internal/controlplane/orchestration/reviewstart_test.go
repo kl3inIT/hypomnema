@@ -322,7 +322,8 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	require.Len(t, reviews, 1)
 
 	first := reviews[0]
-	verdict := "Verdict: incorrect\nHead: " + firstHead + "\n[P1] the retry still doubles the request."
+	verdict := "Verdict: incorrect\nHead: " + firstHead + "\n- [P1] `internal/x/retry.go:42` the retry still doubles " +
+		"the request."
 	finishVerdict(first, verdict)
 	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
 	require.Equal(t, githost.StatusFailure, statuses[firstHead])
@@ -354,6 +355,9 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	assert.Contains(t, spec, "## Earlier review (Task "+first.ID+")\n\n"+verdict)
 	assert.Contains(t, spec, "## The author's answer (Task "+author.ID+")\n\nFixed the doubled retry and added its test.")
 	assert.Contains(t, spec, "## Reviewed head\nTask "+first.ID+" gave the verdict incorrect at head "+firstHead)
+	assert.Regexp(t, "## Open findings\n(?s:.*)\n- `[0-9a-f]{8}` P1 `internal/x/retry.go:42`, found at `"+
+		firstHead[:12]+"`: \\[P1\\] `internal/x/retry.go:42` the retry still doubles the request.\n", spec,
+		"the second round's reviewer gets the open finding with its id (issue #2503)")
 	assert.Equal(t, "medium", reviews[1].Effort)
 
 	finishVerdict(reviews[1], "Verdict: correct\nHead: "+secondHead+"\nEvidence: test-verified")

@@ -281,14 +281,9 @@ func reposList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				bot = cmp.Or(bots[id], id)
 			}
 
-			reviewStatus := "off"
-			if r.ReviewStatus {
-				reviewStatus = "on"
-			}
-
-			e.printf("%s\t%s\t%s\t%s\t%s\tbot: %s\treview status: %s\n", r.Name,
+			e.printf("%s\t%s\t%s\t%s\t%s\tbot: %s\treview status: %s\tmerge outside on correct: %s\n", r.Name,
 				githost.Repo{Host: r.Host, Path: r.Path}.String(), val(r.Base), val(r.Connection), val(r.SshUrl),
-				bot, reviewStatus)
+				bot, onOff(r.ReviewStatus), onOff(r.MergeOutsideOnCorrect))
 		}
 	})
 }
@@ -317,9 +312,14 @@ func reposAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
+	mergeOutside, err := optionalOnOff(fs, "merge-outside-on-correct")
+	if err != nil {
+		return err
+	}
+
 	resp, err := e.api.PutRepoWithResponse(ctx, name, openapi.NewRepo{
 		Repo: repo, Base: optional(fs, "base"), Connection: optional(fs, "connection"), SshUrl: optional(fs, "ssh-url"),
-		SshHostKey: hostKey, ReviewStatus: reviewStatus,
+		SshHostKey: hostKey, ReviewStatus: reviewStatus, MergeOutsideOnCorrect: mergeOutside,
 	})
 	if err != nil {
 		return fmt.Errorf("registering repository %s: %w", name, err)
@@ -404,6 +404,7 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	body := openapi.NewRepo{
 		Repo: githost.Repo{Host: r.Host, Path: r.Path}.String(), Base: r.Base, Connection: r.Connection,
 		SshUrl: r.SshUrl, SshHostKey: r.SshHostKey, ReviewStatus: new(r.ReviewStatus),
+		MergeOutsideOnCorrect: new(r.MergeOutsideOnCorrect),
 	}
 
 	var flagErr error
@@ -419,15 +420,19 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			if body.SshUrl = optional(fs, "ssh-url"); body.SshUrl == nil {
 				body.SshHostKey = nil
 			}
-		case "review-status":
-			v := str(fs, "review-status")
-			if v != "on" && v != "off" {
-				flagErr = errors.New("--review-status takes on or off")
+		case "review-status", "merge-outside-on-correct":
+			v, err := optionalOnOff(fs, f.Name)
+			if err != nil || v == nil {
+				flagErr = fmt.Errorf("--%s takes on or off", f.Name)
 
 				return
 			}
 
-			body.ReviewStatus = new(v == "on")
+			if f.Name == "review-status" {
+				body.ReviewStatus = v
+			} else {
+				body.MergeOutsideOnCorrect = v
+			}
 		}
 	})
 
@@ -458,15 +463,19 @@ func reposSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			over = "over SSH from " + *changed.SshUrl
 		}
 
-		reviewStatus := "off"
-		if changed.ReviewStatus {
-			reviewStatus = "on"
-		}
-
-		e.printf("repository %s is %s, cloned %s, review status %s\n", changed.Name,
-			githost.Repo{Host: changed.Host, Path: changed.Path}.String(), over, reviewStatus)
+		e.printf("repository %s is %s, cloned %s, review status %s, merge outside on correct %s\n", changed.Name,
+			githost.Repo{Host: changed.Host, Path: changed.Path}.String(), over, onOff(changed.ReviewStatus),
+			onOff(changed.MergeOutsideOnCorrect))
 		printHostKeys(e, changed.SshHostKey)
 	})
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+
+	return "off"
 }
 
 func optionalOnOff(fs *flag.FlagSet, name string) (*bool, error) {
@@ -594,6 +603,9 @@ func reposCommands() []command {
 					"prints them, in a file or - for standard input; check the fingerprints it prints")
 				fs.String("review-status", "", "on or off: post the review commit status on pull or merge requests "+
 					"(default: on for GitHub, off for GitLab)")
+				fs.String("merge-outside-on-correct", "", "on or off: turn the host's auto-merge on for a pull "+
+					"request no worker made once its current head is reviewed correct, when the repository requires "+
+					"checks and it is not a draft; a new push turns it off (default: off)")
 				jsonFlag(fs)
 			},
 			run: reposAdd,
@@ -608,6 +620,9 @@ func reposCommands() []command {
 				fs.String("ssh-host-key-file", "", "the SSH host's keys as `ssh-keyscan -p <port> <host>` prints them, "+
 					"in a file or - for standard input; check the fingerprints it prints")
 				fs.String("review-status", "", "on or off: post the review commit status on pull or merge requests")
+				fs.String("merge-outside-on-correct", "", "on or off: turn the host's auto-merge on for a pull "+
+					"request no worker made once its current head is reviewed correct, when the repository requires "+
+					"checks and it is not a draft; a new push turns it off")
 				jsonFlag(fs)
 			},
 			run: reposSet,

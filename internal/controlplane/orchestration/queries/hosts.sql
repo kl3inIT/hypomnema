@@ -18,11 +18,16 @@ SELECT count(*) FROM runs WHERE status = 'open' AND repo IS NOT NULL AND repo_ho
 SELECT count(*) FROM repos WHERE host = @host;
 
 -- name: UpsertRepo :exec
-INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, review_status, created_at)
-VALUES (@name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @now)
+INSERT INTO repos (
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+)
+VALUES (
+    @name, @host, @path, @base, @connection, @ssh_url, @ssh_host_key, @review_status, @merge_outside_on_correct, @now
+)
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
-    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status;
+    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
+    merge_outside_on_correct = excluded.merge_outside_on_correct;
 
 -- name: GetRepo :one
 SELECT * FROM repos WHERE name = @name;
@@ -189,6 +194,12 @@ WHERE host = @host AND path = @path AND ssh_url IS NOT NULL ORDER BY name LIMIT 
 -- When several names register one repository, any name with review_status off disables posting (fail closed, issue #2284).
 SELECT review_status FROM repos
 WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY review_status ASC, name ASC LIMIT 1;
+
+-- name: MergeOutsideOfRepo :one
+-- Whether the control plane turns the host's auto-merge on for a pull request no worker made once its current head is
+-- reviewed correct (issue #2510). As ReviewStatusOfRepo, any name of the repository with it off turns it off.
+SELECT merge_outside_on_correct FROM repos
+WHERE host = @host AND path = @path COLLATE NOCASE ORDER BY merge_outside_on_correct ASC, name ASC LIMIT 1;
 
 -- name: SSHOfDispatch :one
 -- The SSH address and host keys of the repository a Dispatch's Run works on, when it is registered with an

@@ -3545,6 +3545,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayTaskUsageList" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/usage/tokens:
+    get:
+      operationId: GetGatewayTokenAccounting
+      summary: >-
+        Tokens by billing class per role and per Bot, and the size of the first request of each new Dispatch and
+        chat; only the owner
+      description: >-
+        Read from the requests themselves, kept 31 days. A class is counted once: input is the prompt less what was
+        read from or written to the cache. Rows a worker's node reported (the native agy worker, issue #2118) count
+        in the classes as reported; they carry no first request, so such a Dispatch is counted as unmeasured. A first
+        request is the first answered gateway request of a new Dispatch (no follow-up, handoff or recovery, a Task
+        that continues none) on the Dispatch's own model, or of a Bot chat created in the period, that carries at
+        least 1,000 prompt tokens, which leaves out omp's short auxiliary calls (issue #2497).
+      parameters:
+        - name: period
+          in: query
+          required: true
+          schema: { type: string, enum: ["24h", "7d", "30d"] }
+      responses:
+        "200":
+          description: The token accounting.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GatewayTokenAccounting" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/breakers:
     get:
       operationId: ListGatewayBreakers
@@ -8578,9 +8603,11 @@ components:
           type: integer
           format: int64
           description: >-
-            The most memory the worker's scope held at once over its run, from its cgroup's memory.peak, read by its
-            node as it ended (issue #2287). Absent when the node could not read it (no scope of its own, macOS,
-            Windows, a kernel before 5.19), for a node before it, and while the worker runs.
+            Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon +
+            unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final
+            read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup
+            memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS,
+            Windows), for a node before #2287, and while the worker runs.
         cpu_usec:
           type: integer
           format: int64
@@ -9488,7 +9515,7 @@ components:
           items: { $ref: "#/components/schemas/VideoProviderLink" }
     VideoProviderLink:
       type: object
-      required: [provider, "on", state, model, default_model, keys]
+      required: [provider, "on", state, model, default_model, keys, capabilities]
       properties:
         provider: { $ref: "#/components/schemas/VideoProvider" }
         "on":
@@ -9509,6 +9536,46 @@ components:
           type: array
           description: Its keys, in the order a request asks them now.
           items: { $ref: "#/components/schemas/VideoKey" }
+        capabilities: { $ref: "#/components/schemas/VideoModelCapabilities" }
+    VideoModelCapabilities:
+      type: object
+      description: >-
+        What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model
+        the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+      required: [name, known, resolutions, ratios, frame_ratios, min_duration, max_duration, audio, seed, first_frame,
+        prices]
+      properties:
+        name: { type: string, description: "The model's name for people, such as Seedance 2.5; the model when unknown." }
+        known: { type: boolean }
+        resolutions:
+          type: array
+          items: { $ref: "#/components/schemas/VideoResolution" }
+        ratios:
+          type: array
+          items: { $ref: "#/components/schemas/VideoRatio" }
+        frame_ratios:
+          type: array
+          description: >-
+            The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only
+            adaptive.
+          items: { $ref: "#/components/schemas/VideoRatio" }
+        min_duration: { type: integer }
+        max_duration: { type: integer }
+        audio: { type: boolean, description: Whether it makes a sound track. }
+        seed: { type: boolean, description: Whether it takes a seed. }
+        first_frame: { type: boolean, description: Whether it starts from an image. }
+        prices:
+          type: array
+          description: >-
+            Dollars a million output tokens cost at each resolution, where the price is known; a second of video is
+            width × height × 24 / 1024 tokens.
+          items: { $ref: "#/components/schemas/VideoPrice" }
+    VideoPrice:
+      type: object
+      required: [resolution, usd_per_million_tokens]
+      properties:
+        resolution: { $ref: "#/components/schemas/VideoResolution" }
+        usd_per_million_tokens: { type: number, format: double }
     VideoKey:
       type: object
       required: [name]
@@ -9584,6 +9651,12 @@ components:
         resolution: { $ref: "#/components/schemas/VideoResolution" }
         ratio: { $ref: "#/components/schemas/VideoRatio" }
         audio: { type: boolean, description: Whether it has a sound track; the model's default when left out. }
+        seed:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 2147483647
+          description: The same seed and request make the same video; a random one when left out.
         images:
           type: array
           maxItems: 9
@@ -9623,8 +9696,13 @@ components:
           description: Why it failed; while it is open, why the last poll failed.
         poll_failures: { type: integer, description: The polls that failed in a row; at 20 it fails. }
         expires_at: { type: string, format: date-time, description: When the provider gives it up. }
-        seed: { type: integer, format: int64 }
+        requested_seed: { type: integer, format: int64, description: The seed asked for; absent for a random one. }
+        seed: { type: integer, format: int64, description: The seed the provider made it with. }
         completion_tokens: { type: integer, format: int64, description: What the provider billed. }
+        cost_usd:
+          type: number
+          format: double
+          description: What the tokens billed cost in dollars, where the model's price is known.
         video_seconds: { type: integer, description: The video's length, as the provider made it. }
         video_resolution: { type: string }
         video_ratio: { type: string }
@@ -11916,7 +11994,7 @@ components:
             connected again keeps its own.
     Repo:
       type: object
-      required: [name, host, path, review_status, created_at]
+      required: [name, host, path, review_status, merge_outside_on_correct, created_at]
       properties:
         name: { type: string }
         host: { type: string }
@@ -11943,6 +12021,12 @@ components:
             Whether the control plane posts its review commit status on pull or merge requests of this repository
             (issue #2265). Defaults to true on GitHub and false on GitLab; off still runs reviews and records their
             verdicts.
+        merge_outside_on_correct:
+          type: boolean
+          description: >-
+            Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
+            of its current head is correct (issue #2510), when the repository requires checks and the pull request is
+            not a draft. A new push turns it off until the new head is reviewed correct. Defaults to false.
         bot:
           type: string
           description: >-
@@ -12040,6 +12124,12 @@ components:
           description: >-
             Whether the control plane posts its review commit status on pull or merge requests of this repository
             (issue #2265). Absent: a new repository defaults to true on GitHub and false on GitLab; an existing
+            repository on the same host keeps its setting.
+        merge_outside_on_correct:
+          type: boolean
+          description: >-
+            Whether the control plane turns the host's auto-merge on for a pull request no worker made once the review
+            of its current head is correct (issue #2510). Absent: a new repository defaults to false; an existing
             repository on the same host keeps its setting.
     NodeList:
       type: object
@@ -12239,6 +12329,10 @@ components:
             A take's state, the state of a video's latest revision, or a generated video's (queued, running,
             succeeded, failed).
         model: { type: string, description: "A generated video's model: a model's name or an Ark endpoint id." }
+        tokens:
+          type: integer
+          format: int64
+          description: The tokens a generated video's provider billed, once it ended.
         error: { type: string, description: Why a generated video failed. }
         take: { type: string, description: A video's take. }
         source:
@@ -12863,7 +12957,7 @@ components:
       required: [id, runtime]
       properties:
         id: { type: string }
-        runtime: { type: string, description: "The account's runtime: claude, codex, antigravity, opencode_go…" }
+        runtime: { type: string, description: "The account's runtime: claude, codex, antigravity, google-ai-ultra, opencode_go…" }
     GatewayKeyList:
       type: object
       required: [data, live_worker_keys]
@@ -13158,7 +13252,7 @@ components:
           description: The model's or the key's name, or the account's label; empty for an account since removed.
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
+          description: An account's runtime (claude, codex, antigravity, google-ai-ultra, opencode_go, openrouter, qoder).
         base:
           type: string
           description: >-
@@ -13186,7 +13280,7 @@ components:
         account_label: { type: string }
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity).
+          description: An account's runtime (claude, codex, antigravity, google-ai-ultra).
         requests: { type: integer, format: int64 }
         ok: { type: integer, format: int64 }
         failed: { type: integer, format: int64 }
@@ -13487,6 +13581,87 @@ components:
         has_more:
           type: boolean
           description: Older Dispatches or chats of the period follow.
+    GatewayTokenClasses:
+      type: object
+      description: >-
+        A group's tokens by billing class, each priced apart (issue #2518). prompt = input + cache_read +
+        cache_write_5m + cache_write_1h.
+      required: [requests, reported, estimated, input, cache_write_5m, cache_write_1h, cache_read, output, reasoning,
+                 cost_micros, unpriced]
+      properties:
+        requests: { type: integer, format: int64, description: Requests with tokens. }
+        reported:
+          type: integer
+          format: int64
+          description: Of those, the turns a worker's node reported (the native agy worker), not gateway requests.
+        estimated:
+          type: integer
+          format: int64
+          description: Of those, the requests whose provider reported no tokens, counted from their size.
+        input: { type: integer, format: int64, description: Input tokens neither read from nor written to the cache. }
+        cache_write_5m: { type: integer, format: int64 }
+        cache_write_1h: { type: integer, format: int64 }
+        cache_read: { type: integer, format: int64 }
+        output: { type: integer, format: int64, description: "Output tokens, reasoning included." }
+        reasoning: { type: integer, format: int64, description: The part of output the model reasoned with. }
+        cost_micros: { type: integer, format: int64, description: The recorded cost at the vendor's API price. }
+        unpriced: { type: integer, format: int64, description: Requests the price book had no price for. }
+    GatewayRoleTokens:
+      allOf:
+        - $ref: "#/components/schemas/GatewayTokenClasses"
+        - type: object
+          required: [role, runtime, model]
+          properties:
+            role: { type: string, description: The Task's profile. }
+            runtime: { type: string }
+            model: { type: string, description: The model the requests named. }
+    GatewayBotTokens:
+      allOf:
+        - $ref: "#/components/schemas/GatewayTokenClasses"
+        - type: object
+          required: [bot_id, bot, model]
+          properties:
+            bot_id: { type: string }
+            bot: { type: string, description: The Bot's name; empty for a Bot no longer kept. }
+            model: { type: string }
+    GatewayFirstRequests:
+      type: object
+      description: >-
+        Prompt tokens of the first request of the new Dispatches of a role, runtime and model, or of the new chats of
+        a Bot and model. prompt includes the tokens read from and written to the cache. The percentiles are over the
+        measured ones; unmeasured counts those with no such request (none sent yet, or only a node's reports).
+      required: [model, measured, unmeasured, median, p25, p75, median_cache_read, median_cache_write]
+      properties:
+        role: { type: string }
+        runtime: { type: string }
+        bot_id: { type: string }
+        bot: { type: string }
+        model: { type: string }
+        measured: { type: integer }
+        unmeasured: { type: integer }
+        median: { type: integer, format: int64 }
+        p25: { type: integer, format: int64 }
+        p75: { type: integer, format: int64 }
+        median_cache_read: { type: integer, format: int64 }
+        median_cache_write: { type: integer, format: int64 }
+    GatewayTokenAccounting:
+      type: object
+      required: [since, until, roles, bots, first_requests_workers, first_requests_bots]
+      properties:
+        since: { type: string, format: date-time }
+        until: { type: string, format: date-time }
+        roles:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayRoleTokens" }
+        bots:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayBotTokens" }
+        first_requests_workers:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayFirstRequests" }
+        first_requests_bots:
+          type: array
+          items: { $ref: "#/components/schemas/GatewayFirstRequests" }
     GatewayBreaker:
       type: object
       required: [provider, model, state, failures, cycles, retry_after_seconds]
@@ -13574,7 +13749,7 @@ components:
       properties:
         runtime:
           type: string
-          enum: [claude, codex, antigravity]
+          enum: [claude, codex, antigravity, google-ai-ultra]
           description: The kind of subscription.
         label:
           type: string
@@ -13595,6 +13770,12 @@ components:
         user_code:
           type: string
           description: The code the owner enters on the page the link opens, for a sign-in that does not paste.
+        notice:
+          type: string
+          description: Vendor terms or usage notice shown to the owner before signing in (e.g. Google Unpaid Services Terms).
+        notice_url:
+          type: string
+          description: Link to the vendor terms referenced by notice.
         expires_in_seconds: { type: integer }
     AccountSignInCallback:
       type: object
@@ -13769,11 +13950,12 @@ components:
         Where a value comes from; codex is the window Codex itself gives a Codex
         subscription's model, antigravity the window or largest output
         CLIProxyAPI's registry gives an Antigravity subscription's model,
+        google_ai_ultra the fixed catalog for Google AI Ultra,
         opencode_go the one OpenCode's model list gives an OpenCode Go or
         OpenCode Free model, qoder
         the one a Qoder account's model list gives, else 9router-go's table of
         Qoder's models.
-      enum: [set, models_dev, codex, antigravity, opencode_go, qoder, unknown]
+      enum: [set, models_dev, codex, antigravity, google_ai_ultra, opencode_go, qoder, unknown]
     GatewayModelInputKind:
       type: string
       enum: [text, image]
@@ -15024,6 +15206,7 @@ components:
             - claude_subscription
             - codex_subscription
             - antigravity_subscription
+            - google_ai_ultra_subscription
             - opencode_go
             - opencode_free
             - openrouter

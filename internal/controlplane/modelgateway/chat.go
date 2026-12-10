@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
@@ -104,6 +105,7 @@ var chatAdapters = map[string]chatAdapter{
 	"anthropic_compatible":     anthropicCompatible{},
 	"codex_subscription":       codexSubscription{},
 	"antigravity_subscription": antigravitySubscription{},
+	googleAIUltraKind:          googleAIUltraSubscription{},
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeFreeKind:           openCodeFree{},
@@ -238,6 +240,8 @@ type chatRequest struct {
 	stream bool
 	// wantsUsage says the client asked for the usage frame of a stream.
 	wantsUsage bool
+	// betas is the client's anthropic-beta header, which a Claude target forwards (issue #2528).
+	betas string
 }
 
 func parseChatRequest(raw []byte) (chatRequest, error) {
@@ -271,9 +275,14 @@ func parseChatRequest(raw []byte) (chatRequest, error) {
 }
 
 // forUpstream returns the body to send: the client's, with the provider's
-// name for the model and, for a stream, a request for its usage.
+// name for the model and, for a stream, a request for its usage. Claude's
+// signed reasoning is left out: this model is another vendor's (issue #2528).
 func (r chatRequest) forUpstream(model string) ([]byte, error) {
 	fields := maps.Clone(r.fields)
+
+	if messages, changed := claude.WithoutClaudeReasoning(fields["messages"]); changed {
+		fields["messages"] = messages
+	}
 
 	name, err := json.Marshal(model)
 	if err != nil {
@@ -422,6 +431,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	req.betas = strings.Join(r.Header.Values("Anthropic-Beta"), ",")
 
 	if !key.Allows(req.model) {
 		writeError(w, http.StatusForbidden, typePermission, "model_not_allowed",

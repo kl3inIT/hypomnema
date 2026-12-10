@@ -218,7 +218,7 @@ func (q *Queries) GetIntegrationClient(ctx context.Context, integration string) 
 }
 
 const getRepo = `-- name: GetRepo :one
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status FROM repos WHERE name = ?1
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct FROM repos WHERE name = ?1
 `
 
 func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
@@ -234,6 +234,7 @@ func (q *Queries) GetRepo(ctx context.Context, name string) (Repo, error) {
 		&i.SshUrl,
 		&i.SshHostKey,
 		&i.ReviewStatus,
+		&i.MergeOutsideOnCorrect,
 	)
 	return i, err
 }
@@ -550,7 +551,7 @@ func (q *Queries) ListIntegrationClientsBySecret(ctx context.Context, secret str
 }
 
 const listRepos = `-- name: ListRepos :many
-SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status FROM repos ORDER BY name
+SELECT name, host, path, base, created_at, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct FROM repos ORDER BY name
 `
 
 func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
@@ -572,6 +573,7 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 			&i.SshUrl,
 			&i.SshHostKey,
 			&i.ReviewStatus,
+			&i.MergeOutsideOnCorrect,
 		); err != nil {
 			return nil, err
 		}
@@ -745,6 +747,25 @@ func (q *Queries) ListWorkerConnections(ctx context.Context) ([]ListWorkerConnec
 		return nil, err
 	}
 	return items, nil
+}
+
+const mergeOutsideOfRepo = `-- name: MergeOutsideOfRepo :one
+SELECT merge_outside_on_correct FROM repos
+WHERE host = ?1 AND path = ?2 COLLATE NOCASE ORDER BY merge_outside_on_correct ASC, name ASC LIMIT 1
+`
+
+type MergeOutsideOfRepoParams struct {
+	Host string
+	Path string
+}
+
+// Whether the control plane turns the host's auto-merge on for a pull request no worker made once its current head is
+// reviewed correct (issue #2510). As ReviewStatusOfRepo, any name of the repository with it off turns it off.
+func (q *Queries) MergeOutsideOfRepo(ctx context.Context, arg MergeOutsideOfRepoParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, mergeOutsideOfRepo, arg.Host, arg.Path)
+	var merge_outside_on_correct int64
+	err := row.Scan(&merge_outside_on_correct)
+	return merge_outside_on_correct, err
 }
 
 const reviewStatusOfRepo = `-- name: ReviewStatusOfRepo :one
@@ -1190,23 +1211,29 @@ func (q *Queries) UpsertIntegrationClient(ctx context.Context, arg UpsertIntegra
 }
 
 const upsertRepo = `-- name: UpsertRepo :exec
-INSERT INTO repos (name, host, path, base, connection, ssh_url, ssh_host_key, review_status, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO repos (
+    name, host, path, base, connection, ssh_url, ssh_host_key, review_status, merge_outside_on_correct, created_at
+)
+VALUES (
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+)
 ON CONFLICT (name) DO UPDATE
 SET host = excluded.host, path = excluded.path, base = excluded.base, connection = excluded.connection,
-    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status
+    ssh_url = excluded.ssh_url, ssh_host_key = excluded.ssh_host_key, review_status = excluded.review_status,
+    merge_outside_on_correct = excluded.merge_outside_on_correct
 `
 
 type UpsertRepoParams struct {
-	Name         string
-	Host         string
-	Path         string
-	Base         sql.NullString
-	Connection   sql.NullString
-	SshUrl       sql.NullString
-	SshHostKey   sql.NullString
-	ReviewStatus int64
-	Now          int64
+	Name                  string
+	Host                  string
+	Path                  string
+	Base                  sql.NullString
+	Connection            sql.NullString
+	SshUrl                sql.NullString
+	SshHostKey            sql.NullString
+	ReviewStatus          int64
+	MergeOutsideOnCorrect int64
+	Now                   int64
 }
 
 func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
@@ -1219,6 +1246,7 @@ func (q *Queries) UpsertRepo(ctx context.Context, arg UpsertRepoParams) error {
 		arg.SshUrl,
 		arg.SshHostKey,
 		arg.ReviewStatus,
+		arg.MergeOutsideOnCorrect,
 		arg.Now,
 	)
 	return err

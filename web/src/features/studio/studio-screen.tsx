@@ -1,5 +1,15 @@
 import { Link } from "@tanstack/react-router"
-import { Clapperboard, Film, Globe, Search, Smartphone, Sparkles } from "lucide-react"
+import {
+  CircleAlert,
+  Clapperboard,
+  Film,
+  Globe,
+  LayoutGrid,
+  Rows3,
+  Search,
+  Smartphone,
+  Sparkles,
+} from "lucide-react"
 import { useDeferredValue, useState } from "react"
 
 import type { StudioItem } from "@/api/generated/types.gen"
@@ -7,6 +17,14 @@ import { PageHeader, PageHeading } from "@/components/page-header"
 import { TableSkeleton } from "@/components/screen-skeleton"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -19,9 +37,12 @@ import {
 } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clock, sourceName } from "@/features/takes/take-state"
+import { errorText } from "@/lib/server-error"
 import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
+import { plain, tokenCount } from "./generate-state"
+import { GenerateVideo } from "./generate-video"
 import {
   filming,
   groupNames,
@@ -52,7 +73,8 @@ function readLayout(): Layout {
 // Repositories page's, ../settings/repositories-screen.tsx) and a search of titles and Bots, all made by the server
 // before it cuts a page (GET /studio/items), as Cap's My Caps pages its caps (caps-page-data.tsx; layout learned,
 // nothing copied). A card shows the first frame, the kind and the state, the length, the Bot and when; a take
-// filmed now shows a red dot in its place. A card opens the take or the video on its own page.
+// filmed now shows a red dot in its place. A card opens the take or the video on its own page. On the kind Generated,
+// "Make a video" opens the form that asks for one from a prompt (issue #2505); it shows here as queued at once.
 export function StudioScreen() {
   const [kind, setKind] = useState<Kind | undefined>()
   const [group, setGroup] = useState<Group | undefined>()
@@ -62,6 +84,7 @@ export function StudioScreen() {
   const [layout, setLayout] = useState<Layout>(readLayout)
   const items = studio.data?.pages.flatMap((p) => p.data) ?? []
   const filtered = kind !== undefined || group !== undefined || q !== ""
+  const [making, setMaking] = useState(false)
 
   function choose(next: Layout) {
     setLayout(next)
@@ -83,20 +106,28 @@ export function StudioScreen() {
           description="What agents filmed of the phone or the browser, the videos made of it, and the videos generated from a prompt. Open a take to make a video; open a video to review it."
           className="mb-4"
         >
-          <fieldset className="m-0 inline-flex gap-0.5 rounded-lg border border-solid bg-muted p-0.5">
-            <legend className="sr-only">Layout</legend>
-            {(["grid", "table"] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={layout === l}
-                onClick={() => choose(l)}
-                className="rounded-md px-2.5 py-1 text-xs text-muted-foreground capitalize aria-pressed:bg-foreground/9 aria-pressed:text-foreground"
-              >
-                {l}
-              </button>
-            ))}
-          </fieldset>
+          {kind === "generated" && (
+            <Button size="sm" onClick={() => setMaking(true)}>
+              <Sparkles />
+              Make a video
+            </Button>
+          )}
+          <ToggleGroup
+            aria-label="Layout"
+            value={[layout]}
+            onValueChange={(next: string[]) => next[0] && choose(next[0] as Layout)}
+            variant="outline"
+            size="sm"
+          >
+            <ToggleGroupItem value="grid">
+              <LayoutGrid />
+              Grid
+            </ToggleGroupItem>
+            <ToggleGroupItem value="table">
+              <Rows3 />
+              Table
+            </ToggleGroupItem>
+          </ToggleGroup>
         </PageHeading>
         <div className="mb-4 flex flex-col gap-3">
           <InputGroup>
@@ -147,19 +178,61 @@ export function StudioScreen() {
           </div>
         </div>
         {studio.error ? (
-          <p className="py-10 text-center text-sm text-destructive">
-            The Studio could not be read.
-          </p>
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <CircleAlert />
+              </EmptyMedia>
+              <EmptyTitle>The Studio could not be read</EmptyTitle>
+              <EmptyDescription>{errorText(studio.error)}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : studio.isPending ? (
           <TableSkeleton rows={5} columns={6} />
         ) : items.length === 0 ? (
-          <p className="mx-auto max-w-sm py-16 text-center text-sm text-muted-foreground">
-            {kind === "generated" && group === undefined && q === ""
-              ? "No generated videos yet. When a Bot, or hypomnema video generate, asks for a video made from a prompt, it shows here while it is made."
-              : filtered
-                ? "Nothing matches."
-                : "Nothing yet. When an agent films the phone or a page of the browser with its video tools, the take shows here."}
-          </p>
+          kind === "generated" && group === undefined && q === "" ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Sparkles />
+                </EmptyMedia>
+                <EmptyTitle>No generated videos yet</EmptyTitle>
+                <EmptyDescription>
+                  Make one from a prompt here; when a Bot, or hypomnema video generate, asks for
+                  one, it shows here too while it is made.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button onClick={() => setMaking(true)}>
+                  <Sparkles />
+                  Make a video
+                </Button>
+              </EmptyContent>
+            </Empty>
+          ) : filtered ? (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Search />
+                </EmptyMedia>
+                <EmptyTitle>Nothing matches</EmptyTitle>
+                <EmptyDescription>Change the search, the kind or the state.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <Empty>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Clapperboard />
+                </EmptyMedia>
+                <EmptyTitle>Nothing yet</EmptyTitle>
+                <EmptyDescription>
+                  When an agent films the phone or a page of the browser with its video tools, the
+                  take shows here.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )
         ) : layout === "table" ? (
           <StudioTable items={items} />
         ) : (
@@ -182,6 +255,7 @@ export function StudioScreen() {
           </div>
         )}
       </div>
+      <GenerateVideo open={making} onOpenChange={setMaking} />
     </main>
   )
 }
@@ -332,13 +406,16 @@ function StudioCard({ item }: { item: StudioItem }) {
         </div>
         {item.error && (
           <p className="line-clamp-2 text-xs break-words text-destructive" title={item.error}>
-            {item.error}
+            {plain(item.error)?.title ?? item.error}
           </p>
         )}
         {item.model && (
           <p className="truncate text-xs text-muted-foreground" title={item.model}>
             {item.model}
           </p>
+        )}
+        {item.tokens !== undefined && (
+          <p className="truncate text-xs text-muted-foreground">{tokenCount(item.tokens)} tokens</p>
         )}
         <p className="truncate text-xs text-muted-foreground">
           {item.bot} · {since(item.created_at)}
@@ -377,7 +454,7 @@ function StudioTable({ items }: { items: StudioItem[] }) {
                     className="mt-0.5 max-w-64 truncate text-xs text-destructive"
                     title={item.error}
                   >
-                    {item.error}
+                    {plain(item.error)?.title ?? item.error}
                   </p>
                 )}
               </TableCell>

@@ -76,11 +76,13 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   holder process for adopted workers) reads `memory.events` (`oom_kill`). Any `oom_kill` in the scope marks the
   Dispatch `worker_error` (`oom_killed`) even if the worker exited 0. Adopted workers from an older daemon are moved
   into a scope using freeze-and-list (`cgroup.freeze`) so forked children cannot escape.
-- **What a worker used (issue #2287).** At the worker's exit, once its tree is drained, the shim in its own scope
-  reads `memory.peak` and `cpu.stat` (`usage_usec`, `user_usec`, `system_usec`) into its exit record; the node sends
-  them with the end report (`finished`, `exited`, `stopped`) and the Dispatch stores them. The peak includes the shim
-  itself. A value that cannot be read (no scope, macOS, Windows, `memory.peak` before Linux 5.19) stays NULL: the
-  5.15 nodes record CPU time only.
+- **What a worker used (issue #2287).** While a worker runs in its own scope, the shim samples its cgroup v2
+  `memory.stat` non-cache working-set (`inactive_anon + active_anon + unevictable`, matching `SliceUsage`, excluding
+  reclaimable page cache) every 1 s (plus an initial read at start and a final read after draining the worker's tree)
+  and reads `cpu.stat` (`usage_usec`, `user_usec`, `system_usec`) into its exit record; the node sends them with the
+  end report (`finished`, `exited`, `stopped`) and the Dispatch stores them. The peak includes the shim itself and
+  works on every cgroup v2 kernel including Linux 5.15. A value that cannot be read (no scope, macOS, Windows) stays
+  NULL.
 - **What the workers use now (issue #2287 part 5).** Each heartbeat with stats adds the workers' slice's non-cache
   memory (`memory.stat`: `inactive_anon + active_anon + unevictable`, matching Koordinator's `MemoryStatRaw.Usage` and
   host `Total − Available`) and its `cpu.stat` `usage_usec` since the heartbeat before, as a share of all CPUs
