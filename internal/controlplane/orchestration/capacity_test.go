@@ -48,6 +48,16 @@ func (w *world) light() {
 	require.NoError(w.t, err)
 }
 
+// building gives implementer an explicit 1 CPU / 3 GiB YAML request for capacity-fit scenarios
+// whose math expects a fixed building-worker size without VPA history.
+func (w *world) building() {
+	w.t.Helper()
+
+	_, _, err := w.s.Profiles().ApplyProfile(w.t.Context(), "", "name: implementer\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway}\nrequests: {cpu: 1, memory: 3Gi}\n")
+	require.NoError(w.t, err)
+}
+
 // botRun is a Run a Bot's pi made, with n Tasks of the implementer profile,
 // their specs prefix-a, prefix-b and so on.
 func botRun(w *world, bot Bot, prefix string, n int) []Task {
@@ -106,6 +116,7 @@ func TestANodeTakesWhatFitsItsAllocatable(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	w.light()
 	n := w.sized("node_fit", 4, 8*gib)
 
@@ -116,13 +127,13 @@ func TestANodeTakesWhatFitsItsAllocatable(t *testing.T) {
 
 	got := w.nodeNow(n.ID)
 	assert.Equal(t, Resources{CPUMillis: 4000, MemoryBytes: 7 * gib}, got.Allocatable)
-	assert.Equal(t, Resources{CPUMillis: 2 * DefaultCPURequestMillis, MemoryBytes: 2 * DefaultMemoryRequest},
+	assert.Equal(t, Resources{CPUMillis: 2 * 1000, MemoryBytes: 2 * 3 * gib},
 		got.Requested)
 	assert.Equal(t, 0, got.MaxDispatches, "no cap")
 
 	light := w.tasks(NewTask{Ref: "l", Profile: "light", Spec: "l"})[0]
 	assert.Equal(t, map[string]string{"l": n.ID}, w.placed(w.schedule().Created), "6.5 GiB of 7 fit")
-	assert.Equal(t, int64(2*DefaultMemoryRequest+512<<20), w.nodeNow(n.ID).Requested.MemoryBytes)
+	assert.Equal(t, 2*3*gib+512<<20, w.nodeNow(n.ID).Requested.MemoryBytes)
 	assert.Empty(t, w.task(light.ID).WaitingReason)
 
 	w.advance(UnplaceableAfter)
@@ -138,6 +149,7 @@ func TestARequestLargerThanEveryNodeWaitsAndIsEscalated(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	w.light()
 	elitex := w.sized("elitex", 1, 3891*gib/1024)
 	stc := w.sized("stc-hy-app", 24, 31*gib+gib*4/10)
@@ -221,6 +233,7 @@ func TestAReserveShrinksAllocatable(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	ctx := t.Context()
 	n := w.sized("node_reserved", 8, 8*gib)
 
@@ -316,12 +329,13 @@ func TestADispatchKeepsItsRequest(t *testing.T) {
 		"model: {provider: model-gateway}\nrequests: {cpu: 2, memory: 6Gi}\n")
 	require.NoError(t, err)
 
-	assert.Equal(t, Resources{CPUMillis: DefaultCPURequestMillis, MemoryBytes: DefaultMemoryRequest},
+	assert.Equal(t, Resources{CPUMillis: VPAMinCPUMillis, MemoryBytes: VPAMinMemoryBytes},
 		w.nodeNow(n.ID).Requested)
 
 	w.tasks(NewTask{Ref: "b", Profile: "implementer", Spec: "b"})
 	require.Len(t, w.schedule().Created, 1)
-	assert.Equal(t, Resources{CPUMillis: 3000, MemoryBytes: DefaultMemoryRequest + 6*gib}, w.nodeNow(n.ID).Requested)
+	assert.Equal(t, Resources{CPUMillis: VPAMinCPUMillis + 2000, MemoryBytes: VPAMinMemoryBytes + 6*gib},
+		w.nodeNow(n.ID).Requested)
 }
 
 // Scenario: a Conversation that continues runs on its own node, where its
@@ -331,6 +345,7 @@ func TestAContinuingConversationMustFitItsOwnNode(t *testing.T) {
 	t.Parallel()
 
 	w := newSchedWorld(t)
+	w.building()
 	own := w.node
 	w.resize(own, 4, 4*gib) // room for one building worker
 
@@ -375,6 +390,7 @@ func TestPlacementScoresFreeRoomByRequests(t *testing.T) {
 		// have the same free share with the next one: 1/4 of the CPU and 3/8 of the memory requested. node_double
 		// has 13 GiB left against 8.
 		w := newScoreWorld(t)
+		w.building()
 		double := w.sized("node_double", 8, 17*gib)
 		w.tasks(specs(1)...)
 		require.Equal(t, map[string]string{"a": double.ID}, w.placed(w.schedule().Created))
@@ -497,6 +513,7 @@ func TestBotsShareTheRoomByTheirGuarantees(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	ctx := t.Context()
 	// 11 building workers: 11 × 3 GiB in 34 - 1 GiB, 11 cores of 24.
 	w.sized("node_room", 24, 34*gib)
@@ -587,6 +604,7 @@ func TestRunsOfTheSameAgeGoToTheSmallerGroupID(t *testing.T) {
 	t.Parallel()
 
 	w := newScoreWorld(t)
+	w.building()
 	ctx := t.Context()
 	w.sized("node_one", 8, 4*gib)
 

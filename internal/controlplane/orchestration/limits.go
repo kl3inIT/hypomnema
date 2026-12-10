@@ -152,15 +152,33 @@ const (
 	// MaxDispatchesLimit bounds a node's optional cap and a Bot's guarantee, as
 	// the client API bounds a new node's (api/openapi.yaml, NewNode).
 	MaxDispatchesLimit = 64
-	// DefaultCPURequestMillis and DefaultMemoryRequest: what a worker asks of a
-	// node when its profile asks for nothing, sized for building work: the
-	// repository's checks peaked at 2.7 GiB on stc-hy-app, plus a CLI; CPU is
-	// elastic, so only the mean is asked (issue #731, measurements of
-	// 2026-11-17). From: a Kubernetes container's requests
-	// (helper/resource_fit.go:159-178) and a Nomad task's default resources
-	// (nomad/structs/structs.go:2388-2394); 1 core and 3 GiB the owner's, 2026-11-17.
-	DefaultCPURequestMillis = 1000
-	DefaultMemoryRequest    = 3 << 30
+	// Automatic VPA Initial resource sizing constants (issue #2287).
+	// From Kubernetes Vertical Pod Autoscaler (VPA):
+	//   - VPASafetyMarginFraction: SafetyMarginFraction = 0.15 (pkg/recommender/config/config.go:127,
+	//     pkg/recommender/logic/estimator.go:114-125).
+	//   - VPATargetPercentile: TargetCPUPercentile = TargetMemoryPercentile = 0.9
+	//     (pkg/recommender/config/config.go:130,134, pkg/recommender/logic/estimator.go:157-163).
+	//   - VPAHistoryWindow: 8 days (DefaultMemoryAggregationIntervalCount = 8 * 24h,
+	//     pkg/recommender/model/aggregations_config.go:67-70,85-87; HistoryLength = "8d", config.go:146).
+	//   - VPADecayHalfLife: 24h (DefaultMemoryHistogramDecayHalfLife = DefaultCPUHistogramDecayHalfLife = 24h,
+	//     pkg/recommender/model/aggregations_config.go:74,77; decaying_histogram.go:37,119).
+	//   - VPAOOMBumpUpRatio / VPAOOMMinBumpUpBytes: 1.2x, min +100 MiB (DefaultOOMBumpUpRatio = 1.2,
+	//     DefaultOOMMinBumpUp = 100 MiB, aggregations_config.go:79-81, model/container.go:206-231).
+	//   - VPAMinCPUMillis / VPAMinMemoryBytes: cold-start & lower floor (PodMinCPUMillicores = 25,
+	//     PodMinMemoryMb = 250, config.go:128-129, logic/recommender.go:86-98, logic/estimator.go:207-223,
+	//     util/histogram.go:160-163).
+	//   - VPAMaxCPUMillis / VPAMaxMemoryBytes: hard upper ceiling (inferred; VPA global MaxAllowed capping,
+	//     pkg/recommender/routines/capping_post_processor.go:27-49) so a single worker cannot starve nodes.
+	VPASafetyMarginFraction = 0.15
+	VPATargetPercentile     = 0.9
+	VPAHistoryWindow        = 8 * 24 * time.Hour
+	VPADecayHalfLife        = 24 * time.Hour
+	VPAOOMBumpUpRatio       = 1.2
+	VPAOOMMinBumpUpBytes    = 100 << 20
+	VPAMinCPUMillis         = 25
+	VPAMinMemoryBytes       = 250 << 20
+	VPAMaxCPUMillis         = 8000
+	VPAMaxMemoryBytes       = 16 << 30
 	// NodeOfflineAfter: a node not heard from for this long is not connected
 	// (Omnara, docs/agents/failure-handling.mdx).
 	NodeOfflineAfter = 30 * time.Second

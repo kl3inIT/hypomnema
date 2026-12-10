@@ -39,6 +39,9 @@ type placement struct {
 	// failed are the chain entries whose Dispatch ended worker_error lately, with until when the Tasks of their role
 	// and kind skip them (issue #1997).
 	failed map[entryCooling]int64
+	// vpa recommends automatic CPU and memory requests for newly placed workers from recent finished Dispatches
+	// (issue #2287; Kubernetes VPA UpdateModeInitial).
+	vpa *vpaRecommender
 }
 
 type nodeLoad struct {
@@ -70,10 +73,11 @@ func (r request) plus(o request) request {
 	return request{cpuMillis: r.cpuMillis + o.cpuMillis, memoryBytes: r.memoryBytes + o.memoryBytes}
 }
 
-// requestOf is a profile version's request, each part the default for
-// building work when the profile asks for nothing.
+// requestOf is a profile version's request before VPA sizing: any part declared
+// in YAML, else VPA's cold-start floor (VPAMinCPUMillis, VPAMinMemoryBytes;
+// issue #2287).
 func requestOf(v store.ProfileVersion) request {
-	r := request{cpuMillis: DefaultCPURequestMillis, memoryBytes: DefaultMemoryRequest}
+	r := request{cpuMillis: VPAMinCPUMillis, memoryBytes: VPAMinMemoryBytes}
 
 	if v.CpuRequestMillis.Valid {
 		r.cpuMillis = v.CpuRequestMillis.Int64
@@ -81,6 +85,26 @@ func requestOf(v store.ProfileVersion) request {
 
 	if v.MemoryRequestBytes.Valid {
 		r.memoryBytes = v.MemoryRequestBytes.Int64
+	} else if v.MemoryLimitBytes.Valid && v.MemoryLimitBytes.Int64 > 0 && v.MemoryLimitBytes.Int64 < r.memoryBytes {
+		r.memoryBytes = v.MemoryLimitBytes.Int64
+	}
+
+	return r
+}
+
+// sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
+// profile's YAML did not explicitly declare that resource (issue #2287).
+func (p *placement) sized(r resolved, host, repo string) resolved {
+	if p == nil || p.vpa == nil {
+		return r
+	}
+
+	rec := p.vpa.recommend(r.profile, host, repo, r.memoryLimit)
+	if !r.explicitCPU {
+		r.req.cpuMillis = rec.cpuMillis
+	}
+	if !r.explicitMemory {
+		r.req.memoryBytes = rec.memoryBytes
 	}
 
 	return r
@@ -133,7 +157,12 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		return nil, fmt.Errorf("listing recent active dispatches: %w", err)
 	}
 
-	p := &placement{failed: failed,
+	vpaRows, err := q.ListRecentDispatchResourceSamples(ctx, now-VPAHistoryWindow.Milliseconds())
+	if err != nil {
+		return nil, fmt.Errorf("listing recent dispatch resource samples: %w", err)
+	}
+
+	p := &placement{failed: failed, vpa: newVPARecommender(now, vpaRows),
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
@@ -599,6 +628,7 @@ func (p *placement) nodeReady(id, runtime string, w where) bool {
 // the Dispatch (issue #731).
 type where struct {
 	host         string
+	repo         string
 	tools        []string
 	req          request
 	taskBranches bool

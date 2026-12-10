@@ -251,6 +251,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	}
 
 	host := hostOf(run, task)
+	r = p.sized(r, host.host, host.repo)
 
 	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
@@ -747,7 +748,8 @@ func taskHost(ctx context.Context, q *store.Queries, task store.Task) (where, er
 // hostOf is taskHost of a Run already read.
 func hostOf(run store.Run, task store.Task) where {
 	return where{
-		host: run.RepoHost.String, tools: toolsOf(splitUses(run.Uses)),
+		host: run.RepoHost.String, repo: or(task.PushRepo.String, run.Repo.String),
+		tools:        toolsOf(splitUses(run.Uses)),
 		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid || task.PushRepo.Valid,
 		node:         task.NodeID.String,
 	}
@@ -1036,6 +1038,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		if err != nil {
 			return nil, r, err
 		}
+		earlier = p.sized(earlier, host.host, host.repo)
 		if settledAt, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, settledAt)) {
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
