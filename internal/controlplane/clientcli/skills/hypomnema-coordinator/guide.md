@@ -159,6 +159,9 @@ its branch does not hold another Task's unmerged changes. So:
   Task id, such as `## Report of task <task_id>`. Do not shorten or reword it.
 - For a bug fix, ask for a test that fails without the fix, committed before the fix, so a disputed finding is
   settled by running that test at either commit.
+- When a worker or Bot gets something wrong, start the fix as a case in the matching eval (`evals/worker`,
+  `evals/reviewer`, `evals/coordinator`, `evals/bot`) from the real Run with names replaced; keep a prompt-surface
+  change only when that case and the rest pass on every routed model.
 - Ask for the pull request's Verification section and name what it must show: the scenario to exercise and the
   commands whose results it gives, not a planned check; for a bug fix, its test failing on the base and passing
   with the fix, or why no cheap test reaches the bug and the closest check; for a UI change, desktop and phone
