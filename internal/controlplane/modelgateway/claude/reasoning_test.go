@@ -242,8 +242,10 @@ func TestInputTransformationsReturnToTheCaller(t *testing.T) {
 			last = nil
 			require.NoError(t, json.Unmarshal(raw, &last))
 
-			if choices, _ := last["choices"].([]any); len(choices) > 0 && choices[0].(map[string]any)["finish_reason"] != nil {
-				finish = last
+			if choices, _ := last["choices"].([]any); len(choices) > 0 {
+				if choice, _ := choices[0].(map[string]any); choice["finish_reason"] != nil {
+					finish = last
+				}
 			}
 		}
 	}
