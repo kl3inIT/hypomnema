@@ -24,7 +24,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -231,12 +233,18 @@ func Main(ctx context.Context, socketDir string) error {
 		_ = root.Remove(SocketFile)
 	}()
 
-	// The socket lives as long as the shim: once the worker ends, nothing creates in its name.
+	// The socket lives as long as the shim: once the worker ends, nothing creates in its name. One that cannot be
+	// served leaves the worker the Engine itself, without labels, rather than a DOCKER_HOST nothing answers (issue
+	// #2604).
 	if spec.Docker != nil {
 		docker, err := dockerreap.Listen(ctx, filepath.Join(socketDir, dockerreap.SocketFile), spec.Docker.Upstream,
 			spec.Docker.Labels)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			host := dockerreap.DockerHost(spec.Docker.Upstream)
+			spec.Env = slices.DeleteFunc(spec.Env, func(kv string) bool { return strings.HasPrefix(kv, "DOCKER_HOST=") })
+			spec.Env = append(spec.Env, "DOCKER_HOST="+host)
+			_, _ = fmt.Fprintf(stderr, "%v; the worker reaches the Docker Engine at %s, and what it makes there is "+
+				"not removed with its Dispatch\n", err, host)
 		} else {
 			defer docker.Close() //nolint:errcheck // the shim is ending
 		}

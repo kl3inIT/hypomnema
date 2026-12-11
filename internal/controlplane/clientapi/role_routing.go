@@ -270,6 +270,7 @@ func (s *Server) GetRoleMetrics(ctx context.Context, req openapi.GetRoleMetricsR
 		out = append(out, openapi.RoleMetric{
 			Role: metric.Role, Kind: openapi.TaskKind(metric.Kind), Runtime: metric.Runtime, Model: metric.Model,
 			ChainEntry: metric.ChainEntry, Attempts: metric.Attempts, Succeeded: metric.Succeeded, Failed: metric.Failed,
+			RateLimited: metric.RateLimited, Canceled: metric.Canceled, Other: metric.Other,
 			CostMicros: metric.CostMicros, Unpriced: metric.Unpriced,
 		})
 	}

@@ -238,3 +238,31 @@ func TestProbeFindsTheEngineDockerHostNames(t *testing.T) {
 
 	assert.Equal(t, engine.Socket, setup.Socket)
 }
+
+// Issue #2604: a `docker run -v name:/data` or a `--mount type=volume` of a volume not there yet has the Engine make
+// it, without the Dispatch's labels; the proxy makes it with them first, so it ends with the Dispatch. A volume that
+// was there, and a bind of a host path, stay as they were.
+func TestANamedVolumeTheEngineWouldMakeEndsWithTheDispatch(t *testing.T) {
+	t.Parallel()
+
+	engine := dockertest.Start(t)
+	engine.AddVolume("owners", map[string]string{"owner": "yes"}, 5)
+	c := serve(t, engine.Socket)
+
+	require.Equal(t, http.StatusCreated, call(t, c, http.MethodPost, "/v1.47/containers/create", `{"Image":"alpine",
+		"HostConfig":{"Binds":["data:/data","owners:/owners:ro","/srv:/srv"],
+		"Mounts":[{"Type":"volume","Source":"cache","Target":"/cache","VolumeOptions":{"Labels":{"app":"x"}}},
+			{"Type":"volume","Target":"/anon"},{"Type":"bind","Source":"/etc","Target":"/etc"}]}}`))
+
+	assert.Equal(t, labels("/home/n", "dsp_1"), engine.VolumeLabels("data"))
+	assert.Equal(t, map[string]string{"app": "x", dockerreap.LabelDispatch: "dsp_1", dockerreap.LabelNode: "/home/n"},
+		engine.VolumeLabels("cache"))
+
+	reaper := dockerreap.Setup{Socket: engine.Socket, Node: "/home/n"}.Reaper(nil)
+	done, err := reaper.Remove(t.Context(), "dsp_1")
+	require.NoError(t, err)
+	assert.Equal(t, dockerreap.Usage{Containers: 1, Volumes: 2}, done)
+	assert.False(t, engine.HasVolume("data"))
+	assert.False(t, engine.HasVolume("cache"))
+	assert.Equal(t, map[string]string{"owner": "yes"}, engine.VolumeLabels("owners"), "a volume that was there stays")
+}

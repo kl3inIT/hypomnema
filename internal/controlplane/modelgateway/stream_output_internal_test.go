@@ -26,7 +26,14 @@ func TestStreamedChunksAreToldApartByWhatTheyCarry(t *testing.T) {
 	assert.Equal(t, outputNone, chat(`{"choices":[],"usage":{"completion_tokens":7}}`))
 	assert.Equal(t, outputReasoning, chat(`{"choices":[{"delta":{"reasoning_content":"so"}}]}`))
 	assert.Equal(t, outputReasoning, chat(`{"choices":[{"delta":{"reasoning":"so"}}]}`))
+	assert.Equal(t, outputReasoning, chat(`{"choices":[{"delta":{"content":"","reasoning_content":"so"}}]}`),
+		"empty content next to reasoning is reasoning, not the answer (issue #2605)")
+	assert.Equal(t, outputReasoning, chat(`{"choices":[{"delta":{"content":"","reasoning":"so"}}]}`))
+	assert.Equal(t, outputReasoning, chat(`{"choices":[{"delta":{"reasoning":{"text":"so"}}}]}`),
+		"non-string reasoning does not fail unmarshal (issue #2605)")
 	assert.Equal(t, outputAnswer, chat(`{"choices":[{"delta":{"content":"hi"}}]}`))
+	assert.Equal(t, outputAnswer, chat(`{"choices":[{"delta":{"content":[{"type":"text","text":"hi"}]}}]}`),
+		"non-string content does not fail unmarshal (issue #2605)")
 	assert.Equal(t, outputAnswer, chat(`{"choices":[{"delta":{"content":""}}]}`), "a token decoded to nothing")
 	assert.Equal(t, outputAnswer, chat(`{"choices":[{"delta":{"tool_calls":[{"index":0}]}}]}`))
 
@@ -35,7 +42,9 @@ func TestStreamedChunksAreToldApartByWhatTheyCarry(t *testing.T) {
 	assert.Equal(t, outputReasoning, responsesOutput([]byte(`{"type":"response.reasoning_summary_text.delta"}`)))
 	assert.Equal(t, outputReasoning, responsesOutput([]byte(` {"type":"response.reasoning_text.delta"}`)))
 	assert.Equal(t, outputAnswer, responsesOutput([]byte(`{"type":"response.output_text.delta","delta":"hi"}`)))
+	assert.Equal(t, outputAnswer, responsesOutput([]byte(`{"type":"response.text.delta","delta":"hi"}`)))
 	assert.Equal(t, outputAnswer, responsesOutput([]byte(`{"type":"response.function_call_arguments.delta"}`)))
+	assert.Equal(t, outputAnswer, responsesOutput([]byte(`{"type":"response.image_generation_call.partial_image"}`)))
 
 	assert.Equal(t, outputNone, messagesOutput([]byte(`{"type":"message_start","message":{}}`)))
 	assert.Equal(t, outputNone, messagesOutput([]byte(`{"type":"content_block_start","index":0}`)))

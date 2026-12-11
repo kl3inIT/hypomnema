@@ -157,7 +157,12 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	metrics, err := w.s.RoleMetrics(ctx, time.Time{})
 	require.NoError(t, err)
 	require.Len(t, metrics, 2)
-	assert.Equal(t, int64(1), metrics[0].Failed)
+	assert.Equal(t, int64(1), metrics[0].Attempts)
+	assert.Equal(t, int64(0), metrics[0].Failed, "a rate-limited Dispatch moved on; it did not fail (issue #2627)")
+	assert.Equal(t, int64(1), metrics[0].RateLimited)
+	for _, m := range metrics {
+		assert.Equal(t, m.Attempts, m.Succeeded+m.Failed+m.RateLimited+m.Canceled+m.Other, "%+v", m)
+	}
 	assert.Equal(t, int64(2000), metrics[0].CostMicros)
 	assert.Equal(t, int64(1), metrics[1].Succeeded)
 	assert.Equal(t, "implementer", metrics[1].Role)
@@ -174,6 +179,23 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	assert.Equal(t, second.ConversationID, continued.ConversationID)
 	assert.Equal(t, second.Model, continued.Model)
 	assert.False(t, continued.Handoff)
+}
+
+// Scenario (issue #2627): a worker that reported a failure is a real failure in the role metrics, unlike a Dispatch
+// whose account hit a limit, which moved on.
+func TestRoleMetricsCountAWorkerErrorAsFailed(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureWorkerError}))
+	metrics, err := w.s.RoleMetrics(t.Context(), time.Time{})
+	require.NoError(t, err)
+	require.Len(t, metrics, 1)
+	assert.Equal(t, int64(1), metrics[0].Attempts)
+	assert.Equal(t, int64(1), metrics[0].Failed)
+	assert.Equal(t, int64(0), metrics[0].RateLimited)
 }
 
 func TestRoleRoutingWaitsForPinsAndReportsMissingModels(t *testing.T) {

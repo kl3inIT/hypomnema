@@ -9794,20 +9794,29 @@ type RewindTaskRequest struct {
 	CheckpointId int64 `json:"checkpoint_id"`
 }
 
-// RoleMetric defines model for RoleMetric.
+// RoleMetric Settled Dispatches; attempts is succeeded + failed + rate_limited + canceled + other.
 type RoleMetric struct {
 	Attempts int64 `json:"attempts"`
+	Canceled int64 `json:"canceled"`
 
 	// ChainEntry One-based position in the Task's effective routing chain.
-	ChainEntry *int     `json:"chain_entry,omitempty"`
-	CostMicros int64    `json:"cost_micros"`
-	Failed     int64    `json:"failed"`
-	Kind       TaskKind `json:"kind"`
-	Model      string   `json:"model"`
-	Role       string   `json:"role"`
-	Runtime    string   `json:"runtime"`
-	Succeeded  int64    `json:"succeeded"`
-	Unpriced   int64    `json:"unpriced"`
+	ChainEntry *int  `json:"chain_entry,omitempty"`
+	CostMicros int64 `json:"cost_micros"`
+
+	// Failed The real failures; a Dispatch that hit a rate or usage limit is in rate_limited instead.
+	Failed int64    `json:"failed"`
+	Kind   TaskKind `json:"kind"`
+	Model  string   `json:"model"`
+
+	// Other Ended without an outcome of the worker's own (expired, abandoned or gated).
+	Other int64 `json:"other"`
+
+	// RateLimited Moved on: the account hit a rate or usage limit (a 429) and the Task went on to the next account or chain entry. Routing working, not the model failing (issue #2627).
+	RateLimited int64  `json:"rate_limited"`
+	Role        string `json:"role"`
+	Runtime     string `json:"runtime"`
+	Succeeded   int64  `json:"succeeded"`
+	Unpriced    int64  `json:"unpriced"`
 }
 
 // RoleRoutingChain defines model for RoleRoutingChain.

@@ -217,6 +217,31 @@ func TestAReasoningStreamHasItsFirstAnswerToken(t *testing.T) {
 	})
 }
 
+// Scenario (issue #2605): an upstream sends a non-string delta.content alongside finish_reason and usage without a
+// trailing [DONE]. The gateway still records the reported usage, marks the stream ok, and times the first token.
+func TestNonStringDeltaKeepsUsageAndFinishReason(t *testing.T) {
+	t.Parallel()
+
+	upstream, _ := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, frame(`{"id":"c1","object":"chat.completion.chunk",`+
+			`"choices":[{"index":0,"delta":{"content":[{"type":"text","text":"hi"}]},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":12,"completion_tokens":5}}`))
+	})
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+
+	status, _, _ := g.call(t, g.key, `{"model":"gpt","stream":true,"messages":[]}`)
+	require.Equal(t, http.StatusOK, status)
+
+	u := g.lastUsage(t)
+	assert.Equal(t, modelgateway.OutcomeOK, u.Outcome)
+	assert.Equal(t, int64(12), u.Tokens.Prompt)
+	assert.Equal(t, int64(5), u.Tokens.Completion)
+	assert.False(t, u.Tokens.Estimated)
+	assert.NotNil(t, u.TTFT)
+}
+
 // newGatewayDB is a gateway on the fixed clock, with its database.
 func newGatewayDB(t *testing.T) (*modelgateway.Service, *sql.DB) {
 	t.Helper()
