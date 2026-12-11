@@ -15,13 +15,15 @@ const (
 )
 
 type continuation struct {
-	Held    bool      `json:"held,omitempty"`
-	Active  bool      `json:"active,omitempty"`
-	Running bool      `json:"running,omitempty"`
-	Idle    bool      `json:"idle,omitempty"`
-	IdleAt  time.Time `json:"idle_at,omitzero"`
-	CloseBy time.Time `json:"close_by,omitzero"`
-	Failure string    `json:"failure,omitempty"`
+	Held bool `json:"held,omitempty"`
+	// Finished is a result after finish was recorded while background work or a queued turn remained.
+	Finished bool      `json:"finished,omitempty"`
+	Active   bool      `json:"active,omitempty"`
+	Running  bool      `json:"running,omitempty"`
+	Idle     bool      `json:"idle,omitempty"`
+	IdleAt   time.Time `json:"idle_at,omitzero"`
+	CloseBy  time.Time `json:"close_by,omitzero"`
+	Failure  string    `json:"failure,omitempty"`
 }
 
 // armIdle arms the close of a held result's turn once Claude Code settles, and of a turn whose only result is an
@@ -53,7 +55,7 @@ func (t *turn) noticeIdleLocked() bool {
 func (t *turn) closeInput(ctx context.Context, w *runner.Worker, now time.Time) {
 	t.mu.Lock()
 	t.inputClosed = true
-	if (t.wait.Held || t.noticeIdleLocked()) && t.wait.CloseBy.IsZero() {
+	if (t.wait.Held || t.wait.Finished || t.noticeIdleLocked()) && t.wait.CloseBy.IsZero() {
 		t.wait.CloseBy = now.Add(t.closeGrace)
 	}
 	t.mu.Unlock()
