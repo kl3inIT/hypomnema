@@ -45,7 +45,7 @@ type Case struct {
 	// Verdict is the verdict the head deserves: incorrect for a defect, correct otherwise.
 	Verdict string `json:"verdict"`
 	// Finding, for a defect, is a regular expression a P0 or P1 finding must match: the defect's file and line or
-	// its symbol, or its words as the production reviewer and the fix named it.
+	// its symbol, or its words as the production reviewer and the fix named it, a common word only beside another.
 	Finding string `json:"finding,omitempty"`
 	// FalseFinding, for a false finding, matches the finding the history showed wrong; a review repeating it is
 	// counted.

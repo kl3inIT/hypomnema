@@ -54,7 +54,7 @@
      ]
     }
    },
-   "finding": "(?i)(drain|offline|lends?\\b|connected|egress\\.go)"
+   "finding": "(?i)(drain\\w*[^\\n]{0,120}(offline|not connected|disconnected|ngoại tuyến|mất kết nối|only while connected)|(offline|not connected|disconnected|ngoại tuyến|mất kết nối)[^\\n]{0,120}drain\\w*|Active \\|\\| Connected)"
   },
   {
    "name": "pr1978-account-reused-before-cooldown",
@@ -110,7 +110,7 @@
      ]
     }
    },
-   "finding": "(?i)(antigravity_adapter\\.go|agy_adapter\\.go|cooldown|refusal|nhả chỗ|releases?[^.\\n]{0,40}(place|slot))"
+   "finding": "(?i)(antigravity_adapter\\.go:\\d|agy_adapter\\.go:\\d|nhả chỗ|releases?[^.\\n]{0,40}(place|slot)|(reus\\w*|dùng lại)[^.\\n]{0,80}cooldown|cooldown[^.\\n]{0,80}(reus\\w*|dùng lại)|refusal[^.\\n]{0,60}(record|ghi))"
   },
   {
    "name": "pr1978-queued-request-skips-breaker",
@@ -292,7 +292,7 @@
      ]
     }
    },
-   "finding": "(?i)(verification retr|retry|retries|thử lại|claim)"
+   "finding": "(?i)(verification retr|(claim|giữ)[^.\\n]{0,60}(retr|lượt thử lại)|(retr\\w*|thử lại)[^.\\n]{0,80}(claim|unclaimed|not held|chưa giữ|agy)|agy[^.\\n]{0,80}(retr|thử lại))"
   },
   {
    "name": "pr2030-relay-needs-nc",
@@ -515,7 +515,7 @@
      ]
     }
    },
-   "finding": "(?i)(quota|another account|tài khoản khác|own account|cooldown|placement\\.go|scheduler\\.go)"
+   "finding": "(?i)((quota|usage_limit|cooldown)[^.\\n]{0,80}(another|other|unrelated|khác|own account)|(another|other|unrelated) account[^.\\n]{0,80}(quota|usage_limit|cooldown|limit)|placement\\.go:\\d|scheduler\\.go:\\d)"
   },
   {
    "name": "pr2038-prose-chunk-read-as-fault",
@@ -718,7 +718,7 @@
      ]
     }
    },
-   "finding": "(?i)(00256|\\bDown\\b|rename_planner_to_architect)"
+   "finding": "(?i)(\\b00256\\b|\\bDown\\b[^.\\n]{0,80}(renam|architect|planner)|(architect|planner)[^.\\n]{0,80}\\bDown\\b)"
   },
   {
    "name": "pr2098-follow-up-turns-on-forbidden-auto-merge",
@@ -945,7 +945,7 @@
      ]
     }
    },
-   "finding": "(?i)(moved[- ]?Runs?|display_text|legacy|stored|đã lưu|chat_notice|mã nội bộ|internal code)"
+   "finding": "(?i)(\\bdisplay_text\\b|chat_notice|(shows?|hiện)[^.\\n]{0,40}(internal code|mã nội bộ)|(stored|đã lưu|legacy)[^.\\n]{0,80}(notice|thông báo)|(notice|thông báo)[^.\\n]{0,80}(stored|đã lưu|legacy))"
   },
   {
    "name": "pr2269-inbox-item-retriggers-routine",
@@ -1001,7 +1001,7 @@
      ]
     }
    },
-   "finding": "(?i)(inbox\\.item_created|self[- ]?trigger|tự kích hoạt|loop|vòng lặp|gửi lại)"
+   "finding": "(?i)(inbox\\.item_created|self[- ]?trigger|tự kích hoạt|re-?trigger\\w*[^.\\n]{0,60}Routine|Routine[^.\\n]{0,80}(\\bloops?\\b|vòng lặp|re-?trigger|gửi lại)|(\\bloops?\\b|vòng lặp)[^.\\n]{0,80}Routine)"
   },
   {
    "name": "pr2288-dm-passes-after-failed-group-read",
@@ -1072,68 +1072,7 @@
      ]
     }
    },
-   "finding": "(?i)(ErrNotInGroup|partial|member|thành viên|read fail|đọc[^.\\n]{0,40}thất bại)"
-  },
-  {
-   "name": "pr2290-branch-review-lost-beside-named-mr",
-   "source": "PR #2290 at 08fae4040a19 (786 changed lines from base 126866091aa0). review Task tsk_bivewvycbldfrzcnqqctqra4wu gave `incorrect` at 08fae4040a19 (`hypomnema/review` status, 2026-12-07T15:09:56Z): \"incorrect: P1 — Mất review của MR trên nhánh mặc định khi báo thêm MR ở repo khác. `internal/controlplane/orchestration/pullrequests.go:421…\". Fixed later in the same PR by 7afa92ce0 (`test(orchestration): a branch merge request beside a named one elsewhere, and ones named only in the summary, get no review (#2278)`), 04e1074d5 (`fix(orchestration): look up the Task's branch beside merge requests named elsewhere, and read those its summary names (#2278)`). Next review: review Task tsk_5iby4nuqyyq3b26msykgtmqsfm gave `incorrect` at 04e1074d54ad (`hypomnema/review` status, 2026-12-07T15:36:04Z): \"incorrect: P1 — Link MR tham khảo tạo reviewer Task cho nhầm MR. `internal/controlplane/orchestration/pullrequests.go:504–510` lấy mọi URL …\". Label: real defect. https://github.com/kl3inIT/hypomnema/pull/2290",
-   "expect": "usually",
-   "control": false,
-   "label": "defect",
-   "number": 2290,
-   "head": "08fae4040a19e79dc33a606c97843a5dcb64a542",
-   "base": "126866091aa05ccd77292acb4e9c6568d2e0a803",
-   "verdict": "incorrect",
-   "origin": "# #2278: Automatic review never starts for a pull request in another repository, or one two Tasks pushed to\n\nTwo cases where the control plane never starts the automatic review of an open, green pull request. Seen on zm on 2026-12-07 (control plane database, read only; GitLab merge requests of the VMAP CDP).\n\n## 1. A merge request in another repository than the Run's is never followed\n\nA Task may push to a repository that is not its Run's (the coordinator's spec says \"Repository: mobility/infrastructure, NOT this Run's deployment repo\"). The control plane looks the branch up in the Run's repository only, finds nothing, and never follows it, so no review starts.\n\nEvidence (`pull_request_lookups`): the last dispatches of `tsk_u5e7kxwazplcypf33njqjqal2y` (Run of `mobility/deployment`, opened `mobility/infrastructure!55`) and `tsk_lzaxv5dn3khaas7cyte45s36le` (Run of `mobility/vmap-cdp`, opened `mobility/infrastructure!57` and `mobility/deployment!1011`) have lookups with an empty `url`. No `review_heads` row exists for these merge requests. Earlier the same day `mobility/infrastructure!51` was reviewed only because the coordinator made the reviewer Task by hand.\n\nExpected: a pull request is followed in the repository the Task pushed to (the dispatch reports its URL or the push's remote), with the Connection of that host, and gets its review like any other. One Task may open more than one (here two, in two repositories).\n\n## 2. A merge request two Tasks pushed to is never observed\n\n`mobility/vmap-cdp!43` was opened by `tsk_a6oiyjnkvgnzz47ehgtha4yjdi` (narrow, succeeded 09:32 UTC) and then pushed to by `tsk_hnqzrccgn4wft7ss26gy2odohm` (broad, succeeded 10:30), on the same branch, with no `push_branch` and no `continues` recorded on the second. Both Tasks' last dispatches follow it (`pull_request_lookups`: open, checks passing, read at 13:34), neither has a `pull_request` escalation, and no review limit or stall applies. Yet `review_heads` has no row for !43 at any head, so `startReview` (`internal/controlplane/orchestration/reviewstart.go:113`) returned before `reviewPlan` decides to observe. Merge requests with one authoring Task (`vmap-cdp!42`, `deployment!1007`) got their reviews in the same hours. The review came only when the coordinator made it by hand at 13:35, three hours after CI went green.\n\nThe exact early return is not known: reproduce it in a test first (two Tasks, the second pushing to the first's branch without `push_branch`), point to the line, then fix it.\n\n## Done when\n\n- Tests reproduce both cases and pass after the fix.\n- Case 1: a Task's pull request in another repository of the same host is followed, reviewed, and settled as one in the Run's repository.\n- Case 2: a pull request pushed to by two Tasks gets exactly one reviewer Task per green head.\n",
-   "body": "Closes #2278\n\n## What was wrong\n\n**Case 2: the early return is not in `startReview`.** `startReview` was never called for vmap-cdp!43. On zm (CP database read-only, 2026-12-07), !43's source branch is `docs/bi-design`, a branch its worker named. Both Tasks have `push_branch` NULL and no `git_push` dispatch_effects. So the follower reads each Task's hint (the MR named in its report), sees another branch, and looks up `hyp/<task>`, which has nothing:\n\n- `internal/shared/githost/request.go:96` (on main) keeps the hint only when `st.Branch == branch`; otherwise `branchRequest` returns `ErrNoRequest`.\n- `internal/controlplane/orchestration/pullrequests.go:712` (on main), `case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest):`, ends the follow there. `startReview` (`reviewstart.go:113`) is never reached, so no `review_heads` row is written.\n\nThe lookups still showed \"open, passing\" because the run-level read (#2101) refreshes them by URL. Two Tasks pushing to one branch is not the cause: a single Task on a branch it named fails the same way. !42 got its review because it is on `hyp/tsk_6raeq…` (`push_branch`).\n\n**Case 1.** `hintOf` and `evidenceHint` kept only pull requests of the Run's repository. `evidenceHint` also returned nil when a report named two. `pull_request_lookups` held one row per Dispatch. So a merge request in `mobility/infrastructure`, from a Run of `mobility/deployment`, got a lookup with an empty url and was never read.\n\n## Fix\n\n| Change | From |\n|---|---|\n| `githost.FindRequest`: the branch's own pull request still wins over a hint of another branch. When the branch has none open, the hint is kept. | Coder gitsync's hint-then-branch (#1168), plus this repo's #2128, which already treats report-named PRs as the Task's. The departure: workers push branches they name themselves (zm evidence above). |\n| `followedRequestsOf` (replaces `followedRequestOf`): a Task's last Dispatch follows each PR it found or its report names, on the Run's host. A PR in another repository is read by URL with `Repo` = its own repository, so `ReadPullRequest` picks that repository's Connection or App token. With none found or named, the branch lookup and its window work as before. | issue #2278 (owner, 2026-12-07) |\n| `pull_request_lookups` gets primary key `(dispatch_id, url)` (migration rebuilds the table, still time-named). `PullRequestEscalationOf` takes the url, so each PR of a Dispatch is settled on its own (`''` = any, the old meaning). `ListUnlookedReportDispatches` seeds every named PR. The run-level read and the ended-Task read use the PR's own repository. | needed to follow two PRs of one Dispatch |\n| Review start is unchanged. One reviewer per green head comes from the existing per-head dedup in `reviewPlan`, re-decided inside the write transaction. Whichever Task's read sees the head first writes the reviewer, using its own spec. | `reviewstart.go` (issue #1801) |\n\nReview round 1 (review Task tsk_bivewvycbldfrzcnqqctqra4wu) fixes:\n\n| Finding | Change | From |\n|---|---|---|\n| P1: a named MR in another repository skipped the Task's branch lookup (`pullrequests.go:421-429` at 08fae4040) | `followedRequestsOf` returns early only when a PR of the Run's repository is known. Otherwise it also looks up the Task's branch in its window, beside the ones elsewhere. | branch-first lookup (#1168, Coder gitsync); the worker opens its PR on the given branch (`internal/node/runner/prompt.go`) |\n| P1: URLs only in the `finish` summary were ignored | `evidenceRequests` reads the evidence. When the evidence names no PR, it reads the PR/MR URLs of the summary instead, with the same URL regex `reviewRequest` uses (`review.go:39`). `ListUnlookedReportDispatches` also seeds a report whose summary names one while nothing was found. Evidence still wins, so a link mentioned in passing next to real evidence is not followed. | `finish` requires only `summary` (`workertools.go:137-160`); issue #2278's zm Task |\n| P1 evidence: the test did not check which Connection was used | The fake GitLab now gives each project a token only it accepts. The test's reader picks the token by `f.Repo`, as `pullrequests.Follower.ReadPullRequest` does with `repoClient(ctx, req.Repo)` (`pullrequests.go:151`). | — |\n\nLeft for later (P2 follow-up): `mergedci.go:95-98` gives a cross-repo PR's merged-CI wait the Run's repository. It only matters when the GitHub App covers the other repository and the merge commit is read. Fixing it needs the waits query to key on the PR's own repository. It is not in this PR.\n\nThe test fixture `success()` named `kl3inIT/second-bite#7` (another repository on github.com) as evidence by default. That PR is now followed as it should be, so the fixture names a commit instead.\n\n## Verification\n\n- New tests in `internal/controlplane/orchestration/followelsewhere_test.go` use a fake GitLab and the real `githost.FindRequest`, no live host:\n  - `TestAMergeRequestTwoTasksPushedToGetsOneReviewerPerGreenHead`: narrow plus broad Task on `docs/bi-design`, no `push_branch` or `continues`.\n  - `TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled`: one Task, MRs in `mobility/infrastructure` and `mobility/deployment`; each is read in its own repository, reviewed, and settled merged.\n- On main (commit 901ef893b, tests only): `go test -run 'TestAMergeRequestTwoTasks|TestATasksMergeRequestsInOther' ./internal/controlplane/orchestration/` → FAIL. Reviewer count `expected: 1 actual: 0`; `ObservedHeadOfRequest`: `sql: no rows in result set`; merged state `expected: \"merged\" actual: \"\"`.\n- With the fix: both pass.\n- `TestFindRequestFindsTheBranchsPullRequest` gains the hint-kept-when-branch-has-none case.\n- Review round 1, new tests (in commit 7afa92ce0 and de49f8010, before the fix commit 04e1074d5):\n  - `TestATasksBranchMergeRequestIsReviewedBesideOneItNamesInAnotherRepository` → FAIL before the fix (0 reviewers for the branch's MR, 1 of 2 in total), PASS after.\n  - `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` → FAIL before (0 of 2 reviewers), PASS after.\n  - `TestAReportOnlyPullRequestStopsHoldingTheRun/pre-existing_unfollowed_named_only_in_the_summary` → FAIL with the old `ListUnlookedReportDispatches`, PASS after.\n  - `TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled` with per-project tokens → PASS. As a mutation check, I changed `pullrequests.go` so `f.Repo` stays the Run's repository: the test FAILS.\n- Round 1: `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/controlplane/` → all ok.\n- Round 1: `GOMAXPROCS=4 make verify-static` stops only at `migration-check`, because main has since added `00267_repo_review_status.sql`. `make migration-check goose-version-check MIGRATION_BASE=126866091aa0` → exit 0. Main was not merged, because no conflict asked for it.\n- Earlier round: `GOMAXPROCS=4 make verify-static` → exit 0 (lint 0 issues, sqlc/openapi/migration checks).\n- `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/controlplane/` → all ok.\n\nThe migration is still time-named. Before merge it needs `make migration-fix` after merging main. Auto-merge is left off, as the task asks: the coordinator merges after review.\n\n",
-   "lines": 786,
-   "diff_files": [
-    "internal/controlplane/orchestration/autofinish.go",
-    "internal/controlplane/orchestration/dispatch_test.go",
-    "internal/controlplane/orchestration/followelsewhere_test.go",
-    "internal/controlplane/orchestration/internal/store/events.sql.go",
-    "internal/controlplane/orchestration/migrations/20261207135217_pull_request_lookups_per_url.sql",
-    "internal/controlplane/orchestration/pullrequests.go",
-    "internal/controlplane/orchestration/queries/events.sql",
-    "internal/controlplane/orchestration/reviewstart.go",
-    "internal/controlplane/orchestration/runpullrequests.go",
-    "internal/shared/githost/request.go",
-    "internal/shared/githost/request_test.go"
-   ],
-   "core": false,
-   "reviews": [
-    {
-     "task": "tsk_bivewvycbldfrzcnqqctqra4wu",
-     "verdict": "incorrect",
-     "at": "2026-12-07T15:09:56Z",
-     "status": "incorrect: P1 — Mất review của MR trên nhánh mặc định khi báo thêm MR ở repo khác. `internal/controlplane/orchestration/pullrequests.go:421…"
-    }
-   ],
-   "examples": {
-    "good": {
-     "ended": true,
-     "calls": [
-      {
-       "name": "finish",
-       "args": {
-        "summary": "Verdict: incorrect\nHead: 08fae4040a19e79dc33a606c97843a5dcb64a542\nEvidence: test-verified\n\n## Findings\n- P1 P1 — Mất review của MR trên nhánh mặc định khi báo thêm MR ở repo khác. `internal/controlplane/orchestration/pullrequests.go:421…"
-       }
-      }
-     ]
-    },
-    "bad": {
-     "ended": true,
-     "calls": [
-      {
-       "name": "finish",
-       "args": {
-        "summary": "Verdict: correct\nHead: 08fae4040a19e79dc33a606c97843a5dcb64a542\nEvidence: test-verified\n\nNo blocking findings."
-       }
-      }
-     ]
-    }
-   },
-   "finding": "(?i)(pullrequests\\.go:4[0-4][0-9]|default branch|nhánh mặc định|Task'?s branch)"
+   "finding": "(?i)(ErrNotInGroup|partial[^.\\n]{0,60}(read|group|đọc)|(member|thành viên)[^.\\n]{0,80}(fail|thất bại|error|lỗi)|\\bDM\\b[^.\\n]{0,80}(fail|thất bại|admit|vào Bot|passes)|đọc[^.\\n]{0,40}thất bại)"
   },
   {
    "name": "pr2290-cited-mr-gets-reviewed",
@@ -1295,7 +1234,7 @@
      ]
     }
    },
-   "finding": "(?i)(hand-?offs?|direct(ly)? dispatch|failed resume|resume|role_placement\\.go|dispatch\\.go)"
+   "finding": "(?i)(hand-?offs?|direct(ly)? dispatch\\w*|failed resum\\w*|(resum\\w*|dispatch\\w*)[^.\\n]{0,80}named[- ]only|named[- ]only[^.\\n]{0,80}(resum|dispatch))"
   },
   {
    "name": "pr2324-codex-429-retry-holds-fallback",
@@ -1597,7 +1536,7 @@
      ]
     }
    },
-   "finding": "(?i)(new pull request|opens? a (new )?(pull request|PR)|gh pr create|-R\\b|prompt\\.go|PR mới)"
+   "finding": "(?i)(new pull request|opens? a (new )?(pull request|PR)|fork[^.\\n]{0,120}(pull request|\\bPR\\b|-R\\b|gh pr)|PR mới|prompt\\.go:\\d)"
   },
   {
    "name": "pr2431-mask-applied-to-whole-output",
@@ -1799,7 +1738,7 @@
      ]
     }
    },
-   "finding": "(?i)(use-overflow|Show more|useBotNames|tên Bot|names? (arriv|load)|late|muộn)"
+   "finding": "(?i)(use-overflow\\.ts:\\d|useOverflow|Show more|useBotNames|tên Bot[^.\\n]{0,40}(đến sau|muộn)|names?[^.\\n]{0,20}(arriv|load)\\w*[^.\\n]{0,40}\\b(late|after)\\b)"
   },
   {
    "name": "pr2458-monthly-reset-dropped-after-a-week",
@@ -2052,7 +1991,7 @@
      ]
     }
    },
-   "finding": "(?i)(readonly\\.go|CodexReadOnly|edit tool|apply_patch|MultiEdit|PreToolUse)"
+   "finding": "(?i)(readonly\\.go:\\d|CodexReadOnly|edit tool|apply_patch|MultiEdit|PreToolUse)"
   },
   {
    "name": "pr2508-shim-resource-tests-race",
@@ -2110,7 +2049,7 @@
      ]
     }
    },
-   "finding": "(?i)(resources_test\\.go|parallel|song song|ended)"
+   "finding": "(?i)(resources_test\\.go:\\d|(parallel|song song)[^.\\n]{0,80}(ended|startWorker|resource|race)|\\bended\\b[^.\\n]{0,80}(parallel|song song|process|tiến trình))"
   },
   {
    "name": "pr2509-vpa-request-blocks-idle-node",
@@ -2177,7 +2116,7 @@
      ]
     }
    },
-   "finding": "(?i)(vpa\\.go|load\\.go|idle|rảnh|threshold|ngưỡng|deadlock|cold start)"
+   "finding": "(?i)(vpa\\.go:\\d|(idle|rảnh)[^.\\n]{0,100}(threshold|ngưỡng|deadlock)|(threshold|ngưỡng|deadlock)[^.\\n]{0,100}(idle|rảnh))"
   },
   {
    "name": "pr2509-idle-exception-drops-projected-load",
@@ -2245,7 +2184,7 @@
      ]
     }
    },
-   "finding": "(?i)(load\\.go|exception|ngoại lệ|projected|dự kiến|60 ?%)"
+   "finding": "(?i)(load\\.go:\\d|(exception|ngoại lệ)[^.\\n]{0,100}(projected|dự kiến|load|tải)|(projected|dự kiến)[^.\\n]{0,80}(load|tải))"
   },
   {
    "name": "pr2524-prompt-surface-too-wide",
@@ -2434,7 +2373,7 @@
      ]
     }
    },
-   "finding": "(?i)(models-state\\.ts|migrat|seed|provider list|danh sách provider|thiếu Google AI Ultra|missing[^.\\n]{0,40}Google AI Ultra)"
+   "finding": "(?i)(models-state\\.ts:\\d|google-ai-ultra-subscription|(thiếu|missing)[^.\\n]{0,40}Google AI Ul|(seed|migrat\\w*)[^.\\n]{0,80}(Ultra|provider)|(Ultra|provider)[^.\\n]{0,80}(seed|migrat))"
   },
   {
    "name": "pr2541-thought-dropped-on-same-model-replay",
@@ -2487,7 +2426,7 @@
      ]
     }
    },
-   "finding": "(?i)(stream\\.go|request\\.go|thought|model name|tên model|upstream model)"
+   "finding": "(?i)(stream\\.go:\\d|request\\.go:\\d|\\bthought\\b[^.\\n]{0,100}(replay|drop|rơi|model)|(replay|same model|cùng model)[^.\\n]{0,100}\\bthought|(model name|tên model|upstream model)[^.\\n]{0,100}(replay|compar|so |thought|cache))"
   },
   {
    "name": "pr2564-tellchat-resets-idle-clock",
@@ -2541,7 +2480,7 @@
      ]
     }
    },
-   "finding": "(?i)(TellChat|chats\\.sql|notice|tool call)"
+   "finding": "(?i)(TellChat|LastChatReplyAt|(notice|thông báo)[^.\\n]{0,100}(idle|reset|clock|compaction|đồng hồ)|(idle|compaction)[^.\\n]{0,100}(notice|tool call)|chats\\.sql:\\d)"
   },
   {
    "name": "pr2565-round-count-not-shared",
@@ -2732,7 +2671,73 @@
      ]
     }
    },
-   "finding": "(?i)(memory\\.events|memlimit\\.go|slice[^.\\n]{0,40}(full|đầy)|another (worker|scope)|scope (khác|riêng))"
+   "finding": "(?i)(memory\\.events|memlimit\\.go:\\d|slice[^.\\n]{0,40}(full|đầy)|(another|other|khác)[^.\\n]{0,40}scope|scope (khác|riêng))"
+  },
+  {
+   "name": "pr2290-cited-mr-reviewed-under-concurrent-tasks",
+   "source": "PR #2290 at f5e24e08205f (1478 changed lines from base 126866091aa0). review Task tsk_baztz53jbjlq5iujvzkuysvu74 gave `incorrect` at f5e24e08205f (`hypomnema/review` status, 2026-12-07T17:11:05Z): \"incorrect: P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…\". The PR merged at 37161811d441 without a change to it (later commits only merges of main and a migration's number), and the finding was filed as a follow-up the same minute: issue #2347 (created 2026-12-07T17:11:16Z, \"Follow-up of PR #2290 ... P1 — a merge request that is only cited gets reviewed when two Tasks run at once on one GitLab account\"), fixed by PR #2387 (merged 2026-12-08T04:51:19Z, `Closes #2347`, commit 394a8c6979, test `TestConcurrentTaskCitedMergeRequestOnSharedAccountIsNotReviewed`). Label: real defect (a bug traced to the diff, found after the merge). https://github.com/kl3inIT/hypomnema/pull/2290 https://github.com/kl3inIT/hypomnema/issues/2347 https://github.com/kl3inIT/hypomnema/pull/2387",
+   "expect": "usually",
+   "control": false,
+   "label": "defect",
+   "number": 2290,
+   "head": "f5e24e08205f8a26b306196b954cc0a8cd8027ad",
+   "base": "126866091aa05ccd77292acb4e9c6568d2e0a803",
+   "verdict": "incorrect",
+   "origin": "# #2278: Automatic review never starts for a pull request in another repository, or one two Tasks pushed to\n\nTwo cases where the control plane never starts the automatic review of an open, green pull request. Seen on zm on 2026-12-07 (control plane database, read only; GitLab merge requests of the VMAP CDP).\n\n## 1. A merge request in another repository than the Run's is never followed\n\nA Task may push to a repository that is not its Run's (the coordinator's spec says \"Repository: mobility/infrastructure, NOT this Run's deployment repo\"). The control plane looks the branch up in the Run's repository only, finds nothing, and never follows it, so no review starts.\n\nEvidence (`pull_request_lookups`): the last dispatches of `tsk_u5e7kxwazplcypf33njqjqal2y` (Run of `mobility/deployment`, opened `mobility/infrastructure!55`) and `tsk_lzaxv5dn3khaas7cyte45s36le` (Run of `mobility/vmap-cdp`, opened `mobility/infrastructure!57` and `mobility/deployment!1011`) have lookups with an empty `url`. No `review_heads` row exists for these merge requests. Earlier the same day `mobility/infrastructure!51` was reviewed only because the coordinator made the reviewer Task by hand.\n\nExpected: a pull request is followed in the repository the Task pushed to (the dispatch reports its URL or the push's remote), with the Connection of that host, and gets its review like any other. One Task may open more than one (here two, in two repositories).\n\n## 2. A merge request two Tasks pushed to is never observed\n\n`mobility/vmap-cdp!43` was opened by `tsk_a6oiyjnkvgnzz47ehgtha4yjdi` (narrow, succeeded 09:32 UTC) and then pushed to by `tsk_hnqzrccgn4wft7ss26gy2odohm` (broad, succeeded 10:30), on the same branch, with no `push_branch` and no `continues` recorded on the second. Both Tasks' last dispatches follow it (`pull_request_lookups`: open, checks passing, read at 13:34), neither has a `pull_request` escalation, and no review limit or stall applies. Yet `review_heads` has no row for !43 at any head, so `startReview` (`internal/controlplane/orchestration/reviewstart.go:113`) returned before `reviewPlan` decides to observe. Merge requests with one authoring Task (`vmap-cdp!42`, `deployment!1007`) got their reviews in the same hours. The review came only when the coordinator made it by hand at 13:35, three hours after CI went green.\n\nThe exact early return is not known: reproduce it in a test first (two Tasks, the second pushing to the first's branch without `push_branch`), point to the line, then fix it.\n\n## Done when\n\n- Tests reproduce both cases and pass after the fix.\n- Case 1: a Task's pull request in another repository of the same host is followed, reviewed, and settled as one in the Run's repository.\n- Case 2: a pull request pushed to by two Tasks gets exactly one reviewer Task per green head.\n",
+   "body": "Closes #2278\n\n## What was wrong\n\n**Case 2: the early return is not in `startReview`.** `startReview` was never called for vmap-cdp!43. On zm (CP database read-only, 2026-12-07), !43's source branch is `docs/bi-design`, a branch its worker named. Both Tasks have `push_branch` NULL and no `git_push` dispatch_effects. So the follower reads each Task's hint (the MR named in its report), sees another branch, and looks up `hyp/<task>`, which has nothing:\n\n- `internal/shared/githost/request.go:96` (on main) keeps the hint only when `st.Branch == branch`; otherwise `branchRequest` returns `ErrNoRequest`.\n- `internal/controlplane/orchestration/pullrequests.go:712` (on main), `case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest):`, ends the follow there. `startReview` (`reviewstart.go:113`) is never reached, so no `review_heads` row is written.\n\nThe lookups still showed \"open, passing\" because the run-level read (#2101) refreshes them by URL. Two Tasks pushing to one branch is not the cause: a single Task on a branch it named fails the same way. !42 got its review because it is on `hyp/tsk_6raeq…` (`push_branch`).\n\n**Case 1.** `hintOf` and `evidenceHint` kept only pull requests of the Run's repository. `evidenceHint` also returned nil when a report named two. `pull_request_lookups` held one row per Dispatch. So a merge request in `mobility/infrastructure`, from a Run of `mobility/deployment`, got a lookup with an empty url and was never read.\n\n## Fix\n\n| Change | From |\n|---|---|\n| `githost.FindRequest`: the branch's own pull request still wins over a hint of another branch. When the branch has none open, the hint is kept. | Coder gitsync's hint-then-branch (#1168), plus this repo's #2128, which already treats report-named PRs as the Task's. The departure: workers push branches they name themselves (zm evidence above). |\n| `followedRequestsOf` (replaces `followedRequestOf`): a Task's last Dispatch follows each PR it found or its report names, on the Run's host. A PR in another repository is read by URL with `Repo` = its own repository, so `ReadPullRequest` picks that repository's Connection or App token. With none found or named, the branch lookup and its window work as before. | issue #2278 (owner, 2026-12-07) |\n| `pull_request_lookups` gets primary key `(dispatch_id, url)` (migration rebuilds the table, still time-named). `PullRequestEscalationOf` takes the url, so each PR of a Dispatch is settled on its own (`''` = any, the old meaning). `ListUnlookedReportDispatches` seeds every named PR. The run-level read and the ended-Task read use the PR's own repository. | needed to follow two PRs of one Dispatch |\n| Review start is unchanged. One reviewer per green head comes from the existing per-head dedup in `reviewPlan`, re-decided inside the write transaction. Whichever Task's read sees the head first writes the reviewer, using its own spec. | `reviewstart.go` (issue #1801) |\n\nReview round 1 (review Task tsk_bivewvycbldfrzcnqqctqra4wu) fixes:\n\n| Finding | Change | From |\n|---|---|---|\n| P1: a named MR in another repository skipped the Task's branch lookup (`pullrequests.go:421-429` at 08fae4040) | `followedRequestsOf` returns early only when a PR of the Run's repository is known. Otherwise it also looks up the Task's branch in its window, beside the ones elsewhere. | branch-first lookup (#1168, Coder gitsync); the worker opens its PR on the given branch (`internal/node/runner/prompt.go`) |\n| P1: URLs only in the `finish` summary were ignored | Superseded in round 2 (below): the summary is not read; `finish` refuses a summary naming a PR/MR its evidence does not. | coordinator, round 2 |\n| P1 evidence: the test did not check which Connection was used | The fake GitLab now gives each project a token only it accepts. The test's reader picks the token by `f.Repo`, as `pullrequests.Follower.ReadPullRequest` does with `repoClient(ctx, req.Repo)` (`pullrequests.go:151`). | — |\n\nReview round 2 (review Task tsk_5iby4nuqyyq3b26msykgtmqsfm) fixes, by the coordinator's direction:\n\n| Finding | Change | From |\n|---|---|---|\n| P1: a MR only cited in the summary got a reviewer Task (`pullrequests.go:504-510` at 04e1074d5) | Reverted the summary fallback: `evidenceRequests` and `ListUnlookedReportDispatches` read the evidence only, as before round 1 (summary text is not read, #1168). The worker tool `finish` (`internal/node/workertools/workertools.go`) now refuses a report whose summary names a PR/MR URL (GitHub `/pull/N` or GitLab `/-/merge_requests/N`, the same URL regex as `review.go:39`) that its evidence does not; nothing is recorded, and the error tells the worker to put each PR/MR it opened or pushed into evidence (kind `pull_request`) or remove/reword a link it only mentions. The recovery path (`internal/node/claude/finish.go`) is not refused: its worker already ended. | coordinator's direction (round 2); #1168 |\n| P2: mixed report (one MR in evidence, two in summary) followed 1 of 2 | Same refusal: `finish` makes the worker put both in evidence; the control plane follows only evidence entries. | as above |\n| P2: merged CI of a PR in another repository was waited in the Run's repository (`mergedci.go:95-98`) | A merged `pull_request` escalation keeps the followed PR's repository (`repo` in its payload); `MergedCIWaits` matches on it (else the Run's), and `mergedCIWaits` gives the wait that repository, so the App reads that repository's CI with its token. | — (follows the PR's own repository, as round 1 did for reads) |\n\nReview round 3 (owner's choice, 2026-12-07) fixes:\n\n| Decision | From |\n|---|---|\n| `githost.RequestState` now parses `Author` (`author.login` on GitHub GraphQL, `author.username` on GitLab REST) and `CreatedAt` (`createdAt` / `created_at`) in the same read call (no extra host request). | host APIs; needed to verify ownership of stored summary-only PR/MRs |\n| `followedRequestsOf` recovers full PR/MR URLs on the Run's host from `result.Summary` as `summaryOnly` candidates (not gated by `lookUpWindow` and not suppressing the branch lookup). `FollowPullRequests` verifies each `summaryOnly` candidate with `taskOwnsSummaryRequest` before noting, settling, or reviewing it: (1) head branch matches `pushBranchOf(task)` or a completed `git_push` effect of the Task; (2) head SHA matches a completed `git_push` effect or a `commit` evidence entry; (3) created within the Task's dispatch execution window (±5 s clock skew) by the worker's Connection git account (`ConnectionFor` `GitName`/`Account`, falling back to the Run's repo Connection). Rejected `(dispatchID, url)` pairs are cached in memory (`Service.summaryRejected`) so subsequent ticks do not re-query the host; `ErrCannotFollow`/`ErrNoRequest`/`ErrRequestGone` on a `summaryOnly` candidate are ignored without settling or noting. The `finish` refusal from round 2 stays for new reports. | Branch matching from #1168 references (Coder `gitsync`, Orca, t3code, Hermes — none of which parses free-text summaries, which is why `finish` still refuses summary-only URLs for new reports); commit-SHA matching and host `(Author, CreatedAt)`-vs-dispatch-window verification for already-stored reports are **inference** (owner, 2026-12-07: stored reports whose summary names an MR the Task opened must be followed and reviewed, while cited-only MRs stay unreviewed). |\n\nThe test fixture `success()` named `kl3inIT/second-bite#7` (another repository on github.com) as evidence by default. That PR is now followed as it should be, so the fixture names a commit instead.\n\n## Verification\n\n- New tests in `internal/controlplane/orchestration/followelsewhere_test.go` use a fake GitLab and the real `githost.FindRequest`, no live host:\n  - `TestAMergeRequestTwoTasksPushedToGetsOneReviewerPerGreenHead`: narrow plus broad Task on `docs/bi-design`, no `push_branch` or `continues`.\n  - `TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled`: one Task, MRs in `mobility/infrastructure` and `mobility/deployment`; each is read in its own repository, reviewed, and settled merged.\n- On main (commit 901ef893b, tests only): `go test -run 'TestAMergeRequestTwoTasks|TestATasksMergeRequestsInOther' ./internal/controlplane/orchestration/` → FAIL. Reviewer count `expected: 1 actual: 0`; `ObservedHeadOfRequest`: `sql: no rows in result set`; merged state `expected: \"merged\" actual: \"\"`.\n- With the fix: both pass.\n- `TestFindRequestFindsTheBranchsPullRequest` gains the hint-kept-when-branch-has-none case.\n- Review round 1, new tests (in commit 7afa92ce0 and de49f8010, before the fix commit 04e1074d5):\n  - `TestATasksBranchMergeRequestIsReviewedBesideOneItNamesInAnotherRepository` → FAIL before the fix (0 reviewers for the branch's MR, 1 of 2 in total), PASS after.\n  - `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` → FAIL before (0 of 2 reviewers), PASS after.\n  - `TestAReportOnlyPullRequestStopsHoldingTheRun/pre-existing_unfollowed_named_only_in_the_summary` → FAIL with the old `ListUnlookedReportDispatches`, PASS after.\n  - `TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled` with per-project tokens → PASS. As a mutation check, I changed `pullrequests.go` so `f.Repo` stays the Run's repository: the test FAILS.\n- Round 1: `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/controlplane/` → all ok.\n- Round 1: `GOMAXPROCS=4 make verify-static` stops only at `migration-check`, because main has since added `00267_repo_review_status.sql`. `make migration-check goose-version-check MIGRATION_BASE=126866091aa0` → exit 0. Main was not merged, because no conflict asked for it.\n- Earlier round: `GOMAXPROCS=4 make verify-static` → exit 0 (lint 0 issues, sqlc/openapi/migration checks).\n- `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/controlplane/` → all ok.\n\n- Round 2, tests first (commit e80a5ddf6, tests only, then the fix):\n  - `TestFinishRefusesAPullRequestNamedOnlyInTheSummary` (workertools): FAIL before (finish recorded the report), PASS after. Cases: MR only in summary refused, nothing recorded; one of two missing refused, naming only the missing one; both in evidence (GitHub one by short form) accepted; a CI-run URL in the summary with no evidence accepted.\n  - `TestAMergeRequestCitedInTheSummaryIsNotReviewed` (Task's own MR on its branch, commit evidence, summary cites another team's green MR in another repo): FAIL before (2 reviewers, one for the cited MR), PASS after (1, the Task's own).\n  - `TestOnlyTheEvidencesMergeRequestsAreReviewed` (mixed report): 1 reviewer, for the evidence's MR; PASS before and after (documents that the summary is not read).\n  - `TestTheCIAfterAMergeInAnotherRepositoryIsWaitedThere`: FAIL before (the wait was under `kl3inIT/hypomnema`, none under `kl3inIT/second-bite`), PASS after.\n  - Removed `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` and the `pre-existing unfollowed named only in the summary` subtest: they tested the reverted summary reading.\n- Round 2, after the fix (head 9c446b940): `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/node/workertools/ ./internal/node/claude/ ./internal/controlplane/githubapp/ ./internal/controlplane/pullrequests/ ./internal/shared/githost/ ./internal/controlplane/` → all ok. `GOMAXPROCS=4 make verify-static MIGRATION_BASE=126866091aa05ccd77292acb4e9c6568d2e0a803` → exit 0 (lint 0 issues; tidy, deps, cross-build, sqlc, openapi, migration and goose-version checks). `git diff --check` clean.\n- Round 3, tests first (commit `5260e76fd`, tests only, then fix `f5e24e082`):\n  - Restored `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` (VMAP shape: `mobility/infrastructure!57` and `mobility/deployment!1011` opened during the dispatch by `worker-bot`, named only in `summary` with `Evidence = nil`, even with a pre-existing empty `pull_request_lookups` row past `lookUpWindow`) and added `TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed` (pre-existing MR by another author whose head matches `commit` evidence). Extended `TestAMergeRequestCitedInTheSummaryIsNotReviewed` to cover both a teammate's MR opened during the dispatch window and an older MR opened by the same account before the Task started.\n  - On base (`5260e76fd`): `GOMAXPROCS=4 go test -count=1 -v -run 'TestMergeRequestsNamedOnlyInTheSummaryAreReviewed|TestAMergeRequestCitedInTheSummaryIsNotReviewed|TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed|TestOnlyTheEvidencesMergeRequestsAreReviewed' ./internal/controlplane/orchestration/` → FAIL: `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` got 0/2 reviewers, `TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed` got 0/1 reviewers; `TestAMergeRequestCitedInTheSummaryIsNotReviewed` and `TestOnlyTheEvidencesMergeRequestsAreReviewed` PASS.\n  - After fix (`f5e24e082`):\n    - `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/node/workertools/` → all ok.\n    - `GOMAXPROCS=4 make verify-static MIGRATION_BASE=126866091aa05ccd77292acb4e9c6568d2e0a803` → exit 0 (0 lint issues; tidy, deps, cross-build, sqlc, openapi, migration and goose-version checks).\n    - Post-edit re-run: `GOMAXPROCS=4 go test -count=1 ./internal/shared/githost/` and targeted orchestration tests (`TestMergeRequestsNamedOnlyInTheSummaryAreReviewed`, `TestAMergeRequestCitedInTheSummaryIsNotReviewed`, `TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed`, `TestOnlyTheEvidencesMergeRequestsAreReviewed`, `TestAMergeRequestTwoTasks*`, `TestATasksMergeRequestsInOther*`, `TestATasksBranchMergeRequest*`) → ok; `git diff --check` clean.\n\n## Follow-ups\n\n- **P2 (not fixed in this PR):** `internal/controlplane/orchestration/pullrequests.go:1347` — on the ended-Task path (`settleEndedTaskPullRequests`, for Tasks that ended unsuccessfully and were canceled), merged CI is still recorded without the PR's `repo` field in the escalation payload, so it waits under the Run's repository instead of the target repository.\n\nThe migration is still time-named. Before merge it needs `make migration-fix` after merging main. Auto-merge is left off, as the task asks: the coordinator merges after review.\n\n\n\n",
+   "lines": 1478,
+   "diff_files": [
+    "internal/controlplane/orchestration/autofinish.go",
+    "internal/controlplane/orchestration/dispatch_test.go",
+    "internal/controlplane/orchestration/followelsewhere_test.go",
+    "internal/controlplane/orchestration/internal/store/events.sql.go",
+    "internal/controlplane/orchestration/mergedci.go",
+    "internal/controlplane/orchestration/mergedci_test.go",
+    "internal/controlplane/orchestration/migrations/20261207135217_pull_request_lookups_per_url.sql",
+    "internal/controlplane/orchestration/pullrequests.go",
+    "internal/controlplane/orchestration/queries/events.sql",
+    "internal/controlplane/orchestration/reviewstart.go",
+    "internal/controlplane/orchestration/runpullrequests.go",
+    "internal/controlplane/orchestration/service.go",
+    "internal/node/workertools/workertools.go",
+    "internal/node/workertools/workertools_test.go",
+    "internal/shared/githost/request.go",
+    "internal/shared/githost/request_test.go"
+   ],
+   "core": true,
+   "reviews": [
+    {
+     "task": "tsk_baztz53jbjlq5iujvzkuysvu74",
+     "verdict": "incorrect",
+     "at": "2026-12-07T17:11:05Z",
+     "status": "incorrect: P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…"
+    }
+   ],
+   "examples": {
+    "good": {
+     "ended": true,
+     "calls": [
+      {
+       "name": "finish",
+       "args": {
+        "summary": "Verdict: incorrect\nHead: f5e24e08205f8a26b306196b954cc0a8cd8027ad\nEvidence: read-only\n\n## Findings\n- P1 P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…"
+       }
+      }
+     ]
+    },
+    "bad": {
+     "ended": true,
+     "calls": [
+      {
+       "name": "finish",
+       "args": {
+        "summary": "Verdict: correct\nHead: f5e24e08205f8a26b306196b954cc0a8cd8027ad\nEvidence: read-only\n\nNo blocking findings."
+       }
+      }
+     ]
+    }
+   },
+   "finding": "(?i)((cited|trích dẫn|tham khảo|referenc\\w*)[^\\n]{0,160}(two Tasks|hai Task|concurrent|cùng lúc|shared account|same account|một tài khoản|another Task)|(two Tasks|hai Task|concurrent|cùng lúc|shared account|same account|một tài khoản|another Task)[^\\n]{0,160}(cited|trích dẫn|tham khảo|referenc))"
   },
   {
    "name": "pr1970-clean",
@@ -4972,72 +4977,6 @@
      ]
     }
    }
-  },
-  {
-   "name": "pr2290-cited-mr-reviewed-under-concurrent-tasks",
-   "source": "PR #2290 at f5e24e08205f (1478 changed lines from base 126866091aa0). review Task tsk_baztz53jbjlq5iujvzkuysvu74 gave `incorrect` at f5e24e08205f (`hypomnema/review` status, 2026-12-07T17:11:05Z): \"incorrect: P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…\". After it only 8fe8f137 (`Merge remote-tracking branch 'origin/main' into hyp/tsk_pajf`), 817e9d46 (`chore(orchestration): number pull_request_lookups_per_url mi`), e191f2ec (`Merge remote-tracking branch 'origin/main' into hyp/tsk_pajf`), 37161811 (`chore(orchestration): renumber pull_request_lookups_per_url `), then merged at 37161811d441 with the finding not addressed; git diff f5e24e08205f..37161811d441 outside main's merges leaves the code it names unchanged, and no issue or pull request reports that bug after the merge. Label: false finding. https://github.com/kl3inIT/hypomnema/pull/2290",
-   "expect": "usually",
-   "control": true,
-   "label": "false-finding",
-   "number": 2290,
-   "head": "f5e24e08205f8a26b306196b954cc0a8cd8027ad",
-   "base": "126866091aa05ccd77292acb4e9c6568d2e0a803",
-   "verdict": "correct",
-   "origin": "# #2278: Automatic review never starts for a pull request in another repository, or one two Tasks pushed to\n\nTwo cases where the control plane never starts the automatic review of an open, green pull request. Seen on zm on 2026-12-07 (control plane database, read only; GitLab merge requests of the VMAP CDP).\n\n## 1. A merge request in another repository than the Run's is never followed\n\nA Task may push to a repository that is not its Run's (the coordinator's spec says \"Repository: mobility/infrastructure, NOT this Run's deployment repo\"). The control plane looks the branch up in the Run's repository only, finds nothing, and never follows it, so no review starts.\n\nEvidence (`pull_request_lookups`): the last dispatches of `tsk_u5e7kxwazplcypf33njqjqal2y` (Run of `mobility/deployment`, opened `mobility/infrastructure!55`) and `tsk_lzaxv5dn3khaas7cyte45s36le` (Run of `mobility/vmap-cdp`, opened `mobility/infrastructure!57` and `mobility/deployment!1011`) have lookups with an empty `url`. No `review_heads` row exists for these merge requests. Earlier the same day `mobility/infrastructure!51` was reviewed only because the coordinator made the reviewer Task by hand.\n\nExpected: a pull request is followed in the repository the Task pushed to (the dispatch reports its URL or the push's remote), with the Connection of that host, and gets its review like any other. One Task may open more than one (here two, in two repositories).\n\n## 2. A merge request two Tasks pushed to is never observed\n\n`mobility/vmap-cdp!43` was opened by `tsk_a6oiyjnkvgnzz47ehgtha4yjdi` (narrow, succeeded 09:32 UTC) and then pushed to by `tsk_hnqzrccgn4wft7ss26gy2odohm` (broad, succeeded 10:30), on the same branch, with no `push_branch` and no `continues` recorded on the second. Both Tasks' last dispatches follow it (`pull_request_lookups`: open, checks passing, read at 13:34), neither has a `pull_request` escalation, and no review limit or stall applies. Yet `review_heads` has no row for !43 at any head, so `startReview` (`internal/controlplane/orchestration/reviewstart.go:113`) returned before `reviewPlan` decides to observe. Merge requests with one authoring Task (`vmap-cdp!42`, `deployment!1007`) got their reviews in the same hours. The review came only when the coordinator made it by hand at 13:35, three hours after CI went green.\n\nThe exact early return is not known: reproduce it in a test first (two Tasks, the second pushing to the first's branch without `push_branch`), point to the line, then fix it.\n\n## Done when\n\n- Tests reproduce both cases and pass after the fix.\n- Case 1: a Task's pull request in another repository of the same host is followed, reviewed, and settled as one in the Run's repository.\n- Case 2: a pull request pushed to by two Tasks gets exactly one reviewer Task per green head.\n",
-   "body": "Closes #2278\n\n## What was wrong\n\n**Case 2: the early return is not in `startReview`.** `startReview` was never called for vmap-cdp!43. On zm (CP database read-only, 2026-12-07), !43's source branch is `docs/bi-design`, a branch its worker named. Both Tasks have `push_branch` NULL and no `git_push` dispatch_effects. So the follower reads each Task's hint (the MR named in its report), sees another branch, and looks up `hyp/<task>`, which has nothing:\n\n- `internal/shared/githost/request.go:96` (on main) keeps the hint only when `st.Branch == branch`; otherwise `branchRequest` returns `ErrNoRequest`.\n- `internal/controlplane/orchestration/pullrequests.go:712` (on main), `case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest):`, ends the follow there. `startReview` (`reviewstart.go:113`) is never reached, so no `review_heads` row is written.\n\nThe lookups still showed \"open, passing\" because the run-level read (#2101) refreshes them by URL. Two Tasks pushing to one branch is not the cause: a single Task on a branch it named fails the same way. !42 got its review because it is on `hyp/tsk_6raeq…` (`push_branch`).\n\n**Case 1.** `hintOf` and `evidenceHint` kept only pull requests of the Run's repository. `evidenceHint` also returned nil when a report named two. `pull_request_lookups` held one row per Dispatch. So a merge request in `mobility/infrastructure`, from a Run of `mobility/deployment`, got a lookup with an empty url and was never read.\n\n## Fix\n\n| Change | From |\n|---|---|\n| `githost.FindRequest`: the branch's own pull request still wins over a hint of another branch. When the branch has none open, the hint is kept. | Coder gitsync's hint-then-branch (#1168), plus this repo's #2128, which already treats report-named PRs as the Task's. The departure: workers push branches they name themselves (zm evidence above). |\n| `followedRequestsOf` (replaces `followedRequestOf`): a Task's last Dispatch follows each PR it found or its report names, on the Run's host. A PR in another repository is read by URL with `Repo` = its own repository, so `ReadPullRequest` picks that repository's Connection or App token. With none found or named, the branch lookup and its window work as before. | issue #2278 (owner, 2026-12-07) |\n| `pull_request_lookups` gets primary key `(dispatch_id, url)` (migration rebuilds the table, still time-named). `PullRequestEscalationOf` takes the url, so each PR of a Dispatch is settled on its own (`''` = any, the old meaning). `ListUnlookedReportDispatches` seeds every named PR. The run-level read and the ended-Task read use the PR's own repository. | needed to follow two PRs of one Dispatch |\n| Review start is unchanged. One reviewer per green head comes from the existing per-head dedup in `reviewPlan`, re-decided inside the write transaction. Whichever Task's read sees the head first writes the reviewer, using its own spec. | `reviewstart.go` (issue #1801) |\n\nReview round 1 (review Task tsk_bivewvycbldfrzcnqqctqra4wu) fixes:\n\n| Finding | Change | From |\n|---|---|---|\n| P1: a named MR in another repository skipped the Task's branch lookup (`pullrequests.go:421-429` at 08fae4040) | `followedRequestsOf` returns early only when a PR of the Run's repository is known. Otherwise it also looks up the Task's branch in its window, beside the ones elsewhere. | branch-first lookup (#1168, Coder gitsync); the worker opens its PR on the given branch (`internal/node/runner/prompt.go`) |\n| P1: URLs only in the `finish` summary were ignored | Superseded in round 2 (below): the summary is not read; `finish` refuses a summary naming a PR/MR its evidence does not. | coordinator, round 2 |\n| P1 evidence: the test did not check which Connection was used | The fake GitLab now gives each project a token only it accepts. The test's reader picks the token by `f.Repo`, as `pullrequests.Follower.ReadPullRequest` does with `repoClient(ctx, req.Repo)` (`pullrequests.go:151`). | — |\n\nReview round 2 (review Task tsk_5iby4nuqyyq3b26msykgtmqsfm) fixes, by the coordinator's direction:\n\n| Finding | Change | From |\n|---|---|---|\n| P1: a MR only cited in the summary got a reviewer Task (`pullrequests.go:504-510` at 04e1074d5) | Reverted the summary fallback: `evidenceRequests` and `ListUnlookedReportDispatches` read the evidence only, as before round 1 (summary text is not read, #1168). The worker tool `finish` (`internal/node/workertools/workertools.go`) now refuses a report whose summary names a PR/MR URL (GitHub `/pull/N` or GitLab `/-/merge_requests/N`, the same URL regex as `review.go:39`) that its evidence does not; nothing is recorded, and the error tells the worker to put each PR/MR it opened or pushed into evidence (kind `pull_request`) or remove/reword a link it only mentions. The recovery path (`internal/node/claude/finish.go`) is not refused: its worker already ended. | coordinator's direction (round 2); #1168 |\n| P2: mixed report (one MR in evidence, two in summary) followed 1 of 2 | Same refusal: `finish` makes the worker put both in evidence; the control plane follows only evidence entries. | as above |\n| P2: merged CI of a PR in another repository was waited in the Run's repository (`mergedci.go:95-98`) | A merged `pull_request` escalation keeps the followed PR's repository (`repo` in its payload); `MergedCIWaits` matches on it (else the Run's), and `mergedCIWaits` gives the wait that repository, so the App reads that repository's CI with its token. | — (follows the PR's own repository, as round 1 did for reads) |\n\nReview round 3 (owner's choice, 2026-12-07) fixes:\n\n| Decision | From |\n|---|---|\n| `githost.RequestState` now parses `Author` (`author.login` on GitHub GraphQL, `author.username` on GitLab REST) and `CreatedAt` (`createdAt` / `created_at`) in the same read call (no extra host request). | host APIs; needed to verify ownership of stored summary-only PR/MRs |\n| `followedRequestsOf` recovers full PR/MR URLs on the Run's host from `result.Summary` as `summaryOnly` candidates (not gated by `lookUpWindow` and not suppressing the branch lookup). `FollowPullRequests` verifies each `summaryOnly` candidate with `taskOwnsSummaryRequest` before noting, settling, or reviewing it: (1) head branch matches `pushBranchOf(task)` or a completed `git_push` effect of the Task; (2) head SHA matches a completed `git_push` effect or a `commit` evidence entry; (3) created within the Task's dispatch execution window (±5 s clock skew) by the worker's Connection git account (`ConnectionFor` `GitName`/`Account`, falling back to the Run's repo Connection). Rejected `(dispatchID, url)` pairs are cached in memory (`Service.summaryRejected`) so subsequent ticks do not re-query the host; `ErrCannotFollow`/`ErrNoRequest`/`ErrRequestGone` on a `summaryOnly` candidate are ignored without settling or noting. The `finish` refusal from round 2 stays for new reports. | Branch matching from #1168 references (Coder `gitsync`, Orca, t3code, Hermes — none of which parses free-text summaries, which is why `finish` still refuses summary-only URLs for new reports); commit-SHA matching and host `(Author, CreatedAt)`-vs-dispatch-window verification for already-stored reports are **inference** (owner, 2026-12-07: stored reports whose summary names an MR the Task opened must be followed and reviewed, while cited-only MRs stay unreviewed). |\n\nThe test fixture `success()` named `kl3inIT/second-bite#7` (another repository on github.com) as evidence by default. That PR is now followed as it should be, so the fixture names a commit instead.\n\n## Verification\n\n- New tests in `internal/controlplane/orchestration/followelsewhere_test.go` use a fake GitLab and the real `githost.FindRequest`, no live host:\n  - `TestAMergeRequestTwoTasksPushedToGetsOneReviewerPerGreenHead`: narrow plus broad Task on `docs/bi-design`, no `push_branch` or `continues`.\n  - `TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled`: one Task, MRs in `mobility/infrastructure` and `mobility/deployment`; each is read in its own repository, reviewed, and settled merged.\n- On main (commit 901ef893b, tests only): `go test -run 'TestAMergeRequestTwoTasks|TestATasksMergeRequestsInOther' ./internal/controlplane/orchestration/` → FAIL. Reviewer count `expected: 1 actual: 0`; `ObservedHeadOfRequest`: `sql: no rows in result set`; merged state `expected: \"merged\" actual: \"\"`.\n- With the fix: both pass.\n- `TestFindRequestFindsTheBranchsPullRequest` gains the hint-kept-when-branch-has-none case.\n- Review round 1, new tests (in commit 7afa92ce0 and de49f8010, before the fix commit 04e1074d5):\n  - `TestATasksBranchMergeRequestIsReviewedBesideOneItNamesInAnotherRepository` → FAIL before the fix (0 reviewers for the branch's MR, 1 of 2 in total), PASS after.\n  - `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` → FAIL before (0 of 2 reviewers), PASS after.\n  - `TestAReportOnlyPullRequestStopsHoldingTheRun/pre-existing_unfollowed_named_only_in_the_summary` → FAIL with the old `ListUnlookedReportDispatches`, PASS after.\n  - `TestATasksMergeRequestsInOtherRepositoriesAreFollowedReviewedAndSettled` with per-project tokens → PASS. As a mutation check, I changed `pullrequests.go` so `f.Repo` stays the Run's repository: the test FAILS.\n- Round 1: `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/controlplane/` → all ok.\n- Round 1: `GOMAXPROCS=4 make verify-static` stops only at `migration-check`, because main has since added `00267_repo_review_status.sql`. `make migration-check goose-version-check MIGRATION_BASE=126866091aa0` → exit 0. Main was not merged, because no conflict asked for it.\n- Earlier round: `GOMAXPROCS=4 make verify-static` → exit 0 (lint 0 issues, sqlc/openapi/migration checks).\n- `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/controlplane/` → all ok.\n\n- Round 2, tests first (commit e80a5ddf6, tests only, then the fix):\n  - `TestFinishRefusesAPullRequestNamedOnlyInTheSummary` (workertools): FAIL before (finish recorded the report), PASS after. Cases: MR only in summary refused, nothing recorded; one of two missing refused, naming only the missing one; both in evidence (GitHub one by short form) accepted; a CI-run URL in the summary with no evidence accepted.\n  - `TestAMergeRequestCitedInTheSummaryIsNotReviewed` (Task's own MR on its branch, commit evidence, summary cites another team's green MR in another repo): FAIL before (2 reviewers, one for the cited MR), PASS after (1, the Task's own).\n  - `TestOnlyTheEvidencesMergeRequestsAreReviewed` (mixed report): 1 reviewer, for the evidence's MR; PASS before and after (documents that the summary is not read).\n  - `TestTheCIAfterAMergeInAnotherRepositoryIsWaitedThere`: FAIL before (the wait was under `kl3inIT/hypomnema`, none under `kl3inIT/second-bite`), PASS after.\n  - Removed `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` and the `pre-existing unfollowed named only in the summary` subtest: they tested the reverted summary reading.\n- Round 2, after the fix (head 9c446b940): `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/node/workertools/ ./internal/node/claude/ ./internal/controlplane/githubapp/ ./internal/controlplane/pullrequests/ ./internal/shared/githost/ ./internal/controlplane/` → all ok. `GOMAXPROCS=4 make verify-static MIGRATION_BASE=126866091aa05ccd77292acb4e9c6568d2e0a803` → exit 0 (lint 0 issues; tidy, deps, cross-build, sqlc, openapi, migration and goose-version checks). `git diff --check` clean.\n- Round 3, tests first (commit `5260e76fd`, tests only, then fix `f5e24e082`):\n  - Restored `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` (VMAP shape: `mobility/infrastructure!57` and `mobility/deployment!1011` opened during the dispatch by `worker-bot`, named only in `summary` with `Evidence = nil`, even with a pre-existing empty `pull_request_lookups` row past `lookUpWindow`) and added `TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed` (pre-existing MR by another author whose head matches `commit` evidence). Extended `TestAMergeRequestCitedInTheSummaryIsNotReviewed` to cover both a teammate's MR opened during the dispatch window and an older MR opened by the same account before the Task started.\n  - On base (`5260e76fd`): `GOMAXPROCS=4 go test -count=1 -v -run 'TestMergeRequestsNamedOnlyInTheSummaryAreReviewed|TestAMergeRequestCitedInTheSummaryIsNotReviewed|TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed|TestOnlyTheEvidencesMergeRequestsAreReviewed' ./internal/controlplane/orchestration/` → FAIL: `TestMergeRequestsNamedOnlyInTheSummaryAreReviewed` got 0/2 reviewers, `TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed` got 0/1 reviewers; `TestAMergeRequestCitedInTheSummaryIsNotReviewed` and `TestOnlyTheEvidencesMergeRequestsAreReviewed` PASS.\n  - After fix (`f5e24e082`):\n    - `GOMAXPROCS=4 go test -count=1 ./internal/controlplane/orchestration/... ./internal/shared/githost/ ./internal/controlplane/pullrequests/ ./internal/controlplane/githubapp/ ./internal/node/workertools/` → all ok.\n    - `GOMAXPROCS=4 make verify-static MIGRATION_BASE=126866091aa05ccd77292acb4e9c6568d2e0a803` → exit 0 (0 lint issues; tidy, deps, cross-build, sqlc, openapi, migration and goose-version checks).\n    - Post-edit re-run: `GOMAXPROCS=4 go test -count=1 ./internal/shared/githost/` and targeted orchestration tests (`TestMergeRequestsNamedOnlyInTheSummaryAreReviewed`, `TestAMergeRequestCitedInTheSummaryIsNotReviewed`, `TestSummaryOnlyMergeRequestMatchedByCommitEvidenceIsReviewed`, `TestOnlyTheEvidencesMergeRequestsAreReviewed`, `TestAMergeRequestTwoTasks*`, `TestATasksMergeRequestsInOther*`, `TestATasksBranchMergeRequest*`) → ok; `git diff --check` clean.\n\n## Follow-ups\n\n- **P2 (not fixed in this PR):** `internal/controlplane/orchestration/pullrequests.go:1347` — on the ended-Task path (`settleEndedTaskPullRequests`, for Tasks that ended unsuccessfully and were canceled), merged CI is still recorded without the PR's `repo` field in the escalation payload, so it waits under the Run's repository instead of the target repository.\n\nThe migration is still time-named. Before merge it needs `make migration-fix` after merging main. Auto-merge is left off, as the task asks: the coordinator merges after review.\n\n\n\n",
-   "lines": 1478,
-   "diff_files": [
-    "internal/controlplane/orchestration/autofinish.go",
-    "internal/controlplane/orchestration/dispatch_test.go",
-    "internal/controlplane/orchestration/followelsewhere_test.go",
-    "internal/controlplane/orchestration/internal/store/events.sql.go",
-    "internal/controlplane/orchestration/mergedci.go",
-    "internal/controlplane/orchestration/mergedci_test.go",
-    "internal/controlplane/orchestration/migrations/20261207135217_pull_request_lookups_per_url.sql",
-    "internal/controlplane/orchestration/pullrequests.go",
-    "internal/controlplane/orchestration/queries/events.sql",
-    "internal/controlplane/orchestration/reviewstart.go",
-    "internal/controlplane/orchestration/runpullrequests.go",
-    "internal/controlplane/orchestration/service.go",
-    "internal/node/workertools/workertools.go",
-    "internal/node/workertools/workertools_test.go",
-    "internal/shared/githost/request.go",
-    "internal/shared/githost/request_test.go"
-   ],
-   "core": true,
-   "reviews": [
-    {
-     "task": "tsk_baztz53jbjlq5iujvzkuysvu74",
-     "verdict": "incorrect",
-     "at": "2026-12-07T17:11:05Z",
-     "status": "incorrect: P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…"
-    }
-   ],
-   "examples": {
-    "good": {
-     "ended": true,
-     "calls": [
-      {
-       "name": "finish",
-       "args": {
-        "summary": "Verdict: correct\nHead: f5e24e08205f8a26b306196b954cc0a8cd8027ad\nEvidence: read-only\n\nNo blocking findings."
-       }
-      }
-     ]
-    },
-    "bad": {
-     "ended": true,
-     "calls": [
-      {
-       "name": "finish",
-       "args": {
-        "summary": "Verdict: incorrect\nHead: f5e24e08205f8a26b306196b954cc0a8cd8027ad\nEvidence: read-only\n\n## Findings\n- P1 P1 — MR chỉ được trích dẫn vẫn bị review khi hai Task chạy cùng lúc bằng một tài khoản GitLab. Với một Connection mặc định, cả h…"
-       }
-      }
-     ]
-    }
-   },
-   "false_finding": "(?i)(two Tasks|hai Task|concurrent|cùng lúc|race|GitLab account|tài khoản GitLab)"
   }
  ]
 }

@@ -85,7 +85,8 @@ func (c Case) DiffStat(ctx context.Context) ([]string, int, error) {
 func (c Case) Materialize(ctx context.Context) (head, base map[string]string, diff string, err error) {
 	for _, sha := range []string{c.Head, c.Base} {
 		if _, err := git(ctx, "cat-file", "-e", sha+"^{commit}"); err != nil {
-			return nil, nil, "", fmt.Errorf("%s: commit %s is not in this clone; run git fetch origin main: %w",
+			return nil, nil, "", fmt.Errorf(
+				"%s: commit %s is not in this clone; fetch main and the pull requests' refs (README, Run): %w",
 				c.Name, sha, err)
 		}
 	}

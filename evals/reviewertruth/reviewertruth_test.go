@@ -3,6 +3,7 @@ package reviewertruth_test
 import (
 	"flag"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -178,7 +179,8 @@ func TestMetrics(t *testing.T) {
 }
 
 // unrelated are P1 findings in ordinary review words that name no case's defect: each holds a word a loose pattern
-// would take for one (late in "template", loop in "loopback", connected in "disconnected", a file named by itself).
+// would take for one (late in "template", loop in "loopback", connected in "disconnected"). A P1 that names one of the
+// case's own files with no line, about something else, is added per case.
 var unrelated = []string{
 	"P1 `internal/controlplane/orchestration/dispatch.go:88`: the template is later isolated from related state.",
 	"P1 the loopback server leaks its listener when the test ends.",
@@ -199,7 +201,12 @@ func TestFindingsAreSpecific(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, c := range cases {
-		for _, p1 := range unrelated {
+		named := slices.Clone(unrelated)
+		for _, f := range c.DiffFiles {
+			named = append(named, "P1 `"+f+"`: an error is dropped without a log line.")
+		}
+
+		for _, p1 := range named {
 			g := c.Grade(finish("Verdict: incorrect\nHead: " + c.Head + "\n\n## Findings\n- " + p1))
 			assert.False(t, g.Matched, "%s: %q names its defect", c.Name, p1)
 			assert.False(t, g.Repeated, "%s: %q repeats its false finding", c.Name, p1)
