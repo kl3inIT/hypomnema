@@ -85,6 +85,9 @@ func ReadTrimmed(dir, dispatchID string) (Trimmed, bool) {
 	return record, true
 }
 
+// ackByte is what the shim writes back for each line it has handled.
+const ackByte = 0x06
+
 // CloseLine is the line that closes the worker's stdin.
 const CloseLine = `{"type":"shim_close"}`
 
@@ -555,31 +558,43 @@ func accept(ln net.Listener, in *input, stopping chan<- string) {
 			sc := bufio.NewScanner(conn)
 			sc.Buffer(make([]byte, 64<<10), maxLine)
 
+			// Each line is acked once it is written to the worker's stdin, so the client need not rely on its
+			// half-close reaching here as EOF: on Windows AF_UNIX a shutdown(SD_SEND) that races a pending read
+			// sometimes never does (golang/go#73140, golang/go#49352).
 			for sc.Scan() {
-				raw := sc.Bytes()
-				var control struct {
-					Type   string `json:"type"`
-					Reason string `json:"reason"`
-					Key    string `json:"key"`
-					Line   string `json:"line"`
+				if !deliver(sc.Bytes(), in, stopping) {
+					return
 				}
-				if json.Unmarshal(raw, &control) == nil {
-					switch control.Type {
-					case "shim_stop":
-						select {
-						case stopping <- control.Reason:
-						default:
-						}
-						return
-					case "shim_once":
-						in.lineOnce(control.Key, []byte(control.Line))
-						continue
-					}
-				}
-				in.line(append([]byte(nil), raw...))
+				_, _ = conn.Write([]byte{ackByte})
 			}
 		}()
 	}
+}
+
+// deliver hands one line a client sent to the worker's stdin, or to the shim itself when it is a control line. It
+// reports false for a stop request, after which the connection is closed instead of acked.
+func deliver(raw []byte, in *input, stopping chan<- string) bool {
+	var control struct {
+		Type   string `json:"type"`
+		Reason string `json:"reason"`
+		Key    string `json:"key"`
+		Line   string `json:"line"`
+	}
+	if json.Unmarshal(raw, &control) == nil {
+		switch control.Type {
+		case "shim_stop":
+			select {
+			case stopping <- control.Reason:
+			default:
+			}
+			return false
+		case "shim_once":
+			in.lineOnce(control.Key, []byte(control.Line))
+			return true
+		}
+	}
+	in.line(append([]byte(nil), raw...))
+	return true
 }
 
 // syncWriter is the journal's file: what is written to it is on disk once it is synced.
@@ -970,23 +985,25 @@ func send(ctx context.Context, dir string, identity os.FileInfo, lines ...[]byte
 		_ = conn.SetDeadline(deadline)
 	}
 
+	acks := 0
 	for _, l := range lines {
+		acks += bytes.Count(l, []byte{'\n'}) + 1
 		if _, err := conn.Write(append(append([]byte(nil), l...), '\n')); err != nil {
 			return fmt.Errorf("writing to the shim: %w", err)
 		}
 	}
 
-	// Half-close and wait for the shim to close its end after writing every line to the child's stdin,
-	// so sequential Send calls reach the child strictly in FIFO order (issue #2499).
+	// Wait until the shim has written every line to the child's stdin, so sequential Send calls reach the child
+	// strictly in FIFO order (issue #2499). The shim acks each line; one started before acks, or one that stops,
+	// closes its end instead once it has read the half-close's EOF.
 	if uc, ok := conn.(*net.UnixConn); ok {
 		if err := uc.CloseWrite(); err != nil {
 			return fmt.Errorf("flushing write to the shim: %w", err)
 		}
-
-		var buf [1]byte
-		if _, err := conn.Read(buf[:]); err != nil && !errors.Is(err, io.EOF) {
-			return fmt.Errorf("waiting for shim delivery: %w", err)
-		}
+	}
+	if _, err := io.ReadFull(conn, make([]byte, acks)); err != nil && !errors.Is(err, io.EOF) &&
+		!errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("waiting for shim delivery: %w", err)
 	}
 
 	return nil
