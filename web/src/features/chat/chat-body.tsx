@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
 
 import "@/api/client"
-import { getChatQueryKey, listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
+import { listChatsQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import {
   abortChat,
   createChat,
@@ -11,10 +11,8 @@ import {
   removeQueuedChatMessage,
   sendChatMessage,
   sendQueuedChatMessage,
-  updateChat,
 } from "@/api/generated/sdk.gen"
 import type {
-  Chat,
   ChatAttachment,
   ChatMessage,
   QueuedChatMessage,
@@ -41,7 +39,7 @@ import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
 import { ChatBackground } from "./chat-background"
 import { ChatModelControls } from "./chat-model-picker"
-import { choiceOf, running, type ChatChoice } from "./chat-model-state"
+import { choiceOf, running } from "./chat-model-state"
 import { Composer } from "./composer"
 import { ContextMeter } from "./context-meter"
 import { Conversation } from "./conversation"
@@ -57,6 +55,7 @@ import { ComposerPutContext, ForwardedAsksContext, type WhenDrafted } from "./co
 import { OpenFileContext, type OpenFile } from "./open-file-context"
 import { ProviderAuthBanner } from "./provider-auth-banner"
 import { QueuedStrip } from "./queued-strip"
+import { useChatChoice } from "./use-chat-choice"
 
 // ChatBody is a chat without its header: the conversation, what waits for the owner, and the composer. It fills
 // the page of one chat and a pane of the grid alike. A message sent shows at once, before the stream keeps it, as
@@ -132,20 +131,8 @@ export function ChatBody({
     ...(changes.data ?? []).map((c) => ({ id: c.id, at: c.created_at, change: c })),
   ]
 
-  // The chat's model and effort (issue #369): shown as chosen at once, kept by the server, and put back as it was
-  // when the server refuses them.
-  async function choose(next: ChatChoice) {
-    const key = getChatQueryKey({ path: { chat_id: chatId } })
-    const before = queryClient.getQueryData<Chat>(key)
-    if (before) queryClient.setQueryData<Chat>(key, { ...before, ...next })
-
-    try {
-      const { data } = await updateChat({ path: { chat_id: chatId }, body: next })
-      queryClient.setQueryData(key, data)
-    } catch {
-      if (before) queryClient.setQueryData(key, before)
-    }
-  }
+  // The chat's model and effort (issue #369).
+  const choose = useChatChoice(chatId)
 
   // /new starts a separate chat with the chat's Bot without changing its main chat, and opens it (issue #2156):
   // the message is not sent, and this chat and the Bot's main chat stay as they are.
