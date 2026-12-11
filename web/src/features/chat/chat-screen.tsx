@@ -87,6 +87,7 @@ function NewChat({ initialBot }: { initialBot?: string }) {
               working={false}
               botName={botName(bot)}
               attachments={attachments}
+              allowVaultSecret
               skills={catalog.skills}
               mentions={catalog.mentions}
               draft={{ key: newChatDraft, chat: chatId, bot }}

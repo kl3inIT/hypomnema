@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { KeyRound } from "lucide-react"
 import { useState } from "react"
 
 import "@/api/client"
@@ -54,7 +53,6 @@ import { sentTexts } from "./recall"
 import { useDockedWork } from "./use-docked-work"
 import { useChatStream } from "./use-chat-stream"
 import { useComposerCatalog } from "./use-composer-triggers"
-import { InlineSecretSheet } from "./inline-secret-sheet"
 import { ComposerPutContext, ForwardedAsksContext, type WhenDrafted } from "./composer-put-context"
 import { OpenFileContext, type OpenFile } from "./open-file-context"
 import { ProviderAuthBanner } from "./provider-auth-banner"
@@ -304,24 +302,12 @@ export function ChatBody({
                         onSend={send}
                         onStop={() => void abortChat({ path: { chat_id: chatId } })}
                         attachments={attachments}
+                        allowVaultSecret
                         draft={draft}
                         sent={sent}
                         controls={
                           chat.data && (
                             <>
-                              <InlineSecretSheet
-                                trigger={
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label="Add secret to Vault"
-                                    title="Add secret to Vault"
-                                  >
-                                    <KeyRound />
-                                  </Button>
-                                }
-                              />
                               <ContextMeter
                                 chatId={chatId}
                                 usage={chat.data.context_usage}
