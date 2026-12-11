@@ -128,7 +128,12 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Linux `/proc` scan holds `syscall.ForkLock`.** Conversation temp cleanup scans `/proc` under `syscall.ForkLock` so
   forking children do not race open directory handles (valid because the node never spawns with `CLONE_NEWUSER`).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
-  auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
+  auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope <id> yes`.
+- **A lost worker is reported, never killed by the daemon.** When a Dispatch's shim is gone while live processes of its
+  verified scope remain and its stop is not proven (#1705), the Supervisor says so with the scope's live count
+  (`runner.Supervisor.WorkerLost`), the daemon puts it on the lease heartbeat (`nodeproto.DispatchHeartbeat.WorkerLost`),
+  and nothing ends, retries or kills; only a proven stop ends such a worker, by the scope emptying or the owner's
+  `kill-scope` (issue #2576, owner 2026-12-11; see [orchestration](orchestration.md) for the control plane's side).
 
 ## What a Windows node cannot do
 

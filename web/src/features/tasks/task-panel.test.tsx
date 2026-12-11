@@ -137,6 +137,24 @@ function show(t: TaskDetail, opts: ShowOptions = {}) {
   return { canceled, sentMessages }
 }
 
+// Scenario (issue #2576): a worker whose shim died with processes left and whose stop is not proven shows its own
+// state with the live count and the exact verified-scope kill; it is never shown as Working.
+test("a lost worker's Task says its stop is not proven and how to kill its scope", async () => {
+  show(
+    task({
+      latest_dispatch: { ...activeDispatch, worker_lost: true, worker_lost_processes: 9324 },
+    }),
+  )
+
+  expect(
+    await screen.findByRole("heading", { name: "Worker lost, stop not proven" }),
+  ).toBeVisible()
+  expect(screen.getByText("Worker lost, stop not proven", { selector: "span" })).toBeVisible()
+  expect(screen.getByText(/9324 processes are still alive/)).toBeVisible()
+  expect(screen.getByText("hypomnema-node cleanup kill-scope dsp_1 yes")).toBeVisible()
+  expect(screen.queryByText("Working")).toBeNull()
+})
+
 // Scenario: the owner stopped a Task (issue #687). Its panel no longer offers Cancel Task and says it is stopping,
 // with how long since he asked, until the Task ends; a Task not asked to stop still offers Cancel Task.
 test("a Task asked to stop says so in its panel instead of offering Cancel Task", async () => {

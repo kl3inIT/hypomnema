@@ -33,6 +33,14 @@ worker itself.
   exactly one row or return a conflict.
 - **Unknown is a state.** `unknown` and `stop_unknown` exist wherever an outcome cannot be proven; silence or a timeout
   never proves a worker exited.
+- **A lost worker is shown, never ended.** A Dispatch whose shim is gone while live processes of its cgroup scope remain
+  and whose stop is not proven keeps its lifecycle status (`running`, `stopping` or `stop_unknown`) and gains
+  `worker_lost` with `worker_lost_processes`, the live count the node's lease heartbeat refreshes
+  (`nodeproto.DispatchHeartbeat`); the board, CLI and API say "worker lost, stop not proven", never running or failed.
+  The owner is told once per Dispatch, latched in `worker_lost_alerted_at` so a later beat or a control-plane restart
+  does not resend, and the notice names the verified-scope kill of #1705, the only thing that ends such a worker by hand.
+  Nothing ends, fails or retries on it (issue #2576, owner 2026-12-11; Kubernetes marks the node and keeps the pod's
+  phase, Buildkite names the agent `lost`: [research](../research/2026-12-11-lost-worker-state.md)).
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
   failure counts, and loop/circuit guards (`loopguard.go`, `rate_limit_chain.go`) stop runaway retries.
 

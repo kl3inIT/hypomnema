@@ -18,15 +18,20 @@ export type DockIcon =
   | "working"
   | "done"
   | "failed"
+  | "lost"
   | "blocked"
   | "canceled"
   | "question"
   | "stopping"
+  | "lost"
 
 export type DockState = { word: string; tone: DockTone; icon: DockIcon }
 
 // taskState says one Task's status in words: an open question to the owner first, as the Team page's Needs you does.
 export function taskState(task: TaskDetail, asking = false): DockState {
+  // A worker whose shim died while processes remain and whose stop is not proven is its own state, never Working or
+  // Failed (issue #2576); only the owner can end it, by the verified-scope kill.
+  if (task.latest_dispatch?.worker_lost) return { word: "Worker lost", tone: "needs-you", icon: "lost" }
   if (stopping(task)) return { word: "Stopping", tone: "quiet", icon: "stopping" }
   if (asking) return { word: "Waiting for you", tone: "needs-you", icon: "question" }
 
@@ -116,6 +121,12 @@ export function canStop(task: TaskDetail): boolean {
 // (V2LifecycleRow.tsx, its progress line and elapsed time) and its "Stopping" with a timer
 // (ThreadActivityBanners.tsx). The activity is the Run's last read, up to 10 s old.
 export function liveLine(task: TaskDetail, now: number): string | undefined {
+  const lost = task.latest_dispatch
+  if (lost?.worker_lost) {
+    const n = lost.worker_lost_processes ?? 0
+
+    return `Stop not proven · ${n} ${n === 1 ? "process" : "processes"} alive`
+  }
   if (stopping(task)) return `Stopping · ${elapsed(task.cancel_requested_at ?? "", now)}`
   if (task.status !== "running") return undefined
 

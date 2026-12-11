@@ -146,6 +146,12 @@ type Dispatch struct {
 	Handoff bool
 	// Activity is one line about the newest thing the worker said or did.
 	Activity string
+	// WorkerLost says the node reported that the worker's shim is gone while live processes of its verified scope
+	// remain and its stop is not proven (issue #2576); WorkerLostProcesses is the last heartbeat's live count. It is
+	// a display state beside Status, which stays running, stopping or stop_unknown: nothing ends on it, and only a
+	// proven stop ends the Dispatch (#1705).
+	WorkerLost          bool
+	WorkerLostProcesses int
 	// StalledReason says why the control plane stopped the worker, which
 	// looped (issue #359): the Dispatch ends failed with it as its summary.
 	StalledReason string
@@ -249,6 +255,11 @@ type NodeCall struct {
 	// escalate a healthy silent turn. Like ConfirmsExits and Checkpoint, it is excluded from receipt payload
 	// hashing so retries stay backwards-compatible.
 	BackgroundWork bool
+	// WorkerLost and WorkerLostProcesses are set on a ReportHeartbeat for a worker whose shim is gone while live
+	// processes remain in its verified scope and its stop is not proven (issue #2576): the control plane shows that
+	// state and tells the owner once. Like BackgroundWork, they are excluded from receipt payload hashing.
+	WorkerLost          bool
+	WorkerLostProcesses int
 	// Used is what the worker used, reported with its end (issue #2287). Like Checkpoint, it is excluded from
 	// receipt payload hashing, so a control plane and a node on either side of it agree on a repeat.
 	Used *WorkerUsage

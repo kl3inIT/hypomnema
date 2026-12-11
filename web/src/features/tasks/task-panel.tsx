@@ -274,6 +274,7 @@ function PanelBody({
               {card.question && <QuestionForm question={card.question} showSummary={false} />}
               {card.piQuestion && <PiQuestion card={card} />}
               <Actions card={card} />
+              {dispatch?.worker_lost && <WorkerLost dispatch={dispatch} node={card.node} />}
 
               {(dispatch?.result || task.result) && (
                 <Section title="Result">
@@ -346,6 +347,28 @@ function PanelBody({
   )
 }
 
+// WorkerLost says a Dispatch whose shim died while processes of its cgroup scope remain and whose stop is not proven
+// (issue #2576): nothing ends it, and only the owner's verified-scope kill of issue #1705 does.
+function WorkerLost({ dispatch, node }: { dispatch: Dispatch; node?: string }) {
+  const n = dispatch.worker_lost_processes ?? 0
+  const command = `hypomnema-node cleanup kill-scope ${dispatch.id} yes`
+
+  return (
+    <Section title="Worker lost, stop not proven">
+      <p className="text-sm leading-relaxed text-foreground/88">
+        The worker's shim died while {n === 1 ? "1 process is" : `${n} processes are`} still alive in its cgroup
+        scope. Nothing ends this Dispatch: it ends once a stop is proven.
+      </p>
+      <p className="mt-1 text-sm leading-relaxed text-foreground/88">
+        On {node ? `node ${node}` : "its node"}, kill the verified scope:
+      </p>
+      <code className="mt-1 block overflow-x-auto rounded-md bg-foreground/5 px-2 py-1.5 font-mono text-xs">
+        {command}
+      </code>
+    </Section>
+  )
+}
+
 // workedFor is how long a worker that succeeded took; its transcript then folds under it. A failed or stopped
 // worker's transcript stays open, as t3code leaves an interrupted or failed turn.
 function workedFor(dispatch: Dispatch) {
@@ -379,6 +402,7 @@ function JumpToLatest() {
 }
 
 function statusText(card: Card) {
+  if (card.task.latest_dispatch?.worker_lost) return "Worker lost, stop not proven"
   if (card.question) return "Waiting for you"
   if (card.run.review_stall?.waiting_for_owner && card.run.review_stall.task_id === card.task.id)
     return "Waiting for you"

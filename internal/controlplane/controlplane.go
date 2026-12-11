@@ -594,6 +594,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// hello, which do not wait for a channel, while keeping one node's notices in order (issue #2374).
 	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
+	// A worker that lost its shim while its stop is not proven is told to him once per Dispatch, and nothing ends
+	// (issue #2576).
+	svc.WithWorkerLost(tellWorkerLost(svc, runtime, logger))
+
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
 

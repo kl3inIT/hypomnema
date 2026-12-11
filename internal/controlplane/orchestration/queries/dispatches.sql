@@ -107,6 +107,27 @@ SET updated_at       = @now,
 WHERE id = @id AND epoch = @epoch AND status IN ('starting', 'running', 'stopping', 'stop_unknown')
   AND lease_expires_at > @now;
 
+-- name: MarkWorkerLost :execrows
+-- The node says its worker's shim is gone while live processes remain in its verified scope and its stop is not proven
+-- (issue #2576). The first sighting's time is kept, the count is the last heartbeat's, and nothing ends.
+UPDATE dispatches
+SET updated_at            = @now,
+    worker_lost_at        = coalesce(worker_lost_at, @now),
+    worker_lost_processes = @processes
+WHERE id = @id AND epoch = @epoch AND status IN ('starting', 'running', 'stopping', 'stop_unknown');
+
+-- name: LatchWorkerLostAlert :execrows
+-- Saying the owner once per Dispatch (issue #2576): the first heartbeat after the loss tells him, and later ones,
+-- or a control plane that restarts, find the latch set.
+UPDATE dispatches SET worker_lost_alerted_at = CAST(@now AS INTEGER)
+WHERE id = @id AND epoch = @epoch AND worker_lost_at IS NOT NULL AND worker_lost_alerted_at IS NULL;
+
+-- name: ClearWorkerLost :execrows
+-- The worker's stop is proven, or the node no longer reports it lost: the board's state ends, and the alert latch stays
+-- so the same Dispatch never tells the owner twice (issue #2576).
+UPDATE dispatches SET updated_at = @now, worker_lost_at = NULL, worker_lost_processes = NULL
+WHERE id = @id AND epoch = @epoch AND worker_lost_at IS NOT NULL;
+
 -- name: RetainLease :execrows
 -- A node's hello renews the lease of a Dispatch it is told to retain, even one that ran out while the control plane
 -- was down and before the reaper marked it unknown (issue #833), and of a stop that was not confirmed (issue #1548).

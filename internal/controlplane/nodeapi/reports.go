@@ -96,6 +96,7 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		}
 
 		call.BackgroundWork = p.BackgroundWork
+		call.WorkerLost, call.WorkerLostProcesses = p.WorkerLost, p.WorkerLostProcesses
 
 		beat, err := svc.Heartbeat(ctx, call)
 		for i, a := range beat.Answers {

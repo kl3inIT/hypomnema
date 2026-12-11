@@ -116,6 +116,12 @@ type BackgroundWorkChecker interface {
 	WorkingInBackground(id string) bool
 }
 
+// WorkerLostChecker is optionally implemented by a Runner that can say a Dispatch's shim is gone while live processes
+// remain in its verified scope and its stop is not proven (issue #2576), so renewLeases says so on the lease heartbeat.
+type WorkerLostChecker interface {
+	WorkerLost(id string) (lost bool, processes int, ok bool)
+}
+
 // Config is what the daemon needs to reach its control plane.
 type Config struct {
 	// URL is the control plane's base URL, such as https://hypomnema.example.
@@ -837,21 +843,41 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	}
 
 	checker, _ := d.runner.(BackgroundWorkChecker)
+	lostChecker, _ := d.runner.(WorkerLostChecker)
 
 	for _, h := range held {
 		if h.State == statedb.StateAccepted && !reattaching[h.ID] {
-			var payload json.RawMessage
-			if checker != nil && checker.WorkingInBackground(h.ID) {
-				payload = mustJSON(nodeproto.DispatchHeartbeat{BackgroundWork: true})
-			}
-
 			d.ephemeralReport(nodeproto.Report{
-				Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch, Payload: payload,
+				Kind: nodeproto.ReportHeartbeat, DispatchID: h.ID, Epoch: h.Epoch,
+				Payload: heartbeatPayload(h.ID, checker, lostChecker),
 			})
 		}
 	}
 
 	return nil
+}
+
+// heartbeatPayload is the optional payload of the lease heartbeat of one Dispatch: nil when it says nothing, which
+// every older control plane reads as the empty heartbeat. A worker whose shim is gone while live processes remain in
+// its verified scope and whose stop is not proven says so with the scope's count (issue #2576); the control plane
+// alerts the owner once and ends nothing.
+func heartbeatPayload(id string, background BackgroundWorkChecker, lost WorkerLostChecker) json.RawMessage {
+	var beat nodeproto.DispatchHeartbeat
+	if background != nil && background.WorkingInBackground(id) {
+		beat.BackgroundWork = true
+	}
+
+	if lost != nil {
+		if isLost, processes, ok := lost.WorkerLost(id); ok && isLost {
+			beat.WorkerLost, beat.WorkerLostProcesses = true, processes
+		}
+	}
+
+	if beat == (nodeproto.DispatchHeartbeat{}) {
+		return nil
+	}
+
+	return mustJSON(beat)
 }
 
 // reattaching lists the Dispatches of held whose reattach at the epoch held waits in the outbox.

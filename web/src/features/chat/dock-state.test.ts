@@ -63,6 +63,27 @@ describe("a docked Run", () => {
     expect(runState(run("r", [], { status: "finished" }), new Set()).word).toBe("Finished")
   })
 
+  // Scenario (issue #2576): a Dispatch whose shim died while processes of its scope remain and whose stop is not
+  // proven is its own state, with the live count, never Working.
+  test("says a lost worker's stop is not proven with the live process count", () => {
+    const lost = task("a", "running", {
+      latest_dispatch: {
+        id: "dsp_1",
+        task_id: "a",
+        node_id: "nod_1",
+        status: "running",
+        epoch: 1,
+        worker_lost: true,
+        worker_lost_processes: 9324,
+        created_at: "2026-11-13T10:00:00Z",
+        updated_at: "2026-11-13T10:00:00Z",
+      },
+    })
+    expect(taskState(lost)).toMatchObject({ word: "Worker lost", tone: "needs-you", icon: "lost" })
+    expect(liveLine(lost, 0)).toBe("Stop not proven · 9324 processes alive")
+    expect(runState(run("r", [lost]), new Set()).word).toBe("Needs you")
+  })
+
   // Scenario: each Task row says its status in words; a block on a failed dependency waits on that Task, any
   // other block waits for the owner, as on the Team page.
   test("says a Task's status in the Team page's words", () => {
