@@ -548,6 +548,14 @@ export type Dispatch = {
    */
   activity?: string;
   /**
+   * The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count, never as running or failed. Nothing ends on it: the Dispatch stays in its lifecycle status, and only a proven stop ends it, by the scope emptying or the owner's verified-scope kill (issue #1705).
+   */
+  worker_lost?: boolean;
+  /**
+   * The live process count of the worker's verified cgroup scope, from the node's last heartbeat; present with `worker_lost`.
+   */
+  worker_lost_processes?: number;
+  /**
    * Peak working-set memory observed for the worker's scope over its run (inactive_anon + active_anon + unevictable from cgroup v2 memory.stat, excluding reclaimable page cache, sampled every 1 s plus a final read at exit; works on Linux 5.15 too, issue #2287). Historical rows from older nodes may hold cgroup memory.peak or omit this field; absent when the node could not read it (no scope of its own, macOS, Windows), for a node before #2287, and while the worker runs.
    */
   memory_peak_bytes?: number;

@@ -188,6 +188,12 @@ func runsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		for _, t := range run.Tasks {
 			e.printf("  %s\t%s\t%s\n", t.Id, taskState(t.Status, t.BlockedReason), firstLine(t.Spec))
 
+			if d := t.LatestDispatch; d != nil && val(d.WorkerLost) {
+				e.printf("    worker lost, stop not proven: %d processes of its scope are still alive; the Dispatch "+
+					"is not ended. Kill the verified scope on its node with `hypomnema-node cleanup kill-scope --yes %s`.\n",
+					val(d.WorkerLostProcesses), d.Id)
+			}
+
 			if w := val(t.WaitingReason); w != "" {
 				e.printf("    waiting: %s\n", waitingLine(w, "      "))
 			}

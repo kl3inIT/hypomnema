@@ -1,6 +1,6 @@
 import type { ChatMessage, Question, RunDetail, TaskDetail } from "@/api/generated/types.gen"
 import { allEnded } from "@/features/runs/use-run-actions"
-import { stopping } from "@/features/work/work-state"
+import { lostLine, lostProcesses, stopping } from "@/features/work/work-state"
 import { elapsed } from "@/lib/time"
 
 // What the chat docks above its composer (issue #314): its open Runs, each a strip that opens to its Tasks, after
@@ -18,6 +18,7 @@ export type DockIcon =
   | "working"
   | "done"
   | "failed"
+  | "lost"
   | "blocked"
   | "canceled"
   | "question"
@@ -27,6 +28,10 @@ export type DockState = { word: string; tone: DockTone; icon: DockIcon }
 
 // taskState says one Task's status in words: an open question to the owner first, as the Team page's Needs you does.
 export function taskState(task: TaskDetail, asking = false): DockState {
+  // A worker whose shim died while processes remain and whose stop is not proven is its own state, never Working or
+  // Failed (issue #2576); only the owner can end it, by the verified-scope kill.
+  if (lostProcesses(task) !== undefined)
+    return { word: "Worker lost", tone: "needs-you", icon: "lost" }
   if (stopping(task)) return { word: "Stopping", tone: "quiet", icon: "stopping" }
   if (asking) return { word: "Waiting for you", tone: "needs-you", icon: "question" }
 
@@ -116,6 +121,8 @@ export function canStop(task: TaskDetail): boolean {
 // (V2LifecycleRow.tsx, its progress line and elapsed time) and its "Stopping" with a timer
 // (ThreadActivityBanners.tsx). The activity is the Run's last read, up to 10 s old.
 export function liveLine(task: TaskDetail, now: number): string | undefined {
+  const lost = lostProcesses(task)
+  if (lost !== undefined) return lostLine(lost)
   if (stopping(task)) return `Stopping · ${elapsed(task.cancel_requested_at ?? "", now)}`
   if (task.status !== "running") return undefined
 
@@ -133,7 +140,9 @@ export function liveLine(task: TaskDetail, now: number): string | undefined {
 // Task's number when more than one runs, as t3code's running-work line names the newest one's label
 // (ThreadActivityBanners.tsx, backgroundWorkNowItem).
 export function newestActivity(run: RunDetail): string | undefined {
-  const running = run.tasks.filter((t) => t.status === "running" && !stopping(t))
+  const running = run.tasks.filter(
+    (t) => t.status === "running" && !stopping(t) && lostProcesses(t) === undefined,
+  )
   const newest = running
     .filter((t) => oneLine(t.latest_dispatch?.activity))
     .toSorted((a, b) => at(b) - at(a))[0]

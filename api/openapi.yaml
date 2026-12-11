@@ -8655,6 +8655,18 @@ components:
         activity:
           type: string
           description: One line about the newest thing the worker said or did.
+        worker_lost:
+          type: boolean
+          description: >-
+            The worker lost its shim while live processes of its cgroup scope remain and its stop is not proven
+            (issue #2576, item 6): the board shows "worker lost, stop not proven" with the scope's process count,
+            never as running or failed. Nothing ends on it: the Dispatch stays in its lifecycle status, and only a
+            proven stop ends it, by the scope emptying or the owner's verified-scope kill (issue #1705).
+        worker_lost_processes:
+          type: integer
+          description: >-
+            The live process count of the worker's verified cgroup scope, from the node's last heartbeat; present
+            with `worker_lost`.
         memory_peak_bytes:
           type: integer
           format: int64

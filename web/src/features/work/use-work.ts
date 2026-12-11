@@ -30,7 +30,7 @@ import {
   waitForReconnect,
 } from "@/lib/reconnect-backoff"
 
-import { boardCards } from "./work-state"
+import { boardCards, lostProcesses } from "./work-state"
 
 // whileWorking is how often the Tasks are read again while a worker runs: what a worker does now changes
 // without an event. Relaxed while /events/stream is live (issue #2210).
@@ -46,7 +46,10 @@ export function useWork() {
   const board = useQuery({
     ...listTasksOptions(),
     refetchInterval: (query) =>
-      query.state.data?.data.some((t) => t.status === "running") ? interval : false,
+      // A lost worker's live count changes while its Task may wait blocked on a stop not proven (issue #2576).
+      query.state.data?.data.some((t) => t.status === "running" || lostProcesses(t) !== undefined)
+        ? interval
+        : false,
   })
   const questions = useQuery({
     ...listQuestionsOptions({ query: { status: "open" } }),

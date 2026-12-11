@@ -1,6 +1,6 @@
 import type { Approval, Bot, Chat, Dispatch, Node } from "@/api/generated/types.gen"
 import { opensTo } from "@/features/shell/bot-rows"
-import type { Card } from "@/features/work/work-state"
+import { lostProcesses, type Card } from "@/features/work/work-state"
 import { firstLine } from "@/lib/text"
 
 // What the Team page draws, worked out from the records the control plane already serves (issue #262).
@@ -45,13 +45,24 @@ export function teamMapStatus(bot: Pick<TeamBot, "activity">): TeamMapStatus {
   return { label: "", tone: "idle" }
 }
 
-// A Dispatch whose worker is on a machine now: starting, running or stopping.
+// A Dispatch whose worker is on a machine now: starting, running or stopping. A lost worker is not at work, so it
+// is left out (issue #2576); onMachine keeps it, for its machine's line.
 const liveStatuses = new Set<Dispatch["status"]>(["starting", "running", "stopping"])
 
 function liveDispatch(card: Card): Dispatch | undefined {
   const dispatch = card.task.latest_dispatch
 
-  return dispatch && liveStatuses.has(dispatch.status) ? dispatch : undefined
+  return dispatch && liveStatuses.has(dispatch.status) && lostProcesses(card.task) === undefined
+    ? dispatch
+    : undefined
+}
+
+// onMachine is a Dispatch whose worker is on its machine: a live one or a lost one.
+function onMachine(card: Card): Dispatch | undefined {
+  return (
+    liveDispatch(card) ??
+    (lostProcesses(card.task) !== undefined ? card.task.latest_dispatch : undefined)
+  )
 }
 
 // botOf is the Bot whose chat a Run came from: Run.bot, or the chat's Bot for a server that does not say it.
@@ -86,6 +97,7 @@ export function teamBots({
     const needs = work.filter((c) => c.column === "you")
     const failed = work.filter((c) => c.column === "failed")
     const questions = needs.filter((c) => c.question)
+    const lost = needs.filter((c) => !c.question && lostProcesses(c.task) !== undefined)
     const live = work.filter((c) => liveDispatch(c))
     const working = own.filter((c) => c.working)
     const base = { id: bot.id, name: bot.name, model: bot.model, provider: bot.provider }
@@ -106,7 +118,11 @@ export function teamBots({
               ? questions.length === 1
                 ? "A worker asks you a question"
                 : `${questions.length} questions wait for you`
-              : `${plural(needs.length, "Task needs", "Tasks need")} you`,
+              : lost.length > 0
+                ? lost.length === 1
+                  ? "A worker is lost, its stop not proven"
+                  : `${lost.length} workers are lost, their stop not proven`
+                : `${plural(needs.length, "Task needs", "Tasks need")} you`,
         chat: home,
       }
     }
@@ -157,6 +173,8 @@ export type MachineLine = {
   activity?: string
   waitingSince?: string
   bot?: string
+  // The live process count of a lost worker's scope (issue #2576); none for a worker at work.
+  lost?: number
 }
 
 export type TeamMachine = { node: Node; lines: MachineLine[] }
@@ -166,7 +184,7 @@ export function teamMachines(nodes: Node[], cards: Card[], chats: Chat[]): TeamM
   const byId = new Map(chats.map((c) => [c.id, c]))
   const lines = new Map<string, MachineLine[]>()
   const live = cards
-    .filter((c) => liveDispatch(c))
+    .filter((c) => onMachine(c))
     .sort((a, b) => a.task.created_at.localeCompare(b.task.created_at))
 
   for (const card of live) {
@@ -180,6 +198,7 @@ export function teamMachines(nodes: Node[], cards: Card[], chats: Chat[]): TeamM
       activity: dispatch.activity,
       waitingSince: dispatch.waiting_since,
       bot: botOf(card, byId),
+      lost: lostProcesses(card.task),
     })
     lines.set(dispatch.node_id, list)
   }
@@ -244,6 +263,8 @@ export function teamMapSnapshot(cards: Card[], chats: Chat[], now = Date.now()):
   for (const card of ordered) {
     // Open-Run failed Tasks have their own red Failed rows in Handoffs (failedTasks), not "Done" edges.
     if (card.column === "failed") continue
+    // A lost worker is neither running nor done: its machine's line and its Bot say so (issue #2576).
+    if (lostProcesses(card.task) !== undefined) continue
 
     const sourceBot = botOf(card, byId)
     if (!sourceBot) continue

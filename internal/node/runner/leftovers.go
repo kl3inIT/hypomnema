@@ -247,9 +247,19 @@ type ScopeKill struct {
 // kills for memory, then kills the scope with the one kill every caller uses (emptyScope, which reads them again
 // first, as runc does, and keeps the proof in the stop record), and says the proof and whether the cleanup now takes
 // the stop as proven. Nothing in the daemon calls it: only the owner, by hand.
+//
+// The one live Dispatch it takes is a lost worker (WorkerLost, issue #2576): its shim is gone, its end is not
+// confirmed and its verified scope still holds processes, so only this kill ends it. That kill is the one a retried
+// stop makes (killAndConfirm), and the worker's end, confirmed once the scope is empty, is reported as any other.
 func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id string) bool, yes bool) (ScopeKill, error) {
 	if !platform.IsID("dsp", id) {
 		return ScopeKill{}, fmt.Errorf("%q is not a Dispatch id", id)
+	}
+
+	if w := s.get(id); w != nil {
+		if lost, _, ok := s.workerLost(ctx, id); ok && lost {
+			return s.killLostScope(ctx, w, yes)
+		}
 	}
 
 	if s.get(id) != nil || live(id) {
@@ -310,6 +320,53 @@ func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id stri
 	if err := s.CheckStopped(id, false); err != nil {
 		kill.Cleanup = "still kept: " + strings.TrimPrefix(err.Error(), diskguard.ErrStopUnproven.Error()+": ")
 	}
+
+	return kill, nil
+}
+
+// killLostScope is KillScope on a lost worker the Supervisor still follows (issue #2576).
+func (s *Supervisor) killLostScope(ctx context.Context, w *Worker, yes bool) (ScopeKill, error) {
+	scope, holder, err := s.verifiedScopeOf(ctx, w.id, w.dir, w.adopted)
+	if err != nil {
+		return ScopeKill{}, fmt.Errorf("no verified scope of the Dispatch %s: %w", w.id, err)
+	}
+
+	inScope, err := scopeProcesses(scope, holder)
+	if err != nil {
+		return ScopeKill{}, fmt.Errorf("the scope of the Dispatch %s cannot be read: %w", w.id, err)
+	}
+
+	kill := ScopeKill{
+		ID: w.id, Scope: filepath.Base(scope), Holder: holder > 0, Processes: inScope,
+		Tagged: taggedOutside(inScope, s.tagged(w.id)[w.id]),
+	}
+	if !yes {
+		return kill, nil
+	}
+
+	kill.OOMKills, err = memlimit.ScopeOOMKills(scope)
+	if err != nil {
+		kill.OOMError = diskguard.FailureReason(err)
+	}
+
+	// One kill at a time: a retried stop the control plane asked may be killing the same scope (confirmStop).
+	if !w.retrying.CompareAndSwap(false, true) {
+		return kill, fmt.Errorf("a stop of the Dispatch %s is being retried now: run the command again", w.id)
+	}
+	defer w.retrying.Store(false)
+
+	if s.killAndConfirm(context.WithoutCancel(ctx), w, "the owner killed the worker's scope") == "" {
+		return kill, errors.New("the scope was not killed: the Dispatch was released, or its stop record or the " +
+			"kill could not be written; the node's log says which")
+	}
+
+	kill.Killed = true
+	if record, err := readStopRecord(w.dir); err == nil {
+		kill.Proof = record.Proof
+	}
+
+	kill.Cleanup = "the worker's end is confirmed once its scope is empty: the node reports it, and the cleanup " +
+		"removes what the Dispatch used after its end"
 
 	return kill, nil
 }

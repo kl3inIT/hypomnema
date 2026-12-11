@@ -78,6 +78,9 @@ type Service struct {
 	// nodeMarks tells the owner a node was marked unavailable for failed starts, or that the mark cleared (issue
 	// #2261); nil tells no one.
 	nodeMarks func(context.Context, NodeMark)
+	// workerLost tells the owner a Dispatch's worker lost its shim with its stop unproven (issue #2576); nil tells no
+	// one.
+	workerLost func(context.Context, WorkerLostAlert)
 	// repoAccess verifies whether a git host Connection can read a repository before creating a Run (issue #2319).
 	repoAccess RepoAccess
 	// summaryRejected caches (dispatchID, url) pairs named only in a stored report's summary that were verified

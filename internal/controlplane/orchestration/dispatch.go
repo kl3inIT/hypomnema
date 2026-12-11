@@ -412,64 +412,82 @@ func answeredGateBefore(ctx context.Context, q *store.Queries, taskID string) (s
 // never renewed: the Dispatch is, or is about to be, unknown. The reply tells
 // the node when a stop was requested; that first reply acknowledges the stop.
 func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
-	return nodeCall(ctx, s, call, "heartbeat", nil, func(q *store.Queries, now int64, d store.Dispatch) (Beat, error) {
-		if err := checkEpoch(d, call); err != nil {
-			return Beat{}, err
-		}
+	var alert WorkerLostAlert
 
-		lease := now + LeaseDuration.Milliseconds()
-
-		n, err := q.RenewLease(ctx, store.RenewLeaseParams{Now: now, LeaseExpiresAt: lease, ID: d.ID, Epoch: d.Epoch})
-		if err != nil {
-			return Beat{}, fmt.Errorf("renewing the lease of %s: %w", d.ID, err)
-		}
-
-		if n != 1 {
-			return Beat{}, fmt.Errorf("%w: dispatch %s is %s or its lease ran out", ErrConflict, d.ID, d.Status)
-		}
-
-		if call.BackgroundWork && DispatchStatus(d.Status) == DispatchRunning {
-			if _, err := q.MarkProgress(ctx, store.MarkProgressParams{Now: now, ID: d.ID, Epoch: d.Epoch}); err != nil {
-				return Beat{}, fmt.Errorf("recording background work progress of %s: %w", d.ID, err)
+	beat, err := nodeCall(ctx, s, call, "heartbeat", nil,
+		func(q *store.Queries, now int64, d store.Dispatch) (Beat, error) {
+			if err := checkEpoch(d, call); err != nil {
+				return Beat{}, err
 			}
-		}
 
-		rows, err := q.ListUndeliveredAnswers(ctx, d.ID)
-		if err != nil {
-			return Beat{}, fmt.Errorf("reading the answers for %s: %w", d.ID, err)
-		}
+			lease := now + LeaseDuration.Milliseconds()
 
-		answers := make([]Question, 0, len(rows))
+			n, err := q.RenewLease(ctx, store.RenewLeaseParams{Now: now, LeaseExpiresAt: lease, ID: d.ID, Epoch: d.Epoch})
+			if err != nil {
+				return Beat{}, fmt.Errorf("renewing the lease of %s: %w", d.ID, err)
+			}
 
-		for _, r := range rows {
-			question, err := questionFromRow(r)
+			if n != 1 {
+				return Beat{}, fmt.Errorf("%w: dispatch %s is %s or its lease ran out", ErrConflict, d.ID, d.Status)
+			}
+
+			if call.BackgroundWork && DispatchStatus(d.Status) == DispatchRunning {
+				if _, err := q.MarkProgress(ctx, store.MarkProgressParams{Now: now, ID: d.ID, Epoch: d.Epoch}); err != nil {
+					return Beat{}, fmt.Errorf("recording background work progress of %s: %w", d.ID, err)
+				}
+			}
+
+			var told bool
+			alert, told, err = recordWorkerLost(ctx, q, now, d, call)
 			if err != nil {
 				return Beat{}, err
 			}
 
-			answers = append(answers, question)
-		}
+			if !told {
+				alert = WorkerLostAlert{}
+			}
 
-		var messages []DispatchMessage
-		if DispatchStatus(d.Status) == DispatchRunning {
-			msgRows, err := q.ListUndeliveredMessagesOfDispatch(ctx, nullString(d.ID))
+			rows, err := q.ListUndeliveredAnswers(ctx, d.ID)
 			if err != nil {
-				return Beat{}, fmt.Errorf("reading the messages for %s: %w", d.ID, err)
+				return Beat{}, fmt.Errorf("reading the answers for %s: %w", d.ID, err)
 			}
 
-			messages = make([]DispatchMessage, 0, len(msgRows))
-			for _, mr := range msgRows {
-				messages = append(messages, dispatchMessageFromRow(mr))
-			}
-		}
+			answers := make([]Question, 0, len(rows))
 
-		return Beat{
-			LeaseExpiresAt: millis(lease), Answers: answers, Messages: messages,
-			// A stop that was not confirmed in time is asked again with every beat until it is (issue #1548; Omnara
-			// sends an accepted terminate the daemon has not applied again, machine_daemon_reconciliation_store.go:650-656).
-			StopRequested: DispatchStatus(d.Status) == DispatchStopping || DispatchStatus(d.Status) == DispatchStopUnknown,
-		}, nil
-	})
+			for _, r := range rows {
+				question, err := questionFromRow(r)
+				if err != nil {
+					return Beat{}, err
+				}
+
+				answers = append(answers, question)
+			}
+
+			var messages []DispatchMessage
+			if DispatchStatus(d.Status) == DispatchRunning {
+				msgRows, err := q.ListUndeliveredMessagesOfDispatch(ctx, nullString(d.ID))
+				if err != nil {
+					return Beat{}, fmt.Errorf("reading the messages for %s: %w", d.ID, err)
+				}
+
+				messages = make([]DispatchMessage, 0, len(msgRows))
+				for _, mr := range msgRows {
+					messages = append(messages, dispatchMessageFromRow(mr))
+				}
+			}
+
+			return Beat{
+				LeaseExpiresAt: millis(lease), Answers: answers, Messages: messages,
+				// A stop that was not confirmed in time is asked again with every beat until it is (issue #1548; Omnara
+				// sends an accepted terminate the daemon has not applied again, machine_daemon_reconciliation_store.go:650-656).
+				StopRequested: DispatchStatus(d.Status) == DispatchStopping || DispatchStatus(d.Status) == DispatchStopUnknown,
+			}, nil
+		})
+	if err == nil {
+		s.tellWorkerLost(ctx, alert)
+	}
+
+	return beat, err
 }
 
 // ReportStarted is the node saying the worker's CLI is running. processRef
@@ -2135,6 +2153,8 @@ func dispatchFromRow(d store.Dispatch) (Dispatch, error) {
 		Model:      d.Model.String, Effort: d.Effort.String, ProfileVersionID: d.ProfileVersionID.String,
 		FallbackFor: d.FallbackFor.String, FallbackUntil: optionalTime(d.FallbackUntil), Handoff: d.Handoff == 1,
 		Activity: d.Activity.String, StalledReason: d.StalledReason.String,
+		WorkerLost:          d.WorkerLostAt.Valid,
+		WorkerLostProcesses: int(d.WorkerLostProcesses.Int64),
 		Used: WorkerUsage{
 			MemoryPeakBytes: optionalInt(d.MemoryPeakBytes), CPUUsec: optionalInt(d.CpuUsec),
 			CPUUserUsec: optionalInt(d.CpuUserUsec), CPUSystemUsec: optionalInt(d.CpuSystemUsec),

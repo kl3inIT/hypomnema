@@ -144,6 +144,12 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		if d := t.LatestDispatch; d != nil {
 			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, d.Status)
 
+			if val(d.WorkerLost) {
+				e.printf("worker lost, stop not proven: %d processes of its scope are still alive; the Dispatch is "+
+					"not ended. Kill the verified scope on its node with `hypomnema-node cleanup kill-scope --yes %s`.\n",
+					val(d.WorkerLostProcesses), d.Id)
+			}
+
 			if d.Result != nil {
 				e.printf("%s\n", d.Result.Summary)
 

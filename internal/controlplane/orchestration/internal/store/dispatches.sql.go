@@ -44,7 +44,7 @@ func (q *Queries) AcceptDispatch(ctx context.Context, arg AcceptDispatchParams) 
 }
 
 const activeDispatchOfTask = `-- name: ActiveDispatchOfTask :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec FROM dispatches
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at FROM dispatches
 WHERE task_id = ?1 AND status IN ('queued', 'starting', 'running', 'stopping', 'unknown', 'stop_unknown')
 `
 
@@ -98,6 +98,9 @@ func (q *Queries) ActiveDispatchOfTask(ctx context.Context, taskID string) (Disp
 		&i.CpuUsec,
 		&i.CpuUserUsec,
 		&i.CpuSystemUsec,
+		&i.WorkerLostAt,
+		&i.WorkerLostProcesses,
+		&i.WorkerLostAlertedAt,
 	)
 	return i, err
 }
@@ -129,6 +132,27 @@ type ClearTaskNotBeforeParams struct {
 func (q *Queries) ClearTaskNotBefore(ctx context.Context, arg ClearTaskNotBeforeParams) error {
 	_, err := q.db.ExecContext(ctx, clearTaskNotBefore, arg.Now, arg.ID, arg.NotBefore)
 	return err
+}
+
+const clearWorkerLost = `-- name: ClearWorkerLost :execrows
+UPDATE dispatches SET updated_at = ?1, worker_lost_at = NULL, worker_lost_processes = NULL
+WHERE id = ?2 AND epoch = ?3 AND worker_lost_at IS NOT NULL
+`
+
+type ClearWorkerLostParams struct {
+	Now   int64
+	ID    string
+	Epoch int64
+}
+
+// The worker's stop is proven, or the node no longer reports it lost: the board's state ends, and the alert latch stays
+// so the same Dispatch never tells the owner twice (issue #2576).
+func (q *Queries) ClearWorkerLost(ctx context.Context, arg ClearWorkerLostParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearWorkerLost, arg.Now, arg.ID, arg.Epoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const closeConversation = `-- name: CloseConversation :execrows
@@ -384,7 +408,7 @@ func (q *Queries) GetCooldown(ctx context.Context, arg GetCooldownParams) (Accou
 }
 
 const getDispatch = `-- name: GetDispatch :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec FROM dispatches WHERE id = ?1
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at FROM dispatches WHERE id = ?1
 `
 
 func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) {
@@ -437,6 +461,9 @@ func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) 
 		&i.CpuUsec,
 		&i.CpuUserUsec,
 		&i.CpuSystemUsec,
+		&i.WorkerLostAt,
+		&i.WorkerLostProcesses,
+		&i.WorkerLostAlertedAt,
 	)
 	return i, err
 }
@@ -573,7 +600,7 @@ func (q *Queries) InsertReceipt(ctx context.Context, arg InsertReceiptParams) er
 }
 
 const lastDispatchOfTask = `-- name: LastDispatchOfTask :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispatch, error) {
@@ -626,6 +653,9 @@ func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispat
 		&i.CpuUsec,
 		&i.CpuUserUsec,
 		&i.CpuSystemUsec,
+		&i.WorkerLostAt,
+		&i.WorkerLostProcesses,
+		&i.WorkerLostAlertedAt,
 	)
 	return i, err
 }
@@ -641,6 +671,27 @@ func (q *Queries) LastFailedStartOfNode(ctx context.Context, nodeID string) (sql
 	var result sql.NullString
 	err := row.Scan(&result)
 	return result, err
+}
+
+const latchWorkerLostAlert = `-- name: LatchWorkerLostAlert :execrows
+UPDATE dispatches SET worker_lost_alerted_at = CAST(?1 AS INTEGER)
+WHERE id = ?2 AND epoch = ?3 AND worker_lost_at IS NOT NULL AND worker_lost_alerted_at IS NULL
+`
+
+type LatchWorkerLostAlertParams struct {
+	Now   int64
+	ID    string
+	Epoch int64
+}
+
+// Saying the owner once per Dispatch (issue #2576): the first heartbeat after the loss tells him, and later ones,
+// or a control plane that restarts, find the latch set.
+func (q *Queries) LatchWorkerLostAlert(ctx context.Context, arg LatchWorkerLostAlertParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, latchWorkerLostAlert, arg.Now, arg.ID, arg.Epoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const latestConversationOfTask = `-- name: LatestConversationOfTask :one
@@ -759,12 +810,13 @@ func (q *Queries) ListEffects(ctx context.Context, dispatchID string) ([]Dispatc
 
 const listFirstPromptTimedOut = `-- name: ListFirstPromptTimedOut :many
 SELECT id FROM dispatches
-WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> '' AND worker_lost_at IS NULL
   AND progress_at = started_at AND started_at <= CAST(?1 AS INTEGER)
 ORDER BY started_at
 `
 
 // A role-routed Dispatch that has made no progress at all since it started, past the first-prompt timeout (issue #1997).
+// A lost worker is left out, as from ListZombieNoProgress (issue #2576).
 func (q *Queries) ListFirstPromptTimedOut(ctx context.Context, startedBefore int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listFirstPromptTimedOut, startedBefore)
 	if err != nil {
@@ -889,7 +941,7 @@ func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGate
 }
 
 const listLastDispatchesOfTasks = `-- name: ListLastDispatchesOfTasks :many
-SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed, d.memory_peak_bytes, d.cpu_usec, d.cpu_user_usec, d.cpu_system_usec FROM tasks t
+SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed, d.memory_peak_bytes, d.cpu_usec, d.cpu_user_usec, d.cpu_system_usec, d.worker_lost_at, d.worker_lost_processes, d.worker_lost_alerted_at FROM tasks t
 JOIN dispatches d ON d.id = (
     SELECT l.id FROM dispatches l WHERE l.task_id = t.id
     ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
@@ -963,6 +1015,9 @@ func (q *Queries) ListLastDispatchesOfTasks(ctx context.Context, taskIds []strin
 			&i.CpuUsec,
 			&i.CpuUserUsec,
 			&i.CpuSystemUsec,
+			&i.WorkerLostAt,
+			&i.WorkerLostProcesses,
+			&i.WorkerLostAlertedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1251,11 +1306,12 @@ func (q *Queries) ListUnknownTimedOut(ctx context.Context, updatedBefore int64) 
 
 const listZombieNoProgress = `-- name: ListZombieNoProgress :many
 SELECT id FROM dispatches
-WHERE status = 'running' AND waiting_since IS NULL
+WHERE status = 'running' AND waiting_since IS NULL AND worker_lost_at IS NULL
   AND progress_at <= CAST(?1 AS INTEGER)
 ORDER BY progress_at
 `
 
+// A lost worker makes no progress while its processes live on; only a proven stop ends it (issue #2576).
 func (q *Queries) ListZombieNoProgress(ctx context.Context, progressBefore int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listZombieNoProgress, progressBefore)
 	if err != nil {
@@ -1430,7 +1486,9 @@ func (q *Queries) MarkStarted(ctx context.Context, arg MarkStartedParams) (int64
 
 const markUnknown = `-- name: MarkUnknown :execrows
 UPDATE dispatches
-SET status = ?1, unknown_cause = ?2, lease_expires_at = NULL, updated_at = ?3
+SET status = ?1, unknown_cause = ?2, lease_expires_at = NULL, updated_at = ?3,
+    worker_lost_at = CASE WHEN ?1 = 'stop_unknown' THEN worker_lost_at END,
+    worker_lost_processes = CASE WHEN ?1 = 'stop_unknown' THEN worker_lost_processes END
 WHERE id = ?4 AND status IN (/*SLICE:from_statuses*/?)
 `
 
@@ -1442,6 +1500,8 @@ type MarkUnknownParams struct {
 	FromStatuses []string
 }
 
+// A Dispatch whose outcome became unknown is no longer one the node reports lost (issue #2576); a stop_unknown one
+// still is, and its node's heartbeats keep the state.
 func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64, error) {
 	query := markUnknown
 	var queryParams []interface{}
@@ -1458,6 +1518,36 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64
 		query = strings.Replace(query, "/*SLICE:from_statuses*/?", "NULL", 1)
 	}
 	result, err := q.db.ExecContext(ctx, query, queryParams...)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markWorkerLost = `-- name: MarkWorkerLost :execrows
+UPDATE dispatches
+SET updated_at            = ?1,
+    worker_lost_at        = coalesce(worker_lost_at, ?1),
+    worker_lost_processes = ?2
+WHERE id = ?3 AND epoch = ?4 AND status IN ('starting', 'running', 'stopping', 'stop_unknown')
+`
+
+type MarkWorkerLostParams struct {
+	Now       int64
+	Processes sql.NullInt64
+	ID        string
+	Epoch     int64
+}
+
+// The node says its worker's shim is gone while live processes remain in its verified scope and its stop is not proven
+// (issue #2576). The first sighting's time is kept, the count is the last heartbeat's, and nothing ends.
+func (q *Queries) MarkWorkerLost(ctx context.Context, arg MarkWorkerLostParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markWorkerLost,
+		arg.Now,
+		arg.Processes,
+		arg.ID,
+		arg.Epoch,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1522,7 +1612,7 @@ func (q *Queries) NodesToAvoidForTasks(ctx context.Context, arg NodesToAvoidForT
 }
 
 const previousDispatchOfTask = `-- name: PreviousDispatchOfTask :one
-SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk, p.stop_reason, p.resume_failed, p.memory_peak_bytes, p.cpu_usec, p.cpu_user_usec, p.cpu_system_usec FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk, p.stop_reason, p.resume_failed, p.memory_peak_bytes, p.cpu_usec, p.cpu_user_usec, p.cpu_system_usec, p.worker_lost_at, p.worker_lost_processes, p.worker_lost_alerted_at FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
 WHERE d.id = ?1 AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
 ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
 `
@@ -1578,6 +1668,9 @@ func (q *Queries) PreviousDispatchOfTask(ctx context.Context, id string) (Dispat
 		&i.CpuUsec,
 		&i.CpuUserUsec,
 		&i.CpuSystemUsec,
+		&i.WorkerLostAt,
+		&i.WorkerLostProcesses,
+		&i.WorkerLostAlertedAt,
 	)
 	return i, err
 }
@@ -2024,7 +2117,8 @@ const settleDispatch = `-- name: SettleDispatch :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = ?2, failure_class = ?3, unknown_cause = NULL,
     result = ?4, resets_at = ?5, lease_expires_at = NULL, settled_at = ?1,
-    waited_ms = waited_ms + coalesce(?1 - waiting_since, 0), waiting_since = NULL
+    waited_ms = waited_ms + coalesce(?1 - waiting_since, 0), waiting_since = NULL,
+    worker_lost_at = NULL, worker_lost_processes = NULL
 WHERE id = ?6 AND status IN (/*SLICE:from_statuses*/?)
 `
 
@@ -2038,6 +2132,7 @@ type SettleDispatchParams struct {
 	FromStatuses []string
 }
 
+// A settled Dispatch's stop is proven or its end confirmed: a lost worker's state ends with it (issue #2576).
 func (q *Queries) SettleDispatch(ctx context.Context, arg SettleDispatchParams) (int64, error) {
 	query := settleDispatch
 	var queryParams []interface{}

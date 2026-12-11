@@ -1211,10 +1211,14 @@ type Resources struct {
 // BackgroundWork reports that the worker's turn is actively waiting on an in-turn non-daemon backgrounded command
 // (agy 1.5.10+ keeps session/prompt open while a run_command runs in the background; Orca
 // antigravity-dialect.ts:253-254) so the control plane refreshes progress_at instead of escalating StallAfter during
-// a silent command. Omitted when false so older control planes receive the exact empty heartbeat payload; a control
-// plane that does not read it ignores it.
+// a silent command. WorkerLost and WorkerLostProcesses report a worker whose shim is gone while live processes remain
+// in its verified scope and its stop is not proven (issue #2576); the control plane shows that state and alerts the
+// owner once, and ends nothing. Everything is omitted when false so older control planes receive the exact empty
+// heartbeat payload; a control plane that does not read a field ignores it.
 type DispatchHeartbeat struct {
-	BackgroundWork bool `json:"background_work,omitempty"`
+	BackgroundWork      bool `json:"background_work,omitempty"`
+	WorkerLost          bool `json:"worker_lost,omitempty"`
+	WorkerLostProcesses int  `json:"worker_lost_processes,omitempty"`
 }
 
 // Started is the payload of a started report.
