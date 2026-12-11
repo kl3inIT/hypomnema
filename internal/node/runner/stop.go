@@ -88,13 +88,22 @@ func (s *Supervisor) confirmStop(w *Worker) {
 			return
 		}
 
-		// The stop proves the scope empty with the scope found before the kill: the kill takes an adopted worker's
-		// holder with it, after which no holder names the scope (review round 1 of PR #1731).
-		if dir := s.killScope(ctx, w); dir != "" {
-			w.Report(ctx, shim.StopWith(ctx, w.socketDir, reason, shim.Scope{On: true, Dir: dir}))
-			s.keepProof(ctx, w, dir)
-		}
+		s.killAndConfirm(ctx, w, reason)
 	}()
+}
+
+// killAndConfirm kills the verified scope of a worker whose end is not confirmed and stops it once more, which
+// confirms its end once the scope is empty; it says the scope it killed, "" for none. The stop proves the scope empty
+// with the scope found before the kill: the kill takes an adopted worker's holder with it, after which no holder
+// names the scope (review round 1 of PR #1731).
+func (s *Supervisor) killAndConfirm(ctx context.Context, w *Worker, reason string) string {
+	dir := s.killScope(ctx, w)
+	if dir != "" {
+		w.Report(ctx, shim.StopWith(ctx, w.socketDir, reason, shim.Scope{On: true, Dir: dir}))
+		s.keepProof(ctx, w, dir)
+	}
+
+	return dir
 }
 
 // keepProof rewrites the stop record as scope-emptied once a stop that followed a kill of the verified scope dir is
