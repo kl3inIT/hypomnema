@@ -667,8 +667,10 @@ test("forwarding the answer after the draft was cleared brings the question too"
   const note = (state: string) =>
     page.getByRole("note", { name: `Analyst asked Finance: ${state}` })
   await note("waiting").getByRole("button", { name: "Forward to the main chat" }).click()
-  await page.getByRole("textbox").last().fill("")
-  await expect(page.getByRole("textbox").last()).toHaveValue("")
+  const draft = page.getByRole("textbox").last()
+  await expect(draft).toHaveValue("Analyst asked Finance: What was the revenue in November?")
+  await draft.fill("")
+  await expect(draft).toHaveValue("")
 
   lines.cht_finance.splice(0, 1, noticeLine("answered"))
   await expect(note("answered")).toBeVisible({ timeout: 20_000 })
