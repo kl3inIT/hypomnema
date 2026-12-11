@@ -19,6 +19,11 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   `finish`, `memory`, plus control-plane tools via `internal/shared/toolsmcp`) and talks to the Supervisor over
   `internal/node/bridge`. `gitssh` and `githubapp` supply scoped, short-lived git/GitHub credentials without storing
   long-lived secrets on disk.
+- **A turn that ends without `finish`.** A Claude Code or ACP worker whose turn ended cleanly in its own words, with
+  no `finish` and no error, is sent `runner.FinishNudge` once on the same session; a second miss fails the Dispatch
+  `worker_error` "stopped without finish". A CLI or model error is labelled "runtime error" instead and is never
+  nudged. Codex workers are not nudged: `codex exec` takes one prompt per process (issue #2626,
+  [research](../research/2026-12-11-finish-nudge.md)).
 - **Auxiliary node services.** `internal/node/terminal` hosts web-opened PTY sessions; `internal/node/device` manages
   the optional Android emulator/ADB lifecycle; `internal/node/nodeexec` runs owner/agent commands on drained or live
   nodes.
