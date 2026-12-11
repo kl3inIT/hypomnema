@@ -1,12 +1,20 @@
 package evalkit
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"fmt"
+	"io"
+	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUnifiedCases(t *testing.T) {
@@ -98,6 +106,17 @@ func TestUnifiedCases(t *testing.T) {
 			wantAdd: 2,
 			wantD:   2,
 		},
+		{
+			name:   "repeated lines between changes stay minimal",
+			was:    "header\n\tt.Parallel()\n\tx := 1\n}\n\tt.Parallel()\n\ty := 2\n}\nfooter\n",
+			now:    "header\n\tt.Parallel()\n\tx := 10\n}\n\tt.Parallel()\n\ty := 20\n}\nfooter\n",
+			inFrom: true,
+			inTo:   true,
+			want: "@@ -1,8 +1,8 @@\n header\n \tt.Parallel()\n-\tx := 1\n+\tx := 10\n }\n" +
+				" \tt.Parallel()\n-\ty := 2\n+\ty := 20\n }\n footer\n",
+			wantAdd: 2,
+			wantD:   2,
+		},
 	}
 
 	for _, tc := range cases {
@@ -170,4 +189,369 @@ func TestUnifiedLargeInput(t *testing.T) {
 
 	allocBytes := after.TotalAlloc - before.TotalAlloc
 	assert.Less(t, allocBytes, uint64(50<<20), "allocated %d bytes, want < 50 MiB", allocBytes)
+}
+
+// TestUnifiedMatchesOldLCSOnReviewerTruth walks every reviewertruth case's changed text files and verifies that
+// unified produces the exact same hunks and add/del counts as the previous quadratic LCS implementation on every
+// file where lines(a)*lines(b) < 4e7, and reports agreement with git --numstat.
+// Skipped in shallow checkouts or archives without .git commits.
+func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
+	t.Parallel()
+
+	_, thisFile, _, _ := runtime.Caller(0)
+	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
+	casesPath := filepath.Join(repoRoot, "evals", "reviewertruth", "cases.json")
+
+	type truthCase struct {
+		Name string `json:"name"`
+		Base string `json:"base"`
+		Head string `json:"head"`
+	}
+
+	cases, err := LoadCases[truthCase](casesPath)
+	require.NoError(t, err)
+	require.NotEmpty(t, cases)
+
+	ctx := t.Context()
+
+	for _, c := range cases {
+		for _, sha := range []string{c.Base, c.Head} {
+			//nolint:gosec // git on this checkout with commit SHAs from cases.json
+			if err := exec.CommandContext(ctx, "git", "-C", repoRoot, "cat-file", "-e", sha+"^{commit}").Run(); err != nil {
+				t.Skipf("checkout lacks reviewertruth commit %s (shallow clone or no .git): %v", sha, err)
+			}
+		}
+	}
+
+	const maxLCSCell = 40_000_000
+
+	isZeroSHA := func(sha string) bool {
+		return strings.Trim(sha, "0") == ""
+	}
+
+	type fileDiff struct {
+		caseName string
+		path     string
+		baseBlob string
+		headBlob string
+		gitAdds  int
+		gitDels  int
+	}
+
+	var (
+		diffs    []fileDiff
+		blobSet  = map[string]struct{}{}
+		blobList []string
+	)
+
+	for _, c := range cases {
+		//nolint:gosec // git on this checkout with commit SHAs from cases.json
+		out, err := exec.CommandContext(
+			ctx, "git", "-C", repoRoot,
+			"diff", "--raw", "--numstat", "--no-abbrev", "--no-renames", c.Base, c.Head,
+		).Output()
+		require.NoError(t, err, "git diff %s %s", c.Base, c.Head)
+
+		rawByPath := map[string][2]string{}
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if line == "" {
+				continue
+			}
+
+			if strings.HasPrefix(line, ":") {
+				meta, path, ok := strings.Cut(line, "\t")
+				if !ok {
+					continue
+				}
+
+				fields := strings.Fields(meta)
+				if len(fields) < 5 {
+					continue
+				}
+
+				rawByPath[path] = [2]string{fields[2], fields[3]}
+
+				continue
+			}
+
+			parts := strings.SplitN(line, "\t", 3)
+			if len(parts) != 3 || parts[0] == "-" || parts[1] == "-" {
+				continue // binary file
+			}
+
+			adds, err := strconv.Atoi(parts[0])
+			require.NoError(t, err)
+			dels, err := strconv.Atoi(parts[1])
+			require.NoError(t, err)
+
+			blobs, ok := rawByPath[parts[2]]
+			if !ok {
+				continue
+			}
+
+			diffs = append(diffs, fileDiff{
+				caseName: c.Name,
+				path:     parts[2],
+				baseBlob: blobs[0],
+				headBlob: blobs[1],
+				gitAdds:  adds,
+				gitDels:  dels,
+			})
+
+			for _, sha := range blobs {
+				if isZeroSHA(sha) {
+					continue
+				}
+
+				if _, seen := blobSet[sha]; !seen {
+					blobSet[sha] = struct{}{}
+					blobList = append(blobList, sha)
+				}
+			}
+		}
+	}
+
+	blobs, err := readGitBlobs(ctx, repoRoot, blobList)
+	require.NoError(t, err)
+
+	var (
+		textFiles   int
+		oldChecked  int
+		oldSame     int
+		oldDiff     int
+		gitStatSame int
+		gitStatDiff int
+		firstDiffs  []string
+	)
+
+	for _, d := range diffs {
+		inFrom := !isZeroSHA(d.baseBlob)
+		inTo := !isZeroSHA(d.headBlob)
+		was := blobs[d.baseBlob]
+		now := blobs[d.headBlob]
+
+		if strings.Contains(was, "\x00") || strings.Contains(now, "\x00") {
+			continue
+		}
+
+		textFiles++
+
+		newOut, newAdds, newDels := unified(was, now, inFrom, inTo)
+		if newAdds == d.gitAdds && newDels == d.gitDels {
+			gitStatSame++
+		} else {
+			gitStatDiff++
+		}
+
+		nA := countDiffLines(was, inFrom)
+		nB := countDiffLines(now, inTo)
+		if int64(nA)*int64(nB) < maxLCSCell {
+			oldChecked++
+
+			oldOut, oldAdds, oldDels := oldUnifiedLCS(was, now, inFrom, inTo)
+			if newOut == oldOut && newAdds == oldAdds && newDels == oldDels {
+				oldSame++
+			} else {
+				oldDiff++
+				if len(firstDiffs) < 10 {
+					firstDiffs = append(firstDiffs, fmt.Sprintf(
+						"%s %s: new=(+%d -%d) old=(+%d -%d) git=(+%d -%d)",
+						d.caseName, d.path, newAdds, newDels, oldAdds, oldDels, d.gitAdds, d.gitDels,
+					))
+				}
+			}
+		}
+	}
+
+	t.Logf("reviewertruth diffs: text=%d oldChecked=%d oldSame=%d oldDiff=%d gitStatSame=%d gitStatDiff=%d",
+		textFiles, oldChecked, oldSame, oldDiff, gitStatSame, gitStatDiff)
+	assert.Zero(t, oldDiff, "unified differed from old LCS on %d/%d files; examples:\n%s",
+		oldDiff, oldChecked, strings.Join(firstDiffs, "\n"))
+}
+
+func countDiffLines(s string, in bool) int {
+	if !in || s == "" {
+		return 0
+	}
+
+	return strings.Count(strings.TrimSuffix(s, "\n"), "\n") + 1
+}
+
+func readGitBlobs(ctx context.Context, repoRoot string, shas []string) (map[string]string, error) {
+	into := make(map[string]string, len(shas))
+	if len(shas) == 0 {
+		return into, nil
+	}
+
+	//nolint:gosec // fixed git command on this checkout
+	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "cat-file", "--batch")
+	cmd.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+
+	r := bufio.NewReaderSize(stdout, 1<<20)
+
+	for _, sha := range shas {
+		header, err := r.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("git cat-file %s: %w", sha, err)
+		}
+
+		f := strings.Fields(header)
+		if len(f) != 3 {
+			return nil, fmt.Errorf("git cat-file %s: %q", sha, header)
+		}
+
+		size, err := strconv.Atoi(f[2])
+		if err != nil {
+			return nil, fmt.Errorf("git cat-file %s: %w", sha, err)
+		}
+
+		var buf bytes.Buffer
+		if _, err := io.CopyN(&buf, r, int64(size)+1); err != nil {
+			return nil, fmt.Errorf("git cat-file %s: %w", sha, err)
+		}
+
+		into[sha] = buf.String()[:size]
+	}
+
+	if err := cmd.Wait(); err != nil {
+		return nil, err
+	}
+
+	return into, nil
+}
+
+// oldUnifiedLCS is the pre-#2610 quadratic LCS implementation of unified, kept in tests as the oracle.
+func oldUnifiedLCS(was, now string, inFrom, inTo bool) (string, int, int) {
+	split := func(s string, in bool) []string {
+		if !in || s == "" {
+			return nil
+		}
+
+		return strings.SplitAfter(strings.TrimSuffix(s, "\n"), "\n")
+	}
+
+	a, b := split(was, inFrom), split(now, inTo)
+
+	lcs := make([][]int, len(a)+1)
+	for i := range lcs {
+		lcs[i] = make([]int, len(b)+1)
+	}
+
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if strings.TrimSuffix(a[i], "\n") == strings.TrimSuffix(b[j], "\n") {
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			} else {
+				lcs[i][j] = max(lcs[i+1][j], lcs[i][j+1])
+			}
+		}
+	}
+
+	type op struct {
+		kind byte
+		text string
+		i, j int
+	}
+
+	var ops []op
+
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && strings.TrimSuffix(a[i], "\n") == strings.TrimSuffix(b[j], "\n"):
+			ops = append(ops, op{' ', a[i], i, j})
+			i, j = i+1, j+1
+		case i < len(a) && (j == len(b) || lcs[i+1][j] >= lcs[i][j+1]):
+			ops = append(ops, op{'-', a[i], i, j})
+			i++
+		default:
+			ops = append(ops, op{'+', b[j], i, j})
+			j++
+		}
+	}
+
+	const context = 3
+
+	var (
+		out        strings.Builder
+		adds, dels int
+	)
+
+	for k := 0; k < len(ops); {
+		if ops[k].kind == ' ' {
+			k++
+
+			continue
+		}
+
+		start := max(k-context, 0)
+		end := k
+
+		for end < len(ops) {
+			if ops[end].kind != ' ' {
+				end++
+
+				continue
+			}
+
+			run := end
+			for run < len(ops) && ops[run].kind == ' ' {
+				run++
+			}
+
+			if run-end > 2*context || run == len(ops) {
+				end = min(end+context, len(ops))
+
+				break
+			}
+
+			end = run
+		}
+
+		var (
+			oldN, newN int
+			body       strings.Builder
+		)
+
+		for _, o := range ops[start:end] {
+			line := strings.TrimSuffix(o.text, "\n")
+			body.WriteString(string(o.kind) + line + "\n")
+
+			switch o.kind {
+			case ' ':
+				oldN++
+				newN++
+			case '-':
+				oldN++
+				dels++
+			case '+':
+				newN++
+				adds++
+			}
+		}
+
+		oldStart, newStart := ops[start].i+1, ops[start].j+1
+		if oldN == 0 {
+			oldStart--
+		}
+
+		if newN == 0 {
+			newStart--
+		}
+
+		fmt.Fprintf(&out, "@@ -%d,%d +%d,%d @@\n%s", oldStart, oldN, newStart, newN, body.String())
+
+		k = end
+	}
+
+	return out.String(), adds, dels
 }
