@@ -27,6 +27,13 @@ func tellWorkerLost(chats diskAlertChats, owner alerting.Owner, logger *slog.Log
 	}
 }
 
+// queueWorkerLost runs tell off the heartbeat that found the lost worker, as a node's marks are told (issue #2621): a
+// slow main chat or Lark call does not hold the node's heartbeat.
+func queueWorkerLost(tell func(context.Context, orchestration.WorkerLostAlert),
+) func(context.Context, orchestration.WorkerLostAlert) {
+	return queueByNode(func(a orchestration.WorkerLostAlert) string { return a.NodeID }, tell)
+}
+
 func workerLostText(a orchestration.WorkerLostAlert) (title, text string) {
 	task := a.TaskID
 	if a.Task != "" {

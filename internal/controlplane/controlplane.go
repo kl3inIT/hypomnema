@@ -595,8 +595,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	svc.WithNodeMarks(queueNodeMarks(tellNodeMark(svc, runtime, logger)))
 
 	// A worker that lost its shim while its stop is not proven is told to him once per Dispatch, and nothing ends
-	// (issue #2576).
-	svc.WithWorkerLost(tellWorkerLost(svc, runtime, logger))
+	// (issue #2576); told apart from the heartbeat that found it, as a node's marks are (issue #2621).
+	svc.WithWorkerLost(queueWorkerLost(tellWorkerLost(svc, runtime, logger)))
 
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
