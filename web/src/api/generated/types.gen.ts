@@ -5107,7 +5107,7 @@ export type GatewayUsageGroup = {
 };
 
 /**
- * The speed and reliability of a provider's model, or of a subscription account, over the requests to the text models. Time to first token is over the answered streams, latency over the answered requests, tokens a second (output tokens over the time after the first token) over the answered streams whose tokens were reported.
+ * The speed and reliability of a provider's model, or of a subscription account, over the requests to the text models. Time to first token is over the answered streams, latency over the answered requests, tokens a second (output tokens over the full duration) over the answered streams whose tokens were reported and that made at least 20 output tokens.
  */
 export type GatewayPerformance = {
   provider: string;
@@ -5138,7 +5138,7 @@ export type GatewayPerformance = {
   success_rate?: number;
   cost_micros: number;
   /**
-   * Read from each request, with percentiles and the median tokens a second; false from the ledger.
+   * Read from each request, with percentiles; false from the ledger, which has averages.
    */
   exact: boolean;
   ttft_p50_ms?: number;
@@ -5148,7 +5148,7 @@ export type GatewayPerformance = {
   ttft_avg_ms?: number;
   latency_avg_ms?: number;
   /**
-   * The median of the requests' output tokens a second; from the ledger, all tokens over all time.
+   * Output tokens a second: all the output tokens, reasoning included, over all the full durations, time to first token included, of the answered streams whose tokens were reported and that made at least 20 output tokens; one ratio over the group, not a median of each request's (OpenRouter's throughput, Artificial Analysis's output speed, Bifrost's aggregate). The same from the ledger. Absent when no stream counts.
    */
   tokens_per_second?: number;
 };
@@ -5252,11 +5252,15 @@ export type GatewayRequest = {
   source: GatewayRequestSource;
   duration_ms: number;
   /**
-   * Time to first token: from the gateway receiving the request to the first chunk it streamed to the client; absent for an answer that is not a stream.
+   * Time to first token: from the gateway receiving the request to the first chunk it streamed to the client that carried a token, reasoning, answer text or a tool call; absent for an answer that is not a stream, or a stream that carried none.
    */
   ttft_ms?: number;
   /**
-   * The output tokens over the time after the first token; absent when the request was not a stream, its counts were estimated, or it had no output.
+   * Time to first answer token: from the gateway receiving the request to the first chunk of answer text or a tool call it streamed, after streamed reasoning; absent when no reasoning was streamed before the answer, when it equals the time to first token or the stream did not show its reasoning.
+   */
+  first_answer_ms?: number;
+  /**
+   * The output tokens, reasoning included, over the request's full duration, time to first token included; absent when the request was not a stream, its counts were estimated, or it had no output.
    */
   tokens_per_second?: number;
   /**

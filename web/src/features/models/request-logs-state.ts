@@ -256,8 +256,11 @@ export function buildRequestCopyText(request: GatewayRequest): string {
   if (request.ttft_ms !== undefined) {
     lines.push(`First token: ${duration(request.ttft_ms)}`)
   }
+  if (request.first_answer_ms !== undefined) {
+    lines.push(`First answer token: ${duration(request.first_answer_ms)}`)
+  }
   if (request.tokens_per_second !== undefined) {
-    lines.push(`Speed: ${rate(request.tokens_per_second)}`)
+    lines.push(`Speed: ${rate(request.tokens_per_second)} over the whole call`)
   }
 
   lines.push(`Tokens in: ${request.prompt_tokens.toLocaleString("en-US")}`)

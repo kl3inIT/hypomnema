@@ -212,6 +212,7 @@ describe("buildRequestCopyText", () => {
         cooling_code: "rate_limit",
         moved_on_reason: "primary timed out",
         ttft_ms: 420,
+        first_answer_ms: 1_900,
         tokens_per_second: 52.5,
         cost_micros: 12_300,
         error: "rate limit exceeded",
@@ -225,7 +226,8 @@ describe("buildRequestCopyText", () => {
     expect(text).toContain("Cooling reason: Rate limit (rate_limit)")
     expect(text).toContain("Moved on: primary timed out")
     expect(text).toContain("First token: 420 ms")
-    expect(text).toContain("Speed: 52.5 tok/s")
+    expect(text).toContain("First answer token: 1.9 s")
+    expect(text).toContain("Speed: 52.5 tok/s over the whole call")
     expect(text).toContain("API cost: $0.0123 as claude-sonnet-5-5")
     expect(text).toContain("Error:\nrate limit exceeded")
     expect(text).toContain("Source: Gateway (gateway)")
