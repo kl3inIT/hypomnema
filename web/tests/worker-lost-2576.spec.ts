@@ -91,17 +91,21 @@ async function open(page: Page) {
 }
 
 for (const state of ["row", "panel"] as const) {
-  test(`a lost worker shows its state and the verified-scope kill in the ${state}`, async ({ page }) => {
+  test(`a lost worker shows its state and the verified-scope kill in the ${state}`, async ({
+    page,
+  }) => {
     await open(page)
     if (state === "panel") {
       await page.goto("/chats/cht_1?task=tsk_1")
       const panel = page.getByRole("dialog")
-      await expect(panel.getByRole("heading", { name: "Worker lost, stop not proven" })).toBeVisible()
-      await expect(panel.getByText(/9324 processes are still alive/)).toBeVisible()
       await expect(
-        panel.getByText("hypomnema-node cleanup kill-scope dsp_1 yes"),
+        panel.getByRole("heading", { name: "Worker lost, stop not proven" }),
       ).toBeVisible()
-      await expect(panel.locator("span", { hasText: /^Worker lost, stop not proven$/ })).toBeVisible()
+      await expect(panel.getByText(/9324 processes are still alive/)).toBeVisible()
+      await expect(panel.getByText("hypomnema-node cleanup kill-scope dsp_1 yes")).toBeVisible()
+      await expect(
+        panel.locator("span", { hasText: /^Worker lost, stop not proven$/ }),
+      ).toBeVisible()
     } else {
       await expect(page.getByText("Worker lost", { exact: true })).toBeVisible()
       await expect(page.getByText("Stop not proven · 9324 processes alive")).toBeVisible()

@@ -356,8 +356,8 @@ function WorkerLost({ dispatch, node }: { dispatch: Dispatch; node?: string }) {
   return (
     <Section title="Worker lost, stop not proven">
       <p className="text-sm leading-relaxed text-foreground/88">
-        The worker's shim died while {n === 1 ? "1 process is" : `${n} processes are`} still alive in its cgroup
-        scope. Nothing ends this Dispatch: it ends once a stop is proven.
+        The worker's shim died while {n === 1 ? "1 process is" : `${n} processes are`} still alive
+        in its cgroup scope. Nothing ends this Dispatch: it ends once a stop is proven.
       </p>
       <p className="mt-1 text-sm leading-relaxed text-foreground/88">
         On {node ? `node ${node}` : "its node"}, kill the verified scope:

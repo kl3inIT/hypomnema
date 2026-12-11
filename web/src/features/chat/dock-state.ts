@@ -31,7 +31,8 @@ export type DockState = { word: string; tone: DockTone; icon: DockIcon }
 export function taskState(task: TaskDetail, asking = false): DockState {
   // A worker whose shim died while processes remain and whose stop is not proven is its own state, never Working or
   // Failed (issue #2576); only the owner can end it, by the verified-scope kill.
-  if (task.latest_dispatch?.worker_lost) return { word: "Worker lost", tone: "needs-you", icon: "lost" }
+  if (task.latest_dispatch?.worker_lost)
+    return { word: "Worker lost", tone: "needs-you", icon: "lost" }
   if (stopping(task)) return { word: "Stopping", tone: "quiet", icon: "stopping" }
   if (asking) return { word: "Waiting for you", tone: "needs-you", icon: "question" }
 

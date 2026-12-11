@@ -146,9 +146,7 @@ test("a lost worker's Task says its stop is not proven and how to kill its scope
     }),
   )
 
-  expect(
-    await screen.findByRole("heading", { name: "Worker lost, stop not proven" }),
-  ).toBeVisible()
+  expect(await screen.findByRole("heading", { name: "Worker lost, stop not proven" })).toBeVisible()
   expect(screen.getByText("Worker lost, stop not proven", { selector: "span" })).toBeVisible()
   expect(screen.getByText(/9324 processes are still alive/)).toBeVisible()
   expect(screen.getByText("hypomnema-node cleanup kill-scope dsp_1 yes")).toBeVisible()
