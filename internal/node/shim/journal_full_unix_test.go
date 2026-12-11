@@ -5,7 +5,6 @@ package shim
 import (
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 	"time"
 
@@ -29,8 +28,11 @@ func TestAJournalThatCannotBeWrittenStopsTheWorker(t *testing.T) {
 	shim := exec.CommandContext(t.Context(), "sh", "-c", `ulimit -f 8 && exec "$0" shim --dir "$1"`, exe, dir)
 	require.NoError(t, shim.Start())
 	t.Cleanup(func() { _ = Stop(t.Context(), dir, "test cleanup") })
-	waited := make(chan error, 1)
-	go func() { waited <- shim.Wait() }()
+	waited := make(chan struct{})
+	go func() {
+		_ = shim.Wait()
+		close(waited)
+	}()
 
 	select {
 	case <-waited:
@@ -40,6 +42,6 @@ func TestAJournalThatCannotBeWrittenStopsTheWorker(t *testing.T) {
 	exit, found, err := ReadExit(dir)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.True(t, strings.Contains(exit.Error, "the journal could not be written"), exit.Error)
+	assert.Contains(t, exit.Error, "the journal could not be written")
 	assert.Equal(t, killSignal(), exit.Signal)
 }
