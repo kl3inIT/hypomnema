@@ -19,19 +19,22 @@ type Performance struct {
 	// left first, which count neither way.
 	Requests, OK, Failed, ClientGone, NoAccount int64
 	CostMicros                                  int64
-	// The percentiles and the median tokens a second need each request, so a period read from the daily ledger
-	// has none, only the averages (Exact false). TTFT is over the answered streams; Latency, the whole call,
-	// over the answered requests; TokensPerSecond over the answered streams whose tokens were reported.
-	Exact                    bool
-	TTFTP50, TTFTP95         *time.Duration
-	LatencyP50, LatencyP95   *time.Duration
-	TTFTAvg, LatencyAvg      *time.Duration
-	TokensPerSecond          *float64
-	ttfts, latencies         []time.Duration
-	rates                    []float64
-	ttftSum, latencySum      time.Duration
-	ttftCount, latencyCount  int64
-	generationMs, generation int64
+	// The percentiles need each request, so a period read from the daily ledger has none, only the averages
+	// (Exact false). TTFT is over the answered streams; Latency, the whole call, over the answered requests.
+	// TokensPerSecond is all the output tokens, reasoning included, over all the full durations, TTFT included, of
+	// the answered streams whose tokens were reported and that made at least MinThroughputTokens: one overall
+	// ratio, not a mean or a median of each request's rate, as Bifrost's throughput (framework/logstore/rdb.go,
+	// GetThroughputHistogram: "SUM(completion_tokens) / (SUM(latency_ms)/1000)") and vLLM's benchmark's output
+	// throughput (benchmarks/serve.py, sum of the output tokens over the duration); the same from the ledger.
+	Exact                          bool
+	TTFTP50, TTFTP95               *time.Duration
+	LatencyP50, LatencyP95         *time.Duration
+	TTFTAvg, LatencyAvg            *time.Duration
+	TokensPerSecond                *float64
+	ttfts, latencies               []time.Duration
+	ttftSum, latencySum            time.Duration
+	ttftCount, latencyCount        int64
+	throughputMs, throughputTokens int64
 }
 
 // SuccessRate leaves out requests the client left and the gateway's account refusals.
@@ -93,16 +96,15 @@ func (p *Performance) add(s performanceSample) {
 		p.ttftCount++
 	}
 
-	if gen, ok := generation(s.duration.Milliseconds(), s.ttft, s.estimated); ok && s.completion > 0 {
-		p.rates = append(p.rates, float64(s.completion)/(float64(gen)/1000))
-		p.generationMs += gen
-		p.generation += s.completion
+	if countsTowardThroughput(s.duration, s.ttft, s.estimated, s.completion) {
+		p.throughputMs += s.duration.Milliseconds()
+		p.throughputTokens += s.completion
 	}
 }
 
 // addSums counts a ledger row: sums only.
 func (p *Performance) addSums(
-	requests, ok, failed, gone, noAccount, cost, okMs, ttftMs, ttftCount, genMs, genTokens int64,
+	requests, ok, failed, gone, noAccount, cost, okMs, ttftMs, ttftCount, throughputMs, throughputTokens int64,
 ) {
 	p.Requests += requests
 	p.OK += ok
@@ -114,8 +116,8 @@ func (p *Performance) addSums(
 	p.latencyCount += ok
 	p.ttftSum += time.Duration(ttftMs) * time.Millisecond
 	p.ttftCount += ttftCount
-	p.generationMs += genMs
-	p.generation += genTokens
+	p.throughputMs += throughputMs
+	p.throughputTokens += throughputTokens
 }
 
 // finish works out the figures once every request is counted.
@@ -133,15 +135,13 @@ func (p *Performance) finish(exact bool) {
 	if exact {
 		p.TTFTP50, p.TTFTP95 = percentile(p.ttfts, 0.5), percentile(p.ttfts, 0.95)
 		p.LatencyP50, p.LatencyP95 = percentile(p.latencies, 0.5), percentile(p.latencies, 0.95)
-
-		if m := percentile(p.rates, 0.5); m != nil {
-			p.TokensPerSecond = m
-		}
-	} else if p.generationMs > 0 {
-		p.TokensPerSecond = ptrTo(float64(p.generation) / (float64(p.generationMs) / 1000))
 	}
 
-	p.ttfts, p.latencies, p.rates = nil, nil, nil
+	if p.throughputMs > 0 {
+		p.TokensPerSecond = ptrTo(float64(p.throughputTokens) / (float64(p.throughputMs) / 1000))
+	}
+
+	p.ttfts, p.latencies = nil, nil
 }
 
 // percentile is the nearest-rank percentile of values, nil when there is none.

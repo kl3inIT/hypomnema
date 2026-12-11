@@ -144,14 +144,14 @@ WHERE id = @id AND revoked_at IS NULL;
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at, prompt_messages,
-                           created_at)
+                           audio_ms, characters, web_searches, images, ttft_ms, first_answer_ms, video_id, video_rev,
+                           cooling_code, refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at,
+                           prompt_messages, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
-        @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
-        @refusal, @moved_on_reason, sqlc.narg('effort'), sqlc.narg('thinking_dropped'),
+        @audio_ms, @characters, @web_searches, @images, @ttft_ms, @first_answer_ms, @video_id, @video_rev,
+        @cooling_code, @refusal, @moved_on_reason, sqlc.narg('effort'), sqlc.narg('thinking_dropped'),
         sqlc.narg('prefix_diverged_at'), sqlc.narg('prompt_messages'), @now);
 
 -- name: InsertWorkerUsage :execrows
@@ -172,7 +172,7 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed,
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
-                                 ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
+                                 ok_duration_ms, ttft_ms, ttft_count, throughput_ms, throughput_tokens,
                                  estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens,
                                  policy_refusals)
 SELECT CAST(@day AS INTEGER),
@@ -188,8 +188,8 @@ SELECT CAST(@day AS INTEGER),
        CAST(@reasoning_tokens AS INTEGER), CAST(@cache_write_tokens AS INTEGER), CAST(@web_searches AS INTEGER),
        CAST(@audio_ms AS INTEGER), CAST(@characters AS INTEGER), CAST(@images AS INTEGER),
        CAST(@cost_micros AS INTEGER), CAST(@unpriced AS INTEGER), CAST(@ok_duration_ms AS INTEGER),
-       CAST(@ttft_ms AS INTEGER), CAST(@ttft_count AS INTEGER), CAST(@generation_ms AS INTEGER),
-       CAST(@generation_tokens AS INTEGER), CAST(@estimated AS INTEGER),
+       CAST(@ttft_ms AS INTEGER), CAST(@ttft_count AS INTEGER), CAST(@throughput_ms AS INTEGER),
+       CAST(@throughput_tokens AS INTEGER), CAST(@estimated AS INTEGER),
        CASE WHEN @estimated = 1 THEN @prompt_tokens ELSE 0 END,
        CASE WHEN @estimated = 0 THEN @prompt_tokens ELSE 0 END,
        CASE WHEN @estimated = 0 THEN @cached_tokens ELSE 0 END, CAST(@policy_refusals AS INTEGER)
@@ -205,8 +205,8 @@ ON CONFLICT (day, caller, model, provider, upstream_model, account_id, effort) D
     characters = characters + excluded.characters, images = images + excluded.images,
     cost_micros = cost_micros + excluded.cost_micros, unpriced = unpriced + excluded.unpriced,
     ok_duration_ms = ok_duration_ms + excluded.ok_duration_ms, ttft_ms = ttft_ms + excluded.ttft_ms,
-    ttft_count = ttft_count + excluded.ttft_count, generation_ms = generation_ms + excluded.generation_ms,
-    generation_tokens = generation_tokens + excluded.generation_tokens,
+    ttft_count = ttft_count + excluded.ttft_count, throughput_ms = throughput_ms + excluded.throughput_ms,
+    throughput_tokens = throughput_tokens + excluded.throughput_tokens,
     estimated_requests = estimated_requests + excluded.estimated_requests,
     estimated_prompt_tokens = estimated_prompt_tokens + excluded.estimated_prompt_tokens,
     measured_prompt_tokens = measured_prompt_tokens + excluded.measured_prompt_tokens,

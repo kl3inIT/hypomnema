@@ -110,6 +110,10 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 			item.TtftMs = ptr(u.TTFT.Milliseconds())
 		}
 
+		if u.FirstAnswer != nil {
+			item.FirstAnswerMs = ptr(u.FirstAnswer.Milliseconds())
+		}
+
 		if tps, ok := u.TokensPerSecond(); ok {
 			item.TokensPerSecond = ptr(float32(tps))
 		}

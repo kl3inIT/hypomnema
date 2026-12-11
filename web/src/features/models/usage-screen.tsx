@@ -1159,10 +1159,13 @@ function RequestSheet({
                 {request.ttft_ms !== undefined && (
                   <Detail label="First token" value={duration(request.ttft_ms)} />
                 )}
+                {request.first_answer_ms !== undefined && (
+                  <Detail label="First answer token" value={duration(request.first_answer_ms)} />
+                )}
                 {request.tokens_per_second !== undefined && (
                   <Detail
                     label="Speed"
-                    value={`${rate(request.tokens_per_second)}, after the first token`}
+                    value={`${rate(request.tokens_per_second)}, over the whole call`}
                   />
                 )}
                 <Detail label="Tokens in" value={request.prompt_tokens.toLocaleString()} />
@@ -1212,8 +1215,9 @@ function Detail({ label, value, mono }: { label: string; value: string; mono?: b
 }
 
 // Performance compares the text models' providers and accounts (issue #856): how many requests, how many were
-// answered, the time to the first token and of the whole call (p50, with p95 under it), the median tokens a
-// second after the first token, and the cost. A client that left counts neither way.
+// answered, the time to the first token and of the whole call (p50, with p95 under it), the output tokens over the
+// whole calls as one ratio (issue #2594, OpenRouter's throughput), and the cost. A client that left counts neither
+// way.
 function Performance({ usage }: { usage: GatewayUsage }) {
   const { masked } = usePrivacyMask()
 
@@ -1227,6 +1231,7 @@ function Performance({ usage }: { usage: GatewayUsage }) {
           {usage.ledger
             ? "How fast and how reliably the text models answered, on average."
             : "How fast and how reliably the text models answered: the median, and under it the slowest 5%."}
+          {" Speed is all the output tokens, reasoning included, over all the time of the calls."}
           {" Requests refused because no account was free are counted separately."}
         </p>
       </div>
@@ -1317,7 +1322,20 @@ function PerformanceTable({
               <span className="block text-end">Whole call</span>
             </TableHead>
             <TableHead>
-              <span className="block text-end">Speed</span>
+              <Tooltip>
+                <TooltipTrigger>
+                  <span className="ms-auto flex cursor-help items-center gap-1">
+                    <span>Speed</span>
+                    <Info aria-hidden="true" className="size-3.5 shrink-0" />
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <span className="block max-w-64 text-pretty">
+                    Output tokens, reasoning included, over the whole call, time to the first token
+                    included. One rate over all the streamed answers of at least 20 output tokens.
+                  </span>
+                </TooltipContent>
+              </Tooltip>
             </TableHead>
             <TableHead>
               <span className="block text-end">API cost</span>

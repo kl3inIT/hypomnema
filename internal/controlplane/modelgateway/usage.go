@@ -112,12 +112,18 @@ type Usage struct {
 	WebSearches int64
 	Images      int64
 	Duration    time.Duration
-	// TTFT is the time to first token (issue #856): from the gateway
-	// receiving the request to the first chunk of the answer it streamed to
-	// the client, as LiteLLM's completion_start_time and Helicone's first
-	// chunk; nil for an answer that is not a stream, or a stream that sent
-	// nothing.
-	TTFT      *time.Duration
+	// TTFT is the time to first token (issues #856, #2594): from the gateway receiving the request to the first chunk
+	// it streamed that carried output of any kind, reasoning, answer text or a tool call, as vLLM's benchmark times
+	// the first token (benchmarks/lib/endpoint_request_func.py, _choice_has_streamed_output) and Artificial
+	// Analysis counts the first reasoning token; a chunk with only a role or metadata does not count. nil for an
+	// answer that is not a stream, or a stream that sent no output.
+	TTFT *time.Duration
+	// FirstAnswer is the time to first answer token (issue #2594, Artificial Analysis methodology v3.0): to the first
+	// chunk of answer text or a tool call, recorded only when reasoning chunks came before it; nil otherwise, when
+	// it equals TTFT or the stream did not show its reasoning.
+	FirstAnswer *time.Duration
+	// reasoned says a reasoning chunk was streamed, for FirstAnswer.
+	reasoned  bool
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
@@ -137,40 +143,51 @@ type Usage struct {
 	omitErrorText bool
 }
 
-// firstChunk notes that the first chunk of a streamed answer reached the
-// client at now; a later chunk changes nothing.
-func (u *Usage) firstChunk(now time.Time) {
-	if u.TTFT != nil || u.started.IsZero() {
+// streamed notes a chunk of a streamed answer that reached the client at now, with the output it carried.
+func (u *Usage) streamed(now time.Time, out streamOutput) {
+	if out == outputNone || u.started.IsZero() {
 		return
 	}
 
-	ttft := max(now.Sub(u.started), 0)
-	u.TTFT = &ttft
+	at := max(now.Sub(u.started), 0)
+	if u.TTFT == nil {
+		u.TTFT = &at
+	}
+
+	switch {
+	case out == outputReasoning:
+		u.reasoned = true
+	case u.reasoned && u.FirstAnswer == nil:
+		u.FirstAnswer = &at
+	}
 }
 
-// TokensPerSecond is the output tokens over the time the answer took after
-// its first token, as OmniRoute's generationThroughput.ts leaves out the time
-// to first token; false when the request was not a stream, its counts were
-// estimated, or the generation took no time.
+// MinThroughputTokens is the fewest output tokens an answer has to count toward the aggregate tokens a second:
+// OpenRouter leaves "very short completions" out of its throughput aggregates without saying how short
+// (docs, Latency and Performance), and InferenceBench, the one methodology found that names a number, excludes
+// "responses shorter than 20 output tokens" (inferencebench.dev/methodology).
+const MinThroughputTokens = 20
+
+// TokensPerSecond is the output tokens, reasoning included, over the request's full duration, its time to first
+// token included, as OpenRouter's throughput ("output tokens divided by the time from sending the request to the
+// provider until the response ends") and Artificial Analysis's output speed (methodology v3.0) measure one request;
+// false when the request was not a stream, its counts were estimated, it had no output, or it took no time.
 func (u *Usage) TokensPerSecond() (float64, bool) {
-	gen, ok := generation(u.Duration.Milliseconds(), u.TTFT, u.Tokens.Estimated)
-	if !ok || u.Tokens.Completion <= 0 {
+	if !measuredSpeed(u.Duration, u.TTFT, u.Tokens.Estimated, u.Tokens.Completion) {
 		return 0, false
 	}
 
-	return float64(u.Tokens.Completion) / (float64(gen) / 1000), true
+	return float64(u.Tokens.Completion) / u.Duration.Seconds(), true
 }
 
-// generation is a request's milliseconds after its first token; false when
-// they do not count toward tokens a second.
-func generation(durationMs int64, ttft *time.Duration, estimated bool) (int64, bool) {
-	if ttft == nil || estimated {
-		return 0, false
-	}
+// measuredSpeed says a request's tokens a second is a measurement: a stream with output whose tokens were reported.
+func measuredSpeed(duration time.Duration, ttft *time.Duration, estimated bool, completion int64) bool {
+	return ttft != nil && !estimated && completion > 0 && duration.Milliseconds() > 0
+}
 
-	gen := durationMs - ttft.Milliseconds()
-
-	return gen, gen > 0
+// countsTowardThroughput says an answered request counts toward the aggregate tokens a second.
+func countsTowardThroughput(duration time.Duration, ttft *time.Duration, estimated bool, completion int64) bool {
+	return measuredSpeed(duration, ttft, estimated, completion) && completion >= MinThroughputTokens
 }
 
 func flag(b bool) int64 {
@@ -221,7 +238,8 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			CacheWriteTokens: u.Tokens.CacheWrite, CacheWrite1hTokens: u.Tokens.CacheWrite1h,
 			CostMicros: nullable(u.CostMicros), PricedModel: u.PricedModel, AudioMs: u.Audio.Milliseconds(),
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
-			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
+			FirstAnswerMs: ttftMs(u.FirstAnswer),
+			VideoID:       u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
 			Effort: nullableText(u.Effort), ThinkingDropped: nullable(u.Tokens.ThinkingDropped),
 			PrefixDivergedAt: nullable(u.PrefixDivergedAt), PromptMessages: nullable(u.PromptMessages),
@@ -369,8 +387,8 @@ func daily(u Usage, now int64) store.AddGatewayUsageDailyParams {
 		p.TtftMs, p.TtftCount = u.TTFT.Milliseconds(), 1
 	}
 
-	if gen, ok := generation(u.Duration.Milliseconds(), u.TTFT, u.Tokens.Estimated); ok && u.Tokens.Completion > 0 {
-		p.GenerationMs, p.GenerationTokens = gen, u.Tokens.Completion
+	if countsTowardThroughput(u.Duration, u.TTFT, u.Tokens.Estimated, u.Tokens.Completion) {
+		p.ThroughputMs, p.ThroughputTokens = u.Duration.Milliseconds(), u.Tokens.Completion
 	}
 
 	return p
@@ -436,6 +454,7 @@ func usageOf(r store.ListGatewayUsageRow, kind string) Usage {
 		Images:           r.Images,
 		Duration:         time.Duration(r.DurationMs) * time.Millisecond,
 		TTFT:             ttftOf(r.TtftMs),
+		FirstAnswer:      ttftOf(r.FirstAnswerMs),
 		CoolingCode:      CoolingCode(r.CoolingCode),
 		MovedOnReason:    r.MovedOnReason,
 		Refusal:          r.Refusal,

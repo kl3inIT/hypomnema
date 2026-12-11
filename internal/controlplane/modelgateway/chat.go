@@ -1003,9 +1003,22 @@ func forClient(resp *http.Response, body []byte) ([]byte, bool) {
 // intercept/chatcompletions/streaming.go).
 type streamChunk struct {
 	Usage   json.RawMessage `json:"usage"`
-	Choices []struct {
-		FinishReason *string `json:"finish_reason"`
-	} `json:"choices"`
+	Choices []streamChoice  `json:"choices"`
+}
+
+type streamChoice struct {
+	FinishReason *string   `json:"finish_reason"`
+	Delta        chatDelta `json:"delta"`
+}
+
+// output is the most the chunk's choices carried: an answer over reasoning over none.
+func (c streamChunk) output() streamOutput {
+	out := outputNone
+	for _, choice := range c.Choices {
+		out = max(out, choice.Delta.output())
+	}
+
+	return out
 }
 
 // relayStream passes a provider's event stream to the client line by line.
@@ -1073,9 +1086,7 @@ func (s *Server) relayStream(
 			}
 
 			usageOnly = hasUsage && len(chunk.Choices) == 0
-			finished = finished || slices.ContainsFunc(chunk.Choices, func(c struct {
-				FinishReason *string `json:"finish_reason"`
-			}) bool {
+			finished = finished || slices.ContainsFunc(chunk.Choices, func(c streamChoice) bool {
 				return c.FinishReason != nil
 			})
 		}
@@ -1095,7 +1106,7 @@ func (s *Server) relayStream(
 		sent += len(payload)
 
 		flush()
-		record.firstChunk(s.svc.clock.Now())
+		record.streamed(s.svc.clock.Now(), chunk.output())
 
 		if finished && failure == "" && delivered(w) {
 			// The frame of the chunk with the finish reason reached the client whole (issue #1621).

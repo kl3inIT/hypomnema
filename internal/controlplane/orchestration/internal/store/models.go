@@ -797,6 +797,7 @@ type GatewayUsage struct {
 	ThinkingDropped    sql.NullInt64
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
+	FirstAnswerMs      sql.NullInt64
 }
 
 type GatewayUsageDaily struct {
@@ -825,14 +826,14 @@ type GatewayUsageDaily struct {
 	OkDurationMs          int64
 	TtftMs                int64
 	TtftCount             int64
-	GenerationMs          int64
-	GenerationTokens      int64
 	EstimatedRequests     int64
 	EstimatedPromptTokens int64
 	MeasuredPromptTokens  int64
 	MeasuredCachedTokens  int64
 	NoAccount             int64
 	PolicyRefusals        int64
+	ThroughputMs          int64
+	ThroughputTokens      int64
 }
 
 type GatewayVideoProvider struct {

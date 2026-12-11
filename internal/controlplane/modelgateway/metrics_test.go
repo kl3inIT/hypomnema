@@ -43,9 +43,10 @@ func slowStream(first, rest time.Duration) http.HandlerFunc {
 	}
 }
 
-// Scenario (issue #856): a streamed answer whose first chunk takes 60 ms and whose rest takes 120 ms more. Its
-// time to first token is when the first chunk reached the client, not the whole call, and its tokens a second
-// count only the time after it. A whole answer has no time to first token, and no tokens a second.
+// Scenario (issues #856, #2594): a streamed answer whose first chunk, a role only, takes 60 ms, and whose text comes
+// 120 ms later. Its time to first token is when the text reached the client, as vLLM's benchmark counts only a chunk
+// with a token, and its tokens a second are over the whole call. A whole answer has no time to first token, and no
+// tokens a second.
 //
 // The stream runs in a synctest bubble, on its fake clock, over an in-memory network: the times are exact, and a
 // loaded runner that pauses the gateway between two chunks cannot shift them (issue #1018).
@@ -62,12 +63,13 @@ func TestTheTimeToFirstTokenIsMeasuredOnAStreamOnly(t *testing.T) {
 
 		u := g.lastUsage(t)
 		require.NotNil(t, u.TTFT)
-		assert.Equal(t, 60*time.Millisecond, *u.TTFT, "when the first chunk came")
+		assert.Equal(t, 180*time.Millisecond, *u.TTFT, "when the text came, not the role")
+		assert.Nil(t, u.FirstAnswer, "no reasoning came before the text")
 		assert.Equal(t, 180*time.Millisecond, u.Duration, "when the last chunk came")
 
 		tps, ok := u.TokensPerSecond()
 		require.True(t, ok)
-		assert.InDelta(t, 7/0.12, tps, 0.001, "7 tokens over the 120 ms after the first chunk")
+		assert.InDelta(t, 7/0.18, tps, 0.001, "7 tokens over the whole 180 ms")
 	})
 
 	plainUpstream, _ := provider(t, plain(http.StatusOK, answer))
@@ -142,17 +144,21 @@ type pipeAddr struct{}
 func (pipeAddr) Network() string { return "pipe" }
 func (pipeAddr) String() string  { return "provider.test" }
 
-// Tokens a second leave out the time to first token, as OmniRoute's generationThroughput.ts, and skip a request
-// whose counts were estimated or whose generation took no time.
-func TestTokensASecondLeaveOutTheTimeToFirstToken(t *testing.T) {
+// Scenario (issue #2594): a reasoning model thinks 8 s before its first chunk and answers 500 tokens, 450 of them
+// reasoning, in 10 s. Its tokens a second are 500 over the full 10 s, as OpenRouter and Artificial Analysis
+// measure, not 500 over the 2 s after the first chunk. An estimate, an answer that took no time and a whole
+// answer have none.
+func TestTokensASecondAreOverTheFullDuration(t *testing.T) {
 	t.Parallel()
 
-	ttft := time.Second
-	u := modelgateway.Usage{Duration: 3 * time.Second, TTFT: &ttft, Tokens: modelgateway.Tokens{Completion: 100}}
+	ttft := 8 * time.Second
+	u := modelgateway.Usage{
+		Duration: 10 * time.Second, TTFT: &ttft, Tokens: modelgateway.Tokens{Completion: 500, Reasoning: 450},
+	}
 
 	tps, ok := u.TokensPerSecond()
 	require.True(t, ok)
-	assert.InDelta(t, 50.0, tps, 0.0001, "100 tokens over the 2 s after the first")
+	assert.InDelta(t, 50.0, tps, 0.0001, "500 tokens over the full 10 s")
 
 	estimated := u
 	estimated.Tokens.Estimated = true
@@ -160,14 +166,55 @@ func TestTokensASecondLeaveOutTheTimeToFirstToken(t *testing.T) {
 	assert.False(t, ok, "estimated counts are not a speed")
 
 	instant := u
-	instant.Duration = ttft
+	instant.Duration = 0
 	_, ok = instant.TokensPerSecond()
-	assert.False(t, ok, "no generation time")
+	assert.False(t, ok, "no time")
 
 	noStream := u
 	noStream.TTFT = nil
 	_, ok = noStream.TokensPerSecond()
 	assert.False(t, ok, "no first token")
+}
+
+// Scenario (issue #2594): a reasoning model streams its role at once, reasons from 50 ms and answers at 150 ms.
+// Its time to first token is the first reasoning chunk, and its time to first answer token the first text.
+func TestAReasoningStreamHasItsFirstAnswerToken(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		upstream, network := pipeProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+
+			for _, step := range []struct {
+				wait    time.Duration
+				payload string
+			}{
+				{0, chunkRole},
+				{50 * time.Millisecond, `{"id":"c1","object":"chat.completion.chunk",` +
+					`"choices":[{"index":0,"delta":{"reasoning_content":"so"}}]}`},
+				{100 * time.Millisecond, chunkText},
+				{50 * time.Millisecond, chunkFinish},
+			} {
+				time.Sleep(step.wait)
+				_, _ = fmt.Fprint(w, frame(step.payload))
+				w.(http.Flusher).Flush() //nolint:forcetypeassert // httptest's writer flushes
+			}
+
+			_, _ = fmt.Fprint(w, frame(chunkUsage)+frameDone)
+		})
+		g := newChatGateway(t, modelgateway.Config{}, upstream)
+		g.server.DialProviders(t, network.dial)
+
+		status, _, _ := g.call(t, g.key, `{"model":"gpt","stream":true,"messages":[]}`)
+		require.Equal(t, http.StatusOK, status)
+
+		u := g.lastUsage(t)
+		require.NotNil(t, u.TTFT)
+		assert.Equal(t, 50*time.Millisecond, *u.TTFT, "the first reasoning chunk")
+		require.NotNil(t, u.FirstAnswer)
+		assert.Equal(t, 150*time.Millisecond, *u.FirstAnswer, "the first text, as stored")
+	})
 }
 
 // newGatewayDB is a gateway on the fixed clock, with its database.
@@ -203,8 +250,10 @@ func sample(t *testing.T, db *sql.DB, id, key, provider, upstream, account, outc
 
 // Scenario (issue #856): the owner compares providers on the Usage page. Provider a answered ten requests, from
 // 100 ms to 1 s, their first token from 10 to 100 ms, refused one and lost one to a client that left; provider b
-// answered one request whose counts were estimated. The comparison has a's p50 and p95 (nearest rank), its
-// success rate without the client that left, its median tokens a second, and no speed for b's estimate.
+// answered one request whose counts were estimated; provider c answered 100 tokens in 2 s and 10 in 100 ms. The
+// comparison has a's p50 and p95 (nearest rank), its success rate without the client that left, its tokens a second
+// as all its tokens over all its time (issue #2594), not the median of each request's, no speed for b's estimate,
+// and c's speed without its short answer, which OpenRouter leaves out of its aggregates.
 func TestThePerformanceByProviderHasPercentiles(t *testing.T) {
 	t.Parallel()
 
@@ -223,10 +272,12 @@ func TestThePerformanceByProviderHasPercentiles(t *testing.T) {
 
 	ttft := int64(100)
 	sample(t, db, "b1", k.ID, "b", "y", "", "ok", 1000, &ttft, 300, true)
+	sample(t, db, "c1", k.ID, "c", "z", "", "ok", 2000, &ttft, 100, false)
+	sample(t, db, "c-short", k.ID, "c", "z", "", "ok", 100, &ttft, 10, false)
 
 	report, err := g.Usage(t.Context(), "24h", 0)
 	require.NoError(t, err)
-	require.Len(t, report.ByProvider, 2)
+	require.Len(t, report.ByProvider, 3)
 
 	a := report.ByProvider[0]
 	assert.Equal(t, "a", a.Provider)
@@ -247,10 +298,15 @@ func TestThePerformanceByProviderHasPercentiles(t *testing.T) {
 	assert.Equal(t, time.Second, *a.LatencyP95)
 	assert.Equal(t, int64(120), a.CostMicros)
 	require.NotNil(t, a.TokensPerSecond)
-	// The fifth of the ten rates, slowest first: 90 tokens over 600 - 60 ms.
-	assert.InDelta(t, 90/0.54, *a.TokensPerSecond, 0.01)
+	// 900 tokens over 5.5 s; the median of the rates would be 90 over 0.6 s.
+	assert.InDelta(t, 900/5.5, *a.TokensPerSecond, 0.01)
 
-	b := report.ByProvider[1]
+	c := report.ByProvider[1]
+	assert.Equal(t, "c", c.Provider)
+	require.NotNil(t, c.TokensPerSecond)
+	assert.InDelta(t, 50.0, *c.TokensPerSecond, 0.01, "100 tokens over 2 s; the 10-token answer left out")
+
+	b := report.ByProvider[2]
 	assert.Equal(t, "b", b.Provider)
 	assert.Nil(t, b.TokensPerSecond, "an estimate is not a speed")
 	require.NotNil(t, b.TTFTP50)
@@ -326,4 +382,35 @@ func TestTheDailyLedgerMatchesTheRequestsAndOutlivesTheCleanUp(t *testing.T) {
 
 	_, _, err = g.svc.UsageRequests(t.Context(), "90d", modelgateway.UsageRequestsFilter{}, 50, 0)
 	require.ErrorIs(t, err, modelgateway.ErrInvalid, "the requests themselves are kept 31 days")
+}
+
+// Scenario (issue #2594): two streamed answers of 40 tokens. The 90 days read from the daily ledger give the tokens a
+// second the 30 days read from the requests give: the same tokens over the same full durations.
+func TestTheLedgerKeepsTheTokensASecond(t *testing.T) {
+	t.Parallel()
+
+	upstream, _ := provider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		time.Sleep(20 * time.Millisecond)
+		_, _ = fmt.Fprint(w, frame(chunkText)+frame(chunkFinish)+frame(`{"id":"c1","object":"chat.completion.chunk",`+
+			`"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":40}}`)+frameDone)
+	})
+	g := newChatGateway(t, modelgateway.Config{}, upstream)
+
+	for range 2 {
+		status, _, _ := g.call(t, g.key, `{"model":"gpt","stream":true,"messages":[]}`)
+		require.Equal(t, http.StatusOK, status)
+	}
+
+	month, err := g.svc.Usage(t.Context(), "30d", 0)
+	require.NoError(t, err)
+	quarter, err := g.svc.Usage(t.Context(), "90d", 0)
+	require.NoError(t, err)
+
+	require.Len(t, month.ByProvider, 1)
+	require.Len(t, quarter.ByProvider, 1)
+	require.NotNil(t, month.ByProvider[0].TokensPerSecond)
+	require.NotNil(t, quarter.ByProvider[0].TokensPerSecond)
+	assert.InDelta(t, *month.ByProvider[0].TokensPerSecond, *quarter.ByProvider[0].TokensPerSecond, 0.0001)
 }

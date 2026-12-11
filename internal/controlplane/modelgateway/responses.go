@@ -516,6 +516,8 @@ func (s *Server) relayResponses(
 		output  bool
 		sent    int
 		failure string
+		// event is what the event being passed on carried, for its time to first token (issue #2594).
+		event streamOutput
 	)
 
 	// searches are the model's own web searches, by their item's id (issue #723).
@@ -531,6 +533,7 @@ func (s *Server) relayResponses(
 			noteStreamFailure(&failure, payload)
 			notePolicyRefusal(record, payload)
 			output = output || !codex.Opening(payload) && failure == ""
+			event = max(event, responsesOutput(payload))
 			if onFailure != nil && !completed && bytes.Contains(payload, []byte(`"response.failed"`)) {
 				if parsed := codex.ParseResponseFailure(payload, s.svc.clock.Now()); parsed != nil && parsed.UsageLimit() {
 					onFailure(parsed)
@@ -569,7 +572,8 @@ func (s *Server) relayResponses(
 		// An empty line ends an event; the first event passed on is the first chunk (issue #856).
 		if len(line) == 0 {
 			flush()
-			record.firstChunk(s.svc.clock.Now())
+			record.streamed(s.svc.clock.Now(), event)
+			event = outputNone
 
 			if completed && failure == "" && delivered(w) {
 				// The frame of the event that completes the answer reached the client whole (issue #1621).
