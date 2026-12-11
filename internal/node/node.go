@@ -30,6 +30,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/device"
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/nodeexec"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
@@ -348,6 +349,14 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		logger.WarnContext(ctx, "workers' memory is not limited: they run in the node's own cgroup",
 			slog.String("event", "node.memory_limit_off"), slog.String("reason", memory.Reason))
 	}
+	// Workers reach the Docker Engine through their shim, which labels what they make there, so it ends with their
+	// Dispatch (issue #2593); a node that reaches no Engine says so once here.
+	docker := dockerreap.Probe(ctx, home)
+	if !docker.On() {
+		logger.InfoContext(ctx, "workers' Docker objects are not cleaned", slog.String("event", "node.docker_cleanup_off"),
+			slog.String("reason", docker.Reason))
+	}
+
 	ceiling := &memlimit.Ceiling{Limit: memory, Logger: logger}
 	workers := &WorkersMeter{Dir: memory.Slice, CPUs: runtime.NumCPU()}
 
@@ -371,7 +380,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	all = runners{
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
-			Memory: memory, Tagged: runner.TaggedProcesses, Decoders: decoders,
+			Memory: memory, Docker: docker, Tagged: runner.TaggedProcesses, Decoders: decoders,
 			Worktrees: worktree.Maker{
 				Root: home, Logger: logger, GitTimeout: timeout, GitGrace: grace,
 				CacheEnv: runner.SharedCacheEnv(home),
@@ -441,7 +450,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.CheckStopped,
 			CleanTemp: all.supervisor.CleanTemp, CleanRunDir: all.supervisor.CleanRunDir,
 			CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
-			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers,
+			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers, Docker: docker.Reaper(logger),
 		},
 		Reach: ReachHost,
 		// The agent CLIs are the node's own copies, kept by version (issue #919); an Integration's tool is one pin.

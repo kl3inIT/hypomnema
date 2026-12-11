@@ -70,7 +70,7 @@ const addGatewayUsageDaily = `-- name: AddGatewayUsageDaily :exec
 INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed,
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
-                                 ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
+                                 ok_duration_ms, ttft_ms, ttft_count, throughput_ms, throughput_tokens,
                                  estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens,
                                  policy_refusals)
 SELECT CAST(?1 AS INTEGER),
@@ -103,8 +103,8 @@ ON CONFLICT (day, caller, model, provider, upstream_model, account_id, effort) D
     characters = characters + excluded.characters, images = images + excluded.images,
     cost_micros = cost_micros + excluded.cost_micros, unpriced = unpriced + excluded.unpriced,
     ok_duration_ms = ok_duration_ms + excluded.ok_duration_ms, ttft_ms = ttft_ms + excluded.ttft_ms,
-    ttft_count = ttft_count + excluded.ttft_count, generation_ms = generation_ms + excluded.generation_ms,
-    generation_tokens = generation_tokens + excluded.generation_tokens,
+    ttft_count = ttft_count + excluded.ttft_count, throughput_ms = throughput_ms + excluded.throughput_ms,
+    throughput_tokens = throughput_tokens + excluded.throughput_tokens,
     estimated_requests = estimated_requests + excluded.estimated_requests,
     estimated_prompt_tokens = estimated_prompt_tokens + excluded.estimated_prompt_tokens,
     measured_prompt_tokens = measured_prompt_tokens + excluded.measured_prompt_tokens,
@@ -137,8 +137,8 @@ type AddGatewayUsageDailyParams struct {
 	OkDurationMs     int64
 	TtftMs           int64
 	TtftCount        int64
-	GenerationMs     int64
-	GenerationTokens int64
+	ThroughputMs     int64
+	ThroughputTokens int64
 	Estimated        int64
 	PolicyRefusals   int64
 	KeyID            string
@@ -172,8 +172,8 @@ func (q *Queries) AddGatewayUsageDaily(ctx context.Context, arg AddGatewayUsageD
 		arg.OkDurationMs,
 		arg.TtftMs,
 		arg.TtftCount,
-		arg.GenerationMs,
-		arg.GenerationTokens,
+		arg.ThroughputMs,
+		arg.ThroughputTokens,
 		arg.Estimated,
 		arg.PolicyRefusals,
 		arg.KeyID,
@@ -1023,15 +1023,15 @@ const insertGatewayUsage = `-- name: InsertGatewayUsage :exec
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at, prompt_messages,
-                           created_at)
+                           audio_ms, characters, web_searches, images, ttft_ms, first_answer_ms, video_id, video_rev,
+                           cooling_code, refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at,
+                           prompt_messages, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14, ?15,
         ?16, ?17, ?18, ?19, ?20, ?21,
         ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
-        ?30, ?31, ?32, ?33,
-        ?34, ?35, ?36)
+        ?30, ?31, ?32, ?33, ?34,
+        ?35, ?36, ?37)
 `
 
 type InsertGatewayUsageParams struct {
@@ -1061,6 +1061,7 @@ type InsertGatewayUsageParams struct {
 	WebSearches        int64
 	Images             int64
 	TtftMs             sql.NullInt64
+	FirstAnswerMs      sql.NullInt64
 	VideoID            string
 	VideoRev           int64
 	CoolingCode        string
@@ -1101,6 +1102,7 @@ func (q *Queries) InsertGatewayUsage(ctx context.Context, arg InsertGatewayUsage
 		arg.WebSearches,
 		arg.Images,
 		arg.TtftMs,
+		arg.FirstAnswerMs,
 		arg.VideoID,
 		arg.VideoRev,
 		arg.CoolingCode,
@@ -1682,7 +1684,7 @@ func (q *Queries) ListGatewaySearchUsage(ctx context.Context, since string) ([]G
 }
 
 const listGatewayUsage = `-- name: ListGatewayUsage :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, u.first_answer_ms, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?1
 `
 
@@ -1724,6 +1726,7 @@ type ListGatewayUsageRow struct {
 	ThinkingDropped    sql.NullInt64
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
+	FirstAnswerMs      sql.NullInt64
 	KeyName            string
 }
 
@@ -1774,6 +1777,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 			&i.ThinkingDropped,
 			&i.PrefixDivergedAt,
 			&i.PromptMessages,
+			&i.FirstAnswerMs,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -1790,7 +1794,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 }
 
 const listGatewayUsageDaily = `-- name: ListGatewayUsageDaily :many
-SELECT day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed, client_gone, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced, ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens, estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens, no_account, policy_refusals FROM gateway_usage_daily WHERE day >= ?1 ORDER BY day, caller, model, provider, upstream_model, account_id, effort
+SELECT day, caller, model, provider, upstream_model, account_id, effort, requests, ok, failed, client_gone, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced, ok_duration_ms, ttft_ms, ttft_count, estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens, no_account, policy_refusals, throughput_ms, throughput_tokens FROM gateway_usage_daily WHERE day >= ?1 ORDER BY day, caller, model, provider, upstream_model, account_id, effort
 `
 
 // The ledger's rows from a UTC day on, for the periods longer than the request rows are kept.
@@ -1829,14 +1833,14 @@ func (q *Queries) ListGatewayUsageDaily(ctx context.Context, since int64) ([]Gat
 			&i.OkDurationMs,
 			&i.TtftMs,
 			&i.TtftCount,
-			&i.GenerationMs,
-			&i.GenerationTokens,
 			&i.EstimatedRequests,
 			&i.EstimatedPromptTokens,
 			&i.MeasuredPromptTokens,
 			&i.MeasuredCachedTokens,
 			&i.NoAccount,
 			&i.PolicyRefusals,
+			&i.ThroughputMs,
+			&i.ThroughputTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -2186,7 +2190,7 @@ func (q *Queries) ListUsageByTask(ctx context.Context, arg ListUsageByTaskParams
 }
 
 const listUsageRequests = `-- name: ListUsageRequests :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, u.first_answer_ms, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
   AND (
@@ -2266,6 +2270,7 @@ type ListUsageRequestsRow struct {
 	ThinkingDropped    sql.NullInt64
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
+	FirstAnswerMs      sql.NullInt64
 	KeyName            string
 }
 
@@ -2328,6 +2333,7 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 			&i.ThinkingDropped,
 			&i.PrefixDivergedAt,
 			&i.PromptMessages,
+			&i.FirstAnswerMs,
 			&i.KeyName,
 		); err != nil {
 			return nil, err

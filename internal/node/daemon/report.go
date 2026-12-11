@@ -26,6 +26,9 @@ const (
 	ClassGoCache          = "go-cache"
 	// ClassPnpmStore is the pnpm store's prune, which waits for no worker to be actively running.
 	ClassPnpmStore = "pnpm-store"
+	// ClassDocker is what a Dispatch made in Docker: its containers, their anonymous volumes, its networks and the
+	// volumes it created (issue #2593).
+	ClassDocker = "dispatch-docker"
 	// ClassLeftovers is the dry run's count of what Dispatches that are not live left running (issue #1705, D5).
 	ClassLeftovers = "leftovers"
 

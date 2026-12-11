@@ -651,15 +651,24 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 // asked is a request ready to be sent.
 type asked struct {
 	id, provider, model, prompt, hash, by, chatID string
-	params                                        Params
-	keys                                          []Key
-	body                                          arkCreate
+	// reopen is a draft whose addresses answer again once Ark has taken this final, since Ark may fetch its media again.
+	reopen string
+	params Params
+	keys   []Key
+	body   arkCreate
 }
 
 // ask sends a request and keeps its job; on a refusal its kept inputs are dropped and its ledger row written.
 func (s *Service) ask(ctx context.Context, a asked) (Job, error) {
 	keyID, _ := s.keyOf(ctx, a.chatID)
 	start := s.cfg.Clock.Now()
+
+	raw, err := json.Marshal(a.params)
+	if err != nil {
+		s.dropInputs(ctx, a.id)
+
+		return Job{}, fmt.Errorf("writing the parameters: %w", err)
+	}
 
 	task, key, err := s.submit(ctx, a.keys, a.body)
 	if err != nil {
@@ -672,12 +681,16 @@ func (s *Service) ask(ctx context.Context, a asked) (Job, error) {
 		return Job{}, err
 	}
 
-	raw, err := json.Marshal(a.params)
-	if err != nil {
-		return Job{}, fmt.Errorf("writing the parameters: %w", err)
-	}
-
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		if a.reopen != "" {
+			err := q.ExtendGenerationMedia(ctx, store.ExtendGenerationMediaParams{
+				GenerationID: a.reopen, Until: now + defaultExpiresAfter.Milliseconds(),
+			})
+			if err != nil {
+				return err
+			}
+		}
+
 		return q.InsertGeneration(ctx, store.InsertGenerationParams{
 			ID: a.id, Provider: a.provider, Model: a.model, Prompt: a.prompt, Params: string(raw), TaskID: task,
 			KeyName: key, RequestedBy: a.by, ChatID: a.chatID, GatewayKeyID: keyID, RequestHash: a.hash,
@@ -685,6 +698,9 @@ func (s *Service) ask(ctx context.Context, a asked) (Job, error) {
 		})
 	})
 	if err != nil {
+		// Ark has the task, but no job will end to close the final's files and addresses.
+		s.dropInputs(ctx, a.id)
+
 		return Job{}, fmt.Errorf("keeping the video request: %w", err)
 	}
 

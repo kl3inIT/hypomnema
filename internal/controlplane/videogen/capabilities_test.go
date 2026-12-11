@@ -606,3 +606,45 @@ func TestASeedIsSentAndKept(t *testing.T) {
 		require.ErrorIs(t, err, videogen.ErrInvalid)
 	}
 }
+
+// Scenario: issue #2570 review: a final Ark refuses leaves the draft's reference addresses closed, as the draft's job
+// ended; and Ark's refusal leaves no file or address of the final.
+func TestARefusedFinalLeavesTheDraftsAddressesClosed(t *testing.T) {
+	w := modelWorld(t, seedance25)
+	draft, err := w.svc.Generate(t.Context(), videogen.Request{
+		Prompt: "a cat", By: "owner", Draft: true, Inputs: []videogen.Input{refA},
+	})
+	require.NoError(t, err)
+
+	address := addressOf(t, contentOf(w.ark.creates[0].Body)[0], "image_url")
+	token := strings.TrimPrefix(address, publicURL+videogen.MediaPath)
+
+	w.ark.set("cgt-1", w.ark.succeeded("cgt-1"))
+	w.svc.Poll(t.Context())
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+videogen.MediaPath+"{token}", w.svc.ServeMedia)
+
+	status := func() int {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, videogen.MediaPath+token, nil))
+
+		return rec.Code
+	}
+	require.Equal(t, http.StatusNotFound, status(), "the draft's job ended")
+
+	w.ark.refuse["k1"] = http.StatusTooManyRequests
+
+	_, err = w.svc.Final(t.Context(), videogen.FinalRequest{DraftID: draft.ID, Resolution: "1080p", By: "owner"})
+	require.Error(t, err)
+
+	assert.Equal(t, http.StatusNotFound, status(), "Ark refused the final: the draft's address stays closed")
+	assert.Equal(t, 1, w.dirs(t), "only the draft's folder")
+}
+
+// Scenario: issue #2570 review: Seedance 1.0 Pro Fast takes no last frame, while 1.0 Pro does.
+func TestProFastTakesNoLastFrame(t *testing.T) {
+	assert.False(t, videogen.CapabilitiesOf("doubao-seedance-1-0-pro-fast-250528").Takes(videogen.ModeFirstLastFrame))
+	assert.True(t, videogen.CapabilitiesOf("doubao-seedance-1-0-pro-fast-250528").Takes(videogen.ModeFirstFrame))
+	assert.True(t, videogen.CapabilitiesOf("doubao-seedance-1-0-pro-250528").Takes(videogen.ModeFirstLastFrame))
+}

@@ -275,8 +275,8 @@ func (s *Service) Final(ctx context.Context, req FinalRequest) (Job, error) {
 	params.Draft, params.DraftOf, params.Resolution = false, draft.ID, res
 
 	return s.ask(ctx, asked{
-		id: id, provider: draft.Provider, model: draft.Model, prompt: draft.Prompt, params: params, hash: hash,
-		by: req.By, chatID: req.ChatID, keys: keys[draft.Provider][i : i+1],
+		id: id, reopen: draft.ID, provider: draft.Provider, model: draft.Model, prompt: draft.Prompt, params: params,
+		hash: hash, by: req.By, chatID: req.ChatID, keys: keys[draft.Provider][i : i+1],
 		body: finalBody(draft.Model, draft.TaskID, res),
 	})
 }
@@ -308,8 +308,9 @@ func (s *Service) copyFiles(draft Job, id string) error {
 	return nil
 }
 
-// copyInputs gives a final the draft's input files, for Make again, and opens the draft's addresses again while the
-// final is made, since Ark may fetch its media again (BeyondPilot#1156, design decision 5, inferred there too).
+// copyInputs gives a final the draft's input files, for Make again. The draft's addresses are opened again only once
+// Ark has taken the final (ask), so a refused final leaves them closed, as the draft's job ended (BeyondPilot#1156,
+// design decision 5, inferred there too).
 func (s *Service) copyInputs(ctx context.Context, draft Job) (string, error) {
 	id := platform.NewID("vgen")
 
@@ -319,17 +320,6 @@ func (s *Service) copyInputs(ctx context.Context, draft Job) (string, error) {
 
 			return "", err
 		}
-	}
-
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.ExtendGenerationMedia(ctx, store.ExtendGenerationMediaParams{
-			GenerationID: draft.ID, Until: now + defaultExpiresAfter.Milliseconds(),
-		})
-	})
-	if err != nil {
-		s.dropInputs(ctx, id)
-
-		return "", fmt.Errorf("opening the draft's addresses: %w", err)
 	}
 
 	return id, nil

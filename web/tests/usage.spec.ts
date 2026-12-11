@@ -291,6 +291,7 @@ const request = (i: number, over: Record<string, unknown> = {}) => ({
   source: "gateway",
   duration_ms: 2400,
   ttft_ms: 610,
+  first_answer_ms: 1_900,
   tokens_per_second: 230.8,
   ...over,
 })
@@ -907,6 +908,16 @@ test("the owner compares the providers' speed and reliability", async ({ page })
   await page.getByRole("heading", { name: "Performance" }).scrollIntoViewIfNeeded()
   await shot(page, "usage-performance")
 
+  await table
+    .getByRole("columnheader", { name: "Speed" })
+    .getByText("Speed", { exact: true })
+    .hover()
+  await expect(page.locator('[data-slot="tooltip-content"]')).toContainText(
+    "Output tokens, reasoning included",
+  )
+  await shot(page, "usage-speed-tooltip")
+  await page.keyboard.press("Escape")
+
   await page.getByRole("tab", { name: "By subscription account" }).click()
   await expect(
     page.getByRole("table", { name: "Performance by account" }).getByRole("row", { name: "kept" }),
@@ -915,7 +926,8 @@ test("the owner compares the providers' speed and reliability", async ({ page })
   await page.getByRole("table", { name: "Requests" }).getByRole("row").nth(1).click()
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("First token610 ms")
-  await expect(sheet).toContainText("Speed231 tok/s, after the first token")
+  await expect(sheet).toContainText("First answer token1.9 s")
+  await expect(sheet).toContainText("Speed231 tok/s, over the whole call")
   await page.waitForTimeout(300)
   await shot(page, "usage-request-speed")
 })

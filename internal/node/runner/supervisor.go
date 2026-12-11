@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
@@ -142,6 +143,10 @@ type Supervisor struct {
 	// Memory runs each worker, with its shim, in a systemd scope of its own inside the node's workers' slice,
 	// under the memory ceiling the control plane sends (issue #1313); off: in the daemon's own cgroup, as before.
 	Memory memlimit.Limit
+	// Docker is the Docker Engine each worker reaches through its shim, which labels what the worker creates there
+	// with its Dispatch; what carries its labels is removed as the worker ends, whatever the outcome (issue #2593).
+	// Off: workers reach Docker as before, and nothing is removed.
+	Docker dockerreap.Setup
 	// Tagged lists the live processes that carry the tag of each of ids (TaggedProcesses), which keep a Dispatch's
 	// temp directory and are counted with what it left (issue #1705, D4 and D5); nil: none is looked for, as a test
 	// whose workers share made-up ids with another test's needs.

@@ -619,7 +619,7 @@ func (s *Server) relayFromChat(
 			flusher.Flush()
 		}
 
-		record.firstChunk(s.svc.clock.Now())
+		record.streamedFrames(s.svc.clock.Now(), frames)
 
 		return true
 	}
@@ -806,6 +806,8 @@ func (s *Server) relayMessages(
 		answered bool
 		sent     int
 		failure  string
+		// event is what the event being passed on carried, for its time to first token (issue #2594).
+		event streamOutput
 	)
 
 	for scanner.Scan() {
@@ -816,6 +818,7 @@ func (s *Server) relayMessages(
 		if payload, isData := bytes.CutPrefix(line, []byte("data:")); isData {
 			noteStreamFailure(&failure, payload)
 			notePolicyRefusal(record, payload)
+			event = max(event, messagesOutput(bytes.TrimSpace(payload)))
 
 			switch {
 			case bytes.Contains(payload, []byte(`"message_start"`)), bytes.Contains(payload, []byte(`"message_delta"`)):
@@ -842,7 +845,8 @@ func (s *Server) relayMessages(
 		// An empty line ends an event; the first event passed on is the first chunk (issue #856).
 		if len(line) == 0 {
 			flush()
-			record.firstChunk(s.svc.clock.Now())
+			record.streamed(s.svc.clock.Now(), event)
+			event = outputNone
 
 			if stopped && failure == "" && delivered(w) {
 				// The frame of message_stop reached the client whole (issue #1621).

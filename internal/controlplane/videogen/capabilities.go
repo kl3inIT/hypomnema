@@ -138,6 +138,9 @@ var (
 	lowResolutions        = []string{"480p", "720p"}
 	legacyResolutions     = []string{"480p", "720p", "1080p"}
 	legacyModes           = []string{ModeText, ModeFirstFrame, ModeFirstLastFrame}
+	// 1.0 Pro Fast takes a first frame and text only: "仅支持首帧图和文字描述生成视频，不支持多参考图和首尾帧"
+	// (docs.geekai.co 1.0 Pro page, quoting Ark; apimart.ai and laozhang.ai tables agree).
+	firstFrameOnlyModes = []string{ModeText, ModeFirstFrame}
 )
 
 // The references of each series, from Ark's create-task reference: "Seedance-2.5：参考图片 0–30 张、参考视频 0–10 个、参考
@@ -164,7 +167,7 @@ var models = map[string]Capabilities{
 	},
 	"1-0-pro-fast": {
 		Name: "Seedance 1.0 Pro Fast", Resolutions: legacyResolutions, MinDuration: 2, MaxDuration: 12, Seed: true,
-		Modes: legacyModes,
+		Modes: firstFrameOnlyModes,
 	},
 	"1-5-pro": {
 		Name: "Seedance 1.5 Pro", Resolutions: legacyResolutions, MinDuration: 4, MaxDuration: 12, Audio: true,
@@ -246,7 +249,7 @@ var refusalWords = map[string]string{
 	RefusedDraft:     "Only Seedance 2.5 makes a draft, and only at 480p.",
 	RefusedFinal:     "A final is made from a draft Ark made in the last 14 days, at 1080p or 4K.",
 	RefusedNoPublicOrigin: "Ark fetches reference media from this control plane's public address, " +
-		"which is not set (HYPOMNEMA_PUBLIC_URL, https).",
+		"which is not set or is not an https address (HYPOMNEMA_PUBLIC_URL).",
 }
 
 // The refusals' codes.

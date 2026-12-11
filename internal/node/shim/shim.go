@@ -30,6 +30,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -113,6 +114,15 @@ type Spec struct {
 	// MemoryScope says the shim runs in a systemd scope of its own (internal/node/memlimit, issue #1313): it then
 	// says in its exit how many of its worker's processes the kernel killed for memory meanwhile.
 	MemoryScope bool `json:"memory_scope,omitempty"`
+	// Docker, when set, has the shim serve its worker the Docker Engine on dockerreap.SocketFile in its socket
+	// directory, labeling what the worker creates there (issue #2593); the worker's DOCKER_HOST names that socket.
+	Docker *Docker `json:"docker,omitempty"`
+}
+
+// Docker is the Engine a shim serves its worker, and the labels it puts on what the worker creates.
+type Docker struct {
+	Upstream string            `json:"upstream"`
+	Labels   map[string]string `json:"labels"`
 }
 
 // Exit is how the worker ended.
@@ -220,6 +230,17 @@ func Main(ctx context.Context, socketDir string) error {
 		_ = ln.Close()
 		_ = root.Remove(SocketFile)
 	}()
+
+	// The socket lives as long as the shim: once the worker ends, nothing creates in its name.
+	if spec.Docker != nil {
+		docker, err := dockerreap.Listen(ctx, filepath.Join(socketDir, dockerreap.SocketFile), spec.Docker.Upstream,
+			spec.Docker.Labels)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+		} else {
+			defer docker.Close() //nolint:errcheck // the shim is ending
+		}
+	}
 
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // the daemon's own spec
 	cmd.Env, cmd.Dir, cmd.Stderr = spec.Env, spec.Dir, stderr

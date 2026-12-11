@@ -460,7 +460,8 @@ func (o *owner) gatewayUsageList(ctx context.Context, args []string) error {
 
 // gatewayPerformance prints the Usage page's Performance table (issue #856): each provider's model, or each
 // subscription account, with its requests, success rate, time to first token, latency, tokens a second and cost.
-// A period read from the daily ledger has averages in place of the percentiles.
+// A period read from the daily ledger has averages in place of the percentiles. TOK/S is one ratio over the group,
+// as the page's (issue #2594).
 func (o *owner) gatewayPerformance(ctx context.Context, by, period string) error {
 	if by != "provider" && by != "account" {
 		return fmt.Errorf("%w: %s", ErrUsage, gatewayUsage)
@@ -479,7 +480,7 @@ func (o *owner) gatewayPerformance(ctx context.Context, by, period string) error
 	if report.Ledger {
 		o.printf("%s\tREQUESTS\tOK%%\tTTFT AVG\tLATENCY AVG\tTOK/S\tCOST\n", head)
 	} else {
-		o.printf("%s\tREQUESTS\tOK%%\tTTFT P50\tTTFT P95\tLATENCY P50\tLATENCY P95\tTOK/S P50\tCOST\n", head)
+		o.printf("%s\tREQUESTS\tOK%%\tTTFT P50\tTTFT P95\tLATENCY P50\tLATENCY P95\tTOK/S\tCOST\n", head)
 	}
 
 	for _, g := range groups {
@@ -503,6 +504,9 @@ func (o *owner) gatewayPerformance(ctx context.Context, by, period string) error
 		cols = append(cols, rate, fmt.Sprintf("$%.4f", float64(g.CostMicros)/1e6))
 		o.printf("%s\n", strings.Join(cols, "\t"))
 	}
+
+	o.printf("TOK/S: output tokens, reasoning included, over the full duration, time to first token included, of "+
+		"the answered streams with at least %d output tokens.\n", modelgateway.MinThroughputTokens)
 
 	return nil
 }
