@@ -36,6 +36,6 @@ func workerLostText(a orchestration.WorkerLostAlert) (title, text string) {
 	return "A worker is lost, and its stop is not proven", "Node " + a.Node + " lost the shim of a worker of Task " +
 		task + " (Dispatch " + a.DispatchID + ") while " + strconv.Itoa(a.Processes) + " processes of its cgroup scope are " +
 		"still alive. The Dispatch is not ended, failed or retried: its stop happens only when the scope is proven " +
-		"empty. Kill the verified scope on that node with `hypomnema-node cleanup kill-scope " + a.DispatchID +
-		" yes`."
+		"empty. Kill the verified scope on that node with `hypomnema-node cleanup kill-scope --yes " +
+		a.DispatchID + "`."
 }

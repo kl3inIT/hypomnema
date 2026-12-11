@@ -351,7 +351,7 @@ function PanelBody({
 // (issue #2576): nothing ends it, and only the owner's verified-scope kill of issue #1705 does.
 function WorkerLost({ dispatch, node }: { dispatch: Dispatch; node?: string }) {
   const n = dispatch.worker_lost_processes ?? 0
-  const command = `hypomnema-node cleanup kill-scope ${dispatch.id} yes`
+  const command = `hypomnema-node cleanup kill-scope --yes ${dispatch.id}`
 
   return (
     <Section title="Worker lost, stop not proven">
