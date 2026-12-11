@@ -51,8 +51,9 @@ type Maintenance struct {
 	// Leftovers counts what Dispatches that are not live left running, for a dry run only; live says the node holds a
 	// Dispatch that has not ended (issue #1705, D5). Nil: nothing is counted.
 	Leftovers func(ctx context.Context, live func(id string) bool) Leftovers
-	// Docker removes what the node's Dispatches made in Docker; nil: the node has no Docker it reaches (issue #2593).
-	Docker *dockerreap.Reaper
+	// Docker is the Docker Engine the node's Dispatches reach, whose objects of theirs it removes (issue #2593); each
+	// pass probes it again while it is off (issue #2604). Nil: the node does not look at Docker.
+	Docker *dockerreap.Watch
 }
 
 func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
@@ -398,12 +399,17 @@ func (d *Daemon) worktreeStopped(ctx context.Context, tree nodeproto.CleanupWork
 // (src/Runner.Worker/ContainerOperationProvider.cs:74-90 at 75697f7df6b1). A Docker object without the node's labels
 // is never looked at.
 func (d *Daemon) cleanDocker(ctx context.Context, r *CleanupReport) {
-	reaper := d.cfg.Maintenance.Docker
+	reaper := d.cfg.Maintenance.Docker.Refresh(ctx).Reaper(d.logger)
 	if reaper == nil {
 		return
 	}
 
-	usage, err := reaper.Usage(ctx)
+	// Only what is removed is sized: what a live Dispatch holds is kept whatever its size.
+	live := map[string]bool{}
+	usage, err := reaper.Usage(ctx, func(id string) bool {
+		live[id] = d.Live(ctx, id)
+		return !live[id]
+	})
 	if err != nil {
 		if ctx.Err() == nil {
 			d.logger.WarnContext(ctx, "could not list the Dispatches' Docker objects",
@@ -419,7 +425,7 @@ func (d *Daemon) cleanDocker(ctx context.Context, r *CleanupReport) {
 			return
 		}
 
-		if d.Live(ctx, id) {
+		if live[id] {
 			r.kept(ClassDocker, id, KeepInUse)
 			continue
 		}

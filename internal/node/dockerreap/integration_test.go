@@ -20,8 +20,8 @@ import (
 )
 
 // Scenario: issue #2593 on a real Docker Engine, skipped where the test reaches none. A worker runs `docker` through
-// its shim's socket: a container that writes to an anonymous volume, a piped `docker run -i`, and a `docker rm`
-// without -v; its Dispatch ends, and what it made is gone. Only the test's own labeled objects are touched.
+// its shim's socket: a container that writes to an anonymous volume, a piped `docker run -i`, a `docker rm` without
+// -v, and a run that mounts a named volume not there yet; its Dispatch ends, and what it made is gone. Only the test's own labeled objects are touched.
 func TestARealDispatchsContainerAndVolumeGo(t *testing.T) {
 	t.Parallel()
 
@@ -76,11 +76,16 @@ func TestARealDispatchsContainerAndVolumeGo(t *testing.T) {
 	require.NotEmpty(t, volume)
 	assert.Equal(t, id, run("", "inspect", "-f", `{{index .Config.Labels "hypomnema.dispatch"}}`, container))
 
+	// A named volume not there yet, which the Engine would make without labels (issue #2604).
+	named := "hypomnema-test-" + id
+	run("", "run", "--rm", "-v", named+":/data", "alpine", "true")
+
 	done, err := reaper.Remove(t.Context(), id)
 	require.NoError(t, err)
 	assert.Equal(t, 1, done.Containers)
 	assert.False(t, exists(t, docker, "container", container))
 	assert.False(t, exists(t, docker, "volume", volume))
+	assert.False(t, exists(t, docker, "volume", named))
 }
 
 func exists(t *testing.T, docker, kind, name string) bool {
