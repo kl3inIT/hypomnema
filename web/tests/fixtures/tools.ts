@@ -69,3 +69,26 @@ export const fullToolAccess: ToolAccess = {
   }),
   skills: [{ name: "android-device", missing: true, reason: "Phone tools are off" }],
 }
+
+// The Full preset with the phone added and the browser taken away by exceptions (issue #2631).
+export const exceptedToolAccess: ToolAccess = {
+  families: fullToolAccess.families.map((family) => {
+    const reason =
+      family.name === "phone"
+        ? "Added by an exception"
+        : family.name === "browser"
+          ? "Removed by an exception"
+          : undefined
+    if (!reason) return family
+    const state = family.name === "phone" ? "available" : "off"
+
+    return {
+      ...family,
+      state,
+      reason,
+      source: "exception",
+      tools: family.tools.map((tool) => ({ ...tool, state, reason, source: "exception" })),
+    }
+  }),
+  skills: [],
+}
