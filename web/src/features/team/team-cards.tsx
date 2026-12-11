@@ -8,6 +8,7 @@ import { modelLine } from "@/features/bots/bots-state"
 import { IndicatorDot, StateText } from "@/features/machines/machine-cells"
 import { machineState } from "@/features/machines/machines-state"
 import { useNow } from "@/hooks/use-now"
+import { lostLine } from "@/features/work/work-state"
 import { elapsed } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
@@ -194,7 +195,12 @@ function WorkLine({
         <RuntimeMark runtime={line.runtime} className="size-4.5" />
         <span className="truncate">{line.title}</span>
       </span>
-      {line.waitingSince ? (
+      {line.lost !== undefined ? (
+        <span className="flex items-center gap-1.5 ps-6.5 text-xs text-needs-you">
+          <span className="size-1.5 shrink-0 rounded-full bg-needs-you" aria-hidden />
+          Worker lost · {lostLine(line.lost)}
+        </span>
+      ) : line.waitingSince ? (
         <span className="flex items-center gap-1.5 ps-6.5 text-xs text-needs-you">
           <span className="size-1.5 shrink-0 rounded-full bg-needs-you" aria-hidden />
           Waiting for an answer · <WaitingElapsed from={line.waitingSince} />

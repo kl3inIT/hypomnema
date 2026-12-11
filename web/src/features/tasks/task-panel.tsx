@@ -32,6 +32,7 @@ import { chainWaits, waitingText } from "@/features/work/waiting"
 import {
   boardCards,
   evidenceLink,
+  lostProcesses,
   pullRequest,
   repoLabel,
   stopping,
@@ -274,7 +275,9 @@ function PanelBody({
               {card.question && <QuestionForm question={card.question} showSummary={false} />}
               {card.piQuestion && <PiQuestion card={card} />}
               <Actions card={card} />
-              {dispatch?.worker_lost && <WorkerLost dispatch={dispatch} node={card.node} />}
+              {dispatch && lostProcesses(task) !== undefined && (
+                <WorkerLost dispatch={dispatch} node={card.node} />
+              )}
 
               {(dispatch?.result || task.result) && (
                 <Section title="Result">
@@ -402,7 +405,7 @@ function JumpToLatest() {
 }
 
 function statusText(card: Card) {
-  if (card.task.latest_dispatch?.worker_lost) return "Worker lost, stop not proven"
+  if (lostProcesses(card.task) !== undefined) return "Worker lost, stop not proven"
   if (card.question) return "Waiting for you"
   if (card.run.review_stall?.waiting_for_owner && card.run.review_stall.task_id === card.task.id)
     return "Waiting for you"

@@ -67,6 +67,8 @@ function ownerOnlyFailure(task: TaskDetail): boolean {
 // goes to its own "failed" column: visible on the Team page, handled by its coordinator, not counted in needsYou.
 function columnOf(task: TaskDetail, run: Run, question?: Question): Column {
   if (question) return "you"
+  // Only the owner's verified-scope kill ends a lost worker (issue #2576).
+  if (lostProcesses(task) !== undefined) return "you"
   if (run.review_stall?.waiting_for_owner && run.review_stall.task_id === task.id) return "you"
 
   switch (task.status) {
@@ -147,6 +149,24 @@ export function runtimeOf(
 
 export function needsYou(cards: Card[]) {
   return cards.filter((c) => c.column === "you").length
+}
+
+// A Dispatch whose worker may still be on its machine. A lost worker is shown only in these: its Dispatch's end, a
+// proven stop or a confirmed exit, ends the state (issue #2576).
+const unendedDispatch = new Set(["starting", "running", "stopping", "stop_unknown"])
+
+// lostProcesses is the live process count of the cgroup scope of a Task's lost worker, whose shim died while those
+// processes remain and whose stop is not proven (issue #2576); undefined when its worker is not lost.
+export function lostProcesses(task: TaskDetail): number | undefined {
+  const dispatch = task.latest_dispatch
+  if (!dispatch?.worker_lost || !unendedDispatch.has(dispatch.status)) return undefined
+
+  return Math.max(dispatch.worker_lost_processes ?? 0, 0)
+}
+
+// lostLine says a lost worker's state with its live count, as every view says it.
+export function lostLine(processes: number): string {
+  return `Stop not proven · ${processes} ${processes === 1 ? "process" : "processes"} alive`
 }
 
 // stopping says whether the owner asked a Task to stop and it has not ended yet: its worker is being stopped, as
