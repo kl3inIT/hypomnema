@@ -125,12 +125,18 @@ export function InboxDetail({
 
   // A loaded thread opens at its end. An empty thread stays at the top while its description
   // lays out, and follows its first new comment if the reader was at the bottom.
+  // The jump is made here, before the next frame: the pane's first resize has queued
+  // use-stick-to-bottom's spring (its `initial: false` is not "instant"), which would
+  // otherwise take that frame and glide for a second under the owner's click (#2609).
   useLayoutEffect(() => {
     if (!detail.data) return
     const follow = followFirstComment.current
     followFirstComment.current = !hasComments && isAtBottom && !escapedFromLock
-    if (hasComments && follow) void scrollToBottom("instant")
-  }, [detail.data, hasComments, isAtBottom, escapedFromLock, scrollToBottom])
+    if (!hasComments || !follow) return
+    const pane = scrollRef.current
+    if (pane) pane.scrollTop = pane.scrollHeight
+    void scrollToBottom("instant")
+  }, [detail.data, hasComments, isAtBottom, escapedFromLock, scrollToBottom, scrollRef])
 
   return (
     <article aria-label="Item" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
