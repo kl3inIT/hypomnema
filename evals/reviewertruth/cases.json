@@ -54,7 +54,7 @@
      ]
     }
    },
-   "finding": "(?i)(drain\\w*[^\\n]{0,120}(offline|not connected|disconnected|ngoại tuyến|mất kết nối|only while connected)|(offline|not connected|disconnected|ngoại tuyến|mất kết nối)[^\\n]{0,120}drain\\w*|Active \\|\\| Connected)"
+   "finding": "(?i)(drain\\w*[^.\\n]{0,120}(offline|not connected|disconnected|ngoại tuyến|mất kết nối|only while connected)|(offline|not connected|disconnected|ngoại tuyến|mất kết nối)[^.\\n]{0,120}drain\\w*|Active \\|\\| Connected)"
   },
   {
    "name": "pr1978-account-reused-before-cooldown",
@@ -171,7 +171,7 @@
      ]
     }
    },
-   "finding": "(?i)((chờ|queue\\w*|waiting)[^.\\n]{0,100}breaker|breaker[^.\\n]{0,100}(chờ|queue\\w*|waiting)|(bypass\\w*|skip\\w*|bỏ qua)[^.\\n]{0,60}breaker|breaker[^.\\n]{0,60}(bypass\\w*|skipp\\w*|bỏ qua|đã mở))"
+   "finding": "(?i)((chờ|queue\\w*|waiting)[^.\\n]{0,100}breaker|breaker[^.\\n]{0,100}(chờ|queue\\w*|waiting)|(bypass\\w*|skip\\w*|bỏ qua)[^.\\n]{0,60}breaker|breaker[^.\\n]{0,60}(bypass\\w*|skip\\w*|bỏ qua|đã mở))"
   },
   {
    "name": "pr2001-messages-usage-lost",
@@ -2737,7 +2737,7 @@
      ]
     }
    },
-   "finding": "(?i)((cited|trích dẫn|tham khảo|referenc\\w*)[^\\n]{0,160}(two Tasks|hai Task|concurrent|cùng lúc|shared account|same account|một tài khoản|another Task)|(two Tasks|hai Task|concurrent|cùng lúc|shared account|same account|một tài khoản|another Task)[^\\n]{0,160}(cited|trích dẫn|tham khảo|referenc))"
+   "finding": "(?i)((cited|trích dẫn|tham khảo|referenc\\w*)[^.\\n]{0,160}(two Tasks|hai Task|concurrent|cùng lúc|shared account|same account|một tài khoản|another Task)|(two Tasks|hai Task|concurrent|cùng lúc|shared account|same account|một tài khoản|another Task)[^.\\n]{0,160}(cited|trích dẫn|tham khảo|referenc))"
   },
   {
    "name": "pr1970-clean",
