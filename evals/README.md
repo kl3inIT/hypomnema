@@ -9,6 +9,7 @@ one folder per eval, a runner, cases as data, a README with what it costs, and g
 |---|---|---|---|
 | `worker` | the worker prompt (`internal/node/runner/prompt.go`, `deploy/profiles/implementer.yaml`) | the `implementer` role's routed models | [worker](worker/README.md) |
 | `reviewer` | the reviewer profile (`deploy/profiles/reviewer.yaml`), the review spec `orchestration.ReviewSpec` writes, and the coordinator's `references/review.md` after it | the `reviewer` role's routed models | [reviewer](reviewer/README.md) |
+| `reviewertruth` | the same reviewer text, on real merged pull requests of this repository labeled by their history (issue #2586) | the `reviewer` role's routed models | [reviewertruth](reviewertruth/README.md) |
 | `coordinator` | the coordinator guide (the `hypomnema-coordinator` skill and its references) | the main Bot's model and fallbacks | [coordinator](coordinator/README.md) |
 | `bot` | the Bot prompt: the rules every Bot reads (`deploy/coordinator/AGENTS.md`), the main Bot's own part (its instructions and memory as `hypomnema bots prompt --json` gives them, read at run time and rendered by the checkout's `clientcli.FormatBotPrompt`; a stand-in persona in CI), and the tool descriptions the control plane lists | the main Bot's model and fallbacks | [bot](bot/README.md) |
 | `triage` | the secretary's triage prompt | Claude Code, against the in-process control plane | `internal/controlplane/secretary/eval` |
@@ -39,6 +40,7 @@ HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
 | `-baseline` | an earlier results file of the same models: the run logs what changed, case by case |
 | `-label` | a name kept in the results, such as `baseline-1` |
 | `-judge` | the judge model for cases graded by a rubric (default `claude-subscription/claude-sonnet-5-5`) |
+| `-budget` | stop starting samples once the gateway cost the run recorded reaches this many dollars; the skipped (model, case) pairs are logged (default 0, no limit) |
 | `-steps`, `-concurrency` | model turns a sample may take (default: the eval's); runs at the same time (default 4) |
 
 Add `-v` to see each case's outcome as it finishes. The run ends with a table per model: cases passed, tokens and
