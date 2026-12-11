@@ -3,6 +3,7 @@ package daemon
 import (
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -49,7 +50,7 @@ func TestTheCleanupRemovesTheDockerObjectsOfDispatchesNotLive(t *testing.T) {
 	owners := engine.AddContainer(nil, 1000, 1000)
 	otherNode := engine.AddContainer(dockerreap.Setup{Node: "/home/other"}.Labels("dsp_forgotten"), 1, 0)
 
-	d := New(Config{Maintenance: &Maintenance{Docker: setup.Reaper(nil)}}, db, nil, slog.New(slog.DiscardHandler))
+	d := New(Config{Maintenance: &Maintenance{Docker: dockerreap.NewWatch(setup, nil)}}, db, nil, slog.New(slog.DiscardHandler))
 
 	var dry CleanupReport
 	dry.DryRun = true
@@ -74,10 +75,66 @@ func TestTheCleanupRemovesTheDockerObjectsOfDispatchesNotLive(t *testing.T) {
 func TestTheCleanupSaysWhenDockerDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 
-	reaper := dockerreap.Setup{Socket: filepath.Join(t.TempDir(), "none.sock"), Node: "/home/n"}.Reaper(nil)
-	d := New(Config{Maintenance: &Maintenance{Docker: reaper}}, nil, nil, slog.New(slog.DiscardHandler))
+	watch := dockerreap.NewWatch(dockerreap.Setup{Socket: filepath.Join(t.TempDir(), "none.sock"), Node: "/home/n"}, nil)
+	d := New(Config{Maintenance: &Maintenance{Docker: watch}}, nil, nil, slog.New(slog.DiscardHandler))
 
 	var r CleanupReport
 	d.cleanDocker(t.Context(), &r)
 	assert.Equal(t, []ReportItem{{Class: ClassDocker, Reason: "the Docker Engine did not answer"}}, r.NotLookedAt)
+}
+
+// Issue #2604: while only a live Dispatch holds objects, nothing of it is removed, so the pass does not have the
+// Engine walk every volume to size them.
+func TestTheCleanupMeasuresNoVolumeWhileOnlyALiveDispatchHoldsSome(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	added, err := db.AddOffer(ctx, nodeproto.Offer{DispatchID: "dsp_live"}, nodeproto.Report{
+		ReportID: "rep_live", Kind: nodeproto.ReportAccept, DispatchID: "dsp_live",
+	})
+	require.NoError(t, err)
+	require.True(t, added)
+
+	engine := dockertest.Start(t)
+	setup := dockerreap.Setup{Socket: engine.Socket, Node: "/home/n"}
+	engine.AddContainer(setup.Labels("dsp_live"), 5, 100)
+
+	d := New(Config{Maintenance: &Maintenance{Docker: dockerreap.NewWatch(setup, nil)}}, db, nil,
+		slog.New(slog.DiscardHandler))
+
+	var r CleanupReport
+	d.cleanDocker(ctx, &r)
+	assert.Equal(t, []ReportItem{{Class: ClassDocker, ID: "dsp_live", Reason: KeepInUse}}, r.Kept)
+	assert.Zero(t, engine.Measured())
+}
+
+// Issue #2604: a Docker Engine that comes up after the node is found by a later cleanup pass, which then removes what
+// a Dispatch the node no longer holds made.
+func TestACleanupPassFindsAnEngineThatStartedAfterTheNode(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the node cleans Docker objects on Linux only")
+	}
+
+	ctx := t.Context()
+	db, err := statedb.Open(ctx, filepath.Join(t.TempDir(), "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	socket := filepath.Join(dockertest.Dir(t), "docker.sock")
+	t.Setenv("DOCKER_HOST", dockerreap.DockerHost(socket))
+	watch := dockerreap.NewWatch(dockerreap.Probe(ctx, "/home/n"), nil)
+	require.False(t, watch.Setup().On())
+	d := New(Config{Maintenance: &Maintenance{Docker: watch}}, db, nil, slog.New(slog.DiscardHandler))
+
+	engine := dockertest.StartAt(t, socket)
+	forgotten := engine.AddContainer(dockerreap.Setup{Node: "/home/n"}.Labels("dsp_forgotten"), 1, 0)
+
+	var r CleanupReport
+	d.cleanDocker(ctx, &r)
+	assert.False(t, engine.HasContainer(forgotten))
+	assert.Equal(t, []RemovedClass{{Class: ClassDocker, Count: 1, Bytes: 1}}, r.Removed)
 }
