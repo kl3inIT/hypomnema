@@ -1259,6 +1259,12 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	// any other. From OpenHands' fake user response (benchmarks utils/fake_user_response.py:146-205), sent only after
 	// a clean end whose last event is the agent's message, bounded here to one as Codex's and Claude Code's Stop hook
 	// continue a turn once (codex-rs/core/src/session/turn.rs:919-935, stop_hook_active).
+	// A notice agy returns only in the prompt result is read before deciding, so that it is never nudged.
+	if finalText != "" && strings.TrimSpace(t.text.String()) == "" && t.signsIn && t.replyNotice == "" &&
+		t.fault == nil {
+		t.observeAgyChunkLocked(finalText)
+	}
+
 	if ended.StopReason == "end_turn" && t.failure == "" && !finished && !t.finishNudged && !t.interrupted &&
 		ctx.Err() == nil && t.session != "" && len(t.executeCalls) == 0 && w != nil {
 		said := strings.TrimSpace(t.text.String())
@@ -1288,10 +1294,6 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	if finalText != "" && strings.TrimSpace(t.text.String()) == "" {
-		if t.signsIn && t.replyNotice == "" && t.fault == nil {
-			t.observeAgyChunkLocked(finalText)
-		}
-
 		t.text.WriteString(finalText)
 	}
 
@@ -1892,11 +1894,14 @@ func (t *turn) agyOutcome(
 
 	if fault == nil {
 		f.Class = "worker_error"
-		prose := recordedFailure == ""
+		// A session failure notice that is no fault chunk (agy's missing plan model, an executor line past
+		// maxNoticeLength) is a runtime error too, not prose.
+		prose := recordedFailure == "" && replyNotice == ""
 		if prose {
 			f.Summary = strings.TrimSpace(runner.NoFinishPrefix + failure)
 		} else {
-			f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix + recordedFailure)
+			f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix +
+				cmp.Or(recordedFailure, runner.FirstLine(replyNotice)))
 		}
 		markAgySessionSignals(&f, refused, replyNotice, resuming)
 

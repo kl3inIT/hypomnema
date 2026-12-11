@@ -965,7 +965,7 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			assert.Equal(t, c.wantResume, f.ResumeFailed, f.Summary)
 			assert.Equal(t, c.wantContextOver, f.ContextOverflow, f.Summary)
 
-			// A session failure notice is a runtime error: it is never nudged to finish nor labelled as a turn
+			// A session failure notice is a runtime error: it is never nudged to finish nor labeled as a turn
 			// that stopped in prose (issue #2626).
 			if c.wantResume || c.wantContextOver {
 				assert.NotContains(t, g.said(), fmt.Sprintf("%q", runner.FinishNudge))
