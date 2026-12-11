@@ -149,8 +149,8 @@ function Controls({ onChange }: { onChange: (c: ChatChoice) => void }) {
   )
 }
 
-// Scenario: the composer shows the Bot's model and effort; the owner picks a model from the list, which offers only
-// pi's, and its effort button lists that model's levels; a model that does not reason has no effort button.
+// Scenario: the composer shows the Bot's model and effort in one trigger; the owner picks a model and effort
+// from the same popup, and a model that does not reason shows no effort word and no effort column.
 test("the owner picks a model and an effort in the composer", async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = new URL((input as Request).url).pathname.replace("/api/v1", "")
@@ -171,7 +171,10 @@ test("the owner picks a model and an effort in the composer", async () => {
     </QueryClientProvider>,
   )
 
-  await user.click(await screen.findByRole("combobox", { name: "Model: gpt-sol" }))
+  const trigger = await screen.findByRole("combobox", { name: "Model: gpt-sol, Effort: High" })
+  expect(screen.queryByRole("button", { name: /^Effort:/ })).not.toBeInTheDocument()
+
+  await user.click(trigger)
   // The subscription's models are offered, under the subscription (issue #549).
   expect(await screen.findByRole("option", { name: /opus/i })).toBeInTheDocument()
   // The default row names the Bot by its name, not its id (issue #939).
@@ -179,13 +182,19 @@ test("the owner picks a model and an effort in the composer", async () => {
   await user.click(await screen.findByRole("option", { name: /gpt-luna/i }))
   expect(changes.at(-1)).toEqual({ provider: "gateway", model: "gpt-luna", effort: "" })
 
-  await user.click(await screen.findByRole("button", { name: "Effort: High" }))
-  const levels = (await screen.findAllByRole("menuitemradio")).map((o) => o.textContent)
+  // Picking a reasoning model keeps the popup open so effort can be chosen in the same popup.
+  const levels = (await screen.findAllByRole("radio")).map((o) => o.closest("label")?.textContent)
   expect(levels).toEqual(["Bot's: High", "None", "Low"])
-  await user.click(screen.getByRole("menuitemradio", { name: "None" }))
+  await user.click(screen.getByRole("radio", { name: "None" }))
   expect(changes.at(-1)).toEqual({ provider: "gateway", model: "gpt-luna", effort: "none" })
+  await user.keyboard("{Escape}")
+  expect(screen.queryByRole("radiogroup", { name: "Effort" })).not.toBeInTheDocument()
+  expect(
+    screen.getByRole("combobox", { name: "Model: gpt-luna, Effort: None" }),
+  ).toBeInTheDocument()
 
-  await user.click(screen.getByRole("combobox", { name: "Model: gpt-luna" }))
+  await user.click(screen.getByRole("combobox", { name: "Model: gpt-luna, Effort: None" }))
   await user.click(await screen.findByRole("option", { name: /plain-mini/i }))
-  expect(screen.queryByRole("button", { name: /Effort/ })).not.toBeInTheDocument()
+  expect(screen.getByRole("combobox", { name: "Model: plain-mini" })).toBeInTheDocument()
+  expect(screen.queryByRole("radiogroup", { name: "Effort" })).not.toBeInTheDocument()
 })

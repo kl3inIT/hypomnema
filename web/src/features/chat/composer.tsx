@@ -1,9 +1,16 @@
-import { Archive, CircleAlert, Paperclip, X } from "lucide-react"
+import { Archive, CircleAlert, ImageIcon, KeyRound, Paperclip, PlusIcon, X } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import type { ChatAttachment } from "@/api/generated/types.gen"
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
@@ -13,6 +20,7 @@ import { AttachmentStrip } from "./attachment-strip"
 import type { Attachments } from "./attachments"
 import { ComposerSkillChip, ComposerTriggerMenu } from "./composer-mentions"
 import { clearDraft, readDraft, saveDrafts, writeDraft } from "./drafts"
+import { InlineSecretSheet } from "./inline-secret-sheet"
 import { removeStashedPrompt, stashPrompt, takeStashedPrompt, usePromptStash } from "./prompt-stash"
 import { PromptStashPopover } from "./prompt-stash-popover"
 import { recall, type Walk } from "./recall"
@@ -65,6 +73,7 @@ export function Composer({
   disabled,
   botName,
   attachments,
+  allowVaultSecret,
   controls,
   draft,
   sent,
@@ -87,7 +96,10 @@ export function Composer({
   botName: string
   // attachments are the files of the message; without them the composer takes none.
   attachments?: Attachments
-  // controls are what the message is sent with: the chat's model and effort.
+  // allowVaultSecret turns the attach button into a "+" menu (ai-elements PromptInputActionMenu) with
+  // "Add photos or files" and "Add secret to Vault" (issue #2612).
+  allowVaultSecret?: boolean
+  // controls are what the message is sent with: the chat's context meter, model and effort.
   controls?: ReactNode
   // draft is where the draft is kept, with the chat and Bot of a chat not made yet; without it none is.
   draft?: { key: string; chat?: string; bot?: string }
@@ -110,7 +122,9 @@ export function Composer({
   // waiting: the message waits for ready, still in the box, which is not changed meanwhile.
   const [waiting, setWaiting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [secretOpen, setSecretOpen] = useState(false)
   const picker = useRef<HTMLInputElement>(null)
+  const addTrigger = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const actionFocused = useRef(false)
   const prevStop = useRef<boolean | null>(null)
@@ -440,11 +454,50 @@ export function Composer({
             className="-m-1 block field-sizing-content max-h-52 min-h-[calc(2lh+0.5rem)] w-[calc(100%+0.5rem)] resize-none overflow-y-auto bg-transparent p-1 text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none sm:text-sm"
           />
         </div>
-        <div className="flex min-w-0 items-center justify-end gap-2 px-3 pb-2.5">
-          {(attachments || canStash || stashedEntries.length > 0) && (
+        <div className="flex min-w-0 items-center justify-end gap-1.5 px-3 pb-2.5 sm:gap-2">
+          {(attachments || allowVaultSecret || canStash || stashedEntries.length > 0) && (
             <div className="me-auto flex shrink-0 items-center gap-1">
-              {attachments && (
+              {allowVaultSecret ? (
                 <>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      disabled={disabled}
+                      render={
+                        <Button
+                          ref={addTrigger}
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Add"
+                          title="Add"
+                        />
+                      }
+                    >
+                      <PlusIcon />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="top" align="start" width="content">
+                      <DropdownMenuGroup>
+                        {attachments && (
+                          <DropdownMenuItem onClick={() => picker.current?.click()}>
+                            <ImageIcon />
+                            Add photos or files
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem onClick={() => setSecretOpen(true)}>
+                          <KeyRound />
+                          Add secret to Vault
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <InlineSecretSheet
+                    open={secretOpen}
+                    onOpenChange={setSecretOpen}
+                    finalFocus={addTrigger}
+                  />
+                </>
+              ) : (
+                attachments && (
                   <button
                     type="button"
                     aria-label="Attach files"
@@ -458,19 +511,21 @@ export function Composer({
                   >
                     <Paperclip />
                   </button>
-                  <input
-                    ref={picker}
-                    type="file"
-                    multiple
-                    hidden
-                    aria-label="Files to attach"
-                    onChange={(event) => {
-                      const picked = [...(event.target.files ?? [])]
-                      event.target.value = ""
-                      attachments.attach(picked)
-                    }}
-                  />
-                </>
+                )
+              )}
+              {attachments && (
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  aria-label="Files to attach"
+                  onChange={(event) => {
+                    const picked = [...(event.target.files ?? [])]
+                    event.target.value = ""
+                    attachments.attach(picked)
+                  }}
+                />
               )}
               {canStash && (
                 <button

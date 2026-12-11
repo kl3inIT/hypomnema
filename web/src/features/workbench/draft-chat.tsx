@@ -62,6 +62,7 @@ export function DraftChat({
             onStop={() => {}}
             working={false}
             attachments={attachments}
+            allowVaultSecret
             skills={catalog.skills}
             mentions={catalog.mentions}
             draft={{ key, chat: chatId, bot: of }}

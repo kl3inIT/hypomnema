@@ -1408,8 +1408,8 @@ test("the owner chooses the chat's model and effort in the composer", async ({ p
   await write(page, state(false))
 
   const model = page.getByRole("combobox", { name: /^Model:/ })
-  await expect(model).toHaveAccessibleName("Model: gpt-sol")
-  await expect(page.getByRole("button", { name: "Effort: High" })).toBeVisible()
+  await expect(model).toHaveAccessibleName("Model: gpt-sol, Effort: High")
+  await expect(page.getByRole("button", { name: /^Effort/ })).toHaveCount(0)
   await shot(page, "chat-model-bots")
 
   await model.click()
@@ -1419,16 +1419,17 @@ test("the owner chooses the chat's model and effort in the composer", async ({ p
   await search.fill("luna")
   await expect(page.getByRole("option")).toHaveCount(1)
   await page.getByRole("option", { name: /gpt-luna/ }).click()
-  await expect(model).toHaveAccessibleName("Model: gpt-luna")
+  await expect(model).toHaveAccessibleName("Model: gpt-luna, Effort: High")
   await expect
     .poll(() => calls.filter((c) => c.startsWith("PATCH {")))
     .toEqual(['PATCH {"provider":"gateway","model":"gpt-luna","effort":""}'])
 
-  await page.getByRole("button", { name: "Effort: High" }).click()
-  await expect(page.getByRole("menuitemradio")).toHaveText(["Bot's: High", "None", "Low", "High"])
+  const effortGroup = page.getByRole("radiogroup", { name: "Effort" })
+  await expect(effortGroup.locator("label")).toHaveText(["Bot's: High", "None", "Low", "High"])
   await shot(page, "chat-model-effort")
-  await page.getByRole("menuitemradio", { name: "Low" }).click()
-  await expect(page.getByRole("button", { name: "Effort: Low" })).toBeVisible()
+  await effortGroup.getByRole("radio", { name: "Low" }).click()
+  await page.keyboard.press("Escape")
+  await expect(model).toHaveAccessibleName("Model: gpt-luna, Effort: Low")
   await expect
     .poll(() => calls.filter((c) => c.startsWith("PATCH {")).at(-1))
     .toBe('PATCH {"provider":"gateway","model":"gpt-luna","effort":"low"}')
@@ -1437,7 +1438,7 @@ test("the owner chooses the chat's model and effort in the composer", async ({ p
   await model.click()
   await page.getByRole("option", { name: /plain-mini/ }).click()
   await expect(model).toHaveAccessibleName("Model: plain-mini")
-  await expect(page.getByRole("button", { name: /^Effort/ })).toHaveCount(0)
+  await expect(page.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0)
   await shot(page, "chat-model-no-effort")
 })
 
@@ -1995,8 +1996,7 @@ test("a subscription's model is chosen under its subscription", async ({ page })
     .poll(() => calls.filter((c) => c.startsWith("PATCH {")).at(-1))
     .toBe('PATCH {"provider":"claude-subscription","model":"claude-opus-5-5","effort":""}')
 
-  await page.getByRole("button", { name: /^Effort/ }).click()
-  await expect(page.getByRole("menuitemradio")).toHaveText([
+  await expect(page.getByRole("radiogroup", { name: "Effort" }).locator("label")).toHaveText([
     "Bot's: High",
     "Low",
     "Medium",

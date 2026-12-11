@@ -288,16 +288,17 @@ test("the model and effort chosen on the New chat page are the chat's", async ({
 
   await model.click()
   await page.getByRole("option", { name: /gpt-sol/ }).click()
-  await page.getByRole("button", { name: "Effort: Default" }).click()
-  await expect(page.getByRole("menuitemradio")).toHaveText([
+  const effortGroup = page.getByRole("radiogroup", { name: "Effort" })
+  await expect(effortGroup.locator("label")).toHaveText([
     "Bot's default",
     "Minimal",
     "Low",
     "Medium",
     "High",
   ])
-  await page.getByRole("menuitemradio", { name: "Medium" }).click()
-  await expect(page.getByRole("button", { name: "Effort: Medium" })).toBeVisible()
+  await effortGroup.getByRole("radio", { name: "Medium" }).click()
+  await page.keyboard.press("Escape")
+  await expect(model).toHaveAccessibleName("Model: gpt-sol, Effort: Medium")
   await shot(page, "new-chat-model")
 
   const box = page.getByRole("textbox", { name: "Message" })
@@ -310,8 +311,7 @@ test("the model and effort chosen on the New chat page are the chat's", async ({
     model: "gpt-sol",
     effort: "medium",
   })
-  await expect(page.getByRole("combobox", { name: "Model: gpt-sol" })).toBeVisible()
-  await expect(page.getByRole("button", { name: "Effort: Medium" })).toBeVisible()
+  await expect(page.getByRole("combobox", { name: "Model: gpt-sol, Effort: Medium" })).toBeVisible()
   await shot(page, "new-chat-model-sent")
 })
 

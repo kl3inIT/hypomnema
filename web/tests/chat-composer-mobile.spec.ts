@@ -48,6 +48,13 @@ const builder = {
 
 const models = [
   { provider: "claude-subscription", name: "claude-opus-5-5", kind: "claude_subscription" },
+  {
+    provider: "claude-subscription",
+    name: "claude-sonnet-4-5",
+    display_name: "Claude Sonnet 4.5",
+    kind: "claude_subscription",
+  },
+  { provider: "gateway", name: "plain-mini", kind: "model_gateway" },
 ]
 
 const gatewayModels = [
@@ -61,6 +68,31 @@ const gatewayModels = [
       input: { source: "unknown" },
       reasoning: { value: true, source: "models_dev" },
       efforts: { value: ["low", "medium", "high", "max"], source: "models_dev" },
+    },
+  },
+  {
+    name: "claude-subscription/claude-sonnet-4-5",
+    display_name: "Claude Sonnet 4.5",
+    targets: [{ provider: "anthropic", upstream_model: "claude-sonnet-4-5" }],
+    updated_at: "2026-12-07T09:00:00Z",
+    attributes: {
+      context_window: { source: "unknown" },
+      max_output: { source: "unknown" },
+      input: { source: "unknown" },
+      reasoning: { value: true, source: "models_dev" },
+      efforts: { value: ["low", "medium", "high", "max"], source: "models_dev" },
+    },
+  },
+  {
+    name: "plain-mini",
+    targets: [{ provider: "openai", upstream_model: "plain-mini" }],
+    updated_at: "2026-12-07T09:00:00Z",
+    attributes: {
+      context_window: { source: "unknown" },
+      max_output: { source: "unknown" },
+      input: { source: "unknown" },
+      reasoning: { value: false, source: "models_dev" },
+      efforts: { value: [], source: "models_dev" },
     },
   },
 ]
@@ -81,7 +113,8 @@ type PageGlobal = typeof globalThis & { streams?: Stream[] }
 
 const sseState = (working: boolean) => `event: state\ndata: ${JSON.stringify({ working })}\n\n`
 
-async function setupServer(page: Page) {
+async function setupServer(page: Page, initialChat = chat) {
+  let currentChat = { ...initialChat }
   await page.addInitScript(() => {
     const g = globalThis as unknown as PageGlobal
     const streams: Stream[] = []
@@ -119,8 +152,14 @@ async function setupServer(page: Page) {
     if (path === "/gateway/models") return json({ data: gatewayModels })
     if (path === "/skills") return json({ data: [] })
     if (path === "/routines") return json({ data: [] })
-    if (path === "/chats") return json({ data: [chat] })
-    if (path === `/chats/${chat.id}`) return json(chat)
+    if (path === "/chats") return json({ data: [currentChat] })
+    if (path === `/chats/${chat.id}`) {
+      if (route.request().method() === "PATCH") {
+        const patch = route.request().postDataJSON() as Partial<typeof currentChat>
+        currentChat = { ...currentChat, ...patch }
+      }
+      return json(currentChat)
+    }
     if (path === `/chats/${chat.id}/messages`) {
       return json({ data: messages, next_after: messages.length, has_more: false })
     }
@@ -153,7 +192,7 @@ async function openWorkingChat(page: Page) {
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
   await expect(page.getByText("Working", { exact: true })).toBeVisible()
   await expect(page.getByRole("combobox", { name: /Model:/ })).toBeVisible()
-  await expect(page.getByRole("button", { name: /Effort:/ })).toBeVisible()
+  await expect(page.getByRole("button", { name: /Effort:/ })).toHaveCount(0)
 }
 
 async function assertFooterControlsDoNotOverlap(page: Page) {
@@ -162,11 +201,9 @@ async function assertFooterControlsDoNotOverlap(page: Page) {
   expect(formBox).not.toBeNull()
 
   const controls = [
-    page.getByRole("button", { name: "Attach files" }),
-    page.getByRole("button", { name: "Add secret to Vault" }),
+    page.getByRole("button", { name: "Add" }),
     page.getByRole("button", { name: /Context:/ }),
     page.getByRole("combobox", { name: /Model:/ }),
-    page.getByRole("button", { name: /Effort:/ }),
     page.getByRole("button", { name: "Stop" }),
   ]
 
@@ -324,8 +361,96 @@ test("desktop composer keeps full model and effort labels without overlap", asyn
   await setupServer(page)
 
   await openWorkingChat(page)
-  await expect(page.getByRole("button", { name: /Effort:/ })).toContainText("Default")
+  await expect(page.getByRole("combobox", { name: /Model:.*Effort: Default/ })).toBeVisible()
   await shot(page, "composer-desktop")
   await assertFooterControlsDoNotOverlap(page)
   await assertWorkingStatusVisibleAboveComposer(page)
+})
+
+// Issue #2612: four-control footer ([+] · context meter · [model · effort ▾] · Send) with no truncation at 375 px,
+// "+" menu for attach and Vault secret, merged model+effort popup with keyboard support, and no effort for
+// non-reasoning models.
+test("composer footer + menu and merged model-effort picker work on desktop and 375px phone", async ({
+  page,
+}, testInfo) => {
+  const isPhone = testInfo.project.name === "phone"
+  if (isPhone) {
+    await page.setViewportSize({ width: 375, height: 667 })
+  }
+  await setupServer(page, {
+    ...chat,
+    model: "claude-sonnet-4-5",
+    effort: "high",
+    working: false,
+  })
+  await page.goto(`/chats/${chat.id}`)
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible()
+
+  const addButton = page.getByRole("button", { name: "Add" })
+  const contextButton = page.getByRole("button", { name: /Context:/ })
+  const modelTrigger = page.getByRole("combobox", {
+    name: "Model: Claude Sonnet 4.5, Effort: High",
+  })
+  const sendButton = page.getByRole("button", { name: "Send" })
+
+  await expect(addButton).toBeVisible()
+  await expect(contextButton).toBeVisible()
+  await expect(modelTrigger).toBeVisible()
+  await expect(sendButton).toBeVisible()
+  await expect(page.getByRole("button", { name: /^Effort:/ })).toHaveCount(0)
+
+  // Verify the model name and effort word are not truncated, even at 375 px.
+  await expect(modelTrigger).toContainText("Claude Sonnet 4.5")
+  await expect(modelTrigger).toContainText("High")
+  const truncated = await modelTrigger.evaluate((el) => {
+    const spans = Array.from(
+      (
+        el as unknown as {
+          querySelectorAll(selector: string): Iterable<{
+            scrollWidth: number
+            clientWidth: number
+          }>
+        }
+      ).querySelectorAll("span"),
+    )
+    return spans.some((span) => span.scrollWidth > span.clientWidth + 1)
+  })
+  expect(truncated).toBe(false)
+
+  // 1. "+" menu shows "Add photos or files" and "Add secret to Vault", and opens InlineSecretSheet.
+  await addButton.click()
+  await expect(page.getByRole("menuitem", { name: "Add photos or files" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Add secret to Vault" })).toBeVisible()
+  await shot(page, "composer-plus-menu")
+
+  await page.getByRole("menuitem", { name: "Add secret to Vault" }).click()
+  await expect(page.getByRole("heading", { name: "Add secret to Vault" })).toBeVisible()
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("heading", { name: "Add secret to Vault" })).toHaveCount(0)
+
+  // 2. Open model+effort popup by keyboard, pick an effort by keyboard, and close with Escape.
+  await modelTrigger.focus()
+  await page.keyboard.press("Enter")
+  const effortGroup = page.getByRole("radiogroup", { name: "Effort" })
+  await expect(effortGroup).toBeVisible()
+  await shot(page, "composer-model-effort-popup")
+
+  await expect(page.getByRole("combobox", { name: "Search models" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(effortGroup.getByRole("radio", { name: "High" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(effortGroup.getByRole("radio", { name: "Max" })).toBeChecked()
+  await page.keyboard.press("Escape")
+  await expect(effortGroup).toHaveCount(0)
+  await expect(
+    page.getByRole("combobox", { name: "Model: Claude Sonnet 4.5, Effort: Max" }),
+  ).toBeVisible()
+
+  // 3. Model without reasoning shows no effort word and no effort column.
+  await page.getByRole("combobox", { name: "Model: Claude Sonnet 4.5, Effort: Max" }).click()
+  await page.getByRole("option", { name: /plain-mini/ }).click()
+  const plainTrigger = page.getByRole("combobox", { name: "Model: plain-mini" })
+  await expect(plainTrigger).toBeVisible()
+  await expect(page.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0)
+  await shot(page, "composer-no-reasoning")
 })
