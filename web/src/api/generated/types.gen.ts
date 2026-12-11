@@ -438,6 +438,9 @@ export type RoleRoutingEntry = {
 
 export type RoleRoutingEntryState = 'ready' | 'no_account' | 'cooling' | 'disabled' | 'needs_sign_in' | 'needs_verification' | 'workspace_deactivated' | 'no_key';
 
+/**
+ * Settled Dispatches; attempts is succeeded + failed + rate_limited + canceled + other.
+ */
 export type RoleMetric = {
   role: string;
   kind: TaskKind;
@@ -449,7 +452,19 @@ export type RoleMetric = {
   chain_entry?: number;
   attempts: number;
   succeeded: number;
+  /**
+   * The real failures; a Dispatch that hit a rate or usage limit is in rate_limited instead.
+   */
   failed: number;
+  /**
+   * Moved on: the account hit a rate or usage limit (a 429) and the Task went on to the next account or chain entry. Routing working, not the model failing (issue #2627).
+   */
+  rate_limited: number;
+  canceled: number;
+  /**
+   * Ended without an outcome of the worker's own (expired, abandoned or gated).
+   */
+  other: number;
   cost_micros: number;
   unpriced: number;
 };

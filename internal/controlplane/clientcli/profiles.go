@@ -248,11 +248,22 @@ func profilesMetrics(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			if row.ChainEntry != nil {
 				entry = fmt.Sprint(*row.ChainEntry)
 			}
-			e.printf("%s/%s #%s %s %s: %d succeeded, %d failed, %d settled; %d microUSD (%d unpriced)\n",
-				row.Role, row.Kind, entry, row.Runtime, row.Model, row.Succeeded, row.Failed, row.Attempts,
+			e.printf("%s/%s #%s %s %s: %d succeeded, %d failed%s, %d moved on (rate limited), %d canceled, "+
+				"%d other, %d settled; %d microUSD (%d unpriced)\n",
+				row.Role, row.Kind, entry, row.Runtime, row.Model, row.Succeeded, row.Failed,
+				failedShare(row.Succeeded, row.Failed), row.RateLimited, row.Canceled, row.Other, row.Attempts,
 				row.CostMicros, row.Unpriced)
 		}
 	})
+}
+
+// failedShare is the real failures over the Dispatches that ran to an outcome, leaving out the rate-limited ones as
+// OpenRouter's uptime leaves out 429s (issue #2627).
+func failedShare(succeeded, failed int64) string {
+	if succeeded+failed == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%.0f%%)", float64(failed)*100/float64(succeeded+failed))
 }
 
 func profilesRemove(ctx context.Context, e *env, fs *flag.FlagSet) error {

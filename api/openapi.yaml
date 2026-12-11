@@ -8530,7 +8530,9 @@ components:
         - RoleRoutingEntryNoKey
     RoleMetric:
       type: object
-      required: [role, kind, runtime, model, attempts, succeeded, failed, cost_micros, unpriced]
+      description: Settled Dispatches; attempts is succeeded + failed + rate_limited + canceled + other.
+      required: [role, kind, runtime, model, attempts, succeeded, failed, rate_limited, canceled, other, cost_micros,
+        unpriced]
       properties:
         role: { type: string }
         kind: { $ref: "#/components/schemas/TaskKind" }
@@ -8539,7 +8541,21 @@ components:
         chain_entry: { type: integer, description: One-based position in the Task's effective routing chain. }
         attempts: { type: integer, format: int64 }
         succeeded: { type: integer, format: int64 }
-        failed: { type: integer, format: int64 }
+        failed:
+          type: integer
+          format: int64
+          description: The real failures; a Dispatch that hit a rate or usage limit is in rate_limited instead.
+        rate_limited:
+          type: integer
+          format: int64
+          description: >-
+            Moved on: the account hit a rate or usage limit (a 429) and the Task went on to the next account or chain
+            entry. Routing working, not the model failing (issue #2627).
+        canceled: { type: integer, format: int64 }
+        other:
+          type: integer
+          format: int64
+          description: Ended without an outcome of the worker's own (expired, abandoned or gated).
         cost_micros: { type: integer, format: int64 }
         unpriced: { type: integer, format: int64 }
     NewTask:

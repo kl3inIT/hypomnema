@@ -24,7 +24,10 @@ func (q *Queries) GetRoleRouting(ctx context.Context) (string, error) {
 const roleMetrics = `-- name: RoleMetrics :many
 SELECT t.profile AS role, t.kind, c.runtime, CAST(coalesce(d.model, '') AS TEXT) AS model, d.chain_entry,
        count(*) AS attempts, CAST(sum(d.status = 'succeeded') AS INTEGER) AS succeeded,
-       CAST(sum(d.status = 'failed') AS INTEGER) AS failed,
+       CAST(sum(d.status = 'failed' AND d.failure_class <> 'rate_limited') AS INTEGER) AS failed,
+       CAST(sum(d.status = 'failed' AND d.failure_class = 'rate_limited') AS INTEGER) AS rate_limited,
+       CAST(sum(d.status = 'canceled') AS INTEGER) AS canceled,
+       CAST(sum(d.status IN ('expired', 'abandoned', 'gated')) AS INTEGER) AS other,
        CAST(coalesce(sum(u.cost_micros), 0) AS INTEGER) AS cost_micros,
        CAST(coalesce(sum(u.unpriced), 0) AS INTEGER) AS unpriced
 FROM dispatches d JOIN tasks t ON t.id = d.task_id JOIN conversations c ON c.id = d.conversation_id
@@ -35,18 +38,24 @@ ORDER BY t.profile, t.kind, d.chain_entry, c.runtime, d.model
 `
 
 type RoleMetricsRow struct {
-	Role       string
-	Kind       string
-	Runtime    string
-	Model      string
-	ChainEntry sql.NullInt64
-	Attempts   int64
-	Succeeded  int64
-	Failed     int64
-	CostMicros int64
-	Unpriced   int64
+	Role        string
+	Kind        string
+	Runtime     string
+	Model       string
+	ChainEntry  sql.NullInt64
+	Attempts    int64
+	Succeeded   int64
+	Failed      int64
+	RateLimited int64
+	Canceled    int64
+	Other       int64
+	CostMicros  int64
+	Unpriced    int64
 }
 
+// A rate-limited Dispatch moved its Task on to the next account or chain entry: it is counted apart from the
+// failures, as OpenRouter keeps 429s out of a provider's uptime and LiteLLM counts them on their own (issue #2627).
+// succeeded + failed + rate_limited + canceled + other = attempts.
 func (q *Queries) RoleMetrics(ctx context.Context, since sql.NullInt64) ([]RoleMetricsRow, error) {
 	rows, err := q.db.QueryContext(ctx, roleMetrics, since)
 	if err != nil {
@@ -65,6 +74,9 @@ func (q *Queries) RoleMetrics(ctx context.Context, since sql.NullInt64) ([]RoleM
 			&i.Attempts,
 			&i.Succeeded,
 			&i.Failed,
+			&i.RateLimited,
+			&i.Canceled,
+			&i.Other,
 			&i.CostMicros,
 			&i.Unpriced,
 		); err != nil {

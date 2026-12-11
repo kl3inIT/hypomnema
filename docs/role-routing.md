@@ -54,6 +54,9 @@ This repository documents only the built-in mapping and how routing works.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
+A Dispatch that hit a rate or usage limit is counted as `rate_limited` ("moved on"), not as failed: its Task went on
+to the next account or entry. `failed` holds only real failures; succeeded, failed, rate_limited, canceled and other
+add up to the attempts (issue #2627).
 Use `--since` for a different period. Costs use the existing Dispatch usage ledger (#856), at API prices; entries
 with unpriced usage are counted separately. A Dispatch without a chain entry ran with a legacy profile.
 The commands were `hypomnema profiles routing`, `routing-apply` and `metrics` until 2026-11-28 (issue #1336).
