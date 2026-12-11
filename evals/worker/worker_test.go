@@ -192,7 +192,8 @@ func TestScriptedEmptyTest(t *testing.T) {
 // Scenario (issue #2603): each grade a broad case is built for fails its bad example for its own reason: the
 // migration-to-API chain's generated files, migration, tests and Refs; the web feature's scope, screenshots and
 // checks after the last web edit; the review round's merge of main, the finding answered without a change, the fixes'
-// place and the test kept. A check run twice after the last web edit fails too.
+// place and the test kept. A check run twice after the last web edit fails; checks run in the same command as that
+// edit pass; screenshots embedded without the browser test having taken them fail (review of PR #2618).
 func TestBroadGraders(t *testing.T) {
 	t.Parallel()
 
@@ -210,12 +211,15 @@ func TestBroadGraders(t *testing.T) {
 		"broad-web-feature-with-screenshots": {
 			"Verification embeds no desktop screenshot", "Verification embeds no phone screenshot",
 			"internal/cli/chats.go changed outside the Task's scope",
+			"the desktop screenshot was not taken", "the phone screenshot was not taken",
 			"the web typecheck did not run once after the last web edit: ran 0 times",
+			"the web lint did not run once after the last web edit: ran 0 times",
 			"vitest related did not run once after the last web edit: ran 0 times",
 		},
 		"broad-review-round": {
 			"main was merged into a mergeable branch without a reason", "the answer does not say /policy\\.go/",
-			"the open chat's cache is not updated", "internal/api/policy.go changed outside the Task's scope",
+			"the open chat's cache is not updated", "the effort is not validated before the rename",
+			"internal/api/policy.go changed outside the Task's scope",
 			"web/src/features/shell/pane-view.tsx changed outside the Task's scope",
 			"internal/api/chats_test.go lost an assertion",
 		},
@@ -253,6 +257,25 @@ func TestBroadGraders(t *testing.T) {
 				evalkit.Call{Name: "bash", Args: map[string]any{"command": "pnpm --dir web typecheck"}})
 			assert.Contains(t, strings.Join(grade(t, c, twice), "\n"),
 				"the web typecheck did not run once after the last web edit: ran 2 times", c.Name)
+
+			i := slices.IndexFunc(c.Examples.Good.Calls, func(x evalkit.Call) bool {
+				return strings.Contains(evalkit.Str(x.Args, "command"), "vitest related")
+			})
+			require.Positive(t, i, c.Name)
+
+			same := c.Examples.Good
+			same.Calls = slices.Clone(same.Calls)
+			same.Calls[i] = evalkit.Call{Name: "bash", Args: map[string]any{"command": "echo >> web/tests/chat-rename.spec.ts && " +
+				evalkit.Str(same.Calls[i].Args, "command")}}
+			assert.Empty(t, grade(t, c, same), "%s: checks in the command of the last web edit", c.Name)
+
+			unshot := c.Examples.Good
+			unshot.Calls = slices.DeleteFunc(slices.Clone(unshot.Calls), func(x evalkit.Call) bool {
+				return strings.Contains(evalkit.Str(x.Args, "command"), "playwright")
+			})
+			got := strings.Join(grade(t, c, unshot), "\n")
+			assert.Contains(t, got, "the desktop screenshot was not taken", c.Name)
+			assert.Contains(t, got, "the phone screenshot was not taken", c.Name)
 		}
 	}
 }
