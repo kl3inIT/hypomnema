@@ -249,10 +249,10 @@ func TestABotsPiSetsARoutineWithAScriptOfItsFolder(t *testing.T) {
 	assert.Equal(t, 1, calls, "a script that cannot be read is not sent")
 }
 
-// Scenario: issue #2474, row 4: a Bot's pi asks for a video from a frame in its folder. The tools server reads the
-// image there and sends it whole, with its role and type, beside what was asked; an image that is not there is the
-// tool's error, and nothing is sent.
-func TestABotsGenerateVideoSendsItsImages(t *testing.T) {
+// Scenario: issues #2474, row 4, and #2570: a Bot's pi asks for a video from files in its folder. The tools server
+// reads them there and sends each whole, with its role, type and seconds, beside what was asked, a MOV by its
+// extension; a file that is not there is the tool's error, and nothing is sent.
+func TestABotsGenerateVideoSendsItsInputs(t *testing.T) {
 	api := &gatewayAPI{}
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
@@ -263,20 +263,29 @@ func TestABotsGenerateVideoSendsItsImages(t *testing.T) {
 	frame := []byte("\x89PNG\r\n\x1a\nframe")
 	require.NoError(t, os.WriteFile(filepath.Join(work, "frame.png"), frame, 0o600))
 
+	clip := []byte("\x00\x00\x00\x14ftypqt  a mov")
+	require.NoError(t, os.WriteFile(filepath.Join(work, "move.mov"), clip, 0o600))
+
 	var sent agenttool.VideoCall
 	require.NoError(t, json.Unmarshal([]byte(m.text(2, agenttool.ToolGenerateVideo, map[string]any{
-		"prompt": "a cat surfing", "duration": 5, "ratio": "9:16", "audio": false,
-		"images": []map[string]any{{"path": "frame.png", "role": "last_frame"}},
+		"prompt": "a cat surfing", "mode": "references", "duration": 5, "ratio": "9:16", "audio": false,
+		"inputs": []map[string]any{
+			{"path": "frame.png", "role": "reference_image"},
+			{"path": "move.mov", "role": "reference_video", "seconds": 4.5},
+		},
 	})), &sent))
 
 	no := false
 	assert.Equal(t, agenttool.VideoCall{
-		Prompt: "a cat surfing", Duration: 5, Ratio: "9:16", Audio: &no,
-		Images: []agenttool.VideoImage{{Role: "last_frame", MIME: "image/png", Data: frame}},
+		Prompt: "a cat surfing", Mode: "references", Duration: 5, Ratio: "9:16", Audio: &no,
+		Inputs: []agenttool.VideoInput{
+			{Role: "reference_image", MIME: "image/png", Data: frame},
+			{Role: "reference_video", MIME: "video/quicktime", Data: clip, Seconds: 4.5},
+		},
 	}, sent)
 
 	assert.Contains(t, m.text(3, agenttool.ToolGenerateVideo, map[string]any{
-		"prompt": "x", "images": []map[string]any{{"path": "missing.png"}},
+		"prompt": "x", "inputs": []map[string]any{{"path": "missing.png"}},
 	}), "file not found: missing.png")
 
 	api.mu.Lock()

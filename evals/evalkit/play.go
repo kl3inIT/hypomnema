@@ -44,6 +44,11 @@ type Scene struct {
 	Until func(Call) bool
 	// World, when set, answers the calls no rule scripts before the defaults do (a Shell's Handle).
 	World func(name string, args map[string]any) (string, bool)
+	// CompactTrigger, when > 0, compacts older messages via pi's summary prompt once context tokens reach this
+	// threshold (eval-only knob for issue #2552).
+	CompactTrigger int
+	// KeepRecentTokens is the token budget of recent messages kept verbatim on compaction (default 20,000, pi's).
+	KeepRecentTokens int
 }
 
 // Call is a tool call the model made during the run, with the scripted answer it got.
@@ -56,11 +61,13 @@ type Call struct {
 
 // Transcript is what the model did in a run.
 type Transcript struct {
-	Calls []Call   `json:"calls"`
-	Texts []string `json:"texts,omitempty"`
-	Steps int      `json:"steps"`
-	Ended bool     `json:"ended"`
-	Usage Usage    `json:"usage"`
+	Calls        []Call   `json:"calls"`
+	Texts        []string `json:"texts,omitempty"`
+	Steps        int      `json:"steps"`
+	Ended        bool     `json:"ended"`
+	Usage        Usage    `json:"usage"`
+	Compactions  int      `json:"compactions,omitempty"`
+	SummaryUsage Usage    `json:"summary_usage,omitzero"`
 }
 
 // Answer is everything the model wrote outside tool calls, in order.
@@ -127,9 +134,39 @@ func Play(ctx context.Context, c Chatter, m Model, s Scene) (Transcript, error) 
 
 	messages := History(s.System, s.Turns)
 
-	var tr Transcript
+	var (
+		tr                  Transcript
+		lastReportedContext int
+		deltaSinceReport    int
+		prevSummary         string
+	)
 
 	for step := range maxSteps {
+		if s.CompactTrigger > 0 {
+			curTokens := EstimateContextTokens(messages, s.Tools)
+			if lastReportedContext > 0 {
+				curTokens = max(curTokens, lastReportedContext+deltaSinceReport)
+			}
+
+			if curTokens >= s.CompactTrigger {
+				rebuilt, summary, sumUsage, compacted, err := compactHistory(
+					ctx, c, m, messages, prevSummary, s.KeepRecentTokens,
+				)
+				tr.SummaryUsage.Add(sumUsage)
+				tr.Usage.Add(sumUsage)
+
+				if err != nil {
+					return tr, fmt.Errorf("step %d compact: %w", step, err)
+				}
+
+				if compacted {
+					messages = rebuilt
+					prevSummary = summary
+					tr.Compactions++
+				}
+			}
+		}
+
 		msg, usage, err := c.Chat(ctx, m, messages, s.Tools)
 		if err != nil {
 			return tr, fmt.Errorf("step %d: %w", step, err)
@@ -137,6 +174,8 @@ func Play(ctx context.Context, c Chatter, m Model, s Scene) (Transcript, error) 
 
 		tr.Steps++
 		tr.Usage.Add(usage)
+		lastReportedContext = usage.PromptTokens + usage.CompletionTokens
+		deltaSinceReport = 0
 
 		if text := strings.TrimSpace(msg.Content); text != "" {
 			tr.Texts = append(tr.Texts, text)
@@ -160,9 +199,11 @@ func Play(ctx context.Context, c Chatter, m Model, s Scene) (Transcript, error) 
 			result := answer(rules, s.World, s.Default, tc.Function.Name, args)
 			tr.Calls = append(tr.Calls, Call{Step: step, Name: tc.Function.Name, Args: args, Result: result})
 
-			messages = append(messages, Message{
+			toolMsg := Message{
 				Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: result,
-			})
+			}
+			messages = append(messages, toolMsg)
+			deltaSinceReport += estimateMessageTokens(toolMsg)
 
 			if slices.Contains(s.Ends, tc.Function.Name) || (s.Until != nil && s.Until(tr.Calls[len(tr.Calls)-1])) {
 				tr.Ended = true

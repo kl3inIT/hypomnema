@@ -213,7 +213,7 @@ func TestARealScopeConfirmsAStopOnceItIsEmpty(t *testing.T) {
 	require.NoError(t, err)
 	spec := Spec{Argv: []string{exe, "shim-test-worker", "lasting-parent"}, Dir: dir, Env: os.Environ(), MemoryScope: true}
 	require.NoError(t, WriteSpec(dir, spec))
-	_, err = Start(exe, dir, limit.Scope(filepath.Base(dir), 0)...)
+	_, err = Start(exe, dir, limit.Scope(filepath.Base(dir), memlimit.Limits{})...)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -61,6 +61,11 @@ func allowed(from, to string, actor Actor) error {
 		return nil
 	}
 
+	// A worker question's item closes, done or dropped, with its question (issue #2557).
+	if actor == questionActor && from == Open && (to == Done || to == Dropped) {
+		return nil
+	}
+
 	who, ok := transitions[move{from, to}]
 	if !ok {
 		return fmt.Errorf("%w: a %s to-do cannot become %s", storeerr.ErrConflict, from, to)

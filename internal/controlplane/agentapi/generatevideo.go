@@ -19,8 +19,8 @@ import (
 // OpenClaw's video_generate hands the task to the background and answers at once
 // (src/agents/tools/video-generate-tool.ts:326-327); the chat that asked is woken when the job ends (the control
 // plane's OnDone, videogen.DoneText). Its parameters are Hermes' video_generate's (tools/video_generation_tool.py:
-// prompt, duration, aspect ratio, resolution, audio) with OpenClaw's image roles (first_frame, last_frame,
-// reference_image). Only a Bot's pi in its chat gets it: the wake goes to a chat.
+// prompt, duration, aspect ratio, resolution, audio) with Ark's modes and input roles (issue #2570). Only a Bot's pi
+// in its chat gets it: the wake goes to a chat.
 
 // VideoGeneration makes videos (videogen.Service).
 type VideoGeneration interface {
@@ -35,32 +35,42 @@ func (s *Server) WithVideoGeneration(v VideoGeneration) *Server {
 }
 
 // videoTool is generate_video's definition, its words OpenClaw's ("call once/request; result returns as a later
-// turn that sends the media ... no poll") and Hermes'.
+// turn that sends the media ... no poll") and Hermes'; its modes and roles are Ark's (issue #2570), the inputs of one
+// mode at a time.
 func videoTool() agenttool.BrowserTool {
 	return agenttool.BrowserTool{
 		Name: agenttool.ToolGenerateVideo,
-		Description: "Make a short video from a description, and from images when given, through the owner's video " +
+		Description: "Make a short video from a description, and from files when given, through the owner's video " +
 			"providers. It returns at once with the video's id; the video takes minutes. End your turn then: do not " +
 			"call it again or poll. When the video is done or has failed, a line in this chat wakes you, with the " +
 			"MEDIA line that sends it into the chat. Asking again for the same video while it is made returns the " +
 			"same id. Use it only when a video is asked for: each video spends the owner's subscription. Write the " +
-			"prompt in English, concrete and visual: the subject, the action, the camera, the style and the light.",
+			"prompt in English, concrete and visual: the subject, the action, the camera, the style and the light. " +
+			"Give the inputs of one mode only: a first frame; a first and a last frame; or references (images, " +
+			"videos, sound), never with a frame.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 			`"prompt":{"type":"string","minLength":1,"maxLength":4000,"description":"What happens in the video: ` +
 			`subject, action, camera, style, light."},` +
-			`"duration":{"type":"integer","minimum":2,"maximum":12,"description":"Seconds; the model's default when ` +
-			`left out."},` +
-			`"resolution":{"type":"string","enum":["480p","720p","1080p"]},` +
+			`"mode":{"type":"string","enum":["text","first_frame","first_last_frame","references"],"description":` +
+			`"What the video starts from; read from the inputs' roles when left out."},` +
+			`"duration":{"type":"integer","minimum":-1,"maximum":30,"description":"Seconds: Seedance 2.5 makes 4 to ` +
+			`30, 2.0 4 to 15; -1 lets the model choose; the model's default when left out."},` +
+			`"resolution":{"type":"string","enum":["480p","720p","1080p","4k"]},` +
 			`"ratio":{"type":"string","enum":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"description":` +
-			`"The model's default when left out. With a first or last frame, leave it out or adaptive: Seedance 2.5 ` +
-			`keeps the frame's ratio."},` +
+			`"The model's default when left out. Leave it out with a frame: Seedance 2.5 keeps the frame's ratio ` +
+			`and refuses another."},` +
 			`"audio":{"type":"boolean","description":"Make a sound track; the model's default when left out."},` +
-			`"images":{"type":"array","maxItems":9,"items":{"type":"object","additionalProperties":false,` +
-			`"properties":{"path":{"type":"string","minLength":1,"description":"An image file on this machine, ` +
-			`absolute or relative to the folder you work in: PNG, JPEG, WebP or GIF, up to 10 MiB."},` +
-			`"role":{"type":"string","enum":["first_frame","last_frame","reference_image"],"description":` +
-			`"first_frame or last_frame: the video starts or ends on it; reference_image: its subject or style. ` +
-			`An only image is the first frame when left out."}},"required":["path"]}}},"required":["prompt"]}`),
+			`"draft":{"type":"boolean","description":"A cheaper 480p draft (Seedance 2.5), which the owner makes ` +
+			`final in the Studio. Only when a draft is asked for."},` +
+			`"inputs":{"type":"array","maxItems":50,"items":{"type":"object","additionalProperties":false,` +
+			`"properties":{"path":{"type":"string","minLength":1,"description":"A file on this machine, absolute or ` +
+			`relative to the folder you work in: a PNG, JPEG or WebP image, an MP4 or MOV video, a WAV or MP3 ` +
+			`sound; 47 MiB for all together."},` +
+			`"role":{"type":"string","enum":["first_frame","last_frame","reference_image","reference_video",` +
+			`"reference_audio"],"description":"first_frame or last_frame: the video starts or ends on the image; ` +
+			`reference_*: its subject, style, motion or sound. An only image is the first frame when left out."},` +
+			`"seconds":{"type":"number","minimum":0,"description":"A video's or a sound's length, when you know it."}},` +
+			`"required":["path"]}}},"required":["prompt"]}`),
 	}
 }
 
@@ -72,30 +82,31 @@ func (s *Server) videoGenerateCall(w http.ResponseWriter, r *http.Request, a age
 
 	var in agenttool.VideoCall
 	if json.Unmarshal(orEmpty(call.Arguments), &in) != nil {
-		refuse(w, http.StatusBadRequest,
-			"generate_video takes {prompt, duration, resolution, ratio, audio, images: [{role, mime_type, data}]}")
+		refuse(w, http.StatusBadRequest, "generate_video takes {prompt, mode, duration, resolution, ratio, audio, "+
+			"draft, inputs: [{role, mime_type, data, seconds}]}")
 
 		return
 	}
 
 	req := videogen.Request{
-		Prompt: in.Prompt, Duration: in.Duration, Resolution: in.Resolution, Ratio: in.Ratio, Audio: in.Audio,
-		By: a.bot, ChatID: a.chatID,
+		Prompt: in.Prompt, Mode: in.Mode, Duration: in.Duration, Resolution: in.Resolution, Ratio: in.Ratio,
+		Audio: in.Audio, Draft: in.Draft, By: a.bot, ChatID: a.chatID,
 	}
 
-	for i, img := range in.Images {
-		role := img.Role
-		if role == "" && len(in.Images) == 1 {
+	for i, f := range in.Inputs {
+		role := f.Role
+		if role == "" && len(in.Inputs) == 1 && strings.HasPrefix(f.MIME, "image/") {
 			role = videogen.RoleFirstFrame
 		}
 
 		if role == "" {
-			answerTool(w, fmt.Sprintf("image %d needs its role: first_frame, last_frame or reference_image", i+1), true)
+			answerTool(w, fmt.Sprintf("input %d needs its role: first_frame, last_frame, reference_image, "+
+				"reference_video or reference_audio", i+1), true)
 
 			return
 		}
 
-		req.Images = append(req.Images, videogen.Image{Role: role, MIME: img.MIME, Data: img.Data})
+		req.Inputs = append(req.Inputs, videogen.Input{Role: role, MIME: f.MIME, Data: f.Data, Seconds: f.Seconds})
 	}
 
 	j, err := s.videoGen.Generate(r.Context(), req)

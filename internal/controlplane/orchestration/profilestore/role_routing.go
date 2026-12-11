@@ -196,6 +196,7 @@ var familyVendors = map[string]string{
 	"nemotron-": "nvidia",
 	"grok-":     "xai",
 	"longcat-":  "meituan",
+	"muse-":     "meta",
 }
 
 // isTencentHy is whether a model name is one of Tencent's Hy models: hy3, hy4 or hy4-... (not hypernova-1).

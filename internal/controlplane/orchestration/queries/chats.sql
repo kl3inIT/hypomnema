@@ -19,6 +19,22 @@ WHERE id = @id;
 -- name: GetChat :one
 SELECT * FROM chats WHERE id = @id;
 
+-- name: LastChatReplyAt :one
+-- When pi last answered or ran a tool in the chat: the stand-in for last_turn_at on a chat whose turn never settled
+-- since that column was added (issue #2550). Excludes non-pi coordinator notices written by TellChat (parts IS NULL or
+-- type = 'routine_run'); pi replies always carry text or thinking parts (coordinator/activity.go:keepReply).
+SELECT CAST(coalesce(MAX(created_at), 0) AS INTEGER) AS replied_at
+FROM chat_messages
+WHERE chat_id = @chat_id
+  AND (
+      role = 'tool'
+      OR (
+          role = 'coordinator'
+          AND parts IS NOT NULL
+          AND json_extract(parts, '$[0].type') IN ('text', 'thinking')
+      )
+  );
+
 -- name: GetChatMarks :one
 -- What keeps a chat from being its Bot's main chat (issue #923), as OpenMausBot's main thread is never a routine's
 -- run nor a Slack channel's thread (server/main-thread.ts mainThread, server/index.ts mainThreadTasks). routine: the

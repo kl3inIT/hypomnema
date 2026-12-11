@@ -147,7 +147,8 @@ func TestARealScopeCountsAnOOMKill(t *testing.T) {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	argv := append(l.Scope("test-"+filepath.Base(t.TempDir()), 32<<20), exe, "-test.run=^TestOOMKillHelper$")
+	argv := append(l.Scope("test-"+filepath.Base(t.TempDir()), Limits{Memory: 32 << 20}), exe,
+		"-test.run=^TestOOMKillHelper$")
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test binary
 	cmd.Env = append(os.Environ(), "HYPOMNEMA_OOM_HELPER=1")
 	out, err := cmd.CombinedOutput()
@@ -240,7 +241,7 @@ func TestARealScopeIsKilledAndThenEmpty(t *testing.T) {
 	require.True(t, l.On(), l.Reason)
 
 	id := "test-" + filepath.Base(t.TempDir())
-	argv := append(l.Scope(id, 0), "sleep", "60")
+	argv := append(l.Scope(id, Limits{}), "sleep", "60")
 	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() { _ = cmd.Process.Kill() })

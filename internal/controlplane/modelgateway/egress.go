@@ -152,6 +152,22 @@ func egressUnavailableResponse(message string) *http.Response {
 	}
 }
 
+// isEgressUnavailableResponse reports whether resp is the gateway's own 503 when no egress node could carry
+// the request (egress_unavailable). A node pool failure must not trip the model's circuit breaker (issue #2555).
+func isEgressUnavailableResponse(resp *http.Response) bool {
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable || resp.Body == nil {
+		return false
+	}
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+
+	var own errorBody
+
+	return json.Unmarshal(body, &own) == nil && own.Error.Code == "egress_unavailable"
+}
+
 // nextFreeNode takes the next node for a free provider's request, or "" for direct when none is left.
 func (s *Server) nextFreeNode(ctx context.Context, provider string, excluded map[string]bool) (string, error) {
 	if s.egress == nil {

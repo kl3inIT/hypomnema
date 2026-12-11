@@ -108,15 +108,18 @@ func (d *Daemon) cleanRunDirs(ctx context.Context, r *CleanupReport, keptWorktre
 		if slices.ContainsFunc(held, func(h statedb.Dispatch) bool {
 			return h.ID == id && h.State != statedb.StateEnded
 		}) {
+			d.kept.markPresent(r.DryRun, ClassDispatchRun, id)
 			continue
 		}
 		if _, kept := keptWorktreeDispatches[id]; kept {
+			d.kept.markPresent(r.DryRun, ClassDispatchRun, id)
 			continue
 		}
 		dir := filepath.Join(d.cfg.Maintenance.ShimRoot, id)
 		if freedRun(dir, id) {
 			continue
 		}
+		d.kept.markPresent(r.DryRun, ClassDispatchRun, id)
 		if trimmedRun(dir, id) {
 			half = append(half, runDirCandidate{id: id, path: dir, bytes: runDirSize(ctx, dir)})
 			continue

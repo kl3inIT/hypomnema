@@ -126,6 +126,9 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id string
 	switch {
 	case err == nil:
 		r.removed(class, bytes)
+		if class != ClassConversationTemp {
+			d.kept.forget(r.DryRun, class, id)
+		}
 	case ctx.Err() != nil:
 	case errors.Is(err, diskguard.ErrStopUnproven):
 		d.stopUnproven(ctx, r, class, id, err)
@@ -142,11 +145,135 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id string
 	}
 }
 
+// maxKeptLogged bounds the in-memory set of already-logged kept items, matching Kubernetes client-go's
+// event deduplication cache cap (staging/src/k8s.io/client-go/tools/record/events_cache.go:36 at b63bb470;
+// issue #2577).
+const maxKeptLogged = 4096
+
+type keptKey struct {
+	class string
+	id    string
+}
+
+// keptLog remembers which kept items were already logged with which reason so a sweep logs each once and
+// again only when its reason changes (issue #2577, item 4). Sweep-end pruning of items no longer present
+// on disk follows kubelet image GC's imageRecords cleanup (pkg/kubelet/images/image_gc_manager.go:315-320 at
+// b63bb470); keeping tracked entries intact when full and promoting overflow entries only after sweep-end
+// pruning is inference.
+type keptLog struct {
+	limit    int
+	logged   map[keptKey]string
+	present  map[keptKey]struct{}
+	overflow map[keptKey]string
+}
+
+func (l *keptLog) cap() int {
+	if l.limit > 0 {
+		return l.limit
+	}
+	return maxKeptLogged
+}
+
+// markPresent records that a tracked item still exists on disk in this real sweep so finishPass does not
+// drop it when GC does not re-select it (e.g. run dirs below size budget).
+func (l *keptLog) markPresent(dryRun bool, class, id string) {
+	if dryRun || len(l.logged) == 0 {
+		return
+	}
+	key := keptKey{class: class, id: id}
+	if _, tracked := l.logged[key]; !tracked {
+		return
+	}
+	if l.present == nil {
+		l.present = make(map[keptKey]struct{})
+	}
+	l.present[key] = struct{}{}
+}
+
+// forget drops an item immediately when a real sweep removes it.
+func (l *keptLog) forget(dryRun bool, class, id string) {
+	if dryRun {
+		return
+	}
+	key := keptKey{class: class, id: id}
+	delete(l.logged, key)
+	delete(l.present, key)
+	delete(l.overflow, key)
+}
+
+func (l *keptLog) shouldLog(dryRun bool, class, id, reason string) bool {
+	key := keptKey{class: class, id: id}
+	if prev, ok := l.logged[key]; ok && prev == reason {
+		if !dryRun {
+			if l.present == nil {
+				l.present = make(map[keptKey]struct{})
+			}
+			l.present[key] = struct{}{}
+		}
+		return false
+	}
+	if dryRun {
+		return true
+	}
+	if l.logged == nil {
+		l.logged = make(map[keptKey]string)
+	}
+	if l.present == nil {
+		l.present = make(map[keptKey]struct{})
+	}
+	limit := l.cap()
+	if _, exists := l.logged[key]; exists || len(l.logged) < limit {
+		l.logged[key] = reason
+		l.present[key] = struct{}{}
+		return true
+	}
+	if l.overflow == nil {
+		l.overflow = make(map[keptKey]string)
+	}
+	if _, exists := l.overflow[key]; exists || len(l.overflow) < limit {
+		l.overflow[key] = reason
+	}
+	return true
+}
+
+func (l *keptLog) finishPass(ctx context.Context, r CleanupReport) {
+	if r.DryRun {
+		return
+	}
+	if ctx.Err() == nil {
+		skipped := make(map[string]bool, len(r.NotLookedAt))
+		for _, item := range r.NotLookedAt {
+			skipped[item.Class] = true
+		}
+		for key := range l.logged {
+			if !skipped[key.class] {
+				if _, ok := l.present[key]; !ok {
+					delete(l.logged, key)
+				}
+			}
+		}
+		limit := l.cap()
+		for key, reason := range l.overflow {
+			if len(l.logged) >= limit {
+				break
+			}
+			if _, exists := l.logged[key]; !exists {
+				l.logged[key] = reason
+			}
+		}
+	}
+	clear(l.present)
+	clear(l.overflow)
+}
+
 // stopUnproven records what an ended Dispatch's unproven stop keeps, with why: the reason names what was found or
 // what cannot be proven, never a file (issue #1705). id is the folder's ids: the Dispatch's, or its worktree's.
 func (d *Daemon) stopUnproven(ctx context.Context, r *CleanupReport, class, id string, err error) {
 	why := strings.TrimPrefix(err.Error(), diskguard.ErrStopUnproven.Error())
 	r.kept(class, id, KeepStopUnproven+why)
+	if !d.kept.shouldLog(r.DryRun, class, id, err.Error()) {
+		return
+	}
 	d.logger.WarnContext(ctx, "keeping what an ended Dispatch used: its worker's stop is not proven",
 		slog.String("event", "node.cleanup_kept"), slog.String("class", class), slog.String("id", id),
 		slog.String("reason", err.Error()), slog.Bool("dry_run", r.DryRun))

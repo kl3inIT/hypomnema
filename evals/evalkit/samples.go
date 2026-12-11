@@ -2,9 +2,11 @@ package evalkit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime/debug"
 	"strings"
+	"time"
 )
 
 // Sample is one run of a case and its grade.
@@ -14,6 +16,8 @@ type Sample struct {
 	Error      string     `json:"error,omitempty"`
 	Transcript Transcript `json:"transcript"`
 	JudgeUsage Usage      `json:"judge_usage"`
+	// Seconds is the sample's wall time.
+	Seconds float64 `json:"seconds,omitempty"`
 }
 
 // Outcomes of a case.
@@ -21,20 +25,24 @@ const (
 	Passed  = "pass"
 	Failed  = "fail"
 	Errored = "error"
+	// Skipped is a case none of whose samples started because the run's budget was spent.
+	Skipped = "skipped"
 )
 
 // Sampled is a case's samples and its outcome: it fails when half or more of its graded samples fail (t3code's rule,
 // issue #945 design row 3). A sample the gateway could not run is not graded; a case none of whose samples could be
 // run is an error, left out of the score.
 type Sampled struct {
-	Outcome string   `json:"outcome"`
-	Samples []Sample `json:"samples"`
-	Usage   Usage    `json:"usage"`
+	Outcome      string   `json:"outcome"`
+	Samples      []Sample `json:"samples"`
+	Usage        Usage    `json:"usage"`
+	Compactions  int      `json:"compactions,omitempty"`
+	SummaryUsage Usage    `json:"summary_usage,omitzero"`
 }
 
 // RunSamples takes n samples of run (2 when n is 0), and one more while the graded ones are evenly split, as t3code
 // and the issue's design take a third sample when two disagree. A sample whose run errs is tried once again; none is
-// taken once ctx is done.
+// taken once ctx is done, nor once run returns ErrOverBudget.
 func RunSamples(ctx context.Context, n int, run func() (Sample, error)) Sampled {
 	if n <= 0 {
 		n = 2
@@ -55,17 +63,34 @@ func RunSamples(ctx context.Context, n int, run func() (Sample, error)) Sampled 
 			return Sample{}, err
 		}
 
-		return run()
+		start := time.Now()
+		s, err = run()
+		s.Seconds = time.Since(start).Seconds()
+
+		return s, err
 	}
+
+	over := false
 
 	// A run that errs may have spent tokens before it did (a 502 on a later turn): they count with the retry's.
 	take := func() {
 		s, err := once()
+		if errors.Is(err, ErrOverBudget) {
+			over = true
+
+			return
+		}
+
 		if err != nil {
 			out.Usage.Add(s.Transcript.Usage)
 			out.Usage.Add(s.JudgeUsage)
+			out.Compactions += s.Transcript.Compactions
+			out.SummaryUsage.Add(s.Transcript.SummaryUsage)
 
 			s, err = once()
+			if errors.Is(err, ErrOverBudget) {
+				over = true
+			}
 		}
 
 		if err != nil {
@@ -74,18 +99,25 @@ func RunSamples(ctx context.Context, n int, run func() (Sample, error)) Sampled 
 
 		out.Usage.Add(s.Transcript.Usage)
 		out.Usage.Add(s.JudgeUsage)
+		out.Compactions += s.Transcript.Compactions
+		out.SummaryUsage.Add(s.Transcript.SummaryUsage)
 		out.Samples = append(out.Samples, s)
 	}
 
 	for range n {
-		take()
+		if take(); over {
+			break
+		}
 	}
 
-	if pass, fail := out.counts(); pass > 0 && pass == fail && ctx.Err() == nil {
+	if pass, fail := out.counts(); !over && pass > 0 && pass == fail && ctx.Err() == nil {
 		take()
 	}
 
 	out.Outcome = out.decide()
+	if pass, fail := out.counts(); over && pass+fail == 0 {
+		out.Outcome = Skipped
+	}
 
 	return out
 }

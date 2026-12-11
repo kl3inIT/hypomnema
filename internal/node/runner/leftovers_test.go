@@ -343,7 +343,7 @@ func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 
 	// A process the daemon started, as nodeexec's background command or the emulator: no tag, in no Dispatch's scope.
 	background := sleeper(t, "")
-	argv := append(limit.Scope(id, 0), "sleep", "60")
+	argv := append(limit.Scope(id, memlimit.Limits{}), "sleep", "60")
 	left := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
 	require.NoError(t, left.Start())
 	t.Cleanup(func() { _ = left.Process.Kill() })

@@ -30,9 +30,11 @@ type served struct {
 	id, refusal string
 	// code is why the attempt's provider refused, when an adapter reads headers
 	// or details that are not in the response body it returns (issue #2307).
-	code      CoolingCode
-	untokened bool
-	agy       *agyReport
+	code             CoolingCode
+	untokened        bool
+	agy              *agyReport
+	prefixDivergedAt *int64
+	promptMessages   *int64
 }
 
 // agyReport holds the tokens an agy turn reported. The translation's goroutine stores them while the handler may be
@@ -53,6 +55,16 @@ func withServed(r *http.Request) (*http.Request, *served) {
 func noteServed(ctx context.Context, id string) {
 	if s, ok := ctx.Value(servedKey{}).(*served); ok {
 		s.id, s.refusal, s.code, s.untokened, s.agy = id, "", "", false, nil
+		s.prefixDivergedAt, s.promptMessages = nil, nil
+	}
+}
+
+// notePrefix notes the prefix-divergence index (nil when identical or no prior request) and message count
+// for a Claude chat request (issue #2549).
+func notePrefix(ctx context.Context, divergedAt *int64, messages int64) {
+	if s, ok := ctx.Value(servedKey{}).(*served); ok {
+		s.prefixDivergedAt = divergedAt
+		s.promptMessages = &messages
 	}
 }
 
@@ -114,6 +126,8 @@ func noteTokened(ctx context.Context) {
 // #2001's review) (issue #2106).
 func (s *served) fill(record *Usage) {
 	record.AccountID = s.id
+	record.PrefixDivergedAt = s.prefixDivergedAt
+	record.PromptMessages = s.promptMessages
 
 	if s.agy != nil && !s.untokened {
 		if reported := s.agy.tokens.Load(); reported != nil {

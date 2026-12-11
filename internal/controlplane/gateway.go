@@ -69,6 +69,32 @@ func gatewayLimitReadings(gateway *modelgateway.Service) subscription.LimitReadi
 	}
 }
 
+// gatewayPins keeps the subscriptions' pins of conversations in the gateway's store (issue #2547), as
+// gatewayLimitReadings keeps their limits, without coupling the two packages.
+type gatewayPins struct{ gateway *modelgateway.Service }
+
+func (g gatewayPins) LoadPins(ctx context.Context) ([]subscription.StoredPin, error) {
+	pins, err := g.gateway.SubscriptionPins(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]subscription.StoredPin, 0, len(pins))
+	for _, p := range pins {
+		out = append(out, subscription.StoredPin(p))
+	}
+
+	return out, nil
+}
+
+func (g gatewayPins) SavePin(ctx context.Context, p subscription.StoredPin) error {
+	return g.gateway.SaveSubscriptionPin(ctx, modelgateway.SubscriptionPin(p))
+}
+
+func (g gatewayPins) ForgetPins(ctx context.Context, kind string, before time.Time) error {
+	return g.gateway.ForgetSubscriptionPins(ctx, kind, before)
+}
+
 // gatewayAccounts gives the gateway's built-in providers the accounts logged
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
@@ -97,6 +123,10 @@ func (g gatewayAccounts) TokenFor(
 func keyAccounts(ctx context.Context) context.Context {
 	if modelgateway.FreeModel(ctx) {
 		ctx = subscription.WithFreeModel(ctx)
+	}
+
+	if prefix := modelgateway.ConversationPrefix(ctx); len(prefix) > 0 {
+		ctx = subscription.WithPrefix(ctx, prefix)
 	}
 
 	if ids, ok := modelgateway.KeyAccounts(ctx); ok {
@@ -307,6 +337,10 @@ type (
 	servedFreeNames interface {
 		ServedDisplayName(ctx context.Context, model string) (name string, ok bool)
 	}
+	// servedFreeWires is the wire OpenCode's public list gives each free model (issue #2580).
+	servedFreeWires interface {
+		ServedWire(ctx context.Context, model string) (wire string, ok bool)
+	}
 )
 
 // subscriptionsServed is what the subscriptions say of the models their vendors serve, for the gateway and the
@@ -327,12 +361,14 @@ func gatewayVendorModels(
 	*subscription.VendorModels,
 	func(ctx context.Context, kind, upstream string) (int64, int64, bool),
 	func(ctx context.Context, kind, upstream string) (string, bool),
+	servedFreeWires,
 ) {
 	free := subscription.NewOpenCodeFree(freeBase)
 
 	return subscription.NewVendorModels(subs, svc.Profiles(), logger).WithFreeModels(free.Models),
 		gatewayServedLimits(subs, free),
-		gatewayServedName(subs, free)
+		gatewayServedName(subs, free),
+		free
 }
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
@@ -362,16 +398,26 @@ func gatewayServedLimits(
 }
 
 // gatewayServedWire gives the gateway the wire OpenCode Go (issue #854) serves each model on, from its model list,
-// waiting as gatewayServedLimits does.
-func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstream string) (string, bool) {
+// waiting as gatewayServedLimits does, and the wire OpenCode's public list gives a free model (issue #2580); a nil
+// free knows none.
+func gatewayServedWire(
+	subs servedWires, free servedFreeWires,
+) func(ctx context.Context, kind, upstream string) (string, bool) {
 	return func(ctx context.Context, kind, upstream string) (string, bool) {
-		if kind != profilestore.ProviderOpenCodeGo {
+		switch kind {
+		case profilestore.ProviderOpenCodeFree:
+			if free == nil {
+				return "", false
+			}
+
+			return free.ServedWire(ctx, upstream)
+		case profilestore.ProviderOpenCodeGo:
+			runtime, _ := profilestore.SubscriptionRuntime(kind)
+
+			return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
+		default:
 			return "", false
 		}
-
-		runtime, _ := profilestore.SubscriptionRuntime(kind)
-
-		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
 }
 

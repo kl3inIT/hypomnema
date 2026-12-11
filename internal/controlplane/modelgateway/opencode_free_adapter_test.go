@@ -70,6 +70,9 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 	require.NoError(t, err, "the migration seeds the provider")
 	assert.Equal(t, profilestore.ProviderOpenCodeFree, seeded.Kind)
 
+	_, err = orch.Profiles().AddProviderModels(ctx, "opencode-free", []string{museEmber})
+	require.NoError(t, err)
+
 	backupServer, backup := provider(t, plain(http.StatusOK, answer))
 	_, err = orch.Profiles().ApplyProvider(ctx, "", fmt.Sprintf(
 		"name: p1\nkind: openai_compatible\nbase_url: %s/v1\napi_key_ref: vault:p1\nmodels: [up-1]\n", backupServer.URL))
@@ -87,7 +90,7 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 			}, nil
 		},
 		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
-		WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true)
+		WithKeyVault(testKeyVault(t, db)).WithAllowPrivateProviders(true).WithServedWire(freeTestWire)
 
 	_, err = svc.ApplyModel(ctx, "name: backup\ntargets: [{provider: p1, model: up-1}]\n")
 	require.NoError(t, err)
@@ -109,12 +112,13 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 		f(&cfg)
 	}
 
-	modelgateway.NewServer(svc, platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test"),
-		cfg).Register(mux)
+	logger := platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test")
+	server := modelgateway.NewServer(svc, logger, cfg)
+	server.Register(mux)
 
 	g := freeGateway{
-		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,
-		logs: logs,
+		chatGateway: chatGateway{db: db, svc: svc, server: server, mux: mux, key: key},
+		relay:       backend, backup: backup, orch: orch, logs: logs,
 	}
 	g.chat(t, "chat_free", "")
 
@@ -122,6 +126,18 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgat
 	require.NoError(t, err)
 
 	return g
+}
+
+// museEmber is a free model OpenCode's public list serves on the Responses wire alone (issue #2580).
+const museEmber = "muse-ember-1.1-free"
+
+// freeTestWire is the wire the list names for each free model of the test: Responses for museEmber, else chat.
+func freeTestWire(_ context.Context, kind, model string) (string, bool) {
+	if kind == profilestore.ProviderOpenCodeFree && model == museEmber {
+		return "responses", true
+	}
+
+	return "", false
 }
 
 // freeAnswer is a free model's stream: some text, a call to the CLI's bash, which the gateway declared on its own,
@@ -486,4 +502,140 @@ func TestABotWhoseFreeModelLeftTheListFallsBack(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status, body)
 	assert.Contains(t, body, "model_not_found")
 	assert.Zero(t, g.relay.got.calls())
+}
+
+// museAnswer is museEmber's Responses stream: some text, a call to the CLI's bash, which the gateway declared on its
+// own, and the end with its usage.
+var museAnswer = stream(
+	"event: response.created\ndata: "+`{"type":"response.created","response":{"id":"resp_1"}}`+"\n\n",
+	"data: "+`{"type":"response.output_text.delta","item_id":"msg_1","delta":"ok"}`+"\n\n",
+	"data: "+`{"type":"response.output_item.added","item":{"id":"fc_1","type":"function_call","call_id":"call_b",`+
+		`"name":"bash"}}`+"\n\n",
+	"data: "+`{"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{\"command\":\"ls\"}"}`+"\n\n",
+	"data: "+`{"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","call_id":"call_b",`+
+		`"name":"bash","arguments":"{\"command\":\"ls\"}"}}`+"\n\n",
+	"data: "+`{"type":"response.completed","response":{"usage":{"input_tokens":2400,"output_tokens":3,`+
+		`"total_tokens":2403}}}`+"\n\n")
+
+const askMuse = `{"model":"opencode-free/muse-ember-1.1-free","messages":[{"role":"user","content":"say ok"}],` +
+	`"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]%s}`
+
+// Scenario: issue #2580. muse-ember-1.1-free is on the Responses wire alone in OpenCode's list. A client asks for it
+// in chat completions: the relay is sent the free-tier contract translated to Responses at the model's own
+// /inference/openai/v1 path with the CLI's headers, the client's tool and the CLI's in flat form, and the CLI's
+// prompt as instructions; the client gets chat chunks with the text and a stop, never the call to the CLI's bash,
+// and the usage is recorded at cost 0.
+func TestAResponsesOnlyFreeModelIsAskedThroughTheRelayOnResponses(t *testing.T) {
+	t.Parallel()
+
+	g := newFreeGateway(t, museAnswer)
+
+	status, _, body := g.call(t, g.key, fmt.Sprintf(askMuse, `,"stream":true`))
+	require.Equal(t, http.StatusOK, status, body)
+
+	assert.Equal(t, "/inference/openai/v1/responses", g.relay.lastPath(t))
+
+	header, sentBody := g.relay.got.last(t)
+	assert.Equal(t, "Bearer public", header.Get("Authorization"), "no account, no key")
+	assert.Equal(t, "opencode/1.18.31", header.Get("User-Agent"))
+	assert.Regexp(t, `^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`, header.Get("X-Opencode-Session"))
+	assert.Equal(t, "text/event-stream", header.Get("Accept"))
+
+	var sent struct {
+		Model        string `json:"model"`
+		Stream       bool   `json:"stream"`
+		Instructions string `json:"instructions"`
+		Input        []struct {
+			Role string `json:"role"`
+		} `json:"input"`
+		Tools []struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		} `json:"tools"`
+		Messages json.RawMessage `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(sentBody), &sent))
+	assert.Equal(t, museEmber, sent.Model)
+	assert.True(t, sent.Stream)
+	assert.Empty(t, sent.Messages, "the body is a Responses one, not chat")
+	assert.True(t, strings.HasPrefix(sent.Instructions, "You are opencode, an interactive CLI tool"))
+	require.Len(t, sent.Input, 1)
+	assert.Equal(t, "user", sent.Input[0].Role)
+	require.Len(t, sent.Tools, 12, "the client's tool and the CLI's eleven")
+	assert.Equal(t, "function", sent.Tools[0].Type)
+	assert.Equal(t, "lookup", sent.Tools[0].Name, "the client's tool first, in the flat shape")
+
+	assert.Contains(t, body, `"content":"ok"`)
+	assert.NotContains(t, body, "bash", "the call to a tool the client never declared is not passed on")
+	assert.Contains(t, body, `"finish_reason":"stop"`)
+	assert.Contains(t, body, "data: [DONE]")
+
+	usage := g.lastUsage(t)
+	assert.Equal(t, "opencode-free", usage.Provider)
+	assert.Equal(t, museEmber, usage.UpstreamModel)
+	assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+	assert.Equal(t, int64(2400), usage.Tokens.Prompt)
+	require.NotNil(t, usage.CostMicros)
+	assert.Equal(t, int64(0), *usage.CostMicros)
+}
+
+// Scenario: issue #2580. A client that asked for JSON from a Responses-only free model gets one completion, rebuilt
+// from the stream, without the call to the CLI's bash.
+func TestAResponsesOnlyFreeModelAnswersJSONToAClientThatAskedForIt(t *testing.T) {
+	t.Parallel()
+
+	g := newFreeGateway(t, museAnswer)
+
+	status, header, body := g.call(t, g.key, fmt.Sprintf(askMuse, ""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, "application/json", header.Get("Content-Type"))
+
+	var completion struct {
+		Object  string `json:"object"`
+		Choices []struct {
+			Message struct {
+				Content   string            `json:"content"`
+				ToolCalls []json.RawMessage `json:"tool_calls"`
+			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
+		} `json:"choices"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &completion), body)
+	assert.Equal(t, "chat.completion", completion.Object)
+	require.Len(t, completion.Choices, 1)
+	assert.Equal(t, "ok", completion.Choices[0].Message.Content)
+	assert.Empty(t, completion.Choices[0].Message.ToolCalls)
+	assert.Equal(t, "stop", completion.Choices[0].FinishReason)
+	assert.Equal(t, "/inference/openai/v1/responses", g.relay.lastPath(t))
+}
+
+// Scenario: issue #2580. A Responses-only free model keeps a call to a tool the client did declare, and the free
+// tier's refusal of the model rests it as on the chat wire.
+func TestAResponsesOnlyFreeModelKeepsTheClientsToolCallAndRestsOnRefusal(t *testing.T) {
+	t.Parallel()
+
+	call := stream(
+		"data: "+`{"type":"response.output_item.added","item":{"id":"fc_1","type":"function_call","call_id":"call_a",`+
+			`"name":"lookup"}}`+"\n\n",
+		"data: "+`{"type":"response.function_call_arguments.done","item_id":"fc_1","arguments":"{}"}`+"\n\n",
+		"data: "+`{"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","call_id":"call_a",`+
+			`"name":"lookup","arguments":"{}"}}`+"\n\n",
+		"data: "+`{"type":"response.completed","response":{}}`+"\n\n")
+	g := newFreeGateway(t, call)
+
+	status, _, body := g.call(t, g.key, fmt.Sprintf(askMuse, `,"stream":true`))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"name":"lookup"`)
+	assert.Contains(t, body, `"finish_reason":"tool_calls"`)
+
+	refused := newFreeGateway(t, plain(http.StatusTooManyRequests,
+		`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Rate limit exceeded"}}`))
+
+	status, _, body = refused.call(t, refused.key, fmt.Sprintf(askMuse, ""))
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Equal(t, "/inference/openai/v1/responses", refused.relay.lastPath(t))
+
+	status, _, _ = refused.call(t, refused.key, fmt.Sprintf(askMuse, ""))
+	assert.NotEqual(t, http.StatusOK, status)
+	assert.Equal(t, 1, refused.relay.got.calls(), "the refused model rests: the free tier is not asked again")
 }

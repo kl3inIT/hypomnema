@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
@@ -21,7 +22,11 @@ import (
 // VideoGenerator makes the videos (videogen.Service).
 type VideoGenerator interface {
 	Generate(ctx context.Context, req videogen.Request) (videogen.Job, error)
+	Final(ctx context.Context, req videogen.FinalRequest) (videogen.Job, error)
+	Cancel(ctx context.Context, id, by string) (videogen.Job, error)
 	Get(ctx context.Context, id string) (videogen.Job, error)
+	InputFile(ctx context.Context, id string, position int) (string, string, error)
+	Capabilities(ctx context.Context, model string) videogen.Capabilities
 	List(ctx context.Context, after *videogen.Cursor, limit int) ([]videogen.Job, error)
 	File(ctx context.Context, id, name string) (string, error)
 	Chain(ctx context.Context) ([]videogen.Link, error)
@@ -43,8 +48,8 @@ func (s *Server) WithVideoGeneration(gen VideoGenerator, settings VideoProviderS
 
 var errNoVideoGeneration = fmt.Errorf("%w: this control plane makes no videos", orchestration.ErrUnavailable)
 
-// maxVideoGenerationBody is a request's JSON: its reference images, base64, and its fields.
-const maxVideoGenerationBody = videogen.MaxImages*(videogen.MaxImageBytes+2)/3*4 + 1<<20
+// maxVideoGenerationBody is a request's JSON: its inputs, base64, and its fields.
+const maxVideoGenerationBody = (videogen.MaxInputsBytes+2)/3*4 + 1<<20
 
 func videoGenerationError(err error) error {
 	switch {
@@ -52,7 +57,7 @@ func videoGenerationError(err error) error {
 		return fmt.Errorf("%w: %w", orchestration.ErrInvalid, err)
 	case errors.Is(err, videogen.ErrNotFound):
 		return fmt.Errorf("%w: %w", orchestration.ErrNotFound, err)
-	case errors.Is(err, videogen.ErrNotReady):
+	case errors.Is(err, videogen.ErrNotReady), errors.Is(err, videogen.ErrRunning):
 		return fmt.Errorf("%w: %w", orchestration.ErrConflict, err)
 	case errors.Is(err, videogen.ErrUnavailable), errors.Is(err, videogen.ErrFailed):
 		return fmt.Errorf("%w: %w", orchestration.ErrUnavailable, err)
@@ -84,8 +89,12 @@ func (s *Server) GenerateVideo(ctx context.Context, req openapi.GenerateVideoReq
 
 	b := req.Body
 	in := videogen.Request{
-		Prompt: b.Prompt, Duration: val(b.Duration), Audio: b.Audio, Seed: b.Seed, By: askedBy(ctx),
-		ChatID: chatOfCaller(ctx),
+		Prompt: b.Prompt, Duration: val(b.Duration), Audio: b.Audio, Seed: b.Seed, Draft: val(b.Draft),
+		By: askedBy(ctx), ChatID: chatOfCaller(ctx),
+	}
+
+	if b.Mode != nil {
+		in.Mode = string(*b.Mode)
 	}
 
 	if b.Provider != nil {
@@ -100,13 +109,16 @@ func (s *Server) GenerateVideo(ctx context.Context, req openapi.GenerateVideoReq
 		in.Ratio = string(*b.Ratio)
 	}
 
-	for _, img := range val(b.Images) {
-		kind := val(img.MimeType)
-		if kind == "" {
-			kind = http.DetectContentType(img.Data)
-		}
+	for _, f := range val(b.Inputs) {
+		in.Inputs = append(in.Inputs, videogen.Input{
+			Role: string(f.Role), MIME: mediaType(f.MimeType, f.Data), Data: f.Data, Seconds: val(f.Seconds),
+		})
+	}
 
-		in.Images = append(in.Images, videogen.Image{Role: string(img.Role), MIME: kind, Data: img.Data})
+	for _, img := range val(b.Images) {
+		in.Inputs = append(in.Inputs, videogen.Input{
+			Role: string(img.Role), MIME: mediaType(img.MimeType, img.Data), Data: img.Data,
+		})
 	}
 
 	j, err := s.videoGen.Generate(ctx, in)
@@ -115,6 +127,68 @@ func (s *Server) GenerateVideo(ctx context.Context, req openapi.GenerateVideoReq
 	}
 
 	return openapi.GenerateVideo201JSONResponse(s.videoGenerationOf(ctx, j)), nil
+}
+
+// mediaType is the type a file was given as, else the one its bytes say.
+func mediaType(given *string, data []byte) string {
+	if kind := val(given); kind != "" {
+		return kind
+	}
+
+	return http.DetectContentType(data)
+}
+
+// MakeVideoFinal makes a final from a draft.
+func (s *Server) MakeVideoFinal(ctx context.Context, req openapi.MakeVideoFinalRequestObject,
+) (openapi.MakeVideoFinalResponseObject, error) {
+	if s.videoGen == nil {
+		return nil, errNoVideoGeneration
+	}
+
+	j, err := s.videoGen.Final(ctx, videogen.FinalRequest{
+		DraftID: req.GenerationId, Resolution: string(req.Body.Resolution), By: askedBy(ctx), ChatID: chatOfCaller(ctx),
+	})
+	if err != nil {
+		return nil, videoGenerationError(err)
+	}
+
+	return openapi.MakeVideoFinal201JSONResponse(s.videoGenerationOf(ctx, j)), nil
+}
+
+// CancelVideoGeneration cancels a generation still queued at its provider.
+func (s *Server) CancelVideoGeneration(ctx context.Context, req openapi.CancelVideoGenerationRequestObject,
+) (openapi.CancelVideoGenerationResponseObject, error) {
+	if s.videoGen == nil {
+		return nil, errNoVideoGeneration
+	}
+
+	j, err := s.videoGen.Cancel(ctx, req.GenerationId, s.requestedByName(ctx, askedBy(ctx)))
+	if err != nil {
+		return nil, videoGenerationError(err)
+	}
+
+	return openapi.CancelVideoGeneration200JSONResponse(s.videoGenerationOf(ctx, j)), nil
+}
+
+// ReadVideoGenerationInput serves an input a generation was asked with.
+func (s *Server) ReadVideoGenerationInput(ctx context.Context, req openapi.ReadVideoGenerationInputRequestObject,
+) (openapi.ReadVideoGenerationInputResponseObject, error) {
+	if s.videoGen == nil {
+		return nil, errNoVideoGeneration
+	}
+
+	path, kind, err := s.videoGen.InputFile(ctx, req.GenerationId, req.Position)
+	if err != nil {
+		return nil, videoGenerationError(err)
+	}
+
+	return generatedVideoInput{path: path, kind: kind}, nil
+}
+
+type generatedVideoInput struct{ path, kind string }
+
+func (i generatedVideoInput) VisitReadVideoGenerationInputResponse(w http.ResponseWriter) error {
+	return serveFile(w, i.path, "", i.kind, "")
 }
 
 // GetVideoGeneration answers a generated video.
@@ -198,7 +272,9 @@ func (s *Server) videoGenerationOf(ctx context.Context, j videogen.Job) openapi.
 		Seed: j.Seed, CompletionTokens: j.CompletionTokens, VideoResolution: opt(j.Resolution),
 		VideoRatio: opt(j.Ratio), FileBytes: j.FileBytes, Thumbnail: j.Thumbnail, CreatedAt: j.CreatedAt,
 		UpdatedAt: j.UpdatedAt, FinishedAt: timePtr(j.FinishedAt), Resolution: opt(j.Params.Resolution),
-		Ratio: opt(j.Params.Ratio), Images: make([]openapi.VideoGenerationImage, 0, len(j.Params.Images)),
+		Ratio: opt(j.Params.Ratio), Mode: openapi.VideoMode(j.Params.Mode), Draft: j.Params.Draft,
+		DraftOf: opt(j.Params.DraftOf), ArkModel: opt(j.ArkModel),
+		Inputs: make([]openapi.VideoGenerationInput, 0, len(j.Params.Inputs)),
 	}
 
 	if j.Params.Duration != 0 {
@@ -207,7 +283,7 @@ func (s *Server) videoGenerationOf(ctx context.Context, j videogen.Job) openapi.
 
 	out.RequestedSeed = j.Params.Seed
 
-	if cost, ok := videogen.CapabilitiesOf(j.Model).Cost(cmp.Or(j.Resolution, j.Params.Resolution),
+	if cost, ok := videogen.CapabilitiesOf(cmp.Or(j.ArkModel, j.Model)).Cost(cmp.Or(j.Resolution, j.Params.Resolution),
 		j.CompletionTokens); ok {
 		out.CostUsd = &cost
 	}
@@ -216,10 +292,15 @@ func (s *Server) videoGenerationOf(ctx context.Context, j videogen.Job) openapi.
 		out.VideoSeconds = ptr(j.Duration)
 	}
 
-	for _, img := range j.Params.Images {
-		out.Images = append(out.Images, openapi.VideoGenerationImage{
-			Role: openapi.VideoImageRole(img.Role), MimeType: img.MIME, Bytes: img.Bytes,
-		})
+	for _, in := range j.Params.Inputs {
+		g := openapi.VideoGenerationInput{
+			Role: openapi.VideoInputRole(in.Role), MimeType: in.MIME, Bytes: in.Bytes, Kept: j.Params.Kept,
+		}
+		if in.Seconds > 0 {
+			g.Seconds = ptr(in.Seconds)
+		}
+
+		out.Inputs = append(out.Inputs, g)
 	}
 
 	return out
@@ -377,7 +458,8 @@ func (s *Server) videoProviders(ctx context.Context) (openapi.VideoProviders, er
 		link := openapi.VideoProviderLink{
 			Provider: openapi.VideoProvider(l.Provider), On: l.On, Model: l.Model,
 			DefaultModel: videogen.DefaultModel(l.Provider), Keys: make([]openapi.VideoKey, 0, len(l.Keys)),
-			State: openapi.VideoProviderLinkStateReady, Capabilities: videoCapabilities(l.Model),
+			State:        openapi.VideoProviderLinkStateReady,
+			Capabilities: videoCapabilities(s.videoGen.Capabilities(ctx, l.Model)),
 		}
 
 		switch {
@@ -397,14 +479,31 @@ func (s *Server) videoProviders(ctx context.Context) (openapi.VideoProviders, er
 	return out, nil
 }
 
-// videoCapabilities is what a model takes, as the form shows it (issue #2505, row 2).
-func videoCapabilities(model string) openapi.VideoModelCapabilities {
-	c := videogen.CapabilitiesOf(model)
+// videoCapabilities is what a model takes, as the form shows it (issues #2505, row 2, and #2570, row 1).
+func videoCapabilities(c videogen.Capabilities) openapi.VideoModelCapabilities {
 	out := openapi.VideoModelCapabilities{
 		Name: c.Name, Known: c.Known, MinDuration: c.MinDuration, MaxDuration: c.MaxDuration, Audio: c.Audio,
-		Seed: c.Seed, FirstFrame: c.FirstFrame, Resolutions: make([]openapi.VideoResolution, 0, len(c.Resolutions)),
-		Ratios: make([]openapi.VideoRatio, 0, len(c.Ratios)), Prices: []openapi.VideoPrice{},
+		Seed: c.Seed, AutoDuration: c.Auto, Draft: c.Draft,
+		Resolutions: make([]openapi.VideoResolution, 0, len(c.Resolutions)),
+		Ratios:      make([]openapi.VideoRatio, 0, len(c.Ratios)), Prices: []openapi.VideoPrice{},
 		FrameRatios: make([]openapi.VideoRatio, 0, len(c.FrameRatios)),
+		Modes:       make([]openapi.VideoMode, 0, len(c.Modes)), FinalResolutions: []openapi.VideoResolution{},
+		References: openapi.VideoReferenceLimits{
+			Images: c.References.Images, Videos: c.References.Videos, Audios: c.References.Audios,
+			LongestSeconds: c.References.LongestSeconds, AudioAlone: c.References.AudioAlone,
+		},
+	}
+
+	for _, m := range c.Modes {
+		out.Modes = append(out.Modes, openapi.VideoMode(m))
+	}
+
+	if c.Draft {
+		for _, r := range videogen.FinalResolutions() {
+			if slices.Contains(c.Resolutions, r) {
+				out.FinalResolutions = append(out.FinalResolutions, openapi.VideoResolution(r))
+			}
+		}
 	}
 
 	for _, r := range c.Resolutions {

@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -121,7 +122,8 @@ func MainBot(tb testing.TB, persona Persona) (string, []evalkit.Tool, error) {
 
 	api := agentapi.New(svc, func(context.Context, string, string) (agentapi.Token, error) {
 		return agentapi.Token{AccessToken: "eval", ExpiresAt: time.Now().Add(time.Hour)}, nil
-	}, slog.New(slog.DiscardHandler)).WithWeb(noWeb{}).WithMessaging(noMessaging{}).WithJudge(noJudge{})
+	}, slog.New(slog.DiscardHandler)).WithWeb(noWeb{}).WithMessaging(noMessaging{}).WithJudge(noJudge{}).
+		WithVideoGeneration(noVideo{})
 
 	mux := http.NewServeMux()
 	api.Register(mux)
@@ -238,3 +240,11 @@ func (noMessaging) AccountID(context.Context, string, string) (string, error) { 
 type noJudge struct{}
 
 func (noJudge) Judge(context.Context, serviceproxy.Act) error { return nil }
+
+// noVideo lists generate_video, which a main Bot has where the owner keeps a video provider (issue #2570); a case
+// scripts its answer.
+type noVideo struct{}
+
+func (noVideo) Generate(context.Context, videogen.Request) (videogen.Job, error) {
+	return videogen.Job{}, nil
+}

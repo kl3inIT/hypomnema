@@ -9,7 +9,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,11 +188,11 @@ func TestServeGrowsASessionPastTheCapOfOnePrompt(t *testing.T) {
 		user(big), assistant(first), user(big+"b"))))
 	assert.Equal(t, "OK:s-1", second, "the second 150,000 bytes go on in the session")
 
-	third := serve(t, s, t.Context(), sessionTurn(t, "chat-b", user(big), assistant(first), user(big+"b")))
-	require.Len(t, third, 1)
-	assert.Equal(t, nodeproto.AgyErrContextOverflow, third[0].Error.Kind,
-		"without a session the whole fold is over the cap")
+	// Without a session the whole fold is over the cap: it is sent in parts on a new session (issue #2574).
+	third := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-b", user(big), assistant(first), user(big+"b"))))
+	assert.Equal(t, "OK:s-2", third)
 	assert.Len(t, prompts(t, log)["s-1"], 2)
+	assert.GreaterOrEqual(t, len(prompts(t, log)["s-2"]), 2)
 }
 
 // A worker keeps a bounded number of sessions: past it, the least recently used is closed in agy and forgotten, and
@@ -256,4 +258,61 @@ func TestServeCanceledTurnStillClosesHeldSession(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 
 	assert.Contains(t, readLog(t, log), "close s-1", "a canceled turn keeps the worker and closes the session")
+}
+
+// A turn arriving while the worker's background refill is mid-session/new waits for that refill and uses its
+// prepared session, rather than racing ahead, leaking the refilled session, and opening another.
+func TestServeWaitsForInFlightRefill(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "session-gate")
+	t.Setenv("FAKE_AGY_SESSION_GATE", gate)
+
+	s, log := newTestService(t, "pool")
+
+	first := texts(serve(t, s, t.Context(), sessionTurn(t, "chat-a", user("first"))))
+	require.Equal(t, "OK:s-1", first)
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(readLog(t, log), "session/new s-2")
+	}, 3*time.Second, 5*time.Millisecond, "background refill started session/new")
+
+	inAcquire := make(chan struct{})
+	var markAcquire sync.Once
+
+	s.pool.mu.Lock()
+	origNow := s.pool.now
+	s.pool.now = func() time.Time {
+		markAcquire.Do(func() { close(inAcquire) })
+
+		return origNow()
+	}
+	s.pool.mu.Unlock()
+
+	req := sessionTurn(t, "chat-b", user("second"))
+	done := make(chan []nodeproto.AgyEvent, 1)
+	errCh := make(chan error, 1)
+
+	go func() {
+		var events []nodeproto.AgyEvent
+
+		errCh <- s.Serve(t.Context(), req, func(ev nodeproto.AgyEvent) error {
+			events = append(events, ev)
+
+			return nil
+		})
+		done <- events
+	}()
+
+	select {
+	case <-inAcquire:
+	case <-time.After(3 * time.Second):
+		t.Fatal("second turn did not reach Pool.acquire")
+	}
+
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+
+	second := texts(waitTurn(t, done))
+	require.NoError(t, <-errCh)
+	assert.Equal(t, "OK:s-2", second)
+	assert.NotContains(t, readLog(t, log), "session/new s-3",
+		"the next turn must wait for the in-flight refill instead of opening a third session")
 }

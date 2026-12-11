@@ -15,7 +15,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `*`), optional expiry, and limits (`key_limits.go`, `key_routing.go`). Undeclared model names are refused. A
   Dispatch's key covers every gateway model (`*`, issue #2400), as a chat's key does when the Bot names none; the
   worker's runtime still starts with the Dispatch's own model, and each request's usage is recorded under the Dispatch
-  with the model actually called. Offline benchmark keys (`AddBenchmarkKey`) remain explicit-only.
+  with the model actually called. Every Dispatch gets its key, whatever its runtime: a native agy worker, which signs
+  in to Google itself, too (issue #2557). The node puts it in every worker's environment as `HYPOMNEMA_GATEWAY_URL`
+  and `HYPOMNEMA_GATEWAY_KEY` (`runner.GatewayEnv`), for evals and scripts; agy's own CLI gets no model key.
+  Offline benchmark keys (`AddBenchmarkKey`) remain explicit-only.
 
 ## Routing, adapters, and translation
 
@@ -53,6 +56,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`subscription.keepExhaustedRest`), so the scheduler and `accounts list` show what the page and the gateway use.
   A fresh reading with every window below 100 % ends a `usage_limit` rest by itself, with the effects of "Use again
   now" (#1438, `subscription.afterReading`). The reading made after a refusal (`RefreshLimits`) ends none.
+- **A warm Claude conversation stays on its account** (issue #2547). Its account leaves it only on a refusal or a
+  used-up window; the reserve steers only new conversations (`subscription/rank.go`; other runtimes keep omp's
+  reserve eviction). Its pin, by session and by the digest of its newest prefix, is stored in `subscription_pins`
+  (`subscription/pins.go`), so a restart, or a resumed Bot chat under a new pi key, finds the account by session or
+  by prefix (`modelgateway/prefix.go`). Each choice logs `subscription.account_chosen` with its reason.
 - **A banned Antigravity account is off** (issue #2401). agy's policy failure takes the one account off
   (`account_refused`) with agy's own words, as a typed `TOS_VIOLATION` does (#1841); only an account that cannot be
   taken off rests a day.
@@ -66,6 +74,10 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   (`forUpstream`). The caller's `anthropic-beta` lines (all of them) and `thinking.block_binding` are forwarded;
   Claude's `input_transformations` come back on the stream's finish frame, which every caller gets, and on the whole
   completion.
+- **Opting out of Claude's automatic cache breakpoints** (issue #2551, `claude/cache.go`). A chat request carrying
+  OpenRouter's `prompt_cache_options: {"mode": "explicit"}` (used by `deploy/coordinator/pi-compaction.mts` for one-off
+  compaction summaries) skips the gateway's automatic 1-hour breakpoints while keeping any client-placed marks;
+  `forUpstream` strips the field before forwarding to other OpenAI-compatible vendors.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
@@ -75,16 +87,28 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Context-window vs rate-limit errors.** `internal/shared/contextwindow` and `context_guard.go` detect prompt-too-long
   errors consistently across gateway adapters and node runtimes so callers compact or fail fast instead of burning
   fallback targets or retries.
-- **agy's prompt cap.** `agy` keeps only the head of a prompt past about 192,000 bytes and says nothing. The node
-  refuses a longer folded prompt as `context_overflow` (`internal/node/agy` `checkPromptSize`, counting the longer of
-  the folds with and without images), and a model served through `agy` reports `AgyContextWindow` as its window, also
-  when nothing else gives it one (`attributes.go`), so clients compact before the cap (issue #2277).
-- **One agy session per conversation.** The cap is on one prompt, not on a session. A node keeps the agy session of
-  each conversation (`AgyRequest.Session`, the gateway's `chatSession`) on the account's warm worker and sends it only
-  the messages after those it holds (`internal/node/agy/session.go`). A history it did not see (compacted, edited), or
-  a session that ended with its worker, is a full fold on a new session, under the cap. The gateway keeps a
-  conversation on one account and sends its turns back to the node that served it last (`agyState.order`).
-- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
+- **agy's prompt cap is on one prompt.** `agy` keeps only the head of one prompt past about 192,000 bytes and says
+  nothing (`agyPromptWhole` in `internal/node/agy/turn.go`, measured, issue #2277). A session takes many prompts each
+  under it, so a folded prompt longer than `agyPromptLimit` is **sent in parts on one session** (issue #2574,
+  `segment.go`, from soyelmismo/hermes-antigravity-subscription `prompt.py`): cut on message boundaries, a message
+  longer than a part cut at line boundaries with continuation markers; parts `1..N-1` ask for a bare `ACK`, which the
+  node reads and drops, and part `N` is the turn, so only its answer and usage reach the client. A prompt of more
+  than `maxSegments` (12) parts is `context_overflow`, as is one agy reports as too long, and the client compacts.
+  The size is counted on the longer of the folds with and without images (`checkPromptSize`).
+- **One agy session per conversation, resumed after its worker.** A node keeps the agy session of each conversation
+  (`AgyRequest.Session`, the gateway's `chatSession`) on the account's warm worker and sends it only the messages
+  after those it holds (`internal/node/agy/session.go`). It also writes each held session (id, model, tool-set digest,
+  digests of the messages it holds, its last reply) to `hypomnema-agy-sessions.json` in the account's home, at most
+  64 in all and 3 per conversation, for 6 hours (`resume.go`, from `session_registry.py`). A worker that ends (idle,
+  a refreshed token, the node's restart) is followed by one that resumes the conversation's session, with
+  `session/resume` where agy declares it, else `session/load` with its replay dropped (as `internal/node/acp`), and
+  sends only the new messages. A resume that fails, names another session, or finds a history that was compacted or
+  edited is a full fold on a new session, in parts when it is long. The gateway keeps a conversation on one account
+  and sends its turns back to the node that served it last (`agyState.order`).
+- **A model served through agy reports its real window.** Capped at `MaxContextWindow`, as every model is, and for a
+  model that is not Gemini at `AgyClaudeContextWindow` (239,000), under agy's own checkpoint summary at 239,616
+  tokens (`attributes.go`, issue #2574; soyelmismo/hermes-antigravity-subscription `README.md:58-60`). This replaced
+  the 63,000 of #2277.- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream
   failures so an aborted client request does not trip circuit breakers or cool a healthy account.
@@ -140,3 +164,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Thinking Claude dropped (issue #2528).** `gateway_usage.thinking_dropped` (nullable, no backfill) counts the
   `thinking_dropped` entries of a Claude chat answer's `input_transformations`: 0 when Claude read the whole history,
   NULL when the answer named none (another vendor, the Messages route).
+- **Claude chat prefix divergence (issue #2549).** `claudePrefixes` (`claude_prefix.go`) keeps only per-message SHA-256
+  hashes (never text, with `cache_control` stripped) for each `(key_id, account_id)` for an hour (matching Claude's warm
+  window). `gateway_usage.prefix_diverged_at` (nullable, no backfill) records the 0-based index of the first message
+  whose hash differed from the previous Claude chat request on the same key and account within the hour (NULL when
+  there was no prior request or the shared prefix was identical); `gateway_usage.prompt_messages` records the request's
+  message count.

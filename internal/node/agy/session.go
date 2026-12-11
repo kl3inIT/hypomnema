@@ -21,9 +21,11 @@ import (
 // and gemini-4-neon-low, one session was sent five prompts of 150,000 bytes (about 62,000 tokens each), then a short
 // one that read 307,692 cached prompt tokens and recalled a code from the end of each, the first included.
 //
-// Here the sessions live on the account's one warm worker, so they end with it (idle, a refreshed token, another tool
-// set, a fault, the node's restart) and the next turn is a full send; the Hermes plugin resumes a reaped worker's
-// conversation with --conversation and keeps snapshots on disk, which is left out.
+// The sessions live on the account's one warm worker and are written to the account's home (resume.go, issue #2574):
+// when the worker ends (idle, a refreshed token, the node's restart) the next worker resumes the conversation's agy
+// session and sends only the messages after it, and a session it cannot resume is a full send on a new one. The Hermes
+// plugin does this with --conversation and snapshots on disk (session_registry.py); the ACP plugins with
+// session/resume (hermes-antigravity-acp client.py) and session/load (oh-my-pi host.ts).
 
 // maxHeldSessions bounds the sessions a worker keeps; the least recently used is closed past it (the Hermes plugin's
 // session_registry.py keeps 64 snapshots in all; a worker here is one account's).
@@ -41,6 +43,8 @@ type sessionState struct {
 	seen     []string
 	reply    emittedReply
 	lastUsed time.Time
+	// tools is the digest of the tool set of the worker that opened the session, which agy fixes for a process.
+	tools string
 }
 
 // emittedReply is what a session answered: its text, or the ids of the tool calls it ended with.
@@ -154,6 +158,11 @@ func (s *sessionState) matches(conversation, model string, messages []string) (i
 // continuation is the worker's session for a turn of conversation and the index of the first message to send it,
 // or nil and 0 when no session holds the earlier messages. The caller holds the lease or Pool.mu.
 func (e *poolEntry) continuation(conversation, model string, messages []ChatMessage) (*sessionState, int) {
+	return bestSession(e.sessions, conversation, model, messages)
+}
+
+// bestSession is the one of sessions that holds the most of messages, and the index of the first message to send it.
+func bestSession(sessions []*sessionState, conversation, model string, messages []ChatMessage) (*sessionState, int) {
 	if conversation == "" {
 		return nil, 0
 	}
@@ -165,7 +174,7 @@ func (e *poolEntry) continuation(conversation, model string, messages []ChatMess
 		from int
 	)
 
-	for _, s := range e.sessions {
+	for _, s := range sessions {
 		if n, ok := s.matches(conversation, model, sums); ok && (best == nil || n > from) {
 			best, from = s, n
 		}
@@ -188,20 +197,35 @@ func (e *poolEntry) continuation(conversation, model string, messages []ChatMess
 }
 
 // hold keeps the session a turn ran on: held, updated, when the turn went on in it, or a new one, the least
-// recently used closed past maxHeldSessions. The caller holds the lease.
+// recently used closed past maxHeldSessions. The caller holds the lease. The sessions are written to the account's
+// home, for a worker that comes after this one (resume.go).
 func (e *poolEntry) hold(ctx context.Context, held *sessionState, state sessionState, now time.Time) {
 	state.lastUsed = now
+	state.tools = e.toolsKey
 
 	if held != nil {
 		*held = state
-
-		return
+	} else {
+		e.sessions = append(e.sessions, &state)
+		e.trim(ctx, state.id)
 	}
 
-	e.sessions = append(e.sessions, &state)
+	e.saveStored()
+}
 
+// trim closes the least recently used sessions past maxHeldSessions, never the one of keep.
+func (e *poolEntry) trim(ctx context.Context, keep string) {
 	for len(e.sessions) > maxHeldSessions {
-		oldest := slices.MinFunc(e.sessions, func(a, b *sessionState) int { return a.lastUsed.Compare(b.lastUsed) })
+		oldest := slices.MinFunc(e.sessions, func(a, b *sessionState) int {
+			switch {
+			case a.id == keep:
+				return 1
+			case b.id == keep:
+				return -1
+			}
+
+			return a.lastUsed.Compare(b.lastUsed)
+		})
 		e.forget(ctx, oldest.id)
 	}
 }
@@ -210,11 +234,15 @@ func (e *poolEntry) hold(ctx context.Context, held *sessionState, state sessionS
 // without session/close answers an error, which changes nothing. The caller holds the lease.
 func (e *poolEntry) forget(ctx context.Context, sid string) {
 	i := slices.IndexFunc(e.sessions, func(s *sessionState) bool { return s.id == sid })
+	if i >= 0 {
+		e.sessions = slices.Delete(e.sessions, i, i+1)
+	}
+
+	e.dropStored(sid)
+
 	if i < 0 {
 		return
 	}
-
-	e.sessions = slices.Delete(e.sessions, i, i+1)
 
 	if e.client == nil || !e.client.alive() {
 		return

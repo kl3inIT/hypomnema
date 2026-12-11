@@ -430,60 +430,9 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 		return true, nil
 	}
 
-	type reviewRound struct {
-		verdict string
-		at      int64
-	}
-
-	rounds := make(map[string]reviewRound, len(verdicts))
-
-	// ListReviewVerdicts is newest first (created_at DESC, task_id DESC), so the first non-blocked entry for a Task
-	// is its newest verdict.
-	for _, v := range verdicts {
-		if v.Verdict == "blocked" {
-			continue
-		}
-
-		if _, seen := rounds[v.TaskID]; !seen {
-			rounds[v.TaskID] = reviewRound{verdict: v.Verdict, at: v.CreatedAt}
-		}
-	}
-
-	for _, t := range reviewers {
-		if t.Status != string(TaskSucceeded) {
-			continue
-		}
-
-		if _, seen := rounds[t.ID]; seen {
-			continue
-		}
-
-		rep, err := reviewReport(ctx, q, t, t.Result.String)
-		if err != nil {
-			return false, err
-		}
-
-		if !strings.EqualFold(rep.PullRequest, pr) {
-			continue
-		}
-
-		verdict := rep.Verdict
-		if verdict == "unknown" {
-			if word := reviewWord(t.Result.String, "Verdict"); word == "correct" || word == "incorrect" {
-				verdict = word
-			}
-		}
-
-		if verdict == "unknown" {
-			continue
-		}
-
-		at := t.FinishedAt.Int64
-		if !t.FinishedAt.Valid {
-			at = t.UpdatedAt
-		}
-
-		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
+	rounds, err := completedReviewRounds(ctx, q, pr, verdicts, reviewers)
+	if err != nil {
+		return false, err
 	}
 
 	if len(rounds) < maxReviewRounds {
@@ -491,13 +440,13 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 	}
 
 	var (
-		newestID string
-		newest   reviewRound
+		newestKey string
+		newest    reviewRound
 	)
 
-	for id, r := range rounds {
-		if newestID == "" || r.at > newest.at || (r.at == newest.at && id > newestID) {
-			newestID, newest = id, r
+	for key, r := range rounds {
+		if newestKey == "" || r.at > newest.at || (r.at == newest.at && key > newestKey) {
+			newestKey, newest = key, r
 		}
 	}
 

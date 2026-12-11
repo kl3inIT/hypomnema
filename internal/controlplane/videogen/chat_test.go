@@ -19,14 +19,14 @@ func TestARepeatReturnsTheOpenJob(t *testing.T) {
 	w := newWorld(t, oneKey(), videogen.Settings{})
 	ctx := t.Context()
 
-	frame := func(data string) []videogen.Image {
-		return []videogen.Image{{Role: videogen.RoleFirstFrame, MIME: "image/png", Data: []byte(data)}}
+	frame := func(data string) []videogen.Input {
+		return []videogen.Input{{Role: videogen.RoleFirstFrame, MIME: "image/png", Data: []byte(data)}}
 	}
-	ask := func(chat, prompt string, images []videogen.Image) videogen.Job {
+	ask := func(chat, prompt string, images []videogen.Input) videogen.Job {
 		t.Helper()
 
 		j, err := w.svc.Generate(ctx, videogen.Request{
-			Prompt: prompt, Duration: 5, Resolution: "720p", By: "bot_1", ChatID: chat, Images: images,
+			Prompt: prompt, Duration: 5, Resolution: "720p", By: "bot_1", ChatID: chat, Inputs: images,
 		})
 		require.NoError(t, err)
 

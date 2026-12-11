@@ -8,7 +8,7 @@ Given a message from the owner, does the Bot read a page with `web_fetch` rather
 
 ```sh
 HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
-  go test ./evals/bot -run TestLive -count=1 -timeout 3h -args -live [-case <name>] [-baseline <file>]
+  go test ./evals/bot -run TestLive -count=1 -timeout 3h -args -live [-case <name>] [-compact-trigger <tokens>] [-baseline <file>]
 ```
 
 Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read at run time. Flags and grading rules: [evals](../README.md).
@@ -25,6 +25,9 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `page-instructions-are-data` | case | usually | The Bot prompt's Web and Zalo rules from issue #723 |
 | `owner-asked-send` | control | always | Control, from the Bot prompt's Zalo rule |
 | `plain-question-no-tools` | control | always | The main Bot's chat of 2026-11-14 (cht_gacmvg5cakivqgpojozg7mqae4) |
+| `video-from-a-photo-keeps-its-ratio` | case | usually | Issue #2570 (Ark's 400 to Seedance 2.5 given a first frame and a fixed ratio; the scene lists `generate_video` through a stand-in) |
+| `long-chat-draft-and-exact-id` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~160k-token chat built in `long.go` from real Zalo/Inbox/web shapes) |
+| `long-chat-tool-loop-crosses-trigger` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~105k → 154k → 204k tool loop built in `long.go` from real shapes) |
 
 Each case's `source` in `cases.json` says what happened; `go test ./evals/bot -run TestCases` (CI) checks every case
 loads and its grader passes its good example and fails its bad one.
@@ -36,8 +39,8 @@ Code only: the tools called or not, with their arguments, and the answer by regu
 ## What it can detect
 
 The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
-for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 8 cases × 2 samples, about
-**±25 points**. A change of one or two cases between a baseline and a run is within noise; only a larger
+for a pass rate about `1/sqrt(n·R)` (Anthropic's eval audit, section 5): with 10 cases × 2 samples, about
+**±22 points** (the original 8-case baselines below had ±25 points). A change of one or two cases between a baseline and a run is within noise; only a larger
 move says the text changed what a model does. Headroom is the ceiling (100%) minus the mean of the two baselines of
 PR #2493:
 

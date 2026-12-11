@@ -161,6 +161,20 @@ func (s *Service) ChatIdleState(ctx context.Context, chatID string) (ChatIdleSta
 		st.HasLastTurn = true
 		st.LastTurnAt = row.LastTurnAt.Int64
 		st.Idle = s.clock.Now().Sub(time.UnixMilli(row.LastTurnAt.Int64))
+	} else {
+		at, err := s.read().LastChatReplyAt(ctx, chatID)
+		if err != nil {
+			return ChatIdleState{}, fmt.Errorf("reading last reply of chat %s: %w", chatID, err)
+		}
+
+		if at > 0 {
+			// A chat that has not settled a turn since last_turn_at was added has no stamp, but pi's last reply is
+			// when its prompt cache was last warmed; without it the chat's first wake after the upgrade is never
+			// compacted (issue #2550).
+			st.HasLastTurn = true
+			st.LastTurnAt = at
+			st.Idle = s.clock.Now().Sub(time.UnixMilli(at))
+		}
 	}
 
 	if row.ContextTokens.Valid {

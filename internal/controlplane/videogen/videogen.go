@@ -57,28 +57,67 @@ const (
 	Failed    = "failed"
 )
 
-// The roles a reference image plays (Ark's content[].role; Hermes' video_generation_tool).
+// The roles an input plays (Ark's content[].role; BeyondPilot#1156, SeedanceInputRole.java).
 const (
-	RoleFirstFrame = "first_frame"
-	RoleLastFrame  = "last_frame"
-	RoleReference  = "reference_image"
+	RoleFirstFrame     = "first_frame"
+	RoleLastFrame      = "last_frame"
+	RoleReferenceImage = "reference_image"
+	RoleReferenceVideo = "reference_video"
+	RoleReferenceAudio = "reference_audio"
 )
 
-// Roles are the roles a reference image may play.
-func Roles() []string { return []string{RoleFirstFrame, RoleLastFrame, RoleReference} }
+// Roles are the roles an input may play.
+func Roles() []string {
+	return []string{RoleFirstFrame, RoleLastFrame, RoleReferenceImage, RoleReferenceVideo, RoleReferenceAudio}
+}
+
+// reference says an input is a reference, sent as an address Ark fetches rather than inline: Ark takes a video only
+// so ("视频 URL、素材 ID"), and many inline images timed out (probe row 17; BeyondPilot#1156, design decision 3).
+func reference(role string) bool {
+	return role == RoleReferenceImage || role == RoleReferenceVideo || role == RoleReferenceAudio
+}
+
+// The media types each kind of input is taken in (BeyondPilot#1156, SeedanceInputRole.mediaTypes), by Ark's
+// "jpeg、png、webp…", "mp4、mov" and "wav、mp3".
+var (
+	imageTypes = []string{"image/png", "image/jpeg", "image/webp"}
+	videoTypes = []string{"video/mp4", "video/quicktime"}
+	audioTypes = []string{"audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg"}
+)
+
+// typesOf are the media types of a role and the most bytes one input of it takes.
+func typesOf(role string) ([]string, int) {
+	switch role {
+	case RoleReferenceVideo:
+		return videoTypes, MaxVideoBytes
+	case RoleReferenceAudio:
+		return audioTypes, MaxAudioBytes
+	}
+
+	return imageTypes, MaxImageBytes
+}
 
 // Limits.
 const (
 	// MaxPrompt bounds a prompt.
 	MaxPrompt = 4000
-	// MinDuration and MaxDuration bound the seconds asked for (openclaw's byteplus provider, :28-29, 2 to 12; Ark
-	// takes -1 for the model's choice, which is left out).
+	// MinDuration and MaxDuration bound the seconds asked for of any model, the shortest of Seedance 1.0 to the
+	// longest of 2.5 (capabilities.go); AutoDuration, -1, is the model's choice.
 	MinDuration = 2
-	MaxDuration = 12
-	// MaxImages bounds the reference images (Ark takes up to 9 reference images).
-	MaxImages = 9
-	// MaxImageBytes bounds one reference image, as opencode's image tool bounds its input.
-	MaxImageBytes = 10 << 20
+	MaxDuration = 30
+	// MaxInputs bounds the inputs: Seedance 2.5's 30 images, 10 videos and 10 sounds.
+	MaxInputs = 50
+	// MaxImageBytes bounds an image: Ark takes one under 30 MB and a body of 64 MB, so two frames of 20 MB, sent
+	// inline, are 54 MB in Base64 (BeyondPilot#1156, design decision 2). MaxVideoBytes and MaxAudioBytes are Ark's
+	// "单个视频不超过 200 MB" and "单段音频不超过 15 MB".
+	MaxImageBytes = 20 << 20
+	MaxVideoBytes = 200 << 20
+	MaxAudioBytes = 15 << 20
+	// MaxInputsBytes bounds the inputs of one request together, which arrive in one JSON body: ours, as a 30 s
+	// 1080p reference video is tens of megabytes.
+	MaxInputsBytes = 256 << 20
+	// draftLife is how long Ark keeps a draft a final is made from ("有效期为 14 天").
+	draftLife = 14 * 24 * time.Hour
 	// MaxModel bounds a model's name or endpoint id.
 	MaxModel = 100
 	// MaxSeed bounds a seed: Ark takes 0 to 2^31-1, and -1 for a random one, which is a request without a seed
@@ -97,7 +136,7 @@ const (
 // Resolutions and Ratios are what Ark takes (bifrost core/providers/byteplus/types.go:105-106; litellm
 // volcengine/videos/transformation.py _RATIO_SET).
 var (
-	Resolutions = []string{"480p", "720p", "1080p"}
+	Resolutions = []string{"480p", "720p", "1080p", "4k"}
 	Ratios      = []string{"16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"}
 )
 
@@ -111,6 +150,9 @@ var (
 	ErrFailed = errors.New("the video provider refused the request")
 	// ErrNotReady is a file asked for before the video is done.
 	ErrNotReady = errors.New("the video is not done")
+	// ErrRunning is a cancel of a task Ark runs already: it deletes one only while queued (probe row 18, 409
+	// InvalidAction.RunningTaskDeletion).
+	ErrRunning = errors.New("the video is being made and can no longer be canceled")
 )
 
 // Settings are what the owner set for the video providers.
@@ -152,11 +194,13 @@ func CheckModel(model string) error {
 	return nil
 }
 
-// Image is a reference image.
-type Image struct {
+// Input is a file a video is made from: a frame, or a reference image, video or sound.
+type Input struct {
 	Role string
 	MIME string
 	Data []byte
+	// Seconds is a video's or a sound's length as the caller read it; 0: not given, and Ark checks it.
+	Seconds float64
 }
 
 // Request asks for a video.
@@ -164,35 +208,47 @@ type Request struct {
 	Prompt string
 	// Provider, when set, is the only provider asked.
 	Provider string
-	// Duration is the seconds asked for; 0: the model's default.
+	// Mode is what the video starts from (Modes); empty: read from the inputs' roles.
+	Mode string
+	// Duration is the seconds asked for; 0: the model's default; AutoDuration: the model's choice.
 	Duration   int
 	Resolution string
 	Ratio      string
 	// Audio asks for a sound track; nil: the model's default.
 	Audio *bool
 	// Seed makes the same request make the same video; nil: a random one.
-	Seed   *int64
-	Images []Image
+	Seed *int64
+	// Draft asks for a 480p draft a final is made from.
+	Draft  bool
+	Inputs []Input
 	// By is who asks: "owner", or a Bot's id; ChatID the chat that asks, empty for none.
 	By     string
 	ChatID string
 }
 
-// Params are a request's parameters as the row keeps them: the images by their role and size, never their bytes.
+// Params are a request's parameters as the row keeps them: the inputs by their role and size; their files are kept
+// beside the video (inputs/<position>) when Kept says so, which a request before issue #2570 has not.
 type Params struct {
+	Mode       string       `json:"mode,omitempty"`
 	Duration   int          `json:"duration,omitempty"`
 	Resolution string       `json:"resolution,omitempty"`
 	Ratio      string       `json:"ratio,omitempty"`
 	Audio      *bool        `json:"audio,omitempty"`
 	Seed       *int64       `json:"seed,omitempty"`
-	Images     []ImageParam `json:"images,omitempty"`
+	Draft      bool         `json:"draft,omitempty"`
+	DraftOf    string       `json:"draft_of,omitempty"`
+	Inputs     []InputParam `json:"inputs,omitempty"`
+	Kept       bool         `json:"kept,omitempty"`
+	// Images are the inputs of a request before issue #2570, read into Inputs.
+	Images []InputParam `json:"images,omitempty"`
 }
 
-// ImageParam is a reference image as the row keeps it.
-type ImageParam struct {
-	Role  string `json:"role"`
-	MIME  string `json:"mime"`
-	Bytes int    `json:"bytes"`
+// InputParam is an input as the row keeps it.
+type InputParam struct {
+	Role    string  `json:"role"`
+	MIME    string  `json:"mime"`
+	Bytes   int     `json:"bytes"`
+	Seconds float64 `json:"seconds,omitempty"`
 }
 
 // Job is a request and what came of it.
@@ -223,8 +279,12 @@ type Job struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	FinishedAt       time.Time
+	// ArkModel is the model Ark named on the task.
+	ArkModel string
 	// Repeat says Generate answered with an open job of the same chat that asks for the same, rather than a new one.
 	Repeat bool
+
+	keyName string
 }
 
 // Done says whether the job has ended.
@@ -266,6 +326,9 @@ type Config struct {
 	Thumbnail func(ctx context.Context, tools ffmpeg.Tools, video, out string) error
 	// ArkURL is Ark's API; empty: Beijing's.
 	ArkURL string
+	// PublicURL is the control plane's https address, where Ark fetches reference media (MediaPath); empty: none,
+	// and reference media are refused.
+	PublicURL string
 	// PollEvery is how often the open tasks are asked; zero: every 10 seconds.
 	PollEvery time.Duration
 	// MaxPollFailures is how many polls may fail in a row before the job fails; zero: 20.
@@ -364,12 +427,13 @@ func (s *Service) settings(ctx context.Context) (Settings, error) {
 	return set, nil
 }
 
-// check checks a request without asking anyone.
+// check checks a request without asking anyone, and sets its mode.
 func check(req Request) (Request, error) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Provider = strings.ToLower(strings.TrimSpace(req.Provider))
 	req.Resolution = strings.ToLower(strings.TrimSpace(req.Resolution))
 	req.Ratio = strings.TrimSpace(req.Ratio)
+	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
 
 	switch {
 	case req.Prompt == "":
@@ -378,32 +442,126 @@ func check(req Request) (Request, error) {
 		return req, fmt.Errorf("%w: a prompt is at most %d characters", ErrInvalid, MaxPrompt)
 	case req.Provider != "" && !slices.Contains(Providers(), req.Provider):
 		return req, fmt.Errorf("%w: the provider is one of %s", ErrInvalid, strings.Join(Providers(), ", "))
-	case req.Duration != 0 && (req.Duration < MinDuration || req.Duration > MaxDuration):
-		return req, fmt.Errorf("%w: the duration is %d to %d seconds", ErrInvalid, MinDuration, MaxDuration)
+	case req.Duration != 0 && req.Duration != AutoDuration && (req.Duration < MinDuration || req.Duration > MaxDuration):
+		return req, refused(RefusedDuration, "a duration is %d to %d seconds, or %d for the model's choice, not %d",
+			MinDuration, MaxDuration, AutoDuration, req.Duration)
 	case req.Resolution != "" && !slices.Contains(Resolutions, req.Resolution):
 		return req, fmt.Errorf("%w: the resolution is %s", ErrInvalid, strings.Join(Resolutions, ", "))
 	case req.Ratio != "" && !slices.Contains(Ratios, req.Ratio):
 		return req, fmt.Errorf("%w: the ratio is %s", ErrInvalid, strings.Join(Ratios, ", "))
 	case req.Seed != nil && (*req.Seed < 0 || *req.Seed > MaxSeed):
 		return req, fmt.Errorf("%w: a seed is 0 to %d; leave it out for a random one", ErrInvalid, MaxSeed)
-	case len(req.Images) > MaxImages:
-		return req, fmt.Errorf("%w: at most %d reference images", ErrInvalid, MaxImages)
+	case len(req.Inputs) > MaxInputs:
+		return req, fmt.Errorf("%w: at most %d inputs", ErrInvalid, MaxInputs)
 	case req.By == "":
 		return req, fmt.Errorf("%w: a request needs who asks", ErrInvalid)
 	}
 
-	for i, img := range req.Images {
+	total := 0
+
+	for i := range req.Inputs {
+		in := &req.Inputs[i]
+		in.MIME = strings.ToLower(strings.TrimSpace(strings.Split(in.MIME, ";")[0]))
+		types, most := typesOf(in.Role)
+
 		switch {
-		case !slices.Contains(Roles(), img.Role):
-			return req, fmt.Errorf("%w: image %d: the role is %s", ErrInvalid, i+1, strings.Join(Roles(), ", "))
-		case len(img.Data) == 0 || len(img.Data) > MaxImageBytes:
-			return req, fmt.Errorf("%w: image %d: an image is 1 byte to %d MB", ErrInvalid, i+1, MaxImageBytes>>20)
-		case !strings.HasPrefix(img.MIME, "image/"):
-			return req, fmt.Errorf("%w: image %d is %q, not an image", ErrInvalid, i+1, img.MIME)
+		case !slices.Contains(Roles(), in.Role):
+			return req, fmt.Errorf("%w: input %d: the role is %s", ErrInvalid, i+1, strings.Join(Roles(), ", "))
+		case len(in.Data) == 0:
+			return req, fmt.Errorf("%w: input %d is empty", ErrInvalid, i+1)
+		case !slices.Contains(types, in.MIME):
+			return req, refused(RefusedInputType, "input %d, a %s, is %q", i+1, in.Role, in.MIME)
+		case len(in.Data) > most:
+			return req, refused(RefusedInputTooLarge, "input %d, a %s, is %s; up to %s", i+1, in.Role,
+				megabytes(len(in.Data)), megabytes(most))
+		case in.Seconds < 0 || (in.Seconds > 0 && in.Role != RoleReferenceVideo && in.Role != RoleReferenceAudio):
+			return req, fmt.Errorf("%w: input %d: only a video or a sound has seconds, more than 0", ErrInvalid, i+1)
+		}
+
+		total += len(in.Data)
+	}
+
+	if total > MaxInputsBytes {
+		return req, refused(RefusedInputTooLarge, "the inputs are %s together; up to %s", megabytes(total),
+			megabytes(MaxInputsBytes))
+	}
+
+	mode, err := modeOf(req.Mode, req.Inputs)
+	req.Mode = mode
+
+	return req, err
+}
+
+func megabytes(n int) string { return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MB" }
+
+// modeOf checks that the inputs fit the mode, read from their roles when none is asked: no input is text, a frame
+// a first-frame mode, a reference the references mode. An input of another mode is refused, never dropped (probe
+// row 7: a first frame with a reference image, 400).
+func modeOf(mode string, inputs []Input) (string, error) {
+	count := map[string]int{}
+	for _, in := range inputs {
+		count[in.Role]++
+	}
+
+	if mode == "" {
+		mode = inferMode(count)
+	}
+
+	if !slices.Contains(Modes(), mode) {
+		return mode, fmt.Errorf("%w: the mode is %s", ErrInvalid, strings.Join(Modes(), ", "))
+	}
+
+	for i, in := range inputs {
+		if !slices.Contains(ModeRoles(mode), in.Role) {
+			return mode, refused(RefusedModeInputs, "the %s mode takes no %s (input %d)", mode, in.Role, i+1)
 		}
 	}
 
-	return req, nil
+	switch {
+	case mode == ModeFirstFrame && count[RoleFirstFrame] != 1:
+		return mode, refused(RefusedModeInputs, "a first frame is one image, not %d", count[RoleFirstFrame])
+	case mode == ModeFirstLastFrame && (count[RoleFirstFrame] != 1 || count[RoleLastFrame] != 1):
+		return mode, refused(RefusedModeInputs, "first and last frame are one first_frame and one last_frame, not %d "+
+			"and %d", count[RoleFirstFrame], count[RoleLastFrame])
+	case mode == ModeReferences && len(inputs) == 0:
+		return mode, refused(RefusedModeInputs, "the references mode takes at least one image, video or sound")
+	}
+
+	return mode, nil
+}
+
+// inferMode is the mode the inputs' roles say.
+func inferMode(count map[string]int) string {
+	switch {
+	case count[RoleLastFrame] > 0:
+		return ModeFirstLastFrame
+	case count[RoleFirstFrame] > 0:
+		return ModeFirstFrame
+	case count[RoleReferenceImage]+count[RoleReferenceVideo]+count[RoleReferenceAudio] > 0:
+		return ModeReferences
+	}
+
+	return ModeText
+}
+
+// Capabilities are what a model takes; for one the table does not know, an endpoint id above all, those of the
+// model Ark last named on its tasks (BeyondPilot#1156, design decision 4), once it has named one.
+func (s *Service) Capabilities(ctx context.Context, model string) Capabilities {
+	c := CapabilitiesOf(model)
+	if c.Known {
+		return c
+	}
+
+	learned, err := store.New(s.db).LearnedArkModel(ctx, model)
+	if err != nil {
+		return c
+	}
+
+	if l := CapabilitiesOf(learned); l.Known {
+		return l
+	}
+
+	return c
 }
 
 // Generate sends a request to the first provider in the owner's order that is on, with its keys least recently used
@@ -459,42 +617,71 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 	}
 
 	model := set.Model(provider)
-	if err := CapabilitiesOf(model).refuse(model, req); err != nil {
+	if err := s.Capabilities(ctx, model).refuse(model, req); err != nil {
 		return Job{}, err
 	}
 
-	keyID, _ := s.keyOf(ctx, req.ChatID)
+	if req.Draft && req.Resolution == "" {
+		req.Resolution = DraftResolution
+	}
+
+	id := platform.NewID("vgen")
+
+	addresses, err := s.keepInputs(ctx, id, req.Inputs)
+	if err != nil {
+		return Job{}, err
+	}
+
+	params := Params{
+		Mode: req.Mode, Duration: req.Duration, Resolution: req.Resolution, Ratio: req.Ratio, Audio: req.Audio,
+		Seed: req.Seed, Draft: req.Draft, Kept: len(req.Inputs) > 0,
+	}
+	for _, in := range req.Inputs {
+		params.Inputs = append(params.Inputs, InputParam{
+			Role: in.Role, MIME: in.MIME, Bytes: len(in.Data), Seconds: in.Seconds,
+		})
+	}
+
+	return s.ask(ctx, asked{
+		id: id, provider: provider, model: model, prompt: req.Prompt, params: params, hash: hash, by: req.By,
+		chatID: req.ChatID, keys: keys[provider], body: createBody(model, req, addresses),
+	})
+}
+
+// asked is a request ready to be sent.
+type asked struct {
+	id, provider, model, prompt, hash, by, chatID string
+	params                                        Params
+	keys                                          []Key
+	body                                          arkCreate
+}
+
+// ask sends a request and keeps its job; on a refusal its kept inputs are dropped and its ledger row written.
+func (s *Service) ask(ctx context.Context, a asked) (Job, error) {
+	keyID, _ := s.keyOf(ctx, a.chatID)
 	start := s.cfg.Clock.Now()
 
-	task, key, err := s.submit(ctx, keys[provider], model, req)
+	task, key, err := s.submit(ctx, a.keys, a.body)
 	if err != nil {
+		s.dropInputs(ctx, a.id)
 		// Nothing runs at the provider: the request ends here, with its ledger row.
 		s.record(ctx, Usage{
-			KeyID: keyID, Provider: provider, Model: model, Error: err.Error(), Duration: s.cfg.Clock.Now().Sub(start),
+			KeyID: keyID, Provider: a.provider, Model: a.model, Error: err.Error(), Duration: s.cfg.Clock.Now().Sub(start),
 		})
 
 		return Job{}, err
 	}
 
-	params := Params{
-		Duration: req.Duration, Resolution: req.Resolution, Ratio: req.Ratio, Audio: req.Audio, Seed: req.Seed,
-	}
-	for _, img := range req.Images {
-		params.Images = append(params.Images, ImageParam{Role: img.Role, MIME: img.MIME, Bytes: len(img.Data)})
-	}
-
-	raw, err := json.Marshal(params)
+	raw, err := json.Marshal(a.params)
 	if err != nil {
 		return Job{}, fmt.Errorf("writing the parameters: %w", err)
 	}
 
-	id := platform.NewID("vgen")
-
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		return q.InsertGeneration(ctx, store.InsertGenerationParams{
-			ID: id, Provider: provider, Model: model, Prompt: req.Prompt, Params: string(raw), TaskID: task,
-			KeyName: key, RequestedBy: req.By, ChatID: req.ChatID, GatewayKeyID: keyID, RequestHash: hash,
-			ExpiresAt: now + defaultExpiresAfter.Milliseconds(), Now: now,
+			ID: a.id, Provider: a.provider, Model: a.model, Prompt: a.prompt, Params: string(raw), TaskID: task,
+			KeyName: key, RequestedBy: a.by, ChatID: a.chatID, GatewayKeyID: keyID, RequestHash: a.hash,
+			DraftOf: a.params.DraftOf, ExpiresAt: now + defaultExpiresAfter.Milliseconds(), Now: now,
 		})
 	})
 	if err != nil {
@@ -502,13 +689,13 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 	}
 
 	s.cfg.Logger.InfoContext(ctx, "a video was asked for", slog.String("event", "videogen.submitted"),
-		slog.String("id", id), slog.String("provider", provider), slog.String("model", model),
-		slog.String("task", task), slog.String("key", key))
+		slog.String("id", a.id), slog.String("provider", a.provider), slog.String("model", a.model),
+		slog.String("mode", a.params.Mode), slog.String("task", task), slog.String("key", key))
 
-	return s.Get(ctx, id)
+	return s.Get(ctx, a.id)
 }
 
-// requestHash names what a request asks for: everything the provider is sent, the images by their bytes' hash.
+// requestHash names what a request asks for: everything the provider is sent, the inputs by their bytes' hash.
 func requestHash(req Request) string {
 	h := sha256.New()
 
@@ -523,15 +710,24 @@ func requestHash(req Request) string {
 		field(v)
 	}
 
-	// A seed is named only when asked, so the open requests kept before seeds keep their names.
+	// A seed, a mode other than text and a draft are named only when asked, so the open requests kept before them
+	// keep their names.
 	if req.Seed != nil {
 		field("seed=" + strconv.FormatInt(*req.Seed, 10))
 	}
 
-	for _, img := range req.Images {
-		sum := sha256.Sum256(img.Data)
-		field(img.Role)
-		field(img.MIME)
+	if req.Mode != "" && req.Mode != ModeText {
+		field("mode=" + req.Mode)
+	}
+
+	if req.Draft {
+		field("draft")
+	}
+
+	for _, in := range req.Inputs {
+		sum := sha256.Sum256(in.Data)
+		field(in.Role)
+		field(in.MIME)
 		field(hex.EncodeToString(sum[:]))
 	}
 
@@ -605,13 +801,13 @@ func (s *Service) openRequest(ctx context.Context, chatID, hash string) (Job, bo
 // submit asks each key in turn until one takes the request: the next on a refusal of the key (401, 403, 429), as the
 // speech service moves on (speech.go, eachFrom); another 4xx is the caller's request, and a 5xx or a network failure
 // would meet every key.
-func (s *Service) submit(ctx context.Context, keys []Key, model string, req Request) (task, key string, err error) {
+func (s *Service) submit(ctx context.Context, keys []Key, body arkCreate) (task, key string, err error) {
 	var reasons []string
 
 	for _, k := range s.leastRecentlyUsed(keys) {
 		s.use(k.Name)
 
-		task, err := s.create(ctx, k.Value, model, req)
+		task, err := s.create(ctx, k.Value, body)
 		if err == nil {
 			return task, k.Name, nil
 		}
@@ -678,11 +874,27 @@ func jobOf(r store.VideoGeneration) Job {
 		By: r.RequestedBy, ChatID: r.ChatID, Error: r.Error, PollFailures: int(r.PollFailures),
 		ExpiresAt: time.UnixMilli(r.ExpiresAt), CompletionTokens: r.CompletionTokens, Duration: int(r.DurationS),
 		Resolution: r.Resolution, Ratio: r.Ratio, FileBytes: r.FileBytes, Thumbnail: r.Thumbnail != 0,
-		CreatedAt: time.UnixMilli(r.CreatedAt), UpdatedAt: time.UnixMilli(r.UpdatedAt),
+		CreatedAt: time.UnixMilli(r.CreatedAt), UpdatedAt: time.UnixMilli(r.UpdatedAt), ArkModel: r.ArkModel,
+		keyName: r.KeyName,
 	}
 
 	// A row's parameters are written by Generate alone; one that cannot be read shows none.
 	_ = json.Unmarshal([]byte(r.Params), &j.Params)
+
+	if len(j.Params.Inputs) == 0 {
+		j.Params.Inputs = j.Params.Images
+	}
+
+	j.Params.Images = nil
+
+	if j.Params.Mode == "" {
+		count := map[string]int{}
+		for _, in := range j.Params.Inputs {
+			count[in.Role]++
+		}
+
+		j.Params.Mode = inferMode(count)
+	}
 
 	if r.Seed.Valid {
 		seed := r.Seed.Int64
@@ -735,7 +947,7 @@ func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64
 	return nil
 }
 
-// dataURL is an image as Ark takes it inline (bifrost's sanitizeSeedanceMediaURL takes data URIs).
-func dataURL(img Image) string {
-	return "data:" + img.MIME + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+// dataURL is a frame as Ark takes it inline (bifrost's sanitizeSeedanceMediaURL takes data URIs).
+func dataURL(in Input) string {
+	return "data:" + in.MIME + ";base64," + base64.StdEncoding.EncodeToString(in.Data)
 }

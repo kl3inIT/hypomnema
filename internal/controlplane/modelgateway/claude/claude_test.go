@@ -1058,3 +1058,46 @@ func TestClaudeWithoutResponseFormatKeepsItsBodyBytes(t *testing.T) {
 	config, _ := body["output_config"].(map[string]any)
 	assert.NotContains(t, config, "format")
 }
+
+// Scenario: pi's compaction summary asks for OpenRouter's explicit cache mode
+// (prompt_cache_options.mode = "explicit", issue #2551). The gateway places no
+// automatic cache_control breakpoints, so the one-off prompt is billed as
+// uncached input instead of a 1-hour cache write; normal chat requests keep all
+// three breakpoints unchanged.
+func TestBuildRequestExplicitCacheModeSkipsGatewayBreakpoints(t *testing.T) {
+	t.Parallel()
+
+	// Compaction summary shape: system + user message, no client breakpoints.
+	summary := `{"model":"m","prompt_cache_options":{"mode":"explicit"},` +
+		`"messages":[{"role":"system","content":"Summarize."},{"role":"user","content":"<conversation>hi</conversation>"}]}`
+	built, err := claude.BuildRequest([]byte(summary), claude.Options{Model: "claude-opus-5-5", Token: "tok"})
+	require.NoError(t, err)
+	body := decode(t, built)
+	assert.Empty(t, ttlsInOrder(t, body), "summary request carries no cache_control anywhere")
+	assert.NotContains(t, body, "cache_control")
+	assert.NotContains(t, body, "prompt_cache_options", "OpenRouter option is not forwarded to Anthropic")
+
+	// Explicit mode with tools also gets no automatic breakpoints.
+	withTools := `{"model":"m","prompt_cache_options":{"mode":"explicit"},` +
+		`"messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"hi"}],` +
+		`"tools":[{"type":"function","function":{"name":"read"}}]}`
+	built, err = claude.BuildRequest([]byte(withTools), claude.Options{Model: "claude-opus-5-5", Token: "tok"})
+	require.NoError(t, err)
+	assert.Empty(t, ttlsInOrder(t, decode(t, built)), "explicit mode with tools carries no automatic breakpoints")
+
+	// Explicit mode still honors a breakpoint the client placed itself.
+	clientMarked := `{"model":"m","prompt_cache_options":{"mode":"explicit"},` +
+		`"messages":[{"role":"user","content":"hi","cache_control":{"type":"ephemeral"}}]}`
+	built, err = claude.BuildRequest([]byte(clientMarked), claude.Options{Model: "claude-opus-5-5", Token: "tok"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1h"}, ttlsInOrder(t, decode(t, built)),
+		"explicit mode keeps the client's own mark and adds none")
+
+	// Normal chat request keeps all three gateway breakpoints.
+	normal := `{"model":"m","messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"hi"}],` +
+		`"tools":[{"type":"function","function":{"name":"read"}}]}`
+	built, err = claude.BuildRequest([]byte(normal), claude.Options{Model: "claude-opus-5-5", Token: "tok"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1h", "1h", "1h"}, ttlsInOrder(t, decode(t, built)),
+		"normal chat request keeps all three gateway breakpoints")
+}

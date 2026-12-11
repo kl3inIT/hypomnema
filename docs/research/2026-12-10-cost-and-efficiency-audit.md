@@ -267,6 +267,54 @@ repeated trials), and read compactions per chat, cost per completed task and the
 part sent after every compaction: the Bot prompt, about 6 k to 22 k tokens (starting-cost note). Ceiling: halving the
 average size of requests over 400 k would save about $900 in 14 days, before the extra summaries (E).
 
+**Follow-up (#2552, 2026-12-10, checked on `main` at `41a70819c`, no defaults changed).**
+
+- **Premise correction.** On `main`, Bots do **not** compact at 850 k on a 1 M window: PR #1942 (issue #1930, commit
+  `26279f9ad`, merged 2026-12-04) already capped `modelgateway.MaxContextWindow` at **400 k**
+  (`internal/controlplane/modelgateway/attributes.go:27`) and capped `orchestration.CompactReserve`'s effective trigger
+  at **200 k** (`internal/controlplane/orchestration/chats.go:126,132-139`: `CompactReserve(400_000) == 200_000`). Only
+  the comment in `deploy/coordinator/hypomnema-pi:236-239` still said `max(15 % of its window, 16,384)` (now updated to
+  match `CompactReserve`). Because the 14-day audit window (2026-11-26 to 2026-12-10) straddled 2026-12-04, P6's >400 k
+  Bot Opus rows reflect pre-#1930 traffic (and any long-lived pi process not restarted after #1930). Post-#1942
+  read-only telemetry on zm (Opus 5.5, `gateway_usage` joined on `gateway_keys`, read 2026-12-10):
+  - Bot keys since `2026-12-04 09:00Z`: 9,562 requests, largest 551,565 tokens, only 5 over 250 k and 2 over 400 k;
+    since `2026-12-07`: 6,037 requests, largest 316,809 tokens, only 2 over 250 k.
+  - Dispatch keys (Claude Code) since `2026-12-04`: largest 371,096 tokens (under the 400 k cap), 4,018 requests over
+    250 k.
+  - Conclusion: the Bot part of finding 8 was mostly fixed by #1942 (2026-12-04); what remains is workers running
+    between 250 k and the 400 k cap.
+- **Eval harness and long cases.** The 8 original Bot cases (`evals/bot/cases.json`, 18 KB total, <30 k tokens each)
+  are too short to reach compaction. Added an eval-only `-compact-trigger <tokens>` knob to `evals/evalkit` (using
+  `deploy/coordinator/pi-compaction.mts`'s summary prompt and 20 k `keepRecentTokens`, recording compactions, cache
+  writes, 1 h cache-write pricing at 2× input, and the summaries' own cost) and 2 long Bot cases built from real
+  `zalo_messages`/`inbox_list`/`web_fetch` shapes (`evals/bot/long.go`): `long-chat-draft-and-exact-id` (~160 k tokens)
+  and `long-chat-tool-loop-crosses-trigger` (~105 k → 154 k → 204 k across two `web_fetch` turns). Noise floor at 10
+  cases × 2 samples: ≈ ±22 points.
+- **Implementer eval (`evals/worker`).** Claude Code's auto-compaction window *can* be set per run via
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens>` (already wired in `internal/node/claude/runner.go:252-254`, currently
+  400 k via `MaxContextWindow`) or `--autocompact <100k-1M>` (`claude --help`). However, `evals/worker` replays through
+  `evalkit.Play` over `/v1/chat/completions` rather than spawning `claude` (`evals/worker/worker.go:338`), and its 9
+  cases are <30 k tokens, so it cannot exercise Claude Code's internal auto-compaction.
+- **Local gateway P6 replay (fake Anthropic upstream, $0 live spend, `go test ./evals/bot -run TestP6LocalGatewayReplay`).**
+  Replaying the 2 long Bot cases through the real `modelgateway` `/v1/chat/completions` handler into SQLite
+  `gateway_usage` and running query P6:
+
+| Trigger | Compactions (2 chats) | P6 `0-200k` reqs / $ | P6 `200-400k` reqs / $ | Total prompt tokens | Total cache writes | Total API-eq $ | Summary $ (included) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 850 k (pre-#1930 / off) | 0 | 5 / $3.9893 | 2 / $0.4777 | 1,184,354 | 540,710 | $4.4670 | $0.0000 |
+| 200 k (`main` `CompactReserve`) | 1 | 8 / $5.6928 | 0 / $0.0000 | 1,041,393 | 700,908 | $5.6928 | $1.1622 |
+| 150 k (API default) | 2 | 9 / $3.9748 | 0 / $0.0000 | 798,329 | 486,264 | $3.9748 | $1.5750 |
+
+  Note: while finding 6 (uncached summary request) is still open, each compaction summary writes its input to the 1 h
+  cache at $8/M ($1.16–$1.58 above), so a mid-loop compaction on a short remaining tail (200 k row) can cost more than
+  not compacting, whereas compacting before a longer tail (150 k row) or with uncached summaries ($4/M) cuts total
+  dollars.
+- **Live Opus 5.5 Bot eval (deferred to coordinator after merge).** Estimated spend for 10 cases × 2 samples at 200 k
+  and 150 k is ~$20–$25 API-equivalent. Per coordinator direction (`qst_gbrbarbobyftbdf2vt4pncy2r4`, 2026-12-10), this
+  worker did not read a vault gateway key; the coordinator runs the live 200 k vs 150 k comparison after merge:
+  `HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/bot -run TestLive -count=1 -timeout 3h -args -live -model claude-subscription/claude-opus-5-5 -compact-trigger 200000 -label compact-200k`
+  and `-compact-trigger 150000 -label compact-150k -baseline <200k-report.json>`.
+
 ### 4, 9, 10. Smaller lines
 
 - **Thrown-away work (M, P8).** Canceled implementer Tasks: 191 Dispatches, $515. Rate-limited Dispatches: 269,

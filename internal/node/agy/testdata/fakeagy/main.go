@@ -311,7 +311,8 @@ func main() {
 
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
 		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
-		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
+		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " TOOLS_GATEWAY=" + os.Getenv("HYPOMNEMA_GATEWAY_URL") + "," +
+		os.Getenv("HYPOMNEMA_GATEWAY_KEY") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
 
 	sessions := 0
 	tools := map[string]string{}
@@ -404,6 +405,19 @@ func main() {
 			logLine(fmt.Sprintf("session/new %s cwd=%s tools=%s mcp=%d", sid, p.Cwd, tools[sid], len(p.MCPServers)))
 			if mode == "stall-session" {
 				stall()
+			}
+			if gate := os.Getenv("FAKE_AGY_SESSION_GATE"); gate != "" && sessions == 2 {
+				go func(reqID, sessionID string) {
+					for {
+						if _, err := os.Stat(gate); err == nil {
+							break
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+					write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, reqID, sessionID)
+				}(id, sid)
+
+				continue
 			}
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":

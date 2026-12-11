@@ -168,6 +168,8 @@ type world struct {
 	state          string
 	// leaseEvery is how often the node renews its leases; zero: the daemon's default.
 	leaseEvery time.Duration
+	// runtimes are the CLIs the node reports; none: Claude Code's.
+	runtimes []nodeproto.RuntimeInfo
 }
 
 // shiftClock is the wall clock moved forward by what a test asks, as the
@@ -266,9 +268,14 @@ func (w *world) startNode(r daemon.Runner, token string) (stop func() error) {
 	db, err := statedb.Open(w.t.Context(), w.state, time.Now)
 	require.NoError(w.t, err)
 
+	runtimes := w.runtimes
+	if runtimes == nil {
+		runtimes = []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}}
+	}
+
 	d := daemon.New(daemon.Config{
 		URL: w.url, Token: token, WorktreeRoot: "/srv/wt", Version: "test",
-		Runtimes:   []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}},
+		Runtimes:   runtimes,
 		LeaseEvery: w.leaseEvery,
 	}, db, r, slog.New(slog.DiscardHandler))
 

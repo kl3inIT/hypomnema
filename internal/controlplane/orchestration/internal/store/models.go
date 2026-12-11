@@ -795,6 +795,8 @@ type GatewayUsage struct {
 	Source             string
 	Effort             sql.NullString
 	ThinkingDropped    sql.NullInt64
+	PrefixDivergedAt   sql.NullInt64
+	PromptMessages     sql.NullInt64
 }
 
 type GatewayUsageDaily struct {
@@ -1248,6 +1250,7 @@ type ProfileVersion struct {
 	MemoryRequestBytes sql.NullInt64
 	Preset             string
 	MemoryLimitBytes   sql.NullInt64
+	PidsLimit          sql.NullInt64
 }
 
 type Provider struct {
@@ -1651,6 +1654,14 @@ type SubscriptionLimitReading struct {
 	ReadAt      int64
 }
 
+type SubscriptionPin struct {
+	Runtime   string
+	Kind      string
+	PinKey    string
+	AccountID string
+	UsedAt    int64
+}
+
 type Task struct {
 	ID                string
 	RunID             string
@@ -1868,6 +1879,16 @@ type VideoGeneration struct {
 	UpdatedAt        int64
 	FinishedAt       sql.NullInt64
 	RequestHash      string
+	ArkModel         string
+	DraftOf          string
+}
+
+type VideoGenerationMedium struct {
+	TokenHash    string
+	GenerationID string
+	Position     int64
+	ExpiresAt    int64
+	CreatedAt    int64
 }
 
 type VideoMusic struct {

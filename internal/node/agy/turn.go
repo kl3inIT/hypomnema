@@ -69,16 +69,17 @@ const (
 	agyPromptLimit = agyPromptWhole - agyPromptMargin
 )
 
-// checkPromptSize refuses to send messages[from:] when their folded prompt is one agy would cut, before it is sent.
-// Which fold agy gets depends on whether the worker declares images, so the longer text of the two counts: a
-// tool-result image is framed in more text than its marker. An image block counts as none, as no measure says how agy
-// counts one.
+// checkPromptSize refuses messages[from:] when even a split into maxSegments parts would not take them, before a worker
+// is started: a fold agy would cut as one prompt is sent as several (segment.go, issue #2574), so only a fold of
+// more than maxSegments parts is an overflow the client compacts on. Which fold agy gets depends on whether the
+// worker declares images, so the longer text of the two counts: a tool-result image is framed in more text than its
+// marker. An image block counts as none, as no measure says how agy counts one.
 func checkPromptSize(messages []ChatMessage, from int) error {
 	n := max(promptTextBytes(messages, from, false), promptTextBytes(messages, from, true))
 
-	if n > agyPromptLimit {
-		return fmt.Errorf("%w: the folded prompt is %d bytes and exceeds the context window agy keeps whole "+
-			"(%d bytes)", ErrContextOverflow, n, agyPromptLimit)
+	if limit := agyPromptLimit * maxSegments; n > limit {
+		return fmt.Errorf("%w: the folded prompt is %d bytes and exceeds the %d bytes agy takes in %d parts of %d",
+			ErrContextOverflow, n, limit, maxSegments, agyPromptLimit)
 	}
 
 	return nil
@@ -120,9 +121,10 @@ type TurnOptions struct {
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
 // The client leaving cancels the prompt (session/cancel) and keeps the worker; a fault of the agent drops it.
 //
-// A turn of a conversation (opts.Conversation) whose earlier messages an agy session of the worker holds goes on in
-// that session and is sent only the messages after them; any other opens a session and is sent the whole fold, which
-// must fit agy's cap (issue #2277).
+// A turn of a conversation (opts.Conversation) whose earlier messages an agy session of the worker holds, or one an
+// earlier worker held and agy can resume (session.go, resume.go), goes on in that session and is sent only the
+// messages after them; any other opens a session and is sent the whole fold. A fold longer than agy keeps whole is
+// sent as several prompts on the session, the last being the turn (segment.go; issues #2277, #2574).
 func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model string, chat *ChatRequest,
 	onEvent func(TurnEvent),
 ) error {
@@ -135,7 +137,19 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 	bridge := l.entry.bridge
 
 	held, from := l.entry.continuation(opts.Conversation, model, chat.Messages)
+	if held == nil {
+		held, from, err = l.restore(ctx, opts.Conversation, model, chat.Messages)
+		if err != nil {
+			return err
+		}
+	}
+
 	if err := checkPromptSize(chat.Messages, from); err != nil {
+		return err
+	}
+
+	parts, err := planPrompt(chat.Messages, from, l.entry.acceptsImages)
+	if err != nil {
 		return err
 	}
 
@@ -144,13 +158,8 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 	switch {
 	case held != nil:
 		sid = held.id
-
-		if l.sid != "" {
-			// The prepared session stays for a later turn that needs one.
-			l.entry.sid, l.entry.preparedFor = l.sid, model
-		}
 	case l.sid != "":
-		sid = l.sid
+		sid, l.sid, l.preparedFor = l.sid, "", ""
 	default:
 		sid, err = l.newSession(ctx, model)
 		if err != nil {
@@ -161,17 +170,10 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 	bridge.beginTurn(sid)
 	defer bridge.endTurn()
 
-	prompt := foldMessages(chat.Messages, from, l.entry.acceptsImages)
-
-	var reply replyNotes
-
-	err = streamPrompt(ctx, l.entry.client, sid, prompt, bridge, func(ev TurnEvent) {
-		reply.note(ev)
-		onEvent(ev)
-	})
-	if err != nil {
+	failed := func(err error) error {
 		if ctx.Err() == nil {
 			l.dirty = true
+			l.entry.dropStored(sid) // The session may hold part of a turn it was not told of.
 		} else {
 			// The session holds part of a turn the client never got whole: it is not gone on with.
 			l.entry.forget(ctx, sid)
@@ -180,11 +182,48 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 		return err
 	}
 
+	// The context parts of a long prompt go first, each answered with an ACK that is dropped.
+	for _, part := range parts[:len(parts)-1] {
+		if err := sendContextPart(ctx, l.entry.client, sid, part, bridge); err != nil {
+			return failed(err)
+		}
+	}
+
+	var reply replyNotes
+
+	err = streamPrompt(ctx, l.entry.client, sid, parts[len(parts)-1], bridge, func(ev TurnEvent) {
+		reply.note(ev)
+		onEvent(ev)
+	})
+	if err != nil {
+		return failed(err)
+	}
+
 	if opts.Conversation != "" {
 		l.entry.hold(ctx, held, sessionState{
 			id: sid, conversation: opts.Conversation, model: model, seen: digests(chat.Messages),
 			reply: reply.reply(),
 		}, pool.now())
+	}
+
+	return nil
+}
+
+// sendContextPart sends one part of a prompt split for its length and reads its ACK, which is dropped; the usage of
+// a part is not the turn's (Hermes README: "the usage Hermes sees is the final call alone"). A part that is answered
+// with a call of a client's tool, or one of agy's own, fails the turn: the parts are background only.
+func sendContextPart(ctx context.Context, client *Client, sid string, part []PromptBlock, bridge *MCPBridge) error {
+	called := false
+
+	err := streamPromptOnce(ctx, client, sid, part, bridge, func(ev TurnEvent) {
+		called = called || ev.Kind == UpdateToolCall
+	})
+	if err != nil && !errors.Is(err, errStatusOnly) {
+		return err
+	}
+
+	if called {
+		return errContextPartToolCall
 	}
 
 	return nil

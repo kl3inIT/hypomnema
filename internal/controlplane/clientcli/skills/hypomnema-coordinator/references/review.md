@@ -169,6 +169,10 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    the owner's Inbox (issues #871 and #1331). Use `inbox_comment` on the item named in the wake-up to post your own
    recommendation and why. The owner can reply in the item's comments or in this chat with “one more round”,
    “merge as is and open an issue for the rest”, or “stop”. End your turn without waiting for a reply. Leave the
-   Run and pull request open with auto-merge off and add no Task.
+   Run and pull request open with auto-merge off. From that point add no review Task and no fix Task for this
+   pull request: not a “Re-review” or “Final check” of your own, and not after a fix you made yourself. The only
+   exception is the owner's rule of 2026-11-28: for a real, narrow P1 you may run ONE more round, with the failing
+   test first and a review of the diff only, and you record it as a comment on the hold item. A later round needs
+   the owner's reply on that item.
 
 Other findings go into your report as follow-ups; they do not hold the pull request back.

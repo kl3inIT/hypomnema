@@ -48,12 +48,17 @@ type poolEntry struct {
 	preparedFor   string // the model the prepared session was opened with
 	model         string // the model the next refill opens a session with
 	credKey       string
-	toolsKey      string // canonical digest of the process's fixed MCP tools (oh-my-pi host.ts:251,255)
-	gen           uint64 // bumped on lease; a refill of an older one is dropped
+	toolsKey      string        // canonical digest of the process's fixed MCP tools (oh-my-pi host.ts:251,255)
+	gen           uint64        // bumped on lease; a refill of an older one is dropped
+	refilling     chan struct{} // non-nil while refill is running openSession on client; closed when done
 	lastUsed      time.Time
 	inUse         bool
 	acceptsImages bool            // agentCapabilities.promptCapabilities.image from initialize (issue #2056)
 	sessions      []*sessionState // the conversations' sessions the worker keeps (issue #2277)
+	resume        string          // the ACP method that opens a session agy holds, from initialize; empty when none
+	stored        []storedSession // sessions an earlier worker held, read from the account's home (resume.go)
+	storedLoaded  bool
+	now           func() time.Time
 }
 
 // Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy
@@ -143,10 +148,11 @@ func toolsKey(tools []MCPTool) string {
 
 // lease is a checked-out worker; release is called once and drops a dirty worker.
 type lease struct {
-	pool  *Pool
-	entry *poolEntry
-	sid   string // the prepared session, "" when the turn opens its own
-	dirty bool   // a fault was seen: the worker is never given out again
+	pool        *Pool
+	entry       *poolEntry
+	sid         string // the prepared session, "" when the turn opens its own
+	preparedFor string // the model sid was opened with
+	dirty       bool   // a fault was seen: the worker is never given out again
 }
 
 // acquire returns the account's warm worker, spawning it when there is none. A worker whose credential pair changed
@@ -161,42 +167,67 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 	ck := credKey(opts)
 	tk := toolsKey(opts.MCPTools)
 
-	p.mu.Lock()
-	p.sweepLocked()
+	for {
+		p.mu.Lock()
+		p.sweepLocked()
 
-	for _, e := range p.entries {
-		if e.dir.Root == dir.Root && e.inUse {
+		for _, e := range p.entries {
+			if e.dir.Root == dir.Root && e.inUse {
+				p.mu.Unlock()
+
+				return nil, fmt.Errorf("%w: a turn of the account runs on this node's agy", ErrBusy)
+			}
+		}
+
+		var waitRefill chan struct{}
+
+		for _, e := range p.entries {
+			if e.dir.Root != dir.Root {
+				continue
+			}
+
+			if e.config != config || e.credKey != ck || e.toolsKey != tk || !e.alive() {
+				// Another agy, a refreshed token pair, or a different tool set: the idle worker cannot serve it.
+				p.removeLocked(e)
+
+				continue
+			}
+
+			// Wait for an in-flight background refill instead of overlapping openSession with the next turn and
+			// leaking the session refill opened.
+			if e.refilling != nil {
+				waitRefill = e.refilling
+
+				break
+			}
+
+			e.inUse = true
+			e.gen++
+			e.model = model
+
+			var sid, preparedFor string
+			if len(opts.MCPTools) == 0 && e.preparedFor == model {
+				sid, preparedFor = e.sid, e.preparedFor
+			}
+
+			e.sid, e.preparedFor = "", ""
 			p.mu.Unlock()
 
-			return nil, fmt.Errorf("%w: a turn of the account runs on this node's agy", ErrBusy)
-		}
-	}
-
-	for _, e := range p.entries {
-		if e.dir.Root != dir.Root {
-			continue
+			return &lease{pool: p, entry: e, sid: sid, preparedFor: preparedFor}, nil
 		}
 
-		if e.config != config || e.credKey != ck || e.toolsKey != tk || !e.alive() {
-			// Another agy, a refreshed token pair, or a different tool set: the idle worker cannot serve it.
-			p.removeLocked(e)
+		if waitRefill != nil {
+			p.mu.Unlock()
 
-			continue
+			select {
+			case <-waitRefill:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
 
-		e.inUse = true
-		e.gen++
-		e.model = model
-
-		sid := ""
-		if len(opts.MCPTools) == 0 && e.preparedFor == model {
-			sid = e.sid
-		}
-
-		e.sid, e.preparedFor = "", ""
-		p.mu.Unlock()
-
-		return &lease{pool: p, entry: e, sid: sid}, nil
+		break
 	}
 
 	if len(p.entries) >= p.max {
@@ -212,7 +243,7 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 	p.nextKey++
 	e := &poolEntry{
 		key: fmt.Sprintf("%s#%d", config, p.nextKey), config: config, dir: dir, credKey: ck, toolsKey: tk,
-		model: model, inUse: true, lastUsed: p.now(),
+		model: model, inUse: true, lastUsed: p.now(), now: p.now,
 	}
 	p.entries[e.key] = e
 	p.mu.Unlock()
@@ -305,7 +336,7 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 		return classifyError(err)
 	}
 
-	acceptsImages, err := compatible(res)
+	acceptsImages, resume, err := compatible(res)
 	if err != nil {
 		client.Close()
 		_ = bridge.Close()
@@ -316,6 +347,7 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 	e.client = client
 	e.bridge = bridge
 	e.acceptsImages = acceptsImages
+	e.resume = resume
 
 	return nil
 }
@@ -323,32 +355,47 @@ func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin st
 // compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp)
 // and reads agentCapabilities.promptCapabilities.image (Orca's acp-image-capability.ts:10; verified offline on agy
 // 1.5.24).
-func compatible(res json.RawMessage) (bool, error) {
+func compatible(res json.RawMessage) (acceptsImages bool, resume string, err error) {
 	var init struct {
 		AgentInfo struct {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
 		AgentCapabilities struct {
+			LoadSession        bool `json:"loadSession"`
 			PromptCapabilities struct {
 				Image bool `json:"image"`
 			} `json:"promptCapabilities"`
+			SessionCapabilities struct {
+				Resume json.RawMessage `json:"resume"`
+			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 
 	if err := json.Unmarshal(res, &init); err != nil {
-		return false, fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
+		return false, "", fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
 	}
 
 	if init.AgentInfo.Name != acpServerName {
-		return false, fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
+		return false, "", fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
 	}
 
 	if !versionAtLeast(init.AgentInfo.Version, MinimumVersion) {
-		return false, fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
+		return false, "", fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
 	}
 
-	return init.AgentCapabilities.PromptCapabilities.Image, nil
+	caps := init.AgentCapabilities
+
+	// A session is resumed by session/resume when agy declares it, which replays nothing, else by session/load
+	// (internal/node/acp/runner.go openSession; resume.go).
+	switch {
+	case len(caps.SessionCapabilities.Resume) > 0 && string(caps.SessionCapabilities.Resume) != "null":
+		resume = methodResume
+	case caps.LoadSession:
+		resume = methodLoad
+	}
+
+	return caps.PromptCapabilities.Image, resume, nil
 }
 
 // versionAtLeast compares two dotted versions; a version that does not parse is not at least anything.
@@ -511,6 +558,11 @@ func (l *lease) release() {
 		return
 	}
 
+	if l.sid != "" {
+		e.sid, e.preparedFor = l.sid, l.preparedFor
+		l.sid, l.preparedFor = "", ""
+	}
+
 	e.inUse = false
 	e.lastUsed = p.now()
 
@@ -537,30 +589,41 @@ func (p *Pool) removeLocked(e *poolEntry) {
 // on a worker leased since. A failure leaves sid empty; the next turn then opens its own.
 func (p *Pool) refill(e *poolEntry, gen uint64) {
 	p.mu.Lock()
-	if e.inUse || e.gen != gen || !e.alive() || e.sid != "" || e.bridge != nil {
+	if e.inUse || e.gen != gen || !e.alive() || e.sid != "" || e.bridge != nil || e.refilling != nil {
 		p.mu.Unlock()
 
 		return
 	}
 
+	done := make(chan struct{})
+	e.refilling = done
 	client, model, cwd, logFile := e.client, e.model, e.dir.Root, e.dir.logFile()
 	p.mu.Unlock()
+
+	var (
+		sid string
+		err error
+	)
+
+	defer func() {
+		p.mu.Lock()
+		if err == nil && sid != "" && !e.inUse && e.gen == gen && e.alive() && e.sid == "" {
+			e.sid = sid
+			e.preparedFor = model
+		}
+
+		if e.refilling == done {
+			e.refilling = nil
+		}
+
+		close(done)
+		p.mu.Unlock()
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), poolHandshakeTTL)
 	defer cancel()
 
-	sid, err := openSession(ctx, client, logFile, nil, cwd, model)
-	if err != nil {
-		return
-	}
-
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if !e.inUse && e.gen == gen && e.alive() && e.sid == "" {
-		e.sid = sid
-		e.preparedFor = model
-	}
+	sid, err = openSession(ctx, client, logFile, nil, cwd, model)
 }
 
 func (e *poolEntry) alive() bool { return e.client != nil && e.client.alive() }

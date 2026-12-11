@@ -64,7 +64,7 @@ func TestEndedReportsWorkingSetPeakAndCPUTime(t *testing.T) {
 	// Signal the worker to exit cleanly.
 	require.NoError(t, os.WriteFile(filepath.Join(workDir, "exit-orphan"), nil, 0o600))
 
-	exit := ended(cmd, false, oomCount{}, tracker, stop, out)
+	exit := ended(cmd, false, eventCount{}, eventCount{}, tracker, stop, out)
 	assert.Equal(t, 0, exit.Code)
 	assert.Equal(t, &nodeproto.Resources{
 		MemoryPeakBytes: n(536870912),
@@ -89,7 +89,42 @@ func TestEndedWithNilTrackerLeavesResourcesNil(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(stop.close)
 
-	exit := ended(cmd, false, oomCount{}, nil, stop, out)
+	exit := ended(cmd, false, eventCount{}, eventCount{}, nil, stop, out)
 	assert.Equal(t, 0, exit.Code)
 	assert.Nil(t, exit.Resources)
+}
+
+// Scenario (issue #2576): the worker's scope refused forks at its pids limit while it ran; its exit record says how
+// many, counted from its start, as the kills for memory are. Not parallel: it starts and reaps a worker.
+func TestEndedSaysTheForksItsScopeRefused(t *testing.T) {
+	workDir := t.TempDir()
+	events := filepath.Join(t.TempDir(), "pids.events")
+	require.NoError(t, os.WriteFile(events, []byte("max 4\n"), 0o600))
+	read := func() (int64, error) {
+		raw, err := os.ReadFile(events) //nolint:gosec // the test's own file
+		if err != nil {
+			return 0, err
+		}
+
+		return memlimit.PidsHits(raw)
+	}
+	pids := countEvents(true, read)
+	assert.Equal(t, eventCount{}, countEvents(false, read), "outside a scope nothing is counted")
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "shim-test-worker", "orphan") //nolint:gosec // test binary
+	cmd.Dir = workDir
+	out, err := newOutput(cmd, nopSyncWriter{})
+	require.NoError(t, err)
+
+	stop, err := startWorker(cmd)
+	out.started()
+	require.NoError(t, err)
+	t.Cleanup(stop.close)
+
+	require.NoError(t, os.WriteFile(events, []byte("max 71\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "exit-orphan"), nil, 0o600))
+
+	exit := ended(cmd, false, eventCount{}, pids, nil, stop, out)
+	assert.Equal(t, int64(67), exit.PidsLimited)
+	assert.Zero(t, exit.OOMKills)
 }

@@ -2,6 +2,7 @@ package evalkit
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -9,9 +10,10 @@ import (
 
 // Env is what a case's run is given in a live run.
 type Env struct {
-	Gateway Gateway
-	Judge   Judge
-	Steps   int
+	Gateway        Gateway
+	Judge          Judge
+	Steps          int
+	CompactTrigger int
 }
 
 // Eval is one eval: its cases, the models it runs on, and how a case is run and graded on a model.
@@ -56,9 +58,15 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 		samples = e.Samples
 	}
 
-	env := Env{Gateway: gw, Judge: Judge{Chat: gw, Model: ParseModel(o.Judge)}, Steps: o.Steps}
+	env := Env{
+		Gateway:        gw,
+		Judge:          Judge{Chat: gw, Model: ParseModel(o.Judge)},
+		Steps:          o.Steps,
+		CompactTrigger: o.CompactTrigger,
+	}
 	report := Report{Eval: e.Name, Label: o.Label, Started: time.Now().UTC(), Models: models}
 
+	budget := NewBudget(o.Budget)
 	results := make([]Result, len(models)*len(cases))
 	limit := make(chan struct{}, max(o.Concurrency, 1))
 
@@ -71,9 +79,9 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 				defer func() { <-limit }()
 
 				meta := e.Meta(c)
-				sampled := RunSamples(ctx, samples, func() (Sample, error) {
+				sampled := RunSamples(ctx, samples, budget.Run(func() (Sample, error) {
 					return e.Run(ctx, env, m, c)
-				})
+				}))
 				results[mi*len(cases)+ci] = Result{
 					Model: m.ID(), Case: meta.Name, Control: meta.Control, Expect: meta.Expect, Sampled: sampled,
 				}
@@ -101,6 +109,19 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 		} else {
 			t.Logf("against %s:\n\n%s", o.Baseline, report.Compare(base))
 		}
+	}
+
+	var skipped []string
+
+	for _, r := range results {
+		if r.Outcome == Skipped {
+			skipped = append(skipped, r.Model+" "+r.Case)
+		}
+	}
+
+	if len(skipped) > 0 {
+		t.Logf("the budget of $%.2f was reached at $%.2f; skipped %d (model, case): %s", o.Budget, budget.Spent(),
+			len(skipped), strings.Join(skipped, ", "))
 	}
 
 	for _, r := range results {

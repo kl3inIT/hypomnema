@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -351,4 +352,44 @@ func TestLoadBotPersona(t *testing.T) {
 	got, err := evalkit.LoadBotPersona(t.Context(), &evalkit.Options{BotPersona: path})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"instructions":"You are Hypo."}`, string(got))
+}
+
+// Scenario (issue #2586): a live run stops at its -budget, read from the gateway cost its samples record. Once the
+// cost reaches the limit no sample is started; a case none of whose samples ran is skipped, not an error, and the
+// case's own samples stop there too.
+func TestBudgetStopsSamples(t *testing.T) {
+	t.Parallel()
+
+	b := evalkit.NewBudget(0.05)
+	calls := 0
+	run := b.Run(func() (evalkit.Sample, error) {
+		calls++
+
+		return evalkit.Sample{Pass: true, Transcript: evalkit.Transcript{Usage: evalkit.Usage{CostUSD: 0.03}}}, nil
+	})
+
+	first := evalkit.RunSamples(t.Context(), 2, run)
+	assert.Equal(t, evalkit.Passed, first.Outcome)
+	assert.Len(t, first.Samples, 2)
+	assert.InDelta(t, 0.06, b.Spent(), 1e-9)
+	assert.True(t, b.Over())
+
+	second := evalkit.RunSamples(t.Context(), 2, run)
+	assert.Equal(t, evalkit.Skipped, second.Outcome, "no sample starts once the budget is spent")
+	assert.Empty(t, second.Samples)
+	assert.Equal(t, 2, calls)
+
+	assert.False(t, evalkit.NewBudget(0).Over(), "0 is no limit")
+}
+
+// Scenario (issue #2586): a sample records its wall time, so a run reports time per review.
+func TestSampleWallTime(t *testing.T) {
+	t.Parallel()
+
+	s := evalkit.RunSamples(t.Context(), 1, func() (evalkit.Sample, error) {
+		time.Sleep(5 * time.Millisecond)
+
+		return evalkit.Sample{Pass: true}, nil
+	})
+	assert.GreaterOrEqual(t, s.Samples[0].Seconds, 0.005)
 }

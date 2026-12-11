@@ -247,10 +247,11 @@ func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 	assert.Equal(t, modelgateway.SourceAntigravity, got.MaxOutput.Source)
 }
 
-// Scenario (issue #2277): an Antigravity provider served through agy reports the window agy keeps whole, under
-// whatever the subscription or the model's YAML gives, so a client compacts before agy would cut its prompt; on the
-// direct mode the subscription's window stays.
-func TestAnAgyServedModelReportsTheCappedWindow(t *testing.T) {
+// Scenario (issue #2574, which lifted #2277's 63,000): an Antigravity provider served through agy reports the window
+// of the model as every model does, capped at 400,000; only a model that is not Gemini is capped at agy's own
+// checkpoint, 239,000 (soyelmismo/hermes-antigravity-subscription README.md:58-60), under whatever the subscription or
+// the model's YAML gives, and a window below it stays. On the direct mode the subscription's window stays.
+func TestAnAgyServedModelReportsItsWindowCappedByAgysCheckpoint(t *testing.T) {
 	t.Parallel()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -267,29 +268,44 @@ func TestAnAgyServedModelReportsTheCappedWindow(t *testing.T) {
 		}, func(context.Context, string) (string, error) { return "", nil }).
 		WithAntigravityMode(func(context.Context, string) (string, error) { return mode, nil })
 
-	neon := modelgateway.Model{
-		Name:    "antigravity-subscription/gemini-4-neon-high",
-		Targets: []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: "gemini-4-neon-high"}},
-	}
-	set := modelgateway.Model{
-		Name:       "sonnet",
-		Targets:    []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: "claude-sonnet-4-6"}},
-		Attributes: modelgateway.Attributes{ContextWindow: ptr[int64](300_000)},
+	model := func(name, upstream string, window *int64) modelgateway.Model {
+		return modelgateway.Model{
+			Name:       name,
+			Targets:    []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: upstream}},
+			Attributes: modelgateway.Attributes{ContextWindow: window},
+		}
 	}
 
-	for _, m := range []modelgateway.Model{neon, set} {
-		got, err := g.Resolve(t.Context(), m)
-		require.NoError(t, err)
-		require.NotNil(t, got.ContextWindow.Value, m.Name)
-		assert.Equal(t, modelgateway.AgyContextWindow, *got.ContextWindow.Value, m.Name)
+	neon := model("antigravity-subscription/gemini-4-neon-high", "gemini-4-neon-high", nil)
+	geminiSet := model("neon-set", "gemini-4-neon-high", ptr[int64](300_000))
+	geminiHuge := model("neon-huge", "gemini-4-neon-high", ptr[int64](900_000))
+	sonnetSet := model("sonnet", "claude-sonnet-4-6", ptr[int64](300_000))
+	sonnetSmall := model("sonnet-small", "claude-sonnet-4-6", ptr[int64](100_000))
+	sonnet := model("sonnet-live", "claude-sonnet-4-6", nil)
+
+	for name, want := range map[string]struct {
+		m      modelgateway.Model
+		window int64
+	}{
+		"gemini keeps the window it has, up to the gateway's cap": {neon, modelgateway.MaxContextWindow},
+		"a gemini window a model sets stays":                      {geminiSet, 300_000},
+		"a gemini window over the gateway's cap is capped":        {geminiHuge, modelgateway.MaxContextWindow},
+		"a claude window over agy's checkpoint is capped":         {sonnetSet, modelgateway.AgyClaudeContextWindow},
+		"a claude window under it stays":                          {sonnetSmall, 100_000},
+		"a claude window the table gives stays under the cap":     {sonnet, 200_000},
+	} {
+		got, err := g.Resolve(t.Context(), want.m)
+		require.NoError(t, err, name)
+		require.NotNil(t, got.ContextWindow.Value, name)
+		assert.Equal(t, want.window, *got.ContextWindow.Value, name)
 	}
 
 	mode = modelgateway.AntigravityDirect
 
-	got, err := g.Resolve(t.Context(), neon)
+	got, err := g.Resolve(t.Context(), sonnetSet)
 	require.NoError(t, err)
 	require.NotNil(t, got.ContextWindow.Value)
-	assert.Equal(t, modelgateway.MaxContextWindow, *got.ContextWindow.Value)
+	assert.Equal(t, int64(300_000), *got.ContextWindow.Value, "on the direct mode a model's own window stays")
 }
 
 // With no live list, subscription models use their route's published limits.

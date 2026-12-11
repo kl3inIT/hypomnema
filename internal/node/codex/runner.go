@@ -223,7 +223,8 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 
 		return shim.Spec{
 			Argv: rt.argv(codex, managed, o, dir, runner.Session(d)),
-			Env:  append(append(rt.env(codexHome, o.ModelKey), hostEnv...), toolEnv...),
+			Env: append(append(append(rt.env(codexHome, o.ModelKey), runner.GatewayEnv(rt.URL, o.ModelKey)...),
+				hostEnv...), toolEnv...),
 		}, nil
 	}
 

@@ -18,8 +18,11 @@ func Probe(context.Context) Limit {
 // OwnOOMKills is never asked off Linux, where no worker runs in a scope.
 func OwnOOMKills() (int64, error) { return 0, errors.New("cgroups are Linux's") }
 
+// OwnPidsHits is never asked off Linux, where no worker runs in a scope.
+func OwnPidsHits() (int64, error) { return 0, errors.New("cgroups are Linux's") }
+
 // Adopt is never asked off Linux, where the limit is off.
-func (Limit) Adopt(context.Context, string, int64, func() []int) (string, error) {
+func (Limit) Adopt(context.Context, string, Limits, func() []int) (string, error) {
 	return "", errors.New("cgroups are Linux's")
 }
 
@@ -34,6 +37,9 @@ func TrackOwnResources() *ResourceTracker { return nil }
 
 // ScopeOOMKills is never asked off Linux.
 func ScopeOOMKills(string) (int64, error) { return 0, errors.New("cgroups are Linux's") }
+
+// ScopePidsHits is never asked off Linux.
+func ScopePidsHits(string) (int64, error) { return 0, errors.New("cgroups are Linux's") }
 
 // Holder is never started off Linux.
 type Holder struct {

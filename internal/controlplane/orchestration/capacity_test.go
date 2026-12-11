@@ -486,7 +486,16 @@ func TestEachProfileHasARequest(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorContains(t, err, "requests.memory (6442450944 bytes) must be less than or equal to limits.memory")
 
-	for _, bad := range []string{"{memory: 0}", "{memory: lots}", "{cpu: 1}"} {
+	// limits.pids is each worker's TasksMax (issue #2576); left out, the node's default.
+	p, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: forks\ndescription: d\nruntime: claude\n"+
+		"model: {provider: claude-subscription}\nlimits: {pids: 16384}\n")
+	require.NoError(t, err)
+	assert.Equal(t, [3]int64{0, 0, 16384}, [3]int64{p.MemoryRequestBytes, p.MemoryLimitBytes, p.PidsLimit})
+	p, err = w.s.Profiles().GetProfile(ctx, "limited")
+	require.NoError(t, err)
+	assert.Zero(t, p.PidsLimit)
+
+	for _, bad := range []string{"{memory: 0}", "{memory: lots}", "{cpu: 1}", "{pids: 0}", "{pids: -1}", "{pids: many}"} {
 		_, _, err := w.s.Profiles().ApplyProfile(ctx, "", "name: bad\ndescription: d\nruntime: claude\n"+
 			"model: {provider: claude-subscription}\nlimits: "+bad+"\n")
 		require.ErrorIs(t, err, ErrInvalid, bad)

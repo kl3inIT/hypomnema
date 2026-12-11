@@ -65,11 +65,11 @@ var hostCgroups = cgroupOps{
 // Supervisor then stops the worker rather than leave it outside the ceiling, or frozen. Memory a process had
 // already used stays charged to the cgroup it was in until it is freed (the kernel's cgroup-v2.rst, "Memory
 // Ownership"): the ceiling covers what the worker uses after the move.
-func (l Limit) Adopt(ctx context.Context, dispatchID string, memoryMax int64, tree func() []int) (string, error) {
-	return l.adopt(ctx, hostCgroups, dispatchID, memoryMax, tree)
+func (l Limit) Adopt(ctx context.Context, dispatchID string, own Limits, tree func() []int) (string, error) {
+	return l.adopt(ctx, hostCgroups, dispatchID, own, tree)
 }
 
-func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memoryMax int64, tree func() []int,
+func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, own Limits, tree func() []int,
 ) (dir string, err error) {
 	if !l.On() {
 		return "", errors.New("the workers' memory is not limited")
@@ -90,7 +90,7 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 		callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 		defer cancel()
 
-		if out, err := ops.run(callCtx, l.startScope(dispatchID, memoryMax, pids)...); err != nil {
+		if out, err := ops.run(callCtx, l.startScope(dispatchID, own, pids)...); err != nil {
 			return "", fmt.Errorf("making scope %s: %w: %s", ScopeName(dispatchID), err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -157,8 +157,8 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 	}
 }
 
-// startScope is the busctl call that makes a Dispatch's scope with these processes.
-func (l Limit) startScope(dispatchID string, memoryMax int64, pids []int) []string {
+// startScope is the busctl call that makes a Dispatch's scope with these processes, with Scope's limits.
+func (l Limit) startScope(dispatchID string, own Limits, pids []int) []string {
 	pidsValue := []string{strconv.Itoa(len(pids))}
 	for _, pid := range pids {
 		pidsValue = append(pidsValue, strconv.Itoa(pid))
@@ -172,9 +172,12 @@ func (l Limit) startScope(dispatchID string, memoryMax int64, pids []int) []stri
 	if l.OOMPolicy {
 		props = append(props, []string{"OOMPolicy", "s", "continue"})
 	}
-	if memoryMax > 0 {
-		props = append(props, []string{"MemoryMax", "t", strconv.FormatInt(memoryMax, 10)})
+	limits := l.ScopeLimits(own)
+	if limits.Memory > 0 {
+		props = append(props, []string{"MemoryMax", "t", strconv.FormatInt(limits.Memory, 10)})
 	}
+
+	props = append(props, []string{"TasksMax", "t", strconv.FormatInt(limits.Pids, 10)})
 
 	argv := []string{
 		l.Busctl, "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",

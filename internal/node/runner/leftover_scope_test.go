@@ -718,7 +718,7 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
 
-	argv := append(limit.Scope(id, 0), "sleep", "60")
+	argv := append(limit.Scope(id, memlimit.Limits{}), "sleep", "60")
 	left := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
 	require.NoError(t, left.Start())
 	t.Cleanup(func() { _ = left.Process.Kill() })

@@ -236,20 +236,23 @@ func TestModelVendorKnowsTheFamiliesTheGatewayServes(t *testing.T) {
 		"antigravity-subscription/gemini-4-neon-high":   "google",
 		"gemini-3.8-flash-tiered":                       "google",
 		"antigravity-subscription/claude-opus-5-5-high": "anthropic",
-		"gpt-oss-120b":     "openai",
-		"qwen3-coder":      "alibaba",
-		"Qwen/Qwen3-235B":  "alibaba",
-		"qwen4-max":        "alibaba",
-		"kimi-k3":          "moonshot",
-		"minimax-m3":       "minimax",
-		"mimo-v3":          "xiaomi",
-		"nemotron-4-ultra": "nvidia",
-		"grok-5":           "xai",
-		"longcat-flash":    "meituan",
+		"gpt-oss-120b":                      "openai",
+		"qwen3-coder":                       "alibaba",
+		"Qwen/Qwen3-235B":                   "alibaba",
+		"qwen4-max":                         "alibaba",
+		"kimi-k3":                           "moonshot",
+		"minimax-m3":                        "minimax",
+		"mimo-v3":                           "xiaomi",
+		"nemotron-4-ultra":                  "nvidia",
+		"grok-5":                            "xai",
+		"longcat-flash":                     "meituan",
+		"muse-ember-1.1-free":               "meta",
+		"opencode-free/muse-ember-1.1-free": "meta",
+		"muse-spark-1.3":                    "meta",
 	} {
 		assert.Equal(t, vendor, profilestore.ModelVendor("omp", model), model)
 	}
-	for _, model := range []string{"iceman", "seaglass", "qmodel_latest", "muse-spark"} {
+	for _, model := range []string{"iceman", "seaglass", "qmodel_latest", "musescribe"} {
 		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
 	}
 }

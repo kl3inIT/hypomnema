@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/opencodefree"
 )
 
@@ -22,9 +24,14 @@ import (
 // which re-sends it to opencode.ai unchanged (deploy/controlplane/opencode-free-relay.ts, copied from OmniRoute's
 // scripts/ops/opencode-free-relay.ts). Issue #1706's design, decision by decision, with what each is learned from:
 //
-//   - chat completions only, at /inference/v1/chat/completions under the relay (decision 3; OmniRoute
+//   - chat completions at /inference/v1/chat/completions under the relay (decision 3; OmniRoute
 //     opencodeFreeTierContract.ts prepareRelayRequest serves only the openai format, opencodeRelay.ts
-//     freeTierDispatchBase);
+//     freeTierDispatchBase), or, for a model whose list entry names only the Responses wire (issue #2580,
+//     muse-ember-1.1-free), the same request translated to OpenAI Responses and sent to
+//     /inference/openai/v1/responses, the model's own base_url (OpenCode packages/ai/script/catalog.ts, 9router-go
+//     provider_opencode.go opencodeInferenceBase); the free-tier contract is the same on both surfaces (OmniRoute
+//     opencodeFreeTierContract.ts header), and opencode_adapter.go's openCodeChatAsResponses does the translation
+//     (codex.BuildRequest, codex.NewStream) for Go;
 //   - the answer, always a stream upstream, has the calls to the CLI's injected tools taken out (decision 6,
 //     OmniRoute opencodeInjectedToolFilter.ts) and is rebuilt as one completion for a caller that asked for JSON
 //     (decision 7, OmniRoute rebuildJsonFromForcedStream; translated here);
@@ -44,9 +51,12 @@ const (
 	// freeModelRest is how long a refused free model rests when OpenCode names no reset: 9router-go's cooldown for a
 	// refusal (refusedCooldown), as long as an account rests after a 401, 402 or 403.
 	freeModelRest = refusedCooldown
+	// opencodeRelayErrorHeader is set by the Bun relay on its own proxy/transport errors (issue #2555) and stripped
+	// from upstream responses so OpenCode's own 502 cannot trigger node parking.
+	opencodeRelayErrorHeader = "X-Opencode-Relay-Error"
 )
 
-// openCodeFree serves chat from OpenCode's free models through the relay.
+// openCodeFree serves chat from OpenCode's free models through the relay, on the wire the model's list names.
 type openCodeFree struct{}
 
 func (openCodeFree) declared() bool { return false }
@@ -70,6 +80,19 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
 	}
 
+	path, payload, names := opencodefree.Path, body, codex.Names(nil)
+	responses := s.svc.openCodeWire(ctx, openCodeFreeKind, model) == goWireResponses
+
+	if responses {
+		var refused *http.Response
+
+		path = opencodefree.ResponsesPath
+
+		if payload, names, refused = s.freeResponsesBody(call, body, model, now); refused != nil {
+			return refused, nil
+		}
+	}
+
 	request, err := opencodefree.RequestID(now, rand.Reader)
 	if err != nil {
 		return nil, err
@@ -86,8 +109,8 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 			return nil, err
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.freeRelayURL+opencodefree.Path,
-			bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.freeRelayURL+path,
+			bytes.NewReader(payload))
 		if err != nil {
 			return nil, fmt.Errorf("building the request to provider %q: %w", call.upstream.Provider, err)
 		}
@@ -104,8 +127,7 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 			if node != "" && ctx.Err() == nil {
 				// A node that fails at the transport layer is skipped for five minutes (9router-go
 				// deadProxyCooldown), for this provider only.
-				s.parkEgress(ctx, call.upstream.Provider, node, s.egressNow().Add(egressDeadCooldown),
-					CoolingUnknown, "egress transport failure")
+				s.parkFailedEgressNode(ctx, call.upstream.Provider, node, "egress transport failure")
 				excluded[node] = true
 
 				continue
@@ -115,20 +137,7 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 		}
 
 		if resp.StatusCode == http.StatusOK {
-			stream := opencodefree.NewStream(injected)
-
-			return s.translated(ctx, call, resp, translation{
-				event: stream.Event, finished: stream.Finished, failed: stream.Failed, completion: stream.Completion,
-				// No account or key rests here, so a client that left gets the same refusal (issue #1621).
-				refusal: func(bool) *http.Response {
-					message := stream.Failure()
-					if message == "" {
-						message = "OpenCode Free ended its answer early"
-					}
-
-					return openAIError(http.StatusBadGateway, typeServer, "upstream_truncated", message, 0)
-				},
-			})
+			return s.translated(ctx, call, resp, s.freeTranslation(call, injected, names, responses, now))
 		}
 
 		refusal, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
@@ -139,6 +148,13 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 		}
 
 		resp.Body = io.NopCloser(bytes.NewReader(refusal))
+
+		if node != "" && relayTransportFailure(resp, refusal) {
+			s.parkFailedEgressNode(ctx, call.upstream.Provider, node, "relay upstream failure")
+			excluded[node] = true
+
+			continue
+		}
 
 		if freeTierRefusal(resp.StatusCode, refusal) && node != "" {
 			s.parkEgress(ctx, call.upstream.Provider, node, s.freeTierParkUntil(resp.Header, refusal, now),
@@ -155,8 +171,123 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 		"every egress node was tried", 0), nil
 }
 
+// freeResponsesBody is the request body for a free model served on the Responses wire (issue #2580), as OpenCode
+// Go's openCodeChatAsResponses builds one: the body opencodefree.Body made, with the CLI prompt and tools the free
+// tier asks for, translated to Responses without the Codex backend's lite shape. A body that cannot be translated is
+// the client's to fix, a 400, not a failover.
+func (s *Server) freeResponsesBody(
+	call chatCall, body []byte, model string, now time.Time,
+) ([]byte, codex.Names, *http.Response) {
+	built, err := codex.BuildRequest(body, codex.Options{Model: model, CacheKey: chatSession(call), Plain: true})
+	if err != nil {
+		return nil, nil, codexRefusal(&codex.Failure{
+			Status: http.StatusBadRequest, Type: typeInvalidRequest, Code: "invalid_request", Message: err.Error(),
+		}, now)
+	}
+
+	return built.Body, built.Names, nil
+}
+
+// freeTranslation reads a free model's answer. On the chat wire the stream is the one opencodefree reads; on the
+// Responses wire the Codex translation reads it as chat and the same filter follows, so the calls to the CLI tools
+// the gateway declared are dropped and a JSON caller gets one completion on either wire.
+func (s *Server) freeTranslation(
+	call chatCall, injected []string, names codex.Names, responses bool, now time.Time,
+) translation {
+	filter := opencodefree.NewStream(injected)
+	truncated := func(bool) *http.Response {
+		message := filter.Failure()
+		if message == "" {
+			message = "OpenCode Free ended its answer early"
+		}
+
+		return openAIError(http.StatusBadGateway, typeServer, "upstream_truncated", message, 0)
+	}
+
+	if !responses {
+		// No account or key rests here, so a client that left gets the same refusal (issue #1621).
+		return translation{
+			event: filter.Event, finished: filter.Finished, failed: filter.Failed, completion: filter.Completion,
+			refusal: truncated,
+		}
+	}
+
+	stream := codex.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, names)
+	ended := false
+
+	return translation{
+		event: func(data []byte) [][]byte {
+			var out [][]byte
+
+			for _, chunk := range stream.Event(data) {
+				out = append(out, filter.Event(chunk)...)
+			}
+
+			// The Responses stream has no end mark of its own: the filter holds the finish chunk until the usage after
+			// it or the end, so it is told when the answer ended.
+			if stream.Finished() && !ended {
+				ended = true
+				out = append(out, filter.Event([]byte("[DONE]"))...)
+			}
+
+			return out
+		},
+		finished:   func() bool { return ended },
+		failed:     func() bool { return stream.Failed() != nil },
+		completion: filter.Completion,
+		refusal: func(rest bool) *http.Response {
+			if failure := stream.Failed(); failure != nil {
+				return codexRefusal(failure, now)
+			}
+
+			return truncated(rest)
+		},
+	}
+}
+
 // egressDeadCooldown parks a node after a transport failure: 9router-go deadProxyCooldown.
 const egressDeadCooldown = 5 * time.Minute
+
+// parkFailedEgressNode parks an egress node for egressDeadCooldown and logs the failing node without the proxy URL
+// (issue #2555; 9router-go deadProxyCooldown and dead-proxy log).
+func (s *Server) parkFailedEgressNode(ctx context.Context, provider, node, reason string) {
+	s.parkEgress(ctx, provider, node, s.egressNow().Add(egressDeadCooldown), CoolingUnknown, reason)
+	s.logger.WarnContext(ctx, "egress node failed transport, parking for cooldown",
+		slog.String("event", "modelgateway.egress_node_parked"),
+		slog.String("provider", provider),
+		slog.String("node_id", node),
+		slog.Duration("cooldown", egressDeadCooldown),
+		slog.String("reason", reason))
+}
+
+// relayTransportFailure reports whether resp is a relay-made proxy/transport error rather than OpenCode's own
+// response (issue #2555). Current relays set X-Opencode-Relay-Error; the JSON body fallback handles older relays.
+func relayTransportFailure(resp *http.Response, body []byte) bool {
+	if kind := strings.TrimSpace(resp.Header.Get(opencodeRelayErrorHeader)); kind != "" {
+		return strings.EqualFold(kind, "transport") || strings.EqualFold(kind, "proxy")
+	}
+
+	if resp.StatusCode != http.StatusBadGateway && resp.StatusCode != http.StatusForbidden {
+		return false
+	}
+
+	var envelope struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return false
+	}
+
+	switch resp.StatusCode {
+	case http.StatusBadGateway:
+		return envelope.Error == "relay upstream failure" ||
+			envelope.Error == "unsupported upstream proxy scheme (http/https only)"
+	case http.StatusForbidden:
+		return envelope.Error == "upstream proxy not in OPENCODE_FREE_RELAY_PROXY_ALLOWLIST"
+	default:
+		return false
+	}
+}
 
 // openCodeEgressMaxCooldown caps a free-tier park: 9router-go openCodeProxyMaxCooldown. OpenCode's real reset is
 // about 21.5 h, so six hours returns the node the same day rather than writing it off until tomorrow.

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
@@ -334,6 +335,11 @@ func (s *Service) AnswerQuestionFrom(ctx context.Context, id string, by Addresse
 		if err := emitQuestion(ctx, q, now, EventQuestionAnswered,
 			questionRef{id: id, task: question.TaskID, run: question.RunID, dispatch: question.DispatchID},
 			map[string]any{"mode": string(question.Mode), "answered_by": string(by)}); err != nil {
+			return err
+		}
+
+		// Its Inbox item, if it waited long enough to have one, closes with the answer (issue #2557).
+		if err := s.inbox.CloseQuestionsTx(ctx, q, now); err != nil {
 			return err
 		}
 
@@ -706,4 +712,24 @@ func unansweredQuestionWakeText(e store.Event) string {
 		"it to the owner as the guide's Questions say; if it is still open an hour from now, the control plane forwards "+
 		"it to the owner's Inbox: hypomnema questions show %s --json", e.TaskID.String, e.QuestionID.String,
 		e.QuestionID.String)
+}
+
+// tellOwnerOfQuestions gives each question to the coordinator left open QuestionInboxAfter an item in the owner's
+// Inbox, and closes the items of the questions that ended since (issue #2557). The coordinator may still answer it;
+// the reminder and the forward of issue #2091 go on as before.
+func (s *Service) tellOwnerOfQuestions(ctx context.Context, q *store.Queries, now int64) error {
+	waiting, err := q.CoordinatorQuestionsToTell(ctx, now-QuestionInboxAfter.Milliseconds())
+	if err != nil {
+		return fmt.Errorf("listing the questions to tell the owner of: %w", err)
+	}
+
+	for _, r := range waiting {
+		if _, err := s.inbox.AddQuestionTx(ctx, q, now, inboxstore.WaitingQuestion{
+			ID: r.ID, RunID: r.RunID, TaskID: r.TaskID, ChatID: r.ChatID.String, Header: r.Header, Text: r.Text,
+		}); err != nil {
+			return err
+		}
+	}
+
+	return s.inbox.CloseQuestionsTx(ctx, q, now)
 }
