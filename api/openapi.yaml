@@ -8202,6 +8202,11 @@ components:
         position: { type: integer }
         profile: { type: string }
         kind: { $ref: "#/components/schemas/TaskKind" }
+        title:
+          type: string
+          description: >-
+            The short name the coordinator gave it for the owner's chat (issue #2631); left out for a Task made
+            without one, which is named by its spec's first line.
         spec: { type: string }
         runtime: { type: string }
         model: { type: string }
@@ -8562,6 +8567,13 @@ components:
           type: string
           minLength: 1
           description: The succeeded Task in this Run a reviewer checks; its vendor is excluded.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: >-
+            A short name for the owner's chat, 3-6 words with the issue number when there is one, such as "#2626 ·
+            nudge before failing" (issue #2631). Left out, the chat names the Task by its spec's first line.
         spec: { type: string, minLength: 1, maxLength: 100000 }
         runtime: { type: string, minLength: 1, maxLength: 100 }
         model:

@@ -961,6 +961,36 @@ func TestATasksModelIsNamedWithItsProvider(t *testing.T) {
 	assert.Equal(t, "opencode-go/deepseek-v4-pro", val(tasks.Data[0].Model))
 }
 
+// Scenario: the coordinator gives a Task a short title for the owner's chat (issue #2631): it is kept trimmed, shown
+// by tasks show, and one past 100 characters is refused. A Task without one has none.
+func TestATaskHasItsShortTitle(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "--repo", "kl3inIT/demo", "look around")
+
+	_, err := w.cmd(t, "tasks", "create", run.Id, "--spec", "s", "--title", strings.Repeat("x", 101))
+	require.ErrorContains(t, err, "title")
+
+	var tasks openapi.TaskList
+	w.jsonCmd(t, &tasks, "", "tasks", "create", run.Id, "--spec", "# Measure the start\n\nRead it.",
+		"--title", " #2552 · measure worker starting cost ")
+	require.Len(t, tasks.Data, 1)
+	assert.Equal(t, "#2552 · measure worker starting cost", val(tasks.Data[0].Title))
+
+	out, err := w.cmd(t, "tasks", "show", tasks.Data[0].Id)
+	require.NoError(t, err)
+	assert.Contains(t, out, "#2552 · measure worker starting cost")
+
+	var untitled openapi.TaskList
+	w.jsonCmd(t, &untitled, "", "tasks", "create", run.Id, "--spec", "s")
+	require.Len(t, untitled.Data, 1)
+	assert.Empty(t, val(untitled.Data[0].Title))
+}
+
 // Scenario: a Task names the node it runs on, by its name (issue #2297); a name no node has is refused.
 func TestATaskNamesItsNode(t *testing.T) {
 	t.Parallel()

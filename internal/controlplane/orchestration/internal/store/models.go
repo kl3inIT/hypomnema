@@ -1695,6 +1695,7 @@ type Task struct {
 	PushRepo          sql.NullString
 	ReadOnly          int64
 	ForkReview        int64
+	Title             sql.NullString
 }
 
 type TaskDep struct {

@@ -73,11 +73,13 @@ type Run struct {
 
 // Task is one unit of work inside a Run.
 type Task struct {
-	ID            string
-	RunID         string
-	Position      int
-	Profile       string
-	Kind          string
+	ID       string
+	RunID    string
+	Position int
+	Profile  string
+	Kind     string
+	// Title is the short name the coordinator gave it for the owner's chat (issue #2631); empty for none.
+	Title         string
 	Spec          string
 	Runtime       string
 	Model         string
@@ -124,10 +126,12 @@ func Reviewer(profile string) bool { return reviewerProfile(profile) }
 // Tasks already in the Run. Profile defaults to DefaultProfile. Runtime,
 // Model and Effort are optional; empty means the profile's.
 type NewTask struct {
-	Ref       string
-	Profile   string
-	Kind      string `json:",omitempty"`
-	ReviewOf  string `json:",omitempty"`
+	Ref      string
+	Profile  string
+	Kind     string `json:",omitempty"`
+	ReviewOf string `json:",omitempty"`
+	// Title is a short name for the owner's chat, at most MaxTaskTitle characters (issue #2631); optional.
+	Title     string `json:",omitempty"`
 	Spec      string
 	Runtime   string
 	Model     string

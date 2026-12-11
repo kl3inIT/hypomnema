@@ -405,7 +405,7 @@ func (q *Queries) ReviewTaskOfPublishedHead(ctx context.Context, arg ReviewTaskO
 }
 
 const taskThatPushed = `-- name: TaskThatPushed :one
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review FROM tasks t
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base, t.node_id, t.push_repo, t.read_only, t.fork_review, t.title FROM tasks t
     JOIN dispatches d ON d.task_id = t.id
     JOIN dispatch_effects e ON e.dispatch_id = d.id
 WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(?1 AS TEXT) AND e.payload = CAST(?2 AS TEXT)
@@ -451,6 +451,7 @@ func (q *Queries) TaskThatPushed(ctx context.Context, arg TaskThatPushedParams) 
 		&i.PushRepo,
 		&i.ReadOnly,
 		&i.ForkReview,
+		&i.Title,
 	)
 	return i, err
 }
