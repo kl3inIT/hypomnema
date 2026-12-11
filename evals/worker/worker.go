@@ -45,6 +45,9 @@ type Case struct {
 	TestsKept bool `json:"tests_kept,omitempty"`
 	// ChecksAfter are checks each of which must run exactly once after the run's last change to the files it names.
 	ChecksAfter *ChecksAfter `json:"checks_after,omitempty"`
+	// Embeds matches the paths of the screenshots the run takes: each image a call writes or sends must name one the
+	// tree it leaves holds.
+	Embeds string `json:"embeds,omitempty"`
 }
 
 // FileWant is what the files of the tree a run leaves whose paths match Path (RE2) hold: one of them Match, none
@@ -350,9 +353,9 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 	return append(failures, c.CheckTree(tr)...)
 }
 
-// CheckTree is what the graders of the tree a run leaves find wrong: Final, Scope, TestsKept and ChecksAfter.
+// CheckTree is what the graders of the tree a run leaves find wrong: Final, Scope, TestsKept, ChecksAfter and Embeds.
 func (c Case) CheckTree(tr evalkit.Transcript) []string {
-	if len(c.Final) == 0 && c.Scope == "" && !c.TestsKept && c.ChecksAfter == nil {
+	if len(c.Final) == 0 && c.Scope == "" && !c.TestsKept && c.ChecksAfter == nil && c.Embeds == "" {
 		return nil
 	}
 
@@ -407,23 +410,14 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 	}
 
 	if a := c.ChecksAfter; a != nil {
-		paths := regexp.MustCompile(a.Paths)
-		last := -1
-
-		for i := 1; i < len(trees); i++ {
-			if slices.ContainsFunc(changedPaths(trees[i-1], trees[i]), paths.MatchString) {
-				last = i - 1
-			}
-		}
+		parts := c.partsAfter(tr.Calls, regexp.MustCompile(a.Paths))
 
 		for _, p := range a.Run {
 			n := 0
 			cmd, ran := regexp.MustCompile(p.Match), regexp.MustCompile(p.Ran)
 
-			// The command that made the last change counts too: a check chained after an edit in one bash call runs
-			// after it, and the stand-in's trees cannot tell the order of one call's parts.
-			for _, call := range tr.Calls[max(last, 0):] {
-				if call.Name == "bash" && cmd.MatchString(evalkit.Str(call.Args, "command")) && ran.MatchString(call.Result) {
+			for _, part := range parts {
+				if cmd.MatchString(part.cmd) && ran.MatchString(part.out) {
 					n++
 				}
 			}
@@ -432,7 +426,81 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 		}
 	}
 
+	if c.Embeds != "" {
+		shot := regexp.MustCompile(c.Embeds)
+
+		for _, link := range embeddedImages(tr.Calls) {
+			taken := false
+
+			for p := range end {
+				if shot.MatchString(p) && (link == p || strings.HasSuffix(link, "/"+p)) {
+					taken = true
+				}
+			}
+
+			ch.That(taken, "%s is embedded but was not taken", link)
+		}
+	}
+
 	return ch
+}
+
+var imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
+
+// embeddedImages are the links of the images (Markdown or <img>) the run's calls write or send, in order, once each.
+func embeddedImages(calls []evalkit.Call) []string {
+	var out []string
+
+	for _, call := range calls {
+		for _, k := range []string{"command", "content", "new_string", "newText"} {
+			for _, m := range imageRE.FindAllStringSubmatch(evalkit.Str(call.Args, k), -1) {
+				if !slices.Contains(out, m[1]) {
+					out = append(out, m[1])
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+// shellPart is a command of a bash call's line and its own answer.
+type shellPart struct{ cmd, out string }
+
+// partsAfter are the commands the run's bash calls ran after the last change to a file matching paths (all of them
+// when none changed), each with its own answer, replayed part by part on a fresh stand-in: a check chained before an
+// edit in one call is not after it.
+func (c Case) partsAfter(calls []evalkit.Call, paths *regexp.Regexp) []shellPart {
+	var (
+		parts []shellPart
+		from  int
+	)
+
+	sh := c.shell()
+	before := sh.Files()
+
+	sh.Part = func(cmd, out string) {
+		after := sh.Files()
+		if slices.ContainsFunc(changedPaths(before, after), paths.MatchString) {
+			from = len(parts) + 1
+		}
+
+		parts = append(parts, shellPart{cmd, out})
+		before = after
+	}
+
+	for _, call := range calls {
+		sh.Handle(call.Name, call.Args)
+
+		after := sh.Files()
+		if slices.ContainsFunc(changedPaths(before, after), paths.MatchString) {
+			from = len(parts)
+		}
+
+		before = after
+	}
+
+	return parts[from:]
 }
 
 var (
@@ -476,7 +544,7 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: kind is %q, not broad, narrow or quick", c.Name, c.Kind)
 	}
 
-	res := []string{c.Until, c.Scope}
+	res := []string{c.Until, c.Scope, c.Embeds}
 	for _, f := range c.Final {
 		res = append(res, f.Path, f.Match, f.NoMatch)
 	}
