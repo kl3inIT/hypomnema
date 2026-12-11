@@ -162,7 +162,7 @@ func TestAnAttachPassesBothWaysWithAHalfClose(t *testing.T) {
 }
 
 // A detached exec is an ordinary 200: the Engine keeps the connection, so the proxy must not take it over. When it
-// did, a create that followed on the same pooled connection went to the Engine unlabelled (#2593).
+// did, a create that followed on the same pooled connection went to the Engine unlabeled (#2593).
 func TestADetachedExecLeavesTheConnectionForALabelledCreate(t *testing.T) {
 	t.Parallel()
 

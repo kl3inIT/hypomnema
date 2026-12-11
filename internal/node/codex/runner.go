@@ -366,7 +366,8 @@ func (t *turn) State() []byte {
 }
 
 // Outcome is a worker that exited without calling finish: the provider refused the request for its safety policy,
-// the gateway's key or the account behind it refused, a limit, or else a failure.
+// the gateway's key or the account behind it refused, a limit, a runtime error, or else a turn that ended cleanly
+// without finish.
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	f := nodeproto.Finished{Summary: t.failure, Exit: ex, Usage: t.usage}
 	lower := strings.ToLower(t.failure)
@@ -385,7 +386,12 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 		f.Class = "needs_auth"
 	default:
 		f.Class = "worker_error"
-		f.Summary = strings.TrimSpace("stopped without finish: " + t.failure)
+		// What the CLI reported failing is a runtime error, never "stopped without finish", which is kept for a turn
+		// that completed without finish (issue #2626).
+		f.Summary = strings.TrimSpace(runner.NoFinishPrefix)
+		if t.failure != "" {
+			f.Summary = runner.RuntimeErrorPrefix + t.failure
+		}
 		// Codex compacts on its own and ends the turn only when that did not help; its message says to start a new
 		// thread (codex-rs/protocol/src/error.rs:146-149), as OpenClaw tells the user to /new
 		// (src/shared/assistant-error-format.ts:38) (issue #1052).

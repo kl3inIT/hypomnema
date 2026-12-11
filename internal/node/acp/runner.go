@@ -239,6 +239,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
 		t.nudges, t.notFoundContinues, t.turnWorked = s.Nudges, s.NotFoundContinues, s.TurnWorked
+		t.finishNudged = s.FinishNudged
 		t.interrupted = s.Interrupted
 		t.promptID, t.lastPromptID = s.PromptID, s.LastPromptID
 		t.promptIdle, t.lateAskBy, t.turnID = s.PromptIdle, s.LateAskBy, s.TurnID
@@ -286,6 +287,7 @@ type saved struct {
 	StartupFailure     string              `json:"startup_failure,omitempty"`
 	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
 	Nudges             int                 `json:"nudges,omitempty"`
+	FinishNudged       bool                `json:"finish_nudged,omitempty"`
 	NotFoundContinues  int                 `json:"not_found_continues,omitempty"`
 	Interrupted        bool                `json:"interrupted,omitempty"`
 	TurnWorked         bool                `json:"turn_worked,omitempty"`
@@ -445,13 +447,15 @@ type turn struct {
 	// false while pending approval.
 	nudges            int
 	notFoundContinues int
-	interrupted       bool
-	turnWorked        bool
-	promptID          int
-	lastPromptID      int
-	promptSent        bool
-	promptSendFailed  string
-	promptIdle        bool
+	// finishNudged says the worker was sent runner.FinishNudge (issue #2626): a worker gets it once.
+	finishNudged     bool
+	interrupted      bool
+	turnWorked       bool
+	promptID         int
+	lastPromptID     int
+	promptSent       bool
+	promptSendFailed string
+	promptIdle       bool
 	// steerPromptID is the JSON-RPC request id of the at-most-one overlapping steer session/prompt on the wire
 	// (issue #2023, gap 12; Orca acp-structured-turn-flight.ts:35-38). steerSettled buffers its reply if it
 	// arrives before the active prompt yields (:192-195). steerSlot broadcasts when the slot opens or the turn ends.
@@ -903,7 +907,7 @@ func (t *turn) State() []byte {
 		ReplyNotice: t.replyNotice, NoticeLine: t.noticeLine, NoticeLineDead: t.noticeLineDead,
 		Fault: t.fault, SteeringSupported: t.steeringSupported, PromptSteers: t.promptSteers,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
-		PendingPermissions: t.pendingPermissions, Nudges: t.nudges,
+		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, FinishNudged: t.finishNudged,
 		NotFoundContinues: t.notFoundContinues, Interrupted: t.interrupted, TurnWorked: t.turnWorked,
 		PromptID: t.promptID, LastPromptID: t.lastPromptID, PromptSent: t.promptSent, PromptIdle: t.promptIdle,
 		SteerPromptID: t.steerPromptID, SteerPromptAt: t.steerPromptAt, SteerSettledResult: steerSettledResult,
@@ -1172,7 +1176,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	finished := false
-	if t.signsIn && w != nil {
+	if w != nil {
 		_, finished, _ = bridge.Finished(bridge.Dir(w.Dir()))
 	}
 
@@ -1250,11 +1254,46 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 		}
 	}
 
-	if finalText != "" && strings.TrimSpace(t.text.String()) == "" {
-		if t.signsIn && t.replyNotice == "" && t.fault == nil {
-			t.observeAgyChunkLocked(finalText)
+	// A turn that ended cleanly in the model's own words without finish, which would fail as "stopped without
+	// finish", is sent runner.FinishNudge on the same session once (issue #2626); the turn the nudge starts ends as
+	// any other. From OpenHands' fake user response (benchmarks utils/fake_user_response.py:146-205), sent only after
+	// a clean end whose last event is the agent's message, bounded here to one as Codex's and Claude Code's Stop hook
+	// continue a turn once (codex-rs/core/src/session/turn.rs:919-935, stop_hook_active).
+	// A notice agy returns only in the prompt result is read before deciding, so that it is never nudged.
+	if finalText != "" && strings.TrimSpace(t.text.String()) == "" && t.signsIn && t.replyNotice == "" &&
+		t.fault == nil {
+		t.observeAgyChunkLocked(finalText)
+	}
+
+	if ended.StopReason == "end_turn" && t.failure == "" && !finished && !t.finishNudged && !t.interrupted &&
+		ctx.Err() == nil && t.session != "" && len(t.executeCalls) == 0 && w != nil {
+		said := strings.TrimSpace(t.text.String())
+		if said == "" {
+			said = strings.TrimSpace(finalText)
 		}
 
+		if _, prose := t.outcomeOf(nodeproto.Exit{}, "", said, t.answered, t.replyNotice, false, t.fault); prose {
+			t.finishNudged = true
+			reqID := t.nextPromptIDLocked()
+			session := t.session
+			t.promptIdle = false
+			t.promptSent = false
+			t.text.Reset()
+			t.resetNoticeStateLocked()
+			t.turnWorked = false
+			t.executeCalls = nil
+			t.mu.Unlock()
+
+			w.Logger().InfoContext(ctx, "the worker ended its turn without finish; nudging it once",
+				slog.String("event", "node.finish_nudge"), slog.String("dispatch_id", w.ID()),
+				slog.String("session", session))
+			t.sendFollowUpPrompt(ctx, w, reqID, session, runner.FinishNudge)
+
+			return
+		}
+	}
+
+	if finalText != "" && strings.TrimSpace(t.text.String()) == "" {
 		t.text.WriteString(finalText)
 	}
 
@@ -1771,29 +1810,38 @@ func isDaemonCommand(raw json.RawMessage) bool {
 
 // Outcome is a worker that exited without calling finish: the gateway's key
 // or the account behind it refused, a limit (opencode names it
-// provider.rate-limit), or else a failure. omp ends a turn the model refused
-// as any other, and says why in its message.
+// provider.rate-limit), a runtime error, or else a turn that ended in prose.
+// omp ends a turn the model refused as any other, and says why in its message.
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	t.mu.Lock()
 	failure, used, said := t.failure, t.usage, strings.TrimSpace(t.text.String())
-	refused, signsIn, fault := t.answered, t.signsIn, t.fault
+	refused, fault := t.answered, t.fault
 	resuming := t.resuming || t.resume != ""
 	replyNotice := t.replyNotice
 	t.mu.Unlock()
 
-	if signsIn {
-		f := t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, fault)
-		// What the turns consumed counts whether or not the worker called finish (issue #2118).
-		f.Usage = used
+	f, _ := t.outcomeOf(ex, failure, said, refused, replyNotice, resuming, fault)
+	// What the turns consumed counts whether or not the worker called finish (issue #2118).
+	f.Usage = used
 
-		return f
+	return f
+}
+
+// outcomeOf is Outcome from what the turn recorded, and whether it is a turn that ended cleanly in the model's own
+// words (issue #2626): failure is what the CLI said went wrong, said the model's last message.
+func (t *turn) outcomeOf(
+	ex nodeproto.Exit, failure, said, refused, replyNotice string, resuming bool, fault *nodeproto.AgyError,
+) (nodeproto.Finished, bool) {
+	if t.signsIn {
+		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming, fault)
 	}
 
+	recorded := failure
 	if failure == "" {
 		failure = runner.FirstLine(said)
 	}
 
-	f := nodeproto.Finished{Summary: failure, Exit: ex, Usage: used}
+	f := nodeproto.Finished{Summary: failure, Exit: ex}
 	lower := strings.ToLower(failure)
 
 	switch {
@@ -1804,12 +1852,17 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	case strings.Contains(lower, "401") || strings.Contains(lower, "unauthorized") ||
 		strings.Contains(lower, "invalid_api_key"):
 		f.Class = "needs_auth"
+	case recorded != "":
+		f.Class = "worker_error"
+		f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix + recorded)
 	default:
 		f.Class = "worker_error"
-		f.Summary = strings.TrimSpace("stopped without finish: " + failure)
+		f.Summary = strings.TrimSpace(runner.NoFinishPrefix + failure)
+
+		return f, true
 	}
 
-	return f
+	return f, false
 }
 
 // agyOutcome is an agy worker that exited without calling finish (issue #1956, #2023). agy reports a used-up quota,
@@ -1820,7 +1873,7 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 // for a limit.
 func (t *turn) agyOutcome(
 	ex nodeproto.Exit, failure, refused, said, replyNotice string, resuming bool, chunkFault *nodeproto.AgyError,
-) nodeproto.Finished {
+) (nodeproto.Finished, bool) {
 	recordedFailure := failure
 	if failure == "" {
 		failure = runner.FirstLine(said)
@@ -1840,10 +1893,19 @@ func (t *turn) agyOutcome(
 	}
 
 	if fault == nil {
-		f.Class, f.Summary = "worker_error", strings.TrimSpace("stopped without finish: "+failure)
+		f.Class = "worker_error"
+		// A session failure notice that is no fault chunk (agy's missing plan model, an executor line past
+		// maxNoticeLength) is a runtime error too, not prose.
+		prose := recordedFailure == "" && replyNotice == ""
+		if prose {
+			f.Summary = strings.TrimSpace(runner.NoFinishPrefix + failure)
+		} else {
+			f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix +
+				cmp.Or(recordedFailure, runner.FirstLine(replyNotice)))
+		}
 		markAgySessionSignals(&f, refused, replyNotice, resuming)
 
-		return f
+		return f, prose
 	}
 
 	f.Summary = "agy: " + fault.Message
@@ -1867,14 +1929,14 @@ func (t *turn) agyOutcome(
 	default:
 		f.Class = "worker_error"
 		if recordedFailure != "" && recordedFailure != refused {
-			f.Summary = strings.TrimSpace("stopped without finish: " + recordedFailure)
+			f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix + recordedFailure)
 		} else {
-			f.Summary = strings.TrimSpace("stopped without finish: " + f.Summary)
+			f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix + f.Summary)
 		}
 		markAgySessionSignals(&f, refused, replyNotice, resuming)
 	}
 
-	return f
+	return f, false
 }
 
 // markAgySessionSignals reads only the error answer agy gave and the classified trailing notice chunk, never the
