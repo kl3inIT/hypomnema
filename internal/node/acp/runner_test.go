@@ -90,6 +90,7 @@ func fakeAgent(mode string) int {
 		methods []string
 		dir     string
 		prompt  json.RawMessage
+		prompts int
 	)
 
 	record := func(method string) {
@@ -108,7 +109,7 @@ func fakeAgent(mode string) int {
 			},
 		}})
 
-		if mode != "nofinish" {
+		if mode != "nofinish" && mode != "nudge-finish" {
 			_ = bridge.Finish(dir, bridge.Final{
 				Summary:  "added the button",
 				Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "kl3inIT/second-bite#7"}},
@@ -156,6 +157,26 @@ func fakeAgent(mode string) int {
 			answer(m.ID, map[string]any{"sessionId": "ses_fake"})
 		case "session/prompt":
 			prompt = m.ID
+			prompts++
+			_ = os.WriteFile("prompts.txt", []byte(strconv.Itoa(prompts)), 0o600)
+
+			if prompts > 1 {
+				// The runtime's nudge to call finish (issue #2626).
+				_ = os.WriteFile("nudge.txt", []byte(m.Params.Prompt[0].Text), 0o600)
+				if mode == "nudge-finish" {
+					_ = bridge.Finish(dir, bridge.Final{Summary: "finished after the nudge"})
+				}
+
+				emit(out, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": "ses_fake", "update": map[string]any{
+						"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Still done."},
+					},
+				}})
+				answer(m.ID, map[string]any{"stopReason": "end_turn"})
+
+				continue
+			}
+
 			_ = os.WriteFile("prompt.txt", []byte(m.Params.Prompt[0].Text), 0o600)
 
 			switch mode {
@@ -163,6 +184,10 @@ func fakeAgent(mode string) int {
 			case "limited":
 				emit(out, map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{
 					"code": -32603, "message": "Internal error", "data": map[string]any{"errorName": "provider.rate-limit"},
+				}})
+			case "crash":
+				emit(out, map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{
+					"code": -32603, "message": "Internal error", "data": map[string]any{"details": "502 Bad Gateway"},
 				}})
 			case "said":
 				// omp: the model's refusal is a message, and the turn ends as any other.
@@ -551,14 +576,44 @@ func TestHowAnACPTurnEnds(t *testing.T) {
 	t.Parallel()
 
 	for mode, want := range map[string]string{
-		"limited": "rate_limited", "said": "needs_auth", "nofinish": "worker_error",
+		"limited": "rate_limited", "said": "needs_auth", "nofinish": "worker_error", "crash": "worker_error",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 
-			r := newRig(t, mode).run("opencode", "")
+			g := newRig(t, mode)
+			r := g.run("opencode", "")
 			require.Len(t, r.finished, 1)
 			assert.Equal(t, want, r.finished[0].Class, r.finished[0].Summary)
+
+			// Only a clean end in prose is nudged, once (issue #2626).
+			prompts := "1"
+			if mode == "nofinish" {
+				prompts = "2"
+				assert.Equal(t, runner.FinishNudge, g.file("nudge.txt"))
+				assert.Equal(t, "stopped without finish: Still done.", r.finished[0].Summary)
+			}
+			assert.Equal(t, prompts, g.file("prompts.txt"))
+
+			if mode == "crash" {
+				assert.True(t, strings.HasPrefix(r.finished[0].Summary, "runtime error: Internal error"),
+					"a runtime error is not labeled stopped without finish: %s", r.finished[0].Summary)
+			}
+		})
+	}
+
+	// A worker that ends in prose and calls finish once nudged succeeds with finish's report (issue #2626).
+	for _, runtime := range []string{"omp", "opencode"} {
+		t.Run("nudged "+runtime, func(t *testing.T) {
+			t.Parallel()
+
+			g := newRig(t, "nudge-finish")
+			r := g.run(runtime, "")
+			require.Len(t, r.finished, 1)
+			assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+			assert.Equal(t, "finished after the nudge", r.finished[0].Summary)
+			assert.Equal(t, runner.FinishNudge, g.file("nudge.txt"))
+			assert.Equal(t, "2", g.file("prompts.txt"))
 		})
 	}
 

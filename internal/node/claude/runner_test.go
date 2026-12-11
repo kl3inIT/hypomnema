@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -73,6 +74,8 @@ func fakeClaude(mode string) int {
 	exit := 0
 	// resulted says the turn's real result was written, so a notice mode can say whether stdin closed before it.
 	resulted := false
+	// users counts the user messages: the second is the runtime's nudge to call finish (issue #2626).
+	users := 0
 
 	for in.Scan() {
 		var msg struct {
@@ -99,7 +102,25 @@ func fakeClaude(mode string) int {
 			_ = os.WriteFile("interrupted.txt", []byte("yes"), 0o600)
 			emit(out, map[string]any{"type": "result", "subtype": "error_during_execution", "is_error": true,
 				"result": "interrupted"})
+		case msg.Type == "user" && users > 0:
+			users++
+			_ = os.WriteFile("nudge.txt", []byte(msg.Message.Content), 0o600)
+			_ = os.WriteFile("users.txt", []byte(strconv.Itoa(users)), 0o600)
+
+			text := "did it; https://github.com/kl3inIT/second-bite/pull/7"
+			if strings.HasPrefix(mode, "recover") {
+				text = "could not call finish"
+			}
+
+			if mode == "nudge-finish" {
+				_ = bridge.Finish(bridgeDir(), bridge.Final{Summary: "finished after the nudge"})
+				text = "called finish"
+			}
+
+			emit(out, map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": text})
 		case msg.Type == "user":
+			users++
+			_ = os.WriteFile("users.txt", []byte(strconv.Itoa(users)), 0o600)
 			_ = os.WriteFile("prompt.txt", []byte(msg.Message.Content), 0o600)
 
 			status := "connected"
@@ -142,6 +163,16 @@ func fakeClaude(mode string) int {
 					}}})
 					emit(out, map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}})
 				}
+				emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
+				continue
+			}
+			if mode == "finished-background-stuck" {
+				// The worker finished while a background Bash it started still runs, and Claude Code waits on it
+				// past the end of its input (issue #2619).
+				emit(out, map[string]any{"type": "system", "subtype": "background_tasks_changed",
+					"tasks": []map[string]string{{"task_id": "bg", "task_type": "local_bash"}}})
+				_ = bridge.Finish(bridgeDir(), bridge.Final{Summary: "finished with Bash in the background"})
+				emit(out, map[string]any{"type": "result", "subtype": "success", "result": "done"})
 				emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 				continue
 			}
@@ -195,7 +226,7 @@ func fakeClaude(mode string) int {
 				continue
 			}
 
-			if mode != "nofinish" {
+			if mode != "nofinish" && mode != "nudge-finish" {
 				_ = bridge.Finish(bridgeDir(), bridge.Final{
 					Summary:  "added the button",
 					Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "kl3inIT/second-bite#7"}},
@@ -222,7 +253,7 @@ func fakeClaude(mode string) int {
 		}
 		_ = os.WriteFile("eof.txt", []byte(closed), 0o600)
 	}
-	if mode == "stuck-after-eof" || mode == "notice-idle-stuck" {
+	if mode == "stuck-after-eof" || mode == "notice-idle-stuck" || mode == "finished-background-stuck" {
 		_ = os.WriteFile("input-closed.txt", []byte("yes"), 0o600)
 		time.Sleep(time.Minute)
 	}
@@ -634,7 +665,9 @@ func TestFailedTurnIsAWorkerError(t *testing.T) {
 
 	require.Len(t, r.finished, 1)
 	assert.Equal(t, "worker_error", r.finished[0].Class)
-	assert.Equal(t, "stopped without finish: boom", r.finished[0].Summary)
+	assert.Equal(t, "runtime error: boom", r.finished[0].Summary,
+		"a turn the CLI ended with an error is not labeled stopped without finish (issue #2626)")
+	assert.Equal(t, "1", g.file("users.txt"), "a runtime error gets no nudge")
 }
 
 func TestAPI429IsRateLimitedEvenWithoutAResetEvent(t *testing.T) {
@@ -704,6 +737,43 @@ func TestTurnOutcomeClassifiesOrgDisabledAsNeedsAuth(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2626): a result Claude Code marks as an error is a runtime error, never "stopped without finish",
+// which is kept for a turn that ended cleanly in the model's own words.
+func TestTurnOutcomeLabelsRuntimeErrorsApart(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		res  event
+		want string
+	}{
+		{
+			name: "revoked gateway key",
+			res: event{Type: "result", Subtype: "success", IsError: true, APIErrorStatus: 401,
+				Result: "Failed to authenticate. API Error: 401 unknown or revoked key"},
+			want: "runtime error: Failed to authenticate. API Error: 401 unknown or revoked key",
+		},
+		{
+			name: "error subtype",
+			res:  event{Type: "result", Subtype: "error_during_execution", IsError: true, Result: "boom"},
+			want: "runtime error: boom",
+		},
+		{
+			name: "prose",
+			res:  event{Type: "result", Subtype: "success", Result: "Submitting final verdict now."},
+			want: "stopped without finish: Submitting final verdict now.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := (&turn{result: &tc.res}).Outcome(nodeproto.Exit{})
+			assert.Equal(t, "worker_error", got.Class)
+			assert.Equal(t, tc.want, got.Summary)
+		})
+	}
+}
+
 // Scenario: Claude Code says at start that the tools server failed (issue
 // #492). The worker could neither finish nor use the gateway's tools, so its
 // turn is stopped at once and fails, saying why.
@@ -722,8 +792,8 @@ func TestATurnWhoseToolsServerFailedFails(t *testing.T) {
 		r.finished[0].Summary)
 }
 
-// Scenario: the turn ends well but the worker never called finish. It fails
-// (Orca: "Worker stopped without reporting").
+// Scenario: the turn ends well but the worker never called finish, and does not after the one nudge it gets
+// (issue #2626). It fails (Orca: "Worker stopped without reporting").
 func TestTurnWithoutFinishFails(t *testing.T) {
 	t.Parallel()
 
@@ -734,7 +804,27 @@ func TestTurnWithoutFinishFails(t *testing.T) {
 
 	require.Len(t, r.finished, 1)
 	assert.Equal(t, "worker_error", r.finished[0].Class)
-	assert.True(t, strings.HasPrefix(r.finished[0].Summary, "stopped without finish"))
+	assert.Equal(t, "stopped without finish: did it; https://github.com/kl3inIT/second-bite/pull/7",
+		r.finished[0].Summary)
+	assert.Equal(t, runner.FinishNudge, g.file("nudge.txt"))
+	assert.Equal(t, "2", g.file("users.txt"), "one nudge, no more")
+}
+
+// Scenario (issue #2626): the worker ends its turn with its result written in prose and no finish; the one nudge it
+// gets makes it call finish, and the Dispatch succeeds with finish's report.
+func TestAProseEndIsNudgedOnceToFinish(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "nudge-finish")
+	r := newReporter("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch("dsp_1"), r))
+	r.wait(t)
+
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class)
+	assert.Equal(t, "finished after the nudge", r.finished[0].Summary)
+	assert.Equal(t, runner.FinishNudge, g.file("nudge.txt"))
+	assert.Equal(t, "2", g.file("users.txt"))
 }
 
 func TestInterimResultKeepsPermissionStreamOpen(t *testing.T) {
@@ -794,6 +884,23 @@ func TestIdleSupersedesStaleWork(t *testing.T) {
 			assert.Equal(t, "stopped without finish: waiting", r.finished[0].Summary)
 		})
 	}
+}
+
+func TestFinishedWorkerWaitingOnBackgroundIsStopped(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "finished-background-stuck")
+	g.rt.closeGrace = 500 * time.Millisecond
+	r := newReporter("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	t.Cleanup(func() { g.sup.Release(r.ID()) })
+	r.wait(t)
+
+	require.Len(t, r.finished, 1)
+	assert.Zero(t, r.stopped)
+	assert.Empty(t, r.finished[0].Class)
+	assert.Equal(t, "finished with Bash in the background", r.finished[0].Summary)
+	assert.Equal(t, "yes", g.file("input-closed.txt"))
 }
 
 func TestBackgroundContinuationThatIgnoresEOFIsKilled(t *testing.T) {

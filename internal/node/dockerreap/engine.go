@@ -9,6 +9,7 @@
 package dockerreap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -181,6 +182,29 @@ func (e *Engine) RemoveVolume(ctx context.Context, name string) error {
 	return err
 }
 
+// volumeExists says the Engine has a volume of that name.
+func (e *Engine) volumeExists(ctx context.Context, name string) (bool, error) {
+	err := e.do(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil)
+	if status(err, http.StatusNotFound) {
+		return false, nil
+	}
+
+	return err == nil, err
+}
+
+// volumeCreate is the body of a volume's create.
+type volumeCreate struct {
+	Name       string            `json:"Name"`
+	Driver     string            `json:"Driver,omitempty"`
+	DriverOpts map[string]string `json:"DriverOpts,omitempty"`
+	Labels     map[string]string `json:"Labels"`
+}
+
+// createVolume creates a volume; the Engine answers one of that name already there with it, unchanged.
+func (e *Engine) createVolume(ctx context.Context, v volumeCreate) error {
+	return e.send(ctx, http.MethodPost, "/volumes/create", nil, v, nil)
+}
+
 // inspectLabels is a container's labels, from its inspection.
 func (e *Engine) inspectLabels(ctx context.Context, id string) (map[string]string, error) {
 	var out struct {
@@ -208,13 +232,30 @@ func query(labels []string, pairs ...string) url.Values {
 }
 
 func (e *Engine) do(ctx context.Context, method, path string, q url.Values, out any) error {
+	return e.send(ctx, method, path, q, nil, out)
+}
+
+// send calls the Engine with in, when not nil, as the JSON body.
+func (e *Engine) send(ctx context.Context, method, path string, q url.Values, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(raw)
+	}
+
 	u := url.URL{Scheme: "http", Host: "docker", Path: path, RawQuery: q.Encode()}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 
 	resp, err := e.client.Do(req)

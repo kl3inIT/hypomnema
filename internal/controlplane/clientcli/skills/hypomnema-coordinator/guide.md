@@ -83,9 +83,9 @@ Read `hypomnema profiles list --json` to confirm the roles exist. A role has no 
 availability: these depend on the kind and the accounts. Do not dispatch a retired vendor copy instead.
 
 - `implementer` investigates and edits in one Task. Set `kind` when the work's size is clear and say in one line how
-  open the work is. Pick the kind by the work, not by its importance. When unsure, leave `kind` unset: the control plane runs `broad`, and follow-ups keep the author's kind (the owner's rule before #1800 was "Use `broad` when unsure", 2026-11-18, issue #1792).
-  Most references keep the parent's model for an unlabelled or follow-up task (Codex
-  `codex-rs/core/src/agent/child_config.rs:184-190`; OpenHands
+  open the work is. Pick the kind by the work, not by its importance. When unsure, leave `kind` unset: the control plane runs `broad`, and follow-ups keep the author's kind (the owner's rule before #1800 was "Use `broad` when unsure", 2026-11-18, issue #661).
+  No reference has a task kind; by analogy, most keep the parent's model for an unlabelled or follow-up task (Codex
+  `codex-rs/core/src/agent/child_config.rs:163-169` at `daa59eb`; OpenHands
   `openhands-sdk/openhands/sdk/subagent/registry.py:223-231`; Claude Code subagents and Factory droids inherit it).
   Effort follows the kind; architect and reviewer use high. The rubric is learned from Gemini CLI's classifier
   (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,

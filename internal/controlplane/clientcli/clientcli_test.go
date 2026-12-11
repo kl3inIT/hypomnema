@@ -991,6 +991,31 @@ func TestATaskHasItsShortTitle(t *testing.T) {
 	assert.Empty(t, val(untitled.Data[0].Title))
 }
 
+// Scenario: a Task flag given with --file is refused, not dropped: a review created with --file and --model ran on
+// another model than the one named (issue #2619).
+func TestATaskFlagWithAFileIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	var run openapi.Run
+	w.jsonCmd(t, &run, "", "runs", "create", "--repo", "kl3inIT/demo", "look around")
+
+	file := `{"tasks": [{"ref": "api", "spec": "add GET /health"}]}`
+	_, err := w.cmdIn(t, file, "tasks", "create", run.Id, "--file", "-", "--model", "opencode-go/deepseek-v4-pro")
+	require.ErrorIs(t, err, ErrUsage)
+	require.ErrorContains(t, err, "--model")
+
+	var detail openapi.RunDetail
+	w.jsonCmd(t, &detail, "", "runs", "show", run.Id)
+	assert.Empty(t, detail.Tasks, "nothing is created")
+
+	var tasks openapi.TaskList
+	w.jsonCmd(t, &tasks, file, "tasks", "create", run.Id, "--file", "-", "--key", "k1")
+	require.Len(t, tasks.Data, 1)
+}
+
 // Scenario: a Task names the node it runs on, by its name (issue #2297); a name no node has is refused.
 func TestATaskNamesItsNode(t *testing.T) {
 	t.Parallel()

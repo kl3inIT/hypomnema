@@ -54,6 +54,9 @@ This repository documents only the built-in mapping and how routing works.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
+A Dispatch that hit a rate or usage limit is counted as `rate_limited` ("moved on"), not as failed: its Task went on
+to the next account or entry. `failed` holds only real failures; succeeded, failed, rate_limited, canceled and other
+add up to the attempts (issue #2627).
 Use `--since` for a different period. Costs use the existing Dispatch usage ledger (#856), at API prices; entries
 with unpriced usage are counted separately. A Dispatch without a chain entry ran with a legacy profile.
 The commands were `hypomnema profiles routing`, `routing-apply` and `metrics` until 2026-11-28 (issue #1336).
@@ -229,7 +232,7 @@ keyed by the file, its section and the rule's first words. The reviewer's own ru
 | `guide.md` | Recipe | "A Task whose worker turned auto-merge on has ended only once …" | pstack skills/poteto-mode/playbooks/shipping.md:8 ("a requested auto-merge is not a merge"; read the PR back for the result) (issue #1053) |
 | `guide.md` | Recipe | "While the owner has yet to decide on …" | Hermes hermes_cli/kanban_db_graph.py:156 (the root wakes when all children complete) and kanban_db_workspace.py:419; Orca src/main/runtime/orchestration/db/worker-terminal/worker-terminal-user-keep.ts:140 (a finished orchestration worker closes by itself); t3code apps/server/src/cli/thread.ts:654 finishRun; owner, 2026-11-19, issue #904 |
 | `guide.md` | Choosing a role and kind | "Read `hypomnema profiles list --json` to confirm the …" | omp packages/coding-agent/src/prompts/tools/task.md:28-33; no reference for the profile list (owner, 2026-11-18) |
-| `guide.md` | Choosing a role and kind | "`implementer` investigates and edits in one Task. Set …" | omp packages/coding-agent/src/prompts/tools/task.md:31-33,45-57; Omnigent examples/polly/config.yaml:174-180; oh-my-opencode docs/guide/agent-model-matching.md:149-157 |
+| `guide.md` | Choosing a role and kind | "`implementer` investigates and edits in one Task. Set …" | omp packages/coding-agent/src/prompts/tools/task.md:31-33,45-57; Omnigent examples/polly/config.yaml:174-180; oh-my-opencode docs/guide/agent-model-matching.md:149-157. "When unsure, leave `kind` unset": the owner's earlier rule "Use `broad` when unsure" (owner, 2026-11-18, issue #661, commit 152f7f2b0); by analogy, since no reference has a task kind, the references that keep the parent's model for an unlabelled or follow-up task: Codex codex-rs/core/src/agent/child_config.rs:163-169 (at `daa59eb`), OpenHands openhands-sdk/openhands/sdk/subagent/registry.py:223-231, Claude Code subagents and Factory droids (issue #2603) |
 | `guide.md` | Choosing a role and kind | "`architect` designs across the whole system …" | oh-my-opencode docs/guide/overview.md:122, docs/guide/agent-model-matching.md:149; Claude Code's Plan agent (read-only software architect); plan-reviewer.ts:120-151 (issue #2065; owner, 2026-12-05) |
 | `guide.md` | Choosing a role and kind | "`explorer` answers standalone questions when the relevant files …" | omp packages/coding-agent/src/prompts/tools/task.md:31-33; prompts/agents/scout.md:38-47 |
 | `guide.md` | Choosing a role and kind | "`reviewer` checks from another vendor. `quick` needs green …" | Omnigent examples/polly/config.yaml:182-199; no reference for the quick exception (owner, 2026-11-18) |

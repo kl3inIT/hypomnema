@@ -132,10 +132,11 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		steps = c.Steps
 	}
 
-	// A review reads, copies the base and runs tests before it reports; 24 turns cut off the models that take one
-	// command a turn (the first baselines' Codex), and a real reviewer has no such limit.
+	// A review reads, copies the base and runs tests before it reports, and a real reviewer has no turn limit. At 40
+	// turns most DeepSeek and many Opus and Codex reviews were cut off before finish; at 120 every review that started
+	// finished, the longest at 115 (#2624).
 	if steps == 0 {
-		steps = 40
+		steps = 120
 	}
 
 	mainLine := "9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"

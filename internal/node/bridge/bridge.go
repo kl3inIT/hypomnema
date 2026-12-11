@@ -64,8 +64,14 @@ func Ask(dir string, a nodeproto.Ask) (int, error) {
 		}
 
 		_, werr := f.Write(raw)
+		if err := errors.Join(werr, f.Close()); err != nil {
+			// A part of a question, as a full disk leaves, would stop Questions from reading every other one.
+			_ = os.Remove(f.Name())
 
-		return seq, errors.Join(werr, f.Close())
+			return 0, err
+		}
+
+		return seq, nil
 	}
 }
 

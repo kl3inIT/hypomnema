@@ -1167,6 +1167,43 @@ test("a Bot page shows and saves its ordered fallback models", async ({ page }) 
   await shot(page, "bot-fallback-models")
 })
 
+// Scenario (issue #2631): a Bot whose fallbacks are OpenCode Free's models, which the gateway serves, shows them as
+// offered, not as models no provider offers any more.
+test("a Bot's OpenCode Free fallbacks are offered", async ({ page }) => {
+  const free = [
+    {
+      provider: "opencode-free",
+      name: "muse-ember-1.1-free",
+      kind: "opencode_free",
+      hidden: false,
+    },
+    {
+      provider: "opencode-free",
+      name: "deepseek-v4.1-flash-free",
+      kind: "opencode_free",
+      hidden: false,
+    },
+  ]
+  await fakeServer(page, [
+    {
+      ...coordinator,
+      fallbacks: ["opencode-free/muse-ember-1.1-free", "opencode-free/deepseek-v4.1-flash-free"],
+    },
+  ])
+  await page.route("**/api/v1/models", (route) =>
+    route.fulfill({ json: { data: [...models, ...free] } }),
+  )
+  await page.goto("/bots/coordinator")
+
+  const chain = page.getByRole("list", { name: "Fallback models, in order" })
+  await expect(chain.getByRole("listitem")).toHaveCount(2)
+  await expect(chain.getByText("opencode-free")).toHaveCount(2)
+  await expect(chain.getByText("not offered")).toHaveCount(0)
+  await chain.scrollIntoViewIfNeeded()
+  expect(await fits(page)).toBe(true)
+  await shot(page, "bot-fallback-opencode-free")
+})
+
 // Scenario: a Bot others use must not show its bash runs (issue #441). Its page says what its chats show of its
 // tool calls, on by default, with a line for each level; choosing off saves at once with the Bot's model and instructions,
 // so nothing else changes.

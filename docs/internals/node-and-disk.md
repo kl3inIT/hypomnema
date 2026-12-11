@@ -19,6 +19,11 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   `finish`, `memory`, plus control-plane tools via `internal/shared/toolsmcp`) and talks to the Supervisor over
   `internal/node/bridge`. `gitssh` and `githubapp` supply scoped, short-lived git/GitHub credentials without storing
   long-lived secrets on disk.
+- **A turn that ends without `finish`.** A Claude Code or ACP worker whose turn ended cleanly in its own words, with
+  no `finish` and no error, is sent `runner.FinishNudge` once on the same session; a second miss fails the Dispatch
+  `worker_error` "stopped without finish". A CLI or model error is labelled "runtime error" instead and is never
+  nudged. Codex workers are not nudged: `codex exec` takes one prompt per process (issue #2626,
+  [research](../research/2026-12-11-finish-nudge.md)).
 - **Auxiliary node services.** `internal/node/terminal` hosts web-opened PTY sessions; `internal/node/device` manages
   the optional Android emulator/ADB lifecycle; `internal/node/nodeexec` runs owner/agent commands on drained or live
   nodes.
@@ -27,7 +32,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 
 - **Workers outlive the daemon (`internal/node/shim`).** Each worker runs under `hypomnema-node shim --dir D` in its
   own session (subreaper on Linux). The shim reads `spec.json`, fsyncs stdout lines to `journal.jsonl`, forwards stdin
-  from Unix socket `in.sock`, reaps its process tree on exit, and writes `exit.json`.
+  from Unix socket `in.sock`, reaps its process tree on exit, and writes `exit.json`. A journal write that fails (a
+  full disk) stops the worker at once with that reason: the daemon follows it only through the journal, so a worker
+  waiting on an answer to a line that never reached it would hang (issue #2596).
 - **Transcript forwarding (`internal/node/transcript`).** Decoders read `journal.jsonl` by line offset and stream items
   to the control plane; because transcript ingestion accepts trailing items at any epoch, a restarted daemon resumes
   from its saved offset without losing output.
@@ -131,15 +138,20 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   reaches the Docker Engine (its `DOCKER_HOST` unix socket, else `/var/run/docker.sock`), each shim serves its worker
   the Engine on `run/<dispatch>/docker.sock`, which lives as long as the shim and so outlives a daemon restart, and sets the worker's `DOCKER_HOST` to it. Every container, network and
   volume created there gets the labels `hypomnema.dispatch=<id>` and `hypomnema.node=<node home>`, and a `docker rm`
-  of one of its own containers also takes the container's anonymous volumes. Testcontainers, Ryuk and compose work
+  of one of its own containers also takes the container's anonymous volumes. A named volume a container mounts
+  (`-v name:/data`, `--mount type=volume`) that the Engine does not have yet is made through the socket first with
+  those labels, as compose makes its volumes (issue #2604). A shim that cannot serve the socket leaves the worker's
+  `DOCKER_HOST` on the Engine itself, unlabeled, and says so in its stderr log. Testcontainers, Ryuk and compose work
   through it (Ryuk mounts that socket). Once a worker's end is reported, whatever the outcome, the node removes what
   carries its Dispatch's labels: containers with `force` and `v` (anonymous volumes), then networks, then the
   volumes it created (not forced). Each cleanup pass, the first one after a start included, counts what each
   Dispatch holds in the Engine (writable layers and volumes, class `dispatch-docker`) and removes what belongs to a
-  Dispatch the node's state no longer holds live. An object without the node's two labels is never touched: the
+  Dispatch the node's state no longer holds live; volumes are sized (`/system/df`, which walks every volume) only
+  when such a Dispatch has objects. An object without the node's two labels is never touched: the
   owner's, the node's own, another node's on the same machine. A worker that bypasses `DOCKER_HOST` (`-H`, its
   own context) is not labeled and not cleaned. A node with no Engine, or without permission, cleans nothing and
-  says so once (`node.docker_cleanup_off`). Images and build caches are not removed. Research:
+  says so at start (`node.docker_cleanup_off`); each cleanup pass probes again, and an Engine found later is used
+  for the Dispatches launched from then on (`node.docker_cleanup_on`). Images and build caches are not removed. Research:
   [2026-12-11-dispatch-docker-cleanup.md](../research/2026-12-11-dispatch-docker-cleanup.md).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.

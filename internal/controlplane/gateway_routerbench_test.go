@@ -1161,3 +1161,16 @@ func TestGatewayRouterBenchRefusesNonBenchmarkKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, calls.Load(), "benchmark key is accepted")
 }
+
+// Scenario (issue #2615): the bench runs on a worker, whose environment holds its own HYPOMNEMA_GATEWAY_KEY. The
+// command takes its default key from the Config it is given, so a test's Config, not the machine, decides it.
+func TestGatewayRouterBenchIgnoresTheMachinesGatewayKey(t *testing.T) {
+	t.Setenv("HYPOMNEMA_GATEWAY_KEY", "hyp_the_machines_own_key")
+
+	cfg := migratedConfig(t)
+	gwSrv := httptest.NewServer(http.NotFoundHandler())
+	defer gwSrv.Close()
+
+	_, err := command(t, cfg, "gateway", "router-bench", "--n", "1", "--gateway-url", gwSrv.URL)
+	require.NotErrorIs(t, err, ErrUsage, "the bench mints its own key rather than the machine's")
+}

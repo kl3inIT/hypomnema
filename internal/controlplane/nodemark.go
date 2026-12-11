@@ -57,9 +57,15 @@ func nodeMarkText(m orchestration.NodeMark) (title, text string) {
 // so a mark and its clearing told moments apart reach the owner in order (issue #2374).
 func queueNodeMarks(tell func(context.Context, orchestration.NodeMark),
 ) func(context.Context, orchestration.NodeMark) {
+	return queueByNode(func(m orchestration.NodeMark) string { return m.NodeID }, tell)
+}
+
+// queueByNode runs tell off the caller's path, past the end of the caller's context, one node's notices at a time
+// and in the order they were raised; another node's do not wait behind them.
+func queueByNode[T any](nodeOf func(T) string, tell func(context.Context, T)) func(context.Context, T) {
 	var (
 		mu     sync.Mutex
-		queued = map[string][]orchestration.NodeMark{}
+		queued = map[string][]T{}
 	)
 
 	drain := func(ctx context.Context, nodeID string) {
@@ -90,14 +96,15 @@ func queueNodeMarks(tell func(context.Context, orchestration.NodeMark),
 		}
 	}
 
-	return func(ctx context.Context, m orchestration.NodeMark) {
+	return func(ctx context.Context, v T) {
+		nodeID := nodeOf(v)
 		mu.Lock()
-		wasEmpty := len(queued[m.NodeID]) == 0
-		queued[m.NodeID] = append(queued[m.NodeID], m)
+		wasEmpty := len(queued[nodeID]) == 0
+		queued[nodeID] = append(queued[nodeID], v)
 		mu.Unlock()
 
 		if wasEmpty {
-			go drain(context.WithoutCancel(ctx), m.NodeID)
+			go drain(context.WithoutCancel(ctx), nodeID)
 		}
 	}
 }

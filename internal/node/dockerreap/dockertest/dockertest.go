@@ -50,10 +50,19 @@ type Engine struct {
 	creates []map[string]any
 	// Deletes are the container removals it was sent, with their query.
 	deletes []string
+	// measured counts the calls to /system/df.
+	measured int
 }
 
 // Start serves a fake Engine on a socket in a short temporary directory until the test ends.
 func Start(t testing.TB) *Engine {
+	t.Helper()
+
+	return StartAt(t, filepath.Join(Dir(t), "docker.sock"))
+}
+
+// Dir is a short temporary directory, removed when the test ends, for a socket.
+func Dir(t testing.TB) string {
 	t.Helper()
 
 	dir, err := os.MkdirTemp("", "dk-") //nolint:usetesting // t.TempDir's path can pass the socket limit
@@ -62,8 +71,15 @@ func Start(t testing.TB) *Engine {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
+	return dir
+}
+
+// StartAt serves a fake Engine on socket until the test ends.
+func StartAt(t testing.TB, socket string) *Engine {
+	t.Helper()
+
 	e := &Engine{
-		Socket:     filepath.Join(dir, "docker.sock"),
+		Socket:     socket,
 		containers: map[string]*Container{}, networks: map[string]*Network{}, volumes: map[string]*Volume{},
 	}
 
@@ -173,6 +189,26 @@ func (e *Engine) Creates() []map[string]any {
 	return append([]map[string]any(nil), e.creates...)
 }
 
+// Measured is how many times the Engine was asked to measure its volumes (/system/df).
+func (e *Engine) Measured() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return e.measured
+}
+
+// VolumeLabels are a volume's labels; nil when it is not there.
+func (e *Engine) VolumeLabels(name string) map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if v := e.volumes[name]; v != nil {
+		return v.Labels
+	}
+
+	return nil
+}
+
 // Deletes are the container removals the Engine was sent, as "id?query".
 func (e *Engine) Deletes() []string {
 	e.mu.Lock()
@@ -243,7 +279,7 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, kind string) {
 
 	switch kind {
 	case "containers":
-		c := &Container{ID: newID(), Labels: labels}
+		c := &Container{ID: newID(), Labels: labels, Volumes: e.mountVolumes(body)}
 		e.containers[c.ID] = c
 		writeJSON(w, http.StatusCreated, map[string]any{"Id": c.ID})
 	case "networks":
@@ -258,6 +294,48 @@ func (e *Engine) create(w http.ResponseWriter, r *http.Request, kind string) {
 		e.volumes[name] = &Volume{Name: name, Labels: labels}
 		writeJSON(w, http.StatusCreated, map[string]any{"Name": name, "Labels": labels})
 	}
+}
+
+// mountVolumes makes, as the Engine does, the named volumes a container's create mounts that are not there yet: with
+// no label, since a bind's syntax has none, and the labels of a mount's VolumeOptions. It returns the names mounted.
+func (e *Engine) mountVolumes(body map[string]any) []string {
+	host, _ := body["HostConfig"].(map[string]any)
+
+	var names []string
+	add := func(name string, labels map[string]string) {
+		if e.volumes[name] == nil {
+			e.volumes[name] = &Volume{Name: name, Labels: labels}
+		}
+		names = append(names, name)
+	}
+
+	binds, _ := host["Binds"].([]any)
+	for _, b := range binds {
+		bind, _ := b.(string)
+		if src, _, ok := strings.Cut(bind, ":"); ok && src != "" && !strings.HasPrefix(src, "/") {
+			add(src, map[string]string{})
+		}
+	}
+
+	mounts, _ := host["Mounts"].([]any)
+	for _, m := range mounts {
+		mount, _ := m.(map[string]any)
+		src, _ := mount["Source"].(string)
+		if mount["Type"] != "volume" || src == "" {
+			continue
+		}
+
+		labels := map[string]string{}
+		opts, _ := mount["VolumeOptions"].(map[string]any)
+		if l, ok := opts["Labels"].(map[string]any); ok {
+			for k, v := range l {
+				labels[k], _ = v.(string)
+			}
+		}
+		add(src, labels)
+	}
+
+	return names
 }
 
 func (e *Engine) item(w http.ResponseWriter, r *http.Request, kind, id string) {
@@ -285,6 +363,13 @@ func (e *Engine) item(w http.ResponseWriter, r *http.Request, kind, id string) {
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case kind == "volumes" && r.Method == http.MethodGet:
+		v := e.volumes[id]
+		if v == nil {
+			http.Error(w, `{"message":"get `+id+`: no such volume"}`, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"Name": v.Name, "Labels": v.Labels})
 	case kind == "networks" && r.Method == http.MethodDelete:
 		if e.networks[id] == nil {
 			http.Error(w, `{"message":"no such network"}`, http.StatusNotFound)
@@ -419,6 +504,8 @@ func (e *Engine) listVolumes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *Engine) df(w http.ResponseWriter) {
+	e.measured++
+
 	out := []map[string]any{}
 	for _, v := range e.volumes {
 		out = append(out, map[string]any{"Name": v.Name, "Labels": v.Labels, "UsageData": map[string]any{"Size": v.Size}})

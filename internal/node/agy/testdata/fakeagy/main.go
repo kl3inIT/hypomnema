@@ -577,6 +577,14 @@ func end(id, stop string) {
 		return
 	}
 
+	// FAKE_AGY_RESULT_TEXT is text agy returns only in the session/prompt result's content, with no chunk.
+	if text := os.Getenv("FAKE_AGY_RESULT_TEXT"); text != "" {
+		write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q,"content":[{"type":"text","text":%q}]}}`,
+			id, stop, text)
+
+		return
+	}
+
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 
@@ -779,6 +787,20 @@ func prompt(mode, id, sid, text string, n int, toolsDir string, ide *ideClient, 
 	case "worker-status-with-report":
 		chunk(sid, "agent_message_chunk",
 			"Checking model and configuration in the background...\nUpdated runner.go and verified the tests.")
+		end(id, "end_turn")
+	case "worker-report-then-finish":
+		// The model writes its result and ends without finish; it calls finish once nudged (issue #2626).
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Implemented the fix and opened pull request o/r#7.")
+			end(id, "end_turn")
+
+			return
+		}
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "finished after the finish nudge"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
 		end(id, "end_turn")
 	case "worker-status-with-finish":
 		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")

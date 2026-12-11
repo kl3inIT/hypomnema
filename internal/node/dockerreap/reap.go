@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 )
 
@@ -68,6 +69,59 @@ func Probe(ctx context.Context, node string) Setup {
 	return Setup{Socket: socket, Node: node}
 }
 
+// Watch is the node's Setup, probed again while it is off, so an Engine that comes up after the node, or that the node
+// could not reach at its start, is used from the next Refresh on (issue #2604). One that goes away once on stays on:
+// its calls fail as the Engine's own would.
+type Watch struct {
+	logger *slog.Logger
+
+	mu    sync.Mutex
+	setup Setup
+}
+
+// NewWatch is the Watch of what Probe found.
+func NewWatch(setup Setup, logger *slog.Logger) *Watch {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	return &Watch{logger: logger, setup: setup}
+}
+
+// Setup is the node's Setup as last probed; off on a nil Watch.
+func (w *Watch) Setup() Setup {
+	if w == nil {
+		return Setup{}
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.setup
+}
+
+// Refresh probes the Engine again when the Setup is off, and is the Setup from then on.
+func (w *Watch) Refresh(ctx context.Context) Setup {
+	setup := w.Setup()
+	if w == nil || setup.On() {
+		return setup
+	}
+
+	found := Probe(ctx, setup.Node)
+	if !found.On() {
+		return setup
+	}
+
+	w.mu.Lock()
+	w.setup = found
+	w.mu.Unlock()
+
+	w.logger.InfoContext(ctx, "workers' Docker objects are cleaned from now on",
+		slog.String("event", "node.docker_cleanup_on"), slog.String("socket", found.Socket))
+
+	return found
+}
+
 // Reaper removes the Docker objects of this node's Dispatches.
 type Reaper struct {
 	Engine *Engine
@@ -93,8 +147,10 @@ type Usage struct {
 
 func (r *Reaper) nodeLabel() string { return LabelNode + "=" + r.Node }
 
-// Usage is what each of this node's Dispatches holds in the Engine, by Dispatch.
-func (r *Reaper) Usage(ctx context.Context) (map[string]*Usage, error) {
+// Usage is what each of this node's Dispatches holds in the Engine, by Dispatch. measure is asked once for each
+// Dispatch whether its volumes' sizes are wanted: the Engine measures them by walking every volume on the machine,
+// so it is asked to only when one is (issue #2604), and the Bytes of the others leave their volumes out.
+func (r *Reaper) Usage(ctx context.Context, measure func(id string) bool) (map[string]*Usage, error) {
 	containers, err := r.Engine.Containers(ctx, r.nodeLabel())
 	if err != nil {
 		return nil, err
@@ -124,31 +180,10 @@ func (r *Reaper) Usage(ctx context.Context) (map[string]*Usage, error) {
 		return usage[id]
 	}
 
-	if len(containers) == 0 && len(volumes) == 0 && len(networks) == 0 {
-		return usage, nil
-	}
-
-	// The sizes are measured only when this node has something there: the Engine walks every volume for them.
-	sizes, err := r.Engine.VolumeSizes(ctx)
-	if err != nil {
-		r.warn(ctx, "measuring the Docker volumes", err)
-	}
-
-	counted := map[string]bool{}
 	for _, c := range containers {
-		u := of(c.Labels)
-		if u == nil {
-			continue
-		}
-
-		u.Containers++
-		u.Bytes += max(c.SizeRw, 0)
-
-		for _, m := range c.Mounts {
-			if m.Type == "volume" && m.Name != "" && !counted[m.Name] && anonymous(m.Name) {
-				counted[m.Name] = true
-				u.Bytes += sizes[m.Name]
-			}
+		if u := of(c.Labels); u != nil {
+			u.Containers++
+			u.Bytes += max(c.SizeRw, 0)
 		}
 	}
 
@@ -161,11 +196,43 @@ func (r *Reaper) Usage(ctx context.Context) (map[string]*Usage, error) {
 	for _, v := range volumes {
 		if u := of(v.Labels); u != nil {
 			u.Volumes++
-			if !counted[v.Name] {
-				counted[v.Name] = true
-				u.Bytes += sizes[v.Name]
+		}
+	}
+
+	measured := map[string]bool{}
+	for id := range usage {
+		if measure(id) {
+			measured[id] = true
+		}
+	}
+
+	if len(measured) == 0 {
+		return usage, nil
+	}
+
+	sizes, err := r.Engine.VolumeSizes(ctx)
+	if err != nil {
+		r.warn(ctx, "measuring the Docker volumes", err)
+	}
+
+	counted := map[string]bool{}
+	add := func(id, volume string) {
+		if measured[id] && !counted[volume] {
+			counted[volume] = true
+			usage[id].Bytes += sizes[volume]
+		}
+	}
+
+	for _, c := range containers {
+		for _, m := range c.Mounts {
+			if m.Type == "volume" && m.Name != "" && anonymous(m.Name) {
+				add(c.Labels[LabelDispatch], m.Name)
 			}
 		}
+	}
+
+	for _, v := range volumes {
+		add(v.Labels[LabelDispatch], v.Name)
 	}
 
 	return usage, nil

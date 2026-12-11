@@ -24,7 +24,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -231,12 +233,18 @@ func Main(ctx context.Context, socketDir string) error {
 		_ = root.Remove(SocketFile)
 	}()
 
-	// The socket lives as long as the shim: once the worker ends, nothing creates in its name.
+	// The socket lives as long as the shim: once the worker ends, nothing creates in its name. One that cannot be
+	// served leaves the worker the Engine itself, without labels, rather than a DOCKER_HOST nothing answers (issue
+	// #2604).
 	if spec.Docker != nil {
 		docker, err := dockerreap.Listen(ctx, filepath.Join(socketDir, dockerreap.SocketFile), spec.Docker.Upstream,
 			spec.Docker.Labels)
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
+			host := dockerreap.DockerHost(spec.Docker.Upstream)
+			spec.Env = slices.DeleteFunc(spec.Env, func(kv string) bool { return strings.HasPrefix(kv, "DOCKER_HOST=") })
+			spec.Env = append(spec.Env, "DOCKER_HOST="+host)
+			_, _ = fmt.Fprintf(stderr, "%v; the worker reaches the Docker Engine at %s, and what it makes there is "+
+				"not removed with its Dispatch\n", err, host)
 		} else {
 			defer docker.Close() //nolint:errcheck // the shim is ending
 		}
@@ -282,26 +290,32 @@ func Main(ctx context.Context, socketDir string) error {
 	finished := make(chan Exit, 1)
 	go func() { finished <- ended(cmd, spec.Bwrap, oom, pids, res, stop, out) }()
 
+	var reason string
 	select {
 	case exit := <-finished:
 		return writeExit(root, exit)
-	case reason := <-stopping:
-		signaled, err := stop.kill()
-		exit := Exit{Code: -1, Error: reason}
-		if signaled {
-			exit.Signal = killSignal()
-		}
-		if err != nil {
-			exit.Error = errors.Join(errors.New(reason), err).Error()
-		}
-		// The stop's record, too, waits for the drain: nothing the worker started outlives it.
-		actual := <-finished
-		exit.Code, exit.Reaped, exit.Resources = actual.Code, actual.Reaped, actual.Resources
-		if actual.Signal != "" {
-			exit.Signal = actual.Signal
-		}
-		return writeExit(root, exit)
+	case reason = <-stopping:
+	case err := <-out.failed:
+		// The daemon follows the worker only through its journal: a worker whose lines no longer reach it would
+		// wait for ever on an answer to a line the daemon never read, as a permission prompt on a full disk did
+		// (issue #2596).
+		reason = "the journal could not be written: " + err.Error()
 	}
+	signaled, err := stop.kill()
+	exit := Exit{Code: -1, Error: reason}
+	if signaled {
+		exit.Signal = killSignal()
+	}
+	if err != nil {
+		exit.Error = errors.Join(errors.New(reason), err).Error()
+	}
+	// The stop's record, too, waits for the drain: nothing the worker started outlives it.
+	actual := <-finished
+	exit.Code, exit.Reaped, exit.Resources = actual.Code, actual.Reaped, actual.Resources
+	if actual.Signal != "" {
+		exit.Signal = actual.Signal
+	}
+	return writeExit(root, exit)
 }
 
 // outputWait bounds how long the shim goes on copying the worker's stdout once its tree is drained, while a process
@@ -336,6 +350,8 @@ type output struct {
 	read, write *os.File
 	journal     *journalWriter
 	copied      chan error
+	// failed gets the copy's error, as soon as it stops on one.
+	failed chan error
 }
 
 // newOutput gives cmd a pipe for its stdout; call it before the worker starts.
@@ -345,7 +361,8 @@ func newOutput(cmd *exec.Cmd, journal syncWriter) (*output, error) {
 		return nil, fmt.Errorf("making the output pipe: %w", err)
 	}
 	cmd.Stdout = write
-	return &output{read: read, write: write, journal: &journalWriter{file: journal}, copied: make(chan error, 1)}, nil
+	return &output{read: read, write: write, journal: &journalWriter{file: journal}, copied: make(chan error, 1),
+		failed: make(chan error, 1)}, nil
 }
 
 // started closes the shim's copy of the worker's end, so the pipe ends with the last process that holds it, and
@@ -356,6 +373,9 @@ func (o *output) started() {
 	go func() {
 		err := o.copy()
 		_ = o.read.Close()
+		if err != nil {
+			o.failed <- err
+		}
 		o.copied <- err
 	}()
 }

@@ -45,8 +45,10 @@ Code checks a command run or not, the order of writes before `git commit` and th
 The broad cases add graders of the tree a run leaves, replayed from its calls on a fresh stand-in (`Case.Trees`):
 `final` (what a file must hold: the fix at its cause, the column in the migration `make migration-create` made, the
 screenshots the browser test took), `scope` (the paths a run may change), `tests_kept` (a test file it started with
-keeps its assertions and skips no test) and `checks_after` (each web check runs once after the last change under `web/`,
-or chained after it in the same command, counted by its own answer, not by a command quoted in a pull request's body).
+keeps its assertions and skips no test), `checks_after` (each web check runs once after the last change under `web/`,
+graded command by command, so a check chained after the edit in the same call counts and one chained before it does
+not; each counted by its own answer, not by a command quoted in a pull request's body) and `embeds` (each image the run
+embeds names a screenshot its tree holds).
 The stand-in's scripted commands write files (`writes`: a generator's output, a browser test's screenshots), rename them
 (`moves`: `goose fix`) and answer by what a file does not hold (`unless`: an old test that fails once the code it pinned
 is fixed).

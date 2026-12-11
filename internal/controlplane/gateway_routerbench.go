@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -44,7 +43,7 @@ func (o *owner) gatewayRouterBench(ctx context.Context, args []string) error {
 	dryRun := fs.Bool("dry-run", false, "count turns and estimate gateway requests without calling any model")
 	asJSON := fs.Bool("json", false, "output machine-readable JSON")
 	gatewayURL := fs.String("gateway-url", localGatewayURL(o.httpAddr), "base URL of the control plane model gateway")
-	gatewayKey := fs.String("gateway-key", os.Getenv("HYPOMNEMA_GATEWAY_KEY"),
+	gatewayKey := fs.String("gateway-key", o.gatewayKey,
 		"gateway key (optional; an ephemeral key is minted and revoked on exit when empty)")
 	maxConsecErr := fs.Int("max-consecutive-errors", routerbench.DefaultMaxConsecutiveErrors,
 		"stop early after this many consecutive gateway errors")

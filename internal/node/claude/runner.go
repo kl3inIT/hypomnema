@@ -192,7 +192,7 @@ func (rt *ClaudeRuntime) Adopted(state []byte) runner.Turn {
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
 		t.result, t.notice, t.limited, t.toolsDown = s.Result, s.Notice, s.Limited, s.ToolsDown
-		t.background, t.toolCalls, t.wait = s.Background, s.ToolCalls, s.Wait
+		t.background, t.toolCalls, t.wait, t.nudged = s.Background, s.ToolCalls, s.Wait, s.Nudged
 	}
 
 	return t
@@ -208,6 +208,7 @@ type saved struct {
 	Background bool                        `json:"background,omitempty"`
 	ToolCalls  map[string]*json.RawMessage `json:"tool_calls,omitempty"`
 	Wait       continuation                `json:"wait,omitzero"`
+	Nudged     bool                        `json:"nudged,omitempty"`
 }
 
 // gatewayAccount is the offer's AccountRef when the model gateway serves the
@@ -359,6 +360,8 @@ type turn struct {
 	// notice is an empty task-notification result that came before any real one (issue #1604): it ends no turn,
 	// and stands for the turn's result only when no real result follows.
 	notice *event
+	// nudged says the worker was sent runner.FinishNudge (issue #2626): a worker gets it once.
+	nudged bool
 }
 
 var _ runner.TurnSteerer = (*turn)(nil)
@@ -457,15 +460,76 @@ func (t *turn) onResult(ctx context.Context, w *runner.Worker, e event) {
 	if !e.IsError && !strings.HasPrefix(e.Subtype, "error") && (t.background || e.Queued > 0) {
 		_, finished, err := bridge.Finished(bridge.Dir(w.Dir()))
 		w.Report(ctx, err)
-		if !finished {
-			t.mu.Lock()
+		t.mu.Lock()
+		if finished {
+			// Claude Code waits on its background work past the end of its input, which a finished worker no
+			// longer needs: a loop that never ends kept one running for 15 minutes (issue #2619).
+			t.wait.Finished = true
+		} else {
 			t.wait.Held = true
-			t.mu.Unlock()
+		}
+		t.mu.Unlock()
+		if !finished {
 			return
 		}
 	}
 
+	if t.nudge(ctx, w) {
+		return
+	}
+
 	t.closeInput(ctx, w, time.Now())
+}
+
+// nudge sends runner.FinishNudge as a user message on the open stream, once, when the turn ended in the model's own
+// words without finish and would fail as "stopped without finish" (issue #2626); it says whether it did. Its input
+// stays open for the turn the nudge starts, whose result ends it as any other. From OpenHands' fake user response
+// (benchmarks utils/fake_user_response.py:146-205), sent only after a clean end whose last event is the agent's
+// message, and Claude Code's own Stop hook, which continues a turn once (stop_hook_active).
+func (t *turn) nudge(ctx context.Context, w *runner.Worker) bool {
+	if t.nudged || ctx.Err() != nil {
+		return false
+	}
+
+	if _, prose := t.outcome(nodeproto.Exit{}); !prose {
+		return false
+	}
+
+	_, finished, err := bridge.Finished(bridge.Dir(w.Dir()))
+	if err != nil || finished {
+		w.Report(ctx, err)
+		return false
+	}
+
+	raw, err := json.Marshal(map[string]any{
+		"type": "user", "message": map[string]any{"role": "user", "content": runner.FinishNudge},
+	})
+	if err != nil {
+		return false
+	}
+
+	t.mu.Lock()
+	closed := t.inputClosed
+	if !closed {
+		t.wait.Active = true
+		t.wait.IdleAt = time.Time{}
+	}
+	t.mu.Unlock()
+
+	if closed {
+		return false
+	}
+
+	t.nudged = true
+	if err := w.Send(ctx, raw); err != nil {
+		w.Report(ctx, err)
+		return false
+	}
+
+	w.Logger().InfoContext(ctx, "the worker ended its turn without finish; nudging it once",
+		slog.String("event", "node.finish_nudge"), slog.String("dispatch_id", w.ID()))
+
+	return true
 }
 
 // emptyNotification says a result is the one Claude Code gives a task notification without running the model, as it
@@ -600,7 +664,7 @@ func (t *turn) State() []byte {
 	//nolint:errchkjson // The event as it was decoded, and a time.
 	raw, _ := json.Marshal(saved{
 		Result: t.result, Notice: t.notice, Limited: t.limited, ToolsDown: t.toolsDown,
-		Background: t.background, ToolCalls: t.toolCalls, Wait: wait,
+		Background: t.background, ToolCalls: t.toolCalls, Wait: wait, Nudged: t.nudged,
 	})
 
 	return raw
@@ -617,10 +681,18 @@ func usage(res *event) *nodeproto.Usage {
 }
 
 // Outcome is a worker that exited with a result but without calling finish:
-// a rate limit, a login, or else a failure (Orca: "Worker stopped without
-// reporting").
+// a rate limit, a login, a runtime error, or else a turn that ended in prose
+// (Orca: "Worker stopped without reporting").
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
+	f, _ := t.outcome(ex)
+
+	return f
+}
+
+// outcome is Outcome, and whether it is a turn that ended cleanly in the model's own words (issue #2626).
+func (t *turn) outcome(ex nodeproto.Exit) (nodeproto.Finished, bool) {
 	res := t.final()
+	prose := false
 	f := nodeproto.Finished{Summary: res.Result, Exit: ex, Usage: usage(res)}
 	lower := strings.ToLower(res.Result)
 
@@ -644,14 +716,18 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 		strings.Contains(lower, "organization has been disabled") ||
 		strings.Contains(lower, "not allowed for this organization"):
 		f.Class = "needs_auth"
+	case res.IsError || strings.HasPrefix(res.Subtype, "error") || res.APIErrorStatus != 0:
+		f.Class = "worker_error"
+		f.Summary = strings.TrimSpace(runner.RuntimeErrorPrefix + cmp.Or(res.Result, res.Subtype))
 	default:
 		f.Class = "worker_error"
-		f.Summary = strings.TrimSpace("stopped without finish: " + res.Result)
+		f.Summary = strings.TrimSpace(runner.NoFinishPrefix + res.Result)
+		prose = true
 	}
 
 	if f.Summary == "" {
 		f.Summary = res.Subtype
 	}
 
-	return f
+	return f, prose
 }
