@@ -810,12 +810,13 @@ func (q *Queries) ListEffects(ctx context.Context, dispatchID string) ([]Dispatc
 
 const listFirstPromptTimedOut = `-- name: ListFirstPromptTimedOut :many
 SELECT id FROM dispatches
-WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> '' AND worker_lost_at IS NULL
   AND progress_at = started_at AND started_at <= CAST(?1 AS INTEGER)
 ORDER BY started_at
 `
 
 // A role-routed Dispatch that has made no progress at all since it started, past the first-prompt timeout (issue #1997).
+// A lost worker is left out, as from ListZombieNoProgress (issue #2576).
 func (q *Queries) ListFirstPromptTimedOut(ctx context.Context, startedBefore int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listFirstPromptTimedOut, startedBefore)
 	if err != nil {
@@ -1305,11 +1306,12 @@ func (q *Queries) ListUnknownTimedOut(ctx context.Context, updatedBefore int64) 
 
 const listZombieNoProgress = `-- name: ListZombieNoProgress :many
 SELECT id FROM dispatches
-WHERE status = 'running' AND waiting_since IS NULL
+WHERE status = 'running' AND waiting_since IS NULL AND worker_lost_at IS NULL
   AND progress_at <= CAST(?1 AS INTEGER)
 ORDER BY progress_at
 `
 
+// A lost worker makes no progress while its processes live on; only a proven stop ends it (issue #2576).
 func (q *Queries) ListZombieNoProgress(ctx context.Context, progressBefore int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listZombieNoProgress, progressBefore)
 	if err != nil {
@@ -1484,7 +1486,9 @@ func (q *Queries) MarkStarted(ctx context.Context, arg MarkStartedParams) (int64
 
 const markUnknown = `-- name: MarkUnknown :execrows
 UPDATE dispatches
-SET status = ?1, unknown_cause = ?2, lease_expires_at = NULL, updated_at = ?3
+SET status = ?1, unknown_cause = ?2, lease_expires_at = NULL, updated_at = ?3,
+    worker_lost_at = CASE WHEN ?1 = 'stop_unknown' THEN worker_lost_at END,
+    worker_lost_processes = CASE WHEN ?1 = 'stop_unknown' THEN worker_lost_processes END
 WHERE id = ?4 AND status IN (/*SLICE:from_statuses*/?)
 `
 
@@ -1496,6 +1500,8 @@ type MarkUnknownParams struct {
 	FromStatuses []string
 }
 
+// A Dispatch whose outcome became unknown is no longer one the node reports lost (issue #2576); a stop_unknown one
+// still is, and its node's heartbeats keep the state.
 func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64, error) {
 	query := markUnknown
 	var queryParams []interface{}
@@ -2111,7 +2117,8 @@ const settleDispatch = `-- name: SettleDispatch :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = ?2, failure_class = ?3, unknown_cause = NULL,
     result = ?4, resets_at = ?5, lease_expires_at = NULL, settled_at = ?1,
-    waited_ms = waited_ms + coalesce(?1 - waiting_since, 0), waiting_since = NULL
+    waited_ms = waited_ms + coalesce(?1 - waiting_since, 0), waiting_since = NULL,
+    worker_lost_at = NULL, worker_lost_processes = NULL
 WHERE id = ?6 AND status IN (/*SLICE:from_statuses*/?)
 `
 
@@ -2125,6 +2132,7 @@ type SettleDispatchParams struct {
 	FromStatuses []string
 }
 
+// A settled Dispatch's stop is proven or its end confirmed: a lost worker's state ends with it (issue #2576).
 func (q *Queries) SettleDispatch(ctx context.Context, arg SettleDispatchParams) (int64, error) {
 	query := settleDispatch
 	var queryParams []interface{}

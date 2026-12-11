@@ -39,7 +39,8 @@ worker itself.
   (`nodeproto.DispatchHeartbeat`); the board, CLI and API say "worker lost, stop not proven", never running or failed.
   The owner is told once per Dispatch, latched in `worker_lost_alerted_at` so a later beat or a control-plane restart
   does not resend, and the notice names the verified-scope kill of #1705, the only thing that ends such a worker by hand.
-  Nothing ends, fails or retries on it (issue #2576, owner 2026-12-11; Kubernetes marks the node and keeps the pod's
+  Nothing ends, fails or retries on it: the reaper's no-progress sweeps leave it out, and the state ends only with the
+  Dispatch's settle (a proven stop or a confirmed end) or its outcome becoming `unknown` (issue #2576, owner 2026-12-11; Kubernetes marks the node and keeps the pod's
   phase, Buildkite names the agent `lost`: [research](../research/2026-12-11-lost-worker-state.md)).
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
   failure counts, and loop/circuit guards (`loopguard.go`, `rate_limit_chain.go`) stop runaway retries.

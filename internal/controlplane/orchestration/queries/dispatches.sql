@@ -175,15 +175,21 @@ WHERE id = @id AND status IN ('starting', 'running');
 UPDATE dispatches SET updated_at = @now, resume_failed = 1 WHERE id = @id;
 
 -- name: MarkUnknown :execrows
+-- A Dispatch whose outcome became unknown is no longer one the node reports lost (issue #2576); a stop_unknown one
+-- still is, and its node's heartbeats keep the state.
 UPDATE dispatches
-SET status = @to_status, unknown_cause = @unknown_cause, lease_expires_at = NULL, updated_at = @now
+SET status = @to_status, unknown_cause = @unknown_cause, lease_expires_at = NULL, updated_at = @now,
+    worker_lost_at = CASE WHEN @to_status = 'stop_unknown' THEN worker_lost_at END,
+    worker_lost_processes = CASE WHEN @to_status = 'stop_unknown' THEN worker_lost_processes END
 WHERE id = @id AND status IN (sqlc.slice('from_statuses'));
 
 -- name: SettleDispatch :execrows
+-- A settled Dispatch's stop is proven or its end confirmed: a lost worker's state ends with it (issue #2576).
 UPDATE dispatches
 SET updated_at = @now, status = @to_status, failure_class = @failure_class, unknown_cause = NULL,
     result = @result, resets_at = @resets_at, lease_expires_at = NULL, settled_at = @now,
-    waited_ms = waited_ms + coalesce(@now - waiting_since, 0), waiting_since = NULL
+    waited_ms = waited_ms + coalesce(@now - waiting_since, 0), waiting_since = NULL,
+    worker_lost_at = NULL, worker_lost_processes = NULL
 WHERE id = @id AND status IN (sqlc.slice('from_statuses'));
 
 -- name: Reattach :execrows
@@ -219,15 +225,17 @@ WHERE status = 'unknown' AND updated_at <= CAST(@updated_before AS INTEGER)
 ORDER BY updated_at;
 
 -- name: ListZombieNoProgress :many
+-- A lost worker makes no progress while its processes live on; only a proven stop ends it (issue #2576).
 SELECT id FROM dispatches
-WHERE status = 'running' AND waiting_since IS NULL
+WHERE status = 'running' AND waiting_since IS NULL AND worker_lost_at IS NULL
   AND progress_at <= CAST(@progress_before AS INTEGER)
 ORDER BY progress_at;
 
 -- name: ListFirstPromptTimedOut :many
 -- A role-routed Dispatch that has made no progress at all since it started, past the first-prompt timeout (issue #1997).
+-- A lost worker is left out, as from ListZombieNoProgress (issue #2576).
 SELECT id FROM dispatches
-WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> ''
+WHERE status = 'running' AND waiting_since IS NULL AND role_chain <> '' AND worker_lost_at IS NULL
   AND progress_at = started_at AND started_at <= CAST(@started_before AS INTEGER)
 ORDER BY started_at;
 
