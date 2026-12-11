@@ -616,7 +616,8 @@ func TestARefusedFinalLeavesTheDraftsAddressesClosed(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	token := strings.TrimPrefix(addressOf(t, contentOf(w.ark.creates[0].Body)[0], "image_url"), publicURL+videogen.MediaPath)
+	address := addressOf(t, contentOf(w.ark.creates[0].Body)[0], "image_url")
+	token := strings.TrimPrefix(address, publicURL+videogen.MediaPath)
 
 	w.ark.set("cgt-1", w.ark.succeeded("cgt-1"))
 	w.svc.Poll(t.Context())
@@ -639,4 +640,11 @@ func TestARefusedFinalLeavesTheDraftsAddressesClosed(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, status(), "Ark refused the final: the draft's address stays closed")
 	assert.Equal(t, 1, w.dirs(t), "only the draft's folder")
+}
+
+// Scenario: issue #2570 review: Seedance 1.0 Pro Fast takes no last frame, while 1.0 Pro does.
+func TestProFastTakesNoLastFrame(t *testing.T) {
+	assert.False(t, videogen.CapabilitiesOf("doubao-seedance-1-0-pro-fast-250528").Takes(videogen.ModeFirstLastFrame))
+	assert.True(t, videogen.CapabilitiesOf("doubao-seedance-1-0-pro-fast-250528").Takes(videogen.ModeFirstFrame))
+	assert.True(t, videogen.CapabilitiesOf("doubao-seedance-1-0-pro-250528").Takes(videogen.ModeFirstLastFrame))
 }
