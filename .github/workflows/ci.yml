@@ -241,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [videos, other]
+        group: [videos, core, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
@@ -252,7 +252,7 @@ jobs:
       # The box each Bot's pi runs in (issue #260) is tested on a real bubblewrap: the runner is set up as the
       # coordinator's machine is, and the test fails rather than skips when the box cannot be made.
       - name: Set up the Bots' box
-        if: matrix.group == 'other'
+        if: matrix.group == 'core'
         run: sudo sh deploy/coordinator/setup-box.sh "$USER"
       # The videos are made with the control plane's pinned ffmpeg (issue #818, row 9), installed here as the control
       # plane installs it, and kept between runs while its pin is unchanged. Its ffprobe also reads the phone's takes
@@ -274,12 +274,23 @@ jobs:
       - name: make unit
         shell: bash
         run: |
-          if [ "$GROUP" = videos ]; then
-            packages=./internal/controlplane/videos/...
-          else
-            packages=$(go list ./... | grep -vE '/internal/controlplane/videos(/|$)' | paste -sd ' ' -)
-          fi
-          make unit UNIT_PACKAGES="$packages"
+          module=$(go list -m)
+          selected=()
+          while IFS= read -r package; do
+            case "${package#"$module"/}" in
+              internal/controlplane/videos|internal/controlplane/videos/*) group=videos ;;
+              internal/controlplane|\
+              internal/controlplane/orchestration|internal/controlplane/orchestration/*|\
+              internal/controlplane/clientapi|\
+              internal/controlplane/coordinator|\
+              internal/controlplane/clientcli|\
+              internal/controlplane/routines) group=core ;;
+              *) group=other ;;
+            esac
+            if [ "$group" = "$GROUP" ]; then selected+=("$package"); fi
+          done < <(go list ./...)
+          test "${#selected[@]}" -gt 0
+          make unit UNIT_PACKAGES="${selected[*]}"
         env:
           GROUP: ${{ matrix.group }}
           HYPOMNEMA_BOX_TEST: required
