@@ -581,6 +581,91 @@ test("wake-ups are cards that name their Task and open it", async ({ page }) => 
   await shot(page, "chat-wake-task-open")
 })
 
+// The Task the owner saw end with an empty "done:" (issue #2631): a spec that opens with a markdown heading, a long
+// result with markdown in it, and a merged pull request.
+const reported = {
+  ...task(
+    "tsk_1",
+    1,
+    "# #2552: measure the starting cost of a worker before it calls its model\n\nRead the dispatch timeline.",
+    "succeeded",
+  ),
+  latest_dispatch: {
+    id: "dsp_1",
+    task_id: "tsk_1",
+    node_id: "n1",
+    status: "succeeded",
+    epoch: 1,
+    created_at: "2026-11-09T10:00:00Z",
+    updated_at: "2026-11-09T10:05:00Z",
+    started_at: "2026-11-09T10:00:00Z",
+    settled_at: "2026-11-09T10:05:00Z",
+    result: {
+      summary:
+        "**Done.** Each worker now records the seconds from dispatch to its first model call; the `Usage` page " +
+        "shows them per runtime, and the slowest start (opencode, 41 s) is traced to its npm install, which is " +
+        "now cached on the node.\n\n- Tests: `go test ./internal/node/...` passes.",
+      evidence: [{ kind: "pull_request", ref: "kl3inIT/hypomnema#2641" }],
+    },
+  },
+  pull_request: {
+    url: "https://github.com/kl3inIT/hypomnema/pull/2641",
+    number: 2641,
+    status: "merged",
+    checks: "passing",
+  },
+}
+
+// Scenario: a worker finished with a long result and a merged pull request, over the chat's wallpaper (issue #2631).
+// The card is one see-through pill: the Task's title without its markdown, "done", the pull request, and the
+// result on its own line without markdown, in two lines, which a tap opens whole.
+test("a finished Task's card shows its title, result and pull request", async ({ page }) => {
+  await fakeServer(page, () => ({ status: 500, body: {} }), {
+    runs: [{ ...run, status: "finished", tasks: [reported] }],
+    questions: [],
+  })
+  await page.route("**/api/v1/tasks", (route) =>
+    route.fulfill({ json: { data: [reported], runs: [run], after: 5 } }),
+  )
+  await page.route("**/api/v1/me/chat-background", (route) =>
+    route.fulfill({ json: { id: "pine-forest" } }),
+  )
+  await open(page)
+  await write(
+    page,
+    state(false) +
+      kept(1, { role: "owner", text: "do issue 2552" }) +
+      kept(2, { role: "coordinator", text: "Started a Task. I'll tell you when it ends." }) +
+      kept(3, {
+        role: "system",
+        kind: "wake",
+        event_seq: 3,
+        text: "Task tsk_1 of run run_1 is succeeded",
+        wake: { run_id: run.id, event: "task.status", task_id: "tsk_1", status: "succeeded" },
+      }),
+  )
+
+  const title = "#2552: measure the starting cost of a worker before it calls its model"
+  const result = page.getByText(/^Done\. Each worker now records the seconds/)
+  const card = page.getByRole("log").getByRole("note", { name: new RegExp(`^Task ${title} done`) })
+  await expect(card).toBeVisible()
+  await expect(result).toBeVisible()
+  await expect(result).toContainText("the Usage page shows them per runtime")
+  // The empty "done:" the owner saw was a colon that ended one wrapped row while the result fell to the next: the
+  // status takes no colon, and the result is a line of its own below it.
+  const status = card.getByText("done", { exact: true })
+  await expect(status).toBeVisible()
+  const below = (await result.boundingBox())!.y - (await status.boundingBox())!.y
+  expect(below).toBeGreaterThan(0)
+  await expect(card.getByRole("button", { name: `Open Task ${title}` })).toBeVisible()
+  await expect(card.getByRole("link", { name: /^Open PR #2641 merged/ })).toBeVisible()
+  await shot(page, "chat-task-card")
+
+  await result.click()
+  await expect(result).toContainText("is now cached on the node")
+  await shot(page, "chat-task-card-open")
+})
+
 // Scenario: a wake-up names a Run of another chat and one made from the command line. Neither docks here: once
 // read, the first's chip opens the chat it belongs to, and the second's, with no chat, opens its first Task's panel
 // over this chat.
