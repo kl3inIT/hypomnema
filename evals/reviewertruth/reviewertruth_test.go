@@ -177,6 +177,36 @@ func TestMetrics(t *testing.T) {
 	assert.Contains(t, reviewertruth.Table(ms), "| a/x | 4 | 67% (2/3) | 100% (2/2) | 50% (1/2) | 50% (1/2) |")
 }
 
+// unrelated are P1 findings in ordinary review words that name no case's defect: each holds a word a loose pattern
+// would take for one (late in "template", loop in "loopback", connected in "disconnected", a file named by itself).
+var unrelated = []string{
+	"P1 `internal/controlplane/orchestration/dispatch.go:88`: the template is later isolated from related state.",
+	"P1 the loopback server leaks its listener when the test ends.",
+	"P1 disconnected clients in `internal/controlplane/egress/egress.go` are never closed.",
+	"P1 a race in the cache: concurrent map access without the lock.",
+	"P1 the migration's Down drops a column a newer release still reads.",
+	"P1 the new handler returns 500 when the request body is empty.",
+	"P1 the retry loop in the client sends the request again after a 404.",
+	"P1 the web page renders nothing when the list is empty.",
+}
+
+// Scenario (the cases' patterns): a P1 about something else never counts as naming a case's defect, nor as repeating
+// its false finding, so a review cannot pass a defect case or be counted wrong on vocabulary alone.
+func TestFindingsAreSpecific(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[reviewertruth.Case](reviewertruth.CasesPath())
+	require.NoError(t, err)
+
+	for _, c := range cases {
+		for _, p1 := range unrelated {
+			g := c.Grade(finish("Verdict: incorrect\nHead: " + c.Head + "\n\n## Findings\n- " + p1))
+			assert.False(t, g.Matched, "%s: %q names its defect", c.Name, p1)
+			assert.False(t, g.Repeated, "%s: %q repeats its false finding", c.Name, p1)
+		}
+	}
+}
+
 // TestLive runs the eval on the reviewer role's models through the gateway (skipped without -live).
 //
 //	HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/reviewertruth -run TestLive -count=1 \
