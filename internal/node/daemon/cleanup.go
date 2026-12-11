@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -49,6 +51,8 @@ type Maintenance struct {
 	// Leftovers counts what Dispatches that are not live left running, for a dry run only; live says the node holds a
 	// Dispatch that has not ended (issue #1705, D5). Nil: nothing is counted.
 	Leftovers func(ctx context.Context, live func(id string) bool) Leftovers
+	// Docker removes what the node's Dispatches made in Docker; nil: the node has no Docker it reaches (issue #2593).
+	Docker *dockerreap.Reaper
 }
 
 func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
@@ -81,6 +85,9 @@ func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, ack
 func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
 ) CleanupReport {
 	r := CleanupReport{At: time.Now().UTC(), DryRun: diskguard.DryRun(ctx)}
+	// First, and without the control plane: only the node's own state says which Dispatches are live, and the first
+	// pass after a restart is the runner's cleanup at the next job's start.
+	d.cleanDocker(ctx, &r)
 	keptWorktreeDispatches := d.cleanWorktrees(ctx, out, acks, &r)
 	ack, err := d.requestCleanup(ctx, out, acks, nil)
 	if err == nil {
@@ -380,6 +387,46 @@ func (d *Daemon) worktreeStopped(ctx context.Context, tree nodeproto.CleanupWork
 	}
 
 	return ctx.Err()
+}
+
+// cleanDocker counts what each of the node's Dispatches holds in Docker, its containers' writable layers and its
+// volumes, and removes what belongs to one the node no longer holds live: one that ended, or ended while the node was
+// down (issue #2593). GitHub's runner removes its labeled containers at the next job's start in the same way
+// (src/Runner.Worker/ContainerOperationProvider.cs:74-90 at 75697f7df6b1). A Docker object without the node's labels
+// is never looked at.
+func (d *Daemon) cleanDocker(ctx context.Context, r *CleanupReport) {
+	reaper := d.cfg.Maintenance.Docker
+	if reaper == nil {
+		return
+	}
+
+	usage, err := reaper.Usage(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			d.logger.WarnContext(ctx, "could not list the Dispatches' Docker objects",
+				slog.String("event", "node.docker_failed"), slog.String("error", err.Error()))
+		}
+		r.notLookedAt(ClassDocker, "the Docker Engine did not answer")
+
+		return
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(usage)) {
+		if ctx.Err() != nil {
+			return
+		}
+
+		if d.Live(ctx, id) {
+			r.kept(ClassDocker, id, KeepInUse)
+			continue
+		}
+
+		var err error
+		if !r.DryRun {
+			_, err = reaper.Remove(ctx, id)
+		}
+		d.outcome(ctx, r, ClassDocker, id, usage[id].Bytes, err)
+	}
 }
 
 func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
