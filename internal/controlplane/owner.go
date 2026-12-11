@@ -67,9 +67,10 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 	svc.WithShareVault(secrets.Copies())
 	subscriptions := newSubscriptions(cfg, svc, secrets, slog.New(slog.DiscardHandler))
 	o := &owner{
-		publicURL: cfg.PublicURL,
-		httpAddr:  cfg.HTTPAddr,
-		dbPath:    cfg.Database.Path,
+		publicURL:  cfg.PublicURL,
+		httpAddr:   cfg.HTTPAddr,
+		gatewayKey: cfg.GatewayKey,
+		dbPath:     cfg.Database.Path,
 
 		svc:           svc,
 		vault:         secrets,
@@ -113,6 +114,8 @@ type owner struct {
 	publicURL string
 	// httpAddr is the control plane's local HTTP listen address (e.g. 127.0.0.1:8080).
 	httpAddr string
+	// gatewayKey is router-bench's default --gateway-key.
+	gatewayKey string
 	// dbPath is the SQLite database path, used to derive the control plane home directory for fix commands.
 	dbPath string
 	svc    *orchestration.Service
