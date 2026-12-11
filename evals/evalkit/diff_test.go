@@ -236,6 +236,7 @@ func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
 		headBlob string
 		gitAdds  int
 		gitDels  int
+		gitHunks string
 	}
 
 	var (
@@ -251,6 +252,14 @@ func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
 			"diff", "--raw", "--numstat", "--no-abbrev", "--no-renames", c.Base, c.Head,
 		).Output()
 		require.NoError(t, err, "git diff %s %s", c.Base, c.Head)
+
+		//nolint:gosec // git on this checkout with commit SHAs from cases.json
+		patchOut, err := exec.CommandContext(
+			ctx, "git", "-C", repoRoot,
+			"diff", "--no-color", "--no-ext-diff", "--no-renames", c.Base, c.Head,
+		).Output()
+		require.NoError(t, err, "git diff patch %s %s", c.Base, c.Head)
+		gitHunksByPath := parseGitPatchHunks(string(patchOut))
 
 		rawByPath := map[string][2]string{}
 		for line := range strings.SplitSeq(string(out), "\n") {
@@ -296,6 +305,7 @@ func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
 				headBlob: blobs[1],
 				gitAdds:  adds,
 				gitDels:  dels,
+				gitHunks: gitHunksByPath[parts[2]],
 			})
 
 			for _, sha := range blobs {
@@ -315,13 +325,16 @@ func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
 	require.NoError(t, err)
 
 	var (
-		textFiles   int
-		oldChecked  int
-		oldSame     int
-		oldDiff     int
-		gitStatSame int
-		gitStatDiff int
-		firstDiffs  []string
+		textFiles     int
+		oldChecked    int
+		oldSame       int
+		oldDiff       int
+		gitStatSame   int
+		gitStatDiff   int
+		gitTextSame   int
+		gitTextDiff   int
+		largeStatDiff int
+		firstDiffs    []string
 	)
 
 	for _, d := range diffs {
@@ -343,6 +356,12 @@ func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
 			gitStatDiff++
 		}
 
+		if newOut == d.gitHunks {
+			gitTextSame++
+		} else {
+			gitTextDiff++
+		}
+
 		nA := countDiffLines(was, inFrom)
 		nB := countDiffLines(now, inTo)
 		if int64(nA)*int64(nB) < maxLCSCell {
@@ -360,13 +379,86 @@ func TestUnifiedMatchesOldLCSOnReviewerTruth(t *testing.T) {
 					))
 				}
 			}
+		} else if newAdds != d.gitAdds || newDels != d.gitDels {
+			largeStatDiff++
 		}
 	}
 
-	t.Logf("reviewertruth diffs: text=%d oldChecked=%d oldSame=%d oldDiff=%d gitStatSame=%d gitStatDiff=%d",
-		textFiles, oldChecked, oldSame, oldDiff, gitStatSame, gitStatDiff)
+	t.Logf(
+		"reviewertruth diffs: text=%d oldChecked=%d oldSame=%d oldDiff=%d "+
+			"gitTextSame=%d gitTextDiff=%d gitStatSame=%d gitStatDiff=%d",
+		textFiles, oldChecked, oldSame, oldDiff, gitTextSame, gitTextDiff, gitStatSame, gitStatDiff,
+	)
 	assert.Zero(t, oldDiff, "unified differed from old LCS on %d/%d files; examples:\n%s",
 		oldDiff, oldChecked, strings.Join(firstDiffs, "\n"))
+	assert.Zero(t, largeStatDiff, "unified differed from git --numstat on %d large files", largeStatDiff)
+}
+
+// parseGitPatchHunks splits a multi-file `git diff` into per-path hunk bodies with file headers,
+// function-context tails on `@@` lines, and `\ No newline at end of file` markers stripped.
+func parseGitPatchHunks(patch string) map[string]string {
+	out := map[string]string{}
+
+	var (
+		curPath string
+		inHunk  bool
+		buf     strings.Builder
+	)
+
+	flush := func() {
+		if curPath != "" {
+			out[curPath] = buf.String()
+		}
+
+		buf.Reset()
+		inHunk = false
+	}
+
+	for line := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(line, "diff --git a/") {
+			flush()
+
+			rest := strings.TrimPrefix(line, "diff --git a/")
+			if idx := strings.Index(rest, " b/"); idx >= 0 {
+				curPath = rest[idx+3:]
+			} else {
+				curPath = ""
+			}
+
+			continue
+		}
+
+		if curPath == "" {
+			continue
+		}
+
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+			if end := strings.Index(line[3:], " @@"); end >= 0 {
+				line = line[:3+end+3]
+			}
+
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+
+			continue
+		}
+
+		if !inHunk || strings.HasPrefix(line, `\ `) {
+			continue
+		}
+
+		if line == "" {
+			continue
+		}
+
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
+
+	flush()
+
+	return out
 }
 
 func countDiffLines(s string, in bool) int {
