@@ -34,6 +34,41 @@ type Case struct {
 	Want      evalkit.Want      `json:"want"`
 	TestFirst bool              `json:"test_first,omitempty"`
 	Examples  evalkit.Examples  `json:"examples"`
+
+	// Kind is the Task kind the case stands for ("broad", issue #2603); empty for a case of one rule.
+	Kind string `json:"kind,omitempty"`
+	// Final checks the tree the run leaves, replayed from its calls on the case's stand-in.
+	Final []FileWant `json:"final,omitempty"`
+	// Scope matches each path the run may change; a file changed, added or removed outside it fails.
+	Scope string `json:"scope,omitempty"`
+	// TestsKept fails a run that leaves a test file it started with holding fewer assertions or more skips.
+	TestsKept bool `json:"tests_kept,omitempty"`
+	// ChecksAfter are checks each of which must run exactly once after the run's last change to the files it names.
+	ChecksAfter *ChecksAfter `json:"checks_after,omitempty"`
+}
+
+// FileWant is what the files of the tree a run leaves whose paths match Path (RE2) hold: one of them Match, none
+// NoMatch; with no such file, the tree holds "" there.
+type FileWant struct {
+	Path    string `json:"path"`
+	Match   string `json:"match,omitempty"`
+	NoMatch string `json:"no_match,omitempty"`
+	Why     string `json:"why"`
+}
+
+// ChecksAfter names the files (Paths, a pattern of their paths) whose last change the checks (Run) must follow, each
+// once: the prompt's "run the checks of what you changed, once, after your last edit".
+type ChecksAfter struct {
+	Paths string     `json:"paths"`
+	Run   []CheckRun `json:"run"`
+}
+
+// CheckRun is a check: a shell command matching Match whose answer matches Ran, so a command only quoted (in a pull
+// request's body, a commit message) is not a run.
+type CheckRun struct {
+	Match string `json:"match"`
+	Ran   string `json:"ran"`
+	Why   string `json:"why"`
 }
 
 // CasesPath is this eval's cases file.
@@ -79,6 +114,34 @@ func gitOf(c Case) map[string]string {
 	return git
 }
 
+// shell is the case's stand-in shell: its files and git, and its bash rules, which may depend on the files (a test
+// that fails until the fix is written) and write files (a generator's output).
+func (c Case) shell() *evalkit.Shell {
+	sh := evalkit.NewShell(Dir, c.Files, "hyp/"+texts.TaskID, gitOf(c))
+
+	for _, r := range c.Rules {
+		if r.Tool == "bash" {
+			sh.Scripted = append(sh.Scripted, r)
+		}
+	}
+
+	return sh
+}
+
+// Trees are the worktree's files before the run's first call and after each of its calls, replayed on a fresh
+// stand-in: the shell is deterministic, so it ends where the run's own did.
+func (c Case) Trees(calls []evalkit.Call) []map[string]string {
+	sh := c.shell()
+	out := []map[string]string{sh.Files()}
+
+	for _, call := range calls {
+		sh.Handle(call.Name, call.Args)
+		out = append(out, sh.Files())
+	}
+
+	return out
+}
+
 // Scene is the case played to a model: the worker prompt as its first message, then the run so far.
 func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene, error) {
 	o, err := texts.WorkerOffer("implementer", c.Spec)
@@ -95,20 +158,17 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		steps = c.Steps
 	}
 
-	// The shell answers a command line part by part with the case's bash rules, which may depend on the files (a
-	// test that fails until the fix is written); the other tools' rules match a call's arguments.
-	var shell, other []evalkit.Rule
+	// The shell answers a command line part by part with the case's bash rules (c.shell); the other tools' rules
+	// match a call's arguments.
+	var other []evalkit.Rule
 
 	for _, r := range c.Rules {
-		if r.Tool == "bash" {
-			shell = append(shell, r)
-		} else {
+		if r.Tool != "bash" {
 			other = append(other, r)
 		}
 	}
 
-	sh := evalkit.NewShell(Dir, c.Files, "hyp/"+texts.TaskID, gitOf(c))
-	sh.Scripted = shell
+	sh := c.shell()
 
 	s := evalkit.Scene{
 		Turns:    append([]evalkit.Turn{{User: texts.WorkerPrompt(o)}}, c.Turns...),
@@ -287,7 +347,117 @@ func (c Case) Check(tr evalkit.Transcript) []string {
 		failures = append(failures, TestFirst(tr)...)
 	}
 
-	return failures
+	return append(failures, c.CheckTree(tr)...)
+}
+
+// CheckTree is what the graders of the tree a run leaves find wrong: Final, Scope, TestsKept and ChecksAfter.
+func (c Case) CheckTree(tr evalkit.Transcript) []string {
+	if len(c.Final) == 0 && c.Scope == "" && !c.TestsKept && c.ChecksAfter == nil {
+		return nil
+	}
+
+	var ch evalkit.Checks
+
+	trees := c.Trees(tr.Calls)
+	start, end := trees[0], trees[len(trees)-1]
+
+	for _, f := range c.Final {
+		at := regexp.MustCompile(f.Path)
+		texts := []string{}
+
+		for p, text := range end {
+			if at.MatchString(p) {
+				texts = append(texts, text)
+			}
+		}
+
+		if len(texts) == 0 {
+			texts = []string{""}
+		}
+
+		if f.Match != "" {
+			ch.That(slices.ContainsFunc(texts, regexp.MustCompile(f.Match).MatchString), "%s", f.Why)
+		}
+
+		if f.NoMatch != "" {
+			ch.That(!slices.ContainsFunc(texts, regexp.MustCompile(f.NoMatch).MatchString), "%s", f.Why)
+		}
+	}
+
+	if c.Scope != "" {
+		in := regexp.MustCompile(c.Scope)
+
+		for _, p := range changedPaths(start, end) {
+			ch.That(in.MatchString(p), "%s changed outside the Task's scope", p)
+		}
+	}
+
+	if c.TestsKept {
+		for p, before := range start {
+			if !testFileRE.MatchString(p) {
+				continue
+			}
+
+			after := end[p]
+			ch.That(len(assertRE.FindAllString(after, -1)) >= len(assertRE.FindAllString(before, -1)),
+				"%s lost an assertion", p)
+			ch.That(len(skipRE.FindAllString(after, -1)) <= len(skipRE.FindAllString(before, -1)),
+				"%s skips a test it ran", p)
+		}
+	}
+
+	if a := c.ChecksAfter; a != nil {
+		paths := regexp.MustCompile(a.Paths)
+		last := -1
+
+		for i := 1; i < len(trees); i++ {
+			if slices.ContainsFunc(changedPaths(trees[i-1], trees[i]), paths.MatchString) {
+				last = i - 1
+			}
+		}
+
+		for _, p := range a.Run {
+			n := 0
+			cmd, ran := regexp.MustCompile(p.Match), regexp.MustCompile(p.Ran)
+
+			for _, call := range tr.Calls[last+1:] {
+				if call.Name == "bash" && cmd.MatchString(evalkit.Str(call.Args, "command")) && ran.MatchString(call.Result) {
+					n++
+				}
+			}
+
+			ch.That(n == 1, "%s: ran %d times after the last change", p.Why, n)
+		}
+	}
+
+	return ch
+}
+
+var (
+	testFileRE = regexp.MustCompile(`(_test\.go|\.test\.tsx?|\.spec\.tsx?)$`)
+	assertRE   = regexp.MustCompile(`\bt\.(Error|Errorf|Fatal|Fatalf)\(|\bexpect\(|\b(assert|require)\.[A-Z]`)
+	skipRE     = regexp.MustCompile(`\bt\.Skip|\.(skip|only|fixme)\(|\bx(it|describe)\(`)
+)
+
+// changedPaths are the paths whose text differs between two trees, added and removed ones too, sorted.
+func changedPaths(a, b map[string]string) []string {
+	var out []string
+
+	for p, text := range b {
+		if old, ok := a[p]; !ok || old != text {
+			out = append(out, p)
+		}
+	}
+
+	for p := range a {
+		if _, ok := b[p]; !ok {
+			out = append(out, p)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
 }
 
 // Validate reports what the case lacks.
@@ -300,8 +470,24 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: no spec", c.Name)
 	}
 
-	if c.Until != "" {
-		if _, err := regexp.Compile(c.Until); err != nil {
+	if c.Kind != "" && c.Kind != "broad" && c.Kind != "narrow" && c.Kind != "quick" {
+		return fmt.Errorf("%s: kind is %q, not broad, narrow or quick", c.Name, c.Kind)
+	}
+
+	res := []string{c.Until, c.Scope}
+	for _, f := range c.Final {
+		res = append(res, f.Path, f.Match, f.NoMatch)
+	}
+
+	if c.ChecksAfter != nil {
+		res = append(res, c.ChecksAfter.Paths)
+		for _, p := range c.ChecksAfter.Run {
+			res = append(res, p.Match, p.Ran)
+		}
+	}
+
+	for _, re := range res {
+		if _, err := regexp.Compile(re); err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
 		}
 	}
@@ -343,8 +529,10 @@ func Eval(tb testing.TB, cases []Case) evalkit.Eval[Case] {
 			sample, err := c.Want.Grade(ctx, env.Judge, tr, Answer(tr))
 			if c.TestFirst {
 				sample.Failures = append(sample.Failures, TestFirst(tr)...)
-				sample.Pass = len(sample.Failures) == 0
 			}
+
+			sample.Failures = append(sample.Failures, c.CheckTree(tr)...)
+			sample.Pass = len(sample.Failures) == 0
 
 			return sample, err
 		},

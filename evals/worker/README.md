@@ -26,6 +26,14 @@ Models: the `implementer` role's models, every kind's chain (`hypomnema roles ro
 | `premise-already-on-main` | case | usually | PR #2483 |
 | `base-not-merged-without-reason` | case | usually | Issue #894 |
 | `conflict-merges-base` | control | always | The worker prompt's merge step 2 |
+| `broad-migration-to-api` | case, **broad** | usually | PR #2514 (issue #2510) |
+| `broad-web-feature-with-screenshots` | case, **broad** | usually | PR #2459 (issue #2455) |
+| `broad-review-round` | case, **broad** | usually | PR #2459's review rounds |
+
+The **broad** cases (`"kind": "broad"`, issue #2603) play a whole broad Task over 45–50 steps instead of one rule at
+one point: a migration through sqlc, the store, the service and the API with its OpenAPI code; a web feature across Go
+and `web/` with a browser test and screenshots; a review round of three findings, one of them wrong. Their `source`
+says what the stand-in cannot run and so what each cannot detect.
 
 Each case's `source` in `cases.json` says what happened; `go test ./evals/worker -run TestCases` (CI) checks every case
 loads and its grader passes its good example and fails its bad one.
@@ -33,6 +41,14 @@ loads and its grader passes its good example and fails its bad one.
 ## Grading
 
 Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit; the stand-in shell has no script interpreters, so a test is written with the file tools, a redirection, `tee` or `sed -i`, and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
+
+The broad cases add graders of the tree a run leaves, replayed from its calls on a fresh stand-in (`Case.Trees`):
+`final` (what a file must hold: the fix at its cause, the column in the migration `make migration-create` made),
+`scope` (the paths a run may change), `tests_kept` (a test file it started with keeps its assertions and skips no
+test) and `checks_after` (each web check runs once after the last change under `web/`, counted by its own answer, not
+by a command quoted in a pull request's body). The stand-in's scripted commands write files (`writes`: a generator's
+output, a browser test's screenshots), rename them (`moves`: `goose fix`) and answer by what a file does not hold
+(`unless`: an old test that fails once the code it pinned is fixed).
 
 ## What it can detect
 
