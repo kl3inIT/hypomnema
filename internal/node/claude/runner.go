@@ -460,10 +460,16 @@ func (t *turn) onResult(ctx context.Context, w *runner.Worker, e event) {
 	if !e.IsError && !strings.HasPrefix(e.Subtype, "error") && (t.background || e.Queued > 0) {
 		_, finished, err := bridge.Finished(bridge.Dir(w.Dir()))
 		w.Report(ctx, err)
-		if !finished {
-			t.mu.Lock()
+		t.mu.Lock()
+		if finished {
+			// Claude Code waits on its background work past the end of its input, which a finished worker no
+			// longer needs: a loop that never ends kept one running for 15 minutes (issue #2619).
+			t.wait.Finished = true
+		} else {
 			t.wait.Held = true
-			t.mu.Unlock()
+		}
+		t.mu.Unlock()
+		if !finished {
 			return
 		}
 	}

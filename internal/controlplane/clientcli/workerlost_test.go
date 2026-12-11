@@ -43,10 +43,20 @@ func TestTasksShowSaysAWorkerIsLostWithItsStopUnproven(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "worker lost, stop not proven: 9324 processes of its scope are still alive")
 	assert.Contains(t, out, "hypomnema-node cleanup kill-scope --yes "+wk.call.DispatchID)
+	// The state itself says it, never running first (issue #2621).
+	assert.Contains(t, out, "task "+tasks.Data[0].Id+" (worker lost, stop not proven)")
+	assert.Contains(t, out, "latest dispatch "+wk.call.DispatchID+" on "+wk.call.NodeID+": worker lost, stop not proven\n")
+	assert.NotContains(t, out, "running")
 
 	out, err = w.cmd(t, "runs", "show", run.Id)
 	require.NoError(t, err)
 	assert.Contains(t, out, "    worker lost, stop not proven: 9324 processes of its scope are still alive")
+	assert.Contains(t, out, "  "+tasks.Data[0].Id+"\tworker lost, stop not proven\t")
+	assert.NotContains(t, out, "running")
+
+	out, err = w.cmd(t, "tasks", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, tasks.Data[0].Id+"\tworker lost, stop not proven\t")
 
 	// The stop is proven on the node: the next beat clears the state and the lines are gone.
 	_, err = w.svc.Heartbeat(t.Context(), wk.next())
@@ -55,6 +65,7 @@ func TestTasksShowSaysAWorkerIsLostWithItsStopUnproven(t *testing.T) {
 	out, err = w.cmd(t, "tasks", "show", tasks.Data[0].Id)
 	require.NoError(t, err)
 	assert.NotContains(t, out, "worker lost")
+	assert.Contains(t, out, "task "+tasks.Data[0].Id+" (running)")
 	assert.Equal(t, orchestration.DispatchRunning, w.svcDispatch(t, wk.call.DispatchID).Status)
 }
 

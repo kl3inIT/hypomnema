@@ -74,6 +74,13 @@ func testWorker(mode string) int {
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
+	case "line-then-lasting":
+		// A worker that writes a request on stdout, then waits for its answer on stdin, as Claude Code waits on a
+		// permission prompt (issue #2596).
+		_, _ = fmt.Fprintln(os.Stdout, strings.Repeat("x", 64<<10))
+		_ = os.WriteFile("child.pid", []byte(strconv.Itoa(os.Getpid())), 0o600)
+		time.Sleep(60 * time.Second)
+		return 0
 	case "flood":
 		line := strings.Repeat("x", 1023) + "\n"
 		for range 1024 {

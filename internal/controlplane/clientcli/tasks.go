@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,19 @@ func tasksCreate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	var tasks []openapi.NewTask
 
 	if str(fs, "file") != "" {
+		// A Task's own flag beside --file names nothing the file's Tasks take: it is refused rather than dropped, as a
+		// review's --model once was (issue #2619).
+		var stray []string
+		fs.Visit(func(f *flag.Flag) {
+			if !slices.Contains([]string{"file", "key", "json"}, f.Name) {
+				stray = append(stray, "--"+f.Name)
+			}
+		})
+		if len(stray) > 0 {
+			return fmt.Errorf("%w: %s apply to one Task from flags, not to --file: put them in each Task of the file",
+				ErrUsage, strings.Join(stray, ", "))
+		}
+
 		raw, err := e.read(str(fs, "file"))
 		if err != nil {
 			return err
@@ -122,7 +136,7 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.print(fs, t, func() {
-		e.printf("task %s (%s), run %s, %d failed attempts\n%s\n", t.Id, taskState(t.Status, t.BlockedReason), t.RunId,
+		e.printf("task %s (%s), run %s, %d failed attempts\n%s\n", t.Id, detailState(t), t.RunId,
 			t.FailureCount, t.Spec)
 
 		if n := val(t.NodeId); n != "" {
@@ -142,10 +156,14 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 
 		if d := t.LatestDispatch; d != nil {
-			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, d.Status)
+			state := string(d.Status)
+			if val(d.WorkerLost) {
+				state = workerLostState
+			}
+			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, state)
 
 			if val(d.WorkerLost) {
-				e.printf("worker lost, stop not proven: %d processes of its scope are still alive; the Dispatch is "+
+				e.printf(workerLostState+": %d processes of its scope are still alive; the Dispatch is "+
 					"not ended. Kill the verified scope on its node with `hypomnema-node cleanup kill-scope --yes %s`.\n",
 					val(d.WorkerLostProcesses), d.Id)
 			}
@@ -382,7 +400,7 @@ func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() {
 		for _, t := range resp.JSON200.Data {
-			e.printf("%s\t%s\t%s\t%s\n", t.Id, taskState(t.Status, t.BlockedReason), t.RunId, taskLine(t))
+			e.printf("%s\t%s\t%s\t%s\n", t.Id, detailState(t), t.RunId, taskLine(t))
 		}
 	})
 }

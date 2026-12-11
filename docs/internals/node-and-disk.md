@@ -32,7 +32,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 
 - **Workers outlive the daemon (`internal/node/shim`).** Each worker runs under `hypomnema-node shim --dir D` in its
   own session (subreaper on Linux). The shim reads `spec.json`, fsyncs stdout lines to `journal.jsonl`, forwards stdin
-  from Unix socket `in.sock`, reaps its process tree on exit, and writes `exit.json`.
+  from Unix socket `in.sock`, reaps its process tree on exit, and writes `exit.json`. A journal write that fails (a
+  full disk) stops the worker at once with that reason: the daemon follows it only through the journal, so a worker
+  waiting on an answer to a line that never reached it would hang (issue #2596).
 - **Transcript forwarding (`internal/node/transcript`).** Decoders read `journal.jsonl` by line offset and stream items
   to the control plane; because transcript ingestion accepts trailing items at any epoch, a restarted daemon resumes
   from its saved offset without losing output.

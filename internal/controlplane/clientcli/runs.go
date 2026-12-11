@@ -186,10 +186,10 @@ func runsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 
 		for _, t := range run.Tasks {
-			e.printf("  %s\t%s\t%s\n", t.Id, taskState(t.Status, t.BlockedReason), firstLine(t.Spec))
+			e.printf("  %s\t%s\t%s\n", t.Id, detailState(t), firstLine(t.Spec))
 
 			if d := t.LatestDispatch; d != nil && val(d.WorkerLost) {
-				e.printf("    worker lost, stop not proven: %d processes of its scope are still alive; the Dispatch "+
+				e.printf("    "+workerLostState+": %d processes of its scope are still alive; the Dispatch "+
 					"is not ended. Kill the verified scope on its node with `hypomnema-node cleanup kill-scope --yes %s`.\n",
 					val(d.WorkerLostProcesses), d.Id)
 			}
@@ -386,6 +386,19 @@ func nextSteps(ctx context.Context, e *env, out *Waited) error {
 	add(fmt.Sprintf("hypomnema runs wait %s --after %d --json", run.Id, out.After))
 
 	return nil
+}
+
+// workerLostState is the state of a Task and Dispatch whose worker is lost with its stop not proven (issue #2576): it
+// stands in place of running, which the Dispatch still is, so no reader takes the worker for alive (issue #2621).
+const workerLostState = "worker lost, stop not proven"
+
+// detailState is a Task's state, or workerLostState while its latest Dispatch's worker is lost.
+func detailState(t openapi.TaskDetail) string {
+	if d := t.LatestDispatch; d != nil && val(d.WorkerLost) {
+		return workerLostState
+	}
+
+	return taskState(t.Status, t.BlockedReason)
 }
 
 func taskState(s openapi.TaskStatus, reason *openapi.BlockedReason) string {

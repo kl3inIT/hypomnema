@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"context"
 	"log/slog"
 	"testing"
 
@@ -41,4 +42,29 @@ func TestALostWorkerWithoutItsTaskSpecNamesTheTaskID(t *testing.T) {
 	})
 	assert.Equal(t, "A worker is lost, and its stop is not proven", title)
 	assert.Contains(t, text, "Task tsk_1 (Dispatch dsp_1) while 2 processes")
+}
+
+// Scenario (issue #2621): telling the owner of a lost worker, a call to the main chat and Lark that may be slow, runs
+// off the heartbeat that found it, and on past the end of that heartbeat's request.
+func TestALostWorkerIsToldOffTheHeartbeat(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	told := make(chan error, 1)
+	tell := queueWorkerLost(func(ctx context.Context, a orchestration.WorkerLostAlert) {
+		<-release
+		told <- ctx.Err()
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	returned := make(chan struct{})
+	go func() {
+		tell(ctx, orchestration.WorkerLostAlert{NodeID: "nod_1", DispatchID: "dsp_1"})
+		close(returned)
+	}()
+	<-returned
+	cancel()
+	close(release)
+
+	require.NoError(t, <-told, "the notice outlives the heartbeat's request")
 }
