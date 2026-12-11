@@ -3,6 +3,7 @@ package memlimit
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -126,6 +127,12 @@ func TestScopeResourcesReadsWorkingSetAndCPUTime(t *testing.T) {
 // alongside cumulative cpu.stat on Finish — even after memory drops before exit.
 func TestResourceTrackerRecordsWorkingSetPeak(t *testing.T) {
 	t.Parallel()
+
+	// The tracker only starts on Linux (TrackOwnResources is nil elsewhere); on Windows renaming memory.stat onto the
+	// file the tracker has open fails, so the test would race its read. Refs #2608.
+	if runtime.GOOS != "linux" {
+		t.Skip("ResourceTracker runs only on Linux; the rename races the tracker's open handle on Windows (#2608)")
+	}
 
 	n := func(v int64) *int64 { return &v }
 	cpuStat := "usage_usec 5000000\nuser_usec 4000000\nsystem_usec 1000000\n"

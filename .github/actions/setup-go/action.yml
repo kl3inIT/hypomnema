@@ -10,10 +10,6 @@ description: Install Go, restore/save the shared module cache, and restore/save 
 #   module archive, while ~/.cache/go-build uses a Go-version-scoped restore-keys prefix so main warm-starts across
 #   dependency bumps instead of timing out cold (issue #2204); PRs use actions/cache/restore with restore-keys so they
 #   warm-start from main without churning caches (Gitea .github/actions/go-cache/action.yml, Coder .github/workflows/ci.yaml).
-# - A Go version bump drops the version-scoped fallback, so the prefix ends at the scope and the previous version's
-#   archive warm-starts the new one (issue #2591): the build cache's entries are content-addressed by the go tool, so
-#   a 1.27.4 archive under 1.27.5 misses what changed and recompiles what did not, instead of starting empty and
-#   timing out `golangci-lint` (run timeout: 5m) cold.
 
 inputs:
   build-cache-scope:
@@ -65,9 +61,7 @@ runs:
       with:
         path: ~/.cache/go-build
         key: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ inputs.include-tools-hash == 'true' && hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') || hashFiles('go.mod', 'go.sum') }}
-        restore-keys: |
-          go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-
-          go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-
+        restore-keys: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-
 
     - name: Restore Go build cache
       if: inputs.build-cache-scope != '' && inputs.save-build-cache != 'true'
@@ -75,6 +69,4 @@ runs:
       with:
         path: ~/.cache/go-build
         key: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ inputs.include-tools-hash == 'true' && hashFiles('go.mod', 'go.sum', 'tools/ci/go.mod', 'tools/ci/go.sum', 'tools/goose/go.mod', 'tools/goose/go.sum') || hashFiles('go.mod', 'go.sum') }}
-        restore-keys: |
-          go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-
-          go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-
+        restore-keys: go-build-${{ inputs.build-cache-scope }}-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-
