@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -35,7 +36,10 @@ var (
 )
 
 // Proxy serves the Docker Engine at Upstream to one Dispatch's worker. Each container, network and volume created
-// through it gets Labels, replacing any the worker set for the same keys. Removing one of its own containers also
+// through it gets Labels, replacing any the worker set for the same keys. A named volume a container's create mounts
+// and the Engine does not have yet, which the Engine would make without labels, is made first with them, as compose
+// creates a project's volumes with its labels before their containers (docker/compose pkg/compose/create.go:294,
+// 1618-1631 at 0efe34149d01; issue #2604). Removing one of its own containers also
 // removes its anonymous volumes, as `docker run --rm` and Ryuk do, so a `docker rm` or a `compose down` without -v
 // leaves none behind (the Engine keeps one another container still uses, moby daemon/mounts.go:64-78 at
 // 9dffb89638cd). Everything else passes as it came, the streams of attach, a non-detached exec and BuildKit's session
@@ -104,7 +108,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case r.Method == http.MethodPost && createPath.MatchString(r.URL.Path):
-		if err := p.label(r); err != nil {
+		if err := p.label(r, createPath.FindStringSubmatch(r.URL.Path)[2]); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 
 			return
@@ -160,8 +164,8 @@ func (p *Proxy) readBody(r *http.Request) ([]byte, error) {
 	return raw, nil
 }
 
-// label puts the Dispatch's labels in a create's body.
-func (p *Proxy) label(r *http.Request) error {
+// label puts the Dispatch's labels in a create's body of kind (containers, networks or volumes).
+func (p *Proxy) label(r *http.Request, kind string) error {
 	raw, err := p.readBody(r)
 	if err != nil {
 		return err
@@ -183,6 +187,10 @@ func (p *Proxy) label(r *http.Request) error {
 
 	for k, v := range p.Labels {
 		labels[k] = v
+	}
+
+	if kind == "containers" {
+		p.makeVolumes(r.Context(), body["HostConfig"])
 	}
 
 	encoded, err := json.Marshal(labels)
@@ -208,6 +216,73 @@ func (p *Proxy) label(r *http.Request) error {
 	}
 
 	return nil
+}
+
+// makeVolumes makes, with the Dispatch's labels, the named volumes a container's create mounts that the Engine does not
+// have. Whatever fails here is left to the Engine, which then makes the volume as it would without the proxy.
+func (p *Proxy) makeVolumes(ctx context.Context, raw json.RawMessage) {
+	var host struct {
+		Binds        []string `json:"Binds"`
+		VolumeDriver string   `json:"VolumeDriver"`
+		Mounts       []struct {
+			Type          string `json:"Type"`
+			Source        string `json:"Source"`
+			VolumeOptions *struct {
+				Labels       map[string]string `json:"Labels"`
+				DriverConfig *struct {
+					Name    string            `json:"Name"`
+					Options map[string]string `json:"Options"`
+				} `json:"DriverConfig"`
+			} `json:"VolumeOptions"`
+		} `json:"Mounts"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &host) != nil {
+		return
+	}
+
+	var volumes []volumeCreate
+	// A bind "source:target[:mode]" whose source is not a host path names a volume.
+	for _, bind := range host.Binds {
+		if src, _, ok := strings.Cut(bind, ":"); ok && src != "" && !strings.HasPrefix(src, "/") {
+			volumes = append(volumes, volumeCreate{Name: src, Driver: host.VolumeDriver})
+		}
+	}
+
+	for _, m := range host.Mounts {
+		if m.Type != "volume" || m.Source == "" {
+			continue
+		}
+
+		v := volumeCreate{Name: m.Source}
+		if o := m.VolumeOptions; o != nil {
+			v.Labels = o.Labels
+			if o.DriverConfig != nil {
+				v.Driver, v.DriverOpts = o.DriverConfig.Name, o.DriverConfig.Options
+			}
+		}
+		volumes = append(volumes, v)
+	}
+
+	made := map[string]bool{}
+	for _, v := range volumes {
+		if made[v.Name] {
+			continue
+		}
+		made[v.Name] = true
+
+		if exists, err := p.engine.volumeExists(ctx, v.Name); err != nil || exists {
+			continue
+		}
+
+		labels := maps.Clone(v.Labels)
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		maps.Copy(labels, p.Labels)
+		v.Labels = labels
+
+		_ = p.engine.createVolume(ctx, v)
+	}
 }
 
 // withVolumes asks the removal of one of the Dispatch's own containers to take its anonymous volumes with it.

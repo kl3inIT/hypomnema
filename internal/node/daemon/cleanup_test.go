@@ -802,9 +802,12 @@ func TestCleanupKeptLogBoundedAndKeepsSkippedClass(t *testing.T) {
 		<-ackDone
 	})
 
+	// untracked is the count of the last node.cleanup_kept_untracked line of a pass, 0 when none.
+	var untracked int
 	countKeptLogs := func(passCtx context.Context) int {
 		t.Helper()
 		logBuf.Reset()
+		untracked = 0
 		r := d.cleanupPass(passCtx, out, acks)
 		if !r.DryRun {
 			d.saveReport(passCtx, r)
@@ -816,21 +819,27 @@ func TestCleanupKeptLogBoundedAndKeepsSkippedClass(t *testing.T) {
 			}
 			var e struct {
 				Event string `json:"event"`
+				Count int    `json:"count"`
 			}
 			require.NoError(t, json.Unmarshal(line, &e))
-			if e.Event == "node.cleanup_kept" {
+			switch e.Event {
+			case "node.cleanup_kept":
 				n++
+			case "node.cleanup_kept_untracked":
+				untracked = e.Count
 			}
 		}
 		return n
 	}
 
-	// Pass 1: 3 kept items exceed limit=2; all 3 log, map stays bounded at 2.
-	assert.Equal(t, 3, countKeptLogs(ctx))
+	// Pass 1: 3 kept items exceed limit=2; the 2 tracked log, the 3rd is counted in one summary line.
+	assert.Equal(t, 2, countKeptLogs(ctx))
+	assert.Equal(t, 1, untracked)
 	assert.Len(t, d.kept.logged, 2)
 
-	// Pass 2: the 2 tracked items stay suppressed (no thrashing); only the 1 overflow logs.
-	assert.Equal(t, 1, countKeptLogs(ctx))
+	// Pass 2 (issue #2584): the cap is still full, so no item warns again; only the summary line repeats.
+	assert.Equal(t, 0, countKeptLogs(ctx))
+	assert.Equal(t, 1, untracked)
 	assert.Len(t, d.kept.logged, 2)
 
 	// Remove one tracked item so the overflow item can take its slot.
@@ -841,8 +850,11 @@ func TestCleanupKeptLogBoundedAndKeepsSkippedClass(t *testing.T) {
 	}
 	require.NoError(t, os.RemoveAll(filepath.Join(shimRoot, trackedID, "tmp")))
 
-	// Pass 3: the 3rd item replaces the gone item and logs once; Pass 4 logs 0.
+	// Pass 3 frees the gone item's slot at its end; Pass 4 tracks the 3rd item and logs it once; Pass 5 logs 0.
+	assert.Equal(t, 0, countKeptLogs(ctx))
+	assert.Len(t, d.kept.logged, 1)
 	assert.Equal(t, 1, countKeptLogs(ctx))
+	assert.Zero(t, untracked)
 	assert.Len(t, d.kept.logged, 2)
 	assert.Equal(t, 0, countKeptLogs(ctx))
 
@@ -1072,15 +1084,18 @@ func TestCleanupKeptLogEarlyArrivalAtCapDoesNotEvictExisting(t *testing.T) {
 	assert.Len(t, keptWarnIDs(), len(existingIDs))
 	assert.Len(t, d.kept.logged, len(existingIDs))
 
-	// Pass 2: earlyID sorts before every existing ID; only earlyID may log, with no eviction cascade.
+	// Pass 2: earlyID sorts before every existing ID; with the cap full it is not tracked, and no tracked entry is
+	// evicted, so no item warns.
 	require.NoError(t, os.MkdirAll(filepath.Join(shimRoot, earlyID, "tmp"), 0o700))
-	assert.Equal(t, []string{earlyID}, keptWarnIDs(), "early arrival at cap must not evict still-present entries")
+	assert.Empty(t, keptWarnIDs(), "early arrival at cap must not evict still-present entries")
 
-	// Pass 3: remove one existing item; earlyID logs once more and is promoted after finishPass prunes the gone item.
+	// Pass 3: remove one existing item; finishPass prunes it, so the slot is free from the next pass.
 	require.NoError(t, os.RemoveAll(filepath.Join(shimRoot, existingIDs[len(existingIDs)-1], "tmp")))
+	assert.Empty(t, keptWarnIDs())
+	assert.Len(t, d.kept.logged, len(existingIDs)-1)
+
+	// Pass 4: earlyID takes the free slot and warns once; Pass 5 emits no kept warnings.
 	assert.Equal(t, []string{earlyID}, keptWarnIDs())
 	assert.Len(t, d.kept.logged, len(existingIDs))
-
-	// Pass 4: earlyID is now tracked, so no kept warnings are emitted.
 	assert.Empty(t, keptWarnIDs())
 }

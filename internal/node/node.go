@@ -350,11 +350,12 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			slog.String("event", "node.memory_limit_off"), slog.String("reason", memory.Reason))
 	}
 	// Workers reach the Docker Engine through their shim, which labels what they make there, so it ends with their
-	// Dispatch (issue #2593); a node that reaches no Engine says so once here.
-	docker := dockerreap.Probe(ctx, home)
-	if !docker.On() {
+	// Dispatch (issue #2593); a node that reaches no Engine says so here, and each cleanup pass looks for it again
+	// (issue #2604).
+	docker := dockerreap.NewWatch(dockerreap.Probe(ctx, home), logger)
+	if setup := docker.Setup(); !setup.On() {
 		logger.InfoContext(ctx, "workers' Docker objects are not cleaned", slog.String("event", "node.docker_cleanup_off"),
-			slog.String("reason", docker.Reason))
+			slog.String("reason", setup.Reason))
 	}
 
 	ceiling := &memlimit.Ceiling{Limit: memory, Logger: logger}
@@ -450,7 +451,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.CheckStopped,
 			CleanTemp: all.supervisor.CleanTemp, CleanRunDir: all.supervisor.CleanRunDir,
 			CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
-			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers, Docker: docker.Reaper(logger),
+			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers, Docker: docker,
 		},
 		Reach: ReachHost,
 		// The agent CLIs are the node's own copies, kept by version (issue #919); an Integration's tool is one pin.

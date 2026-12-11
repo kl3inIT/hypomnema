@@ -75,7 +75,7 @@ func TestAWorkersDockerObjectsEndWithIt(t *testing.T) {
 
 			engine := dockertest.Start(t)
 			g := newRig(t, tc.mode)
-			g.sup.Docker = dockerreap.Setup{Socket: engine.Socket, Node: g.sup.Home}
+			g.sup.Docker = dockerreap.NewWatch(dockerreap.Setup{Socket: engine.Socket, Node: g.sup.Home}, nil)
 			t.Cleanup(func() { _ = shim.KillRecorded(g.sup.dir("dsp_1")) })
 
 			made := engine.AddContainer(dockerreap.Setup{Node: g.sup.Home}.Labels("dsp_1"), 10, 100)

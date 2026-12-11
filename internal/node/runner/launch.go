@@ -130,10 +130,10 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	spec.Dir = o.Worktree
 	spec.Env = tagEnv(tempEnv(spec.Env, temp), d.ID)
 	spec.MemoryScope = s.Memory.On()
-	if s.Docker.On() {
+	if docker := s.Docker.Setup(); docker.On() {
 		socket := filepath.Join(s.socketDir(d.ID), dockerreap.SocketFile)
 		spec.Env = setEnv(spec.Env, "DOCKER_HOST", dockerreap.DockerHost(socket))
-		spec.Docker = &shim.Docker{Upstream: s.Docker.Socket, Labels: s.Docker.Labels(d.ID)}
+		spec.Docker = &shim.Docker{Upstream: docker.Socket, Labels: docker.Labels(d.ID)}
 	}
 	if s.Isolation.On() {
 		spec.Argv, spec.Bwrap = s.Isolation.Wrap(spec.Argv, temp), true
@@ -388,7 +388,7 @@ func setEnv(env []string, name, value string) []string {
 // removeDocker removes what the worker of Dispatch id made in Docker, once it ended (issue #2593). A removal that fails
 // is logged; the next cleanup pass tries again.
 func (s *Supervisor) removeDocker(ctx context.Context, id string) {
-	reaper := s.Docker.Reaper(s.Logger)
+	reaper := s.Docker.Setup().Reaper(s.Logger)
 	if reaper == nil {
 		return
 	}

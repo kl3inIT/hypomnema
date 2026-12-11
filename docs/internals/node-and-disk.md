@@ -131,15 +131,20 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   reaches the Docker Engine (its `DOCKER_HOST` unix socket, else `/var/run/docker.sock`), each shim serves its worker
   the Engine on `run/<dispatch>/docker.sock`, which lives as long as the shim and so outlives a daemon restart, and sets the worker's `DOCKER_HOST` to it. Every container, network and
   volume created there gets the labels `hypomnema.dispatch=<id>` and `hypomnema.node=<node home>`, and a `docker rm`
-  of one of its own containers also takes the container's anonymous volumes. Testcontainers, Ryuk and compose work
+  of one of its own containers also takes the container's anonymous volumes. A named volume a container mounts
+  (`-v name:/data`, `--mount type=volume`) that the Engine does not have yet is made through the socket first with
+  those labels, as compose makes its volumes (issue #2604). A shim that cannot serve the socket leaves the worker's
+  `DOCKER_HOST` on the Engine itself, unlabeled, and says so in its stderr log. Testcontainers, Ryuk and compose work
   through it (Ryuk mounts that socket). Once a worker's end is reported, whatever the outcome, the node removes what
   carries its Dispatch's labels: containers with `force` and `v` (anonymous volumes), then networks, then the
   volumes it created (not forced). Each cleanup pass, the first one after a start included, counts what each
   Dispatch holds in the Engine (writable layers and volumes, class `dispatch-docker`) and removes what belongs to a
-  Dispatch the node's state no longer holds live. An object without the node's two labels is never touched: the
+  Dispatch the node's state no longer holds live; volumes are sized (`/system/df`, which walks every volume) only
+  when such a Dispatch has objects. An object without the node's two labels is never touched: the
   owner's, the node's own, another node's on the same machine. A worker that bypasses `DOCKER_HOST` (`-H`, its
   own context) is not labeled and not cleaned. A node with no Engine, or without permission, cleans nothing and
-  says so once (`node.docker_cleanup_off`). Images and build caches are not removed. Research:
+  says so at start (`node.docker_cleanup_off`); each cleanup pass probes again, and an Engine found later is used
+  for the Dispatches launched from then on (`node.docker_cleanup_on`). Images and build caches are not removed. Research:
   [2026-12-11-dispatch-docker-cleanup.md](../research/2026-12-11-dispatch-docker-cleanup.md).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
