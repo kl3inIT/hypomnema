@@ -196,9 +196,14 @@ function WorkLine({
         <span className="truncate">{line.title}</span>
       </span>
       {line.lost !== undefined ? (
-        <span className="flex items-center gap-1.5 ps-6.5 text-xs text-needs-you">
+        <span
+          className="flex min-w-0 items-center gap-1.5 ps-6.5 text-xs text-needs-you"
+          title={`Worker lost · ${lostLine(line.lost)}`}
+        >
           <span className="size-1.5 shrink-0 rounded-full bg-needs-you" aria-hidden />
-          Worker lost · {lostLine(line.lost)}
+          <span className="truncate">
+            Worker lost · {line.lost} {line.lost === 1 ? "process" : "processes"} alive
+          </span>
         </span>
       ) : line.waitingSince ? (
         <span className="flex items-center gap-1.5 ps-6.5 text-xs text-needs-you">
