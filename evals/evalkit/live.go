@@ -2,6 +2,7 @@ package evalkit
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -65,6 +66,7 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 	}
 	report := Report{Eval: e.Name, Label: o.Label, Started: time.Now().UTC(), Models: models}
 
+	budget := NewBudget(o.Budget)
 	results := make([]Result, len(models)*len(cases))
 	limit := make(chan struct{}, max(o.Concurrency, 1))
 
@@ -77,9 +79,9 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 				defer func() { <-limit }()
 
 				meta := e.Meta(c)
-				sampled := RunSamples(ctx, samples, func() (Sample, error) {
+				sampled := RunSamples(ctx, samples, budget.Run(func() (Sample, error) {
 					return e.Run(ctx, env, m, c)
-				})
+				}))
 				results[mi*len(cases)+ci] = Result{
 					Model: m.ID(), Case: meta.Name, Control: meta.Control, Expect: meta.Expect, Sampled: sampled,
 				}
@@ -107,6 +109,19 @@ func RunLive[C any](t *testing.T, o *Options, e Eval[C]) Report {
 		} else {
 			t.Logf("against %s:\n\n%s", o.Baseline, report.Compare(base))
 		}
+	}
+
+	var skipped []string
+
+	for _, r := range results {
+		if r.Outcome == Skipped {
+			skipped = append(skipped, r.Model+" "+r.Case)
+		}
+	}
+
+	if len(skipped) > 0 {
+		t.Logf("the budget of $%.2f was reached at $%.2f; skipped %d (model, case): %s", o.Budget, budget.Spent(),
+			len(skipped), strings.Join(skipped, ", "))
 	}
 
 	for _, r := range results {

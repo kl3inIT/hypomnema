@@ -78,6 +78,7 @@ type Score struct {
 	Model            string
 	Passed, Scored   int
 	Errors           int
+	Skipped          int
 	PromptTokens     int
 	CacheWriteTokens int
 	CompletionTokens int
@@ -106,6 +107,8 @@ func (r Report) Scores() []Score {
 			s.Scored++
 		case Failed:
 			s.Scored++
+		case Skipped:
+			s.Skipped++
 		default:
 			s.Errors++
 		}
@@ -132,13 +135,13 @@ func (r Report) Summary() string {
 
 	fmt.Fprintf(&b, "%s %s (%s)\n\n", r.Eval, r.Label, r.Started.UTC().Format(time.RFC3339))
 	b.WriteString("| Model | Passed | Errors | Prompt tokens | Completion tokens | Cost (USD) | " +
-		"Cache writes | Compactions | Summary cost (USD) |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|\n")
+		"Cache writes | Compactions | Summary cost (USD) | Skipped |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|\n")
 
 	for _, s := range r.Scores() {
-		fmt.Fprintf(&b, "| %s | %d/%d | %d | %d | %d | %.4f | %d | %d | %.4f |\n",
+		fmt.Fprintf(&b, "| %s | %d/%d | %d | %d | %d | %.4f | %d | %d | %.4f | %d |\n",
 			s.Model, s.Passed, s.Scored, s.Errors, s.PromptTokens, s.CompletionTokens, s.CostUSD,
-			s.CacheWriteTokens, s.Compactions, s.SummaryCostUSD)
+			s.CacheWriteTokens, s.Compactions, s.SummaryCostUSD, s.Skipped)
 	}
 
 	b.WriteString("\n| Model | Case | Outcome | Samples |\n|---|---|---|---|\n")
