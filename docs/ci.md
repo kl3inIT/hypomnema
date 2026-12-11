@@ -8,9 +8,11 @@ Go jobs (`Static`, `Unit`, `Race`) run on Go/shared/migration/OpenAPI/tooling/CI
 web client jobs (`Web checks`, `Web e2e`) run on `web/**`, `api/openapi.yaml`, `Makefile`, or `.github/**` changes;
 `Web e2e (server)` runs on `web/**`, `api/**`, `internal/controlplane/**`, `internal/shared/**`, `go.mod`, `go.sum`, `Makefile`, or `.github/**` changes;
 and `Web build` runs whenever `web`, `web_server`, `macos` or `windows` is active.
-On non-docs pushes to `main` and manual dispatches, every surface runs, except `macos` and `windows`:
-`Mac app` runs only when `apps/macos/**`, `apps/shared/**`, `api/openapi.yaml`, `Makefile` or `ci.yml` changes,
-on `main` too, and on manual dispatches (issue #2316);
+On non-docs pushes to `main` and manual dispatches, every surface runs, except the macOS and Windows jobs:
+`Swift API client` runs only when `api/openapi.yaml`, `apps/shared/**`, `Makefile` or `ci.yml` changes,
+on `main` too, and on manual dispatches (issue #2611);
+`Mac app` runs only when `apps/macos/**` or `apps/shared/**` changes,
+on `main` too, and on manual dispatches (issues #2316, #2611);
 `Windows app` runs only when `apps/windows/**` changes, on `main` too, and on manual dispatches, with `Web build` for the web client it serves (issue #2298).
 `Node on Windows` runs only when `cmd/hypomnema-node/**`, `internal/node/**`, `internal/shared/**`, `internal/e2e/**`, `go.mod`, `go.sum` or `ci.yml` changes, on `main` too, and on manual dispatches (issues #2364, #2375).
 On pushes to `main` `Changes` diffs the checked-out repository.
@@ -27,7 +29,8 @@ A failed, cancelled, or unexpectedly skipped job makes the gate fail.
 | Web checks | All code runs lint and unit test the web client. All code runs also check unused code (knip) and formatting. PRs check the generated web API client when its inputs or outputs change. Pushes and manual dispatches also run the Zalo bridge and pi extension checks. |
 | Web build | One production frontend build. The build also typechecks the web client. The cache uses the tracked web tree, Node version and runner platform. The job shares `web/dist` as a run artifact. |
 | Web e2e | Eight Playwright shards share the desktop and phone projects at test-level granularity. Each starts only Vite preview using the shared web build. |
-| Mac app | On `macos-latest` with Xcode 26.3: `make swift-api-check` (the Swift client generated from `api/openapi.yaml`), `make swift-lint` (swift-format), `swift test` of `apps/shared/HypomnemaKit`, the XcodeGen project, an XCUITest (`apps/macos/UITests`) that signs in to a stand-in server (`stub-server.py`), closes and reopens the app and screenshots the Connection window, the signed-in web view and the menu bar item, then a Release universal build zipped unsigned (ad-hoc signature only). Uploads the zip and the screenshots as artifacts. |
+| Swift API client | On `macos-latest` with Xcode 26.3: `make swift-api-check` (the Swift client generated from `api/openapi.yaml`). Runs on contract, shared Swift, `Makefile` or `ci.yml` changes without building or UI-testing the full Mac app. |
+| Mac app | On `macos-latest` with Xcode 26.3: `make swift-lint` (swift-format), `swift test` of `apps/shared/HypomnemaKit`, the XcodeGen project, an XCUITest (`apps/macos/UITests`) that signs in to a stand-in server (`stub-server.py`), closes and reopens the app and screenshots the Connection window, the signed-in web view and the menu bar item, then a Release universal build zipped unsigned (ad-hoc signature only). Uploads the zip and the screenshots as artifacts. |
 | Windows app | On `windows-latest`: `cargo fmt --check`, `clippy -D warnings` and `cargo test` of `apps/windows/src-tauri`, the NSIS installer (`tauri build`), and `apps/windows/tests/smoke.mjs`, which drives the built app over WebView2's DevTools port against the control plane with the web client from `Web build` (`web/tests/server`, built on the runner, behind `tests/front.mjs`'s HTTPS), a stand-in second server (`tests/fake-server.mjs`) and a stand-in GitHub for the GitHub App's registration and installation (`tests/fake-github.mjs`, reached through its proxy), with a certificate the runner trusts. Uploads the installer and the smoke screenshots as artifacts. |
 | Node on Windows | On `windows-latest`: `go test -p 2` of `cmd/hypomnema-node`, `internal/node/...`, `internal/shared/...` and `internal/e2e/...`, the node's tests on a real Windows machine and not only its cross-build in `Static`. A second step runs the scenarios of a downloaded agent CLI running a Task to its end and of a shim leaving the node's Job Object by name, verbose, and fails if either skips. Tests that need what a Windows node lacks skip there with the reason ([Windows limits](internals/node-and-disk.md#what-a-windows-node-cannot-do)). |
 | Web e2e (server) | Runs Playwright's `server` project (`web/tests/server.spec.ts`) against the Go control plane (`go run ./tests/server`) embedding the shared web build. |

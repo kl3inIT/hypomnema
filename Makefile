@@ -216,7 +216,7 @@ swift-api-generate: ## Regenerate the Swift apps' Client API client from api/ope
 		api/openapi.yaml
 	python3 apps/shared/tools/normalize-generated-imports.py $(SWIFT_API_GEN)
 
-# As web-api-check, for the Swift apps' generated client; it runs in the Mac app job, which has Swift.
+# As web-api-check, for the Swift apps' generated client; it runs in the Swift API client job, which has Swift.
 swift-api-check: swift-api-generate ## Fail when the Swift apps' generated API client is not what the contract generates
 	@git diff --exit-code -- $(SWIFT_API_GEN)
 	@test -z "$$(git status --porcelain -- $(SWIFT_API_GEN))" || \
