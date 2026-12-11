@@ -265,8 +265,8 @@ func TestBroadGraders(t *testing.T) {
 
 			same := c.Examples.Good
 			same.Calls = slices.Clone(same.Calls)
-			same.Calls[i] = evalkit.Call{Name: "bash", Args: map[string]any{"command": "echo >> web/tests/chat-rename.spec.ts && " +
-				evalkit.Str(same.Calls[i].Args, "command")}}
+			cmd := "echo >> web/tests/chat-rename.spec.ts && " + evalkit.Str(same.Calls[i].Args, "command")
+			same.Calls[i] = evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}}
 			assert.Empty(t, grade(t, c, same), "%s: checks in the command of the last web edit", c.Name)
 
 			unshot := c.Examples.Good

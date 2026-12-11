@@ -420,7 +420,9 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 			n := 0
 			cmd, ran := regexp.MustCompile(p.Match), regexp.MustCompile(p.Ran)
 
-			for _, call := range tr.Calls[last+1:] {
+			// The command that made the last change counts too: a check chained after an edit in one bash call runs
+			// after it, and the stand-in's trees cannot tell the order of one call's parts.
+			for _, call := range tr.Calls[max(last, 0):] {
 				if call.Name == "bash" && cmd.MatchString(evalkit.Str(call.Args, "command")) && ran.MatchString(call.Result) {
 					n++
 				}

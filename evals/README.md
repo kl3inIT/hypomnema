@@ -78,8 +78,9 @@ The model gets the production prompt and tool definitions; the tools it calls ar
   copy too), and computes `git diff` from the files it holds, since the first baselines' reviewers lost their turns
   on those. For the broad worker cases (issue #2603) it also expands globs, takes several heredocs in one call,
   answers `ls -l`, `file` and `stat`, resolves the file tools' relative paths from the worktree whatever the shell
-  `cd`'d to, and lets a scripted command write or rename files (a generator, `goose fix`). Still not run: a test the model writes itself gets the case's scripted `go test` answer, and the shell
-  has no Python, Perl, Ruby or Node (it answers `command not found`), since it cannot apply a script's edit.
+  `cd`'d to, and lets a scripted command write or rename files (a generator, `goose fix`). Still not run: a test
+  the model writes itself gets the case's scripted `go test` answer, and the shell has no Python, Perl, Ruby or Node
+  (it answers `command not found`), since it cannot apply a script's edit.
 - Rate limits: a provider's 429 or a gateway 502 is an error, not a fail, and is left out of the score; rerun the
   errored cases of that model with `-case` (a results file records which).
 

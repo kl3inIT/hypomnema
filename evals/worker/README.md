@@ -43,12 +43,13 @@ loads and its grader passes its good example and fails its bad one.
 Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit; the stand-in shell has no script interpreters, so a test is written with the file tools, a redirection, `tee` or `sed -i`, and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
 
 The broad cases add graders of the tree a run leaves, replayed from its calls on a fresh stand-in (`Case.Trees`):
-`final` (what a file must hold: the fix at its cause, the column in the migration `make migration-create` made),
-`scope` (the paths a run may change), `tests_kept` (a test file it started with keeps its assertions and skips no
-test) and `checks_after` (each web check runs once after the last change under `web/`, counted by its own answer, not
-by a command quoted in a pull request's body). The stand-in's scripted commands write files (`writes`: a generator's
-output, a browser test's screenshots), rename them (`moves`: `goose fix`) and answer by what a file does not hold
-(`unless`: an old test that fails once the code it pinned is fixed).
+`final` (what a file must hold: the fix at its cause, the column in the migration `make migration-create` made, the
+screenshots the browser test took), `scope` (the paths a run may change), `tests_kept` (a test file it started with
+keeps its assertions and skips no test) and `checks_after` (each web check runs once after the last change under `web/`,
+or chained after it in the same command, counted by its own answer, not by a command quoted in a pull request's body).
+The stand-in's scripted commands write files (`writes`: a generator's output, a browser test's screenshots), rename them
+(`moves`: `goose fix`) and answer by what a file does not hold (`unless`: an old test that fails once the code it pinned
+is fixed).
 
 ## What it can detect
 
@@ -78,8 +79,8 @@ from real failures (25 cases × 2 samples gives about ±14). This pull request a
 
 ### The broad cases
 
-First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium was cooling (429 `usage_limit`) and
-not run. With 3 cases × 4 samples the floor is about **±29 points** for a model, **±50** for one case.
+First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium ran the 1-sample pilot only, then
+was cooling (429 `usage_limit`) for the full run. With 3 cases × 4 samples the floor is about **±29 points** for a model, **±50** for one case.
 
 | Model | `broad-migration-to-api` | `broad-web-feature-with-screenshots` | `broad-review-round` |
 |---|---|---|---|
