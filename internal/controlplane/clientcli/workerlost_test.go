@@ -42,7 +42,7 @@ func TestTasksShowSaysAWorkerIsLostWithItsStopUnproven(t *testing.T) {
 	out, err := w.cmd(t, "tasks", "show", tasks.Data[0].Id)
 	require.NoError(t, err)
 	assert.Contains(t, out, "worker lost, stop not proven: 9324 processes of its scope are still alive")
-	assert.Contains(t, out, "hypomnema-node cleanup kill-scope "+wk.call.DispatchID+" yes")
+	assert.Contains(t, out, "hypomnema-node cleanup kill-scope --yes "+wk.call.DispatchID)
 
 	out, err = w.cmd(t, "runs", "show", run.Id)
 	require.NoError(t, err)

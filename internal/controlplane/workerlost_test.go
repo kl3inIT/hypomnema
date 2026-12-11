@@ -27,7 +27,7 @@ func TestALostWorkerTellsTheMainChatHowToKillItsScope(t *testing.T) {
 	assert.Equal(t, "chat_main: Node aioffice-app lost the shim of a worker of Task Add the /health handler (tsk_1) "+
 		"(Dispatch dsp_1) while 9324 processes of its cgroup scope are still alive. The Dispatch is not ended, failed "+
 		"or retried: its stop happens only when the scope is proven empty. Kill the verified scope on that node with "+
-		"`hypomnema-node cleanup kill-scope dsp_1 yes`.", r.lines[0])
+		"`hypomnema-node cleanup kill-scope --yes dsp_1`.", r.lines[0])
 	assert.Equal(t, []string{orchestration.DefaultBotID + " chat_main A worker is lost, and its stop is not proven"},
 		r.cards)
 }

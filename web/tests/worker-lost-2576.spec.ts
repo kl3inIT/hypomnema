@@ -102,7 +102,7 @@ for (const state of ["row", "panel"] as const) {
         panel.getByRole("heading", { name: "Worker lost, stop not proven" }),
       ).toBeVisible()
       await expect(panel.getByText(/9324 processes are still alive/)).toBeVisible()
-      await expect(panel.getByText("hypomnema-node cleanup kill-scope dsp_1 yes")).toBeVisible()
+      await expect(panel.getByText("hypomnema-node cleanup kill-scope --yes dsp_1")).toBeVisible()
       await expect(
         panel.locator("span", { hasText: /^Worker lost, stop not proven$/ }),
       ).toBeVisible()
