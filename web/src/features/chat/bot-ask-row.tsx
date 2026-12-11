@@ -78,7 +78,7 @@ export function BotAskRow({ ask, chat }: { ask: ChatBotAsk; chat: string }) {
         role="note"
         aria-label={`${label}: ${state.words}`}
         data-bot-ask={ask.state}
-        className="chat-plain-surface rounded-md"
+        className="chat-system-surface rounded-md"
       >
         <WorkLogRow
           wrapLabel

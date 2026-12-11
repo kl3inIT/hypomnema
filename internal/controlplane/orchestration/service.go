@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/alertingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
@@ -568,6 +569,7 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			nt.Profile = profilestore.DefaultProfile
 		}
 		nt.Kind = or(nt.Kind, "broad")
+		nt.Title = strings.TrimSpace(nt.Title)
 
 		if err := validNewTask(nt, byRef); err != nil {
 			return nil, err
@@ -612,7 +614,7 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 			Status: string(st), BlockedReason: nullString(string(reason)), Now: now,
 			Continues: nullString(branches.continues), PushBranch: nullString(branches.push),
 			StartFrom: nullString(branches.start), PrBase: nullString(branches.prBase), NodeID: nullString(nodeID),
-			PushRepo: nullString(branches.pushRepo),
+			PushRepo: nullString(branches.pushRepo), Title: nullString(nt.Title),
 		}); err != nil {
 			return nil, fmt.Errorf("inserting task %q: %w", nt.Ref, err)
 		}
@@ -673,6 +675,9 @@ func namedNode(ctx context.Context, q *store.Queries, nt NewTask) (string, error
 	}
 }
 
+// MaxTaskTitle is the longest title a Task takes, in characters (issue #2631).
+const MaxTaskTitle = 100
+
 func validNewTask(nt NewTask, byRef map[string]string) error {
 	switch {
 	case !profilestore.ValidTaskKind(nt.Kind):
@@ -683,6 +688,8 @@ func validNewTask(nt NewTask, byRef map[string]string) error {
 		return fmt.Errorf("%w: ref %q is used twice", ErrInvalid, nt.Ref)
 	case strings.TrimSpace(nt.Spec) == "":
 		return fmt.Errorf("%w: task %q needs a spec", ErrInvalid, nt.Ref)
+	case utf8.RuneCountInString(nt.Title) > MaxTaskTitle:
+		return fmt.Errorf("%w: task %q has a title longer than %d characters", ErrInvalid, nt.Ref, MaxTaskTitle)
 	default:
 		return nil
 	}
@@ -1243,7 +1250,7 @@ func runFromRow(r store.Run) Run {
 func taskFromRow(t store.Task) Task {
 	return Task{
 		ID: t.ID, RunID: t.RunID, Position: int(t.Position), Profile: t.Profile, Spec: t.Spec,
-		Kind:    t.Kind,
+		Kind: t.Kind, Title: t.Title.String,
 		Runtime: t.Runtime.String, Model: t.Model.String, Effort: t.Effort.String,
 		Status: TaskStatus(t.Status), BlockedReason: BlockedReason(t.BlockedReason.String),
 		FailureCount: int(t.FailureCount), Result: t.Result.String,

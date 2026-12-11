@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>#2631 prototype: Task card in the chat, Tools preset list</title>
+  <!-- A prototype for the owner's choice (issue #2631). Colours are the dark theme's tokens from
+       web/src/index.css; nothing here is product code. Open with ?show=<frame id> to see one frame. -->
+  <style>
+    :root {
+      --background: #0a0a0a; --foreground: #f5f5f5; --card: #161616;
+      --muted: rgb(255 255 255 / 3%); --muted-foreground: #a3a3a3; --faint-foreground: #f5f5f58a;
+      --accent: rgb(255 255 255 / 6%); --border: rgb(255 255 255 / 8%); --border-strong: rgb(255 255 255 / 20%);
+      --primary: oklch(0.571 0.21 264);
+      --running: #60a5fa; --done: #34d399; --failed: #f87171; --needs-you: #fbbf24; --merged: #a78bfa;
+      font: 14px/1.45 "Inter", "Segoe UI", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--foreground); }
+    main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin: 32px 0 6px; }
+    p.lead { color: var(--muted-foreground); margin: 0 0 12px; max-width: 70ch; }
+    .frame { border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; margin: 10px 0 24px; }
+    .frame > header { padding: 8px 12px; font-size: 12px; color: var(--muted-foreground); border-bottom: 1px solid var(--border);
+      display: flex; gap: 8px; flex-wrap: wrap; }
+    .frame > header b { color: var(--foreground); }
+    body.single main { max-width: none; padding: 0; }
+    body.single h1, body.single h2, body.single p.lead, body.single .frame:not(.shown) { display: none; }
+    body.single .frame.shown { margin: 0; border: 0; border-radius: 0; }
+
+    /* The chat over a wallpaper, as chat-background.tsx and index.css:313-322 draw it. */
+    .chat { position: relative; padding: 20px 16px; min-height: 420px; }
+    .chat.wall { background: url("../../../web/public/chat-backgrounds/pine-forest.webp") center/cover; }
+    .chat.wall { --muted-foreground: color-mix(in srgb, var(--foreground) 88%, var(--background));
+      --faint-foreground: color-mix(in srgb, var(--foreground) 72%, var(--background)); }
+    .lane { max-width: 48rem; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+    .bubble { align-self: flex-end; max-width: 80%; background: #262626; border-radius: 18px; padding: 8px 14px; }
+    .assistant { padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--background) 72%, transparent);
+      backdrop-filter: blur(12px); max-width: 100%; }
+    .ico { width: 14px; height: 14px; flex: none; display: inline-block; vertical-align: -2px; }
+    .t-done { color: var(--done); } .t-failed { color: var(--failed); } .t-running { color: var(--running); }
+    .t-merged { color: var(--merged); } .t-needs { color: var(--needs-you); }
+    .faint { color: var(--faint-foreground); } .muted { color: var(--muted-foreground); }
+    a { color: inherit; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* A line across the lane with the words in the middle (wake-card.tsx, chat-items.tsx:247-256). */
+    .sys { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 12px; color: var(--muted-foreground); }
+    .sys > .rule { flex: 1; min-width: 16px; height: 1px; background: var(--border-strong); }
+    .solid { background: var(--background); }
+    /* Telegram Web K's service message: a see-through pill over the wallpaper (tweb _chatBubble.scss:3655-3700). */
+    .glass { background: color-mix(in srgb, var(--background) 62%, transparent); backdrop-filter: blur(14px) saturate(1.2);
+      -webkit-backdrop-filter: blur(14px) saturate(1.2); }
+
+    /* Today: wake-card.tsx:69-99. */
+    .today-pill { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; padding: 4px;
+      border-radius: 6px; max-width: calc(100% - 3rem); min-width: 0; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 6px;
+      border: 1px solid var(--border-strong); background: #262626; color: var(--foreground); max-width: 240px; }
+    .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fw { font-weight: 500; }
+
+    /* Option A: one pill, like the notice row beside it. */
+    .pill { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 12px; border-radius: 14px;
+      max-width: min(36rem, calc(100% - 2rem)); min-width: 0; text-align: center; }
+    .pill .l1 { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 6px; }
+    .pill .title { font-weight: 600; color: var(--foreground); }
+    .pill .l2 { color: var(--faint-foreground); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; cursor: pointer; }
+    .pill .l2.open { -webkit-line-clamp: unset; }
+    .pr { display: inline-flex; align-items: center; gap: 3px; font-weight: 500; }
+
+    /* Option B: a Task row across the lane (t3code V2LifecycleRow.tsx:513-605). */
+    .row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 10px;
+      border: 1px solid var(--border); text-align: left; }
+    .row:hover { background: color-mix(in srgb, var(--background) 50%, transparent); }
+    .row .dot { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none;
+      background: rgb(255 255 255 / 6%); }
+    .row .body { min-width: 0; flex: 1; }
+    .row .top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+    .row .top .title { font-weight: 500; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .row .top .who { font-size: 12px; color: var(--muted-foreground); flex: none; }
+    .row .detail { font-size: 12px; color: var(--muted-foreground); display: -webkit-box; -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical; overflow: hidden; }
+    .row .side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; flex: none; }
+    .row .chev { color: var(--muted-foreground); flex: none; }
+    .badge { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; height: 20px; border-radius: 6px;
+      border: 1px solid var(--border-strong); font-size: 11px; }
+
+    /* The Tools section of Bot settings (tools-field.tsx). */
+    .settings { padding: 20px 16px; }
+    .form { max-width: 40rem; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .legend { font-weight: 600; }
+    .desc { font-size: 12.5px; color: var(--muted-foreground); }
+    .label { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+    .select, .input { height: 34px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 0 10px;
+      display: flex; align-items: center; justify-content: space-between; background: rgb(255 255 255 / 3%); }
+    .input { color: var(--muted-foreground); }
+    .grid2 { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+    @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } .row .top .who { display: none; } }
+    .list { border: 1px solid var(--border); border-radius: 10px; }
+    .list > li { list-style: none; padding: 8px 12px; border-top: 1px solid var(--border); }
+    .list > li:first-child { border-top: 0; }
+    ul.list { margin: 0; padding: 0; }
+    .state { float: right; font-size: 12px; padding: 0 8px; border-radius: 4px; background: rgb(255 255 255 / 6%);
+      color: var(--muted-foreground); }
+    .fam { font-weight: 500; text-transform: capitalize; }
+    .why { display: block; font-size: 12px; color: var(--muted-foreground); }
+    .tag { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; flex: none; }
+    .tag.add { color: var(--done); background: color-mix(in srgb, var(--done) 14%, transparent); }
+    .tag.rm { color: var(--failed); background: color-mix(in srgb, var(--failed) 14%, transparent); }
+    .tag.na { color: var(--needs-you); background: color-mix(in srgb, var(--needs-you) 14%, transparent); }
+    .diff { display: flex; gap: 10px; align-items: flex-start; }
+    .diff .n { flex: 1; min-width: 0; }
+    .names { font-size: 12.5px; color: var(--muted-foreground); }
+    .names b { color: var(--foreground); font-weight: 500; }
+    .linkbtn { color: var(--primary); font-size: 12.5px; background: none; border: 0; padding: 0; cursor: pointer; }
+    .tabs { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; padding: 2px; gap: 2px; }
+    .tabs span { padding: 2px 10px; border-radius: 6px; font-size: 12.5px; color: var(--muted-foreground); }
+    .tabs span.on { background: rgb(255 255 255 / 10%); color: var(--foreground); }
+    .compact > li { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
+    .compact > li.mod { box-shadow: inset 2px 0 0 var(--primary); }
+    .compact .n { flex: 1; min-width: 0; }
+    .compact .off { color: var(--muted-foreground); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Issue #2631: items 3–5, design step</h1>
+  <p class="lead">Prototype only. Items 3 and 4 are one card (its words and its surface), so their options are drawn
+    together. Every frame keeps the same data so the options compare side by side.</p>
+
+  <svg width="0" height="0" style="position:absolute">
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-merge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></symbol>
+    <symbol id="i-pr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M6 9v12"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></symbol>
+  </svg>
+
+  <!-- ===================== Items 3 + 4 ===================== -->
+  <h2>Items 3 + 4 — Task card in the chat</h2>
+
+  <section class="frame" id="task-today">
+    <header><b>Today</b> wake-card.tsx:69-99 · raw first line of the spec · "done:" with nothing after · solid block with a lighter chip inside</header>
+    <div class="chat wall"><div class="lane">
+      <div class="bubble">Làm issue #2552 và #2588 đi</div>
+      <div class="assistant">Started two Tasks. I'll tell you when they end.</div>
+      <div class="sys"><span class="rule"></span>
+        <p class="today-pill solid" style="margin:0">
+          <svg class="ico t-done"><use href="#i-check"/></svg><span class="fw">Task</span>
+          <span class="chip"><span># #2552: measure the starting cost of a worker before it…</span></span>
+          <span class="fw t-done">done:</span>
+          <span class="chip"><svg class="ico t-merged"><use href="#i-merge"/></svg><span>#2641</span></span>
+        </p><span class="rule"></span></div>
+      <div class="sys"><span class="rule"></span>
+        <p class="today-pill solid" style="margin:0">
+          <svg class="ico t-failed"><use href="#i-x"/></svg><span class="fw">Task</span>
+          <span class="chip"><span>Low priority (owner, 2026-12-10). Do issue https://github.com/kl3inIT/hy…</span></span>
+          <span class="fw t-failed">failed:</span>
+          <span class="faint" style="max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">worker error: the gateway kept answering 529 after the third retry and the</span>
+        </p><span class="rule"></span></div>
+      <div class="sys"><span class="rule"></span>
+        <span class="solid" style="display:flex;gap:6px;align-items:center;padding:4px 8px;border-radius:999px">
+          <svg class="ico"><use href="#i-info"/></svg><span class="fw">Run paused</span><span class="faint">the owner stopped it</span></span>
+        <span class="rule"></span></div>
+    </div></div>
+  </section>
+
+  <section class="frame" id="task-a">
+    <header><b>Option A — one pill, like the notice row</b> · short title as a link (no chip inside) · status word · PR as "#n" in its state's colour · result on its own line, markdown stripped, two lines, tap to read all · see-through surface for every system row</header>
+    <div class="chat wall"><div class="lane">
+      <div class="bubble">Làm issue #2552 và #2588 đi</div>
+      <div class="assistant">Started two Tasks. I'll tell you when they end.</div>
+      <div class="sys"><span class="rule"></span>
+        <div class="pill glass">
+          <div class="l1"><svg class="ico t-done"><use href="#i-check"/></svg>
+            <a href="#" class="title">#2552 · measure worker starting cost</a>
+            <span class="fw t-done">done</span><span class="muted">·</span>
+            <a href="#" class="pr t-merged"><svg class="ico"><use href="#i-merge"/></svg>#2641 merged</a></div>
+          <div class="l2" onclick="this.classList.toggle('open')">Each worker now records the seconds from dispatch to its first model call; the Usage page shows them per runtime, and the slowest start (opencode, 41 s) is traced to its npm install, which is now cached on the node.</div>
+        </div><span class="rule"></span></div>
+      <div class="sys"><span class="rule"></span>
+        <div class="pill glass">
+          <div class="l1"><svg class="ico t-failed"><use href="#i-x"/></svg>
+            <a href="#" class="title">#2588 · gateway retries on 529</a>
+            <span class="fw t-failed">failed</span></div>
+          <div class="l2" onclick="this.classList.toggle('open')">Worker error: the gateway kept answering 529 after the third retry and the Task ran over its 2 h limit.</div>
+        </div><span class="rule"></span></div>
+      <div class="sys"><span class="rule"></span>
+        <div class="pill glass">
+          <div class="l1"><svg class="ico t-running"><use href="#i-dot"/></svg>
+            <a href="#" class="title">#2631 · design the Task card</a>
+            <span class="fw t-running">working 12m</span></div>
+        </div><span class="rule"></span></div>
+      <div class="sys"><span class="rule"></span>
+        <span class="glass" style="display:flex;gap:6px;align-items:center;padding:4px 10px;border-radius:999px">
+          <svg class="ico"><use href="#i-info"/></svg><span class="fw">Run paused</span><span class="faint">the owner stopped it</span></span>
+        <span class="rule"></span></div>
+    </div></div>
+  </section>
+
+  <section class="frame" id="task-b">
+    <header><b>Option B — a Task row across the lane</b> (t3code's subagent row) · title, agent, result below · status and time at the end · PR chip · opens on click</header>
+    <div class="chat wall"><div class="lane">
+      <div class="bubble">Làm issue #2552 và #2588 đi</div>
+      <div class="assistant">Started two Tasks. I'll tell you when they end.</div>
+      <a href="#" class="row glass">
+        <span class="dot t-done"><svg class="ico"><use href="#i-check"/></svg></span>
+        <span class="body">
+          <span class="top"><span class="title">#2552 · measure worker starting cost</span><span class="who">Implementer</span></span>
+          <span class="detail">Each worker now records the seconds from dispatch to its first model call; the Usage page shows them per runtime, and the slowest start (opencode, 41 s) is traced to its npm install, which is now cached on the node.</span>
+        </span>
+        <span class="side"><span class="t-done fw">Done</span><span class="badge t-merged"><svg class="ico"><use href="#i-merge"/></svg>#2641</span></span>
+        <svg class="ico chev"><use href="#i-chev"/></svg>
+      </a>
+      <a href="#" class="row glass">
+        <span class="dot t-failed"><svg class="ico"><use href="#i-x"/></svg></span>
+        <span class="body">
+          <span class="top"><span class="title">#2588 · gateway retries on 529</span><span class="who">Implementer</span></span>
+          <span class="detail" style="color:var(--failed)">Worker error: the gateway kept answering 529 after the third retry and the Task ran over its 2 h limit.</span>
+        </span>
+        <span class="side"><span class="t-failed fw">Failed</span><span class="muted">2h 03m</span></span>
+        <svg class="ico chev"><use href="#i-chev"/></svg>
+      </a>
+      <a href="#" class="row glass">
+        <span class="dot t-running"><svg class="ico"><use href="#i-dot"/></svg></span>
+        <span class="body">
+          <span class="top"><span class="title">#2631 · design the Task card</span><span class="who">Implementer</span></span>
+          <span class="detail">Working</span>
+        </span>
+        <span class="side"><span class="t-running fw">12m</span></span>
+        <svg class="ico chev"><use href="#i-chev"/></svg>
+      </a>
+      <div class="sys"><span class="rule"></span>
+        <span class="glass" style="display:flex;gap:6px;align-items:center;padding:4px 10px;border-radius:999px">
+          <svg class="ico"><use href="#i-info"/></svg><span class="fw">Run paused</span><span class="faint">the owner stopped it</span></span>
+        <span class="rule"></span></div>
+    </div></div>
+  </section>
+
+  <!-- ===================== Item 5 ===================== -->
+  <h2>Item 5 — Bot settings → Tools → Preset</h2>
+
+  <section class="frame" id="tools-today">
+    <header><b>Today</b> tools-field.tsx:93-130 · every family says "Available · Included in the preset"</header>
+    <div class="settings"><div class="form">
+      <div class="legend">Tools</div>
+      <div class="desc">What this Bot may use in its chats.</div>
+      <div><div class="label">Preset</div><div class="select">Full <svg class="ico muted"><use href="#i-down"/></svg></div>
+        <div class="desc" style="margin-top:4px">All families except phone.</div></div>
+      <div class="grid2"><div><div class="label">Add exceptions</div><div class="input">phone</div></div>
+        <div><div class="label">Remove exceptions</div><div class="input">browser</div></div></div>
+      <div class="desc">Use commas between family or tool names. Removal wins.</div>
+      <div class="label" style="margin-top:6px">Saved tool access</div>
+      <ul class="list" id="today-list"></ul>
+    </div></div>
+  </section>
+
+  <section class="frame" id="tools-a">
+    <header><b>Option A — only what differs</b> · one line says what a preset is · rows only for added, removed, unavailable · the rest as one line of names, opened on demand</header>
+    <div class="settings"><div class="form">
+      <div class="legend">Tools</div>
+      <div class="desc">What this Bot may use in its chats.</div>
+      <div><div class="label">Preset</div><div class="select">Full <svg class="ico muted"><use href="#i-down"/></svg></div>
+        <div class="desc" style="margin-top:4px">A preset is a ready-made set of tool families; the exceptions below add to it or take from it. <b style="color:var(--foreground);font-weight:500">Full</b>: every family but phone.</div></div>
+      <div class="grid2"><div><div class="label">Add exceptions</div><div class="input">phone</div></div>
+        <div><div class="label">Remove exceptions</div><div class="input">browser</div></div></div>
+      <div class="desc">Use commas between family or tool names. Removal wins.</div>
+      <div class="label" style="margin-top:6px">Differs from Full <span class="muted" style="font-weight:400">· 3</span></div>
+      <ul class="list">
+        <li class="diff"><span class="n"><span class="fam">phone</span><span class="why">The phone a node holds</span></span><span class="tag add">Added</span></li>
+        <li class="diff"><span class="n"><span class="fam">browser</span><span class="why">The browser every agent shares, in a tab of its own</span></span><span class="tag rm">Removed</span></li>
+        <li class="diff"><span class="n"><span class="fam">superset</span><span class="why">Needs a Superset Connection</span></span><span class="tag na">Unavailable</span></li>
+      </ul>
+      <div class="names"><b>Also on, from the preset (20):</b> memory, artifacts, routines, requests, inbox, chats, bots, meetings, web, images, video, audio, muse, listening, treg, whatsapp, zalo, telegram, secrets, nodes.
+        <button class="linkbtn">Show each tool</button></div>
+    </div></div>
+  </section>
+
+  <section class="frame" id="tools-b">
+    <header><b>Option B — the whole list, changes marked</b> · filter Changed / All · one compact line a family, a check when on · a tag and an edge mark only on rows that differ</header>
+    <div class="settings"><div class="form">
+      <div class="legend">Tools</div>
+      <div class="desc">What this Bot may use in its chats.</div>
+      <div><div class="label">Preset</div><div class="select">Full <svg class="ico muted"><use href="#i-down"/></svg></div>
+        <div class="desc" style="margin-top:4px">A preset is a ready-made set of tool families; the exceptions below add to it or take from it. <b style="color:var(--foreground);font-weight:500">Full</b>: every family but phone.</div></div>
+      <div class="grid2"><div><div class="label">Add exceptions</div><div class="input">phone</div></div>
+        <div><div class="label">Remove exceptions</div><div class="input">browser</div></div></div>
+      <div class="desc">Use commas between family or tool names. Removal wins.</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;gap:8px;flex-wrap:wrap">
+        <span class="label" style="margin:0">Saved tool access</span>
+        <span class="tabs"><span>Changed 3</span><span class="on">All 23</span></span></div>
+      <ul class="list compact" id="b-list"></ul>
+    </div></div>
+  </section>
+</main>
+<script>
+  const fams = [
+    ["memory","What the agent keeps across chats or Runs"],["artifacts","Show a page or a deck in the chat"],
+    ["routines","Make and run the Bot's Routines"],["requests","Ask the owner for a Connection, a Skill or a repository"],
+    ["inbox","Keep the owner's to-dos in the Inbox"],["chats","Search the Bot's own earlier chats"],
+    ["bots","Ask another Bot a question"],["meetings","Read the owner's recorded meetings"],
+    ["web","Search the web and read pages"],["images","Make and edit images"],["video","Make videos"],
+    ["audio","Turn a recording into text and text into speech"],["muse","Ask Meta's Muse research questions"],
+    ["listening","Find what people say about a topic"],["treg","Pay-per-call competitor and social data"],
+    ["superset","Superset's dashboards, charts and data", "na"],["whatsapp","The owner's own WhatsApp"],
+    ["zalo","The owner's own Zalo"],["telegram","The owner's own Telegram"],["secrets","List and read the vault's secrets"],
+    ["nodes","Run commands on the nodes' machines"],["browser","The browser every agent shares","rm"],["phone","The phone a node holds","add"],
+  ];
+  const today = document.getElementById("today-list");
+  for (const [n, , d] of fams) {
+    const st = d === "rm" ? ["Off","Removed by an exception"] : d === "add" ? ["Available","Added by an exception"]
+      : d === "na" ? ["Unavailable","No Superset Connection"] : ["Available","Included in the preset"];
+    today.insertAdjacentHTML("beforeend", `<li><span class="fam">${n}</span><span class="state">${st[0]}</span><span class="why">${st[1]}</span></li>`);
+  }
+  const b = document.getElementById("b-list");
+  for (const [n, desc, d] of fams) {
+    const on = d !== "rm" && d !== "na";
+    const tag = d === "add" ? '<span class="tag add">Added</span>' : d === "rm" ? '<span class="tag rm">Removed</span>'
+      : d === "na" ? '<span class="tag na">Unavailable</span>' : "";
+    b.insertAdjacentHTML("beforeend", `<li class="${d ? "mod" : ""}"><svg class="ico ${on ? "t-done" : "off"}" style="${on ? "" : "visibility:hidden"}"><use href="#i-ok"/></svg><span class="n"><span class="fam ${on ? "" : "off"}">${n}</span><span class="why">${desc}</span></span>${tag}</li>`);
+  }
+  const show = new URLSearchParams(location.search).get("show");
+  if (show) { document.body.classList.add("single"); document.getElementById(show)?.classList.add("shown"); }
+</script>
+</body>
+</html>

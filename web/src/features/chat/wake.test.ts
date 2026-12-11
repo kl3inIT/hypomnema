@@ -124,7 +124,7 @@ describe("a finished Task's wake-up", () => {
       started_at: "2026-11-17T10:00:00Z",
       settled_at: at,
       result: {
-        summary: "Added GET /health with a test.\nIt returns 200 and the version.",
+        summary: "**Added** `GET /health` with a test.\nIt returns 200 and the version.",
         evidence: [{ kind: "pull_request", ref: "kl3inIT/hypomnema#700" }],
       },
     },
@@ -136,13 +136,14 @@ describe("a finished Task's wake-up", () => {
   })
   const done = { event: "task.status", task_id: "tsk_1", status: "succeeded" } as const
 
-  // Scenario: a worker finished while the owner was in the chat (issue #687). The wake-up says the first line of
-  // its result and links its pull request, read from the Task the chat loaded, so he need not open the panel.
-  test("carries the first line of its result and its pull request", () => {
+  // Scenario: a worker finished while the owner was in the chat (issue #687). The wake-up says its whole result as
+  // plain words (issue #2631) and links its pull request, read from the Task the chat loaded, so he need not open
+  // the panel.
+  test("carries its result as plain words and its pull request", () => {
     expect(wakeLine(done, with_(task()), at)).toMatchObject({
       tone: "done",
-      detail: "Added GET /health with a test.",
-      text: "Task Add the /health handler done: Added GET /health with a test.",
+      detail: "Added GET /health with a test. It returns 200 and the version.",
+      text: "Task Add the /health handler done: Added GET /health with a test. It returns 200 and the version.",
       pr: { url: "https://github.com/kl3inIT/hypomnema/pull/700", label: "PR #700" },
     })
     // A Task the chat has not loaded says only what happened.
@@ -179,7 +180,7 @@ describe("a finished Task's wake-up", () => {
     const stale = task({ status: "running" })
     expect(resumedSince(stale, at)).toBe(false)
     expect(wakeLine(done, with_(stale), at).text).toBe(
-      "Task Add the /health handler done: Added GET /health with a test.",
+      "Task Add the /health handler done: Added GET /health with a test. It returns 200 and the version.",
     )
   })
 })

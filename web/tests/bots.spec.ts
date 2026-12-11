@@ -8,7 +8,7 @@ import type {
   LookAround,
   ChatMessage as Message,
 } from "../src/api/generated/types.gen.js"
-import { fullToolAccess, toolFamilies } from "./fixtures/tools.js"
+import { exceptedToolAccess, fullToolAccess, toolFamilies } from "./fixtures/tools.js"
 
 // The Bots pages and the Bot of a chat, built, against a fake client API, on a phone and a desktop.
 
@@ -594,11 +594,15 @@ test("a Bot's skills and tool preset are chosen in its form", async ({ page }) =
   await shot(page, "bot-skills")
 
   const tools = page.getByRole("group", { name: "Tools", exact: true })
-  const saved = tools.getByRole("list", { name: "Saved tool access" })
-  await expect(saved.getByText("No WhatsApp Connection", { exact: true }).first()).toBeVisible()
+  const differs = tools.getByRole("list", { name: "Families that differ" })
+  await expect(differs.getByRole("listitem")).toHaveText([
+    /^whatsappNo WhatsApp ConnectionUnavailable$/,
+  ])
   await tools.evaluate((element) => element.scrollIntoView({ block: "start" }))
   expect(await fits(page)).toBe(true)
   await shot(page, "bot-tools")
+  await tools.getByRole("button", { name: "Show each tool" }).click()
+  const saved = tools.getByRole("list", { name: "Saved tool access" })
   await saved.getByText("whatsapp", { exact: true }).click()
   await expect(saved.getByText("whatsapp_chats", { exact: true })).toBeVisible()
   await choose(page, tools.getByLabel("Preset"), "Report")
@@ -620,6 +624,43 @@ test("a Bot's skills and tool preset are chosen in its form", async ({ page }) =
       tools_off: ["browser"],
     },
   })
+})
+
+// Scenario: a Bot on the Full preset has the phone added and the browser taken away (issue #2631). Its saved tool
+// access says what a preset is and lists only those two and the family without its Connection, each with why; the
+// rest are names on one line, and each tool is a tap away.
+test("a Bot's saved tool access shows only what differs from its preset", async ({ page }) => {
+  await fakeServer(page, [
+    bot("coordinator", {
+      tool_access: exceptedToolAccess,
+      tools: ["phone"],
+      tools_off: ["browser"],
+    }),
+  ])
+  await page.goto("/bots/coordinator")
+
+  const tools = page.getByRole("group", { name: "Tools", exact: true })
+  await expect(tools).toContainText("A preset is a ready-made set of tool families")
+  await expect(tools.getByRole("heading", { name: /Saved tool access/ })).toHaveText(
+    "Saved tool access · 3 differ from the preset",
+  )
+  await expect(
+    tools.getByRole("list", { name: "Families that differ" }).getByRole("listitem"),
+  ).toHaveText([
+    "whatsappNo WhatsApp ConnectionUnavailable",
+    "browserRemoved by an exceptionRemoved",
+    "phoneAdded by an exceptionAdded",
+  ])
+  await expect(tools).toContainText("On from the preset (4): memory, artifacts, web, superset.")
+  await expect(tools.getByRole("list", { name: "Saved tool access" })).toHaveCount(0)
+  await tools.evaluate((element) => element.scrollIntoView({ block: "start" }))
+  expect(await fits(page)).toBe(true)
+  await shot(page, "bot-tools-differ")
+
+  await tools.getByRole("button", { name: "Show each tool" }).click()
+  await expect(
+    tools.getByRole("list", { name: "Saved tool access" }).getByRole("listitem"),
+  ).toHaveCount(7)
 })
 
 // Scenario: a Bot keeps notes beside its memory (issue #589). The owner sees them listed with their sizes, opens

@@ -27,6 +27,7 @@ import { QuestionForm } from "@/features/questions/question-form"
 import { ConfirmAction, RunActions } from "@/features/runs/run-actions"
 import { useCancelTask } from "@/features/tasks/task-actions"
 import { useNow } from "@/hooks/use-now"
+import { taskTitle } from "@/lib/markdown-text"
 import { firstLine } from "@/lib/text"
 import { waitingText } from "@/features/work/waiting"
 import { PullRequestBadge } from "@/features/work/pull-request-badge"
@@ -91,7 +92,7 @@ export function DockedQuestions({ work }: { work: DockedWork }) {
     <div className="flex flex-col gap-3">
       {work.questions.map((q) => {
         const task = tasks.get(q.task_id)
-        const from = task ? `Task ${task.position} · ${firstLine(task.spec, 80)}` : "A worker asks"
+        const from = task ? `Task ${task.position} · ${taskTitle(task, 80)}` : "A worker asks"
 
         return (
           <section key={q.id} aria-label={`Question: ${firstLine(q.text, 80)}`}>
@@ -303,7 +304,7 @@ function TaskRow({
   const navigate = useNavigate()
   const state = taskState(task, asking)
   const Icon = icons[state.icon]
-  const title = firstLine(task.spec, 120)
+  const title = taskTitle(task, 120)
   const waiting = task.status === "ready" && !asking ? waitingText(task.waiting_reason) : undefined
   const detail = liveLine(task, now) ?? waiting
   const pr = pullRequest(task)
@@ -346,7 +347,7 @@ function TaskRow({
 // focus, and always on a touch screen, as t3code's "Stop subagent" (ThreadRelationshipsControl.tsx).
 function StopTask({ task }: { task: TaskDetail }) {
   const cancel = useCancelTask(task.id)
-  const name = firstLine(task.spec, 80)
+  const name = taskTitle(task, 80)
   const running = task.status === "running"
 
   return (

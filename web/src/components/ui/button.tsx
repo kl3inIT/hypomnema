@@ -17,6 +17,10 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
+        // Other work named inside a system row of the chat, as bold words that open it: Telegram Web K's service
+        // message shows its links so (tweb src/scss/partials/_chatBubble.scss, GPL-3.0, read, not copied; issue
+        // #2631).
+        title: "font-semibold text-foreground underline-offset-2 hover:underline",
       },
       size: {
         default:
@@ -27,6 +31,8 @@ const buttonVariants = cva(
         // A link to other work inside a line of the chat, as t3code's pill in TimelineSystemDivider.tsx and its
         // ContextChip (MIT, Copyright (c) 2026 T3 Tools Inc.): round, small, and as wide as its words.
         chip: "h-5 max-w-full min-w-0 gap-1 rounded-full px-2 text-2xs [&_svg:not([class*='size-'])]:size-3",
+        // Words in a line of text: no box of its own, wrapping as the line does.
+        text: "h-auto max-w-full min-w-0 shrink rounded-sm p-0 text-[length:inherit] whitespace-normal",
         icon: "size-8",
         "icon-xs":
           "size-6 rounded-[min(var(--radius-md),10px)] in-data-[slot=button-group]:rounded-lg [&_svg:not([class*='size-'])]:size-3",

@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useNow } from "@/hooks/use-now"
 import { errorText, problemOf } from "@/lib/server-error"
+import { taskTitle } from "@/lib/markdown-text"
 import { humanizeFailureText, humanizeKind } from "@/lib/text"
 import { elapsed, since, span } from "@/lib/time"
 
@@ -173,7 +174,7 @@ function PanelBody({
       <header className="flex h-(--workspace-topbar-height) shrink-0 items-center gap-2.5 border-b px-4">
         <RuntimeMark runtime={card.runtime} />
         <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-medium">
-          {firstLine(task.spec)}
+          {taskTitle(task, 120)}
         </Dialog.Title>
         <Dialog.Close
           aria-label="Close"
@@ -710,7 +711,7 @@ function Actions({ card }: { card: Card }) {
       {canCancel && (
         <ConfirmAction
           trigger={<Button variant="destructive">Cancel Task</Button>}
-          title={`Cancel the Task "${firstLine(task.spec, 80)}"?`}
+          title={`Cancel the Task "${taskTitle(task, 80)}"?`}
           consequence={
             running
               ? "Its worker is stopped and the Task is canceled. This cannot be undone."

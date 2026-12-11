@@ -1,6 +1,7 @@
 import type { Approval, Bot, Chat, Dispatch, Node } from "@/api/generated/types.gen"
 import { opensTo } from "@/features/shell/bot-rows"
 import { lostProcesses, type Card } from "@/features/work/work-state"
+import { taskTitle } from "@/lib/markdown-text"
 import { firstLine } from "@/lib/text"
 
 // What the Team page draws, worked out from the records the control plane already serves (issue #262).
@@ -193,7 +194,7 @@ export function teamMachines(nodes: Node[], cards: Card[], chats: Chat[]): TeamM
     list.push({
       taskId: card.task.id,
       runtime: card.runtime,
-      title: firstLine(card.task.spec),
+      title: taskTitle(card.task, 120),
       status: dispatch.status,
       activity: dispatch.activity,
       waitingSince: dispatch.waiting_since,
@@ -364,7 +365,7 @@ export function failedTasks(cards: Card[]): FailedTask[] {
         id: c.task.id,
         agent: c.task.profile,
         runtime: c.runtime,
-        title: firstLine(c.task.spec),
+        title: taskTitle(c.task, 120),
         reason:
           firstLine(c.task.latest_dispatch?.result?.summary || c.task.result || "") || undefined,
         at: Number.isNaN(at) ? undefined : at,

@@ -1,5 +1,6 @@
 import type { ChatWake, TaskDetail } from "@/api/generated/types.gen"
 import { pullRequest, stopping, type PullRequestInfo } from "@/features/work/work-state"
+import { markdownText } from "@/lib/markdown-text"
 import { firstLine, humanizeFailureText } from "@/lib/text"
 
 // What a wake-up card says (issue #303), from the event the wake-up reports, which never changes, as t3code's
@@ -30,7 +31,8 @@ export type WakeLine = {
   before: string
   link?: WakeLink
   after: string
-  // detail follows after a colon: a failure's reason, or what a worker asks.
+  // detail is a line of its own below the words: a Task's result, a failure's reason, or what a worker asks. text
+  // joins it to the words with a colon.
   detail?: string
   // action is a link at the end of the line, for a line whose words name no Task: a worker's question.
   action?: WakeLink
@@ -94,9 +96,13 @@ export function resumedSince(task: TaskDetail, at: string): boolean {
   return !Number.isNaN(started) && started > Date.parse(at)
 }
 
-// resultLine is the first line of what a Task's worker reported, whole: the card cuts it to its width.
+// resultLine is what a Task's worker reported, as plain words on one line, whole: the card shows two lines of it and
+// opens the rest on a tap, as t3code's subagent card shows its result without markdown (subagentDisplay.ts,
+// subagentCardDetail; issue #2631).
 function resultLine(task: TaskDetail): string | undefined {
-  return firstLine(task.latest_dispatch?.result?.summary || task.result || "", 1000) || undefined
+  const text = markdownText(task.latest_dispatch?.result?.summary || task.result || "")
+
+  return text.replace(/\s+/gu, " ").trim() || undefined
 }
 
 export function wakeLine(wake: ChatWake, names: WakeNames = noNames, at?: string): WakeLine {

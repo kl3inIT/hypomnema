@@ -81,7 +81,7 @@ func tasksCreate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			Model: optional(fs, "model"), Effort: optional(fs, "effort"),
 			ReviewOf:  optional(fs, "review-of"),
 			Continues: optional(fs, "continues"), StartFrom: optional(fs, "start-from"),
-			Node: optional(fs, "node"),
+			Node: optional(fs, "node"), Title: optional(fs, "title"),
 		}
 		if base := str(fs, "pr-base"); base != "" {
 			value := openapi.NewTaskPrBase(base)
@@ -138,6 +138,10 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, t, func() {
 		e.printf("task %s (%s), run %s, %d failed attempts\n%s\n", t.Id, detailState(t), t.RunId,
 			t.FailureCount, t.Spec)
+
+		if title := val(t.Title); title != "" {
+			e.printf("title: %s\n", title)
+		}
 
 		if n := val(t.NodeId); n != "" {
 			e.printf("runs only on node %s\n", n)
@@ -631,6 +635,8 @@ func tasksCommands() []command {
 				fs.String("continues", "", "id of a Task whose branch and pull request this Task continues")
 				fs.String("start-from", "", "branch the worktree starts from instead of the Run's base")
 				fs.String("pr-base", "", "with --start-from: start_from (default, stacked) or run_base")
+				fs.String("title", "", "a short title for the owner's chat, 3-6 words with the issue number, "+
+					"such as \"#2626 · nudge before failing\"")
 				fs.String("node", "", "the node, by id or name, it runs on and nowhere else; it waits while that "+
 					"node is offline")
 				fs.String("runtime", "", "runtime, instead of the profile's")

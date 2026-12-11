@@ -24,6 +24,7 @@ import type { MessagingMessage, Todo } from "@/api/generated/types.gen"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import Markdown from "@/features/chat/markdown"
 import { useServices } from "@/features/settings/use-integrations"
+import { taskTitle } from "@/lib/markdown-text"
 import { firstLine } from "@/lib/text"
 
 import { refOfHref, remarkInboxText, type Service } from "./inbox-text"
@@ -155,7 +156,7 @@ function TaskLink({ id }: { id: string }) {
 
   return (
     <Link to="/team" search={{ task: id }} title={id} data-id={id} className={linkClass}>
-      {task.data ? firstLine(task.data.spec, 80) : id}
+      {task.data ? taskTitle(task.data, 80) : id}
     </Link>
   )
 }

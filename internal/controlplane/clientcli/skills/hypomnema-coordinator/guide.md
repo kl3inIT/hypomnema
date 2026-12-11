@@ -55,7 +55,9 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    ```text
    hypomnema tasks create <run_id> --file <tasks.json> --key <new key> --json
    ```
-   The file is `{"tasks": [{"ref": "api", "profile": "implementer", "kind": "narrow", "spec": "...", "depends_on": []}]}`.
+   The file is `{"tasks": [{"ref": "api", "title": "#12 · health endpoint", "profile": "implementer", "kind":
+   "narrow", "spec": "...", "depends_on": []}]}`. Give each Task a `title` of 3-5 words, with the issue number when
+   there is one: the owner's chat names the Task by it.
    The profile names a role, and the scheduler selects its model. Text
    goes through a file, or `-` for standard input, because shell quoting can change it; check the specs in the
    output.

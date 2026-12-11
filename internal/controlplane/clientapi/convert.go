@@ -66,7 +66,7 @@ func toTask(t orchestration.Task) openapi.Task {
 
 	return openapi.Task{
 		Id: t.ID, RunId: t.RunID, Position: t.Position, Profile: t.Profile, Spec: t.Spec,
-		Kind:    openapi.TaskKind(t.Kind),
+		Kind: openapi.TaskKind(t.Kind), Title: ptr(t.Title),
 		Runtime: ptr(t.Runtime), Model: ptr(t.Model), Effort: ptr(t.Effort),
 		Status: openapi.TaskStatus(t.Status), BlockedReason: reason, FailureCount: t.FailureCount,
 		Result: ptr(t.Result), CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, FinishedAt: t.FinishedAt,
@@ -86,7 +86,7 @@ func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestr
 		FailureCount: b.FailureCount, Result: b.Result, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 		FinishedAt: b.FinishedAt, NotBefore: b.NotBefore, CancelRequestedAt: b.CancelRequestedAt,
 		WaitingReason: b.WaitingReason, Continues: b.Continues, PushBranch: b.PushBranch, StartFrom: b.StartFrom,
-		PrBase: b.PrBase, NodeId: b.NodeId,
+		PrBase: b.PrBase, NodeId: b.NodeId, Title: b.Title,
 	}
 
 	if d != nil {
@@ -486,7 +486,7 @@ func float32Ptr(v *float64) *float32 {
 func fromNewTask(t openapi.NewTask) orchestration.NewTask {
 	return orchestration.NewTask{
 		Ref: t.Ref, Profile: val(t.Profile), Spec: t.Spec, Runtime: val(t.Runtime), Model: val(t.Model),
-		Kind: string(val(t.Kind)), ReviewOf: val(t.ReviewOf),
+		Kind: string(val(t.Kind)), ReviewOf: val(t.ReviewOf), Title: val(t.Title),
 		Effort:    val(t.Effort),
 		DependsOn: val(t.DependsOn),
 		Continues: val(t.Continues), StartFrom: val(t.StartFrom), PRBase: string(val(t.PrBase)), Node: val(t.Node),
