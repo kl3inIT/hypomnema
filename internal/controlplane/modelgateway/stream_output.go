@@ -19,27 +19,50 @@ const (
 	outputAnswer
 )
 
-// chatDelta is a chat completion chunk's delta as the gateway reads it.
+// chatDelta is a chat completion chunk's delta as the gateway reads it. Every field stays raw JSON so an upstream
+// that sends content or reasoning in another shape never fails streamChunk's unmarshal and drops usage or
+// finish_reason (issue #2605).
 type chatDelta struct {
-	Role             *string         `json:"role"`
-	Content          *string         `json:"content"`
-	Reasoning        string          `json:"reasoning"`
-	ReasoningContent string          `json:"reasoning_content"`
+	Role             json.RawMessage `json:"role"`
+	Content          json.RawMessage `json:"content"`
+	Reasoning        json.RawMessage `json:"reasoning"`
+	ReasoningContent json.RawMessage `json:"reasoning_content"`
 	ToolCalls        json.RawMessage `json:"tool_calls"`
 	FunctionCall     json.RawMessage `json:"function_call"`
 }
 
-// output is what the delta carried. A generated token may decode to empty content; vLLM counts that chunk when it
-// carries no role, which the opening metadata chunk does.
+// output is what the delta carried. Reasoning is checked before an empty content string so a provider that sends
+// {"content":"","reasoning_content":"..."} counts as reasoning (issue #2605); a generated token that decodes to
+// empty content with no role and no reasoning still counts as an answer (vLLM's empty generated token).
 func (d chatDelta) output() streamOutput {
 	switch {
-	case d.Content != nil && (*d.Content != "" || d.Role == nil), present(d.ToolCalls), present(d.FunctionCall):
+	case nonEmpty(d.Content), present(d.ToolCalls), present(d.FunctionCall):
 		return outputAnswer
-	case d.Reasoning != "" || d.ReasoningContent != "":
+	case nonEmpty(d.Reasoning), nonEmpty(d.ReasoningContent):
 		return outputReasoning
+	case isEmptyString(d.Content) && isAbsentOrNull(d.Role):
+		return outputAnswer
 	}
 
 	return outputNone
+}
+
+func isAbsentOrNull(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+func isEmptyString(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte(`""`))
+}
+
+func nonEmpty(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) &&
+		!bytes.Equal(trimmed, []byte(`""`)) && !bytes.Equal(trimmed, []byte("[]")) &&
+		!bytes.Equal(trimmed, []byte("{}"))
 }
 
 func present(raw json.RawMessage) bool {
@@ -49,16 +72,19 @@ func present(raw json.RawMessage) bool {
 }
 
 // responsesOutput is what a Responses event's data carried. vLLM's list leaves out the reasoning summary, which is
-// the only reasoning OpenAI's hosted models stream, so it is counted as reasoning here.
+// the only reasoning OpenAI's hosted models stream, so it is counted as reasoning here; response.text.delta
+// (accepted by codex/stream.go) and image-generation partial events count as answer output (issue #2605).
 func responsesOutput(payload []byte) streamOutput {
-	if !bytes.Contains(payload, []byte(`.delta"`)) {
+	if !bytes.Contains(payload, []byte(`.delta"`)) &&
+		!bytes.Contains(payload, []byte(`"response.image_generation_call.partial_image"`)) {
 		return outputNone
 	}
 
 	switch eventType(payload) {
-	case "response.output_text.delta", "response.refusal.delta", "response.function_call_arguments.delta",
-		"response.custom_tool_call_input.delta", "response.mcp_call_arguments.delta",
-		"response.code_interpreter_call_code.delta":
+	case "response.output_text.delta", "response.text.delta", "response.refusal.delta",
+		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta",
+		"response.mcp_call_arguments.delta", "response.code_interpreter_call_code.delta",
+		"response.image_generation_call.partial_image":
 		return outputAnswer
 	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
 		return outputReasoning
