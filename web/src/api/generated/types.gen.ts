@@ -185,6 +185,10 @@ export type Task = {
   position: number;
   profile: string;
   kind: TaskKind;
+  /**
+   * The short name the coordinator gave it for the owner's chat (issue #2631); left out for a Task made without one, which is named by its spec's first line.
+   */
+  title?: string;
   spec: string;
   runtime?: string;
   model?: string;
@@ -468,6 +472,10 @@ export type NewTask = {
    * The succeeded Task in this Run a reviewer checks; its vendor is excluded.
    */
   review_of?: string;
+  /**
+   * A short name for the owner's chat, 3-6 words with the issue number when there is one, such as "#2626 · nudge before failing" (issue #2631). Left out, the chat names the Task by its spec's first line.
+   */
+  title?: string;
   spec: string;
   runtime?: string;
   /**

@@ -658,11 +658,14 @@ test("a finished Task's card shows its title, result and pull request", async ({
   const below = (await result.boundingBox())!.y - (await status.boundingBox())!.y
   expect(below).toBeGreaterThan(0)
   await expect(card.getByRole("button", { name: `Open Task ${title}` })).toBeVisible()
-  await expect(card.getByRole("link", { name: /^Open PR #2641 merged/ })).toBeVisible()
+  await expect(card.getByRole("link", { name: /^Open PR #2641 · merged/ })).toBeVisible()
   await shot(page, "chat-task-card")
 
-  await result.click()
-  await expect(result).toContainText("is now cached on the node")
+  const clamped = (await result.boundingBox())!.height
+  await card.getByRole("button", { name: "Show the whole result" }).click()
+  await expect(card.getByRole("button", { name: "Show less of the result" })).toBeVisible()
+  expect((await result.boundingBox())!.height).toBeGreaterThan(clamped)
+  expect(await result.innerText()).toContain("is now cached on the node")
   await shot(page, "chat-task-card-open")
 })
 

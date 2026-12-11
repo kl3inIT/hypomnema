@@ -252,7 +252,7 @@ function Notice({ message }: { message: ChatMessage }) {
       )}
     >
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-      <span className="chat-plain-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
+      <span className="chat-system-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
         {detail && (
@@ -293,7 +293,7 @@ function Stopped() {
       className="flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground"
     >
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-      <span className="flex items-center gap-1.5 rounded-full px-2 py-1">
+      <span className="chat-system-surface flex items-center gap-1.5 rounded-full px-2 py-1">
         <Square className="size-2.5 shrink-0 fill-current" aria-hidden="true" />
         <span className="font-medium">Stopped</span>
       </span>

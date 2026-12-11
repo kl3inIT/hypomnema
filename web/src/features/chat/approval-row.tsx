@@ -44,7 +44,7 @@ export function ApprovalRow({ approval }: { approval: ChatApproval }) {
         role="note"
         aria-label={`${answer}: ${approval.title}`}
         data-approval={approval.status}
-        className="chat-plain-surface rounded-md"
+        className="chat-system-surface rounded-md"
       >
         <WorkLogRow
           wrapLabel

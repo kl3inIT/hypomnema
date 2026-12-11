@@ -46,9 +46,9 @@ const finished: TaskDetail = {
   },
 }
 
-// Scenario: a worker finished while the owner was in the chat (issue #687). Its wake-up card carries the first
-// line of the result, read from the Task the chat's dock loaded with its Run, cut to the card's width with the
-// whole line kept for a pointer and a screen reader, the Task's chip that opens its panel, and its pull request.
+// Scenario: a worker finished while the owner was in the chat (issue #687). Its wake-up card carries the result,
+// read from the Task the chat's dock loaded with its Run, on its own line cut to two (issue #2631) with the whole
+// kept for a screen reader, the Task's title that opens its panel, and its pull request.
 test("a finished Task's wake-up card shows its result and pull request", async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = new URL((input as Request).url).pathname.replace("/api/v1", "")
@@ -84,11 +84,10 @@ test("a finished Task's wake-up card shows its result and pull request", async (
     </QueryClientProvider>,
   )
 
-  const result = "Added GET /health with a test, which returns 200 and the version."
+  const result = "Added GET /health with a test, which returns 200 and the version. More below."
   const card = await screen.findByRole("note")
   expect(card).toHaveAccessibleName(`Task Add the /health handler done: ${result}`)
-  expect(screen.getByText(result)).toHaveAttribute("title", result)
-  expect(screen.getByText(result)).toHaveClass("truncate")
+  expect(screen.getByText(result)).toHaveClass("line-clamp-2")
   expect(screen.getByRole("button", { name: "Open Task Add the /health handler" })).toBeVisible()
   expect(screen.getByRole("link", { name: "Open PR #700" })).toHaveAttribute(
     "href",
