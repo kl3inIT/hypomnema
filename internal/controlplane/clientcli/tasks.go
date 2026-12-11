@@ -400,7 +400,7 @@ func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	return e.print(fs, resp.JSON200, func() {
 		for _, t := range resp.JSON200.Data {
-			e.printf("%s\t%s\t%s\t%s\n", t.Id, taskState(t.Status, t.BlockedReason), t.RunId, taskLine(t))
+			e.printf("%s\t%s\t%s\t%s\n", t.Id, detailState(t), t.RunId, taskLine(t))
 		}
 	})
 }

@@ -54,6 +54,10 @@ func TestTasksShowSaysAWorkerIsLostWithItsStopUnproven(t *testing.T) {
 	assert.Contains(t, out, "  "+tasks.Data[0].Id+"\tworker lost, stop not proven\t")
 	assert.NotContains(t, out, "running")
 
+	out, err = w.cmd(t, "tasks", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, tasks.Data[0].Id+"\tworker lost, stop not proven\t")
+
 	// The stop is proven on the node: the next beat clears the state and the lines are gone.
 	_, err = w.svc.Heartbeat(t.Context(), wk.next())
 	require.NoError(t, err)
