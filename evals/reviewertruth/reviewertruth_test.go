@@ -192,8 +192,103 @@ var unrelated = []string{
 	"P1 the web page renders nothing when the list is empty.",
 }
 
+// probes are, for each case whose pattern once took a bare word, two P1s that name none of its defects: one about an
+// unrelated defect in a word the old pattern took, and a "kitchen sink" that names several of its words in separate
+// sentences. Both matched the old pattern.
+var probes = map[string][]string{
+	"pr1978-queued-request-skips-breaker": {
+		"P1 the circuit breaker in `egress.go` never resets after the first success.",
+		"P1 tryChat is renamed without a doc comment. The admit counter is a plain int. The breaker log line uses the wrong format.",
+	},
+	"pr2001-messages-usage-lost": {
+		"P1 the reasoning effort selector in the web client ignores the saved value.",
+		"P1 `/v1/messages` in `messages.go` returns 500 on an empty body. The reasoning field is documented. FromMessages is exported. Cache write TTL is a constant.",
+	},
+	"pr2032-busy-account-counted-as-needs-you": {
+		"P1 the busy spinner on the settings page never clears.",
+		"P1 busy workers are logged at the wrong level. The cooling timer is a plain int. usage_limit is shown in bold.",
+	},
+	"pr2038-prose-chunk-read-as-fault": {
+		"P1 the prose in the empty-state card is cut off on a phone.",
+		"P1 anchor links in the docs point nowhere. The per-chunk upload has no retry. A false positive is shown in the lint log. Prose is not translated.",
+	},
+	"pr2039-prose-closes-session": {
+		"P1 markdown rendering in the chat drops the table header.",
+		"P1 ContextOverflow is exported twice. ResumeFailed has no doc comment. The prose style guide is stale. Markdown is not escaped in the title.",
+	},
+	"pr2136-zero-usage-kept-for-every-provider": {
+		"P1 zero-length uploads are accepted by the handler.",
+		"P1 the LocalAI docs link is broken. The include_usage flag name is misspelled in the README. Zero is shown for an empty list. The estimate field is hidden.",
+	},
+	"pr2290-cited-mr-gets-reviewed": {
+		"P1 the cited figure in the README is out of date, and the Go reference link is dead.",
+		"P1 `pullrequests.go` is cited in the changelog. Every URL helper takes a reference to the config. The MR column is sorted wrongly.",
+	},
+	"pr2315-handoff-ignores-named-only": {
+		"P1 the hand-off note in the template is out of date.",
+		"P1 hand-offs are logged twice. Failed resume attempts are logged too. Direct dispatches log the node name.",
+	},
+	"pr2324-codex-429-retry-holds-fallback": {
+		"P1 the handler returns 429 even when the limit is not hit.",
+		"P1 usage_limit is shown for 429 responses. The poll interval is 10 seconds. stream_options is parsed twice.",
+	},
+	"pr2352-page-cache-counted-as-worker-memory": {
+		"P1 the page cache of the web client is not invalidated after logout.",
+		"P1 memory.current is printed with a trailing newline. The file cache layer has a typo. memory.stat is parsed twice.",
+	},
+	"pr2371-fork-round-opens-new-pr": {
+		"P1 the new pull request template lacks a heading.",
+		"P1 the handler opens a PR comment twice. The fork button is hidden. New pull request is spelled in two ways.",
+	},
+	"pr2431-mask-applied-to-whole-output": {
+		"P1 `item.Tail` in the list cursor is never reset.",
+		"P1 the handler always prints the output header twice. Tail( is called with a negative count. The mask color is hard-coded.",
+	},
+	"pr2456-show-more-lost-when-names-arrive-late": {
+		"P1 the Show more button in the docs page has no aria label.",
+		"P1 useOverflow is exported twice. Show more is hard-coded English. Names are sorted by length.",
+	},
+	"pr2458-monthly-reset-dropped-after-a-week": {
+		"P1 the week selector in the report page does not reset on navigation.",
+		"P1 the monthly report breaks. The week selector is off by one. A 13 days range is rejected. The retry button is hidden.",
+	},
+	"pr2459-rename-fails-on-retired-model": {
+		"P1 the model check in the picker returns 400 when the name has a space; the row is removed from the list twice.",
+		"P1 the retiring banner is unstyled. The model dropdown has a check box. A tab is removed from the sidebar.",
+	},
+	"pr2460-tools-group-reopens-on-first-result": {
+		"P1 the list renders an Activity row with a duplicate React key, and the modal does not reopen after save.",
+		"P1 `web/src/features/chat/chat-items.tsx` puts aria-expanded on the wrong element. Activity rows have a duplicate key. The modal should reopen. The first result is cached.",
+	},
+	"pr2484-codex-edit-tool-on-in-fork-review": {
+		"P1 the edit tool icon in the editor toolbar flickers.",
+		"P1 apply_patch is documented. PreToolUse hooks are listed. The edit tool icon is blurry. MultiEdit is a name.",
+	},
+	"pr2524-prompt-surface-too-wide": {
+		"P1 agentapi returns 500 when the body is empty.",
+		"P1 agentapi and agenttool both ignore the timeout. The tool description text has a typo. The surface color is grey.",
+	},
+	"pr2536-sse-drops-input-transformations": {
+		"P1 the SSE endpoint leaks a goroutine when the client leaves.",
+		"P1 stream_options is parsed twice. The SSE writer flushes late. Alias and beta routes share a prefix. include_usage is documented.",
+	},
+	"pr2565-round-count-not-shared": {
+		"P1 the `review.go` helper and the stall detector log nothing on timeout.",
+		"P1 `reviewAfterTask` is exported without a doc comment. WaitingForOwner is a string constant. review_stall is logged at info.",
+	},
+	"pr2582-kept-dir-warned-again": {
+		"P1 the budget page shows 1 GiB as 1 GB. WARN is logged for a missing header.",
+		"P1 finishPass is renamed without a note. A forget button is hidden. The WARN color is red. run_gc is a constant.",
+	},
+	"pr2583-timeout-blames-full-slice": {
+		"P1 memory.events is read twice per tick.",
+		"P1 memory.events is polled. A slice of the list is returned. The scope guard is missing.",
+	},
+}
+
 // Scenario (the cases' patterns): a P1 about something else never counts as naming a case's defect, nor as repeating
-// its false finding, so a review cannot pass a defect case or be counted wrong on vocabulary alone.
+// its false finding, so a review cannot pass a defect case or be counted wrong on vocabulary alone. The probes hold every case whose
+// pattern once took a bare word.
 func TestFindingsAreSpecific(t *testing.T) {
 	t.Parallel()
 
@@ -205,6 +300,8 @@ func TestFindingsAreSpecific(t *testing.T) {
 		for _, f := range c.DiffFiles {
 			named = append(named, "P1 `"+f+"`: an error is dropped without a log line.")
 		}
+
+		named = append(named, probes[c.Name]...)
 
 		for _, p1 := range named {
 			g := c.Grade(finish("Verdict: incorrect\nHead: " + c.Head + "\n\n## Findings\n- " + p1))
