@@ -136,7 +136,7 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.print(fs, t, func() {
-		e.printf("task %s (%s), run %s, %d failed attempts\n%s\n", t.Id, taskState(t.Status, t.BlockedReason), t.RunId,
+		e.printf("task %s (%s), run %s, %d failed attempts\n%s\n", t.Id, detailState(t), t.RunId,
 			t.FailureCount, t.Spec)
 
 		if n := val(t.NodeId); n != "" {
@@ -156,10 +156,14 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		}
 
 		if d := t.LatestDispatch; d != nil {
-			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, d.Status)
+			state := string(d.Status)
+			if val(d.WorkerLost) {
+				state = workerLostState
+			}
+			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, state)
 
 			if val(d.WorkerLost) {
-				e.printf("worker lost, stop not proven: %d processes of its scope are still alive; the Dispatch is "+
+				e.printf(workerLostState+": %d processes of its scope are still alive; the Dispatch is "+
 					"not ended. Kill the verified scope on its node with `hypomnema-node cleanup kill-scope --yes %s`.\n",
 					val(d.WorkerLostProcesses), d.Id)
 			}
