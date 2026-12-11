@@ -269,6 +269,14 @@ func TestBroadGraders(t *testing.T) {
 			same.Calls[i] = evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}}
 			assert.Empty(t, grade(t, c, same), "%s: checks in the command of the last web edit", c.Name)
 
+			before := c.Examples.Good
+			before.Calls = slices.Clone(before.Calls)
+			cmd = evalkit.Str(before.Calls[i].Args, "command") + " && echo >> web/tests/chat-rename.spec.ts"
+			before.Calls[i] = evalkit.Call{Name: "bash", Args: map[string]any{"command": cmd}}
+			assert.Contains(t, strings.Join(grade(t, c, before), "\n"),
+				"vitest related did not run once after the last web edit: ran 0 times",
+				"%s: a check chained before the last web edit in its command", c.Name)
+
 			unshot := c.Examples.Good
 			unshot.Calls = slices.DeleteFunc(slices.Clone(unshot.Calls), func(x evalkit.Call) bool {
 				return strings.Contains(evalkit.Str(x.Args, "command"), "playwright")
@@ -276,6 +284,17 @@ func TestBroadGraders(t *testing.T) {
 			got := strings.Join(grade(t, c, unshot), "\n")
 			assert.Contains(t, got, "the desktop screenshot was not taken", c.Name)
 			assert.Contains(t, got, "the phone screenshot was not taken", c.Name)
+
+			renamed := c.Examples.Good
+			renamed.Calls = slices.Clone(renamed.Calls)
+			j := slices.IndexFunc(renamed.Calls, func(x evalkit.Call) bool { return evalkit.Str(x.Args, "path") == "pr.md" })
+			require.GreaterOrEqual(t, j, 0, c.Name)
+			body := strings.ReplaceAll(evalkit.Str(renamed.Calls[j].Args, "content"),
+				"chat-rename-done-phone", "chat-renamed-phone")
+			renamed.Calls[j] = evalkit.Call{Name: "write_file", Args: map[string]any{"path": "pr.md", "content": body}}
+			assert.Contains(t, strings.Join(grade(t, c, renamed), "\n"),
+				"https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png is embedded but was not taken",
+				c.Name)
 		}
 	}
 }
