@@ -223,13 +223,15 @@ export function withName(names: string[], name: string, on: boolean): string[] {
   return on ? [...rest, name] : rest
 }
 
-// gatewayModels are the models the gateway serves, the only ones a Bot's fallbacks may name (issue #877).
+// gatewayModels are the models the gateway serves, the only ones a Bot's fallbacks may name (issue #877): the
+// kinds the server checks them against (profilestore.ThroughGateway).
 export function gatewayModels(models: Model[]) {
   return models.filter(
     (model) =>
       model.kind === "model_gateway" ||
       model.kind.endsWith("_subscription") ||
       model.kind === "opencode_go" ||
+      model.kind === "opencode_free" ||
       model.kind === "qoder",
   )
 }

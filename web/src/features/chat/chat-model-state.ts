@@ -11,16 +11,18 @@ export type ChatChoice = { provider: string; model: string; effort: string }
 export const botsChoice: ChatChoice = { provider: "", model: "", effort: "" }
 
 // The kinds of provider pi reaches its model through, as the server checks a chat's model
-// (orchestration/profiles.go, runtimeProviders["pi"]): a subscription's models run through the gateway (issue #549).
+// (profilestore/providers.go, runtimeProviders["pi"]): a subscription's models run through the gateway (issue #549).
 const piKinds = [
   "claude_subscription",
   "codex_subscription",
   "antigravity_subscription",
   "google_ai_ultra_subscription",
   "opencode_go",
+  "opencode_free",
   "qoder",
   "model_gateway",
   "openai_compatible",
+  "anthropic_compatible",
   "anthropic",
 ]
 
