@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,4 +73,78 @@ func TestALostWorkerHeartbeatShowsTheStateAndTellsTheOwnerOnce(t *testing.T) {
 	assert.False(t, got.WorkerLost)
 	assert.Zero(t, got.WorkerLostProcesses)
 	assert.Len(t, alerts, 1, "the Dispatch never tells him twice")
+}
+
+// Scenario (issue #2576): the owner cancels the Task of a lost worker and the node proves its stop (the retried stop
+// or the owner's verified-scope kill empties the scope). The node reports the stop and forgets the Dispatch, so no
+// later beat says it is no longer lost: the settled Dispatch must not keep the state.
+func TestAProvenStopEndsTheLostWorkerState(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Spec: "a"})[0]
+	d, c := w.start(task.ID)
+
+	call := w.again(c)
+	call.WorkerLost, call.WorkerLostProcesses = true, 9324
+	_, err := w.s.Heartbeat(t.Context(), call)
+	require.NoError(t, err)
+	require.True(t, w.dispatchOf(d.ID).WorkerLost)
+
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
+
+	got := w.dispatchOf(d.ID)
+	assert.Equal(t, DispatchCanceled, got.Status)
+	assert.False(t, got.WorkerLost, "a proven stop ends the state")
+	assert.Zero(t, got.WorkerLostProcesses)
+}
+
+// Scenario (issue #2576): the owner's verified-scope kill confirms the lost worker's end, which the node reports as
+// an exit; the Dispatch's end clears the state.
+func TestAnExitAfterTheOwnersKillEndsTheLostWorkerState(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Spec: "a"})[0]
+	d, c := w.start(task.ID)
+
+	call := w.again(c)
+	call.WorkerLost, call.WorkerLostProcesses = true, 42
+	_, err := w.s.Heartbeat(t.Context(), call)
+	require.NoError(t, err)
+
+	require.NoError(t, w.s.ReportExited(t.Context(), w.again(c)))
+
+	got := w.dispatchOf(d.ID)
+	assert.NotEqual(t, DispatchRunning, got.Status)
+	assert.False(t, got.WorkerLost, "the Dispatch's end clears the state")
+	assert.Zero(t, got.WorkerLostProcesses)
+}
+
+// Scenario (issue #2576): a lost worker makes no progress, as its shim is dead, while its processes live on. The
+// reaper's no-progress sweep never fails it: only a proven stop ends it.
+func TestTheReaperNeverFailsALostWorker(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	d, c := w.start(task.ID)
+
+	for elapsed := time.Duration(0); elapsed < ZombieNoProgressAfter; elapsed += time.Minute {
+		w.advance(time.Minute)
+
+		call := w.again(c)
+		call.WorkerLost, call.WorkerLostProcesses = true, 9324
+		_, err := w.s.Heartbeat(t.Context(), call)
+		require.NoError(t, err)
+	}
+
+	r := w.reap()
+	assert.Empty(t, r.Lost)
+
+	got := w.dispatchOf(d.ID)
+	assert.Equal(t, DispatchRunning, got.Status, "a lost worker is not a zombie")
+	assert.True(t, got.WorkerLost)
+	assert.Equal(t, TaskRunning, w.task(task.ID).Status)
 }
