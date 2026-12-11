@@ -79,16 +79,19 @@ from real failures (25 cases × 2 samples gives about ±14). This pull request a
 
 ### The broad cases
 
-First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium ran the 1-sample pilot only, then
-was cooling (429 `usage_limit`) for the full run. With 3 cases × 4 samples the floor is about **±29 points** for a model, **±50** for one case.
+First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium ran the 1-sample pilot only, then was
+cooling (429 `usage_limit`) for the full run. With 3 cases × 4 samples the floor is about **±29 points** for a model,
+**±50** for one case.
 
 | Model | `broad-migration-to-api` | `broad-web-feature-with-screenshots` | `broad-review-round` |
 |---|---|---|---|
 | Sonnet | 4/4 | 1/4 | 4/4 |
 | Opus | 4/4 | 0/4 (the screenshot grade, see the case's `source`) | 4/4 |
 
-So they show no difference between Sonnet and Opus on broad work beyond the floor; the web case's screenshot grade
-fails a model that checks the stand-in's screenshots, until the stand-in runs the model's own browser test.
+Sonnet's web row was rerun on the fixed graders (review of PR #2618): 1/4 again, its 3 failures real (checks not rerun
+after a later web edit in all 3; screenshots linked, not embedded, or never taken in 2). So they show no difference
+between Sonnet and Opus on broad work beyond the floor; the web case's screenshot grade fails a model that checks the
+stand-in's screenshots, until the stand-in runs the model's own browser test.
 
 ## Cost
 
