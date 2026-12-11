@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // Scenario (issue #2576, item 6 replaced): the shim dies while a process of its worker is still in
@@ -122,36 +123,72 @@ func TestWorkerLostCountsTheScopeWithoutItsHolder(t *testing.T) {
 	assert.Equal(t, 1, procs)
 }
 
-// Scenario (issue #2576): once the stop is proven — the scope emptied by the owner's verified-scope kill or by the
-// node's own stop — the state ends and the Dispatch's lifecycle moves on as before. Proven here by the stop record
-// the verified kill keeps (#1705) and the shim's session gone.
-func TestAProvenStopEndsTheLostWorkerState(t *testing.T) {
+// Scenario (issue #2576): the owner runs the verified-scope kill of #1705 (`hypomnema-node cleanup kill-scope --yes`)
+// on a lost worker, which the node still follows. The kill is made, the worker's end is confirmed and reported once,
+// and the state ends; the command without --yes kills nothing.
+func TestTheOwnersScopeKillEndsALostWorker(t *testing.T) {
 	t.Parallel()
 
 	g := newRig(t, "linger")
-	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+	d := g.dispatch()
+	d.ID = platform.NewID("dsp")
+	d.Offer.DispatchID = d.ID
+	scopes := &fakeScopes{dir: fakeScope(t, d.ID, true)}
 	g.sup.scopes = scopes
 	r := newReporter()
-	g.lingering(r)
-	dir := g.sup.dir("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(g.worktree, "linger.pid"))
+		return err == nil
+	}, 20*time.Second, 20*time.Millisecond)
+	dir := g.sup.dir(d.ID)
 	recordScope(t, dir, scopes.dir)
-	t.Cleanup(func() { g.sup.Release("dsp_1") })
+	t.Cleanup(func() { g.sup.Release(d.ID) })
 
 	killShim(t, dir)
 
 	require.Eventually(t, func() bool {
-		lost, _, ok := g.sup.WorkerLost("dsp_1")
+		lost, _, ok := g.sup.WorkerLost(d.ID)
 		return ok && lost
 	}, 10*time.Second, 20*time.Millisecond)
 
-	require.NoError(t, writeStopRecord(dir, proofScopeEmptied))
+	held := func(string) bool { return true }
 
-	require.Eventually(t, func() bool {
-		lost, _, ok := g.sup.WorkerLost("dsp_1")
-		return !lost && !ok
-	}, 10*time.Second, 20*time.Millisecond, "a proven stop is no lost worker")
-	lost, processes, ok := g.sup.WorkerLost("dsp_1")
+	dry, err := g.sup.KillScope(t.Context(), d.ID, held, false)
+	require.NoError(t, err, "a lost worker's scope is shown")
+	assert.False(t, dry.Killed)
+	assert.Zero(t, scopes.killed(), "without yes nothing is killed")
+
+	kill, err := g.sup.KillScope(t.Context(), d.ID, held, true)
+	require.NoError(t, err, "the verified-scope kill takes a lost worker")
+	assert.True(t, kill.Killed)
+	assert.Equal(t, 1, scopes.killed())
+
+	require.Eventually(t, func() bool { return r.ends() == 1 }, 10*time.Second, 20*time.Millisecond,
+		"the worker's end is confirmed and reported")
+	lost, processes, ok := g.sup.WorkerLost(d.ID)
 	assert.False(t, lost, "a proven stop is no lost worker")
 	assert.False(t, ok)
 	assert.Zero(t, processes)
+	assert.Equal(t, "scope-emptied", recordIn(t, dir)["proof"])
+}
+
+// A worker the node follows whose shim still lives is not lost: the owner's command refuses it, as any live Dispatch.
+func TestTheOwnersScopeKillRefusesALiveWorker(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	d := g.dispatch()
+	d.ID = platform.NewID("dsp")
+	d.Offer.DispatchID = d.ID
+	scopes := &fakeScopes{dir: fakeScope(t, d.ID, true)}
+	g.sup.scopes = scopes
+	r := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	require.Eventually(t, func() bool { return r.startedCount() == 1 }, 10*time.Second, 20*time.Millisecond)
+	t.Cleanup(func() { g.sup.Release(d.ID) })
+
+	_, err := g.sup.KillScope(t.Context(), d.ID, func(string) bool { return true }, true)
+	require.ErrorContains(t, err, "is live on this node")
+	assert.Zero(t, scopes.killed())
 }
