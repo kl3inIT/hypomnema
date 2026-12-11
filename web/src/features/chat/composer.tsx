@@ -1,4 +1,4 @@
-import { Archive, CircleAlert, ImageIcon, KeyRound, Paperclip, PlusIcon, X } from "lucide-react"
+import { CircleAlert, ImageIcon, KeyRound, Paperclip, PlusIcon, X } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import type { ChatAttachment } from "@/api/generated/types.gen"
@@ -21,8 +21,6 @@ import type { Attachments } from "./attachments"
 import { ComposerSkillChip, ComposerTriggerMenu } from "./composer-mentions"
 import { clearDraft, readDraft, saveDrafts, writeDraft } from "./drafts"
 import { InlineSecretSheet } from "./inline-secret-sheet"
-import { removeStashedPrompt, stashPrompt, takeStashedPrompt, usePromptStash } from "./prompt-stash"
-import { PromptStashPopover } from "./prompt-stash-popover"
 import { recall, type Walk } from "./recall"
 import {
   serializeComposerMessage,
@@ -253,55 +251,6 @@ export function Composer({
 
   const hasContent = Boolean(text.trim()) || triggers.selectedSkill !== null || files > 0
   const stop = working && !hasContent
-  const stashedEntries = usePromptStash()
-  const canStash =
-    (Boolean(text.trim()) || triggers.selectedSkill !== null) && !disabled && !sending && !waiting
-
-  function handleStash() {
-    if (!canStash) return
-    const result = stashPrompt({
-      text,
-      skill: triggers.selectedSkill ?? undefined,
-      chatKey: key,
-      botName,
-    })
-    if (result.full) {
-      setError("Prompt stash is full (100 drafts). Delete an older stashed draft first.")
-
-      return
-    }
-    if (!result.written) {
-      setError("Could not stash draft (browser storage may be full).")
-
-      return
-    }
-    walk.current = null
-    triggers.reset()
-    setText("")
-    if (key) clearDraft(key)
-    setError(null)
-    box.current?.focus()
-  }
-
-  function handleRestoreStash(id: string) {
-    const { entry } = takeStashedPrompt(id)
-    if (!entry) return
-    const current = box.current?.value ?? text
-    const next =
-      current.trim() === ""
-        ? entry.text
-        : entry.text.trim() === ""
-          ? current
-          : `${current}\n\n${entry.text}`
-    walk.current = null
-    if (entry.skill) {
-      triggers.selectSkill(entry.skill)
-    }
-    caret.current = next.length
-    type(next)
-    setError(null)
-    box.current?.focus()
-  }
 
   // When Stop swaps to Send (e.g. the agent finished while Stop held focus), never drop focus to document.body
   // or leave it stranded on a newly-disabled button (OpenMausBot PanelShell.tsx:59-63).
@@ -455,7 +404,7 @@ export function Composer({
           />
         </div>
         <div className="flex min-w-0 items-center justify-end gap-1.5 px-3 pb-2.5 sm:gap-2">
-          {(attachments || allowVaultSecret || canStash || stashedEntries.length > 0) && (
+          {(attachments || allowVaultSecret) && (
             <div className="me-auto flex shrink-0 items-center gap-1">
               {allowVaultSecret ? (
                 <>
@@ -524,30 +473,6 @@ export function Composer({
                     const picked = [...(event.target.files ?? [])]
                     event.target.value = ""
                     attachments.attach(picked)
-                  }}
-                />
-              )}
-              {canStash && (
-                <button
-                  type="button"
-                  aria-label="Stash draft"
-                  title="Stash draft"
-                  className={cn(
-                    buttonVariants({ variant: "ghost", size: "icon-sm" }),
-                    "relative after:absolute after:-inset-2 after:content-['']",
-                  )}
-                  onClick={handleStash}
-                >
-                  <Archive />
-                </button>
-              )}
-              {stashedEntries.length > 0 && (
-                <PromptStashPopover
-                  entries={stashedEntries}
-                  disabled={disabled || sending || waiting}
-                  onRestore={handleRestoreStash}
-                  onDelete={(id) => {
-                    removeStashedPrompt(id)
                   }}
                 />
               )}

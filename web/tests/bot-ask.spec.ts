@@ -655,9 +655,9 @@ test("a notice with nothing to offer draws no action row", async ({ page }) => {
   await shot(page, "bot-ask-no-actions")
 })
 
-// Scenario (issue #2454, follow-up): the owner forwards a waiting question, stashes the draft, and forwards again
+// Scenario (issue #2454, follow-up): the owner forwards a waiting question, clears the draft, and forwards again
 // when the answer arrives: the question is no longer in the draft, so it comes with the answer.
-test("forwarding the answer after the draft was stashed brings the question too", async ({
+test("forwarding the answer after the draft was cleared brings the question too", async ({
   page,
 }) => {
   const lines = { cht_finance: [noticeLine("pending")] as object[] }
@@ -667,7 +667,7 @@ test("forwarding the answer after the draft was stashed brings the question too"
   const note = (state: string) =>
     page.getByRole("note", { name: `Analyst asked Finance: ${state}` })
   await note("waiting").getByRole("button", { name: "Forward to the main chat" }).click()
-  await page.getByRole("button", { name: "Stash draft" }).click()
+  await page.getByRole("textbox").last().fill("")
   await expect(page.getByRole("textbox").last()).toHaveValue("")
 
   lines.cht_finance.splice(0, 1, noticeLine("answered"))
