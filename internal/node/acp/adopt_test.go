@@ -371,7 +371,7 @@ func TestAgyRefusedCancelPreservesRecordedFailureSummary(t *testing.T) {
 
 		got := tr.Outcome(ex)
 		assert.Equal(t, "worker_error", got.Class)
-		assert.Equal(t, "stopped without finish: agy: "+refusedMsg, got.Summary)
+		assert.Equal(t, "runtime error: agy: "+refusedMsg, got.Summary)
 	})
 
 	t.Run("still classifies account quota error from refused", func(t *testing.T) {

@@ -494,6 +494,14 @@ func TestHowACodexTurnEnds(t *testing.T) {
 			require.Len(t, r.finished, 1)
 			assert.Equal(t, want, r.finished[0].Class, r.finished[0].Summary)
 			assert.False(t, r.finished[0].ContextOverflow)
+
+			// A runtime error is not labelled "stopped without finish", which a clean end keeps (issue #2626).
+			switch mode {
+			case "bad_gateway":
+				assert.True(t, strings.HasPrefix(r.finished[0].Summary, "runtime error: "), r.finished[0].Summary)
+			case "nofinish":
+				assert.True(t, strings.HasPrefix(r.finished[0].Summary, "stopped without finish"), r.finished[0].Summary)
+			}
 		})
 	}
 

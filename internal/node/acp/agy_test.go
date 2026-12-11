@@ -27,6 +27,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -1736,6 +1737,24 @@ func answerAgy(g *agyRig, r *reporter, reportID, questionID string, q nodeproto.
 	}
 }
 
+// Scenario (issue #2626): an agy worker that writes its result and ends its turn without finish is nudged once on the
+// same session, and its Dispatch succeeds when it then calls finish.
+func TestAnAgyWorkerThatEndsInProseIsNudgedToFinish(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker-report-then-finish")
+	r := g.run(g.dispatch(""))
+
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+	assert.Equal(t, "finished after the finish nudge", r.finished[0].Summary)
+
+	said := g.said()
+	assert.Equal(t, 1, strings.Count(said, "session/new "), "the nudge stays on the same session")
+	assert.Equal(t, 2, strings.Count(said, "prompt s-1 "))
+	assert.Equal(t, 1, strings.Count(said, fmt.Sprintf("prompt s-1 %q\n", runner.FinishNudge)))
+}
+
 // Scenario (issue #2023, gap 9): when a native agy worker finishes a turn emitting only a "checking … in the
 // background" status line and no real work, the runtime nudges the same session with the gateway/9router-go prompt
 // up to two times before failing. A first nudge that produces real work does not trigger a second nudge, and a turn
@@ -1746,6 +1765,8 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 	const wantNudge = "Continue and finish the previous request now. Provide the actual answer in this turn; " +
 		"do not defer it to the background."
 	wantNudgeLine := fmt.Sprintf("prompt s-1 %q\n", wantNudge)
+	// A turn that ends in prose without finish gets the finish nudge once besides (issue #2626).
+	finishNudgeLine := fmt.Sprintf("prompt s-1 %q\n", runner.FinishNudge)
 
 	t.Run("first turn defers then nudge finishes", func(t *testing.T) {
 		t.Parallel()
@@ -1774,8 +1795,9 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 
 		said := g.said()
 		assert.Equal(t, 1, strings.Count(said, "session/new "))
-		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "second nudge must not run after real work")
+		assert.Equal(t, 3, strings.Count(said, "prompt s-1 "), "second nudge must not run after real work")
 		assert.Equal(t, 1, strings.Count(said, wantNudgeLine))
+		assert.Equal(t, 1, strings.Count(said, finishNudgeLine))
 	})
 
 	t.Run("never does work fails after two nudges", func(t *testing.T) {
@@ -1809,8 +1831,9 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 		assert.Equal(t, "worker_error", r.finished[0].Class, r.finished[0].Summary)
 
 		said := g.said()
-		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "turn with tool work must not be nudged")
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "turn with tool work must not be nudged to answer")
 		assert.NotContains(t, said, wantNudge)
+		assert.Equal(t, 1, strings.Count(said, finishNudgeLine))
 	})
 
 	t.Run("notice plus real text report is not nudged", func(t *testing.T) {
@@ -1823,8 +1846,9 @@ func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
 		assert.Equal(t, "worker_error", r.finished[0].Class, r.finished[0].Summary)
 
 		said := g.said()
-		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "turn reporting real work must not be nudged")
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "turn reporting real work must not be nudged to answer")
 		assert.NotContains(t, said, wantNudge)
+		assert.Equal(t, 1, strings.Count(said, finishNudgeLine))
 	})
 
 	t.Run("notice plus finish is not nudged", func(t *testing.T) {
