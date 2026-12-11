@@ -278,10 +278,8 @@ jobs:
               internal/controlplane/orchestration|internal/controlplane/orchestration/*|\
               internal/controlplane/clientapi|\
               internal/controlplane/coordinator|\
-              internal/controlplane/browser|internal/controlplane/browser/*|\
               internal/controlplane/clientcli|\
-              internal/controlplane/routines|\
-              internal/controlplane/speech) group=core ;;
+              internal/controlplane/routines) group=core ;;
               *) group=other ;;
             esac
             if [ "$group" = "$GROUP" ]; then selected+=("$package"); fi
