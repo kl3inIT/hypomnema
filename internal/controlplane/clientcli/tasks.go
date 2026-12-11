@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,19 @@ func tasksCreate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	var tasks []openapi.NewTask
 
 	if str(fs, "file") != "" {
+		// A Task's own flag beside --file names nothing the file's Tasks take: it is refused rather than dropped, as a
+		// review's --model once was (issue #2619).
+		var stray []string
+		fs.Visit(func(f *flag.Flag) {
+			if !slices.Contains([]string{"file", "key", "json"}, f.Name) {
+				stray = append(stray, "--"+f.Name)
+			}
+		})
+		if len(stray) > 0 {
+			return fmt.Errorf("%w: %s apply to one Task from flags, not to --file: put them in each Task of the file",
+				ErrUsage, strings.Join(stray, ", "))
+		}
+
 		raw, err := e.read(str(fs, "file"))
 		if err != nil {
 			return err
