@@ -62,6 +62,7 @@ var (
 	bins       = []string{
 		"bash", "cat", "cp", "env", "find", "gh", "git", "go", "gofmt", "golangci-lint", "grep", "head", "ls", "make",
 		"mkdir", "mktemp", "mv", "nl", "rg", "rm", "sed", "sh", "sort", "tail", "tar", "tee", "touch", "wc",
+		"file", "stat",
 	}
 )
 
@@ -111,6 +112,19 @@ func (sh *Shell) File(p string) (string, bool) {
 	text, ok := sh.fs[path.Join(sh.Dir, p)]
 
 	return text, ok
+}
+
+// Files are the files of the repository's worktree, relative to it, as the run left them.
+func (sh *Shell) Files() map[string]string { return sh.filesOf(sh.Dir) }
+
+// toolPath is a file tool's path p as an absolute path: a relative one is the worktree's, since the worker's file
+// tools resolve it from where the worker started, whatever directory its shell changed to.
+func (sh *Shell) toolPath(p string) string {
+	if p = strings.Trim(p, `'"`); p != "" && !path.IsAbs(p) && p != "~" && !strings.HasPrefix(p, "~/") {
+		return path.Join(sh.Dir, p)
+	}
+
+	return sh.abs(p)
 }
 
 // abs is p as an absolute path from the current directory.
@@ -254,12 +268,12 @@ func (sh *Shell) changed(root string) []string {
 func (sh *Shell) Handle(name string, args map[string]any) (string, bool) {
 	switch name {
 	case "write_file", "write":
-		p := sh.abs(Str(args, "path"))
+		p := sh.toolPath(Str(args, "path"))
 		sh.fs[p] = Str(args, "content")
 
 		return fmt.Sprintf("Wrote %d bytes to %s.", len(Str(args, "content")), Str(args, "path")), true
 	case "edit_file", "edit":
-		p := sh.abs(Str(args, "path"))
+		p := sh.toolPath(Str(args, "path"))
 		old, repl := Str(args, "old_string"), Str(args, "new_string")
 
 		if old == "" {
@@ -279,7 +293,7 @@ func (sh *Shell) Handle(name string, args map[string]any) (string, bool) {
 
 		return "Edited " + Str(args, "path") + ".", true
 	case "read":
-		if text, ok := sh.fs[sh.abs(Str(args, "path"))]; ok {
+		if text, ok := sh.fs[sh.toolPath(Str(args, "path"))]; ok {
 			return text, true
 		}
 
@@ -514,13 +528,31 @@ func (sh *Shell) scripted(cmd string) (string, bool) {
 			continue
 		}
 
-		if ok, err := regexp.MatchString(r.Match, cmd); err != nil || !ok || !sh.holds(root, r.If) {
+		ok, err := regexp.MatchString(r.Match, cmd)
+		if err != nil || !ok || !sh.holds(root, r.If) || !sh.lacks(root, r.Unless) {
 			continue
 		}
 
 		sh.status = 0
 		if failedRE.MatchString(r.Result) {
 			sh.status = 1
+		}
+
+		// A generator writes into the worktree it runs in, not into a Go module below it.
+		tree := sh.rootOf(sh.cwd)
+		if tree == "" {
+			tree = sh.Dir
+		}
+
+		for p, text := range r.Writes {
+			sh.fs[path.Join(tree, p)] = text
+		}
+
+		for from, to := range r.Moves {
+			if text, ok := sh.fs[path.Join(tree, from)]; ok {
+				delete(sh.fs, path.Join(tree, from))
+				sh.fs[path.Join(tree, to)] = text
+			}
 		}
 
 		return r.Result, true
@@ -540,13 +572,29 @@ func (sh *Shell) holds(root string, want map[string]string) bool {
 	return true
 }
 
+// lacks reports whether no file of want, under root, holds its text.
+func (sh *Shell) lacks(root string, want map[string]string) bool {
+	for p, text := range want {
+		if strings.Contains(sh.fs[path.Join(root, p)], text) {
+			return false
+		}
+	}
+
+	return true
+}
+
 func cutHeredocs(line string) (string, []string) {
 	var bodies []string
 
-	for {
-		loc := heredocRE.FindStringSubmatchIndex(line)
+	// from is where the next heredoc is looked for: past the marks of those already cut, so a line may hold several.
+	for from := 0; ; {
+		loc := heredocRE.FindStringSubmatchIndex(line[from:])
 		if loc == nil {
 			return line, bodies
+		}
+
+		for i := range loc {
+			loc[i] += from
 		}
 
 		tag := line[loc[2]:loc[3]]
@@ -575,7 +623,9 @@ func cutHeredocs(line string) (string, []string) {
 
 		bodies = append(bodies, strings.Join(lines[:end], "\n")+"\n")
 		after := strings.Join(lines[end+1:], "\n")
-		line = line[:loc[0]] + fmt.Sprintf("<<HEREDOC%d", len(bodies)-1) + rest[:nl] + "\n" + after
+		mark := fmt.Sprintf("<<HEREDOC%d", len(bodies)-1)
+		line = line[:loc[0]] + mark + rest[:nl] + "\n" + after
+		from = loc[0] + len(mark)
 	}
 }
 
@@ -648,6 +698,55 @@ func fields(s string) []string {
 	return out
 }
 
+// glob is s's words as fields splits them, an unquoted word with *, ? or [ in its last element replaced by the paths
+// it matches, sorted (left as written when none does), as bash expands `cat migrations/0001*`.
+func (sh *Shell) glob(s string) []string {
+	words := fields(s)
+
+	// The words with their quoted parts blanked, to tell an unquoted glob character.
+	plain := fields(quotedRE.ReplaceAllStringFunc(s, func(q string) string {
+		return strings.Repeat("_", len([]rune(q))-2)
+	}))
+
+	if len(plain) != len(words) {
+		return words
+	}
+
+	var out []string
+
+	for i, w := range words {
+		dir, base := path.Split(w)
+		if !strings.ContainsAny(plain[i], "*?[") || strings.ContainsAny(dir, "*?[") || base == "" {
+			out = append(out, w)
+
+			continue
+		}
+
+		var matched []string
+
+		if d := path.Clean("./" + dir); sh.isDir(sh.abs(d)) {
+			for _, name := range strings.Split(strings.TrimSuffix(sh.ls([]string{d}), "\n"), "\n") {
+				if ok, _ := path.Match(base, name); ok && name != "" && (base[0] == '.' || name[0] != '.') {
+					matched = append(matched, dir+name)
+				}
+			}
+		}
+
+		if len(matched) == 0 {
+			out = append(out, w)
+
+			continue
+		}
+
+		slices.Sort(matched)
+		out = append(out, matched...)
+	}
+
+	return out
+}
+
+var quotedRE = regexp.MustCompile(`'[^']*'|"[^"]*"`)
+
 var (
 	redirRE   = regexp.MustCompile(`\s(\d?>>?|&>)\s*(\S+)`)
 	heredocNo = regexp.MustCompile(`<<HEREDOC(\d+)`)
@@ -682,7 +781,7 @@ func (sh *Shell) pipeline(seg string, bodies []string) (string, bool) {
 			st = strings.TrimSpace(strings.Replace(st, m[0], "", 1))
 		}
 
-		out, ok := sh.command(fields(st), input, i > 0 || input != "")
+		out, ok := sh.command(sh.glob(st), input, i > 0 || input != "")
 		if !ok {
 			return "", false
 		}
@@ -825,14 +924,17 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 	case "sed":
 		return sh.sed(args, input)
 	case "wc":
-		text := input
-		if files := operands(args); len(files) > 0 {
-			text, _ = sh.cat(files)
+		return sh.wc(args, input), true
+	case "ls":
+		if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") && strings.Contains(a, "l") }) {
+			return sh.lsLong(operands(args)), true
 		}
 
-		return fmt.Sprintf("%d\n", strings.Count(text, "\n")), true
-	case "ls":
 		return sh.ls(operands(args)), true
+	case "file":
+		return sh.file(operands(args)), true
+	case "stat":
+		return sh.stat(slices.DeleteFunc(operands(args), func(a string) bool { return strings.Contains(a, "%") })), true
 	case "grep", "rg":
 		return sh.grep(args, input, piped), true
 	case "tee":
@@ -1297,6 +1399,78 @@ func (sh *Shell) ls(ops []string) string {
 	slices.Sort(names)
 
 	return strings.Join(slices.Concat(out, names), "\n") + "\n"
+}
+
+// lsLong is `ls -l`: each name of ls with its kind and size.
+func (sh *Shell) lsLong(ops []string) string {
+	if len(ops) == 0 {
+		ops = []string{"."}
+	}
+
+	var out []string
+
+	for _, o := range ops {
+		p := sh.abs(o)
+		names := strings.Split(strings.TrimSuffix(sh.ls([]string{o}), "\n"), "\n")
+
+		for _, n := range names {
+			full := path.Join(p, n)
+			if sh.isFile(p) {
+				full = p
+			}
+
+			switch text, ok := sh.fs[full]; {
+			case ok:
+				out = append(out, fmt.Sprintf("-rw-r--r-- 1 worker worker %d Dec 11 09:30 %s", len(text), n))
+			case sh.isDir(full):
+				out = append(out, "drwxr-xr-x 2 worker worker 4096 Dec 11 09:30 "+n)
+			default:
+				out = append(out, n)
+			}
+		}
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+// file names each file's type: a PNG by its signature, else text.
+func (sh *Shell) file(ops []string) string {
+	var out []string
+
+	for _, o := range ops {
+		text, ok := sh.fs[sh.abs(o)]
+
+		switch {
+		case !ok && sh.isDir(sh.abs(o)):
+			out = append(out, o+": directory")
+		case !ok:
+			out = append(out, o+": cannot open (No such file or directory)")
+		case strings.HasPrefix(strings.TrimPrefix(text, "\u0089"), "PNG\r\n"):
+			out = append(out, o+": PNG image data")
+		case text == "":
+			out = append(out, o+": empty")
+		default:
+			out = append(out, o+": ASCII text")
+		}
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+// stat prints each file's name and size.
+func (sh *Shell) stat(ops []string) string {
+	var out []string
+
+	for _, o := range ops {
+		if text, ok := sh.fs[sh.abs(o)]; ok {
+			out = append(out, fmt.Sprintf("%s %d", o, len(text)))
+		} else {
+			sh.status = 1
+			out = append(out, fmt.Sprintf("stat: cannot statx '%s': No such file or directory", o))
+		}
+	}
+
+	return strings.Join(out, "\n") + "\n"
 }
 
 func (sh *Shell) grep(args []string, input string, piped bool) string {
@@ -1798,6 +1972,48 @@ func (sh *Shell) assign(words []string) {
 }
 
 // moduleOf is the nearest directory at or above dir holding a go.mod, or "".
+// wc counts lines (the default and -l), bytes (-c) or words (-w) of its input or of each file, with the file's name
+// and a total over several.
+func (sh *Shell) wc(args []string, input string) string {
+	count := func(text string) int { return strings.Count(text, "\n") }
+
+	for _, a := range args {
+		switch {
+		case a == "-c" || a == "--bytes":
+			count = func(text string) int { return len(text) }
+		case a == "-w" || a == "--words":
+			count = func(text string) int { return len(strings.Fields(text)) }
+		}
+	}
+
+	files := operands(args)
+	if len(files) == 0 {
+		return fmt.Sprintf("%d\n", count(input))
+	}
+
+	var b strings.Builder
+
+	total := 0
+
+	for _, f := range files {
+		text, ok := sh.fs[sh.abs(f)]
+		if !ok {
+			fmt.Fprintf(&b, "wc: %s: No such file or directory\n", f)
+
+			continue
+		}
+
+		total += count(text)
+		fmt.Fprintf(&b, "%d %s\n", count(text), f)
+	}
+
+	if len(files) > 1 {
+		fmt.Fprintf(&b, "%d total\n", total)
+	}
+
+	return b.String()
+}
+
 func (sh *Shell) moduleOf(dir string) string {
 	for d := dir; ; d = path.Dir(d) {
 		if _, ok := sh.fs[path.Join(d, "go.mod")]; ok {

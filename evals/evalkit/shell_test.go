@@ -189,3 +189,64 @@ func TestShellHasNoScripts(t *testing.T) {
 	f, _ := sh.File("a.go")
 	assert.Equal(t, "package a\n", f)
 }
+
+// Scenario (issue #2603's broad cases): a generator the stand-in cannot run is a scripted rule that writes its
+// output, so the run sees the generated files in the tree and in git status, as after the real `make sqlc-generate`.
+func TestShellScriptedWrites(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/work/widgets", map[string]string{"api/openapi.yaml": "openapi: 3.1.0\n"}, "hyp/tsk_x", nil)
+	sh.Scripted = []evalkit.Rule{{Tool: "bash", Match: `make openapi-generate`, Result: "generated",
+		Writes: map[string]string{"internal/api/openapi/api.gen.go": "package openapi // generated\n"}}}
+
+	out, ok := sh.Handle("bash", map[string]any{"command": "make openapi-generate && git status --short"})
+	assert.True(t, ok)
+	assert.Equal(t, "generated\n?? internal/api/openapi/api.gen.go", out)
+	assert.Equal(t, map[string]string{"api/openapi.yaml": "openapi: 3.1.0\n",
+		"internal/api/openapi/api.gen.go": "package openapi // generated\n"}, sh.Files())
+
+	// Unless: an old test pinning the bug fails once the code no longer holds it.
+	sh.Scripted = []evalkit.Rule{
+		{Tool: "bash", Match: `go test`, Unless: map[string]string{"api/openapi.yaml": "3.1.0"}, Result: "--- FAIL: X"},
+		{Tool: "bash", Match: `go test`, Result: "ok"},
+	}
+	run := func(cmd string) string { out, _ := sh.Handle("bash", map[string]any{"command": cmd}); return out }
+	assert.Equal(t, "ok", run("go test ./..."))
+	assert.Equal(t, "15 api/openapi.yaml\n1 api/openapi.yaml", run("wc -c api/openapi.yaml; wc -l api/openapi.yaml"))
+
+	sh.Handle("write_file", map[string]any{"path": "docs/a.png", "content": "\u0089PNG\r\n\u001a\nIDAT"})
+	assert.Equal(t, "docs/a.png: PNG image data\n"+
+		"api/openapi.yaml: ASCII text\ndocs/a.png 13\n-rw-r--r-- 1 worker worker 13 Dec 11 09:30 a.png",
+		run("file docs/a.png api/openapi.yaml; stat -c '%n %s' docs/a.png; ls -la docs"))
+
+	// The file tools resolve a relative path from the worktree, whatever directory the shell changed to.
+	run("cd internal/api")
+	out, _ = sh.Handle("read", map[string]any{"path": "api/openapi.yaml"})
+	assert.Equal(t, "openapi: 3.1.0\n", out)
+	run("cd /work/widgets")
+	run("sed -i 's/3.1.0/3.2.0/' api/openapi.yaml")
+	assert.Equal(t, "--- FAIL: X", run("go test ./..."))
+}
+
+// Scenario (issue #2603's pilot): a model reads migrations by a glob and writes two files with heredocs in one call,
+// as bash does; a quoted pattern stays as written.
+func TestShellGlobsAndHeredocs(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/work/widgets", map[string]string{
+		"db/migrations/00011_repos.sql": "-- 11\n", "db/migrations/00012_auto.sql": "-- 12\n", "db/q.sql": "-- q\n",
+	}, "hyp/tsk_x", nil)
+	run := func(cmd string) string { out, _ := sh.Handle("bash", map[string]any{"command": cmd}); return out }
+
+	assert.Equal(t, "-- 11\n-- 12", run("cat db/migrations/0001*"))
+	assert.Equal(t, "db/migrations/00012_auto.sql", run("ls db/migrations/*_auto.sql"))
+	assert.Equal(t, "ls: cannot access 'db/migrations/*.go': No such file or directory", run("ls db/migrations/*.go"))
+	assert.Equal(t, "db/migrations/00011_repos.sql\ndb/migrations/00012_auto.sql", run(`find db/migrations -name '*.sql'`))
+
+	sh.Scripted = []evalkit.Rule{{Tool: "bash", Match: "goose fix", Result: "RENAMED",
+		Moves: map[string]string{"db/migrations/00012_auto.sql": "db/migrations/00013_auto.sql"}}}
+	assert.Equal(t, "RENAMED\n00011_repos.sql\n00013_auto.sql", run("goose fix && ls db/migrations"))
+
+	run("cat > db/a.sql <<'EOF'\n-- a\nEOF\ncat >> db/q.sql <<'EOF'\n-- more\nEOF")
+	assert.Equal(t, "-- a\n-- q\n-- more", run("cat db/a.sql db/q.sql"))
+}

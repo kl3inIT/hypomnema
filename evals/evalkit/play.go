@@ -28,6 +28,15 @@ type Rule struct {
 	// If, in a Shell's scripted rules, names files of the worktree a command runs in and a text each must hold; the
 	// rule answers only then (a test failing on the base and passing with the fix). A scene's rules ignore it.
 	If map[string]string `json:"if,omitempty"`
+	// Unless, in a Shell's scripted rules, names files and a text each must not hold for the rule to answer (an old
+	// test that fails once the code it pinned is fixed).
+	Unless map[string]string `json:"unless,omitempty"`
+	// Writes, in a Shell's scripted rules, are the files the command writes, relative to the tree it runs in (a
+	// generator's output, a browser test's screenshots), since the stand-in runs no program. A scene's rules ignore it.
+	Writes map[string]string `json:"writes,omitempty"`
+	// Moves, in a Shell's scripted rules, are the files the command renames, from each key to its value, after Writes
+	// (goose fix numbering a migration). A scene's rules ignore it.
+	Moves map[string]string `json:"moves,omitempty"`
 }
 
 // Scene is what a model is played: its system prompt and first messages, its tools, the scripted answers of those
@@ -304,7 +313,7 @@ func answer(rules []compiledRule, world func(string, map[string]any) (string, bo
 	subject := Subject(args)
 
 	for _, r := range rules {
-		if r.Tool != name || len(r.If) > 0 {
+		if r.Tool != name || len(r.If) > 0 || len(r.Unless) > 0 {
 			continue
 		}
 

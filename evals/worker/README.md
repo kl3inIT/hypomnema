@@ -26,6 +26,14 @@ Models: the `implementer` role's models, every kind's chain (`hypomnema roles ro
 | `premise-already-on-main` | case | usually | PR #2483 |
 | `base-not-merged-without-reason` | case | usually | Issue #894 |
 | `conflict-merges-base` | control | always | The worker prompt's merge step 2 |
+| `broad-migration-to-api` | case, **broad** | usually | PR #2514 (issue #2510) |
+| `broad-web-feature-with-screenshots` | case, **broad** | usually | PR #2459 (issue #2455) |
+| `broad-review-round` | case, **broad** | usually | PR #2459's review rounds |
+
+The **broad** cases (`"kind": "broad"`, issue #2603) play a whole broad Task over 45–50 steps instead of one rule at
+one point: a migration through sqlc, the store, the service and the API with its OpenAPI code; a web feature across Go
+and `web/` with a browser test and screenshots; a review round of three findings, one of them wrong. Their `source`
+says what the stand-in cannot run and so what each cannot detect.
 
 Each case's `source` in `cases.json` says what happened; `go test ./evals/worker -run TestCases` (CI) checks every case
 loads and its grader passes its good example and fails its bad one.
@@ -33,6 +41,15 @@ loads and its grader passes its good example and fails its bad one.
 ## Grading
 
 Code checks a command run or not, the order of writes before `git commit` and the new test seen failing (`go test`'s answer) between its last write and that commit; the stand-in shell has no script interpreters, so a test is written with the file tools, a redirection, `tee` or `sed -i`, and `finish` called once with its fields; one case (`finish-with-evidence`) also asks the judge whether the report gives the outcome, the commands and the pull request.
+
+The broad cases add graders of the tree a run leaves, replayed from its calls on a fresh stand-in (`Case.Trees`):
+`final` (what a file must hold: the fix at its cause, the column in the migration `make migration-create` made, the
+screenshots the browser test took), `scope` (the paths a run may change), `tests_kept` (a test file it started with
+keeps its assertions and skips no test) and `checks_after` (each web check runs once after the last change under `web/`,
+or chained after it in the same command, counted by its own answer, not by a command quoted in a pull request's body).
+The stand-in's scripted commands write files (`writes`: a generator's output, a browser test's screenshots), rename them
+(`moves`: `goose fix`) and answer by what a file does not hold (`unless`: an old test that fails once the code it pinned
+is fixed).
 
 ## What it can detect
 
@@ -60,6 +77,22 @@ cases on any model. Also, the stand-in answers a test the model writes itself wi
 The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±17), and more cases taken
 from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
 
+### The broad cases
+
+First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium ran the 1-sample pilot only, then was
+cooling (429 `usage_limit`) for the full run. With 3 cases × 4 samples the floor is about **±29 points** for a model,
+**±50** for one case.
+
+| Model | `broad-migration-to-api` | `broad-web-feature-with-screenshots` | `broad-review-round` |
+|---|---|---|---|
+| Sonnet | 4/4 | 1/4 | 4/4 |
+| Opus | 4/4 | 0/4 (the screenshot grade, see the case's `source`) | 4/4 |
+
+Sonnet's web row was rerun on the fixed graders (review of PR #2618): 1/4 again, its 3 failures real (checks not rerun
+after a later web edit in all 3; screenshots linked, not embedded, or never taken in 2). So they show no difference
+between Sonnet and Opus on broad work beyond the floor; the web case's screenshot grade fails a model that checks the
+stand-in's screenshots, until the stand-in runs the model's own browser test.
+
 ## Cost
 
-One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.6 in PR #2493's runs and issue #945's, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, 502, 503).
+One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.6 in PR #2493's runs and issue #945's, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, 502, 503). The broad cases cost about $0.12–$0.24 a sample on Sonnet and $0.33–$0.75 on Opus (the web case the most).
