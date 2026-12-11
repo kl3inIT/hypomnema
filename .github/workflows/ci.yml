@@ -34,8 +34,11 @@ jobs:
       web_server: ${{ (github.event_name == 'workflow_dispatch' || (steps.filter.outputs.docs_count != steps.filter.outputs.all_count && (github.event_name != 'pull_request' || steps.filter.outputs.web_server == 'true'))) && 'true' || 'false' }}
       go-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.go-generated }}
       web-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.web-generated }}
-      # The Mac app runs only when its files or the contract its client is generated from change, on main too: a
-      # macOS runner is slow and the Go and web surfaces never reach it (issue #2316; look ci.yml's swift filter).
+      # The Swift API client check runs when the contract, the shared Swift package, the Makefile or this workflow
+      # changes, on main too, and on manual dispatches (issue #2611).
+      swift_api_client: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.swift_api_client == 'true') && 'true' || 'false' }}
+      # The Mac app runs only when its own or shared Swift files change, on main too: a macOS runner is slow and the Go
+      # and web surfaces never reach it (issues #2316, #2611; look ci.yml's swift filter at :48-50).
       macos: ${{ (github.event_name == 'workflow_dispatch' || steps.filter.outputs.macos == 'true') && 'true' || 'false' }}
       # The Windows app runs only when its files change, on main too: a Windows runner is slow and the Go and web
       # surfaces never reach it (issue #2298; OpenClaw linux-app.yml runs on its app's paths alone).
@@ -111,12 +114,14 @@ jobs:
               - 'web/pnpm-*.yaml'
               - 'Makefile'
               - '.github/workflows/ci.yml'
+            swift_api_client:
+              - 'api/openapi.yaml'
+              - 'apps/shared/**'
+              - 'Makefile'
+              - '.github/workflows/ci.yml'
             macos:
               - 'apps/macos/**'
               - 'apps/shared/**'
-              - 'api/openapi.yaml'
-              - 'Makefile'
-              - '.github/workflows/ci.yml'
             windows:
               - 'apps/windows/**'
             windows_node:
@@ -236,7 +241,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [videos, other]
+        group: [videos, core, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Go
@@ -247,7 +252,7 @@ jobs:
       # The box each Bot's pi runs in (issue #260) is tested on a real bubblewrap: the runner is set up as the
       # coordinator's machine is, and the test fails rather than skips when the box cannot be made.
       - name: Set up the Bots' box
-        if: matrix.group == 'other'
+        if: matrix.group == 'core'
         run: sudo sh deploy/coordinator/setup-box.sh "$USER"
       # The videos are made with the control plane's pinned ffmpeg (issue #818, row 9), installed here as the control
       # plane installs it, and kept between runs while its pin is unchanged. Its ffprobe also reads the phone's takes
@@ -269,12 +274,23 @@ jobs:
       - name: make unit
         shell: bash
         run: |
-          if [ "$GROUP" = videos ]; then
-            packages=./internal/controlplane/videos/...
-          else
-            packages=$(go list ./... | grep -vE '/internal/controlplane/videos(/|$)' | paste -sd ' ' -)
-          fi
-          make unit UNIT_PACKAGES="$packages"
+          module=$(go list -m)
+          selected=()
+          while IFS= read -r package; do
+            case "${package#"$module"/}" in
+              internal/controlplane/videos|internal/controlplane/videos/*) group=videos ;;
+              internal/controlplane|\
+              internal/controlplane/orchestration|internal/controlplane/orchestration/*|\
+              internal/controlplane/clientapi|\
+              internal/controlplane/coordinator|\
+              internal/controlplane/clientcli|\
+              internal/controlplane/routines) group=core ;;
+              *) group=other ;;
+            esac
+            if [ "$group" = "$GROUP" ]; then selected+=("$package"); fi
+          done < <(go list ./...)
+          test "${#selected[@]}" -gt 0
+          make unit UNIT_PACKAGES="${selected[*]}"
         env:
           GROUP: ${{ matrix.group }}
           HYPOMNEMA_BOX_TEST: required
@@ -496,11 +512,39 @@ jobs:
           PLAYWRIGHT_PREBUILT: '1'
         run: pnpm --dir web test:e2e --project=server
 
-  # The Mac app (issue #2316): the shared Swift package's generated-client check and unit tests, a UI test of the
-  # built app against a stand-in server with its screenshots, and the unsigned app as a zip the owner installs by
-  # hand, as look's ci.yml macos-build job builds and its reusable-release-macos.yml zips its app. The app carries
-  # the Node (issue #2363): the job builds it, and the UI test pairs it with a control plane with the web client
-  # (web/tests/server, with Web build's dist), as the Windows job's smoke test runs one.
+  # The generated Swift Client API client (issue #2611): runs only `make swift-api-check` so contract-only, Makefile or
+  # workflow changes do not build and UI-test the full Mac app.
+  swift-api-client:
+    name: Swift API client
+    needs: changes
+    if: needs.changes.outputs.swift_api_client == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      # look pins Xcode 26.3 on macos-latest (ci.yml macos-build); swift-openapi-runtime needs Swift 6.2.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/shared/tools/.build
+          key: macos-swift-tools-${{ runner.os }}-${{ hashFiles('apps/shared/tools/Package.resolved') }}
+          restore-keys: |
+            macos-swift-tools-${{ runner.os }}-
+      - name: Generated client
+        run: make swift-api-check
+
+  # The Mac app (issue #2316): the shared Swift package's lint and unit tests, a UI test of the built app against a
+  # stand-in server with its screenshots, and the unsigned app as a zip the owner installs by hand, as look's ci.yml
+  # macos-build job builds and its reusable-release-macos.yml zips its app. The app carries the Node (issue #2363): the
+  # job builds it, and the UI test pairs it with a control plane with the web client (web/tests/server, with Web build's
+  # dist), as the Windows job's smoke test runs one.
   macos:
     name: Mac app
     needs: [changes, web-build]
@@ -520,13 +564,10 @@ jobs:
           swift --version
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            apps/shared/tools/.build
-            apps/shared/HypomnemaKit/.build
-          key: macos-swift-${{ runner.os }}-${{ hashFiles('apps/shared/**/Package.resolved') }}
-          restore-keys: macos-swift-${{ runner.os }}-
-      - name: Generated client
-        run: make swift-api-check
+          path: apps/shared/HypomnemaKit/.build
+          key: macos-swift-kit-${{ runner.os }}-${{ hashFiles('apps/shared/HypomnemaKit/Package.resolved') }}
+          restore-keys: |
+            macos-swift-kit-${{ runner.os }}-
       - name: Format and lint
         run: make swift-lint
       - name: Unit tests
@@ -888,7 +929,7 @@ jobs:
 
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, macos, windows, windows-node, prompt-eval-check]
+    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server, swift-api-client, macos, windows, windows-node, prompt-eval-check]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -907,6 +948,8 @@ jobs:
           WEB_BUILD: ${{ needs.web-build.result }}
           WEB_E2E: ${{ needs.web-e2e.result }}
           WEB_E2E_SERVER: ${{ needs.web-e2e-server.result }}
+          SWIFT_API_CLIENT: ${{ needs.changes.outputs.swift_api_client }}
+          SWIFT_API_CLIENT_RESULT: ${{ needs.swift-api-client.result }}
           MACOS: ${{ needs.changes.outputs.macos }}
           MACOS_APP: ${{ needs.macos.result }}
           WINDOWS: ${{ needs.changes.outputs.windows }}
@@ -916,8 +959,8 @@ jobs:
           PROMPT_EVAL: ${{ needs.changes.outputs.prompt_eval }}
           PROMPT_EVAL_CHECK: ${{ needs.prompt-eval-check.result }}
         run: |
-          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE, prompt_eval: $PROMPT_EVAL"
-          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT prompt-eval-check=$PROMPT_EVAL_CHECK"
+          echo "Changes: $CHANGES, code: $CODE, go: $GO, web: $WEB, web_server: $WEB_SERVER, swift_api_client: $SWIFT_API_CLIENT, macos: $MACOS, windows: $WINDOWS, windows_node: $WINDOWS_NODE, prompt_eval: $PROMPT_EVAL"
+          echo "Results: static=$STATIC unit=$UNIT race=$RACE web=$WEB_CHECKS web-build=$WEB_BUILD web-e2e=$WEB_E2E web-e2e-server=$WEB_E2E_SERVER swift-api-client=$SWIFT_API_CLIENT_RESULT macos=$MACOS_APP windows=$WINDOWS_APP windows-node=$WINDOWS_NODE_RESULT prompt-eval-check=$PROMPT_EVAL_CHECK"
           test "$CHANGES" = success
           check() {
             name="$1"
@@ -940,6 +983,7 @@ jobs:
           check web-build "$web_build_expected" "$WEB_BUILD"
           check web-e2e "$WEB" "$WEB_E2E"
           check web-e2e-server "$WEB_SERVER" "$WEB_E2E_SERVER"
+          check swift-api-client "$SWIFT_API_CLIENT" "$SWIFT_API_CLIENT_RESULT"
           check macos "$MACOS" "$MACOS_APP"
           check windows "$WINDOWS" "$WINDOWS_APP"
           check windows-node "$WINDOWS_NODE" "$WINDOWS_NODE_RESULT"
