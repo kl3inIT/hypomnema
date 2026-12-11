@@ -95,7 +95,7 @@ internal/controlplane/    Root assembly + flat feature packages (orchestration, 
                           clientapi, nodeapi, agentapi, serviceproxy, coordinator, channels,
                           messaging, inbox, routines, botasks, browser, websearch, meetings, videos, ...)
 internal/node/            Daemon, shim, runner/runtimes (claude, codex, acp, agy), statedb,
-                          worktree, diskguard, memlimit, tempns, workertools, bridge, agentcli
+                          worktree, diskguard, memlimit, tempns, dockerreap, workertools, bridge, agentcli
 internal/shared/          Small cross-binary packages: platform, sqlite, nodeproto, toolsmcp,
                           agenttool, githost, skillpack, artifactpack, release, workspacefs, ...
 internal/e2e/             Test-only control-plane + node integration suite

@@ -21,6 +21,9 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		return
 	}
 
+	// What the worker made in Docker goes once its end is reported, whatever the outcome (issue #2593).
+	defer s.removeDocker(ctx, w.id)
+
 	// What is left in the verified scope is killed once the end is reported (issue #1705, D2a); an adopted worker's
 	// scope is the one its holder is in, which the holder keeps until the cleanup proves it (I4).
 	held, holder := s.heldScope(w)

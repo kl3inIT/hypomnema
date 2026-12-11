@@ -9,11 +9,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
@@ -128,6 +130,11 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	spec.Dir = o.Worktree
 	spec.Env = tagEnv(tempEnv(spec.Env, temp), d.ID)
 	spec.MemoryScope = s.Memory.On()
+	if s.Docker.On() {
+		socket := filepath.Join(s.socketDir(d.ID), dockerreap.SocketFile)
+		spec.Env = setEnv(spec.Env, "DOCKER_HOST", dockerreap.DockerHost(socket))
+		spec.Docker = &shim.Docker{Upstream: s.Docker.Socket, Labels: s.Docker.Labels(d.ID)}
+	}
 	if s.Isolation.On() {
 		spec.Argv, spec.Bwrap = s.Isolation.Wrap(spec.Argv, temp), true
 	}
@@ -366,4 +373,29 @@ func (s *Supervisor) watch(ctx context.Context, w *Worker) {
 	}
 
 	s.tails.Go(func() { s.tail(ctx, w) })
+}
+
+// setEnv is env with name set to value, in place of any it had.
+func setEnv(env []string, name, value string) []string {
+	env = slices.DeleteFunc(env, func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return key == name
+	})
+
+	return append(env, name+"="+value)
+}
+
+// removeDocker removes what the worker of Dispatch id made in Docker, once it ended (issue #2593). A removal that fails
+// is logged; the next cleanup pass tries again.
+func (s *Supervisor) removeDocker(ctx context.Context, id string) {
+	reaper := s.Docker.Reaper(s.Logger)
+	if reaper == nil {
+		return
+	}
+
+	if _, err := reaper.Remove(context.WithoutCancel(ctx), id); err != nil {
+		s.Logger.WarnContext(ctx, "could not remove all a Dispatch made in Docker",
+			slog.String("event", "node.docker_remove_failed"), slog.String("dispatch_id", id),
+			slog.String("error", err.Error()))
+	}
 }
