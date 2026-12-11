@@ -247,6 +247,60 @@ describe("machines and links", () => {
   })
 })
 
+// Scenario (issue #2576): a worker whose shim died while processes of its scope live on and whose stop is not proven
+// is never shown as working or running on the Team page: its Bot waits for the owner, its machine's line says the
+// worker is lost with the live count, and no running handoff is drawn for it.
+describe("a lost worker", () => {
+  const r = run("run_1", { bot: "coordinator", chat_id: "c1" })
+  const lost = task("t1", r.id, {
+    spec: "Cover /health",
+    latest_dispatch: dispatch("n1", {
+      activity: "Bash: go test",
+      worker_lost: true,
+      worker_lost_processes: 9324,
+    }),
+  })
+
+  it("puts its Task in the owner's column and its Bot waiting for him", () => {
+    const cards = boardCards(board([lost], [r]))
+    expect(cards[0]?.column).toBe("you")
+
+    const [coordinator] = teamBots({
+      bots: [bot("coordinator", { main_chat: "c1" })],
+      chats: [chat("c1", "coordinator")],
+      approvals: [],
+      cards,
+    })
+    expect(coordinator).toMatchObject({
+      activity: "waiting-on-you",
+      reason: "A worker is lost, its stop not proven",
+    })
+  })
+
+  it("says so on its machine with the live count, and draws no running handoff", () => {
+    const cards = boardCards(board([lost], [r]))
+    const [machine] = teamMachines([node("n1")], cards, [])
+
+    expect(machine?.lines).toMatchObject([{ title: "Cover /health", lost: 9324 }])
+    expect(teamMapSnapshot(cards, [], now).running).toEqual([])
+  })
+
+  it("ends with its Dispatch: a canceled Task is no lost worker", () => {
+    const ended = task("t1", r.id, {
+      status: "canceled",
+      latest_dispatch: dispatch("n1", {
+        status: "canceled",
+        worker_lost: true,
+        worker_lost_processes: 9324,
+      }),
+    })
+    const cards = boardCards(board([ended], [r]))
+
+    expect(cards[0]?.column).toBe("done")
+    expect(teamMachines([node("n1")], cards, [])[0]?.lines).toEqual([])
+  })
+})
+
 describe("who hands work to whom", () => {
   const handoff = (sourceBot: string, targetAgent: string, m = {}) => ({
     sourceBot,
