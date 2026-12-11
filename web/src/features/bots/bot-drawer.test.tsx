@@ -233,13 +233,15 @@ test("opens as a bottom sheet on mobile viewports", async () => {
 // row shows it as offered (issue #2631).
 test("shows an OpenCode Free fallback as offered", async () => {
   const user = userEvent.setup()
-  mockApi(
-    sampleBot({ fallbacks: ["opencode-free/muse-ember-1.1-free"] }),
-    [
-      ...sampleModels,
-      { provider: "opencode-free", name: "muse-ember-1.1-free", kind: "opencode_free", hidden: false },
-    ],
-  )
+  mockApi(sampleBot({ fallbacks: ["opencode-free/muse-ember-1.1-free"] }), [
+    ...sampleModels,
+    {
+      provider: "opencode-free",
+      name: "muse-ember-1.1-free",
+      kind: "opencode_free",
+      hidden: false,
+    },
+  ])
   renderHarness()
   await user.click(await screen.findByRole("button", { name: "researcher settings" }))
 
