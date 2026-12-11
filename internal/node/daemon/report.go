@@ -161,13 +161,15 @@ type keptKey struct {
 // keptLog remembers which kept items were already logged with which reason so a sweep logs each once and
 // again only when its reason changes (issue #2577, item 4). Sweep-end pruning of items no longer present
 // on disk follows kubelet image GC's imageRecords cleanup (pkg/kubelet/images/image_gc_manager.go:315-320 at
-// b63bb470); keeping tracked entries intact when full and promoting overflow entries only after sweep-end
-// pruning is inference.
+// b63bb470); keeping tracked entries intact when full is inference. An item seen while the set is full is not
+// logged on its own but counted, and the sweep logs one line with the count (issue #2584), as client-go's
+// EventAggregator folds similar events into one (staging/src/k8s.io/client-go/tools/record/events_cache.go);
+// it is logged on its own once a later sweep has room to track it.
 type keptLog struct {
-	limit    int
-	logged   map[keptKey]string
-	present  map[keptKey]struct{}
-	overflow map[keptKey]string
+	limit     int
+	logged    map[keptKey]string
+	present   map[keptKey]struct{}
+	untracked int
 }
 
 func (l *keptLog) cap() int {
@@ -201,7 +203,6 @@ func (l *keptLog) forget(dryRun bool, class, id string) {
 	key := keptKey{class: class, id: id}
 	delete(l.logged, key)
 	delete(l.present, key)
-	delete(l.overflow, key)
 }
 
 func (l *keptLog) shouldLog(dryRun bool, class, id, reason string) bool {
@@ -224,24 +225,19 @@ func (l *keptLog) shouldLog(dryRun bool, class, id, reason string) bool {
 	if l.present == nil {
 		l.present = make(map[keptKey]struct{})
 	}
-	limit := l.cap()
-	if _, exists := l.logged[key]; exists || len(l.logged) < limit {
+	if _, exists := l.logged[key]; exists || len(l.logged) < l.cap() {
 		l.logged[key] = reason
 		l.present[key] = struct{}{}
 		return true
 	}
-	if l.overflow == nil {
-		l.overflow = make(map[keptKey]string)
-	}
-	if _, exists := l.overflow[key]; exists || len(l.overflow) < limit {
-		l.overflow[key] = reason
-	}
-	return true
+	l.untracked++
+	return false
 }
 
-func (l *keptLog) finishPass(ctx context.Context, r CleanupReport) {
+// finishPass prunes tracked items a real sweep did not find and returns how many kept items it could not track.
+func (l *keptLog) finishPass(ctx context.Context, r CleanupReport) int {
 	if r.DryRun {
-		return
+		return 0
 	}
 	if ctx.Err() == nil {
 		skipped := make(map[string]bool, len(r.NotLookedAt))
@@ -255,18 +251,11 @@ func (l *keptLog) finishPass(ctx context.Context, r CleanupReport) {
 				}
 			}
 		}
-		limit := l.cap()
-		for key, reason := range l.overflow {
-			if len(l.logged) >= limit {
-				break
-			}
-			if _, exists := l.logged[key]; !exists {
-				l.logged[key] = reason
-			}
-		}
 	}
 	clear(l.present)
-	clear(l.overflow)
+	n := l.untracked
+	l.untracked = 0
+	return n
 }
 
 // stopUnproven records what an ended Dispatch's unproven stop keeps, with why: the reason names what was found or

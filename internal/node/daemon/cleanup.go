@@ -126,7 +126,10 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
 		r.GoCache = d.cfg.Maintenance.CacheAges(ctx)
 	}
-	d.kept.finishPass(ctx, r)
+	if n := d.kept.finishPass(ctx, r); n > 0 {
+		d.logger.WarnContext(ctx, "keeping more items than the node logs one by one",
+			slog.String("event", "node.cleanup_kept_untracked"), slog.Int("count", n), slog.Int("tracked", d.kept.cap()))
+	}
 	return r
 }
 
