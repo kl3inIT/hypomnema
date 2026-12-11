@@ -5,7 +5,6 @@ package shim
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +16,12 @@ import (
 
 func init() {
 	platformWorkers["docker-host"] = func() int {
-		if err := os.WriteFile("docker-host.txt", []byte(os.Getenv("DOCKER_HOST")), 0o600); err != nil {
+		root, err := os.OpenRoot(".")
+		if err != nil {
+			return 1
+		}
+		defer root.Close() //nolint:errcheck // directory handle
+		if err := root.WriteFile("docker-host.txt", []byte(os.Getenv("DOCKER_HOST")), 0o600); err != nil {
 			return 1
 		}
 		return 0
@@ -44,14 +48,18 @@ func TestAWorkerReachesTheEngineWhenItsDockerSocketCannotBeServed(t *testing.T) 
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = Stop(t.Context(), dir, "test cleanup") })
 
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+
 	var got []byte
 	require.Eventually(t, func() bool {
-		got, err = os.ReadFile(filepath.Join(dir, "docker-host.txt"))
+		got, err = root.ReadFile("docker-host.txt")
 		return err == nil
 	}, 10*time.Second, 20*time.Millisecond)
 	assert.Equal(t, "unix:///run/engine/docker.sock", string(got))
 
-	stderr, err := os.ReadFile(filepath.Join(dir, StderrFile))
+	stderr, err := root.ReadFile(StderrFile)
 	require.NoError(t, err)
-	assert.True(t, strings.Contains(string(stderr), "unix:///run/engine/docker.sock"), string(stderr))
+	assert.Contains(t, string(stderr), "unix:///run/engine/docker.sock")
 }

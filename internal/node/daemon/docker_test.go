@@ -50,7 +50,8 @@ func TestTheCleanupRemovesTheDockerObjectsOfDispatchesNotLive(t *testing.T) {
 	owners := engine.AddContainer(nil, 1000, 1000)
 	otherNode := engine.AddContainer(dockerreap.Setup{Node: "/home/other"}.Labels("dsp_forgotten"), 1, 0)
 
-	d := New(Config{Maintenance: &Maintenance{Docker: dockerreap.NewWatch(setup, nil)}}, db, nil, slog.New(slog.DiscardHandler))
+	d := New(Config{Maintenance: &Maintenance{Docker: dockerreap.NewWatch(setup, nil)}}, db, nil,
+		slog.New(slog.DiscardHandler))
 
 	var dry CleanupReport
 	dry.DryRun = true
