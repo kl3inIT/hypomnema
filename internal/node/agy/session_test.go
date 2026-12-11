@@ -313,6 +313,11 @@ func TestServeWaitsForInFlightRefill(t *testing.T) {
 	second := texts(waitTurn(t, done))
 	require.NoError(t, <-errCh)
 	assert.Equal(t, "OK:s-2", second)
-	assert.NotContains(t, readLog(t, log), "session/new s-3",
+	// Turn two's own release refills s-3 in the background, so s-3 may appear after its prompt; only s-3 opened
+	// before the prompt of s-2 means the turn skipped the in-flight refill.
+	got := readLog(t, log)
+	prompt := strings.Index(got, "prompt s-2")
+	require.GreaterOrEqual(t, prompt, 0, "turn two prompted s-2")
+	assert.NotContains(t, got[:prompt], "session/new s-3",
 		"the next turn must wait for the in-flight refill instead of opening a third session")
 }
