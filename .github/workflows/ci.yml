@@ -195,8 +195,9 @@ jobs:
         with:
           path: ~/.cache/golangci-lint
           key: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-${{ hashFiles('go.sum', '.golangci.yml') }}
-          restore-keys: golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
-            golint-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.golangci_version.outputs.version }}-
+          restore-keys: |
+            golint-${{ runner.os }}-${{ runner.arch }}-go${{ steps.setup_go.outputs.go-version }}-${{ steps.golangci_version.outputs.version }}-
+            golint-${{ runner.os }}-${{ runner.arch }}-go
       # A pull request is checked against main as it is now; a push to main against the commit before it (issue
       # #334). The refspec is forced: a shallow fetch cannot tell a fast-forward, and main's runs were refused.
       - name: Fetch what the migrations are checked against
