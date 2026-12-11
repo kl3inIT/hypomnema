@@ -69,8 +69,11 @@ const larkIntegration = "lark"
 // Config is the control plane's configuration, read from the environment.
 type Config struct {
 	HTTPAddr string
-	Log      platform.LogConfig
-	Database sqlite.Config
+	// GatewayKey is the model gateway key `gateway router-bench` uses when --gateway-key is not given, from
+	// HYPOMNEMA_GATEWAY_KEY; empty: the bench mints one of its own.
+	GatewayKey string
+	Log        platform.LogConfig
+	Database   sqlite.Config
 	// CoordinatorCommand starts pi for a chat id appended to it, from
 	// HYPOMNEMA_COORDINATOR_COMMAND as a JSON array; empty: no coordinator.
 	CoordinatorCommand []string
@@ -202,9 +205,10 @@ type Config struct {
 func LoadConfig(getenv func(string) string) (Config, error) {
 	env := platform.NewEnv(getenv)
 	cfg := Config{
-		HTTPAddr: env.String(envPrefix+"_HTTP_ADDR", "127.0.0.1:8080"),
-		Log:      env.Log(envPrefix),
-		Database: sqlite.FromEnv(env, envPrefix),
+		HTTPAddr:   env.String(envPrefix+"_HTTP_ADDR", "127.0.0.1:8080"),
+		GatewayKey: env.String(envPrefix+"_GATEWAY_KEY", ""),
+		Log:        env.Log(envPrefix),
+		Database:   sqlite.FromEnv(env, envPrefix),
 
 		PublicURL:            strings.TrimSuffix(env.String(envPrefix+"_PUBLIC_URL", ""), "/"),
 		NodeReleaseURL:       env.String(envPrefix+"_NODE_RELEASE_URL", ""),
