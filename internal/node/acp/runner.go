@@ -448,14 +448,14 @@ type turn struct {
 	nudges            int
 	notFoundContinues int
 	// finishNudged says the worker was sent runner.FinishNudge (issue #2626): a worker gets it once.
-	finishNudged bool
-	interrupted       bool
-	turnWorked        bool
-	promptID          int
-	lastPromptID      int
-	promptSent        bool
-	promptSendFailed  string
-	promptIdle        bool
+	finishNudged     bool
+	interrupted      bool
+	turnWorked       bool
+	promptID         int
+	lastPromptID     int
+	promptSent       bool
+	promptSendFailed string
+	promptIdle       bool
 	// steerPromptID is the JSON-RPC request id of the at-most-one overlapping steer session/prompt on the wire
 	// (issue #2023, gap 12; Orca acp-structured-turn-flight.ts:35-38). steerSettled buffers its reply if it
 	// arrives before the active prompt yields (:192-195). steerSlot broadcasts when the slot opens or the turn ends.

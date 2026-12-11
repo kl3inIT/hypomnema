@@ -656,7 +656,7 @@ func TestFailedTurnIsAWorkerError(t *testing.T) {
 	require.Len(t, r.finished, 1)
 	assert.Equal(t, "worker_error", r.finished[0].Class)
 	assert.Equal(t, "runtime error: boom", r.finished[0].Summary,
-		"a turn the CLI ended with an error is not labelled stopped without finish (issue #2626)")
+		"a turn the CLI ended with an error is not labeled stopped without finish (issue #2626)")
 	assert.Equal(t, "1", g.file("users.txt"), "a runtime error gets no nudge")
 }
 

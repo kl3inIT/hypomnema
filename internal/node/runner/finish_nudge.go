@@ -10,7 +10,7 @@ const FinishNudge = "Your last turn ended without calling the `finish` tool, so 
 	"`finish` and say why."
 
 // RuntimeErrorPrefix starts the summary of a worker whose CLI or model call failed, so a runtime error is never
-// labelled "stopped without finish", which is kept for a worker that ended its turn in prose (issue #2626).
+// labeled "stopped without finish", which is kept for a worker that ended its turn in prose (issue #2626).
 const RuntimeErrorPrefix = "runtime error: "
 
 // NoFinishPrefix starts the summary of a worker that ended its turn cleanly, twice, without calling finish.

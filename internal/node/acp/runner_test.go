@@ -597,7 +597,7 @@ func TestHowAnACPTurnEnds(t *testing.T) {
 
 			if mode == "crash" {
 				assert.True(t, strings.HasPrefix(r.finished[0].Summary, "runtime error: Internal error"),
-					"a runtime error is not labelled stopped without finish: %s", r.finished[0].Summary)
+					"a runtime error is not labeled stopped without finish: %s", r.finished[0].Summary)
 			}
 		})
 	}
