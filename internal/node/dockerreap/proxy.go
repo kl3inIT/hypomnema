@@ -30,14 +30,16 @@ const maxCreateBody = 32 << 20
 var (
 	createPath    = regexp.MustCompile(`^(/v[0-9.]+)?/(containers|networks|volumes)/create$`)
 	containerPath = regexp.MustCompile(`^(/v[0-9.]+)?/containers/([^/]+)$`)
-	hijackPath    = regexp.MustCompile(`^(/v[0-9.]+)?/(containers/[^/]+/attach|exec/[^/]+/start)$`)
+	attachPath    = regexp.MustCompile(`^(/v[0-9.]+)?/containers/[^/]+/attach$`)
+	execStartPath = regexp.MustCompile(`^(/v[0-9.]+)?/exec/[^/]+/start$`)
 )
 
 // Proxy serves the Docker Engine at Upstream to one Dispatch's worker. Each container, network and volume created
 // through it gets Labels, replacing any the worker set for the same keys. Removing one of its own containers also
 // removes its anonymous volumes, as `docker run --rm` and Ryuk do, so a `docker rm` or a `compose down` without -v
 // leaves none behind (the Engine keeps one another container still uses, moby daemon/mounts.go:64-78 at
-// 9dffb89638cd). Everything else passes as it came, the streams of attach, exec and BuildKit's session included.
+// 9dffb89638cd). Everything else passes as it came, the streams of attach, a non-detached exec and BuildKit's session
+// included; a detached exec is an ordinary request, so the connection stays fit for the next call on it.
 type Proxy struct {
 	Upstream string
 	Labels   map[string]string
@@ -84,10 +86,23 @@ func NewProxy(upstream string, labels map[string]string) *Proxy {
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
-	case r.Header.Get("Upgrade") != "" || (r.Method == http.MethodPost && hijackPath.MatchString(r.URL.Path)):
+	case r.Header.Get("Upgrade") != "" || (r.Method == http.MethodPost && attachPath.MatchString(r.URL.Path)):
 		p.hijack(w, r)
 
 		return
+	case r.Method == http.MethodPost && execStartPath.MatchString(r.URL.Path):
+		detached, err := p.detached(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+
+			return
+		}
+
+		if !detached {
+			p.hijack(w, r)
+
+			return
+		}
 	case r.Method == http.MethodPost && createPath.MatchString(r.URL.Path):
 		if err := p.label(r); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -103,16 +118,53 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.forward.ServeHTTP(w, r)
 }
 
-// label puts the Dispatch's labels in a create's body.
-func (p *Proxy) label(r *http.Request) error {
+// detached reads an exec start and says it asks the Engine to detach, which is answered as an ordinary 200 rather
+// than taken over. The body is left behind for the forward.
+func (p *Proxy) detached(r *http.Request) (bool, error) {
+	raw, err := p.readBody(r)
+	if err != nil {
+		return false, err
+	}
+
+	var start struct {
+		Detach bool `json:"Detach"`
+	}
+
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &start); err != nil {
+			return false, fmt.Errorf("decoding the exec start: %w", err)
+		}
+	}
+
+	return start.Detach, nil
+}
+
+// readBody reads a request's body, and leaves a fresh one for the forward.
+func (p *Proxy) readBody(r *http.Request) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody+1))
 	_ = r.Body.Close()
 	if err != nil {
-		return fmt.Errorf("reading the create: %w", err)
+		return nil, fmt.Errorf("reading the request: %w", err)
 	}
 
 	if len(raw) > maxCreateBody {
-		return errors.New("the create is too large")
+		return nil, errors.New("the request is too large")
+	}
+
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	r.ContentLength = int64(len(raw))
+	r.Header.Set("Content-Length", fmt.Sprint(len(raw)))
+	r.Header.Del("Transfer-Encoding")
+	r.TransferEncoding = nil
+
+	return raw, nil
+}
+
+// label puts the Dispatch's labels in a create's body.
+func (p *Proxy) label(r *http.Request) error {
+	raw, err := p.readBody(r)
+	if err != nil {
+		return err
 	}
 
 	body := map[string]json.RawMessage{}
@@ -184,10 +236,10 @@ func (p *Proxy) owns(labels map[string]string) bool {
 	return true
 }
 
-// hijack splices a request whose connection the Engine takes over (attach, exec, an upgrade to BuildKit's session):
-// the request goes to the Engine as it came, then bytes go both ways. The worker's end of the input closing is passed
-// on as a half-close, as the docker CLI closes its write side when its stdin ends, so the Engine still sends what the
-// command printed after it.
+// hijack splices a request whose connection the Engine takes over (attach, a non-detached exec, an upgrade to
+// BuildKit's session): the request goes to the Engine as it came, then bytes go both ways. The worker's end of the
+// input closing is passed on as a half-close, as the docker CLI closes its write side when its stdin ends, so the
+// Engine still sends what the command printed after it.
 func (p *Proxy) hijack(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody))
 	if err != nil {

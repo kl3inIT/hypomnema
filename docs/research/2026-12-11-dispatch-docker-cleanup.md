@@ -39,8 +39,10 @@ writes its own `docker`, compose or Testcontainers calls. Three ways to label th
 the worker and outlives a daemon restart, so the socket is there whenever the worker runs and gone once it ended
 (inference). It also makes a `docker rm` of the Dispatch's own container take its anonymous volumes, as `--rm`, act
 and Ryuk do, so a `docker rm` or `compose down` without `-v` leaves none (inference; the Engine keeps one another
-container mounts, `daemon/mounts.go:71-78`). Hijacked streams (attach, exec, BuildKit's session) are spliced with a
-half-close, so `echo x | docker run -i …` still gets its output (integration test).
+container mounts, `daemon/mounts.go:71-78`). Hijacked streams (attach, a non-detached exec, BuildKit's session) are
+spliced with a half-close, so `echo x | docker run -i …` still gets its output (integration test); a detached exec is
+answered as an ordinary 200 on the same connection, so a create that follows it on the client's pooled connection
+still passes the proxy and gets its labels (proxy test).
 
 Removal follows the references: at the worker's end, whatever the outcome (act, the runner's post step), containers
 forced with `v`, then networks, then volumes the Dispatch created (Ryuk's order; not forced, as act, so one a stranger
