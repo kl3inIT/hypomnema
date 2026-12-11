@@ -577,6 +577,14 @@ func end(id, stop string) {
 		return
 	}
 
+	// FAKE_AGY_RESULT_TEXT is text agy returns only in the session/prompt result's content, with no chunk.
+	if text := os.Getenv("FAKE_AGY_RESULT_TEXT"); text != "" {
+		write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q,"content":[{"type":"text","text":%q}]}}`,
+			id, stop, text)
+
+		return
+	}
+
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 

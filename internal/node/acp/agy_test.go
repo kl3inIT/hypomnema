@@ -930,6 +930,19 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 				"That line means the input was too long; I will trim it.",
 			)},
 		},
+		// Issue #2626: a notice agy returns only in the prompt result is still read before the finish nudge.
+		"missing plan model notice only in the prompt result sets ResumeFailed": {
+			mode:       "chunks",
+			session:    "s-7",
+			env:        []string{"FAKE_AGY_RESULT_TEXT=failed to construct executor: plan model not specified"},
+			wantResume: true,
+		},
+		"long overflow notice only in the prompt result sets ContextOverflow": {
+			mode:            "chunks",
+			session:         "s-7",
+			env:             []string{"FAKE_AGY_RESULT_TEXT=" + longOverflowBanner},
+			wantContextOver: true,
+		},
 		"split partial warning prefix followed by normal prose sets neither": {
 			mode:    "chunks",
 			session: "s-7",
@@ -951,6 +964,13 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 			assert.Empty(t, f.CoolingCode, f.Summary)
 			assert.Equal(t, c.wantResume, f.ResumeFailed, f.Summary)
 			assert.Equal(t, c.wantContextOver, f.ContextOverflow, f.Summary)
+
+			// A session failure notice is a runtime error: it is never nudged to finish nor labelled as a turn
+			// that stopped in prose (issue #2626).
+			if c.wantResume || c.wantContextOver {
+				assert.NotContains(t, g.said(), fmt.Sprintf("%q", runner.FinishNudge))
+				assert.False(t, strings.HasPrefix(f.Summary, runner.NoFinishPrefix), f.Summary)
+			}
 		})
 	}
 }
