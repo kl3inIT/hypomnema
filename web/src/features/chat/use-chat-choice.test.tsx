@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { act, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, expect, test, vi } from "vitest"
 
-import { getChatQueryKey } from "@/api/generated/@tanstack/react-query.gen"
+import { getChatOptions, getChatQueryKey } from "@/api/generated/@tanstack/react-query.gen"
 import type { Chat } from "@/api/generated/types.gen"
 
 import type { ChatChoice } from "./chat-model-state"
@@ -63,4 +63,39 @@ test("two quick choices are saved and shown in the order they were made", async 
   })
   await waitFor(() => expect(saved.effort).toBe("high"))
   expect(client.getQueryData<Chat>(key)).toMatchObject(effort)
+})
+
+// A choice the server refuses goes back to what the server keeps.
+test("a refused choice reads the chat again", async () => {
+  const chat = { id: "cht_1", bot: "hypo", provider: "", model: "", effort: "low" } as Chat
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const request = input as Request
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      })
+
+    return request.method === "GET"
+      ? json(200, chat)
+      : json(400, { title: "Bad Request", status: 400, detail: "unknown model" })
+  })
+  const client = new QueryClient()
+  const key = getChatQueryKey({ path: { chat_id: chat.id } })
+  client.setQueryData(key, chat)
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  // The chat's page reads the chat, as ChatBody does.
+  const { result } = renderHook(
+    () => {
+      useQuery(getChatOptions({ path: { chat_id: chat.id } }))
+      return useChatChoice(chat.id)
+    },
+    { wrapper },
+  )
+
+  await act(async () => result.current({ provider: "gateway", model: "nope", effort: "high" }))
+
+  await waitFor(() => expect(client.getQueryData<Chat>(key)).toMatchObject({ effort: "low", model: "" }))
 })
