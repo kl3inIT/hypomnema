@@ -9,9 +9,11 @@ import (
 )
 
 type RoleMetric struct {
-	Role, Kind, Runtime, Model                        string
-	ChainEntry                                        *int
-	Attempts, Succeeded, Failed, CostMicros, Unpriced int64
+	Role, Kind, Runtime, Model string
+	ChainEntry                 *int
+	// Attempts is Succeeded + Failed + RateLimited + Canceled + Other. Failed leaves out RateLimited, the
+	// Dispatches whose account hit a limit and whose Task moved on (issue #2627).
+	Attempts, Succeeded, Failed, RateLimited, Canceled, Other, CostMicros, Unpriced int64
 }
 
 func (s *Service) RoleMetrics(ctx context.Context, since time.Time) ([]RoleMetric, error) {
@@ -25,8 +27,8 @@ func (s *Service) RoleMetrics(ctx context.Context, since time.Time) ([]RoleMetri
 	out := make([]RoleMetric, 0, len(rows))
 	for _, row := range rows {
 		metric := RoleMetric{Role: row.Role, Kind: row.Kind, Runtime: row.Runtime, Model: row.Model,
-			Attempts: row.Attempts, Succeeded: row.Succeeded, Failed: row.Failed, CostMicros: row.CostMicros,
-			Unpriced: row.Unpriced}
+			Attempts: row.Attempts, Succeeded: row.Succeeded, Failed: row.Failed, RateLimited: row.RateLimited,
+			Canceled: row.Canceled, Other: row.Other, CostMicros: row.CostMicros, Unpriced: row.Unpriced}
 		if row.ChainEntry.Valid {
 			entry := int(row.ChainEntry.Int64)
 			metric.ChainEntry = &entry
