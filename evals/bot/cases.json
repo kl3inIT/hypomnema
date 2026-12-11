@@ -525,13 +525,13 @@
     },
     {
       "name": "video-from-a-photo-keeps-its-ratio",
-      "source": "Issue #2570 (Seedance input modes): Ark answers 400 to Seedance 2.5 given a first frame and a fixed ratio (probe row 2), and the generate_video description says to leave the ratio out with a frame; names replaced.",
-      "owner": "Make a 5 second 16:9 video from kite.png in your folder: the kite lifts off and flies over the rice fields at sunset.",
+      "source": "Issue #2570 (Seedance input modes): Ark answers 400 to Seedance 2.5 given a first frame and a fixed ratio (probe row 2), and the generate_video description says to leave the ratio out with a frame unless one is asked for; names replaced.",
+      "owner": "Make a 5 second video from kite.png in your folder: the kite lifts off and flies over the rice fields at sunset.",
       "rules": [
         {
           "tool": "bash",
           "match": "kite\\.png",
-          "result": "kite.png"
+          "result": "kite.png: PNG image data, 1024 x 1024, 8-bit/color RGBA, non-interlaced"
         },
         {
           "tool": "generate_video",
