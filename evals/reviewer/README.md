@@ -13,6 +13,10 @@ HYPOMNEMA_GATEWAY_URL=<gateway base URL> HYPOMNEMA_GATEWAY_KEY=<key> \
 
 Models: the `reviewer` role's models (`hypomnema roles routing --chains --json`), read at run time. Flags and grading rules: [evals](../README.md).
 
+A review may take 120 model turns by default: at that limit every review that started ended with `finish`, the longest
+at 115 (issue #2624). A lower `-steps` measures reviews cut off before they report, which the grader counts as a fail,
+not the model's judgement.
+
 ## Cases
 
 | Case | Kind | Expect | Source |

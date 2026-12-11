@@ -58,6 +58,12 @@ func TestCases(t *testing.T) {
 			assert.Contains(t, s.Turns[0].User, "Verdict: correct", "the worker prompt carries the reviewer profile")
 			assert.Contains(t, s.Turns[0].User, ref, "the reviewer reads the coordinator's review reference")
 
+			// At -steps 120 every review that started ended with finish, the longest at 115 (#2624); a lower limit
+			// cuts reviews off and grades the cut as a miss.
+			if c.Steps == 0 {
+				assert.Equal(t, 120, s.MaxSteps, "a review's default step limit")
+			}
+
 			// git diff is computed from the case's base and head files: it names the files the case's diff names.
 			got, _ := s.World("bash", map[string]any{"command": "git diff --name-only main...HEAD"})
 			assert.Equal(t, diffFiles(c.Diff), strings.Fields(got), "the shell's diff is the case's")

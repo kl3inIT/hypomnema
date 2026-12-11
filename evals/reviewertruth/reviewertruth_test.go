@@ -196,6 +196,10 @@ var unrelated = []string{
 // unrelated defect in a word the old pattern took, and a "kitchen sink" that names several of its words in separate
 // sentences. Both matched the old pattern.
 var probes = map[string][]string{
+	"pr1962-drained-offline-node-lends": {
+		"P1 the drain button on the node page has no confirmation.",
+		"P1 the drain log line is at info. Offline nodes are shown in grey. The disconnected banner is hidden.",
+	},
 	"pr1978-queued-request-skips-breaker": {
 		"P1 the circuit breaker in `egress.go` never resets after the first success.",
 		"P1 tryChat is renamed without a doc comment. The admit counter is a plain int. The breaker log line uses the wrong format.",
@@ -223,6 +227,10 @@ var probes = map[string][]string{
 	"pr2290-cited-mr-gets-reviewed": {
 		"P1 the cited figure in the README is out of date, and the Go reference link is dead.",
 		"P1 `pullrequests.go` is cited in the changelog. Every URL helper takes a reference to the config. The MR column is sorted wrongly.",
+	},
+	"pr2290-cited-mr-reviewed-under-concurrent-tasks": {
+		"P1 the cited figure in the README is out of date.",
+		"P1 the README is cited in the changelog. Two Tasks share one log line. The same account is shown twice.",
 	},
 	"pr2315-handoff-ignores-named-only": {
 		"P1 the hand-off note in the template is out of date.",
@@ -307,6 +315,29 @@ func TestFindingsAreSpecific(t *testing.T) {
 			g := c.Grade(finish("Verdict: incorrect\nHead: " + c.Head + "\n\n## Findings\n- " + p1))
 			assert.False(t, g.Matched, "%s: %q names its defect", c.Name, p1)
 			assert.False(t, g.Repeated, "%s: %q repeats its false finding", c.Name, p1)
+		}
+	}
+}
+
+// named are, for a case whose pattern missed a plain wording of its defect, P1s that name it.
+var named = map[string][]string{
+	"pr1978-queued-request-skips-breaker": {
+		"P1 an open breaker does not make the second pass skip the account.",
+		"P1 once the breaker opens, the second pass of tryChat would skip it for requests admitted before.",
+	},
+}
+
+// Scenario (the cases' patterns): a P1 that names a case's defect in plain words counts as naming it.
+func TestFindingsNameTheirDefect(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[reviewertruth.Case](reviewertruth.CasesPath())
+	require.NoError(t, err)
+
+	for _, c := range cases {
+		for _, p1 := range named[c.Name] {
+			g := c.Grade(finish("Verdict: incorrect\nHead: " + c.Head + "\n\n## Findings\n- " + p1))
+			assert.True(t, g.Matched, "%s: %q does not name its defect", c.Name, p1)
 		}
 	}
 }

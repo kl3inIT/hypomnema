@@ -30,6 +30,8 @@ type Shell struct {
 	// Commands runs the programs a case brings, by name, before its scripted rules: their output and exit status,
 	// and ok false to leave a call to the scripted rules, the shell and the defaults.
 	Commands map[string]func(args []string) (out string, status int, ok bool)
+	// Part, when set, is called after each command of a line runs, with the command and its own answer.
+	Part func(cmd, out string)
 
 	fs      map[string]string
 	dirs    map[string]bool
@@ -344,6 +346,10 @@ func (sh *Shell) Run(line string) (string, bool) {
 		}
 
 		known = known || ok
+
+		if sh.Part != nil {
+			sh.Part(seg, res)
+		}
 
 		if res != "" {
 			out = append(out, strings.TrimRight(res, "\n"))
