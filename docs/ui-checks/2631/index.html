@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>#2631 design: Task card in the chat, Tools preset list</title>
+  <title>#2631: Task card in the chat, Tools preset list</title>
   <style>
     :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
     body { max-width: 90rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
@@ -17,9 +17,41 @@
 </head>
 <body>
 <main>
-  <h1>Issue #2631, items 3–5: design options</h1>
+  <h1>Issue #2631, items 3–5</h1>
+
+  <section>
+    <h2>Implemented: option A + T1 for the card, A for Tools (owner, 2026-12-11)</h2>
+    <p>The shots below are the built client against the e2e tests' fake server, desktop 1280×720 and phone 390×844,
+      taken by the browser tests in <code>web/tests/chat.spec.ts</code> (a finished Task with a marked-up result and
+      a merged PR, over the wallpaper) and <code>web/tests/bots.spec.ts</code> (a Bot's Tools section).</p>
+    <h3>Task card: one see-through pill, title as its link, PR as “#n merged”, result on a second line</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop, two lines of the result</figcaption><img src="chat-task-card-desktop.png" alt="A finished Task's card: #2552 title, done, #2641 merged, and the start of the result on a second line"></figure>
+      <figure class="phone"><figcaption>Phone, two lines</figcaption><img src="chat-task-card-phone.png" alt="The same card on a phone"></figure>
+    </div>
+    <div class="screens">
+      <figure><figcaption>Desktop, a tap opens the result whole</figcaption><img src="chat-task-card-open-desktop.png" alt="The card with the whole result shown"></figure>
+      <figure class="phone"><figcaption>Phone, open</figcaption><img src="chat-task-card-open-phone.png" alt="The whole result on a phone"></figure>
+    </div>
+    <h3>Every system row on the same surface over a wallpaper</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop, dark over a wallpaper: notices, approvals and wake-ups</figcaption><img src="chat-system-rows-dark-desktop.png" alt="Notice, approval and wake-up rows in see-through pills over a wallpaper"></figure>
+      <figure class="phone"><figcaption>Phone, dark</figcaption><img src="chat-system-rows-dark-phone.png" alt="The same system rows on a phone"></figure>
+    </div>
+    <h3>Tools: what a preset is in one line, then only the families that differ</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop, the Full preset with one family unavailable</figcaption><img src="bot-tools-desktop.png" alt="Saved tool access: one line on what a preset is, a WhatsApp row marked Unavailable, and the rest as names"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="bot-tools-phone.png" alt="The Tools section on a phone"></figure>
+    </div>
+    <div class="screens">
+      <figure><figcaption>Desktop, a family added, one removed, one unavailable</figcaption><img src="bot-tools-differ-desktop.png" alt="Three rows marked Added, Removed and Unavailable, and the families on from the preset as one line of names"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="bot-tools-differ-phone.png" alt="The same three rows on a phone"></figure>
+    </div>
+  </section>
+
+  <h2>Design options that the owner chose from (PR #2636)</h2>
   <p>Drawn in <a href="prototype.html">prototype.html</a> (open with <code>?show=task-a</code> and so on for one frame).
-    Screenshots are of the prototype, desktop 1280×800 and phone 390×844. Data is made up.</p>
+    Screenshots of the prototype, desktop 1280×800 and phone 390×844. Data is made up.</p>
 
   <section>
     <h2>Items 3 + 4 — Task card in the chat</h2>
