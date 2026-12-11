@@ -2,9 +2,9 @@
 
 -- name: InsertGeneration :exec
 INSERT INTO video_generations (id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id,
-                               gateway_key_id, request_hash, expires_at, created_at, updated_at)
+                               gateway_key_id, request_hash, draft_of, expires_at, created_at, updated_at)
 VALUES (@id, 'queued', @provider, @model, @prompt, @params, @task_id, @key_name, @requested_by, @chat_id,
-        @gateway_key_id, @request_hash, @expires_at, @now, @now);
+        @gateway_key_id, @request_hash, @draft_of, @expires_at, @now, @now);
 
 -- name: GetGeneration :one
 SELECT * FROM video_generations WHERE id = @id;
@@ -51,3 +51,32 @@ SELECT * FROM video_generations
 WHERE created_at <= @before_at AND (created_at < @before_at OR id > @after_id)
 ORDER BY created_at DESC, id
 LIMIT @row_limit;
+
+-- The model Ark named on a job's task (issue #2570).
+-- name: SetGenerationArkModel :exec
+UPDATE video_generations SET ark_model = @ark_model WHERE id = @id AND ark_model <> @ark_model;
+
+-- The model Ark last named for a model or endpoint asked; no row before Ark has named one.
+-- name: LearnedArkModel :one
+SELECT ark_model FROM video_generations
+WHERE model = @model AND ark_model <> ''
+ORDER BY created_at DESC, id DESC LIMIT 1;
+
+-- name: InsertGenerationMedia :exec
+INSERT INTO video_generation_media (token_hash, generation_id, position, expires_at, created_at)
+VALUES (@token_hash, @generation_id, @position, @expires_at, @now);
+
+-- The input a token's address names, while it answers.
+-- name: GenerationMediaOfToken :one
+SELECT generation_id, position FROM video_generation_media WHERE token_hash = @token_hash AND expires_at > @now;
+
+-- A job's addresses stop answering: it ended.
+-- name: ExpireGenerationMedia :exec
+UPDATE video_generation_media SET expires_at = @now WHERE generation_id = @generation_id AND expires_at > @now;
+
+-- A draft's addresses answer again while its final is made, since Ark may fetch the draft's media again.
+-- name: ExtendGenerationMedia :exec
+UPDATE video_generation_media SET expires_at = MAX(expires_at, @until) WHERE generation_id = @generation_id;
+
+-- name: DeleteGenerationMedia :exec
+DELETE FROM video_generation_media WHERE generation_id = @generation_id;

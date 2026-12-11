@@ -32,10 +32,17 @@ const (
 const maxArkAnswer = 1 << 20
 
 type arkContent struct {
-	Type     string    `json:"type"`
-	Text     string    `json:"text,omitempty"`
-	ImageURL *arkMedia `json:"image_url,omitempty"`
-	Role     string    `json:"role,omitempty"`
+	Type      string    `json:"type"`
+	Text      string    `json:"text,omitempty"`
+	ImageURL  *arkMedia `json:"image_url,omitempty"`
+	VideoURL  *arkMedia `json:"video_url,omitempty"`
+	AudioURL  *arkMedia `json:"audio_url,omitempty"`
+	DraftTask *arkDraft `json:"draft_task,omitempty"`
+	Role      string    `json:"role,omitempty"`
+}
+
+type arkDraft struct {
+	ID string `json:"id"`
 }
 
 type arkMedia struct {
@@ -50,6 +57,7 @@ type arkCreate struct {
 	Ratio         string       `json:"ratio,omitempty"`
 	GenerateAudio *bool        `json:"generate_audio,omitempty"`
 	Seed          *int64       `json:"seed,omitempty"`
+	Draft         bool         `json:"draft,omitempty"`
 }
 
 type arkErrorBody struct {
@@ -111,19 +119,47 @@ func (e *arkError) caller() bool {
 	return !e.keys() && e.Status >= http.StatusBadRequest && e.Status < http.StatusInternalServerError
 }
 
-// create makes a task and answers its id.
-func (s *Service) create(ctx context.Context, key, model string, req Request) (string, error) {
+// createBody is a request as Ark's create takes it (Ark's create-task reference, content): the prompt, then each
+// input in its order with its role, a frame inline as a data URL and a reference by the address Ark fetches it at.
+// No input sends camera_fixed, which Seedance 2.5 refuses (probe row 16), and a ratio is sent only when asked.
+func createBody(model string, req Request, addresses map[int]string) arkCreate {
 	body := arkCreate{
 		Model: model, Content: []arkContent{{Type: "text", Text: req.Prompt}}, Duration: req.Duration,
-		Resolution: req.Resolution, Ratio: req.Ratio, GenerateAudio: req.Audio, Seed: req.Seed,
+		Resolution: req.Resolution, Ratio: req.Ratio, GenerateAudio: req.Audio, Seed: req.Seed, Draft: req.Draft,
 	}
 
-	for _, img := range req.Images {
-		body.Content = append(body.Content, arkContent{
-			Type: "image_url", ImageURL: &arkMedia{URL: dataURL(img)}, Role: img.Role,
-		})
+	for i, in := range req.Inputs {
+		c := arkContent{Type: "image_url", Role: in.Role}
+
+		switch in.Role {
+		case RoleReferenceVideo:
+			c.Type, c.VideoURL = "video_url", &arkMedia{URL: addresses[i]}
+		case RoleReferenceAudio:
+			c.Type, c.AudioURL = "audio_url", &arkMedia{URL: addresses[i]}
+		case RoleReferenceImage:
+			c.ImageURL = &arkMedia{URL: addresses[i]}
+		default:
+			c.ImageURL = &arkMedia{URL: dataURL(in)}
+		}
+
+		body.Content = append(body.Content, c)
 	}
 
+	return body
+}
+
+// finalBody makes a final from a draft: only the draft's task and the resolution, since Ark reuses the draft's
+// prompt, media, length, ratio, seed and sound and refuses them sent again (Ark's Seedance 2.5 guide, draft mode;
+// BeyondPilot#1156, design decision 5).
+func finalBody(model, draftTask, resolution string) arkCreate {
+	return arkCreate{
+		Model: model, Content: []arkContent{{Type: "draft_task", DraftTask: &arkDraft{ID: draftTask}}},
+		Resolution: resolution,
+	}
+}
+
+// create makes a task and answers its id.
+func (s *Service) create(ctx context.Context, key string, body arkCreate) (string, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("writing the request: %w", err)
@@ -142,6 +178,11 @@ func (s *Service) create(ctx context.Context, key, model string, req Request) (s
 	}
 
 	return out.ID, nil
+}
+
+// deleteTask cancels a task, which Ark does only while it is queued (probe row 18).
+func (s *Service) deleteTask(ctx context.Context, key, id string) error {
+	return s.ark(ctx, key, http.MethodDelete, "/contents/generations/tasks/"+url.PathEscape(id), nil, nil)
 }
 
 // task reads a task.
@@ -200,6 +241,10 @@ func (s *Service) ark(ctx context.Context, key, method, path string, body []byte
 		}
 
 		return e
+	}
+
+	if out == nil {
+		return nil
 	}
 
 	if err := json.Unmarshal(raw, out); err != nil {

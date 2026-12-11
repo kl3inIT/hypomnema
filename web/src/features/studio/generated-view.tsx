@@ -1,18 +1,28 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { Download, LoaderCircle, RotateCcw, Sparkles } from "lucide-react"
+import { Ban, Download, LoaderCircle, RotateCcw, Sparkles, Wand } from "lucide-react"
 import { useState } from "react"
 
 import "@/api/client"
-import type { VideoGeneration } from "@/api/generated/types.gen"
+import {
+  cancelVideoGenerationMutation,
+  getVideoGenerationQueryKey,
+  getVideoProvidersOptions,
+  listStudioItemsInfiniteQueryKey,
+  makeVideoFinalMutation,
+} from "@/api/generated/@tanstack/react-query.gen"
+import type { VideoGeneration, VideoResolution } from "@/api/generated/types.gen"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { clock } from "@/features/takes/take-state"
+import { everyCall } from "@/lib/query-keys"
 import { errorText } from "@/lib/server-error"
 import { since } from "@/lib/time"
 
-import { dollars, tokenCount } from "./generate-state"
+import { dollars, modeNames, tokenCount } from "./generate-state"
 import { GenerateVideo } from "./generate-video"
 import { LazyStudioPlayer } from "./lazy-studio-player"
 import { ProviderError } from "./provider-error"
@@ -28,8 +38,10 @@ import {
 // bar with what it is and the MP4's download, then the player, from GET /video/generations/{id}/video.mp4 with
 // ranges, beside or under what was asked and what the provider made. While the provider makes it, it says queued or
 // being generated and reads again; one that failed says why in plain words (issue #2505, row 6). "Make again" opens
-// the form with its settings (row 5), as LobeChat's "reuse settings" and Replicate's "Tweak it" do; the video made
-// then shows in the Studio.
+// the form with its settings and files (row 5; issue #2570, row 7), as LobeChat's "reuse settings" and Replicate's
+// "Tweak it" do; the video made then shows in the Studio. A draft that succeeded offers "Make final" at the
+// resolutions its model makes a final at, and one still queued at the provider can be canceled (issue #2570, row 4),
+// as BeyondPilot#1156's job panel does.
 export function GeneratedView({ id }: { id: string }) {
   const read = useGeneration(id)
   const g = read.data
@@ -97,7 +109,10 @@ export function GeneratedView({ id }: { id: string }) {
                 <Progress g={g} />
               )}
             </div>
-            <Details g={g} />
+            <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-y-auto border-t @3xl/video:max-h-none @3xl/video:w-96 @3xl/video:border-s @3xl/video:border-t-0">
+              {made && g.draft && <MakeFinal g={g} />}
+              <Details g={g} />
+            </div>
           </div>
         </div>
       )}
@@ -135,9 +150,99 @@ function Progress({ g }: { g: VideoGeneration }) {
           Asked {since(g.created_at)}. The control plane asks {g.provider} every ten seconds; the
           video plays here once it is downloaded.
           {g.error && <span className="mt-1 block">The last check failed: {g.error}</span>}
+          {g.state === "queued" && <Cancel g={g} />}
         </AlertDescription>
       </Alert>
     </div>
+  )
+}
+
+// Cancel cancels a video still queued at the provider, which deletes a task only then.
+function Cancel({ g }: { g: VideoGeneration }) {
+  const queryClient = useQueryClient()
+  const cancel = useMutation({
+    ...cancelVideoGenerationMutation(),
+    onSuccess: (done) => {
+      queryClient.setQueryData(getVideoGenerationQueryKey({ path: { generation_id: g.id } }), done)
+      void queryClient.invalidateQueries({ queryKey: everyCall(listStudioItemsInfiniteQueryKey()) })
+    },
+  })
+
+  return (
+    <span className="mt-2 flex flex-col items-start gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate({ path: { generation_id: g.id } })}
+      >
+        {cancel.isPending ? <Spinner data-icon="inline-start" /> : <Ban />}
+        Cancel the {g.draft ? "draft" : "video"}
+      </Button>
+      {cancel.error && <span role="alert">{errorText(cancel.error)}</span>}
+    </span>
+  )
+}
+
+// MakeFinal makes a draft final at 1080p or 4K: the provider makes it again at full quality with the same prompt,
+// files, ratio, length, seed and sound (BeyondPilot#1156's words), for 14 days after the draft was asked.
+function MakeFinal({ g }: { g: VideoGeneration }) {
+  const providers = useQuery(getVideoProvidersOptions())
+  const c = providers.data?.providers.find((l) => l.provider === g.provider)?.capabilities
+  const choices: VideoResolution[] = c?.final_resolutions.length
+    ? c.final_resolutions
+    : ["1080p", "4k"]
+  const [resolution, setResolution] = useState<VideoResolution>()
+  const chosen = resolution ?? choices[0] ?? "1080p"
+  const until = new Date(new Date(g.created_at).getTime() + 14 * 24 * 3600 * 1000)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const final = useMutation({
+    ...makeVideoFinalMutation(),
+    onSuccess: async (made) => {
+      await queryClient.invalidateQueries({
+        queryKey: everyCall(listStudioItemsInfiniteQueryKey()),
+      })
+      void navigate({ to: "/studio/generated/$generationId", params: { generationId: made.id } })
+    },
+  })
+  const name = (r: VideoResolution) => (r === "4k" ? "4K" : r)
+
+  return (
+    <section aria-label="Make final" className="flex flex-col gap-2 border-b p-3 text-sm">
+      <h2 className="font-medium">Make final</h2>
+      <p className="text-xs text-muted-foreground">
+        The provider makes this draft again at full quality, with the same prompt, files, ratio,
+        length, seed and sound. Possible until {until.toLocaleDateString()}.
+      </p>
+      <ToggleGroup
+        aria-label="Final resolution"
+        value={[chosen]}
+        onValueChange={(next: string[]) => next[0] && setResolution(next[0] as VideoResolution)}
+        variant="choice"
+        size="sm"
+        spacing={1}
+      >
+        {choices.map((r) => (
+          <ToggleGroupItem key={r} value={r}>
+            {name(r)}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <div>
+        <Button
+          size="sm"
+          disabled={final.isPending}
+          onClick={() =>
+            final.mutate({ path: { generation_id: g.id }, body: { resolution: chosen } })
+          }
+        >
+          {final.isPending ? <Spinner data-icon="inline-start" /> : <Wand />}
+          Make final at {name(chosen)}
+        </Button>
+      </div>
+      {final.error && <ProviderError raw={errorText(final.error)} />}
+    </section>
   )
 }
 
@@ -146,12 +251,22 @@ function Details({ g }: { g: VideoGeneration }) {
   const rows: [string, string | undefined][] = [
     ["Model", `${g.provider} · ${g.model}`],
     [
+      "Made from",
+      g.draft
+        ? `${modeNames[g.mode]}, 480p draft`
+        : g.draft_of
+          ? `${modeNames[g.mode]}, final of a draft`
+          : modeNames[g.mode],
+    ],
+    [
       "Length",
       g.video_seconds !== undefined
         ? clock(g.video_seconds * 1000)
-        : g.duration
-          ? `${g.duration} s asked`
-          : undefined,
+        : g.duration === -1
+          ? "Auto length"
+          : g.duration
+            ? `${g.duration} s asked`
+            : undefined,
     ],
     ["Resolution", g.video_resolution || g.resolution],
     ["Ratio", g.video_ratio || g.ratio],
@@ -172,8 +287,8 @@ function Details({ g }: { g: VideoGeneration }) {
         : undefined,
     ],
     [
-      "Reference images",
-      g.images.length ? g.images.map((i) => i.role.replace("_", " ")).join(", ") : undefined,
+      "Files",
+      g.inputs.length ? g.inputs.map((i) => i.role.replace("_", " ")).join(", ") : undefined,
     ],
     ["Asked by", g.requested_by],
     ["Asked", new Date(g.created_at).toLocaleString()],
@@ -181,10 +296,7 @@ function Details({ g }: { g: VideoGeneration }) {
   ]
 
   return (
-    <aside
-      aria-label="Details"
-      className="flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-y-auto border-t @3xl/video:max-h-none @3xl/video:w-96 @3xl/video:border-s @3xl/video:border-t-0"
-    >
+    <aside aria-label="Details" className="flex flex-col">
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <h2 className="text-xs font-medium text-muted-foreground">Generated video</h2>
         <Badge variant={stateTone("generated", g.state)}>{stateName("generated", g.state)}</Badge>

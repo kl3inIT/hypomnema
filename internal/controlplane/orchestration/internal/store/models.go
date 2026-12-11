@@ -1879,6 +1879,16 @@ type VideoGeneration struct {
 	UpdatedAt        int64
 	FinishedAt       sql.NullInt64
 	RequestHash      string
+	ArkModel         string
+	DraftOf          string
+}
+
+type VideoGenerationMedium struct {
+	TokenHash    string
+	GenerationID string
+	Position     int64
+	ExpiresAt    int64
+	CreatedAt    int64
 }
 
 type VideoMusic struct {

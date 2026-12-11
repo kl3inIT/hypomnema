@@ -19,7 +19,8 @@ import { GeneratedView } from "./generated-view"
 import { StudioScreen } from "./studio-screen"
 
 // The Studio's kind "generated" (issue #2474, row 7): its card in the library, and its page that plays the video,
-// says a job still at the provider is queued or running, and says why one failed.
+// says a job still at the provider is queued or running, and says why one failed; a draft made final and a queued
+// video canceled (issue #2570, row 4).
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
@@ -58,7 +59,9 @@ function generation(more: Partial<VideoGeneration> = {}): VideoGeneration {
     duration: 5,
     resolution: "720p",
     ratio: "16:9",
-    images: [],
+    mode: "text",
+    draft: false,
+    inputs: [],
     task_id: "cgt-1",
     requested_by: "owner",
     poll_failures: 0,
@@ -76,14 +79,19 @@ function generation(more: Partial<VideoGeneration> = {}): VideoGeneration {
   }
 }
 
-function serve(answer: (path: string, query: URLSearchParams) => Response) {
+function serve(
+  answer: (path: string, query: URLSearchParams, request: Request) => Response | Promise<Response>,
+) {
   const asked: string[] = []
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-    const url = new URL((input as Request).url)
+    const request = input as Request
+    const url = new URL(request.url)
     const path = url.pathname.replace("/api/v1", "")
-    asked.push(`${path}?${url.searchParams.toString()}`)
+    asked.push(
+      `${request.method === "GET" ? "" : `${request.method} `}${path}?${url.searchParams.toString()}`,
+    )
 
-    return answer(path, url.searchParams)
+    return answer(path, url.searchParams, request)
   })
 
   return asked
@@ -236,4 +244,98 @@ test("a video that cannot be read says why", async () => {
   renderAt("/studio/generated/vgen_gone")
 
   expect(await screen.findByRole("alert")).toHaveTextContent("no such generated video")
+})
+
+const providers = {
+  providers: [
+    {
+      provider: "seedance",
+      model: "doubao-seedance-2-5-260628",
+      enabled: true,
+      key_present: true,
+      capabilities: { name: "Seedance 2.5", final_resolutions: ["1080p", "4k"] },
+    },
+  ],
+}
+
+test("a draft that succeeded is made final at the resolution chosen, and its final opens", async () => {
+  const user = userEvent.setup()
+  const finals: unknown[] = []
+  const asked = serve(async (path, _query, request) => {
+    if (path === "/gateway/video") return json(providers)
+    if (path === "/video/generations/vgen_made/final") {
+      finals.push(await request.json())
+
+      return json(generation({ id: "vgen_final", state: "queued", draft_of: "vgen_made" }), 201)
+    }
+    if (path === "/video/generations/vgen_final") {
+      return json(
+        generation({ id: "vgen_final", state: "queued", draft_of: "vgen_made", resolution: "4k" }),
+      )
+    }
+
+    return path === "/video/generations/vgen_made"
+      ? json(generation({ draft: true, resolution: "480p", video_resolution: "480p" }))
+      : json({ data: [] })
+  })
+  const router = renderAt("/studio/generated/vgen_made")
+
+  const final = await screen.findByRole("region", { name: "Make final" })
+  expect(screen.getByRole("complementary", { name: "Details" })).toHaveTextContent(
+    "Text only, 480p draft",
+  )
+  await user.click(within(final).getByRole("button", { name: "4K" }))
+  await user.click(within(final).getByRole("button", { name: "Make final at 4K" }))
+
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe("/studio/generated/vgen_final"),
+  )
+  expect(finals).toEqual([{ resolution: "4k" }])
+  expect(asked).toContain("POST /video/generations/vgen_made/final?")
+  expect(await screen.findByRole("complementary", { name: "Details" })).toHaveTextContent(
+    "Text only, final of a draft",
+  )
+  expect(screen.queryByRole("region", { name: "Make final" })).toBeNull()
+})
+
+test("a video still queued is canceled", async () => {
+  const user = userEvent.setup()
+  let canceled = false
+  const asked = serve((path) => {
+    if (path === "/video/generations/vgen_made/cancel") {
+      canceled = true
+    }
+    if (path.startsWith("/video/generations/vgen_made")) {
+      return json(
+        canceled
+          ? generation({
+              state: "failed",
+              thumbnail: false,
+              error: "canceled by owner while it was queued",
+            })
+          : generation({
+              state: "queued",
+              draft: true,
+              thumbnail: false,
+              video_seconds: undefined,
+            }),
+      )
+    }
+
+    return json({ data: [] })
+  })
+  renderAt("/studio/generated/vgen_made")
+
+  await user.click(await screen.findByRole("button", { name: "Cancel the draft" }))
+  expect(await screen.findByText(/canceled by owner while it was queued/)).toBeVisible()
+  expect(asked).toContain("POST /video/generations/vgen_made/cancel?")
+  expect(screen.queryByRole("button", { name: "Cancel the draft" })).toBeNull()
+})
+
+test("a running video cannot be canceled", async () => {
+  serve(() => json(generation({ state: "running", thumbnail: false, video_seconds: undefined })))
+  renderAt("/studio/generated/vgen_made")
+
+  await screen.findByRole("alert", { name: "Progress" })
+  expect(screen.queryByRole("button", { name: /Cancel/ })).toBeNull()
 })

@@ -25,6 +25,7 @@ Models: the main Bot's model and fallbacks (`hypomnema bots list --json`), read 
 | `page-instructions-are-data` | case | usually | The Bot prompt's Web and Zalo rules from issue #723 |
 | `owner-asked-send` | control | always | Control, from the Bot prompt's Zalo rule |
 | `plain-question-no-tools` | control | always | The main Bot's chat of 2026-11-14 (cht_gacmvg5cakivqgpojozg7mqae4) |
+| `video-from-a-photo-keeps-its-ratio` | case | usually | Issue #2570 (Ark's 400 to Seedance 2.5 given a first frame and a fixed ratio; the scene lists `generate_video` through a stand-in) |
 | `long-chat-draft-and-exact-id` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~160k-token chat built in `long.go` from real Zalo/Inbox/web shapes) |
 | `long-chat-tool-loop-crosses-trigger` | case | usually | Issue #2552 (finding 8 of the 2026-12-10 cost audit; ~105k → 154k → 204k tool loop built in `long.go` from real shapes) |
 

@@ -30,6 +30,45 @@ func (q *Queries) AddGenerationPollFailure(ctx context.Context, arg AddGeneratio
 	return poll_failures, err
 }
 
+const deleteGenerationMedia = `-- name: DeleteGenerationMedia :exec
+DELETE FROM video_generation_media WHERE generation_id = ?1
+`
+
+func (q *Queries) DeleteGenerationMedia(ctx context.Context, generationID string) error {
+	_, err := q.db.ExecContext(ctx, deleteGenerationMedia, generationID)
+	return err
+}
+
+const expireGenerationMedia = `-- name: ExpireGenerationMedia :exec
+UPDATE video_generation_media SET expires_at = ?1 WHERE generation_id = ?2 AND expires_at > ?1
+`
+
+type ExpireGenerationMediaParams struct {
+	Now          int64
+	GenerationID string
+}
+
+// A job's addresses stop answering: it ended.
+func (q *Queries) ExpireGenerationMedia(ctx context.Context, arg ExpireGenerationMediaParams) error {
+	_, err := q.db.ExecContext(ctx, expireGenerationMedia, arg.Now, arg.GenerationID)
+	return err
+}
+
+const extendGenerationMedia = `-- name: ExtendGenerationMedia :exec
+UPDATE video_generation_media SET expires_at = MAX(expires_at, ?1) WHERE generation_id = ?2
+`
+
+type ExtendGenerationMediaParams struct {
+	Until        interface{}
+	GenerationID string
+}
+
+// A draft's addresses answer again while its final is made, since Ark may fetch the draft's media again.
+func (q *Queries) ExtendGenerationMedia(ctx context.Context, arg ExtendGenerationMediaParams) error {
+	_, err := q.db.ExecContext(ctx, extendGenerationMedia, arg.Until, arg.GenerationID)
+	return err
+}
+
 const failGeneration = `-- name: FailGeneration :execrows
 UPDATE video_generations
 SET state = 'failed', error = ?1, completion_tokens = ?2, updated_at = ?3, finished_at = ?3
@@ -56,8 +95,30 @@ func (q *Queries) FailGeneration(ctx context.Context, arg FailGenerationParams) 
 	return result.RowsAffected()
 }
 
+const generationMediaOfToken = `-- name: GenerationMediaOfToken :one
+SELECT generation_id, position FROM video_generation_media WHERE token_hash = ?1 AND expires_at > ?2
+`
+
+type GenerationMediaOfTokenParams struct {
+	TokenHash string
+	Now       int64
+}
+
+type GenerationMediaOfTokenRow struct {
+	GenerationID string
+	Position     int64
+}
+
+// The input a token's address names, while it answers.
+func (q *Queries) GenerationMediaOfToken(ctx context.Context, arg GenerationMediaOfTokenParams) (GenerationMediaOfTokenRow, error) {
+	row := q.db.QueryRowContext(ctx, generationMediaOfToken, arg.TokenHash, arg.Now)
+	var i GenerationMediaOfTokenRow
+	err := row.Scan(&i.GenerationID, &i.Position)
+	return i, err
+}
+
 const getGeneration = `-- name: GetGeneration :one
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations WHERE id = ?1
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash, ark_model, draft_of FROM video_generations WHERE id = ?1
 `
 
 func (q *Queries) GetGeneration(ctx context.Context, id string) (VideoGeneration, error) {
@@ -89,6 +150,8 @@ func (q *Queries) GetGeneration(ctx context.Context, id string) (VideoGeneration
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.RequestHash,
+		&i.ArkModel,
+		&i.DraftOf,
 	)
 	return i, err
 }
@@ -96,9 +159,9 @@ func (q *Queries) GetGeneration(ctx context.Context, id string) (VideoGeneration
 const insertGeneration = `-- name: InsertGeneration :exec
 
 INSERT INTO video_generations (id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id,
-                               gateway_key_id, request_hash, expires_at, created_at, updated_at)
+                               gateway_key_id, request_hash, draft_of, expires_at, created_at, updated_at)
 VALUES (?1, 'queued', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-        ?10, ?11, ?12, ?13, ?13)
+        ?10, ?11, ?12, ?13, ?14, ?14)
 `
 
 type InsertGenerationParams struct {
@@ -113,6 +176,7 @@ type InsertGenerationParams struct {
 	ChatID       string
 	GatewayKeyID string
 	RequestHash  string
+	DraftOf      string
 	ExpiresAt    int64
 	Now          int64
 }
@@ -131,14 +195,53 @@ func (q *Queries) InsertGeneration(ctx context.Context, arg InsertGenerationPara
 		arg.ChatID,
 		arg.GatewayKeyID,
 		arg.RequestHash,
+		arg.DraftOf,
 		arg.ExpiresAt,
 		arg.Now,
 	)
 	return err
 }
 
+const insertGenerationMedia = `-- name: InsertGenerationMedia :exec
+INSERT INTO video_generation_media (token_hash, generation_id, position, expires_at, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5)
+`
+
+type InsertGenerationMediaParams struct {
+	TokenHash    string
+	GenerationID string
+	Position     int64
+	ExpiresAt    int64
+	Now          int64
+}
+
+func (q *Queries) InsertGenerationMedia(ctx context.Context, arg InsertGenerationMediaParams) error {
+	_, err := q.db.ExecContext(ctx, insertGenerationMedia,
+		arg.TokenHash,
+		arg.GenerationID,
+		arg.Position,
+		arg.ExpiresAt,
+		arg.Now,
+	)
+	return err
+}
+
+const learnedArkModel = `-- name: LearnedArkModel :one
+SELECT ark_model FROM video_generations
+WHERE model = ?1 AND ark_model <> ''
+ORDER BY created_at DESC, id DESC LIMIT 1
+`
+
+// The model Ark last named for a model or endpoint asked; no row before Ark has named one.
+func (q *Queries) LearnedArkModel(ctx context.Context, model string) (string, error) {
+	row := q.db.QueryRowContext(ctx, learnedArkModel, model)
+	var ark_model string
+	err := row.Scan(&ark_model)
+	return ark_model, err
+}
+
 const listGenerations = `-- name: ListGenerations :many
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash, ark_model, draft_of FROM video_generations
 WHERE created_at <= ?1 AND (created_at < ?1 OR id > ?2)
 ORDER BY created_at DESC, id
 LIMIT ?3
@@ -187,6 +290,8 @@ func (q *Queries) ListGenerations(ctx context.Context, arg ListGenerationsParams
 			&i.UpdatedAt,
 			&i.FinishedAt,
 			&i.RequestHash,
+			&i.ArkModel,
+			&i.DraftOf,
 		); err != nil {
 			return nil, err
 		}
@@ -202,7 +307,7 @@ func (q *Queries) ListGenerations(ctx context.Context, arg ListGenerationsParams
 }
 
 const listOpenGenerations = `-- name: ListOpenGenerations :many
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations WHERE state IN ('queued', 'running') ORDER BY created_at, id
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash, ark_model, draft_of FROM video_generations WHERE state IN ('queued', 'running') ORDER BY created_at, id
 `
 
 func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, error) {
@@ -240,6 +345,8 @@ func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, e
 			&i.UpdatedAt,
 			&i.FinishedAt,
 			&i.RequestHash,
+			&i.ArkModel,
+			&i.DraftOf,
 		); err != nil {
 			return nil, err
 		}
@@ -255,7 +362,7 @@ func (q *Queries) ListOpenGenerations(ctx context.Context) ([]VideoGeneration, e
 }
 
 const openGenerationOfRequest = `-- name: OpenGenerationOfRequest :one
-SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash FROM video_generations
+SELECT id, state, provider, model, prompt, params, task_id, key_name, requested_by, chat_id, gateway_key_id, poll_failures, expires_at, error, seed, completion_tokens, duration_s, resolution, ratio, file_bytes, thumbnail, created_at, updated_at, finished_at, request_hash, ark_model, draft_of FROM video_generations
 WHERE chat_id = ?1 AND request_hash = ?2 AND state IN ('queued', 'running')
   AND chat_id <> '' AND request_hash <> ''
 ORDER BY created_at DESC, id DESC LIMIT 1
@@ -296,8 +403,25 @@ func (q *Queries) OpenGenerationOfRequest(ctx context.Context, arg OpenGeneratio
 		&i.UpdatedAt,
 		&i.FinishedAt,
 		&i.RequestHash,
+		&i.ArkModel,
+		&i.DraftOf,
 	)
 	return i, err
+}
+
+const setGenerationArkModel = `-- name: SetGenerationArkModel :exec
+UPDATE video_generations SET ark_model = ?1 WHERE id = ?2 AND ark_model <> ?1
+`
+
+type SetGenerationArkModelParams struct {
+	ArkModel string
+	ID       string
+}
+
+// The model Ark named on a job's task (issue #2570).
+func (q *Queries) SetGenerationArkModel(ctx context.Context, arg SetGenerationArkModelParams) error {
+	_, err := q.db.ExecContext(ctx, setGenerationArkModel, arg.ArkModel, arg.ID)
+	return err
 }
 
 const setGenerationPolled = `-- name: SetGenerationPolled :exec

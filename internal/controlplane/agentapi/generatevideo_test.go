@@ -112,7 +112,7 @@ func TestABotsGenerateVideoReturnsTheJobAndARepeatTheOpenOne(t *testing.T) {
 
 	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG frame"))
 	args := `{"prompt":"a cat surfing","duration":5,"resolution":"720p","ratio":"adaptive","audio":true,` +
-		`"images":[{"mime_type":"image/png","data":"` + png + `"}]}`
+		`"inputs":[{"mime_type":"image/png","data":"` + png + `"}]}`
 
 	status, text, isError := w.use(pi, agenttool.ToolGenerateVideo, args)
 	require.Equal(t, http.StatusOK, status, text)
@@ -127,8 +127,9 @@ func TestABotsGenerateVideoReturnsTheJobAndARepeatTheOpenOne(t *testing.T) {
 	assert.Equal(t, chat.ID, j.ChatID)
 	assert.Equal(t, orchestration.DefaultBotID, j.By)
 	assert.Equal(t, 5, j.Params.Duration)
-	require.Len(t, j.Params.Images, 1)
-	assert.Equal(t, videogen.RoleFirstFrame, j.Params.Images[0].Role)
+	require.Len(t, j.Params.Inputs, 1)
+	assert.Equal(t, videogen.RoleFirstFrame, j.Params.Inputs[0].Role)
+	assert.Equal(t, videogen.ModeFirstFrame, j.Params.Mode)
 	require.Equal(t, 1, ark.count())
 
 	status, text, isError = w.use(pi, agenttool.ToolGenerateVideo, args)

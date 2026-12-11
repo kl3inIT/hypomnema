@@ -27,13 +27,21 @@ import (
 const videoWaitEvery = 10 * time.Second
 
 func videoGenerateFlags(fs *flag.FlagSet) {
-	fs.Int("duration", 0, "the seconds, 2 to 12 (default: the model's)")
-	fs.String("resolution", "", "480p, 720p or 1080p (default: the model's)")
-	fs.String("ratio", "", "16:9, 9:16, 4:3, 3:4, 1:1, 21:9 or adaptive (default: the model's)")
+	fs.String("mode", "", "text, first_frame, first_last_frame or references (default: read from the files given)")
+	fs.String("first-frame", "", "the image the video starts from (first_frame and first_last_frame)")
+	fs.String("last-frame", "", "the image the video ends on (first_last_frame)")
+	fs.Var(&listFlag{}, "reference", "a reference image (PNG, JPEG, WebP), video (MP4, MOV) or sound (WAV, MP3), "+
+		"given once a file (references; Seedance 2.5: 30 images, 10 videos, 10 sounds)")
+	fs.Var(&listFlag{}, "image", "a reference image as before --reference, [role=]file, the role first_frame, "+
+		"last_frame or reference_image; a single image without a role is the first frame")
+	fs.Int("duration", 0, "the seconds: Seedance 2.5 4 to 30, 2.0 4 to 15; -1 lets the model choose "+
+		"(default: the model's)")
+	fs.String("resolution", "", "480p, 720p, 1080p or 4k (default: the model's)")
+	fs.String("ratio", "", "16:9, 9:16, 4:3, 3:4, 1:1, 21:9 or adaptive (default: the model's, and with a frame "+
+		"the frame's)")
 	fs.String("audio", "", "on or off: whether it has a sound track (default: the model's)")
 	fs.String("seed", "", "0 to 2147483647: the same seed and request make the same video (default: a random one)")
-	fs.Var(&listFlag{}, "image", "a reference image, [role=]file, the role first_frame, last_frame or "+
-		"reference_image; a single image without a role is the first frame; give it once an image (up to 9)")
+	fs.Bool("draft", false, "make a 480p draft (Seedance 2.5); make it final with: hypomnema video final <id>")
 	fs.String("provider", "", "ask only this provider: seedance (default: the first in the owner's order)")
 	videoWaitFlags(fs)
 }
@@ -44,43 +52,102 @@ func videoWaitFlags(fs *flag.FlagSet) {
 	jsonFlag(fs)
 }
 
-// videoImages reads --image: each [role=]file.
-func videoImages(fs *flag.FlagSet) ([]openapi.VideoImageInput, error) {
-	given, _ := fs.Lookup("image").Value.(*listFlag)
-	if given == nil {
-		return nil, nil
+// videoInputs reads --first-frame, --last-frame, --reference and --image into the inputs, in that order.
+func videoInputs(fs *flag.FlagSet) ([]openapi.VideoInput, error) {
+	var out []openapi.VideoInput
+
+	add := func(role, path string) error {
+		data, err := os.ReadFile(path) //nolint:gosec // the caller names the file it wants sent
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", path, err)
+		}
+
+		kind := mediaTypeOf(path, data)
+
+		if role == "" {
+			switch {
+			case strings.HasPrefix(kind, "video/"):
+				role = string(openapi.VideoInputRoleReferenceVideo)
+			case strings.HasPrefix(kind, "audio/"):
+				role = string(openapi.VideoInputRoleReferenceAudio)
+			default:
+				role = string(openapi.VideoInputRoleReferenceImage)
+			}
+		}
+
+		out = append(out, openapi.VideoInput{Data: data, MimeType: &kind, Role: openapi.VideoInputRole(role)})
+
+		return nil
+	}
+
+	for _, f := range []struct{ flag, role string }{
+		{"first-frame", string(openapi.VideoInputRoleFirstFrame)}, {"last-frame", string(openapi.VideoInputRoleLastFrame)},
+	} {
+		if path := str(fs, f.flag); path != "" {
+			if err := add(f.role, path); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if refs, _ := fs.Lookup("reference").Value.(*listFlag); refs != nil {
+		for _, path := range *refs {
+			if err := add("", path); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	images, _ := fs.Lookup("image").Value.(*listFlag)
+	if images == nil {
+		return out, nil
 	}
 
 	roles := []string{
-		string(openapi.FirstFrame), string(openapi.LastFrame), string(openapi.ReferenceImage),
+		string(openapi.VideoInputRoleFirstFrame), string(openapi.VideoInputRoleLastFrame),
+		string(openapi.VideoInputRoleReferenceImage),
 	}
-	out := make([]openapi.VideoImageInput, 0, len(*given))
 
-	for _, v := range *given {
+	for _, v := range *images {
 		role, path, named := strings.Cut(v, "=")
 		if !named || !slices.Contains(roles, role) {
 			role, path = "", v
 		}
 
-		if role == "" && len(*given) > 1 {
+		if role == "" && len(*images) > 1 {
 			return nil, fmt.Errorf("%w: with several images, each names its role: --image %s=%s", ErrUsage,
-				openapi.FirstFrame, v)
+				openapi.VideoInputRoleFirstFrame, v)
 		}
 
 		if role == "" {
-			role = string(openapi.FirstFrame)
+			role = string(openapi.VideoInputRoleFirstFrame)
 		}
 
-		data, err := os.ReadFile(path) //nolint:gosec // the caller names the image it wants sent
-		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", path, err)
+		if err := add(role, path); err != nil {
+			return nil, err
 		}
-
-		mime := http.DetectContentType(data)
-		out = append(out, openapi.VideoImageInput{Data: data, MimeType: &mime, Role: openapi.VideoImageRole(role)})
 	}
 
 	return out, nil
+}
+
+// mediaTypeOf is what a file's bytes say it is, else its extension, since a MOV is not sniffed.
+func mediaTypeOf(path string, data []byte) string {
+	kind := http.DetectContentType(data)
+	if kind == "application/octet-stream" || strings.HasPrefix(kind, "text/") {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".mov":
+			kind = "video/quicktime"
+		case ".mp4":
+			kind = "video/mp4"
+		case ".wav":
+			kind = "audio/wav"
+		case ".mp3":
+			kind = "audio/mpeg"
+		}
+	}
+
+	return strings.TrimSpace(strings.Split(kind, ";")[0])
 }
 
 func videoGenerate(ctx context.Context, e *env, fs *flag.FlagSet) error {
@@ -89,12 +156,22 @@ func videoGenerate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
-	images, err := videoImages(fs)
+	inputs, err := videoInputs(fs)
 	if err != nil {
 		return err
 	}
 
 	body := openapi.VideoGenerationRequest{Prompt: strings.Join(fs.Args(), " "), Audio: audio}
+
+	if m := str(fs, "mode"); m != "" {
+		mode := openapi.VideoMode(m)
+		body.Mode = &mode
+	}
+
+	if boolean(fs, "draft") {
+		draft := true
+		body.Draft = &draft
+	}
 
 	if v := str(fs, "seed"); v != "" {
 		seed, err := strconv.ParseInt(v, 10, 64)
@@ -124,8 +201,8 @@ func videoGenerate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		body.Provider = &provider
 	}
 
-	if len(images) > 0 {
-		body.Images = &images
+	if len(inputs) > 0 {
+		body.Inputs = &inputs
 	}
 
 	resp, err := e.api.GenerateVideoWithResponse(ctx, body)
@@ -138,6 +215,36 @@ func videoGenerate(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	return e.followVideo(ctx, fs, resp.JSON201)
+}
+
+func videoFinal(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	resp, err := e.api.MakeVideoFinalWithResponse(ctx, fs.Arg(0), openapi.MakeVideoFinalJSONRequestBody{
+		Resolution: openapi.VideoResolution(str(fs, "resolution")),
+	})
+	if err != nil {
+		return fmt.Errorf("asking for the final: %w", err)
+	}
+
+	if resp.JSON201 == nil {
+		return apiError("asking for the final", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return e.followVideo(ctx, fs, resp.JSON201)
+}
+
+func videoCancel(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	resp, err := e.api.CancelVideoGenerationWithResponse(ctx, fs.Arg(0))
+	if err != nil {
+		return fmt.Errorf("canceling video %s: %w", fs.Arg(0), err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("canceling video "+fs.Arg(0), resp.StatusCode(), resp.JSONDefault)
+	}
+
+	g := resp.JSON200
+
+	return e.print(fs, g, func() { e.printVideoGeneration(g) })
 }
 
 func videoGet(ctx context.Context, e *env, fs *flag.FlagSet) error {
@@ -433,6 +540,20 @@ func videoCommands() []command {
 			name: "video generate", args: "<prompt>", min: 1, max: -1, long: true,
 			summary: "ask a provider for a video made from a prompt; with --wait or --out, save it once done",
 			flags:   videoGenerateFlags, run: videoGenerate,
+		},
+		{
+			name: "video final", args: "<draft id>", min: 1, max: 1, long: true,
+			summary: "make a final from a draft that succeeded in the last 14 days; with --wait or --out, save it",
+			flags: func(fs *flag.FlagSet) {
+				fs.String("resolution", "1080p", "1080p or 4k")
+				videoWaitFlags(fs)
+			},
+			run: videoFinal,
+		},
+		{
+			name: "video cancel", args: "<id>", min: 1, max: 1,
+			summary: "cancel a video whose task is still queued at the provider (owner)",
+			flags:   jsonFlag, run: videoCancel,
 		},
 		{
 			name: "video get", args: "<id>", min: 1, max: 1, long: true,

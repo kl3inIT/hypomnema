@@ -199,10 +199,18 @@ Routines, Inbox workflows, and media/meeting pipelines.
   (`request_hash`). When a job ends, `OnDone` wakes the asking chat with one line (`orchestration.WakeChat`); a done
   video's line carries `MEDIA:generated-videos/<id>/video.mp4`, which the Channels send for the Bot that asked
   (`channels.Videos`), within the same 30 MB envelope as a folder's file. The web chat does not resolve that
-  reference. A capability table per model (`capabilities.go`) refuses, before Ark is asked, a resolution,
-  duration, sound, seed or first frame the model does not take; a model it does not know (an `ep-…` id) takes
-  everything and has no price. The seed asked is kept in `params`, beside the `seed` column Ark answers. The
-  Studio's "Make a video" form reads the table from `GET /gateway/video` and estimates tokens as width × height ×
-  24 × seconds / 1024.
+  reference. A request has one mode (`text`, `first_frame`, `first_last_frame`, `references`), whose input roles
+  are the only ones it takes. A capability table per model family (`capabilities.go`) refuses, before Ark is
+  asked and with a `SEEDANCE_*` reason, a mode, resolution, ratio, duration, sound, seed, draft or reference count
+  the model does not take, and every request Ark answers 400 (a frame mixed with references, a fixed ratio with a
+  frame on 2.5, a duration under 4); an `ep-…` endpoint takes the row of the model Ark names on its tasks
+  (`ark_model`), and before that everything, without a price. Frames go to Ark inline as `data:` URLs; reference
+  files go as `<public URL>/api/v1/video/media/<token>`, a read-only route with no sign-in whose random token is
+  kept only as a SHA-256 in `video_generation_media` and expires when the job ends (no public URL: references are
+  refused). Every input is kept at `generated-videos/<id>/inputs/<n>`, so "Make again" restores the files. A 2.5
+  draft (480p, `draft: true`) is made final within 14 days by `POST …/{id}/final`, which sends Ark the draft's
+  task id (`draft_task`) on the draft's key; `POST …/{id}/cancel` deletes a task while Ark still queues it. The
+  seed asked is kept in `params`, beside the `seed` column Ark answers. The Studio's "Make a video" form reads the
+  table from `GET /gateway/video` and estimates tokens as width × height × 24 × seconds / 1024.
 - **Muse (`internal/controlplane/muse`).** Drives `muse.ai` accounts inside control-plane-owned browser contexts
   (`browser`) with its own `muse.db` and media directory, isolated from agent browser sessions.

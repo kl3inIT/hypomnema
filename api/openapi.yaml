@@ -6184,6 +6184,62 @@ paths:
             video/mp4:
               schema: { type: string, format: binary }
         default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/final:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    post:
+      operationId: MakeVideoFinal
+      summary: Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+      description: >-
+        A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the
+        resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a
+        draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VideoFinalRequest" }
+      responses:
+        "201":
+          description: The final, queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoGeneration" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+    post:
+      operationId: CancelVideoGeneration
+      summary: Cancel a generation whose task is still queued at the provider
+      description: >-
+        Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as
+        canceled.
+      responses:
+        "200":
+          description: The generation, failed as canceled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VideoGeneration" }
+        default: { $ref: "#/components/responses/Error" }
+  /video/generations/{generation_id}/inputs/{position}:
+    parameters:
+      - $ref: "#/components/parameters/GenerationID"
+      - name: position
+        in: path
+        required: true
+        schema: { type: integer, minimum: 0, maximum: 49 }
+    get:
+      operationId: ReadVideoGenerationInput
+      summary: An input a generation was asked with, by its place among its inputs, for "Make again"
+      description: 404 when the generation was asked before its inputs were kept.
+      responses:
+        "200":
+          description: The file, in its own media type.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
   /video/generations/{generation_id}/thumbnail.jpg:
     parameters:
       - $ref: "#/components/parameters/GenerationID"
@@ -9540,10 +9596,11 @@ components:
     VideoModelCapabilities:
       type: object
       description: >-
-        What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model
-        the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
-      required: [name, known, resolutions, ratios, frame_ratios, min_duration, max_duration, audio, seed, first_frame,
-        prices]
+        What the model takes (issues #2505, row 2, and #2570, row 1): a request for anything else is refused with
+        the reason. A model the table does not know, an Ark endpoint id before Ark named the model behind it, takes
+        every input the API takes and has no price.
+      required: [name, known, resolutions, ratios, frame_ratios, min_duration, max_duration, auto_duration, audio,
+        seed, modes, references, draft, final_resolutions, prices]
       properties:
         name: { type: string, description: "The model's name for people, such as Seedance 2.5; the model when unknown." }
         known: { type: boolean }
@@ -9561,15 +9618,43 @@ components:
           items: { $ref: "#/components/schemas/VideoRatio" }
         min_duration: { type: integer }
         max_duration: { type: integer }
+        auto_duration: { type: boolean, description: "Whether it takes duration -1: a length it picks." }
         audio: { type: boolean, description: Whether it makes a sound track. }
         seed: { type: boolean, description: Whether it takes a seed. }
-        first_frame: { type: boolean, description: Whether it starts from an image. }
+        modes:
+          type: array
+          description: The modes it takes.
+          items: { $ref: "#/components/schemas/VideoMode" }
+        references: { $ref: "#/components/schemas/VideoReferenceLimits" }
+        draft: { type: boolean, description: Whether it makes a 480p draft a final is made from. }
+        final_resolutions:
+          type: array
+          description: The resolutions a final is made at from its draft; empty when it makes no draft.
+          items: { $ref: "#/components/schemas/VideoResolution" }
         prices:
           type: array
           description: >-
             Dollars a million output tokens cost at each resolution, where the price is known; a second of video is
             width × height × 24 / 1024 tokens.
           items: { $ref: "#/components/schemas/VideoPrice" }
+    VideoReferenceLimits:
+      type: object
+      description: What it takes in the references mode.
+      required: [images, videos, audios, longest_seconds, audio_alone]
+      properties:
+        images: { type: integer }
+        videos: { type: integer }
+        audios: { type: integer }
+        longest_seconds:
+          type: integer
+          description: The longest clip, and the most seconds of video, and of sound, of one request; a clip is at least 2.
+        audio_alone: { type: boolean, description: Whether sound alone is a reference, without an image or a video. }
+    VideoMode:
+      type: string
+      enum: [text, first_frame, first_last_frame, references]
+      description: >-
+        What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos
+        and sound. The modes exclude each other.
     VideoPrice:
       type: object
       required: [resolution, usd_per_million_tokens]
@@ -9619,20 +9704,43 @@ components:
     VideoImageRole:
       type: string
       enum: [first_frame, last_frame, reference_image]
-      description: >-
-        first_frame and last_frame start and end the video on the image; reference_image is a look the video
-        follows, and is not mixed with frames.
+      description: The roles of `images`, which `inputs` replaced.
     VideoImageInput:
       type: object
       additionalProperties: false
       required: [data, role]
       properties:
-        data: { type: string, format: byte, description: "The image's bytes, base64, at most 10 MB." }
+        data: { type: string, format: byte, description: "The image's bytes, base64, at most 20 MB." }
         mime_type: { type: string, maxLength: 100, description: Read from the bytes when left out. }
         role: { $ref: "#/components/schemas/VideoImageRole" }
+    VideoInputRole:
+      type: string
+      enum: [first_frame, last_frame, reference_image, reference_video, reference_audio]
+      description: >-
+        first_frame and last_frame start and end the video on the image, sent inline; reference_image,
+        reference_video and reference_audio are what the video follows, sent as addresses the provider fetches
+        from the control plane's public address, and are not mixed with frames.
+    VideoInput:
+      type: object
+      additionalProperties: false
+      required: [data, role]
+      properties:
+        data:
+          type: string
+          format: byte
+          description: >-
+            The file's bytes, base64: a PNG, JPEG or WebP image of at most 20 MB, an MP4 or MOV video of at most 200
+            MB, a WAV or MP3 sound of at most 15 MB; 256 MB for all inputs together.
+        mime_type: { type: string, maxLength: 100, description: Read from the bytes when left out. }
+        role: { $ref: "#/components/schemas/VideoInputRole" }
+        seconds:
+          type: number
+          format: double
+          minimum: 0
+          description: A video's or a sound's length, checked against the model's limits; Ark checks it when left out.
     VideoResolution:
       type: string
-      enum: [480p, 720p, 1080p]
+      enum: [480p, 720p, 1080p, 4k]
     VideoRatio:
       type: string
       enum: ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", adaptive]
@@ -9643,11 +9751,14 @@ components:
       properties:
         prompt: { type: string, minLength: 1, maxLength: 4000 }
         provider: { $ref: "#/components/schemas/VideoProvider" }
+        mode:
+          $ref: "#/components/schemas/VideoMode"
+          description: What the video starts from; read from the inputs' roles when left out.
         duration:
           type: integer
-          minimum: 2
-          maximum: 12
-          description: The seconds asked for; the model's default when left out.
+          minimum: -1
+          maximum: 30
+          description: The seconds asked for, in the model's range; -1 lets the model choose; its default when left out.
         resolution: { $ref: "#/components/schemas/VideoResolution" }
         ratio: { $ref: "#/components/schemas/VideoRatio" }
         audio: { type: boolean, description: Whether it has a sound track; the model's default when left out. }
@@ -9657,21 +9768,37 @@ components:
           minimum: 0
           maximum: 2147483647
           description: The same seed and request make the same video; a random one when left out.
+        draft: { type: boolean, description: "Make a 480p draft, which a final is made from (Seedance 2.5)." }
+        inputs:
+          type: array
+          maxItems: 50
+          description: The files the video is made from, in their order, each with its role in the mode.
+          items: { $ref: "#/components/schemas/VideoInput" }
         images:
           type: array
           maxItems: 9
+          deprecated: true
+          description: The images of a client before `inputs`, taken as inputs after them.
           items: { $ref: "#/components/schemas/VideoImageInput" }
-    VideoGenerationImage:
+    VideoFinalRequest:
       type: object
-      required: [role, mime_type, bytes]
+      additionalProperties: false
+      required: [resolution]
       properties:
-        role: { $ref: "#/components/schemas/VideoImageRole" }
+        resolution: { $ref: "#/components/schemas/VideoResolution" }
+    VideoGenerationInput:
+      type: object
+      required: [role, mime_type, bytes, kept]
+      properties:
+        role: { $ref: "#/components/schemas/VideoInputRole" }
         mime_type: { type: string }
         bytes: { type: integer }
+        seconds: { type: number, format: double }
+        kept: { type: boolean, description: "Whether its file is kept, read at .../inputs/{position}." }
     VideoGeneration:
       type: object
-      required: [id, state, provider, model, prompt, images, task_id, requested_by, poll_failures, expires_at,
-        completion_tokens, file_bytes, thumbnail, created_at, updated_at]
+      required: [id, state, provider, model, prompt, mode, draft, inputs, task_id, requested_by, poll_failures,
+        expires_at, completion_tokens, file_bytes, thumbnail, created_at, updated_at]
       properties:
         id: { type: string }
         state:
@@ -9684,10 +9811,14 @@ components:
         resolution: { type: string, description: The resolution asked for. }
         ratio: { type: string, description: The ratio asked for. }
         audio: { type: boolean }
-        images:
+        mode: { $ref: "#/components/schemas/VideoMode" }
+        draft: { type: boolean, description: Whether it is a draft a final is made from. }
+        draft_of: { type: string, description: The draft this final was made from. }
+        ark_model: { type: string, description: The model the provider named on the task. }
+        inputs:
           type: array
-          description: The reference images sent, without their bytes.
-          items: { $ref: "#/components/schemas/VideoGenerationImage" }
+          description: The inputs sent, in their order, without their bytes.
+          items: { $ref: "#/components/schemas/VideoGenerationInput" }
         task_id: { type: string, description: The provider's task. }
         requested_by: { type: string, description: The owner, or the Bot that asked. }
         chat_id: { type: string, description: The chat that asked. }

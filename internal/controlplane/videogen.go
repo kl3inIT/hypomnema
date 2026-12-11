@@ -26,7 +26,8 @@ func openVideoGen(
 	svc, err := videogen.New(videogen.Config{
 		DB: pool.WriteDB(), Dir: filepath.Join(filepath.Dir(cfg.Database.Path), "generated-videos"),
 		Keys: videoKeys(secrets, logger), Settings: gateway.VideoSettings,
-		Ledger: modelgateway.VideoLedger{Gateway: gateway, Chats: chats}, Tools: tools, Logger: logger,
+		PublicURL: cfg.PublicURL,
+		Ledger:    modelgateway.VideoLedger{Gateway: gateway, Chats: chats}, Tools: tools, Logger: logger,
 		OnDone: wakeVideoChat(wake, logger),
 	})
 	if err != nil {
