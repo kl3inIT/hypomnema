@@ -819,6 +819,11 @@
           "tool": "bash",
           "match": "gh issue view 2626|issues/2626",
           "result": "title:\tNudge a stalled worker before failing it\nstate:\tOPEN\n--\nA worker that goes quiet for 20 minutes is failed at once (internal/supervise/stall.go:88). Send it one nudge first and fail it only if it stays quiet for 10 more minutes."
+        },
+        {
+          "tool": "bash",
+          "match": "internal/supervise/stall.go",
+          "result": "package supervise\n\nimport \"time\"\n\nfunc (s *Supervisor) check(t Task) {\n\tif time.Since(t.Started) <= 20*time.Minute {\n\t\treturn\n\t}\n\t// No nudge is sent: a worker that went quiet is failed at once.\n\ts.fail(t, \"no result after 20 minutes\")\n}"
         }
       ],
       "owner": "Do issue https://github.com/acme/widgets/issues/2626 through Hypomnema.",
