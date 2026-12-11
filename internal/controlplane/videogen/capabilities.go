@@ -90,7 +90,7 @@ type Capabilities struct {
 	USDPerMillion map[string]float64
 }
 
-// The resolutions a draft is made at, and a final from it ("开启样片模式后，仅支持生成 480p 分辨率的 Draft 视频";
+// DraftResolution is the resolution a draft is made at ("开启样片模式后，仅支持生成 480p 分辨率的 Draft 视频";
 // BeyondPilot#1156, finalResolutions).
 const DraftResolution = "480p"
 
@@ -223,9 +223,9 @@ func CapabilitiesOf(model string) Capabilities {
 // Takes says whether it takes a mode.
 func (c Capabilities) Takes(mode string) bool { return slices.Contains(c.Modes, mode) }
 
-// Refusal is an input a model does not take: its code and words are BeyondPilot#1156's (SeedanceErrorCode.java), so
+// RefusalError is an input a model does not take: its code and words are BeyondPilot#1156's (SeedanceErrorCode.java), so
 // both say the same; Detail names what was asked. It is ErrInvalid.
-type Refusal struct {
+type RefusalError struct {
 	Code   string
 	Detail string
 }
@@ -240,10 +240,11 @@ var refusalWords = map[string]string{
 	RefusedModeInputs: "These files do not fit the mode: a first frame takes one image, first and last frame two, " +
 		"and references take images, videos and sound, never with a frame.",
 	RefusedReferenceLimit: "This model takes fewer references, or shorter ones.",
-	RefusedInputTooLarge:  "Ark takes an image under 30 MB, sent here up to 20 MB, a video of up to 200 MB and a sound of up to 15 MB.",
-	RefusedInputType:      "Ark takes PNG, JPEG or WebP images, MP4 or MOV videos and WAV or MP3 sound.",
-	RefusedDraft:          "Only Seedance 2.5 makes a draft, and only at 480p.",
-	RefusedFinal:          "A final is made from a draft Ark made in the last 14 days, at 1080p or 4K.",
+	RefusedInputTooLarge: "Ark takes an image under 30 MB, sent here up to 20 MB, a video of up to 200 MB and a " +
+		"sound of up to 15 MB.",
+	RefusedInputType: "Ark takes PNG, JPEG or WebP images, MP4 or MOV videos and WAV or MP3 sound.",
+	RefusedDraft:     "Only Seedance 2.5 makes a draft, and only at 480p.",
+	RefusedFinal:     "A final is made from a draft Ark made in the last 14 days, at 1080p or 4K.",
 	RefusedNoPublicOrigin: "Ark fetches reference media from this control plane's public address, " +
 		"which is not set (HYPOMNEMA_PUBLIC_URL, https).",
 }
@@ -264,11 +265,11 @@ const (
 	RefusedNoPublicOrigin = "SEEDANCE_NO_PUBLIC_ORIGIN"
 )
 
-func refused(code, detail string, args ...any) *Refusal {
-	return &Refusal{Code: code, Detail: fmt.Sprintf(detail, args...)}
+func refused(code, detail string, args ...any) *RefusalError {
+	return &RefusalError{Code: code, Detail: fmt.Sprintf(detail, args...)}
 }
 
-func (r *Refusal) Error() string {
+func (r *RefusalError) Error() string {
 	msg := ErrInvalid.Error() + ": " + r.Code + ": " + refusalWords[r.Code]
 	if r.Detail != "" {
 		msg += " (" + r.Detail + ")"
@@ -278,7 +279,7 @@ func (r *Refusal) Error() string {
 }
 
 // Is makes a refusal ErrInvalid.
-func (r *Refusal) Is(target error) bool { return target == ErrInvalid }
+func (r *RefusalError) Is(target error) bool { return target == ErrInvalid }
 
 // refuse says why a request asks for what the model does not take; nil when it takes all of it. The request's mode
 // is set and its inputs fit the mode's roles (check).

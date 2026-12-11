@@ -3841,7 +3841,7 @@ export const makeVideoFinal = <ThrowOnError extends boolean = true>(options: Opt
 /**
  * Cancel a generation whose task is still queued at the provider
  *
- * Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+ * Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as canceled.
  */
 export const cancelVideoGeneration = <ThrowOnError extends boolean = true>(options: Options<CancelVideoGenerationData, ThrowOnError>): RequestResult<CancelVideoGenerationResponses, CancelVideoGenerationErrors, ThrowOnError> => (options.client ?? client).post<CancelVideoGenerationResponses, CancelVideoGenerationErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

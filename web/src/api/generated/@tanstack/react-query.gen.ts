@@ -6399,7 +6399,7 @@ export const makeVideoFinalMutation = (options?: Partial<Options<MakeVideoFinalD
 /**
  * Cancel a generation whose task is still queued at the provider
  *
- * Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+ * Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as canceled.
  */
 export const cancelVideoGenerationMutation = (options?: Partial<Options<CancelVideoGenerationData>>): UseMutationOptions<CancelVideoGenerationResponse, CancelVideoGenerationError, Options<CancelVideoGenerationData>> => {
   const mutationOptions: UseMutationOptions<CancelVideoGenerationResponse, CancelVideoGenerationError, Options<CancelVideoGenerationData>> = {

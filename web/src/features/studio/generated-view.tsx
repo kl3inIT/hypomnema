@@ -40,7 +40,7 @@ import {
 // being generated and reads again; one that failed says why in plain words (issue #2505, row 6). "Make again" opens
 // the form with its settings and files (row 5; issue #2570, row 7), as LobeChat's "reuse settings" and Replicate's
 // "Tweak it" do; the video made then shows in the Studio. A draft that succeeded offers "Make final" at the
-// resolutions its model makes a final at, and one still queued at the provider can be cancelled (issue #2570, row 4),
+// resolutions its model makes a final at, and one still queued at the provider can be canceled (issue #2570, row 4),
 // as BeyondPilot#1156's job panel does.
 export function GeneratedView({ id }: { id: string }) {
   const read = useGeneration(id)

@@ -152,7 +152,7 @@ var (
 	ErrNotReady = errors.New("the video is not done")
 	// ErrRunning is a cancel of a task Ark runs already: it deletes one only while queued (probe row 18, 409
 	// InvalidAction.RunningTaskDeletion).
-	ErrRunning = errors.New("the video is being made and can no longer be cancelled")
+	ErrRunning = errors.New("the video is being made and can no longer be canceled")
 )
 
 // Settings are what the owner set for the video providers.

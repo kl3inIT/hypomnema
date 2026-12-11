@@ -56,7 +56,7 @@ func refusedAs(t *testing.T, w *world, req videogen.Request, code string) {
 	_, err := w.svc.Generate(t.Context(), req)
 	require.ErrorIs(t, err, videogen.ErrInvalid)
 
-	var r *videogen.Refusal
+	var r *videogen.RefusalError
 	require.ErrorAs(t, err, &r, err.Error())
 	assert.Equal(t, code, r.Code, err.Error())
 	assert.Empty(t, w.ark.creates, "Ark is not asked")
@@ -88,8 +88,11 @@ func modelWorld(t *testing.T, model string) *world {
 func contentOf(body map[string]any) []map[string]any {
 	var out []map[string]any
 
-	for _, c := range body["content"].([]any)[1:] {
-		out = append(out, c.(map[string]any))
+	items, _ := body["content"].([]any)
+	for i, c := range items {
+		if m, ok := c.(map[string]any); ok && i > 0 {
+			out = append(out, m)
+		}
 	}
 
 	return out
@@ -101,7 +104,10 @@ func addressOf(t *testing.T, c map[string]any, kind string) string {
 	media, ok := c[kind].(map[string]any)
 	require.True(t, ok, "%v has no %s", c, kind)
 
-	return media["url"].(string)
+	url, ok := media["url"].(string)
+	require.True(t, ok, "%v has no url", media)
+
+	return url
 }
 
 // Scenario: issue #2570, the probe of 10 December 2026, row by row against Seedance 2.5 (BeyondPilot#1156,
@@ -221,9 +227,9 @@ func TestEveryProbeRow(t *testing.T) {
 	})
 
 	t.Run("30 reference images go as addresses, never inline", func(t *testing.T) {
-		refs := make([]videogen.Input, 30)
-		for i := range refs {
-			refs[i] = input(videogen.RoleReferenceImage, "image/png", strings.Repeat("x", i+1))
+		refs := make([]videogen.Input, 0, 30)
+		for i := range 30 {
+			refs = append(refs, input(videogen.RoleReferenceImage, "image/png", strings.Repeat("x", i+1)))
 		}
 
 		body := sent(t, modelWorld(t, seedance25), videogen.Request{Inputs: refs})
@@ -396,7 +402,7 @@ func TestArkFetchesAReferenceUntilTheJobEnds(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+videogen.MediaPath+"{token}", w.svc.ServeMedia)
 
-	fetch := func(path, rng string) *http.Response {
+	fetch := func(path, rng string) (int, string, http.Header) {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		if rng != "" {
 			req.Header.Set("Range", rng)
@@ -405,24 +411,29 @@ func TestArkFetchesAReferenceUntilTheJobEnds(t *testing.T) {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 
-		return rec.Result()
+		resp := rec.Result()
+		defer func() { _ = resp.Body.Close() }()
+		data, _ := io.ReadAll(resp.Body)
+
+		return resp.StatusCode, string(data), resp.Header
 	}
 
-	resp := fetch(videogen.MediaPath+token, "")
-	data, _ := io.ReadAll(resp.Body)
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "mp4", string(data))
-	assert.Equal(t, "video/mp4", resp.Header.Get("Content-Type"))
-	assert.Equal(t, "private, no-store", resp.Header.Get("Cache-Control"))
+	status, data, header := fetch(videogen.MediaPath+token, "")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Equal(t, "mp4", data)
+	assert.Equal(t, "video/mp4", header.Get("Content-Type"))
+	assert.Equal(t, "private, no-store", header.Get("Cache-Control"))
 
-	resp = fetch(videogen.MediaPath+token, "bytes=1-")
-	assert.Equal(t, http.StatusPartialContent, resp.StatusCode)
+	status, _, _ = fetch(videogen.MediaPath+token, "bytes=1-")
+	assert.Equal(t, http.StatusPartialContent, status)
 
-	assert.Equal(t, http.StatusNotFound, fetch(videogen.MediaPath+strings.Repeat("a", 52), "").StatusCode)
+	status, _, _ = fetch(videogen.MediaPath+strings.Repeat("a", 52), "")
+	assert.Equal(t, http.StatusNotFound, status)
 
 	w.ark.set("cgt-1", w.ark.succeeded("cgt-1"))
 	w.svc.Poll(t.Context())
-	assert.Equal(t, http.StatusNotFound, fetch(videogen.MediaPath+token, "").StatusCode, "the job ended")
+	status, _, _ = fetch(videogen.MediaPath+token, "")
+	assert.Equal(t, http.StatusNotFound, status, "the job ended")
 }
 
 // Scenario: issue #2570, row 7: a job keeps its inputs, so Make again reads back the mode and every file.
@@ -500,14 +511,14 @@ func TestADraftIsMadeFinal(t *testing.T) {
 }
 
 func refusal(err error, code string) bool {
-	var r *videogen.Refusal
+	var r *videogen.RefusalError
 
 	return errors.As(err, &r) && r.Code == code
 }
 
-// Scenario: issue #2570, row 4 and probe row 18: a queued draft is cancelled with Ark's DELETE and fails as
-// cancelled; a running task, which Ark will not delete (409), is ErrRunning.
-func TestAQueuedDraftIsCancelled(t *testing.T) {
+// Scenario: issue #2570, row 4 and probe row 18: a queued draft is canceled with Ark's DELETE and fails as
+// canceled; a running task, which Ark will not delete (409), is ErrRunning.
+func TestAQueuedDraftIsCanceled(t *testing.T) {
 	w := modelWorld(t, seedance25)
 	j, err := w.svc.Generate(t.Context(), videogen.Request{Prompt: "x", By: "owner", Draft: true})
 	require.NoError(t, err)
@@ -515,7 +526,7 @@ func TestAQueuedDraftIsCancelled(t *testing.T) {
 	got, err := w.svc.Cancel(t.Context(), j.ID, "owner")
 	require.NoError(t, err)
 	assert.Equal(t, videogen.Failed, got.State)
-	assert.Contains(t, got.Error, "cancelled")
+	assert.Contains(t, got.Error, "canceled")
 	assert.Equal(t, []string{"cgt-1"}, w.ark.deleted)
 
 	j, err = w.svc.Generate(t.Context(), videogen.Request{Prompt: "y", By: "owner", Draft: true})

@@ -412,7 +412,7 @@ test("the owner makes a video from first and last frames, and one from reference
 })
 
 // Scenario (issue #2570, row 4): the owner makes a 480p draft, sees it ready, and makes it final at 4K; the final
-// opens queued, and is cancelled while it waits.
+// opens queued, and is canceled while it waits.
 test("the owner makes a draft, makes it final at 4K, and cancels the final while queued", async ({
   page,
 }) => {
@@ -430,7 +430,7 @@ test("the owner makes a draft, makes it final at 4K, and cancels the final while
       draft_of: "vgen_new",
       resolution: final.asked?.resolution,
       ...(final.state === "failed"
-        ? { error: "cancelled by owner while it was queued", finished_at: at }
+        ? { error: "canceled by owner while it was queued", finished_at: at }
         : {}),
     }
 
@@ -477,6 +477,6 @@ test("the owner makes a draft, makes it final at 4K, and cancels the final while
   await shot(page, "draft-made-final")
 
   await page.getByRole("button", { name: "Cancel the video" }).click()
-  await expect(page.getByRole("alert")).toContainText("cancelled by owner while it was queued")
-  await shot(page, "final-cancelled")
+  await expect(page.getByRole("alert")).toContainText("canceled by owner while it was queued")
+  await shot(page, "final-canceled")
 })

@@ -6214,10 +6214,10 @@ paths:
       summary: Cancel a generation whose task is still queued at the provider
       description: >-
         Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as
-        cancelled.
+        canceled.
       responses:
         "200":
-          description: The generation, failed as cancelled.
+          description: The generation, failed as canceled.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VideoGeneration" }

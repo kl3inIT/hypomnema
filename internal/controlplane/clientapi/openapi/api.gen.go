@@ -18450,7 +18450,7 @@ type ClientInterface interface {
 
 	// CancelVideoGeneration Cancel a generation whose task is still queued at the provider
 	//
-	// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+	// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as canceled.
 	//
 	// Corresponds with POST /video/generations/{generation_id}/cancel (the `CancelVideoGeneration` operationId).
 	CancelVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -27991,7 +27991,7 @@ func (c *Client) GetVideoGeneration(ctx context.Context, generationId Generation
 
 // CancelVideoGeneration Cancel a generation whose task is still queued at the provider
 //
-// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as canceled.
 //
 // Corresponds with POST /video/generations/{generation_id}/cancel (the `CancelVideoGeneration` operationId).
 func (c *Client) CancelVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -51490,7 +51490,7 @@ type ClientWithResponsesInterface interface {
 
 	// CancelVideoGenerationWithResponse Cancel a generation whose task is still queued at the provider
 	//
-	// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+	// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as canceled.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -78432,7 +78432,7 @@ func (c *ClientWithResponses) GetVideoGenerationWithResponse(ctx context.Context
 
 // CancelVideoGenerationWithResponse Cancel a generation whose task is still queued at the provider
 //
-// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as canceled.
 //
 // Returns a wrapper object for the known response body format(s).
 //

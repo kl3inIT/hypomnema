@@ -268,7 +268,7 @@ func TestTheVideoCommands(t *testing.T) {
 }
 
 // Scenario: issue #2570: from the terminal, a draft from a first and a last frame, made final at 4k once it is done;
-// references, each file's role read from its kind, sent as addresses Ark fetches; and a queued draft cancelled.
+// references, each file's role read from its kind, sent as addresses Ark fetches; and a queued draft canceled.
 func TestTheVideoModeCommands(t *testing.T) {
 	t.Parallel()
 
@@ -363,9 +363,12 @@ func TestTheVideoModeCommands(t *testing.T) {
 	require.NoError(t, err)
 
 	var kinds []string
-	for _, c := range bodies[2]["content"].([]any)[1:] {
-		c := c.(map[string]any)
-		kinds = append(kinds, c["type"].(string)+" "+c["role"].(string))
+	items, _ := bodies[2]["content"].([]any)
+	for _, c := range items[1:] {
+		c, _ := c.(map[string]any)
+		kind, _ := c["type"].(string)
+		role, _ := c["role"].(string)
+		kinds = append(kinds, kind+" "+role)
 	}
 
 	assert.Equal(t, []string{

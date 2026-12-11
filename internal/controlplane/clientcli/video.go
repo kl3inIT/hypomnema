@@ -103,7 +103,10 @@ func videoInputs(fs *flag.FlagSet) ([]openapi.VideoInput, error) {
 		return out, nil
 	}
 
-	roles := []string{string(openapi.VideoInputRoleFirstFrame), string(openapi.VideoInputRoleLastFrame), string(openapi.VideoInputRoleReferenceImage)}
+	roles := []string{
+		string(openapi.VideoInputRoleFirstFrame), string(openapi.VideoInputRoleLastFrame),
+		string(openapi.VideoInputRoleReferenceImage),
+	}
 
 	for _, v := range *images {
 		role, path, named := strings.Cut(v, "=")
@@ -232,11 +235,11 @@ func videoFinal(ctx context.Context, e *env, fs *flag.FlagSet) error {
 func videoCancel(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	resp, err := e.api.CancelVideoGenerationWithResponse(ctx, fs.Arg(0))
 	if err != nil {
-		return fmt.Errorf("cancelling video %s: %w", fs.Arg(0), err)
+		return fmt.Errorf("canceling video %s: %w", fs.Arg(0), err)
 	}
 
 	if resp.JSON200 == nil {
-		return apiError("cancelling video "+fs.Arg(0), resp.StatusCode(), resp.JSONDefault)
+		return apiError("canceling video "+fs.Arg(0), resp.StatusCode(), resp.JSONDefault)
 	}
 
 	g := resp.JSON200

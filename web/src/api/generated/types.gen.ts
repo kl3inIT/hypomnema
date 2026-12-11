@@ -18255,7 +18255,7 @@ export type CancelVideoGenerationError = CancelVideoGenerationErrors[keyof Cance
 
 export type CancelVideoGenerationResponses = {
   /**
-   * The generation, failed as cancelled.
+   * The generation, failed as canceled.
    */
   200: VideoGeneration;
 };

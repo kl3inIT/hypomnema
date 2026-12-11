@@ -38,7 +38,7 @@ const inputsDir = "inputs"
 // reference cannot be given an address Ark reaches.
 func (s *Service) keepInputs(ctx context.Context, id string, inputs []Input) (map[int]string, error) {
 	if len(inputs) == 0 {
-		return nil, nil
+		return map[int]string{}, nil
 	}
 
 	if slices.ContainsFunc(inputs, func(in Input) bool { return reference(in.Role) }) &&
@@ -281,28 +281,43 @@ func (s *Service) Final(ctx context.Context, req FinalRequest) (Job, error) {
 	})
 }
 
+// copyFiles copies the draft's input files to the final's folder, both within the service's folder.
+func (s *Service) copyFiles(draft Job, id string) error {
+	root, err := os.OpenRoot(s.cfg.Dir)
+	if err != nil {
+		return fmt.Errorf("opening the videos' folder: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	dir := filepath.Join(id, inputsDir)
+	if err := root.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("making the inputs' folder: %w", err)
+	}
+
+	for i := range draft.Params.Inputs {
+		data, err := root.ReadFile(filepath.Join(draft.ID, inputsDir, strconv.Itoa(i)))
+		if err == nil {
+			err = root.WriteFile(filepath.Join(dir, strconv.Itoa(i)), data, 0o600)
+		}
+
+		if err != nil {
+			return fmt.Errorf("copying the draft's input %d: %w", i+1, err)
+		}
+	}
+
+	return nil
+}
+
 // copyInputs gives a final the draft's input files, for Make again, and opens the draft's addresses again while the
 // final is made, since Ark may fetch its media again (BeyondPilot#1156, design decision 5, inferred there too).
 func (s *Service) copyInputs(ctx context.Context, draft Job) (string, error) {
 	id := platform.NewID("vgen")
 
 	if draft.Params.Kept {
-		dir := filepath.Join(s.cfg.Dir, id, inputsDir)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return "", fmt.Errorf("making the inputs' folder: %w", err)
-		}
+		if err := s.copyFiles(draft, id); err != nil {
+			s.dropInputs(ctx, id)
 
-		for i := range draft.Params.Inputs {
-			data, err := os.ReadFile(filepath.Join(s.cfg.Dir, draft.ID, inputsDir, strconv.Itoa(i))) //nolint:gosec // the service's own folder
-			if err == nil {
-				err = os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), data, 0o600)
-			}
-
-			if err != nil {
-				s.dropInputs(ctx, id)
-
-				return "", fmt.Errorf("copying the draft's input %d: %w", i+1, err)
-			}
+			return "", err
 		}
 	}
 
@@ -357,7 +372,7 @@ func (s *Service) Cancel(ctx context.Context, id, by string) (Job, error) {
 		return Job{}, fmt.Errorf("reading generated video %s: %w", id, err)
 	}
 
-	s.fail(ctx, row, "cancelled by "+by+" while it was queued", 0, row.Model)
+	s.fail(ctx, row, "canceled by "+by+" while it was queued", 0, row.Model)
 
 	return s.Get(ctx, id)
 }

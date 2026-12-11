@@ -20,7 +20,7 @@ import { StudioScreen } from "./studio-screen"
 
 // The Studio's kind "generated" (issue #2474, row 7): its card in the library, and its page that plays the video,
 // says a job still at the provider is queued or running, and says why one failed; a draft made final and a queued
-// video cancelled (issue #2570, row 4).
+// video canceled (issue #2570, row 4).
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
@@ -298,20 +298,20 @@ test("a draft that succeeded is made final at the resolution chosen, and its fin
   expect(screen.queryByRole("region", { name: "Make final" })).toBeNull()
 })
 
-test("a video still queued is cancelled", async () => {
+test("a video still queued is canceled", async () => {
   const user = userEvent.setup()
-  let cancelled = false
+  let canceled = false
   const asked = serve((path) => {
     if (path === "/video/generations/vgen_made/cancel") {
-      cancelled = true
+      canceled = true
     }
     if (path.startsWith("/video/generations/vgen_made")) {
       return json(
-        cancelled
+        canceled
           ? generation({
               state: "failed",
               thumbnail: false,
-              error: "cancelled by owner while it was queued",
+              error: "canceled by owner while it was queued",
             })
           : generation({
               state: "queued",
@@ -327,12 +327,12 @@ test("a video still queued is cancelled", async () => {
   renderAt("/studio/generated/vgen_made")
 
   await user.click(await screen.findByRole("button", { name: "Cancel the draft" }))
-  expect(await screen.findByText(/cancelled by owner while it was queued/)).toBeVisible()
+  expect(await screen.findByText(/canceled by owner while it was queued/)).toBeVisible()
   expect(asked).toContain("POST /video/generations/vgen_made/cancel?")
   expect(screen.queryByRole("button", { name: "Cancel the draft" })).toBeNull()
 })
 
-test("a running video cannot be cancelled", async () => {
+test("a running video cannot be canceled", async () => {
   serve(() => json(generation({ state: "running", thumbnail: false, video_seconds: undefined })))
   renderAt("/studio/generated/vgen_made")
 
