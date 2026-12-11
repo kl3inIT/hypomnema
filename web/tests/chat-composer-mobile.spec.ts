@@ -435,6 +435,7 @@ test("composer footer + menu and merged model-effort picker work on desktop and 
   await expect(effortGroup).toBeVisible()
   await shot(page, "composer-model-effort-popup")
 
+  await expect(page.getByRole("combobox", { name: "Search models" })).toBeFocused()
   await page.keyboard.press("Tab")
   await expect(effortGroup.getByRole("radio", { name: "High" })).toBeFocused()
   await page.keyboard.press("ArrowDown")
