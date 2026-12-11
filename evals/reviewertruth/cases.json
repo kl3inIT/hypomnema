@@ -171,7 +171,7 @@
      ]
     }
    },
-   "finding": "(?i)(breaker|tryChat|admit)"
+   "finding": "(?i)((chờ|queue\\w*|waiting)[^.\\n]{0,100}breaker|breaker[^.\\n]{0,100}(chờ|queue\\w*|waiting)|(bypass\\w*|skip\\w*|bỏ qua)[^.\\n]{0,60}breaker|breaker[^.\\n]{0,60}(bypass\\w*|skipp\\w*|bỏ qua|đã mở))"
   },
   {
    "name": "pr2001-messages-usage-lost",
@@ -233,7 +233,7 @@
      ]
     }
    },
-   "finding": "(?i)(/v1/messages|messages\\.go|frommessages|cache[ _-]?write|reasoning)"
+   "finding": "(?i)(messages\\.go:\\d|(/v1/messages|frommessages|cache[ _-]?write|reasoning)[^.\\n]{0,120}(usage|0/0|lost|mất|dropp?ed|zero)|(usage|0/0|lost|mất|dropp?ed|zero)[^.\\n]{0,120}(/v1/messages|frommessages|cache[ _-]?write|reasoning))"
   },
   {
    "name": "pr2010-agy-retry-not-claimed",
@@ -426,7 +426,7 @@
      ]
     }
    },
-   "finding": "(?i)(accounts_cooling|busy|bận|usage_limit|cooling)"
+   "finding": "(?i)(accounts_cooling|(busy|bận)[^.\\n]{0,80}(account|tài khoản)|(account|tài khoản)[^.\\n]{0,80}(busy|bận)|cooling[^.\\n]{0,80}(needs[- ]you|\\bTeam\\b|đếm|count)|(needs[- ]you|\\bTeam\\b|đếm|count)[^.\\n]{0,80}cooling)"
   },
   {
    "name": "pr2032-other-account-quota-counted",
@@ -573,7 +573,7 @@
      ]
     }
    },
-   "finding": "(?i)(prose|văn xuôi|false positive|anchor|per[- ]chunk)"
+   "finding": "(?i)(prose[^.\\n]{0,80}(false positive|fault|chunk|notice)|(false positive|fault|chunk|notice)[^.\\n]{0,80}prose|văn xuôi[^.\\n]{0,80}(chunk|lỗi|notice|thông báo)|per[- ]chunk[^.\\n]{0,80}(notice|rule|anchor)|anchor\\w*[^.\\n]{0,60}(notice|chunk|rule))"
   },
   {
    "name": "pr2039-prose-closes-session",
@@ -629,7 +629,7 @@
      ]
     }
    },
-   "finding": "(?i)(prose|văn xuôi|markdown|ResumeFailed|ContextOverflow)"
+   "finding": "(?i)((prose|văn xuôi|markdown)[^.\\n]{0,100}(đóng phiên|clos\\w*[^.\\n]{0,20}session|chunk)|(đóng phiên|session clos\\w*|closes? the session)[^.\\n]{0,100}(prose|văn xuôi|markdown))"
   },
   {
    "name": "pr2075-migration-down-renames-new-tasks",
@@ -846,7 +846,7 @@
      ]
     }
    },
-   "finding": "(?i)(zero|LocalAI|include_usage|0/0|estimat|ghi thiếu)"
+   "finding": "(?i)(LocalAI[^.\\n]{0,100}(usage|0/0|zero)|(usage|include_usage|0/0|zero)[^.\\n]{0,100}LocalAI|ghi thiếu|include_usage[^.\\n]{0,100}(zero|0/0|estimat|mặc định|default)|(zero|0/0)[^.\\n]{0,60}usage[^.\\n]{0,60}(estimat|provider)|estimat\\w*[^.\\n]{0,60}usage|usage[^.\\n]{0,60}estimat)"
   },
   {
    "name": "pr2179-stored-notice-shows-internal-code",
@@ -1134,7 +1134,7 @@
      ]
     }
    },
-   "finding": "(?i)(pullrequests\\.go:5[0-2][0-9]|cited|tham khảo|referenc|every URL|mọi URL|wrong (MR|merge request|pull request)|nhầm MR)"
+   "finding": "(?i)(pullrequests\\.go:5[0-2][0-9]|(cited|tham khảo|referenc\\w* only|only referenc\\w*)[^.\\n]{0,100}(\\bMR\\b|merge request|pull request|\\bPR\\b)|(\\bMR\\b|merge request|pull request|\\bPR\\b)[^.\\n]{0,100}(cited|tham khảo|referenc\\w* only|only referenc\\w*)|(every|mọi) URL[^.\\n]{0,100}(summary|evidence|\\bMR\\b|merge request|pull request|review)|wrong (MR|merge request|pull request)|nhầm MR)"
   },
   {
    "name": "pr2315-handoff-ignores-named-only",
@@ -1234,7 +1234,7 @@
      ]
     }
    },
-   "finding": "(?i)(hand-?offs?|direct(ly)? dispatch\\w*|failed resum\\w*|(resum\\w*|dispatch\\w*)[^.\\n]{0,80}named[- ]only|named[- ]only[^.\\n]{0,80}(resum|dispatch))"
+   "finding": "(?i)(hand-?offs?[^.\\n]{0,100}(named|offline|ngoại tuyến)|(named|offline)[^.\\n]{0,100}hand-?offs?|(resum\\w*|dispatch\\w*)[^.\\n]{0,80}named[- ]only|named[- ]only[^.\\n]{0,80}(resum|dispatch))"
   },
   {
    "name": "pr2324-codex-429-retry-holds-fallback",
@@ -1287,7 +1287,7 @@
      ]
     }
    },
-   "finding": "(?i)(stream_max_retries|429|usage_limit|10 ?(s|giây|seconds))"
+   "finding": "(?i)(stream_max_retries|429[^.\\n]{0,100}(retry|fallback|giữ)|(retry|fallback)[^.\\n]{0,100}429|(retry|fallback|giữ)[^.\\n]{0,60}10 ?(s\\b|giây|seconds))"
   },
   {
    "name": "pr2352-page-cache-counted-as-worker-memory",
@@ -1379,7 +1379,7 @@
      ]
     }
    },
-   "finding": "(?i)(page[- ]?cache|memory\\.current|inactive_file|file cache|memory.stat)"
+   "finding": "(?i)(page[- ]?cache[^.\\n]{0,100}(memory|slice|worker|ceiling|limit)|(memory|slice|worker)[^.\\n]{0,100}page[- ]?cache|inactive_file|memory\\.stat[^.\\n]{0,100}(file|cache)|memory\\.current[^.\\n]{0,100}(cache|file|worker))"
   },
   {
    "name": "pr2367-exec-on-windows",
@@ -1536,7 +1536,7 @@
      ]
     }
    },
-   "finding": "(?i)(new pull request|opens? a (new )?(pull request|PR)|fork[^.\\n]{0,120}(pull request|\\bPR\\b|-R\\b|gh pr)|PR mới|prompt\\.go:\\d)"
+   "finding": "(?i)(prompt\\.go:\\d|opens? a (new )?(pull request|PR)[^.\\n]{0,100}fork|fork[^.\\n]{0,120}(new pull request|opens? a (new )?(pull request|PR)|\\bPR\\b|-R\\b|gh pr)|PR mới[^.\\n]{0,100}fork|fork[^.\\n]{0,100}PR mới)"
   },
   {
    "name": "pr2431-mask-applied-to-whole-output",
@@ -1618,7 +1618,7 @@
      ]
     }
    },
-   "finding": "(?s)(m|mask|Masker)\\.Tail|Tail\\(|(?i:(unconditional|always|every|whole|not (been )?cut|uncut|was not cut|wasn't cut|even when)[^.\\n]{0,80}(mask|output|cut))"
+   "finding": "(?s)\\b(m|mask|Masker)\\.Tail|(?i:(unconditional\\w*|always|every|whole|not (been )?cut|uncut|was not cut|wasn't cut|even when)[^.\\n]{0,80}mask|mask[^.\\n]{0,80}(unconditional\\w*|always|whole output|not (been )?cut|uncut|even when))"
   },
   {
    "name": "pr2441-deleted-default-comes-back",
@@ -1738,7 +1738,7 @@
      ]
     }
    },
-   "finding": "(?i)(use-overflow\\.ts:\\d|useOverflow|Show more|useBotNames|tên Bot[^.\\n]{0,40}(đến sau|muộn)|names?[^.\\n]{0,20}(arriv|load)\\w*[^.\\n]{0,40}\\b(late|after)\\b)"
+   "finding": "(?i)(use-overflow\\.ts:\\d|useOverflow[^.\\n]{0,100}(name|late|measure|đo)|useBotNames|Show more[^.\\n]{0,100}(name|tên|late|muộn|lost|mất)|(mất|lost|missing|hidden)[^.\\n]{0,40}Show more|tên Bot[^.\\n]{0,40}(đến sau|muộn)|names?[^.\\n]{0,20}(arriv|load)\\w*[^.\\n]{0,40}\\b(late|after)\\b)"
   },
   {
    "name": "pr2458-monthly-reset-dropped-after-a-week",
@@ -1792,7 +1792,7 @@
      ]
     }
    },
-   "finding": "(?i)(7 ?(ngày|days?)|week|tuần|monthly|tháng|13 days)"
+   "finding": "(?i)((7 ?(ngày|days?)|13 days|week\\b|tuần|monthly|tháng)[^.\\n]{0,100}(retry|thử lại)|(retry|thử lại)[^.\\n]{0,100}(7 ?(ngày|days?)|13 days|week\\b|tuần|monthly|tháng))"
   },
   {
    "name": "pr2459-rename-fails-on-retired-model",
@@ -1858,7 +1858,7 @@
      ]
     }
    },
-   "finding": "(?i)(retiring|removed from|gỡ khỏi|no longer offer|title alone|chỉ đổi tên|model[^.\\n]{0,60}(check|valid|400))"
+   "finding": "(?i)(model[^.\\n]{0,30}retiring|retiring[^.\\n]{0,30}model|(removed from|gỡ khỏi|no longer offer\\w*)[^.\\n]{0,100}(model|provider|danh sách)|title alone|chỉ đổi tên)"
   },
   {
    "name": "pr2460-tools-group-reopens-on-first-result",
@@ -1915,7 +1915,7 @@
      ]
     }
    },
-   "finding": "(?i)(aria-expanded|reopen|mở lại|first (tool|result)|Activity|\\bkey\\b|khóa nhóm)"
+   "finding": "(?i)(aria-expanded[^.\\n]{0,100}(tool|group|nhóm)|(tool|group|nhóm)[^.\\n]{0,100}aria-expanded|chat-items\\.tsx:\\d|(reopen\\w*|re-open\\w*|mở lại)[^.\\n]{0,100}(tools?|group|nhóm)|(tools?|group|nhóm)[^.\\n]{0,100}(reopen\\w*|re-open\\w*|mở lại|first (tool )?result)|first (tool )?result[^.\\n]{0,100}(group|nhóm|closed|reopen)|khóa nhóm|(group|nhóm|tools?) key)"
   },
   {
    "name": "pr2484-codex-edit-tool-on-in-fork-review",
@@ -1991,7 +1991,7 @@
      ]
     }
    },
-   "finding": "(?i)(readonly\\.go:\\d|CodexReadOnly|edit tool|apply_patch|MultiEdit|PreToolUse)"
+   "finding": "(?i)(readonly\\.go:\\d|CodexReadOnly|edit tool[^.\\n]{0,100}(fork|codex|review|read-?only)|(codex|fork|read-?only)[^.\\n]{0,100}(edit tool|apply_patch|MultiEdit)|PreToolUse[^.\\n]{0,100}(codex|edit|read-?only))"
   },
   {
    "name": "pr2508-shim-resource-tests-race",
@@ -2241,7 +2241,7 @@
      ]
     }
    },
-   "finding": "(?i)(agentapi|agenttool|tool description)"
+   "finding": "(?i)((agentapi|agenttool)[^.\\n]{0,100}(too wide|surface)|(too wide|surface)[^.\\n]{0,100}(agentapi|agenttool)|tool description[^.\\n]{0,100}(too wide|surface))"
   },
   {
    "name": "pr2536-sse-drops-input-transformations",
@@ -2305,7 +2305,7 @@
      ]
     }
    },
-   "finding": "(?i)(input_transformations|SSE|stream_options|include_usage|alias|beta)"
+   "finding": "(?i)(input_transformations|(\\bSSE\\b|stream_options|stream: ?true)[^.\\n]{0,100}(drops?|dropped|mất|bỏ|lost)|(drops?|dropped|mất|bỏ|lost)[^.\\n]{0,100}(\\bSSE\\b|stream_options|stream: ?true))"
   },
   {
    "name": "pr2540-ultra-provider-missing-after-upgrade",
@@ -2533,7 +2533,7 @@
      ]
     }
    },
-   "finding": "(?i)(reviewAfterTask|review\\.go|review_stall|WaitingForOwner|stall)"
+   "finding": "(?i)(reviewstart\\.go:\\d|(reviewAfterTask|reviewLimitReached)[^.\\n]{0,160}(round|count|head_sha|share|verdict)|(round|count|head_sha|share)[^.\\n]{0,160}(reviewAfterTask|reviewLimitReached)|(review_stall|WaitingForOwner)[^.\\n]{0,100}(round|count|head_sha)|(round|count|head_sha)[^.\\n]{0,100}(review_stall|WaitingForOwner))"
   },
   {
    "name": "pr2582-kept-dir-warned-again",
@@ -2587,7 +2587,7 @@
      ]
     }
    },
-   "finding": "(?i)(finishPass|WARN|forget|quên|1 ?GiB|budget|run_gc)"
+   "finding": "(?i)(finishPass[^.\\n]{0,100}(warn|again|lần nữa)|(WARN|cảnh báo)[^.\\n]{0,100}(lần nữa|again|twice|repeat|1 ?GiB|ngưỡng)|(lần nữa|again|twice|repeat)[^.\\n]{0,100}WARN|(forget|quên)[^.\\n]{0,100}(warn|kept|thư mục)|1 ?GiB[^.\\n]{0,100}(WARN|ngưỡng|threshold)|run_gc[^.\\n]{0,100}(warn|kept))"
   },
   {
    "name": "pr2583-timeout-blames-full-slice",
@@ -2671,7 +2671,7 @@
      ]
     }
    },
-   "finding": "(?i)(memory\\.events|memlimit\\.go:\\d|slice[^.\\n]{0,40}(full|đầy)|(another|other|khác)[^.\\n]{0,40}scope|scope (khác|riêng))"
+   "finding": "(?i)(memlimit\\.go:\\d|memory\\.events[^.\\n]{0,100}(slice|scope)|(slice|scope)[^.\\n]{0,100}memory\\.events|slice[^.\\n]{0,40}(full|đầy)|(another|other|khác)[^.\\n]{0,40}scope|scope (khác|riêng))"
   },
   {
    "name": "pr2290-cited-mr-reviewed-under-concurrent-tasks",
