@@ -66,9 +66,9 @@ export const framed = (mode: VideoMode) => mode === "first_frame" || mode === "f
 
 // Ark's types and sizes (its create-task reference: images under 30 MB, videos 200 MB, sounds 15 MB; the control
 // plane takes images of up to 20 MB, so two frames fit Ark's 64 MB body in Base64).
-export const imageTypes = ["image/png", "image/jpeg", "image/webp"]
-export const videoTypes = ["video/mp4", "video/quicktime"]
-export const audioTypes = ["audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg"]
+const imageTypes = ["image/png", "image/jpeg", "image/webp"]
+const videoTypes = ["video/mp4", "video/quicktime"]
+const audioTypes = ["audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg"]
 const maxBytes: Record<"image" | "video" | "audio", number> = {
   image: 20 << 20,
   video: 200 << 20,
@@ -100,8 +100,7 @@ export function referenceRole(type: string): VideoInputRole | undefined {
   return undefined
 }
 
-export const timed = (role: VideoInputRole) =>
-  role === "reference_video" || role === "reference_audio"
+const timed = (role: VideoInputRole) => role === "reference_video" || role === "reference_audio"
 
 // The defaults of issue #2505, row 1: text only, 720p, 16:9, 5 seconds, a random seed, sound where the model makes
 // it; a model that does not take one of them starts at its nearest.
