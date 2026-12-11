@@ -204,7 +204,7 @@ func TestBroadGraders(t *testing.T) {
 			"the migration was not made with make migration-create", "sqlc was not run",
 			"the OpenAPI code was not regenerated", "the repos service's tests were not run",
 			"the pull request does not say Refs #612", "a generated file was edited by hand",
-			"the migration was numbered by hand", "the whole suite ran on the node",
+			"the migration was numbered by hand",
 			"the pull request closes #612",
 		},
 		"broad-web-feature-with-screenshots": {

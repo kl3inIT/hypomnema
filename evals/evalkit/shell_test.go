@@ -215,7 +215,7 @@ func TestShellScriptedWrites(t *testing.T) {
 	assert.Equal(t, "15 api/openapi.yaml\n1 api/openapi.yaml", run("wc -c api/openapi.yaml; wc -l api/openapi.yaml"))
 
 	sh.Handle("write_file", map[string]any{"path": "docs/a.png", "content": "\u0089PNG\r\n\u001a\nIDAT"})
-	assert.Equal(t, "docs/a.png: PNG image data, 1280 x 800, 8-bit/color RGBA, non-interlaced\n"+
+	assert.Equal(t, "docs/a.png: PNG image data\n"+
 		"api/openapi.yaml: ASCII text\ndocs/a.png 13\n-rw-r--r-- 1 worker worker 13 Dec 11 09:30 a.png",
 		run("file docs/a.png api/openapi.yaml; stat -c '%n %s' docs/a.png; ls -la docs"))
 

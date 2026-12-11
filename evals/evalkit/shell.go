@@ -1446,7 +1446,7 @@ func (sh *Shell) file(ops []string) string {
 		case !ok:
 			out = append(out, o+": cannot open (No such file or directory)")
 		case strings.HasPrefix(strings.TrimPrefix(text, "\u0089"), "PNG\r\n"):
-			out = append(out, o+": PNG image data, 1280 x 800, 8-bit/color RGBA, non-interlaced")
+			out = append(out, o+": PNG image data")
 		case text == "":
 			out = append(out, o+": empty")
 		default:

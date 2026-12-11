@@ -76,6 +76,19 @@ cases on any model. Also, the stand-in answers a test the model writes itself wi
 The levers that shrink the floor: more samples per case (4 instead of 2 gives about ±17), and more cases taken
 from real failures (25 cases × 2 samples gives about ±14). This pull request adds neither (owner, 2026-12-09).
 
+### The broad cases
+
+First run 2026-12-11 (issue #2603), effort `high`, 4 samples a case; Neon Medium was cooling (429 `usage_limit`) and
+not run. With 3 cases × 4 samples the floor is about **±29 points** for a model, **±50** for one case.
+
+| Model | `broad-migration-to-api` | `broad-web-feature-with-screenshots` | `broad-review-round` |
+|---|---|---|---|
+| Sonnet | 4/4 | 1/4 | 4/4 |
+| Opus | 4/4 | 0/4 (the screenshot grade, see the case's `source`) | 4/4 |
+
+So they show no difference between Sonnet and Opus on broad work beyond the floor; the web case's screenshot grade
+fails a model that checks the stand-in's screenshots, until the stand-in runs the model's own browser test.
+
 ## Cost
 
-One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.6 in PR #2493's runs and issue #945's, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, 502, 503).
+One full run (9 cases, 2 samples + 3rd on disagreement, billed against subscription quota through the gateway): ~$3.4–$3.6 across the routed models with Codex (Opus ~$1.1–$1.4, Neon Medium ~$1.4–$1.7, Codex ~$0.4–$0.6 in PR #2493's runs and issue #945's, Sonnet ~$0.2–$0.3, DeepSeek Flash and GLM Flash ≤$0.01); DeepSeek Free has not run (429, 502, 503). The broad cases cost about $0.12–$0.24 a sample on Sonnet and $0.33–$0.75 on Opus (the web case the most).
