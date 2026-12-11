@@ -380,7 +380,7 @@ func TestHasEvalResult(t *testing.T) {
 		{
 			name: "missing Verification section fails",
 			body: "## Why\nChanged prompt.\n\n## What changed\n" +
-				"| Model | Before | After |\n|---|---|---|\n| Opus | 8/9 | 9/9 |\n",
+				"| Eval | Model | Before | After |\n|---|---|---|---|\n| reviewer | Opus | 8/9 | 9/9 |\n",
 			want: false,
 		},
 		{
@@ -411,6 +411,11 @@ func TestHasEvalResult(t *testing.T) {
 		{
 			name: "before/after table with model but no eval fails",
 			body: "## Verification\n\n| Model | Before | After |\n|---|---|---|\n| Opus | 8/9 | 9/9 |\n",
+			want: false,
+		},
+		{
+			name: "before/after table with eval but no model fails",
+			body: "## Verification\n\n| Eval | Before | After |\n|---|---|---|\n| reviewer | 8/9 | 9/9 |\n",
 			want: false,
 		},
 		{
@@ -487,4 +492,92 @@ func TestCheckRepoEndToEnd(t *testing.T) {
 	res, err = checkRepo(t.Context(), dir, "main", "HEAD", withTable)
 	require.NoError(t, err)
 	assert.True(t, res.OK, "prompt-surface change with before/after table must pass: %s", res.Message)
+}
+
+func TestCheckRepoIgnoresPromptChangesOnlyOnBase(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		// #nosec G204 -- test helper invoking git with fixed test arguments
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, string(out))
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(dir, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	}
+
+	runGit("init", "-b", "main")
+	write("internal/node/runner/prompt.go", "package runner\n\nconst p = \"base\"\n")
+	write("other.txt", "a\n")
+	runGit("add", ".")
+	runGit("commit", "-m", "base")
+
+	runGit("checkout", "-b", "branch")
+	write("other.txt", "b\n")
+	runGit("add", ".")
+	runGit("commit", "-m", "branch work")
+
+	runGit("checkout", "main")
+	write("internal/node/runner/prompt.go", "package runner\n\nconst p = \"changed on main\"\n")
+	runGit("add", ".")
+	runGit("commit", "-m", "main changes prompt")
+	runGit("checkout", "branch")
+
+	res, err := checkRepo(t.Context(), dir, "main", "HEAD", "## Verification\n- `go test ./...`: pass\n")
+	require.NoError(t, err)
+	assert.True(t, res.OK, "a prompt change that is only on main must not count against the branch: %s", res.Message)
+	assert.Empty(t, res.Touched)
+}
+
+func TestCheckRepoFailureMessageNamesEvalAndModel(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		// #nosec G204 -- test helper invoking git with fixed test arguments
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, string(out))
+	}
+
+	promptFile := filepath.Join(dir, "internal/node/runner/prompt.go")
+	writePrompt := func(content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(promptFile, []byte(content), 0o600))
+	}
+
+	runGit("init", "-b", "main")
+	require.NoError(t, os.MkdirAll(filepath.Dir(promptFile), 0o750))
+	writePrompt("package runner\n\nconst p = \"a\"\n")
+	runGit("add", ".")
+	runGit("commit", "-m", "base")
+	runGit("checkout", "-b", "change")
+	writePrompt("package runner\n\nconst p = \"b\"\n")
+	runGit("commit", "-am", "change")
+
+	res, err := checkRepo(t.Context(), dir, "main", "HEAD", "## Verification\n- ok\n")
+	require.NoError(t, err)
+	require.False(t, res.OK)
+	assert.Contains(t, res.Message, "must name an eval and a model")
 }
