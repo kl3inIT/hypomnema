@@ -5,7 +5,6 @@ import { expect, test, vi } from "vitest"
 import { useAttachments } from "./attachments"
 import { Composer } from "./composer"
 import { draftsKey } from "./drafts"
-import { syncPromptStash } from "./prompt-stash"
 
 const setup = (working = false, send: (text: string) => Promise<void> = async () => {}) => {
   const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(send)
@@ -135,7 +134,7 @@ test("a queued message taken back to edit goes into the box", async () => {
 })
 
 // Scenario (issue #2454): the forward of an answer leaves the question out only while it is still in the draft; after
-// the draft was stashed or sent, the question comes with the answer.
+// the draft was cleared or sent, the question comes with the answer.
 test("a forwarded answer carries the question unless the draft has it", async () => {
   const props = {
     onSend: vi.fn<(text: string) => Promise<void>>(),
@@ -435,15 +434,12 @@ test("@mention picker filters bots and routines, completes on Tab, and dismisses
   expect(onSend).not.toHaveBeenCalled()
 })
 
-test("stashing a draft saves it, clears the composer, and lets the owner restore or delete it", async () => {
-  window.localStorage.clear()
-  syncPromptStash()
-
+// The owner removed Prompt Stash (issue #2631): a draft gives no Stash control.
+test("a draft offers no Stash control", async () => {
   const user = userEvent.setup()
-  const onSend = vi.fn<(text: string, files: unknown[]) => Promise<void>>(async () => {})
   render(
     <Composer
-      onSend={onSend}
+      onSend={async () => {}}
       onStop={() => {}}
       working={false}
       botName="coordinator"
@@ -453,41 +449,9 @@ test("stashing a draft saves it, clears the composer, and lets the owner restore
   )
 
   const box = screen.getByRole("textbox", { name: "Message" })
-  expect(screen.queryByRole("button", { name: "Stash draft" })).not.toBeInTheDocument()
-
   await user.type(box, "/rev")
   await user.keyboard("{Enter}")
   await user.type(box, "check the migration diff carefully")
 
-  const stashButton = screen.getByRole("button", { name: "Stash draft" })
-  await user.click(stashButton)
-
-  expect(box).toHaveValue("")
-  expect(screen.queryByTestId("skill-chip")).not.toBeInTheDocument()
-  expect(screen.queryByRole("button", { name: "Stash draft" })).not.toBeInTheDocument()
-
-  // Send an urgent message while the long draft is stashed.
-  await user.type(box, "urgent ping{Enter}")
-  expect(onSend).toHaveBeenCalledWith("urgent ping", [])
-
-  // Restore the stashed draft from the popover.
-  const trigger = screen.getByRole("button", { name: "Stashed drafts (1)" })
-  await user.click(trigger)
-  await user.click(screen.getByRole("button", { name: /check the migration diff carefully/i }))
-
-  expect(box).toHaveValue("check the migration diff carefully")
-  expect(screen.getByTestId("skill-chip")).toHaveTextContent("/code-review")
-  expect(document.activeElement).toBe(box)
-  expect(screen.queryByRole("button", { name: /Stashed drafts/i })).not.toBeInTheDocument()
-
-  // Stash again and delete from the popover without altering the composer.
-  await user.click(screen.getByRole("button", { name: "Stash draft" }))
-  await user.click(screen.getByRole("button", { name: "Stashed drafts (1)" }))
-  await user.click(screen.getByRole("button", { name: "Delete stashed draft" }))
-
-  expect(screen.queryByRole("button", { name: /Stashed drafts/i })).not.toBeInTheDocument()
-  expect(box).toHaveValue("")
-
-  window.localStorage.clear()
-  syncPromptStash()
+  expect(screen.queryByRole("button", { name: /stash/i })).not.toBeInTheDocument()
 })

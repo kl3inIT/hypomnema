@@ -51,6 +51,8 @@ const models: Model[] = [
     kind: "claude_subscription",
     hidden: false,
   },
+  { provider: "opencode-free", name: "muse-ember-1.1-free", kind: "opencode_free", hidden: false },
+  { provider: "openrouter", name: "router-only", kind: "openrouter", hidden: false },
 ]
 
 describe("a chat's model and effort (issue #369)", () => {
@@ -93,13 +95,14 @@ describe("a chat's model and effort (issue #369)", () => {
     ).toBe("")
   })
 
-  // A subscription's model runs through the gateway too (issue #549).
+  // A subscription's model runs through the gateway too (issue #549), OpenCode Free's as well (issue #2631).
   it("lists the models pi can use", () => {
     expect(piModels(models).map((m) => m.name)).toEqual([
       "gpt-sol",
       "gpt-luna",
       "plain-mini",
       "claude-opus-5-5",
+      "muse-ember-1.1-free",
     ])
   })
 })

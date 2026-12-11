@@ -60,7 +60,7 @@ const sampleModels: Model[] = [
   { provider: "gateway", name: "gpt-luna", kind: "model_gateway", hidden: false },
 ]
 
-function mockApi(initial: Bot = sampleBot()) {
+function mockApi(initial: Bot = sampleBot(), models: Model[] = sampleModels) {
   let current = { ...initial }
   const saved: BotSettings[] = []
 
@@ -83,7 +83,7 @@ function mockApi(initial: Bot = sampleBot()) {
       }
       return json(current)
     }
-    if (path === "/models") return json({ data: sampleModels })
+    if (path === "/models") return json({ data: models })
     if (path === "/skills") return json({ data: [] })
     if (path === "/tools") return json({ data: [] })
     if (path === "/profiles") return json({ data: [] })
@@ -227,4 +227,26 @@ test("opens as a bottom sheet on mobile viewports", async () => {
 
   const dialog = await screen.findByRole("dialog")
   expect(dialog).toHaveAttribute("data-side", "bottom")
+})
+
+// The gateway serves OpenCode Free's models (profilestore.ThroughGateway), so a Bot's fallback may name one and its
+// row shows it as offered (issue #2631).
+test("shows an OpenCode Free fallback as offered", async () => {
+  const user = userEvent.setup()
+  mockApi(sampleBot({ fallbacks: ["opencode-free/muse-ember-1.1-free"] }), [
+    ...sampleModels,
+    {
+      provider: "opencode-free",
+      name: "muse-ember-1.1-free",
+      kind: "opencode_free",
+      hidden: false,
+    },
+  ])
+  renderHarness()
+  await user.click(await screen.findByRole("button", { name: "researcher settings" }))
+
+  const dialog = await screen.findByRole("dialog")
+  const row = await within(dialog).findByRole("list", { name: "Fallback models, in order" })
+  await waitFor(() => expect(within(row).getByText("opencode-free")).toBeInTheDocument())
+  expect(within(row).queryByText("not offered")).not.toBeInTheDocument()
 })

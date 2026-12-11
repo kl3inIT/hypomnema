@@ -454,3 +454,16 @@ test("composer footer + menu and merged model-effort picker work on desktop and 
   await expect(page.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0)
   await shot(page, "composer-no-reasoning")
 })
+
+// Issue #2631: the owner removed Prompt Stash, so a typed draft leaves the footer as [+] · context · model · Send.
+test("a typed draft shows no Stash control in the composer footer", async ({ page }, testInfo) => {
+  if (testInfo.project.name === "phone") await page.setViewportSize({ width: 375, height: 667 })
+  await setupServer(page, { ...chat, working: false })
+  await page.goto(`/chats/${chat.id}`)
+
+  const box = page.getByRole("textbox", { name: "Message" })
+  await box.fill("Check the migration diff carefully before the merge.")
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled()
+  await expect(page.getByRole("button", { name: /stash/i })).toHaveCount(0)
+  await shot(page, "composer-draft")
+})

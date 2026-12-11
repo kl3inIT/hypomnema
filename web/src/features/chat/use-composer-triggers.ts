@@ -306,12 +306,6 @@ export function useComposerTriggers({
     setSelectedSkill(null)
   }
 
-  function selectSkill(skill: ComposerSkillOption | null) {
-    setSelectedSkill(skill)
-    setSlashQuery(null)
-    setHighlightIndex(0)
-  }
-
   function pickMention(mention: ComposerMentionOption) {
     if (!mentionQuery) return
     const completed = completeMention(text, mentionQuery, mention)
@@ -394,7 +388,6 @@ export function useComposerTriggers({
     syncFromField,
     pickSkill,
     removeSkill,
-    selectSkill,
     pickMention,
     dismiss,
     reset,
