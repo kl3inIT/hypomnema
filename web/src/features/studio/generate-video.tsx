@@ -509,7 +509,7 @@ function Form({
             >
               {c.resolutions.map((r) => (
                 <ToggleGroupItem key={r} value={r}>
-                  {r}
+                  {r === "4k" ? "4K" : r}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>

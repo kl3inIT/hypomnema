@@ -109,7 +109,7 @@ export function GeneratedView({ id }: { id: string }) {
                 <Progress g={g} />
               )}
             </div>
-            <div className="flex min-h-0 shrink-0 flex-col @3xl/video:w-96">
+            <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-y-auto border-t @3xl/video:max-h-none @3xl/video:w-96 @3xl/video:border-s @3xl/video:border-t-0">
               {made && g.draft && <MakeFinal g={g} />}
               <Details g={g} />
             </div>
@@ -209,10 +209,7 @@ function MakeFinal({ g }: { g: VideoGeneration }) {
   const name = (r: VideoResolution) => (r === "4k" ? "4K" : r)
 
   return (
-    <section
-      aria-label="Make final"
-      className="flex flex-col gap-2 border-t p-3 text-sm @3xl/video:border-s @3xl/video:border-t-0"
-    >
+    <section aria-label="Make final" className="flex flex-col gap-2 border-b p-3 text-sm">
       <h2 className="font-medium">Make final</h2>
       <p className="text-xs text-muted-foreground">
         The provider makes this draft again at full quality, with the same prompt, files, ratio,
@@ -299,10 +296,7 @@ function Details({ g }: { g: VideoGeneration }) {
   ]
 
   return (
-    <aside
-      aria-label="Details"
-      className="flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-y-auto border-t @3xl/video:max-h-none @3xl/video:flex-1 @3xl/video:border-s @3xl/video:border-t-0"
-    >
+    <aside aria-label="Details" className="flex flex-col">
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <h2 className="text-xs font-medium text-muted-foreground">Generated video</h2>
         <Badge variant={stateTone("generated", g.state)}>{stateName("generated", g.state)}</Badge>
