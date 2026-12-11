@@ -121,3 +121,37 @@ func TestWorkerLostCountsTheScopeWithoutItsHolder(t *testing.T) {
 	// fakeScope wrote 4242 as the scope's one process; the holder 424242 is not in it.
 	assert.Equal(t, 1, procs)
 }
+
+// Scenario (issue #2576): once the stop is proven — the scope emptied by the owner's verified-scope kill or by the
+// node's own stop — the state ends and the Dispatch's lifecycle moves on as before. Proven here by the stop record
+// the verified kill keeps (#1705) and the shim's session gone.
+func TestAProvenStopEndsTheLostWorkerState(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "linger")
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+	g.sup.scopes = scopes
+	r := newReporter()
+	g.lingering(r)
+	dir := g.sup.dir("dsp_1")
+	recordScope(t, dir, scopes.dir)
+	t.Cleanup(func() { g.sup.Release("dsp_1") })
+
+	killShim(t, dir)
+
+	require.Eventually(t, func() bool {
+		lost, _, ok := g.sup.WorkerLost("dsp_1")
+		return ok && lost
+	}, 10*time.Second, 20*time.Millisecond)
+
+	require.NoError(t, writeStopRecord(dir, proofScopeEmptied))
+
+	require.Eventually(t, func() bool {
+		lost, _, ok := g.sup.WorkerLost("dsp_1")
+		return !lost && !ok
+	}, 10*time.Second, 20*time.Millisecond, "a proven stop is no lost worker")
+	lost, processes, ok := g.sup.WorkerLost("dsp_1")
+	assert.False(t, lost, "a proven stop is no lost worker")
+	assert.False(t, ok)
+	assert.Zero(t, processes)
+}
