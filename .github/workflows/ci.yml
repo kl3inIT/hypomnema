@@ -139,7 +139,6 @@ jobs:
               - 'internal/shared/agenttool/switches.go'
               - 'internal/shared/agenttool/memory.go'
               - 'internal/controlplane/agentapi/*.go'
-              - '!internal/controlplane/agentapi/*_test.go'
               - 'internal/controlplane/clientcli/bots.go'
 
   # Static, Unit and Race run side by side. `make verify` runs all three Go targets locally.
@@ -866,6 +865,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Set up Go
         uses: ./.github/actions/setup-go
         with:
@@ -874,7 +875,7 @@ jobs:
       - name: Fetch PR base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: git fetch --no-tags --depth=1 origin "$BASE_SHA"
+        run: git fetch --no-tags origin "$BASE_SHA"
       - name: Check prompt eval evidence
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

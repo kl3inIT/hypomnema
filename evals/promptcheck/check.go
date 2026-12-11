@@ -685,6 +685,8 @@ var (
 	tableSepRE   = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$`)
 	beforeWordRE = regexp.MustCompile(`(?i)\b(before|baseline)\b`)
 	afterWordRE  = regexp.MustCompile(`(?i)\bafter\b`)
+	evalWordRE   = regexp.MustCompile(`(?i)\b(evals?|scenarios?|cases?)\b`)
+	modelWordRE  = regexp.MustCompile(`(?i)\bmodels?\b`)
 )
 
 // extractVerificationSection returns the text under the PR body's Verification heading (with HTML comments removed).
@@ -726,7 +728,7 @@ func extractVerificationSection(body string) string {
 }
 
 // hasEvalResult reports whether the PR body's Verification section carries either a results file name under evals/
-// or a before/after Markdown table.
+// or a before/after Markdown table whose header names an eval and a model.
 func hasEvalResult(body string) bool {
 	section := extractVerificationSection(body)
 	if strings.TrimSpace(section) == "" {
@@ -752,7 +754,8 @@ func hasBeforeAfterTable(section string) bool {
 			continue
 		}
 
-		if beforeWordRE.MatchString(header) && afterWordRE.MatchString(header) {
+		if beforeWordRE.MatchString(header) && afterWordRE.MatchString(header) &&
+			evalWordRE.MatchString(header) && modelWordRE.MatchString(header) {
 			return true
 		}
 	}
@@ -763,6 +766,13 @@ func hasBeforeAfterTable(section string) bool {
 // checkRepo inspects the git diff between baseRef and headRef in repoDir and verifies that any non-comment
 // prompt-surface change is backed by an eval result in body.
 func checkRepo(ctx context.Context, repoDir, baseRef, headRef, body string) (Result, error) {
+	mergeBase, err := gitMergeBase(ctx, repoDir, baseRef, headRef)
+	if err != nil {
+		return Result{}, err
+	}
+
+	baseRef = mergeBase
+
 	changed, err := gitChangedFiles(ctx, repoDir, baseRef, headRef)
 	if err != nil {
 		return Result{}, err
@@ -810,12 +820,27 @@ func checkRepo(ctx context.Context, repoDir, baseRef, headRef, body string) (Res
 		Touched: touched,
 		Message: fmt.Sprintf(
 			"prompt-surface files changed (%s) without an eval result in the PR Verification section "+
-				"(add an evals/.../*.json results file name or a before/after table; see docs/conventions.md#prompts-and-evals)",
+				"(add an evals/.../*.json results file name, or a before/after table whose header must name an eval and a model; see docs/conventions.md#prompts-and-evals)",
 			strings.Join(touched, ", "),
 		),
 	}, nil
 }
 
+func gitMergeBase(ctx context.Context, repoDir, baseRef, headRef string) (string, error) {
+	// #nosec G204 -- git refs come from workflow/CLI flags for this check tool
+	cmd := exec.CommandContext(ctx, "git", "merge-base", baseRef, headRef)
+	cmd.Dir = repoDir
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git merge-base %s %s: %w: %s", baseRef, headRef, err, strings.TrimSpace(string(out)))
+	}
+
+	return strings.TrimSpace(string(out)), nil
+}
+
+// gitChangedFiles lists files changed on headRef since baseRef, which checkRepo sets to the merge base, so a
+// change that landed on main after the fork does not look like a revert on the branch.
 func gitChangedFiles(ctx context.Context, repoDir, baseRef, headRef string) ([]string, error) {
 	// #nosec G204 -- git refs come from workflow/CLI flags for this check tool
 	cmd := exec.CommandContext(ctx, "git", "diff", "--name-only", "--no-renames", baseRef, headRef)
