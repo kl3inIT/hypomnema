@@ -145,6 +145,16 @@ func fakeClaude(mode string) int {
 				emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 				continue
 			}
+			if mode == "finished-background-stuck" {
+				// The worker finished while a background Bash it started still runs, and Claude Code waits on it
+				// past the end of its input (issue #2619).
+				emit(out, map[string]any{"type": "system", "subtype": "background_tasks_changed",
+					"tasks": []map[string]string{{"task_id": "bg", "task_type": "local_bash"}}})
+				_ = bridge.Finish(bridgeDir(), bridge.Final{Summary: "finished with Bash in the background"})
+				emit(out, map[string]any{"type": "result", "subtype": "success", "result": "done"})
+				emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
+				continue
+			}
 			if mode == "idle-after-background" || mode == "stuck-after-eof" {
 				emit(out, map[string]any{"type": "system", "subtype": "background_tasks_changed",
 					"tasks": []map[string]string{{"task_id": "bg", "task_type": "local_bash"}}})
@@ -222,7 +232,7 @@ func fakeClaude(mode string) int {
 		}
 		_ = os.WriteFile("eof.txt", []byte(closed), 0o600)
 	}
-	if mode == "stuck-after-eof" || mode == "notice-idle-stuck" {
+	if mode == "stuck-after-eof" || mode == "notice-idle-stuck" || mode == "finished-background-stuck" {
 		_ = os.WriteFile("input-closed.txt", []byte("yes"), 0o600)
 		time.Sleep(time.Minute)
 	}
@@ -794,6 +804,23 @@ func TestIdleSupersedesStaleWork(t *testing.T) {
 			assert.Equal(t, "stopped without finish: waiting", r.finished[0].Summary)
 		})
 	}
+}
+
+func TestFinishedWorkerWaitingOnBackgroundIsStopped(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "finished-background-stuck")
+	g.rt.closeGrace = 500 * time.Millisecond
+	r := newReporter("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	t.Cleanup(func() { g.sup.Release(r.ID()) })
+	r.wait(t)
+
+	require.Len(t, r.finished, 1)
+	assert.Zero(t, r.stopped)
+	assert.Empty(t, r.finished[0].Class)
+	assert.Equal(t, "finished with Bash in the background", r.finished[0].Summary)
+	assert.Equal(t, "yes", g.file("input-closed.txt"))
 }
 
 func TestBackgroundContinuationThatIgnoresEOFIsKilled(t *testing.T) {
