@@ -175,7 +175,8 @@ func TestSendDoesNotWaitForTheShimToSeeEOF(t *testing.T) {
 	assert.Equal(t, []string{`{"seq":0}`, `{"seq":1}`, `{"seq":2}`, `{"seq":3}`}, buf.lines())
 }
 
-// A shim started before acks closes the connection once it has read EOF, without writing anything.
+// A shim started before acks closes the connection without writing anything. The stand-in closes once it has the
+// line rather than at EOF, so the test does not wait on the half-close Windows may lose.
 func TestSendTreatsAClosedConnectionAsDelivered(t *testing.T) {
 	t.Parallel()
 
@@ -184,17 +185,19 @@ func TestSendTreatsAClosedConnectionAsDelivered(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 
+	const line = "{\"seq\":0}\n"
 	got := make(chan string, 1)
 	go func() {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		raw, _ := io.ReadAll(c)
+		raw := make([]byte, len(line))
+		n, _ := io.ReadFull(c, raw)
 		_ = c.Close()
-		got <- string(raw)
+		got <- string(raw[:n])
 	}()
 
 	require.NoError(t, Send(t.Context(), dir, []byte(`{"seq":0}`)))
-	assert.Equal(t, "{\"seq\":0}\n", <-got)
+	assert.Equal(t, line, <-got)
 }
