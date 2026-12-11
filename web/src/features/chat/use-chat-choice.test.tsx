@@ -97,5 +97,7 @@ test("a refused choice reads the chat again", async () => {
 
   await act(async () => result.current({ provider: "gateway", model: "nope", effort: "high" }))
 
-  await waitFor(() => expect(client.getQueryData<Chat>(key)).toMatchObject({ effort: "low", model: "" }))
+  await waitFor(() =>
+    expect(client.getQueryData<Chat>(key)).toMatchObject({ effort: "low", model: "" }),
+  )
 })

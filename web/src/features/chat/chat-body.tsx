@@ -12,11 +12,7 @@ import {
   sendChatMessage,
   sendQueuedChatMessage,
 } from "@/api/generated/sdk.gen"
-import type {
-  ChatAttachment,
-  ChatMessage,
-  QueuedChatMessage,
-} from "@/api/generated/types.gen"
+import type { ChatAttachment, ChatMessage, QueuedChatMessage } from "@/api/generated/types.gen"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { PendingApprovals } from "@/features/approvals/approval-card"
