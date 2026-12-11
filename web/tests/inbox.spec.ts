@@ -1198,6 +1198,58 @@ test("an open Inbox thread follows Bot comments only from the bottom", async ({ 
   await expect(down).toBeHidden()
 })
 
+// Scenario: issue #2609. The thread arrives after the pane's first resize but before the browser's next animation
+// frame, so the scroll that resize starts and the jump to the newest comment run in the same frame. The item is at
+// its end in that frame, not gliding there for a second while the owner clicks: a click during the glide was lost.
+// The test forces that order: the thread is read once the pane shows, and the page holds its frames until then.
+test("an Inbox item whose thread comes before the next frame opens at its end at once", async ({
+  page,
+}) => {
+  // The page holds its animation frames from its start until the thread has rendered, then gives them back at once.
+  await page.addInitScript({
+    content: `
+      const later = window.requestAnimationFrame.bind(window)
+      let held = []
+      window.requestAnimationFrame = (callback) => {
+        if (!held) return later(callback)
+        held.push(callback)
+        return 0
+      }
+      let pane = false
+      new MutationObserver((_, observer) => {
+        if (!pane && document.querySelector("[data-scroll-restoration-id^=inbox-detail]")) {
+          pane = true
+          window.paneShown()
+        }
+        if (!document.body?.textContent?.includes("did 4 steps")) return
+        observer.disconnect()
+        const callbacks = held
+        held = undefined
+        for (const callback of callbacks) later(callback)
+      }).observe(document, { childList: true, subtree: true, characterData: true })
+    `,
+  })
+  await world({ worked: true }).serve(page)
+  // The item's own read waits until its pane has shown, so the pane's first resize comes before the thread.
+  let readThread = () => {}
+  const shown = new Promise<void>((resolve) => (readThread = resolve))
+  await page.exposeFunction("paneShown", () => readThread())
+  await page.route("**/api/v1/inbox/tdo_work", async (route) => {
+    await shown
+    await route.fallback()
+  })
+  await page.goto("/inbox?item=todo%3Atdo_work")
+  const comments = item(page).getByRole("region", { name: "Comments" })
+  await expect(comments.getByRole("button", { name: /^Hypo did 4 steps/ })).toBeAttached()
+
+  const gap = await page.evaluate(`(async () => {
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame)
+    const pane = document.querySelector('[data-scroll-restoration-id="inbox-detail:todo:tdo_work"]')
+    return pane.scrollHeight - pane.clientHeight - pane.scrollTop
+  })()`)
+  expect(gap).toBeLessThanOrEqual(1)
+})
+
 test.describe("iPhone Home Screen layout", () => {
   test.use({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 1 })
 
