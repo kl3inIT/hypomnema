@@ -144,6 +144,9 @@ func fakeCLI(mode string) int {
 
 		switch l.Type {
 		case "go":
+			if strings.HasPrefix(mode, "docker") && !createContainer() {
+				return 8
+			}
 			if mode == "isolated-temp" && !writeIsolatedScratch() {
 				return 6
 			}
@@ -171,6 +174,16 @@ func fakeCLI(mode string) int {
 
 			if mode == "ask" {
 				return ask(say)
+			}
+
+			switch mode {
+			case "docker-finish":
+				_ = bridge.Finish(os.Getenv("FAKE_BRIDGE"), bridge.Final{Summary: "the tests pass"})
+				say(line{Type: "result"})
+
+				return 0
+			case "docker-fail":
+				return 1
 			}
 		case "more":
 			notes++
