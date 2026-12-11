@@ -5,6 +5,7 @@ package dockerreap_test
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -158,6 +159,68 @@ func TestAnAttachPassesBothWaysWithAHalfClose(t *testing.T) {
 	rest, err := io.ReadAll(reader)
 	require.NoError(t, err)
 	assert.Equal(t, "got hello path /v1.47/containers/abc/attach", string(rest))
+}
+
+// A detached exec is an ordinary 200: the Engine keeps the connection, so the proxy must not take it over. When it
+// did, a create that followed on the same pooled connection went to the Engine unlabelled (#2593).
+func TestADetachedExecLeavesTheConnectionForALabelledCreate(t *testing.T) {
+	t.Parallel()
+
+	engine := dockertest.Start(t)
+	path := filepath.Join(shortDir(t), dockerreap.SocketFile)
+	closer, err := dockerreap.Listen(t.Context(), path, engine.Socket, labels("/home/n", "dsp_1"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closer.Close() })
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", path)
+	require.NoError(t, err)
+	defer conn.Close() //nolint:errcheck // test
+
+	reader := bufio.NewReader(conn)
+	send := func(path, body string, want int) {
+		t.Helper()
+		_, err := fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\n"+
+			"Content-Length: %d\r\n\r\n%s", path, len(body), body)
+		require.NoError(t, err)
+
+		resp, err := http.ReadResponse(reader, nil)
+		require.NoError(t, err)
+		defer resp.Body.Close() //nolint:errcheck // test
+		_, _ = io.Copy(io.Discard, resp.Body)
+		require.Equal(t, want, resp.StatusCode)
+	}
+
+	send("/v1.47/exec/e1/start", `{"Detach":true}`, http.StatusOK)
+	send("/v1.47/containers/create?name=second", `{"Image":"alpine"}`, http.StatusCreated)
+
+	creates := engine.Creates()
+	require.Len(t, creates, 1)
+	assert.Equal(t, map[string]any{"hypomnema.dispatch": "dsp_1", "hypomnema.node": "/home/n"}, creates[0]["Labels"])
+}
+
+// An attached exec does take the connection over, and its stream passes through.
+func TestAnAttachedExecIsSpliced(t *testing.T) {
+	t.Parallel()
+
+	engine := dockertest.Start(t)
+	path := filepath.Join(shortDir(t), dockerreap.SocketFile)
+	closer, err := dockerreap.Listen(t.Context(), path, engine.Socket, labels("/home/n", "dsp_1"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = closer.Close() })
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", path)
+	require.NoError(t, err)
+	defer conn.Close() //nolint:errcheck // test
+
+	body := `{"Detach":false}`
+	_, err = fmt.Fprintf(conn, "POST /v1.47/exec/e1/start HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\n"+
+		"Content-Length: %d\r\n\r\n%s", len(body), body)
+	require.NoError(t, err)
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	defer resp.Body.Close() //nolint:errcheck // test
+	assert.Equal(t, http.StatusSwitchingProtocols, resp.StatusCode)
 }
 
 func TestProbeFindsTheEngineDockerHostNames(t *testing.T) {

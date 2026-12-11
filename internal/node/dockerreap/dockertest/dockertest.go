@@ -189,9 +189,10 @@ func newID() string {
 }
 
 var (
-	versioned = regexp.MustCompile(`^/v[0-9.]+`)
-	createRe  = regexp.MustCompile(`^/(containers|networks|volumes)/create$`)
-	itemRe    = regexp.MustCompile(`^/(containers|networks|volumes)/([^/]+)(/json)?$`)
+	versioned   = regexp.MustCompile(`^/v[0-9.]+`)
+	createRe    = regexp.MustCompile(`^/(containers|networks|volumes)/create$`)
+	itemRe      = regexp.MustCompile(`^/(containers|networks|volumes)/([^/]+)(/json)?$`)
+	execStartRe = regexp.MustCompile(`^/exec/[^/]+/start$`)
 )
 
 func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -213,6 +214,8 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.listVolumes(w, r)
 	case r.Method == http.MethodGet && path == "/system/df":
 		e.df(w)
+	case r.Method == http.MethodPost && execStartRe.MatchString(path):
+		e.execStart(w, r)
 	case itemRe.MatchString(path):
 		m := itemRe.FindStringSubmatch(path)
 		e.item(w, r, m[1], m[2])
@@ -303,6 +306,32 @@ func (e *Engine) item(w http.ResponseWriter, r *http.Request, kind, id string) {
 	default:
 		http.Error(w, `{"message":"not faked"}`, http.StatusNotImplemented)
 	}
+}
+
+// execStart answers as the Engine does: a detached start with 200 and a JSON body on the connection, an attached one
+// by taking the connection over.
+func (e *Engine) execStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Detach bool `json:"Detach"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `{"message":"bad json"}`, http.StatusBadRequest)
+
+		return
+	}
+
+	if req.Detach {
+		writeJSON(w, http.StatusOK, map[string]any{"ID": "exec"})
+
+		return
+	}
+
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close() //nolint:errcheck // test
+	_, _ = conn.Write([]byte("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"))
 }
 
 func (e *Engine) inUse(volume string) bool {
