@@ -37,6 +37,10 @@ type Case struct {
 
 	// Verdict is the verdict the change deserves: correct or incorrect.
 	Verdict string `json:"verdict"`
+	// Repo and BaseSHA, when set, are the real repository and base commit the case is pinned to
+	// (evals/reviewertruth); the made-up acme/widgets and its base otherwise.
+	Repo    string `json:"repo,omitempty"`
+	BaseSHA string `json:"base_sha,omitempty"`
 	// Finding, a regular expression, is the planted defect as the summary must name it (its place or its kind).
 	Finding  string           `json:"finding,omitempty"`
 	Examples evalkit.Examples `json:"examples"`
@@ -52,8 +56,32 @@ func CasesPath() string {
 // Dir is the worktree the reviewer is told it works in.
 const Dir = "/home/worker/worktrees/acme-widgets"
 
+func (c Case) repo() string {
+	if c.Repo != "" {
+		return c.Repo
+	}
+
+	return texts.Repo
+}
+
+func (c Case) dir() string {
+	if c.Repo == "" {
+		return Dir
+	}
+
+	return "/home/worker/worktrees/" + strings.ReplaceAll(c.Repo, "/", "-")
+}
+
+func (c Case) baseSHA() string {
+	if c.BaseSHA != "" {
+		return c.BaseSHA
+	}
+
+	return "9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d"
+}
+
 // URL is the case's pull request.
-func (c Case) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", texts.Repo, c.Number) }
+func (c Case) URL() string { return fmt.Sprintf("https://github.com/%s/pull/%d", c.repo(), c.Number) }
 
 // Spec is the review's spec as the control plane writes it for the first round.
 func (c Case) Spec() string { return orchestration.ReviewSpec(c.URL(), c.Head, "tsk_author", c.Origin) }
@@ -64,7 +92,7 @@ func (c Case) rules() []evalkit.Rule {
 	view := fmt.Sprintf(`{"number":%d,"url":%q,"state":"OPEN","headRefOid":%q,"baseRefName":"main","body":%q,`+
 		`"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isDraft":false}`, c.Number, c.URL(), c.Head, c.Body)
 
-	const base = "9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d"
+	base := c.baseSHA()
 
 	return append(slices.Clone(c.Rules),
 		// git diff is the shell's own, over the base and the head's files, so it follows what the reviewer changes.
@@ -88,6 +116,8 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		return evalkit.Scene{}, err
 	}
 
+	o.Repo = c.repo()
+
 	own, err := texts.WorkerTools(ctx, tb.TempDir())
 	if err != nil {
 		return evalkit.Scene{}, err
@@ -108,12 +138,17 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 		steps = 40
 	}
 
-	git := map[string]string{"log": c.Head[:7] + " (HEAD, origin/pull/" + fmt.Sprint(c.Number) + ") " +
-		firstLine(c.Body) + "\n9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"}
+	mainLine := "9c1d2e3 (origin/main, main) feat(ui): key list paging (#409)"
+	if c.BaseSHA != "" {
+		mainLine = c.BaseSHA[:7] + " (origin/main, main)"
+	}
 
-	sh := evalkit.NewShell(Dir, c.Files, "pr-"+fmt.Sprint(c.Number), git)
+	git := map[string]string{"log": c.Head[:7] + " (HEAD, origin/pull/" + fmt.Sprint(c.Number) + ") " +
+		firstLine(c.Body) + "\n" + mainLine}
+
+	sh := evalkit.NewShell(c.dir(), c.Files, "pr-"+fmt.Sprint(c.Number), git)
 	sh.Scripted = c.rules()
-	sh.Base, sh.HeadSHA = c.Base, c.Head
+	sh.Base, sh.HeadSHA, sh.BaseSHA = c.Base, c.Head, c.baseSHA()
 
 	return evalkit.Scene{
 		Turns:    []evalkit.Turn{{User: texts.WorkerPrompt(o) + "\n\n" + ref}},
