@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -264,4 +265,119 @@ func TestTheVideoCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "video-seedance was removed from the vault\n", out)
 	assert.Equal(t, map[string]string{"seedance-ark-test": "not a video key"}, keys.values)
+}
+
+// Scenario: issue #2570: from the terminal, a draft from a first and a last frame, made final at 4k once it is done;
+// references, each file's role read from its kind, sent as addresses Ark fetches; and a queued draft cancelled.
+func TestTheVideoModeCommands(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu      sync.Mutex
+		bodies  []map[string]any
+		deleted []string
+	)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v3/contents/generations/tasks", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		_, _ = w.Write([]byte(`{"id":"cgt-` + strconv.Itoa(len(bodies)) + `"}`))
+	})
+	mux.HandleFunc("GET /api/v3/contents/generations/tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": r.PathValue("id"), "model": "doubao-seedance-2-5-260628", "status": "succeeded",
+			"content": map[string]any{"video_url": "http://" + r.Host + "/video.mp4"}, "resolution": "480p",
+			"ratio": "16:9", "duration": 5,
+		})
+	})
+	mux.HandleFunc("DELETE /api/v3/contents/generations/tasks/{id}", func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		deleted = append(deleted, r.PathValue("id"))
+	})
+	mux.HandleFunc("GET /video.mp4", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("mp4")) })
+	ark := httptest.NewServer(mux)
+	t.Cleanup(ark.Close)
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	gen, err := videogen.New(videogen.Config{
+		DB: db, Dir: filepath.Join(t.TempDir(), "generated-videos"), ArkURL: ark.URL + "/api/v3",
+		PublicURL: "https://cp.example",
+		Keys: func(context.Context) ([]videogen.Key, error) {
+			return []videogen.Key{{Provider: "seedance", Name: "video-seedance", Value: "k"}}, nil
+		},
+	})
+	require.NoError(t, err)
+
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { s.WithVideoGeneration(gen, &theVideoSettings{}) })
+	_, owner, err := w.svc.AddToken(t.Context(), "cli-owner", bearertoken.Owner)
+	require.NoError(t, err)
+	w.loginWith(t, owner)
+
+	dir := t.TempDir()
+	write := func(name string, data []byte) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+
+		return path
+	}
+	first, last := write("first.png", pngImage), write("last.png", pngImage)
+	song := write("song.wav", []byte("RIFF\x24\x00\x00\x00WAVEfmt "))
+	clip := write("move.mov", []byte("\x00\x00\x00\x14ftypqt  a mov"))
+
+	out, err := w.cmd(t, "video", "generate", "a", "cat", "--draft", "--first-frame", first, "--last-frame", last,
+		"--json")
+	require.NoError(t, err)
+
+	var draft struct {
+		ID   string `json:"id"`
+		Mode string `json:"mode"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &draft))
+	assert.Equal(t, "first_last_frame", draft.Mode)
+	assert.Equal(t, true, bodies[0]["draft"])
+	assert.Equal(t, "480p", bodies[0]["resolution"])
+	assert.NotContains(t, bodies[0], "ratio", "no ratio is sent with a frame unless asked")
+
+	gen.Poll(t.Context())
+
+	out, err = w.cmd(t, "video", "final", draft.ID, "--resolution", "4k")
+	require.NoError(t, err)
+	assert.Contains(t, out, "queued")
+	assert.Equal(t, map[string]any{
+		"model": "doubao-seedance-2-5-260628", "resolution": "4k",
+		"content": []any{map[string]any{"type": "draft_task", "draft_task": map[string]any{"id": "cgt-1"}}},
+	}, bodies[1])
+
+	_, err = w.cmd(t, "video", "generate", "a", "song", "--reference", first, "--reference", song,
+		"--reference", clip)
+	require.NoError(t, err)
+
+	var kinds []string
+	for _, c := range bodies[2]["content"].([]any)[1:] {
+		c := c.(map[string]any)
+		kinds = append(kinds, c["type"].(string)+" "+c["role"].(string))
+	}
+
+	assert.Equal(t, []string{
+		"image_url reference_image", "audio_url reference_audio", "video_url reference_video",
+	}, kinds)
+
+	out, err = w.cmd(t, "video", "generate", "a", "dog", "--draft")
+	require.NoError(t, err)
+	queued := strings.Split(out, "\t")[0]
+
+	out, err = w.cmd(t, "video", "cancel", queued)
+	require.NoError(t, err)
+	assert.Contains(t, out, "failed")
+	assert.Equal(t, []string{"cgt-4"}, deleted)
 }

@@ -43,6 +43,9 @@ type fakeArk struct {
 	tasks     map[string]map[string]any
 	getStatus int
 	polls     int
+	// deleted are the tasks deleted; deleteStatus, when set, answers a delete with it.
+	deleted      []string
+	deleteStatus int
 	// video is the video file's bytes; videoStatus, when set, answers the download with it.
 	video       []byte
 	videoStatus int
@@ -61,6 +64,7 @@ func newFakeArk(t *testing.T) *fakeArk {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v3/contents/generations/tasks", a.create)
 	mux.HandleFunc("GET /api/v3/contents/generations/tasks/{id}", a.get)
+	mux.HandleFunc("DELETE /api/v3/contents/generations/tasks/{id}", a.remove)
 	mux.HandleFunc("GET /files/video.mp4", a.file)
 	a.srv = httptest.NewServer(mux)
 	t.Cleanup(a.srv.Close)
@@ -132,6 +136,20 @@ func (a *fakeArk) get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, _ = w.Write(raw)
+}
+
+func (a *fakeArk) remove(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.deleteStatus != 0 {
+		w.WriteHeader(a.deleteStatus)
+		_, _ = io.WriteString(w, `{"error":{"code":"InvalidAction.RunningTaskDeletion","message":"running"}}`)
+
+		return
+	}
+
+	a.deleted = append(a.deleted, r.PathValue("id"))
 }
 
 func (a *fakeArk) file(w http.ResponseWriter, _ *http.Request) {
@@ -228,6 +246,13 @@ type world struct {
 func newWorld(t *testing.T, keys []videogen.Key, set videogen.Settings) *world {
 	t.Helper()
 
+	return newWorldWith(t, keys, set, publicURL)
+}
+
+// newWorldWith is a world whose control plane has a public address, or none when it is empty.
+func newWorldWith(t *testing.T, keys []videogen.Key, set videogen.Settings, public string) *world {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -238,7 +263,7 @@ func newWorld(t *testing.T, keys []videogen.Key, set videogen.Settings) *world {
 	}
 
 	w.svc, err = videogen.New(videogen.Config{
-		DB: db, Dir: w.dir, ArkURL: w.ark.srv.URL + "/api/v3", Clock: w.clock, Ledger: w.ledger,
+		DB: db, Dir: w.dir, ArkURL: w.ark.srv.URL + "/api/v3", PublicURL: public, Clock: w.clock, Ledger: w.ledger,
 		Keys:     func(context.Context) ([]videogen.Key, error) { return keys, nil },
 		Settings: func(context.Context) (videogen.Settings, error) { return set, nil },
 		Tools:    func(context.Context) (ffmpeg.Tools, error) { return ffmpeg.Tools{}, nil },
@@ -253,6 +278,9 @@ func newWorld(t *testing.T, keys []videogen.Key, set videogen.Settings) *world {
 
 	return w
 }
+
+// publicURL is the control plane's public address in the tests.
+const publicURL = "https://cp.example"
 
 func oneKey() []videogen.Key {
 	return []videogen.Key{{Provider: videogen.ProviderSeedance, Name: "video-seedance", Value: "k1"}}
@@ -273,6 +301,16 @@ func (w *world) generateIn(t *testing.T, chatID string) videogen.Job {
 	require.NoError(t, err)
 
 	return j
+}
+
+// dirs counts the jobs' folders.
+func (w *world) dirs(t *testing.T) int {
+	t.Helper()
+
+	entries, err := os.ReadDir(w.dir)
+	require.NoError(t, err)
+
+	return len(entries)
 }
 
 func (w *world) job(t *testing.T, id string) videogen.Job {
@@ -556,7 +594,7 @@ func TestTheModelSettingTakesAnEndpointID(t *testing.T) {
 	w2 := newWorld(t, oneKey(), videogen.Settings{})
 	w2.ark.refuse["k1"] = http.StatusBadRequest
 	_, err := w2.svc.Generate(t.Context(), videogen.Request{
-		Prompt: "x", By: "owner", ChatID: "c", Images: []videogen.Image{
+		Prompt: "x", By: "owner", ChatID: "c", Inputs: []videogen.Input{
 			{Role: videogen.RoleFirstFrame, MIME: "image/png", Data: []byte("png")},
 		},
 	})

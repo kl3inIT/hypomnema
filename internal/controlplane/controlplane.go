@@ -51,6 +51,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/takes"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/treg"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/videogen"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -505,6 +506,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		logger); err != nil {
 		return err
 	}
+
+	// Reference media Ark fetches (issue #2570): read-only, by a token, without a sign-in.
+	mux.HandleFunc("GET "+videogen.MediaPath+"{token}", media.videoGen.ServeMedia)
 
 	// Every worker's and every Bot's pi's web tools, generate_image and speech tools (issues #354, #492, #723), each
 	// call recorded on its Dispatch's key or on the key of the chat's running pi; before anything is served.

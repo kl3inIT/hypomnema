@@ -1385,7 +1385,7 @@ export type VideoProviderLink = {
 };
 
 /**
- * What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+ * What the model takes (issues #2505, row 2, and #2570, row 1): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id before Ark named the model behind it, takes every input the API takes and has no price.
  */
 export type VideoModelCapabilities = {
   /**
@@ -1402,6 +1402,10 @@ export type VideoModelCapabilities = {
   min_duration: number;
   max_duration: number;
   /**
+   * Whether it takes duration -1: a length it picks.
+   */
+  auto_duration: boolean;
+  /**
    * Whether it makes a sound track.
    */
   audio: boolean;
@@ -1410,14 +1414,45 @@ export type VideoModelCapabilities = {
    */
   seed: boolean;
   /**
-   * Whether it starts from an image.
+   * The modes it takes.
    */
-  first_frame: boolean;
+  modes: Array<VideoMode>;
+  references: VideoReferenceLimits;
+  /**
+   * Whether it makes a 480p draft a final is made from.
+   */
+  draft: boolean;
+  /**
+   * The resolutions a final is made at from its draft; empty when it makes no draft.
+   */
+  final_resolutions: Array<VideoResolution>;
   /**
    * Dollars a million output tokens cost at each resolution, where the price is known; a second of video is width × height × 24 / 1024 tokens.
    */
   prices: Array<VideoPrice>;
 };
+
+/**
+ * What it takes in the references mode.
+ */
+export type VideoReferenceLimits = {
+  images: number;
+  videos: number;
+  audios: number;
+  /**
+   * The longest clip, and the most seconds of video, and of sound, of one request; a clip is at least 2.
+   */
+  longest_seconds: number;
+  /**
+   * Whether sound alone is a reference
+   */
+  audio_alone: boolean;
+};
+
+/**
+ * What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos and sound. The modes exclude each other.
+ */
+export type VideoMode = 'text' | 'first_frame' | 'first_last_frame' | 'references';
 
 export type VideoPrice = {
   resolution: VideoResolution;
@@ -1459,13 +1494,13 @@ export type VideoOrder = {
 };
 
 /**
- * first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+ * The roles of `images`, which `inputs` replaced.
  */
 export type VideoImageRole = 'first_frame' | 'last_frame' | 'reference_image';
 
 export type VideoImageInput = {
   /**
-   * The image's bytes, base64, at most 10 MB.
+   * The image's bytes, base64, at most 20 MB.
    */
   data: string;
   /**
@@ -1475,15 +1510,37 @@ export type VideoImageInput = {
   role: VideoImageRole;
 };
 
-export type VideoResolution = '480p' | '720p' | '1080p';
+/**
+ * first_frame and last_frame start and end the video on the image, sent inline; reference_image, reference_video and reference_audio are what the video follows, sent as addresses the provider fetches from the control plane's public address, and are not mixed with frames.
+ */
+export type VideoInputRole = 'first_frame' | 'last_frame' | 'reference_image' | 'reference_video' | 'reference_audio';
+
+export type VideoInput = {
+  /**
+   * The file's bytes, base64: a PNG, JPEG or WebP image of at most 20 MB, an MP4 or MOV video of at most 200 MB, a WAV or MP3 sound of at most 15 MB; 256 MB for all inputs together.
+   */
+  data: string;
+  /**
+   * Read from the bytes when left out.
+   */
+  mime_type?: string;
+  role: VideoInputRole;
+  /**
+   * A video's or a sound's length, checked against the model's limits; Ark checks it when left out.
+   */
+  seconds?: number;
+};
+
+export type VideoResolution = '480p' | '720p' | '1080p' | '4k';
 
 export type VideoRatio = '16:9' | '9:16' | '4:3' | '3:4' | '1:1' | '21:9' | 'adaptive';
 
 export type VideoGenerationRequest = {
   prompt: string;
   provider?: VideoProvider;
+  mode?: VideoMode;
   /**
-   * The seconds asked for; the model's default when left out.
+   * The seconds asked for, in the model's range; -1 lets the model choose; its default when left out.
    */
   duration?: number;
   resolution?: VideoResolution;
@@ -1496,13 +1553,35 @@ export type VideoGenerationRequest = {
    * The same seed and request make the same video; a random one when left out.
    */
   seed?: number;
+  /**
+   * Make a 480p draft, which a final is made from (Seedance 2.5).
+   */
+  draft?: boolean;
+  /**
+   * The files the video is made from, in their order, each with its role in the mode.
+   */
+  inputs?: Array<VideoInput>;
+  /**
+   * The images of a client before `inputs`, taken as inputs after them.
+   *
+   * @deprecated
+   */
   images?: Array<VideoImageInput>;
 };
 
-export type VideoGenerationImage = {
-  role: VideoImageRole;
+export type VideoFinalRequest = {
+  resolution: VideoResolution;
+};
+
+export type VideoGenerationInput = {
+  role: VideoInputRole;
   mime_type: string;
   bytes: number;
+  seconds?: number;
+  /**
+   * Whether its file is kept, read at .../inputs/{position}.
+   */
+  kept: boolean;
 };
 
 export type VideoGeneration = {
@@ -1527,10 +1606,23 @@ export type VideoGeneration = {
    */
   ratio?: string;
   audio?: boolean;
+  mode: VideoMode;
   /**
-   * The reference images sent, without their bytes.
+   * Whether it is a draft a final is made from.
    */
-  images: Array<VideoGenerationImage>;
+  draft: boolean;
+  /**
+   * The draft this final was made from.
+   */
+  draft_of?: string;
+  /**
+   * The model the provider named on the task.
+   */
+  ark_model?: string;
+  /**
+   * The inputs sent, in their order, without their bytes.
+   */
+  inputs: Array<VideoGenerationInput>;
   /**
    * The provider's task.
    */
@@ -18115,6 +18207,88 @@ export type ReadVideoGenerationFileResponses = {
 };
 
 export type ReadVideoGenerationFileResponse = ReadVideoGenerationFileResponses[keyof ReadVideoGenerationFileResponses];
+
+export type MakeVideoFinalData = {
+  body: VideoFinalRequest;
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/final';
+};
+
+export type MakeVideoFinalErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type MakeVideoFinalError = MakeVideoFinalErrors[keyof MakeVideoFinalErrors];
+
+export type MakeVideoFinalResponses = {
+  /**
+   * The final, queued.
+   */
+  201: VideoGeneration;
+};
+
+export type MakeVideoFinalResponse = MakeVideoFinalResponses[keyof MakeVideoFinalResponses];
+
+export type CancelVideoGenerationData = {
+  body?: never;
+  path: {
+    generation_id: string;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/cancel';
+};
+
+export type CancelVideoGenerationErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CancelVideoGenerationError = CancelVideoGenerationErrors[keyof CancelVideoGenerationErrors];
+
+export type CancelVideoGenerationResponses = {
+  /**
+   * The generation, failed as cancelled.
+   */
+  200: VideoGeneration;
+};
+
+export type CancelVideoGenerationResponse = CancelVideoGenerationResponses[keyof CancelVideoGenerationResponses];
+
+export type ReadVideoGenerationInputData = {
+  body?: never;
+  path: {
+    generation_id: string;
+    position: number;
+  };
+  query?: never;
+  url: '/video/generations/{generation_id}/inputs/{position}';
+};
+
+export type ReadVideoGenerationInputErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ReadVideoGenerationInputError = ReadVideoGenerationInputErrors[keyof ReadVideoGenerationInputErrors];
+
+export type ReadVideoGenerationInputResponses = {
+  /**
+   * The file, in its own media type.
+   */
+  200: Blob | File;
+};
+
+export type ReadVideoGenerationInputResponse = ReadVideoGenerationInputResponses[keyof ReadVideoGenerationInputResponses];
 
 export type ReadVideoGenerationThumbnailData = {
   body?: never;

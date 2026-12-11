@@ -98,6 +98,7 @@ func (s *Service) poll(ctx context.Context, row store.VideoGeneration, keys map[
 	model := row.Model
 	if task.Model != "" {
 		model = task.Model
+		s.learn(ctx, row, task.Model)
 	}
 
 	var tokens int64
@@ -128,6 +129,20 @@ func (s *Service) poll(ctx context.Context, row store.VideoGeneration, keys map[
 			s.cfg.Logger.ErrorContext(ctx, "keeping a video request's state", slog.String("event", "videogen.write_failed"),
 				slog.String("id", row.ID), slog.String("error", err.Error()))
 		}
+	}
+}
+
+// learn keeps the model Ark named on a task, which tells what an endpoint serves (issue #2570).
+func (s *Service) learn(ctx context.Context, row store.VideoGeneration, arkModel string) {
+	if row.ArkModel == arkModel {
+		return
+	}
+
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		return q.SetGenerationArkModel(ctx, store.SetGenerationArkModelParams{ID: row.ID, ArkModel: arkModel})
+	}); err != nil {
+		s.cfg.Logger.ErrorContext(ctx, "keeping the model Ark named", slog.String("event", "videogen.write_failed"),
+			slog.String("id", row.ID), slog.String("error", err.Error()))
 	}
 }
 
@@ -184,6 +199,7 @@ func (s *Service) fail(ctx context.Context, row store.VideoGeneration, why strin
 		return
 	}
 
+	s.expireMedia(ctx, row.ID, row.DraftOf)
 	s.cfg.Logger.WarnContext(ctx, "a video request failed", slog.String("event", "videogen.failed"),
 		slog.String("id", row.ID), slog.String("task", row.TaskID), slog.String("why", why))
 	s.record(ctx, Usage{
@@ -245,6 +261,7 @@ func (s *Service) succeed(ctx context.Context, row store.VideoGeneration, task a
 		return
 	}
 
+	s.expireMedia(ctx, row.ID, row.DraftOf)
 	s.cfg.Logger.InfoContext(ctx, "a video was made", slog.String("event", "videogen.succeeded"),
 		slog.String("id", row.ID), slog.String("task", row.TaskID), slog.Int64("bytes", size),
 		slog.Int64("tokens", tokens))

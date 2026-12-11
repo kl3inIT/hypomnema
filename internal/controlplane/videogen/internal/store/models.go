@@ -34,4 +34,6 @@ type VideoGeneration struct {
 	UpdatedAt        int64
 	FinishedAt       sql.NullInt64
 	RequestHash      string
+	ArkModel         string
+	DraftOf          string
 }

@@ -3851,19 +3851,70 @@ func (e VideoGenerationState) Valid() bool {
 
 // Defines values for VideoImageRole.
 const (
-	FirstFrame     VideoImageRole = "first_frame"
-	LastFrame      VideoImageRole = "last_frame"
-	ReferenceImage VideoImageRole = "reference_image"
+	VideoImageRoleFirstFrame     VideoImageRole = "first_frame"
+	VideoImageRoleLastFrame      VideoImageRole = "last_frame"
+	VideoImageRoleReferenceImage VideoImageRole = "reference_image"
 )
 
 // Valid indicates whether the value is a known member of the VideoImageRole enum.
 func (e VideoImageRole) Valid() bool {
 	switch e {
-	case FirstFrame:
+	case VideoImageRoleFirstFrame:
 		return true
-	case LastFrame:
+	case VideoImageRoleLastFrame:
 		return true
-	case ReferenceImage:
+	case VideoImageRoleReferenceImage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoInputRole.
+const (
+	VideoInputRoleFirstFrame     VideoInputRole = "first_frame"
+	VideoInputRoleLastFrame      VideoInputRole = "last_frame"
+	VideoInputRoleReferenceAudio VideoInputRole = "reference_audio"
+	VideoInputRoleReferenceImage VideoInputRole = "reference_image"
+	VideoInputRoleReferenceVideo VideoInputRole = "reference_video"
+)
+
+// Valid indicates whether the value is a known member of the VideoInputRole enum.
+func (e VideoInputRole) Valid() bool {
+	switch e {
+	case VideoInputRoleFirstFrame:
+		return true
+	case VideoInputRoleLastFrame:
+		return true
+	case VideoInputRoleReferenceAudio:
+		return true
+	case VideoInputRoleReferenceImage:
+		return true
+	case VideoInputRoleReferenceVideo:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VideoMode.
+const (
+	VideoModeFirstFrame     VideoMode = "first_frame"
+	VideoModeFirstLastFrame VideoMode = "first_last_frame"
+	VideoModeReferences     VideoMode = "references"
+	VideoModeText           VideoMode = "text"
+)
+
+// Valid indicates whether the value is a known member of the VideoMode enum.
+func (e VideoMode) Valid() bool {
+	switch e {
+	case VideoModeFirstFrame:
+		return true
+	case VideoModeFirstLastFrame:
+		return true
+	case VideoModeReferences:
+		return true
+	case VideoModeText:
 		return true
 	default:
 		return false
@@ -3961,6 +4012,7 @@ func (e VideoRatio) Valid() bool {
 const (
 	N1080p VideoResolution = "1080p"
 	N480p  VideoResolution = "480p"
+	N4k    VideoResolution = "4k"
 	N720p  VideoResolution = "720p"
 )
 
@@ -3970,6 +4022,8 @@ func (e VideoResolution) Valid() bool {
 	case N1080p:
 		return true
 	case N480p:
+		return true
+	case N4k:
 		return true
 	case N720p:
 		return true
@@ -11669,6 +11723,11 @@ type VideoChanges struct {
 // VideoChrome What is drawn around the picture: full is none, the picture filling the video; absent: none.
 type VideoChrome string
 
+// VideoFinalRequest defines model for VideoFinalRequest.
+type VideoFinalRequest struct {
+	Resolution VideoResolution `json:"resolution"`
+}
+
 // VideoFrame defines model for VideoFrame.
 type VideoFrame struct {
 	// Chrome What is drawn around the picture: full is none, the picture filling the video; absent: none.
@@ -11699,7 +11758,9 @@ type VideoFrameInput struct {
 
 // VideoGeneration defines model for VideoGeneration.
 type VideoGeneration struct {
-	Audio *bool `json:"audio,omitempty"`
+	// ArkModel The model the provider named on the task.
+	ArkModel *string `json:"ark_model,omitempty"`
+	Audio    *bool   `json:"audio,omitempty"`
 
 	// ChatId The chat that asked.
 	ChatId *string `json:"chat_id,omitempty"`
@@ -11710,6 +11771,12 @@ type VideoGeneration struct {
 	// CostUsd What the tokens billed cost in dollars, where the model's price is known.
 	CostUsd   *float64  `json:"cost_usd,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// Draft Whether it is a draft a final is made from.
+	Draft bool `json:"draft"`
+
+	// DraftOf The draft this final was made from.
+	DraftOf *string `json:"draft_of,omitempty"`
 
 	// Duration The seconds asked for.
 	Duration *int `json:"duration,omitempty"`
@@ -11723,8 +11790,11 @@ type VideoGeneration struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	Id         string     `json:"id"`
 
-	// Images The reference images sent, without their bytes.
-	Images []VideoGenerationImage `json:"images"`
+	// Inputs The inputs sent, in their order, without their bytes.
+	Inputs []VideoGenerationInput `json:"inputs"`
+
+	// Mode What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos and sound. The modes exclude each other.
+	Mode VideoMode `json:"mode"`
 
 	// Model The model asked
 	Model string `json:"model"`
@@ -11766,13 +11836,17 @@ type VideoGeneration struct {
 // VideoGenerationState defines model for VideoGeneration.State.
 type VideoGenerationState string
 
-// VideoGenerationImage defines model for VideoGenerationImage.
-type VideoGenerationImage struct {
-	Bytes    int    `json:"bytes"`
+// VideoGenerationInput defines model for VideoGenerationInput.
+type VideoGenerationInput struct {
+	Bytes int `json:"bytes"`
+
+	// Kept Whether its file is kept, read at .../inputs/{position}.
+	Kept     bool   `json:"kept"`
 	MimeType string `json:"mime_type"`
 
-	// Role first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
-	Role VideoImageRole `json:"role"`
+	// Role first_frame and last_frame start and end the video on the image, sent inline; reference_image, reference_video and reference_audio are what the video follows, sent as addresses the provider fetches from the control plane's public address, and are not mixed with frames.
+	Role    VideoInputRole `json:"role"`
+	Seconds *float64       `json:"seconds,omitempty"`
 }
 
 // VideoGenerationRequest defines model for VideoGenerationRequest.
@@ -11780,13 +11854,25 @@ type VideoGenerationRequest struct {
 	// Audio Whether it has a sound track; the model's default when left out.
 	Audio *bool `json:"audio,omitempty"`
 
-	// Duration The seconds asked for; the model's default when left out.
-	Duration   *int               `json:"duration,omitempty"`
-	Images     *[]VideoImageInput `json:"images,omitempty"`
-	Prompt     string             `json:"prompt"`
-	Provider   *VideoProvider     `json:"provider,omitempty"`
-	Ratio      *VideoRatio        `json:"ratio,omitempty"`
-	Resolution *VideoResolution   `json:"resolution,omitempty"`
+	// Draft Make a 480p draft, which a final is made from (Seedance 2.5).
+	Draft *bool `json:"draft,omitempty"`
+
+	// Duration The seconds asked for, in the model's range; -1 lets the model choose; its default when left out.
+	Duration *int `json:"duration,omitempty"`
+
+	// Images The images of a client before `inputs`, taken as inputs after them.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	Images *[]VideoImageInput `json:"images,omitempty"`
+
+	// Inputs The files the video is made from, in their order, each with its role in the mode.
+	Inputs *[]VideoInput `json:"inputs,omitempty"`
+
+	// Mode What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos and sound. The modes exclude each other.
+	Mode       *VideoMode       `json:"mode,omitempty"`
+	Prompt     string           `json:"prompt"`
+	Provider   *VideoProvider   `json:"provider,omitempty"`
+	Ratio      *VideoRatio      `json:"ratio,omitempty"`
+	Resolution *VideoResolution `json:"resolution,omitempty"`
 
 	// Seed The same seed and request make the same video; a random one when left out.
 	Seed *int64 `json:"seed,omitempty"`
@@ -11794,18 +11880,36 @@ type VideoGenerationRequest struct {
 
 // VideoImageInput defines model for VideoImageInput.
 type VideoImageInput struct {
-	// Data The image's bytes, base64, at most 10 MB.
+	// Data The image's bytes, base64, at most 20 MB.
 	Data []byte `json:"data"`
 
 	// MimeType Read from the bytes when left out.
 	MimeType *string `json:"mime_type,omitempty"`
 
-	// Role first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+	// Role The roles of `images`, which `inputs` replaced.
 	Role VideoImageRole `json:"role"`
 }
 
-// VideoImageRole first_frame and last_frame start and end the video on the image; reference_image is a look the video follows, and is not mixed with frames.
+// VideoImageRole The roles of `images`, which `inputs` replaced.
 type VideoImageRole string
+
+// VideoInput defines model for VideoInput.
+type VideoInput struct {
+	// Data The file's bytes, base64: a PNG, JPEG or WebP image of at most 20 MB, an MP4 or MOV video of at most 200 MB, a WAV or MP3 sound of at most 15 MB; 256 MB for all inputs together.
+	Data []byte `json:"data"`
+
+	// MimeType Read from the bytes when left out.
+	MimeType *string `json:"mime_type,omitempty"`
+
+	// Role first_frame and last_frame start and end the video on the image, sent inline; reference_image, reference_video and reference_audio are what the video follows, sent as addresses the provider fetches from the control plane's public address, and are not mixed with frames.
+	Role VideoInputRole `json:"role"`
+
+	// Seconds A video's or a sound's length, checked against the model's limits; Ark checks it when left out.
+	Seconds *float64 `json:"seconds,omitempty"`
+}
+
+// VideoInputRole first_frame and last_frame start and end the video on the image, sent inline; reference_image, reference_video and reference_audio are what the video follows, sent as addresses the provider fetches from the control plane's public address, and are not mixed with frames.
+type VideoInputRole string
 
 // VideoKey defines model for VideoKey.
 type VideoKey struct {
@@ -11899,13 +12003,22 @@ type VideoMake struct {
 	Voice *string `json:"voice,omitempty"`
 }
 
-// VideoModelCapabilities What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+// VideoMode What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos and sound. The modes exclude each other.
+type VideoMode string
+
+// VideoModelCapabilities What the model takes (issues #2505, row 2, and #2570, row 1): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id before Ark named the model behind it, takes every input the API takes and has no price.
 type VideoModelCapabilities struct {
 	// Audio Whether it makes a sound track.
 	Audio bool `json:"audio"`
 
-	// FirstFrame Whether it starts from an image.
-	FirstFrame bool `json:"first_frame"`
+	// AutoDuration Whether it takes duration -1: a length it picks.
+	AutoDuration bool `json:"auto_duration"`
+
+	// Draft Whether it makes a 480p draft a final is made from.
+	Draft bool `json:"draft"`
+
+	// FinalResolutions The resolutions a final is made at from its draft; empty when it makes no draft.
+	FinalResolutions []VideoResolution `json:"final_resolutions"`
 
 	// FrameRatios The ratios it takes with a first or last frame: Seedance 2.5 keeps the frame's ratio and takes only adaptive.
 	FrameRatios []VideoRatio `json:"frame_ratios"`
@@ -11913,13 +12026,19 @@ type VideoModelCapabilities struct {
 	MaxDuration int          `json:"max_duration"`
 	MinDuration int          `json:"min_duration"`
 
+	// Modes The modes it takes.
+	Modes []VideoMode `json:"modes"`
+
 	// Name The model's name for people, such as Seedance 2.5; the model when unknown.
 	Name string `json:"name"`
 
 	// Prices Dollars a million output tokens cost at each resolution, where the price is known; a second of video is width × height × 24 / 1024 tokens.
-	Prices      []VideoPrice      `json:"prices"`
-	Ratios      []VideoRatio      `json:"ratios"`
-	Resolutions []VideoResolution `json:"resolutions"`
+	Prices []VideoPrice `json:"prices"`
+	Ratios []VideoRatio `json:"ratios"`
+
+	// References What it takes in the references mode.
+	References  VideoReferenceLimits `json:"references"`
+	Resolutions []VideoResolution    `json:"resolutions"`
 
 	// Seed Whether it takes a seed.
 	Seed bool `json:"seed"`
@@ -12051,7 +12170,7 @@ type VideoProviderChange struct {
 
 // VideoProviderLink defines model for VideoProviderLink.
 type VideoProviderLink struct {
-	// Capabilities What the model takes (issue #2505, row 2): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id, takes every input the API takes and has no price.
+	// Capabilities What the model takes (issues #2505, row 2, and #2570, row 1): a request for anything else is refused with the reason. A model the table does not know, an Ark endpoint id before Ark named the model behind it, takes every input the API takes and has no price.
 	Capabilities VideoModelCapabilities `json:"capabilities"`
 
 	// DefaultModel The model it is asked with when the owner set none.
@@ -12082,6 +12201,18 @@ type VideoProviders struct {
 
 // VideoRatio defines model for VideoRatio.
 type VideoRatio string
+
+// VideoReferenceLimits What it takes in the references mode.
+type VideoReferenceLimits struct {
+	// AudioAlone Whether sound alone is a reference
+	AudioAlone bool `json:"audio_alone"`
+	Audios     int  `json:"audios"`
+	Images     int  `json:"images"`
+
+	// LongestSeconds The longest clip, and the most seconds of video, and of sound, of one request; a clip is at least 2.
+	LongestSeconds int `json:"longest_seconds"`
+	Videos         int `json:"videos"`
+}
 
 // VideoResolution defines model for VideoResolution.
 type VideoResolution string
@@ -14043,6 +14174,9 @@ type RewindTaskJSONRequestBody = RewindTaskRequest
 
 // GenerateVideoJSONRequestBody defines body for GenerateVideo for application/json ContentType.
 type GenerateVideoJSONRequestBody = VideoGenerationRequest
+
+// MakeVideoFinalJSONRequestBody defines body for MakeVideoFinal for application/json ContentType.
+type MakeVideoFinalJSONRequestBody = VideoFinalRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -18313,6 +18447,38 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
 	GetVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelVideoGeneration Cancel a generation whose task is still queued at the provider
+	//
+	// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+	//
+	// Corresponds with POST /video/generations/{generation_id}/cancel (the `CancelVideoGeneration` operationId).
+	CancelVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MakeVideoFinalWithBody Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+	//
+	// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+	MakeVideoFinalWithBody(ctx context.Context, generationId GenerationID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MakeVideoFinal Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+	//
+	// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+	MakeVideoFinal(ctx context.Context, generationId GenerationID, body MakeVideoFinalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReadVideoGenerationInput An input a generation was asked with, by its place among its inputs, for "Make again"
+	//
+	// 404 when the generation was asked before its inputs were kept.
+	//
+	// Corresponds with GET /video/generations/{generation_id}/inputs/{position} (the `ReadVideoGenerationInput` operationId).
+	ReadVideoGenerationInput(ctx context.Context, generationId GenerationID, position int, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
 	//
@@ -27813,6 +27979,78 @@ func (c *Client) GenerateVideo(ctx context.Context, body GenerateVideoJSONReques
 // Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
 func (c *Client) GetVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetVideoGenerationRequest(c.Server, generationId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelVideoGeneration Cancel a generation whose task is still queued at the provider
+//
+// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+//
+// Corresponds with POST /video/generations/{generation_id}/cancel (the `CancelVideoGeneration` operationId).
+func (c *Client) CancelVideoGeneration(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelVideoGenerationRequest(c.Server, generationId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MakeVideoFinalWithBody Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+//
+// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+func (c *Client) MakeVideoFinalWithBody(ctx context.Context, generationId GenerationID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMakeVideoFinalRequestWithBody(c.Server, generationId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MakeVideoFinal Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+//
+// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+func (c *Client) MakeVideoFinal(ctx context.Context, generationId GenerationID, body MakeVideoFinalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMakeVideoFinalRequest(c.Server, generationId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReadVideoGenerationInput An input a generation was asked with, by its place among its inputs, for "Make again"
+//
+// 404 when the generation was asked before its inputs were kept.
+//
+// Corresponds with GET /video/generations/{generation_id}/inputs/{position} (the `ReadVideoGenerationInput` operationId).
+func (c *Client) ReadVideoGenerationInput(ctx context.Context, generationId GenerationID, position int, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadVideoGenerationInputRequest(c.Server, generationId, position)
 	if err != nil {
 		return nil, err
 	}
@@ -45819,6 +46057,128 @@ func NewGetVideoGenerationRequest(server string, generationId GenerationID) (*ht
 	return req, nil
 }
 
+// NewCancelVideoGenerationRequest constructs an http.Request for the CancelVideoGeneration method
+func NewCancelVideoGenerationRequest(server string, generationId GenerationID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/cancel", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewMakeVideoFinalRequest calls the generic MakeVideoFinal builder with application/json body
+func NewMakeVideoFinalRequest(server string, generationId GenerationID, body MakeVideoFinalJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMakeVideoFinalRequestWithBody(server, generationId, "application/json", bodyReader)
+}
+
+// NewMakeVideoFinalRequestWithBody constructs an http.Request for the MakeVideoFinal method, with any body, and a specified content type
+func NewMakeVideoFinalRequestWithBody(server string, generationId GenerationID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/final", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewReadVideoGenerationInputRequest constructs an http.Request for the ReadVideoGenerationInput method
+func NewReadVideoGenerationInputRequest(server string, generationId GenerationID, position int) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "generation_id", generationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "position", position, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/video/generations/%s/inputs/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewReadVideoGenerationThumbnailRequest constructs an http.Request for the ReadVideoGenerationThumbnail method
 func NewReadVideoGenerationThumbnailRequest(server string, generationId GenerationID) (*http.Request, error) {
 	var err error
@@ -51127,6 +51487,42 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /video/generations/{generation_id} (the `GetVideoGeneration` operationId).
 	GetVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*GetVideoGenerationResponse, error)
+
+	// CancelVideoGenerationWithResponse Cancel a generation whose task is still queued at the provider
+	//
+	// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations/{generation_id}/cancel (the `CancelVideoGeneration` operationId).
+	CancelVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*CancelVideoGenerationResponse, error)
+
+	// MakeVideoFinalWithBodyWithResponse Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+	//
+	// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+	MakeVideoFinalWithBodyWithResponse(ctx context.Context, generationId GenerationID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MakeVideoFinalResponse, error)
+
+	// MakeVideoFinalWithResponse Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+	//
+	// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+	MakeVideoFinalWithResponse(ctx context.Context, generationId GenerationID, body MakeVideoFinalJSONRequestBody, reqEditors ...RequestEditorFn) (*MakeVideoFinalResponse, error)
+
+	// ReadVideoGenerationInputWithResponse An input a generation was asked with, by its place among its inputs, for "Make again"
+	//
+	// 404 when the generation was asked before its inputs were kept.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /video/generations/{generation_id}/inputs/{position} (the `ReadVideoGenerationInput` operationId).
+	ReadVideoGenerationInputWithResponse(ctx context.Context, generationId GenerationID, position int, reqEditors ...RequestEditorFn) (*ReadVideoGenerationInputResponse, error)
 
 	// ReadVideoGenerationThumbnailWithResponse A generated video's first frame, as a JPEG, when ffmpeg made one
 	//
@@ -69369,6 +69765,143 @@ func (r GetVideoGenerationResponse) ContentType() string {
 	return ""
 }
 
+type CancelVideoGenerationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *VideoGeneration
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CancelVideoGenerationResponse) GetJSON200() *VideoGeneration {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CancelVideoGenerationResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelVideoGenerationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelVideoGenerationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelVideoGenerationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelVideoGenerationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type MakeVideoFinalResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *VideoGeneration
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r MakeVideoFinalResponse) GetJSON201() *VideoGeneration {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r MakeVideoFinalResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r MakeVideoFinalResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MakeVideoFinalResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MakeVideoFinalResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MakeVideoFinalResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReadVideoGenerationInputResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReadVideoGenerationInputResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReadVideoGenerationInputResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReadVideoGenerationInputResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReadVideoGenerationInputResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReadVideoGenerationInputResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ReadVideoGenerationThumbnailResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -77895,6 +78428,66 @@ func (c *ClientWithResponses) GetVideoGenerationWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseGetVideoGenerationResponse(rsp)
+}
+
+// CancelVideoGenerationWithResponse Cancel a generation whose task is still queued at the provider
+//
+// Ark deletes a task only while it is queued; one it runs already is answered 409. The generation fails as cancelled.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations/{generation_id}/cancel (the `CancelVideoGeneration` operationId).
+func (c *ClientWithResponses) CancelVideoGenerationWithResponse(ctx context.Context, generationId GenerationID, reqEditors ...RequestEditorFn) (*CancelVideoGenerationResponse, error) {
+	rsp, err := c.CancelVideoGeneration(ctx, generationId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelVideoGenerationResponse(rsp)
+}
+
+// MakeVideoFinalWithBodyWithResponse Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+//
+// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+func (c *ClientWithResponses) MakeVideoFinalWithBodyWithResponse(ctx context.Context, generationId GenerationID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MakeVideoFinalResponse, error) {
+	rsp, err := c.MakeVideoFinalWithBody(ctx, generationId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMakeVideoFinalResponse(rsp)
+}
+
+// MakeVideoFinalWithResponse Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+//
+// A new generation, asked with the key that made the draft, that sends Ark only the draft's task and the resolution: Ark reuses the draft's prompt, inputs, length, ratio, seed and sound. A video that is not a draft, a draft not done or past 14 days, or a resolution other than 1080p or 4k is answered 400.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /video/generations/{generation_id}/final (the `MakeVideoFinal` operationId).
+func (c *ClientWithResponses) MakeVideoFinalWithResponse(ctx context.Context, generationId GenerationID, body MakeVideoFinalJSONRequestBody, reqEditors ...RequestEditorFn) (*MakeVideoFinalResponse, error) {
+	rsp, err := c.MakeVideoFinal(ctx, generationId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMakeVideoFinalResponse(rsp)
+}
+
+// ReadVideoGenerationInputWithResponse An input a generation was asked with, by its place among its inputs, for "Make again"
+//
+// 404 when the generation was asked before its inputs were kept.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /video/generations/{generation_id}/inputs/{position} (the `ReadVideoGenerationInput` operationId).
+func (c *ClientWithResponses) ReadVideoGenerationInputWithResponse(ctx context.Context, generationId GenerationID, position int, reqEditors ...RequestEditorFn) (*ReadVideoGenerationInputResponse, error) {
+	rsp, err := c.ReadVideoGenerationInput(ctx, generationId, position, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReadVideoGenerationInputResponse(rsp)
 }
 
 // ReadVideoGenerationThumbnailWithResponse A generated video's first frame, as a JPEG, when ffmpeg made one
@@ -90734,6 +91327,98 @@ func ParseGetVideoGenerationResponse(rsp *http.Response) (*GetVideoGenerationRes
 	return response, nil
 }
 
+// ParseCancelVideoGenerationResponse parses an HTTP response from a CancelVideoGenerationWithResponse call
+func ParseCancelVideoGenerationResponse(rsp *http.Response) (*CancelVideoGenerationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelVideoGenerationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest VideoGeneration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMakeVideoFinalResponse parses an HTTP response from a MakeVideoFinalWithResponse call
+func ParseMakeVideoFinalResponse(rsp *http.Response) (*MakeVideoFinalResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MakeVideoFinalResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest VideoGeneration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReadVideoGenerationInputResponse parses an HTTP response from a ReadVideoGenerationInputWithResponse call
+func ParseReadVideoGenerationInputResponse(rsp *http.Response) (*ReadVideoGenerationInputResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReadVideoGenerationInputResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseReadVideoGenerationThumbnailResponse parses an HTTP response from a ReadVideoGenerationThumbnailWithResponse call
 func ParseReadVideoGenerationThumbnailResponse(rsp *http.Response) (*ReadVideoGenerationThumbnailResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -92489,6 +93174,15 @@ type ServerInterface interface {
 	// GetVideoGeneration A generated video's state and what the provider answered
 	// (GET /video/generations/{generation_id})
 	GetVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// CancelVideoGeneration Cancel a generation whose task is still queued at the provider
+	// (POST /video/generations/{generation_id}/cancel)
+	CancelVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// MakeVideoFinal Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+	// (POST /video/generations/{generation_id}/final)
+	MakeVideoFinal(w http.ResponseWriter, r *http.Request, generationId GenerationID)
+	// ReadVideoGenerationInput An input a generation was asked with, by its place among its inputs, for "Make again"
+	// (GET /video/generations/{generation_id}/inputs/{position})
+	ReadVideoGenerationInput(w http.ResponseWriter, r *http.Request, generationId GenerationID, position int)
 	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
 	// (GET /video/generations/{generation_id}/thumbnail.jpg)
 	ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request, generationId GenerationID)
@@ -104236,6 +104930,93 @@ func (siw *ServerInterfaceWrapper) GetVideoGeneration(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// CancelVideoGeneration operation middleware
+func (siw *ServerInterfaceWrapper) CancelVideoGeneration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelVideoGeneration(w, r, generationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MakeVideoFinal operation middleware
+func (siw *ServerInterfaceWrapper) MakeVideoFinal(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MakeVideoFinal(w, r, generationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadVideoGenerationInput operation middleware
+func (siw *ServerInterfaceWrapper) ReadVideoGenerationInput(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "generation_id" -------------
+	var generationId GenerationID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "generation_id", r.PathValue("generation_id"), &generationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "generation_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "position" -------------
+	var position int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "position", r.PathValue("position"), &position, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "position", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadVideoGenerationInput(w, r, generationId, position)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReadVideoGenerationThumbnail operation middleware
 func (siw *ServerInterfaceWrapper) ReadVideoGenerationThumbnail(w http.ResponseWriter, r *http.Request) {
 
@@ -105337,6 +106118,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/video/generations", wrapper.GenerateVideo)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}", wrapper.GetVideoGeneration)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/video.mp4", wrapper.ReadVideoGenerationFile)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/video/generations/{generation_id}/final", wrapper.MakeVideoFinal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/video/generations/{generation_id}/cancel", wrapper.CancelVideoGeneration)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/inputs/{position}", wrapper.ReadVideoGenerationInput)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/video/generations/{generation_id}/thumbnail.jpg", wrapper.ReadVideoGenerationThumbnail)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/audio/speech", wrapper.SpeakAudio)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/meetings", wrapper.ListMeetings)
@@ -120455,6 +121239,131 @@ func (response GetVideoGenerationdefaultJSONResponse) VisitGetVideoGenerationRes
 	return err
 }
 
+type CancelVideoGenerationRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+}
+
+type CancelVideoGenerationResponseObject interface {
+	VisitCancelVideoGenerationResponse(w http.ResponseWriter) error
+}
+
+type CancelVideoGeneration200JSONResponse VideoGeneration
+
+func (response CancelVideoGeneration200JSONResponse) VisitCancelVideoGenerationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelVideoGenerationdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CancelVideoGenerationdefaultJSONResponse) VisitCancelVideoGenerationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeVideoFinalRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+	Body         *MakeVideoFinalJSONRequestBody
+}
+
+type MakeVideoFinalResponseObject interface {
+	VisitMakeVideoFinalResponse(w http.ResponseWriter) error
+}
+
+type MakeVideoFinal201JSONResponse VideoGeneration
+
+func (response MakeVideoFinal201JSONResponse) VisitMakeVideoFinalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MakeVideoFinaldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response MakeVideoFinaldefaultJSONResponse) VisitMakeVideoFinalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadVideoGenerationInputRequestObject struct {
+	GenerationId GenerationID `json:"generation_id"`
+	Position     int          `json:"position"`
+}
+
+type ReadVideoGenerationInputResponseObject interface {
+	VisitReadVideoGenerationInputResponse(w http.ResponseWriter) error
+}
+
+type ReadVideoGenerationInput200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ReadVideoGenerationInput200ApplicationoctetStreamResponse) VisitReadVideoGenerationInputResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ReadVideoGenerationInputdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ReadVideoGenerationInputdefaultJSONResponse) VisitReadVideoGenerationInputResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ReadVideoGenerationThumbnailRequestObject struct {
 	GenerationId GenerationID `json:"generation_id"`
 }
@@ -122477,6 +123386,15 @@ type StrictServerInterface interface {
 	// GetVideoGeneration A generated video's state and what the provider answered
 	// (GET /video/generations/{generation_id})
 	GetVideoGeneration(ctx context.Context, request GetVideoGenerationRequestObject) (GetVideoGenerationResponseObject, error)
+	// CancelVideoGeneration Cancel a generation whose task is still queued at the provider
+	// (POST /video/generations/{generation_id}/cancel)
+	CancelVideoGeneration(ctx context.Context, request CancelVideoGenerationRequestObject) (CancelVideoGenerationResponseObject, error)
+	// MakeVideoFinal Make a final from a draft that succeeded in the last 14 days; any token, a Bot's included
+	// (POST /video/generations/{generation_id}/final)
+	MakeVideoFinal(ctx context.Context, request MakeVideoFinalRequestObject) (MakeVideoFinalResponseObject, error)
+	// ReadVideoGenerationInput An input a generation was asked with, by its place among its inputs, for "Make again"
+	// (GET /video/generations/{generation_id}/inputs/{position})
+	ReadVideoGenerationInput(ctx context.Context, request ReadVideoGenerationInputRequestObject) (ReadVideoGenerationInputResponseObject, error)
 	// ReadVideoGenerationThumbnail A generated video's first frame, as a JPEG, when ffmpeg made one
 	// (GET /video/generations/{generation_id}/thumbnail.jpg)
 	ReadVideoGenerationThumbnail(ctx context.Context, request ReadVideoGenerationThumbnailRequestObject) (ReadVideoGenerationThumbnailResponseObject, error)
@@ -133485,6 +134403,92 @@ func (sh *strictHandler) GetVideoGeneration(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetVideoGenerationResponseObject); ok {
 		if err := validResponse.VisitGetVideoGenerationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelVideoGeneration operation middleware
+func (sh *strictHandler) CancelVideoGeneration(w http.ResponseWriter, r *http.Request, generationId GenerationID) {
+	var request CancelVideoGenerationRequestObject
+
+	request.GenerationId = generationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelVideoGeneration(ctx, request.(CancelVideoGenerationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelVideoGeneration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelVideoGenerationResponseObject); ok {
+		if err := validResponse.VisitCancelVideoGenerationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MakeVideoFinal operation middleware
+func (sh *strictHandler) MakeVideoFinal(w http.ResponseWriter, r *http.Request, generationId GenerationID) {
+	var request MakeVideoFinalRequestObject
+
+	request.GenerationId = generationId
+
+	var body MakeVideoFinalJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MakeVideoFinal(ctx, request.(MakeVideoFinalRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MakeVideoFinal")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MakeVideoFinalResponseObject); ok {
+		if err := validResponse.VisitMakeVideoFinalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadVideoGenerationInput operation middleware
+func (sh *strictHandler) ReadVideoGenerationInput(w http.ResponseWriter, r *http.Request, generationId GenerationID, position int) {
+	var request ReadVideoGenerationInputRequestObject
+
+	request.GenerationId = generationId
+	request.Position = position
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadVideoGenerationInput(ctx, request.(ReadVideoGenerationInputRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadVideoGenerationInput")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadVideoGenerationInputResponseObject); ok {
+		if err := validResponse.VisitReadVideoGenerationInputResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

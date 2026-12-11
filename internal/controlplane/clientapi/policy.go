@@ -448,12 +448,16 @@ var policies = map[string]policy{
 	"GetVideoGeneration":           {},
 	"ReadVideoGenerationFile":      {long: true},
 	"ReadVideoGenerationThumbnail": {},
-	"GetVideoProviders":            {},
-	"SetVideoProvider":             {scope: scopeOwner},
-	"SetVideoModel":                {scope: scopeOwner},
-	"SetVideoOrder":                {scope: scopeOwner},
-	"AddVideoKey":                  {scope: scopeOwner},
-	"RemoveVideoKey":               {scope: scopeOwner},
+	// Seedance's input modes (issue #2570): a final is asked as a video is; only the owner cancels one.
+	"MakeVideoFinal":           {long: true},
+	"CancelVideoGeneration":    {scope: scopeOwner},
+	"ReadVideoGenerationInput": {long: true},
+	"GetVideoProviders":        {},
+	"SetVideoProvider":         {scope: scopeOwner},
+	"SetVideoModel":            {scope: scopeOwner},
+	"SetVideoOrder":            {scope: scopeOwner},
+	"AddVideoKey":              {scope: scopeOwner},
+	"RemoveVideoKey":           {scope: scopeOwner},
 	// Meetings (issue #721): every token reads them, as it reads the rest; only the owner uploads, deletes or changes
 	// one. An upload carries up to 128 MB and a recording is played as long as it is listened to.
 	"ListMeetings":          {},
