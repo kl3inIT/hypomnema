@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>#2631 design: Task card in the chat, Tools preset list</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 90rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+    @media (max-width: 48rem) { .screens { grid-template-columns: minmax(0, 1fr); } .phone { max-width: 25rem; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Issue #2631, items 3–5: design options</h1>
+  <p>Drawn in <a href="prototype.html">prototype.html</a> (open with <code>?show=task-a</code> and so on for one frame).
+    Screenshots are of the prototype, desktop 1280×800 and phone 390×844. Data is made up.</p>
+
+  <section>
+    <h2>Items 3 + 4 — Task card in the chat</h2>
+    <h3>Today</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="task-today-desktop.png" alt="Today's Task card: raw spec line in a chip, done: with nothing after, a solid block over the wallpaper"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="task-today-phone.png" alt="Today's Task card on a phone"></figure>
+    </div>
+    <h3>Option A — one pill, like the notice row (recommended)</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="task-a-desktop.png" alt="Option A: a see-through pill with a short title, status, PR number and the result on a second line"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="task-a-phone.png" alt="Option A on a phone"></figure>
+    </div>
+    <h3>Option B — a Task row across the lane</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="task-b-desktop.png" alt="Option B: a full-width row with status icon, title, agent, result, status and a PR chip"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="task-b-phone.png" alt="Option B on a phone"></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>Item 5 — Bot settings → Tools → Preset</h2>
+    <h3>Today</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="tools-today-desktop.png" alt="Today's Saved tool access: every family says Available, Included in the preset"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="tools-today-phone.png" alt="Today's Tools section on a phone"></figure>
+    </div>
+    <h3>Option A — only what differs (recommended)</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="tools-a-desktop.png" alt="Option A: one line on what a preset is, rows only for added, removed and unavailable families, the rest as one line of names"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="tools-a-phone.png" alt="Option A on a phone"></figure>
+    </div>
+    <h3>Option B — the whole list, changes marked</h3>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="tools-b-desktop.png" alt="Option B: Changed/All filter, a compact checked row a family, tags on changed rows"></figure>
+      <figure class="phone"><figcaption>Phone</figcaption><img src="tools-b-phone.png" alt="Option B on a phone"></figure>
+    </div>
+  </section>
+</main>
+</body>
+</html>
