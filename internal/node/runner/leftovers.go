@@ -257,7 +257,7 @@ func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id stri
 	}
 
 	if w := s.get(id); w != nil {
-		if lost, _, ok := s.WorkerLost(id); ok && lost {
+		if lost, _, ok := s.workerLost(ctx, id); ok && lost {
 			return s.killLostScope(ctx, w, yes)
 		}
 	}

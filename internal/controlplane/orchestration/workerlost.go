@@ -56,8 +56,9 @@ func recordWorkerLost(ctx context.Context, q *store.Queries, now int64, d store.
 		return WorkerLostAlert{}, false, nil
 	}
 
+	processes := sql.NullInt64{Int64: int64(max(call.WorkerLostProcesses, 0)), Valid: true}
 	if _, err := q.MarkWorkerLost(ctx, store.MarkWorkerLostParams{
-		Now: now, Processes: sql.NullInt64{Int64: int64(max(call.WorkerLostProcesses, 0)), Valid: true}, ID: d.ID, Epoch: d.Epoch,
+		Now: now, Processes: processes, ID: d.ID, Epoch: d.Epoch,
 	}); err != nil {
 		return WorkerLostAlert{}, false, fmt.Errorf("recording the lost worker of %s: %w", d.ID, err)
 	}

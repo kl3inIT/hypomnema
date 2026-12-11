@@ -15,6 +15,11 @@ import (
 // holder left out; ok is false when the Dispatch is not followed by this node, its shim still lives, its stop is
 // proven, or nothing is left in its scope.
 func (s *Supervisor) WorkerLost(id string) (lost bool, processes int, ok bool) {
+	return s.workerLost(context.Background(), id)
+}
+
+// workerLost is WorkerLost with the caller's context for the scope's lookup.
+func (s *Supervisor) workerLost(ctx context.Context, id string) (lost bool, processes int, ok bool) {
 	w := s.get(id)
 	if w == nil || !w.isConfirming() {
 		return false, 0, false
@@ -34,7 +39,7 @@ func (s *Supervisor) WorkerLost(id string) (lost bool, processes int, ok bool) {
 		return false, 0, false
 	}
 
-	dir, holder, err := s.verifiedScopeOf(context.Background(), id, w.dir, w.adopted)
+	dir, holder, err := s.verifiedScopeOf(ctx, id, w.dir, w.adopted)
 	if err != nil {
 		// A scope that is gone, as systemd removes it with its last process, is a proven stop, not a lost worker.
 		return false, 0, false
