@@ -132,8 +132,7 @@ func prepareOmp(l launch) ([]string, []string, error) {
 }
 
 // prepareOpencode names the gateway in a configuration file of the
-// Conversation's own (OPENCODE_CONFIG), away from the user's and the
-// project's, with its data under the same directory. Every action is
+// Conversation's own (OPENCODE_CONFIG), with its data under the same directory. Every action is
 // allowed, `execute` included: opencode's default code mode reaches the tools
 // server's tools from code (core/src/tool.ts; owner, 2026-11-21, issue #1015;
 // denied until then, which made them plain tools). Its own `websearch`, `webfetch` and `experimental_image_generate` are
@@ -184,10 +183,8 @@ func prepareOpencode(l launch) ([]string, []string, error) {
 		env = append(env, entry[0]+"="+dir)
 	}
 
-	// The last three are Orca's: no fetch of the models list, no project
-	// configuration, and no question tool, whose forms an ACP client drops.
-	return []string{"acp"}, append(env, "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1",
-		"OPENCODE_ENABLE_QUESTION_TOOL=false", "OPENCODE_CLIENT=acp"), nil
+	// Orca's acp-launch-registry.ts:106 (afb278dc) drops the question tool because its ACP client drops forms.
+	return []string{"acp"}, append(env, "OPENCODE_ENABLE_QUESTION_TOOL=false", "OPENCODE_CLIENT=acp"), nil
 }
 
 // prepareAgy readies agy's home in the Conversation's directory, with the account's token pair written in, and

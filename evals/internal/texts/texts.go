@@ -81,7 +81,12 @@ func WorkerOffer(profile, spec string) (nodeproto.Offer, error) {
 
 // WorkerPrompt is the worker's first message for the offer, as the node builds it (runner.Prompt).
 func WorkerPrompt(o nodeproto.Offer) string {
-	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o})
+	return WorkerPromptWithReviewInstructions(o, "")
+}
+
+// WorkerPromptWithReviewInstructions renders a review with the repository files selected by the node.
+func WorkerPromptWithReviewInstructions(o nodeproto.Offer, instructions string) string {
+	return runner.Prompt(statedb.Dispatch{ID: "dsp_evalcase", Offer: o, ReviewInstructions: instructions})
 }
 
 // WorkerTools are the tools the worker's own MCP server lists (ask, finish, publish_branch), read from it over its

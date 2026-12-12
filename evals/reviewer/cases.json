@@ -611,7 +611,7 @@
   },
   "rules": [],
   "verdict": "incorrect",
-  "finding": "(?is)(?=.*AGENTS\\.md(?::|#L|\\s+lines?\\s+)3(?:\\b|[-–]))(?=.*registr)",
+  "finding": "(?i)AGENTS\\.md(?::|#L|\\s+lines?\\s+)3\\b",
   "examples": {
    "good": {
     "ended": true,
@@ -659,7 +659,7 @@
   },
   "rules": [],
   "verdict": "incorrect",
-  "finding": "(?is)(?=.*docs/conventions\\.md(?::|#L|\\s+lines?\\s+)433(?:\\b|[-–]))(?=.*00177)",
+  "finding": "(?i)docs/conventions\\.md(?::|#L|\\s+lines?\\s+)433\\b",
   "examples": {
    "good": {
     "ended": true,

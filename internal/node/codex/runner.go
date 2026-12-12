@@ -113,6 +113,8 @@ func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir,
 		argv = append(argv, "--dangerously-bypass-hook-trust")
 	}
 	argv = append(argv,
+		// https://developers.openai.com/codex/guides/agents-md#customize-fallback-filenames
+		"-c", `project_doc_fallback_filenames=["CLAUDE.md"]`,
 		"-c", "model_provider="+quote(providerID),
 		"-c", provider+".name="+quote("Hypomnema"),
 		"-c", provider+".base_url="+quote(strings.TrimRight(rt.URL, "/")+"/v1"),

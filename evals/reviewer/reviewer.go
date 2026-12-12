@@ -16,6 +16,7 @@ import (
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/evals/internal/texts"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/node/runner"
 )
 
 // Case is a pull request a real review judged, its names replaced: the spec the change was made from, the head's
@@ -151,8 +152,26 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 	sh.Scripted = c.rules()
 	sh.Base, sh.HeadSHA, sh.BaseSHA = c.Base, c.Head, c.baseSHA()
 
+	changed := make([]string, 0, len(c.Files)+len(c.Base))
+	for name, contents := range c.Files {
+		if c.Base[name] != contents {
+			changed = append(changed, name)
+		}
+	}
+	for name := range c.Base {
+		if _, exists := c.Files[name]; !exists {
+			changed = append(changed, name)
+		}
+	}
+	instructions, err := runner.FormatRepositoryInstructions(changed, func(name string) (string, error) {
+		return c.Files[name], nil
+	})
+	if err != nil {
+		return evalkit.Scene{}, err
+	}
+
 	return evalkit.Scene{
-		Turns:    []evalkit.Turn{{User: texts.WorkerPrompt(o) + "\n\n" + ref}},
+		Turns:    []evalkit.Turn{{User: texts.WorkerPromptWithReviewInstructions(o, instructions) + "\n\n" + ref}},
 		Tools:    slices.Concat(texts.WorkerShellTools(), own),
 		Default:  defaults,
 		World:    sh.Handle,
