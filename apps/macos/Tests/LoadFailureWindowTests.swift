@@ -10,9 +10,9 @@ import XCTest
 final class LoadFailureWindowTests: XCTestCase {
     /// A port of this Mac that nothing listens on: bound to take a free one, then closed.
     private func closedPort() throws -> UInt16 {
-        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        XCTAssertGreaterThanOrEqual(socket, 0)
-        defer { close(socket) }
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { Darwin.close(fd) }
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -20,7 +20,7 @@ final class LoadFailureWindowTests: XCTestCase {
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let bound = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
-                bind(socket, address, length) == 0 && getsockname(socket, address, &length) == 0
+                Darwin.bind(fd, address, length) == 0 && Darwin.getsockname(fd, address, &length) == 0
             }
         }
         XCTAssertTrue(bound)
