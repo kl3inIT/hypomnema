@@ -5,6 +5,7 @@ import { LoginScreen } from "@/features/auth/login-screen"
 import { checkSession, useSession } from "@/features/auth/session"
 import { RouteErrorView, RouteNotFoundView } from "@/components/route-error"
 import { SidebarProvider } from "@/components/ui/sidebar"
+import { useKeyboardVisibleHeight } from "@/hooks/use-software-keyboard"
 import { AppDrawer, LiveUpdates } from "@/features/shell/app-shell"
 import { rememberAppPage } from "@/lib/back-from-settings"
 
@@ -34,6 +35,7 @@ function RootLayout() {
 
 function SignedInLayout() {
   const session = useSession()
+  const visibleHeight = useKeyboardVisibleHeight()
   const href = useRouterState({ select: (s) => s.location.href })
 
   // Settings' "Back to app" returns to the last page outside it (issue #747).
@@ -45,7 +47,10 @@ function SignedInLayout() {
 
   return (
     <SidebarProvider defaultOpen={sidebarWasOpen()}>
-      <div className="flex h-dvh w-full bg-background">
+      <div
+        className="flex h-dvh w-full bg-background"
+        style={visibleHeight === undefined ? undefined : { height: visibleHeight }}
+      >
         {session === "signed-in" && (
           <>
             <LiveUpdates />

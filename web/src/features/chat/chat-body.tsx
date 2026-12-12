@@ -233,7 +233,6 @@ export function ChatBody({
                       }
                     />
                     <div
-                      data-composer-dock=""
                       data-keyboard-open={keyboardOpen ? "true" : undefined}
                       className={cn(
                         "px-3 sm:px-12 sm:pb-[calc(env(safe-area-inset-bottom)+1.25rem)]",

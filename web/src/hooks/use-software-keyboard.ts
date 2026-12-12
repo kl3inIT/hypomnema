@@ -37,6 +37,13 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined) {
     return viewportOpen
   }
 
+  // iOS Safari can leave dvh at the layout height when the keyboard opens. Follow Discourse's
+  // d-virtual-height and use the visual viewport height at normal zoom.
+  const getVisibleHeight = () => {
+    if (!viewport || viewport.scale !== 1 || !getSnapshot()) return undefined
+    return Math.round(viewport.height)
+  }
+
   const notify = () => {
     for (const listener of listeners) listener()
   }
@@ -84,7 +91,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined) {
     }
   }
 
-  return { getSnapshot, subscribe }
+  return { getSnapshot, getVisibleHeight, subscribe }
 }
 
 const store = createSoftwareKeyboardStore(typeof window === "undefined" ? undefined : window)
@@ -95,4 +102,8 @@ function getServerSnapshot() {
 
 export function useSoftwareKeyboardOpen(): boolean {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, getServerSnapshot)
+}
+
+export function useKeyboardVisibleHeight(): number | undefined {
+  return useSyncExternalStore(store.subscribe, store.getVisibleHeight, () => undefined)
 }

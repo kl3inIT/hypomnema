@@ -54,4 +54,24 @@ describe("createSoftwareKeyboardStore", () => {
 
     unsubscribe()
   })
+
+  it("gives the visible height only while the keyboard is open and the page is not zoomed", () => {
+    const { win, resize } = makeFakeWindow(664, 664)
+    const store = createSoftwareKeyboardStore(win)
+    const unsubscribe = store.subscribe(() => {})
+
+    expect(store.getVisibleHeight()).toBeUndefined()
+
+    resize(364.4)
+    expect(store.getVisibleHeight()).toBe(364)
+
+    Object.defineProperty(win.visualViewport, "scale", { value: 2, configurable: true })
+    expect(store.getVisibleHeight()).toBeUndefined()
+
+    Object.defineProperty(win.visualViewport, "scale", { value: 1, configurable: true })
+    resize(664)
+    expect(store.getVisibleHeight()).toBeUndefined()
+
+    unsubscribe()
+  })
 })

@@ -248,6 +248,28 @@ async function assertWorkingStatusVisibleAboveComposer(page: Page) {
     scrollBox!.y + scrollBox!.height + 1,
   )
   expect(workingBox!.y + workingBox!.height).toBeLessThanOrEqual(formBox!.y + 1)
+
+  // What the reader sees ends at the visual viewport, which the software keyboard shrinks (issue #2273).
+  const visibleHeight = await page.evaluate(
+    () => (globalThis as unknown as ViewportGlobal).visualViewport?.height ?? 0,
+  )
+  expect(formBox!.y + formBox!.height).toBeLessThanOrEqual(visibleHeight + 1)
+}
+
+// The conversation scrolls to its end a frame after its box shrinks (use-stick-to-bottom scrolls on the next
+// animation frame), so the boxes are read once the scroller holding "Working" is at its end, not after a fixed
+// delay (issue #2642).
+async function waitForConversationAtEnd(page: Page) {
+  const working = page.getByText("Working", { exact: true })
+  await expect
+    .poll(() =>
+      working.evaluate((el) => {
+        let node = el.parentElement
+        while (node && node.scrollHeight <= node.clientHeight) node = node.parentElement
+        return node ? node.scrollHeight - node.scrollTop - node.clientHeight : 0
+      }),
+    )
+    .toBeLessThanOrEqual(1)
 }
 
 const { defaultBrowserType: _iphoneBrowser, ...iPhone14Profile } = devices["iPhone 14"]
@@ -288,13 +310,12 @@ async function openSimulatedKeyboard(page: Page, width: number, visibleHeight: n
     const vv = (globalThis as unknown as ViewportGlobal).visualViewport
     vv?.dispatchEvent(new Event("resize"))
   })
-  await page.waitForTimeout(100)
 }
 
 test.describe("iPhone 14 mobile composer", () => {
   test.use(iPhone14Profile)
 
-  test("composer fits 390px and 360px phone viewports with keyboard open and keeps working status visible", async ({
+  test("composer fits 390px, 375px and 360px phone viewports with keyboard open and keeps working status visible", async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== "phone", "phone viewport scenario")
@@ -311,10 +332,11 @@ test.describe("iPhone 14 mobile composer", () => {
     await page.getByRole("textbox", { name: "Message" }).click()
     await openSimulatedKeyboard(page, 390, 364)
 
+    await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
+    await waitForConversationAtEnd(page)
     await shot(page, "composer-390-keyboard")
     await assertFooterControlsDoNotOverlap(page)
     await assertWorkingStatusVisibleAboveComposer(page)
-    await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
     expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
 
     // Narrower phone portrait width (360px) in the same keyboard-open state.
@@ -323,23 +345,26 @@ test.describe("iPhone 14 mobile composer", () => {
       const vv = (globalThis as unknown as ViewportGlobal).visualViewport
       vv?.dispatchEvent(new Event("resize"))
     })
-    await page.waitForTimeout(100)
 
     await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
+    await waitForConversationAtEnd(page)
     expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
     await shot(page, "composer-360-keyboard")
     await assertFooterControlsDoNotOverlap(page)
     await assertWorkingStatusVisibleAboveComposer(page)
 
-    // Also verify iOS Safari's visualViewport-only shrink (layout height stays 664px while
-    // visualViewport.height shrinks to 364px): padding drops and Stop/Working checks still hold.
-    await page.setViewportSize({ width: 390, height: 664 })
+    // iOS Safari's visualViewport-only shrink at 375px (layout height stays 664px while visualViewport.height
+    // shrinks to 364px): the app frame follows the visible area, so Stop and Working stay above the keyboard.
+    await page.setViewportSize({ width: 375, height: 664 })
     await page.evaluate(() => {
       const vv = (globalThis as unknown as ViewportGlobal).visualViewport
       vv?.dispatchEvent(new Event("resize"))
     })
     await expect(composerDock).not.toHaveAttribute("data-keyboard-open", "true")
+    await waitForConversationAtEnd(page)
     expect(await dockPaddingBottom(page)).toBeGreaterThanOrEqual(15)
+    await shot(page, "composer-375-keyboard-closed")
+    await assertWorkingStatusVisibleAboveComposer(page)
 
     await page.evaluate(() => {
       const vv = (globalThis as unknown as ViewportGlobal).visualViewport
@@ -348,7 +373,9 @@ test.describe("iPhone 14 mobile composer", () => {
       vv.dispatchEvent(new Event("resize"))
     })
     await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
+    await waitForConversationAtEnd(page)
     expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
+    await shot(page, "composer-375-keyboard-open")
     await assertFooterControlsDoNotOverlap(page)
     await assertWorkingStatusVisibleAboveComposer(page)
   })
