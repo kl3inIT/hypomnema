@@ -81,6 +81,45 @@ func TestAUsageRowKeepsTheEffortTheRequestAskedFor(t *testing.T) {
 
 		assert.Equal(t, "xhigh", g.lastUsage(t).Effort)
 	})
+
+	// Issue #2661: a Messages client on budget thinking sends its effort only as budget_tokens, and one on adaptive
+	// thinking may leave output_config out, where Anthropic's effort is high.
+	for _, tc := range []struct{ name, thinking, want string }{
+		{"messages budget thinking", `"thinking":{"type":"enabled","budget_tokens":24576}`, "high"},
+		{"messages small budget", `"thinking":{"type":"enabled","budget_tokens":2048}`, "low"},
+		{"messages adaptive without output_config", `"thinking":{"type":"adaptive"}`, "high"},
+		{"messages output_config wins over the budget",
+			`"thinking":{"type":"enabled","budget_tokens":24576},"output_config":{"effort":"medium"}`, "medium"},
+		{"messages thinking disabled", `"thinking":{"type":"disabled"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newChatGateway(t, modelgateway.Config{}, plain(t))
+
+			status, _, body := g.send(t, "/v1/messages",
+				`{"model":"gpt","max_tokens":30000,`+tc.thinking+`,"messages":[{"role":"user","content":"hi"}]}`,
+				"Authorization", "Bearer "+g.key)
+			require.Equal(t, http.StatusOK, status, body)
+
+			assert.Equal(t, tc.want, g.lastUsage(t).Effort)
+		})
+	}
+
+	t.Run("an in-process completion records its body's effort", func(t *testing.T) {
+		t.Parallel()
+
+		g := newChatGateway(t, modelgateway.Config{}, plain(t))
+
+		keyID, err := g.svc.MeetingsKey(t.Context())
+		require.NoError(t, err)
+
+		_, err = g.server.Complete(t.Context(), keyID,
+			[]byte(`{"model":"gpt","reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`))
+		require.NoError(t, err)
+
+		assert.Equal(t, "low", g.lastUsage(t).Effort)
+	})
 }
 
 // Scenario (issue #2174): a request on the Responses route records reasoning.effort, and one with none records
