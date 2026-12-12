@@ -37,7 +37,7 @@ func startBranch(o nodeproto.Offer) string {
 	return o.Base
 }
 
-// prBase is the base of the pull request the Task opens.
+// prBase is the base of the pull request the Task opens or reviews.
 func prBase(o nodeproto.Offer) string {
 	if o.PRBase != "" {
 		return o.PRBase

@@ -12,6 +12,10 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Runtime registry (`internal/node`).** `runner.Supervisor` owns lifecycle mechanics (worktree, shim, journal
   forwarding, bridge mailbox, stop/release) once and delegates CLI specifics to `Runtime` implementations: `claude`,
   `codex`, and `acp` (`omp`, `opencode`, `agy`).
+- **Reviewer instructions.** Review worktrees can start at the Run's base. Before opening a harness session, the
+  node reads the review's pinned Git tree and includes root rules and scoped `AGENTS.md` for the changed paths
+  in the first message. Automatic reviews use the request's target branch for the diff. For fork reviews, the
+  target branch also supplies the rules.
 - **Managed CLIs and skills.** `internal/node/agentcli` installs and switches vendor CLI versions directed by the
   control plane; `internal/node/skills` fetches skill archives by digest (`internal/shared/skillpack`) and places them
   where each CLI reads them.

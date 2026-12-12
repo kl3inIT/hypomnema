@@ -80,7 +80,8 @@ func fakeAgent(mode string) int {
 	_ = os.WriteFile("argv.txt", []byte(strings.Join(os.Args[1:], "\n")), 0o600)
 	//nolint:gosec // fixed names in the cwd
 	_ = os.WriteFile("env.txt", []byte(os.Getenv(keyVariable)+"\n"+os.Getenv("PI_CODING_AGENT_DIR")+"\n"+
-		os.Getenv("OPENCODE_CONFIG")), 0o600)
+		os.Getenv("OPENCODE_CONFIG")+"\n"+os.Getenv("OPENCODE_DISABLE_PROJECT_CONFIG")+"\n"+
+		os.Getenv("OPENCODE_DISABLE_MODELS_FETCH")), 0o600)
 
 	out := json.NewEncoder(os.Stdout)
 	in := bufio.NewScanner(os.Stdin)
@@ -487,7 +488,7 @@ func TestOmpThroughTheGateway(t *testing.T) {
 }
 
 // Scenario: an opencode worker. Its configuration is a file of the
-// Conversation's own, away from the user's and the project's, that names
+// Conversation's own that names
 // the gateway with the key as an environment variable's name, allows every
 // action and denies the tool that would hide the tools server's tools, and
 // its own web and image tools.
@@ -502,7 +503,10 @@ func TestOpencodeThroughTheGateway(t *testing.T) {
 	assert.Equal(t, "acp", g.file("argv.txt"))
 
 	conversation := filepath.Join(g.rt.Home, "conversations", "cnv_1", "opencode")
-	assert.Equal(t, filepath.Join(conversation, "opencode.json"), strings.Split(g.file("env.txt"), "\n")[2])
+	env := strings.Split(g.file("env.txt"), "\n")
+	assert.Equal(t, filepath.Join(conversation, "opencode.json"), env[2])
+	assert.Empty(t, env[3], "retain project instruction discovery")
+	assert.Empty(t, env[4], "retain model discovery")
 
 	raw, err := os.ReadFile(filepath.Join(conversation, "opencode.json")) //nolint:gosec // the test's own directory
 	require.NoError(t, err)
@@ -735,4 +739,33 @@ func TestTheModelsSizesFromTheOfferReachOmpAndOpencode(t *testing.T) {
 	models, err = os.ReadFile(filepath.Join(unsized.Dir, "agent", "models.yml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(models), "contextWindow: 128000", "the default without the gateway's size")
+}
+
+func TestACPReviewerReceivesRepositoryInstructions(t *testing.T) {
+	t.Parallel()
+
+	for _, runtime := range Runtimes() {
+		t.Run(runtime, func(t *testing.T) {
+			t.Parallel()
+
+			const instructions = "### AGENTS.md\nRoot rule.\n### web/AGENTS.md\nScoped rule."
+			if runtime == "agy" {
+				g := newAgyRig(t, "worker")
+				d := g.dispatch("")
+				d.Offer.Profile, d.ReviewInstructions = "reviewer", instructions
+				g.run(d)
+				assert.Contains(t, g.said(), strings.Trim(strconv.Quote(instructions), "\""))
+
+				return
+			}
+
+			g := newRig(t, "success")
+			d := g.dispatch(runtime, "")
+			d.Offer.Profile, d.ReviewInstructions = "reviewer", instructions
+			r := newReporter()
+			require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+			r.wait(t)
+			assert.Contains(t, g.file("prompt.txt"), instructions)
+		})
+	}
 }

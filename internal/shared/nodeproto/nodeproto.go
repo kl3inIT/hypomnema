@@ -19,6 +19,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/workspacefs"
 )
 
+// IsReviewerProfile reports whether a profile runs a reviewer.
+func IsReviewerProfile(profile string) bool {
+	return profile == "reviewer" || strings.HasPrefix(profile, "reviewer-")
+}
+
 // Paths, relative to the control plane's URL.
 const (
 	PathHello  = "/node/v1/hello"
@@ -1041,7 +1046,7 @@ type Offer struct {
 	Base   string `json:"base,omitempty"`
 	// PushBranch is the branch publish_branch pushes the Task's commits to, when it is not the Task's own hyp/<id>:
 	// the branch of the Task it continues. StartFrom is the branch its worktree starts from and PRBase the base of
-	// the pull request it opens, when they are not Base (issue #690). PushRepo is the repository that holds StartFrom
+	// the pull request it opens or reviews, when they are not Base (issue #690). PushRepo is the repository that holds StartFrom
 	// and PushBranch when the pull request comes from a fork; empty for Repo (issue #2278).
 	PushBranch     string `json:"push_branch,omitempty"`
 	PushRepo       string `json:"push_repo,omitempty"`

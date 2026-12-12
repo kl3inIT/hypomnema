@@ -307,10 +307,13 @@ func TestAReadOnlyReviewUsesDenyRulesWithoutSandbox(t *testing.T) {
 	r := newReporter()
 	d := g.dispatch("")
 	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", true
+	d.ReviewInstructions = "### AGENTS.md\nRoot rule.\n### web/AGENTS.md\nScoped rule."
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
 	r.wait(t)
 
+	assert.Contains(t, g.file("prompt.txt"), d.ReviewInstructions)
 	argv := g.file("argv.txt")
+	assert.Contains(t, argv, `project_doc_fallback_filenames=["CLAUDE.md"]`)
 	assert.Contains(t, argv, "--dangerously-bypass-approvals-and-sandbox")
 	assert.Contains(t, argv, "--dangerously-bypass-hook-trust")
 	assert.NotContains(t, argv, "--sandbox\nread-only")

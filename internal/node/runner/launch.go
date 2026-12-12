@@ -60,9 +60,14 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return fmt.Errorf("making the Dispatch temp directory: %w", err)
 	}
 
-	launch, err := rt.Prepare(ctx, d)
-	if err != nil {
-		return err
+	reviewer := nodeproto.IsReviewerProfile(o.Profile)
+	var launch Launch
+	if !reviewer {
+		var err error
+		launch, err = rt.Prepare(ctx, d)
+		if err != nil {
+			return err
+		}
 	}
 
 	var (
@@ -106,9 +111,24 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			return err
 		}
 
+		if reviewer {
+			d.ReviewInstructions, err = reviewInstructions(ctx, o, src)
+			if err != nil {
+				return err
+			}
+		}
+
 		preCheckpoint = s.captureTurnCheckpoint(ctx, d.ID, o, "pre")
 	} else if err := os.MkdirAll(o.Worktree, 0o700); err != nil {
 		return fmt.Errorf("making the worktree: %w", err)
+	}
+
+	if reviewer {
+		var err error
+		launch, err = rt.Prepare(ctx, d)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Every worker reads the vault's secrets with `hypomnema secret` and its Dispatch's key (issue #1785); the App's

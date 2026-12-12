@@ -47,17 +47,16 @@ const writeRules =
 	"task's goal. Never use AskUserQuestion; no one reads it.\n" +
 	"- Do not end your turn on a plan, an offer to continue or a list of next steps when the Task asks for a change.\n" +
 	// Issue #894, this repository's AGENTS.md rule of 2026-11-19 given to every repository: the touched checks
-	// once before pushing, after t3code AGENTS.md:102,111, OpenClaw AGENTS.md:86 and CONTRIBUTING.md:94, Orca
-	// AGENTS.md:8 and Coder AGENTS.md:46.
+	// once before pushing, after t3code AGENTS.md:80 (76e30113) and Coder AGENTS.md:46.
 	"- Run the checks of what you changed, once, after your last edit or merge and before pushing; CI runs the " +
 	"full suite. A repository's own instructions win where they say otherwise.\n" +
-	// Issue #894: merge the base only when needed, after OpenClaw AGENTS.md:46 and oh-my-opencode AGENTS.md:63.
+	// Issue #894: merge the base only when needed, after oh-my-opencode AGENTS.md:63.
 	"- Merge the base branch into yours only for a conflict, a red check whose cause is on the base, or when the " +
 	"repository's rules ask (such as a migration number); then rerun only the checks the merge affects.\n" +
-	// Issue #894: one blocking command to wait for CI, after Orca AGENTS.md:12-14, Coder
+	// Issue #894: one blocking command to wait for CI, after Coder
 	// .agents/skills/pull-requests/SKILL.md:65, Hermes
 	// skills/software-development/github/references/ci-troubleshooting.md:181, oh-my-opencode
-	// .agents/skills/work-with-pr/SKILL.md:199-212 and t3code AGENTS.md:159. Not waiting when a review comes first
+	// .agents/skills/work-with-pr/SKILL.md:199-212 and t3code AGENTS.md:97 (76e30113). Not waiting when a review comes first
 	// has no reference of its own: the coordinator's review step waits for CI itself
 	// (internal/controlplane/clientcli/skills/hypomnema-coordinator/references/review.md; owner, 2026-11-19).
 	// Issue #1053: once auto-merge is on, the host lands the head when it is ready, so the worker does not wait
@@ -109,13 +108,13 @@ const writeRules =
 	// From: Coder AGENTS.md:3,91; OpenHands SDK static.py:214,228; OpenClaw AGENTS.md:41,101,110; t3code AGENTS.md:112.
 	"- Keep diffs minimal and focused. Stage only intended files; never commit scratch files, build outputs or " +
 	"secrets.\n" +
-	// From: Orca AGENTS.md:3; Coder AGENTS.md:45; OpenClaw AGENTS.md:50,80-82.
+	// From: Orca AGENTS.md:7 (afb278dc); Coder AGENTS.md:45; OpenClaw AGENTS.md:50,80-82.
 	"- Never bypass hooks or checks (`--no-verify`, suppression casts, `nolint` or `@ts-ignore` to hide real " +
 	"errors), and never hand-edit generated files: regenerate them.\n" +
 	// From: t3code AGENTS.md:50,73; Hermes AGENTS.md:120.
 	"- On shared nodes, never kill processes by pattern (`pkill -f`, `pgrep | kill`) — only kill PIDs you " +
 	"spawned — and never detach background daemons (`nohup`, `setsid`, `tmux`, `systemd-run`) unless asked.\n" +
-	// From: OpenClaw AGENTS.md:48,89,92; OpenHands SDK static.py:255-256; Orca AGENTS.md:13; Hermes AGENTS.md:144-145.
+	// From: OpenClaw AGENTS.md:48,89,92; OpenHands SDK static.py:255-256; Orca AGENTS.md:12 (afb278dc); Hermes AGENTS.md:144-145.
 	"- Test real behavior, not mocks of the unit under test; never weaken assertions or mask a failing test to " +
 	"make it green.\n" +
 	// From: Hermes AGENTS.md:50-51,113; OpenClaw AGENTS.md:61,63; Orca AGENTS.md:34.
@@ -268,6 +267,11 @@ func Prompt(d statedb.Dispatch) string {
 		b.WriteString(repoBrief(o, readOnly, here))
 	} else {
 		b.WriteString("\nWork only in " + here + ".\n")
+	}
+
+	if d.ReviewInstructions != "" {
+		b.WriteString("\n## Reviewed repository instructions\n\n")
+		b.WriteString(d.ReviewInstructions)
 	}
 
 	fmt.Fprintf(&b, "\nTask (%s):\n%s\n", o.Profile, o.Spec)

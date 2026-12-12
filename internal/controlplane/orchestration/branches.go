@@ -41,6 +41,14 @@ func pushBranchOf(t store.Task) string { return TaskPushBranch(t.ID, t.PushBranc
 // (GitManager.ts:1013-1069). One that starts from a branch makes its worktree there and opens its pull request
 // against it or the Run's base, as t3code's baseRef for stacked work (orchestrator-mcp-server.md:354-355).
 func resolveBranches(ctx context.Context, q *store.Queries, run store.Run, nt NewTask) (taskBranches, error) {
+	if nt.reviewBase != "" && nt.reviewBase != run.Base.String {
+		if !ValidBranchName(nt.reviewBase) {
+			return taskBranches{}, fmt.Errorf("%w: %q is not a branch name", ErrInvalid, nt.reviewBase)
+		}
+
+		return taskBranches{prBase: nt.reviewBase}, nil
+	}
+
 	if nt.Continues == "" && nt.StartFrom == "" && nt.PRBase == "" {
 		return taskBranches{}, nil
 	}

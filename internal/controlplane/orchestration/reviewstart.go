@@ -135,7 +135,7 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 			return err
 		}
 
-		return s.applyReviewPlan(ctx, q, now, f, head, &plan)
+		return s.applyReviewPlan(ctx, q, now, f, head, st.Base, &plan)
 	})
 	if err != nil {
 		return plan.outcome, fmt.Errorf("starting the review of %s at %s: %w", f.URL, short(head), err)
@@ -455,7 +455,8 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, runID, pr string,
 
 // applyReviewPlan records the head the read saw, cancels the reviews plan supersedes and creates the one it plans; a
 // creation refused is told to the coordinator once for that head.
-func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head string,
+func (s *Service) applyReviewPlan(
+	ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head, base string,
 	plan *reviewPlanned,
 ) error {
 	if plan.observe {
@@ -493,6 +494,7 @@ func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int
 		return err
 	}
 
+	nt.reviewBase = base
 	_, err = s.insertTasks(ctx, q, now, plan.author.RunID, []NewTask{nt})
 
 	switch {

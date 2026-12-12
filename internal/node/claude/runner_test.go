@@ -606,8 +606,10 @@ func TestAReadOnlyReviewHasShellWithDenyList(t *testing.T) {
 	r := newReporter("dsp_1")
 	d := g.dispatch("dsp_1")
 	d.Offer.Profile, d.Offer.ReadOnly = "reviewer", true
+	d.ReviewInstructions = "### AGENTS.md\nRoot rule.\n### web/AGENTS.md\nScoped rule."
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
 	r.wait(t)
+	assert.Contains(t, g.file("prompt.txt"), d.ReviewInstructions)
 
 	argv := g.file("argv.txt")
 	_, after, ok := strings.Cut(argv, "--disallowedTools ")
@@ -1142,4 +1144,35 @@ func TestClaudeCodesGitSnapshotIsOff(t *testing.T) {
 	t.Parallel()
 
 	assert.Contains(t, newRig(t, "success").rt.env("dir", nil), "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1")
+}
+
+func TestClaudeProjectInstructionsFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newRig(t, "success")
+			require.NoError(t, os.MkdirAll(g.worktree, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(g.worktree, name), []byte("Project rule.\n"), 0o600))
+			r := newReporter("dsp_1")
+			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch("dsp_1"), r))
+			r.wait(t)
+
+			fallback := filepath.Join(g.sup.Home, "run", "dsp_1", "project-instructions.md")
+			if name == "AGENTS.md" {
+				assert.Contains(t, g.file("argv.txt"), "--append-system-prompt-file "+fallback)
+				body, err := os.ReadFile(fallback) // #nosec G304 -- The test reads its own Dispatch file.
+				require.NoError(t, err)
+				assert.Contains(t, string(body), "Project rule.")
+				assert.NoFileExists(t, filepath.Join(g.worktree, "CLAUDE.md"))
+
+				return
+			}
+
+			assert.NotContains(t, g.file("argv.txt"), "--append-system-prompt-file")
+			assert.NoFileExists(t, fallback)
+		})
+	}
 }

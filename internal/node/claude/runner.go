@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -125,6 +126,14 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 		argv := []string{claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "manual", "--permission-prompt-tool", "stdio",
 			"--mcp-config", filepath.Join(dir, mcpFile), "--strict-mcp-config", "--disallowedTools", denied}
+		if d.ReviewInstructions == "" {
+			fallback, err := agentsFallback(o.Worktree, dir)
+			if err != nil {
+				return shim.Spec{}, err
+			}
+			argv = append(argv, fallback...)
+		}
+
 		if session := runner.Session(d); session != "" {
 			argv = append(argv, "--resume", session)
 		}
@@ -178,6 +187,59 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 	initialize := []byte(`{"type":"control_request","request_id":"init","request":{"subtype":"initialize"}}`)
 
 	return runner.Launch{Format: Format, Write: write, First: [][]byte{initialize, first}, Turn: rt.newTurn()}, nil
+}
+
+// agentsFallback supplies the equivalent of a CLAUDE.md import without writing to the checkout.
+func agentsFallback(worktree, dir string) ([]string, error) {
+	if worktree == "" {
+		return nil, nil
+	}
+
+	root, err := os.OpenRoot(worktree)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	for _, name := range []string{"CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"} {
+		if _, err := root.Stat(name); !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+
+	info, err := root.Stat("AGENTS.md")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+
+	body, err := root.ReadFile("AGENTS.md")
+	if err != nil {
+		return nil, err
+	}
+
+	// https://code.claude.com/docs/en/cli-reference#system-prompt-flags
+	dispatch, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dispatch.Close() }()
+
+	const name = "project-instructions.md"
+	content := append([]byte("# Project instructions from AGENTS.md\n\n"), body...)
+	if err := dispatch.WriteFile(name, content, 0o600); err != nil {
+		return nil, err
+	}
+
+	return []string{"--append-system-prompt-file", filepath.Join(dir, name)}, nil
 }
 
 func (rt *ClaudeRuntime) newTurn() *turn {
