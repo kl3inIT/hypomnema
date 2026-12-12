@@ -162,6 +162,7 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting)
 // ModelVendor is the vendor of a model, by its name, or by its runtime for none; "" when it cannot be told.
 func ModelVendor(runtime, model string) string {
 	model = model[strings.LastIndex(model, "/")+1:]
+	lower := strings.ToLower(model)
 	switch {
 	case strings.HasPrefix(model, "gpt-"), model == "" && runtime == "codex":
 		return "openai"
@@ -174,11 +175,22 @@ func ModelVendor(runtime, model string) string {
 		return "zai"
 	case isTencentHy(model):
 		return "tencent"
+	// From 9router's Qoder registry (open-sse/providers/registry/qoder.js:34-44, issue #2680): Qoder's aliases.
+	case strings.HasPrefix(lower, "qmodel"), lower == "qfmodel":
+		return "alibaba"
+	case strings.HasPrefix(lower, "kmodel"):
+		return "moonshot"
+	case strings.HasPrefix(lower, "gmodel"), lower == "gfmodel":
+		return "zai"
+	case lower == "dmodel" || lower == "dfmodel":
+		return "deepseek"
+	case strings.HasPrefix(lower, "mmodel"):
+		return "minimax"
 	}
 
 	// The other families the gateway serves (hypomnema models list, issue #997), by the prefix their makers give them.
 	for prefix, vendor := range familyVendors {
-		if strings.HasPrefix(strings.ToLower(model), prefix) {
+		if strings.HasPrefix(lower, prefix) {
 			return vendor
 		}
 	}
