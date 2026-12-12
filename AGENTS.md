@@ -95,7 +95,8 @@ Read the matching doc before changing code in that area (`t3code/AGENTS.md:124-1
 - Docs-only changes (`docs/`, `AGENTS.md`, `README`s) are committed and pushed straight to `main`, subject
   `docs: summary`: no issue, branch or pull request (owner, 2026-11-07). If the checkout is on another session's
   branch, commit from a temporary worktree on `origin/main`. A design change that affects an open issue also gets a
-  comment on that issue.
+  comment on that issue. A worker, which cannot push to `main`, opens a pull request for a docs-only change instead
+  (owner, 2026-12-12; #2656).
 - Before pushing, once, after the last edit or merge: `make verify-static` and the unit tests of what the change
   touched (`go test` on the changed packages; for the web client, `pnpm --dir web exec vitest related --run` on the
   changed files, and `pnpm --dir web typecheck` and `lint`). Do not run the whole suite locally (t3code
