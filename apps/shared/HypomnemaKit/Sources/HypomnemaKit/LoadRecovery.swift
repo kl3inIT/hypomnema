@@ -91,7 +91,9 @@ public final class LoadRecovery {
     /// A navigation failed, before or after it committed.
     public func didFail(_ navigation: AnyObject?, error: any Error) {
         guard navigation === current, !Self.isCancellation(error) else { return }
-        fail(lastURL ?? origin)
+        // After a redirect the error names the page that failed; lastURL is still the one the navigation started at.
+        let failing = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        fail(failing ?? lastURL ?? origin, pathMayHaveReturned: true)
     }
 
     /// The WebContent process ended; url is the page it showed, when the web view still knows it.
@@ -99,7 +101,7 @@ public final class LoadRecovery {
         current = nil
         let page = url ?? lastURL ?? origin
         if reloadedAfterCrash {
-            fail(page)
+            fail(page, pathMayHaveReturned: false)
             return
         }
         reloadedAfterCrash = true
@@ -114,9 +116,11 @@ public final class LoadRecovery {
         }
     }
 
-    private func fail(_ url: URL) {
+    /// pathMayHaveReturned: whether a first satisfied path reloads. A network failure says the path was down, so a
+    /// satisfied one is the network back; a crash says nothing about the network, so only a later change counts.
+    private func fail(_ url: URL, pathMayHaveReturned: Bool) {
         state = .failed(url)
-        startWatching()
+        startWatching(firstSatisfiedReloads: pathMayHaveReturned)
     }
 
     /// Another cancelled navigation took this one's place: not a failure (NSURLErrorCancelled, -999).
@@ -126,9 +130,9 @@ public final class LoadRecovery {
         return error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled
     }
 
-    private func startWatching() {
+    private func startWatching(firstSatisfiedReloads: Bool) {
         guard watch == nil else { return }
-        pathSatisfied = false
+        pathSatisfied = !firstSatisfiedReloads
         let updates = path.updates()
         watch = Task { [weak self] in
             for await satisfied in updates {
@@ -144,8 +148,8 @@ public final class LoadRecovery {
         pendingReload = nil
     }
 
-    /// The watch starts after a failure, so a first satisfied path also reloads: the network may have come back
-    /// between the failure and the watch.
+    /// After a network failure a first satisfied path also reloads: the network may have come back between the failure
+    /// and the watch.
     private func pathChanged(_ satisfied: Bool) {
         let wasSatisfied = pathSatisfied
         pathSatisfied = satisfied
