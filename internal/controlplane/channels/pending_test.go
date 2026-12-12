@@ -3,6 +3,7 @@ package channels_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -255,6 +256,12 @@ func TestStopIsNotHandledAgainAfterAStop(t *testing.T) {
 
 	w.lark.say(direct("om_1", ownerDM, ownerID, "fix the login page"))
 	chat := w.chatOf(ownerDM)
+
+	// The chat exists and is watched before the message is put in it, and the message is told "Queued" when pi
+	// works at that moment: pi works only once the message is in.
+	require.Eventually(t, func() bool {
+		return slices.Contains(w.texts(chat), "owner: fix the login page")
+	}, eventual, tick, "the first message is in the chat")
 	w.pi.works(chat, true)
 
 	w.asks.failFinishing(1)
