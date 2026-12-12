@@ -55,7 +55,7 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	require.NoError(t, err)
 	_, err = gateway.ApplyModel(ctx, "name: gpt-sol\ntargets: [{provider: codex-subscription, model: gpt-6.1-sol}]\n")
 	require.NoError(t, err)
-	window, output := int64(1_000_000), int64(64_000)
+	window, output := int64(1_000_000), int64(500_000)
 	_, err = gateway.SetAttributes(ctx, "gpt-sol", modelgateway.Attributes{ContextWindow: &window, MaxOutput: &output})
 	require.NoError(t, err)
 	_, _, err = svc.Profiles().ApplyProfile(ctx, "",
@@ -134,9 +134,9 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	assert.Equal(t, profilestore.GatewayAccountRef, through.AccountRef)
 	assert.Equal(t, "codex", through.Runtime)
 	require.NotEmpty(t, through.ModelKey)
-	assert.Equal(t, modelgateway.BotContextWindow(window), through.ModelContextWindow,
+	assert.Equal(t, int64(400_000), through.ModelContextWindow,
 		"the window capped for a Worker goes with the offer (issue #1019, #2657)")
-	assert.Equal(t, output, through.ModelMaxOutput)
+	assert.Equal(t, int64(400_000), through.ModelMaxOutput)
 
 	key, err := gateway.Authenticate(ctx, through.ModelKey)
 	require.NoError(t, err)
@@ -202,4 +202,31 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 		_, err = gateway.Authenticate(ctx, secret)
 		require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
 	}
+}
+
+func TestDispatchSizesKeepOutputWhenContextIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
+		func(context.Context, string) (string, error) { return "", nil })
+	keys := dispatchKeys{gateway: gateway, logger: slog.New(slog.DiscardHandler)}
+
+	_, _, err = svc.Profiles().SetProviderModels(ctx, "opencode-go", []string{"unlisted"})
+	require.NoError(t, err)
+
+	_, err = gateway.ApplyModel(ctx,
+		"name: alias\nmax_output: 64000\ntargets: [{provider: opencode-go, model: unlisted}]\n")
+	require.NoError(t, err)
+
+	window, output, ok := keys.Sizes(ctx, "alias")
+	assert.True(t, ok)
+	assert.Zero(t, window)
+	assert.Equal(t, int64(64_000), output)
 }

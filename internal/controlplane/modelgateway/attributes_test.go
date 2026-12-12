@@ -3,6 +3,7 @@ package modelgateway_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -504,42 +505,43 @@ func TestAContextWindowIsReportedAsItIs(t *testing.T) {
 	}
 }
 
-// Scenario (issue #2657): a served list or a models.dev row whose largest output equals the whole window used to
-// cost a model its context (the window was refused as "impossible"). The window is now reported, the output left
-// unknown because it is no output limit, and no resolved model reports a window below its output.
+// Equal limits are published separately in the OpenCode catalog. The gateway reports both.
 func TestAnOutputAsLongAsTheWindowDoesNotCostTheWindow(t *testing.T) {
 	t.Parallel()
 
-	g := newSubscriptionGateway(t).WithServedLimits(func(_ context.Context, _, upstream string) (int64, int64, bool) {
-		switch upstream {
-		case "kimi-k3":
-			return 1_048_576, 1_048_576, true
-		case "kimi-k3.1-pro":
-			return 1_048_576, 1_048_576, true
-		case "subq-savant-1.4-free":
-			return 4_194_304, 4_194_304, true
-		}
+	limits := map[string]int64{
+		"kimi-k3":                     1_048_576,
+		"kimi-k3.1-pro":               1_048_576,
+		"grok-4.7":                    500_000,
+		"subq-savant-1.4-free":        4_194_304,
+		"flint-v1.1-free":             262_144,
+		"nemotron-3.5-lightning-free": 262_144,
+	}
 
-		return 0, 0, false
+	g := newSubscriptionGateway(t).WithServedLimits(func(_ context.Context, _, upstream string) (int64, int64, bool) {
+		limit, ok := limits[upstream]
+
+		return limit, limit, ok
 	})
 
-	for upstream, window := range map[string]int64{
-		"kimi-k3":              1_048_576,
-		"kimi-k3.1-pro":        1_048_576,
-		"subq-savant-1.4-free": 4_194_304,
-	} {
+	for upstream, limit := range limits {
 		t.Run(upstream, func(t *testing.T) {
 			t.Parallel()
 
+			provider := "opencode-go"
+			if strings.HasSuffix(upstream, "-free") {
+				provider = "opencode-free"
+			}
+
 			got, err := g.Resolve(t.Context(), modelgateway.Model{
-				Name:    "opencode-go/" + upstream,
-				Targets: []modelgateway.Target{{Provider: "opencode-go", UpstreamModel: upstream}},
+				Name:    provider + "/" + upstream,
+				Targets: []modelgateway.Target{{Provider: provider, UpstreamModel: upstream}},
 			})
 			require.NoError(t, err)
-			require.NotNil(t, got.ContextWindow.Value, "the window is kept")
-			assert.Equal(t, window, *got.ContextWindow.Value)
+			assert.Equal(t, ptr(limit), got.ContextWindow.Value)
 			assert.Equal(t, modelgateway.SourceOpenCodeGo, got.ContextWindow.Source)
-			assert.Nil(t, got.MaxOutput.Value, "an output as long as the window is no output limit")
+			assert.Equal(t, ptr(limit), got.MaxOutput.Value)
+			assert.Equal(t, modelgateway.SourceOpenCodeGo, got.MaxOutput.Source)
 		})
 	}
 }
@@ -578,7 +580,9 @@ func TestNoResolvedModelReportsAWindowBelowItsOutput(t *testing.T) {
 			got, err := g.Resolve(t.Context(), m)
 			require.NoError(t, err)
 
-			if got.ContextWindow.Value != nil && got.MaxOutput.Value != nil {
+			require.NotNil(t, got.ContextWindow.Value)
+
+			if got.MaxOutput.Value != nil {
 				assert.GreaterOrEqual(t, *got.ContextWindow.Value, *got.MaxOutput.Value,
 					"a window is never smaller than the largest output")
 			}
