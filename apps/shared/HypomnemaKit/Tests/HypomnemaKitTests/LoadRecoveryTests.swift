@@ -165,6 +165,40 @@ final class LoadRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testASecondCrashWithTheNetworkUpKeepsRetryUntilThePathReturns() async {
+        let path = FakePath()
+        let (recovery, loads) = make(path: path)
+        recovery.load(origin)
+        recovery.didFinish(loads.last)
+        recovery.contentProcessDidTerminate(at: nil)
+        recovery.contentProcessDidTerminate(at: nil)
+        XCTAssertEqual(recovery.state, .failed(origin))
+        await eventually("the path is watched") { path.watching }
+
+        path.send(true)
+        await settle()
+        XCTAssertEqual(recovery.state, .failed(origin), "a path that was up all along is not the network coming back")
+        XCTAssertEqual(loads.urls.count, 2)
+
+        path.send(false)
+        path.send(true)
+        await eventually("the page is loaded again") { loads.urls.count == 3 }
+        XCTAssertEqual(recovery.state, .retrying(origin))
+    }
+
+    @MainActor
+    func testAFailureAfterARedirectRetriesThePageThatFailed() {
+        let (recovery, loads) = make()
+        recovery.load(origin)
+        let redirected = origin.appendingPathComponent("redirected")
+        recovery.didFail(
+            loads.last, error: URLError(.notConnectedToInternet, userInfo: [NSURLErrorFailingURLErrorKey: redirected]))
+        XCTAssertEqual(recovery.state, .failed(redirected))
+        recovery.retry()
+        XCTAssertEqual(loads.urls, [origin, redirected])
+    }
+
+    @MainActor
     func testACrashAfterTheReloadLoadedIsReloadedAgain() {
         let (recovery, loads) = make()
         recovery.load(origin)
