@@ -222,7 +222,7 @@ function ModelRowItem({
                     a.context_window.value > BOT_CONTEXT_WINDOW && (
                       <span
                         className="text-2xs text-muted-foreground"
-                        title="A Bot or Worker compacts at this window (issue #1930)"
+                        title="Maximum context window configured for Bots and Workers (issue #1930)"
                       >
                         Bots and workers: {shortTokens(BOT_CONTEXT_WINDOW)}
                       </span>

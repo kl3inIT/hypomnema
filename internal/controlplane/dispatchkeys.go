@@ -80,7 +80,7 @@ func (d dispatchKeys) Sizes(ctx context.Context, model string) (window, output i
 	}
 
 	// A Worker's client cannot take more output tokens than its window holds (issue #1930, #2657).
-	if output > window {
+	if window > 0 && output > window {
 		output = window
 	}
 

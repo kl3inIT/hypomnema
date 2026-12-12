@@ -424,10 +424,8 @@ func (s *Service) resolve(
 				out.MaxOutput = Value[int64]{Value: &output, Source: source, ModelsDev: out.MaxOutput.ModelsDev}
 			}
 
-			// A context window at or below max output is impossible (issue #2529);
-			// ignore it so the static table or models.dev fallback stands. An
-			// output equal to the window is not an output limit, so the window is
-			// taken and that output left to nobody (issue #2657).
+			// A served window below max output falls back to the static table or models.dev (#2529).
+			// OpenCode publishes separate context and output limits that can be equal (#2657).
 			maxOutput := output
 			if maxOutput <= 0 && out.MaxOutput.Value != nil {
 				maxOutput = *out.MaxOutput.Value
@@ -461,23 +459,11 @@ func (s *Service) resolve(
 		}
 	}
 
-	// A window smaller than its largest output is impossible (issue #2529): a value a list or models.dev gives that
-	// is not below the window is no output limit (issue #2657), so it is left unknown rather than reported.
-	return withoutOutputNotBelowWindow(out), nil
-}
-
-// withoutOutputNotBelowWindow drops a largest output at or above the resolved window: a model cannot answer with
-// more tokens than its whole context, so such a value is the whole window repeated, not an output limit (issue
-// #2657; the -free and Go lists give one for Kimi, Grok and SubQ). The window stays, and a client keeps its own
-// default output.
-func withoutOutputNotBelowWindow(r Resolved) Resolved {
-	if r.ContextWindow.Value == nil || r.MaxOutput.Value == nil || *r.MaxOutput.Value < *r.ContextWindow.Value {
-		return r
+	if out.ContextWindow.Value != nil && out.MaxOutput.Value != nil && *out.MaxOutput.Value > *out.ContextWindow.Value {
+		out.MaxOutput = Value[int64]{Source: SourceUnknown, ModelsDev: out.MaxOutput.ModelsDev}
 	}
 
-	r.MaxOutput = Value[int64]{Source: SourceUnknown, ModelsDev: r.MaxOutput.ModelsDev}
-
-	return r
+	return out, nil
 }
 
 // capContextWindow limits a resolved context window to limit without
