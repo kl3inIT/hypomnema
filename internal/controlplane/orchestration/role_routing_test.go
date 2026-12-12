@@ -274,7 +274,54 @@ func TestModelVendorKnowsTheFamiliesTheGatewayServes(t *testing.T) {
 	} {
 		assert.Equal(t, vendor, profilestore.ModelVendor("omp", model), model)
 	}
-	for _, model := range []string{"iceman", "seaglass", "qmodel_latest", "musescribe"} {
+	for _, model := range []string{"iceman", "seaglass", "musescribe"} {
+		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
+	}
+}
+
+// Scenario (issue #2680): a reviewer chain naming a Qoder alias is refused today because ModelVendor returns ""
+// for it; the aliases of 9router's Qoder registry (open-sse/providers/registry/qoder.js) name their makers, and
+// efficient, auto, ultimate, smodel and cmodel stay unknown.
+func TestReviewerChainAcceptsQoderQmodel38MaxButStillRefusesEfficient(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	_, err := w.s.Profiles().AddProviderModels(ctx, "qoder", []string{"qmodel_38max", "efficient"})
+	require.NoError(t, err)
+	source, err := w.s.Profiles().RoleRouting(ctx)
+	require.NoError(t, err)
+	entry := "{runtime: omp, provider: qoder, model: qmodel_38max}"
+	unknown := "{runtime: omp, provider: qoder, model: efficient}"
+	withQoder := strings.Replace(source,
+		"- {runtime: omp, provider: opencode-go, model: hy4-flash-free}",
+		"- "+entry, 1)
+	assert.Contains(t, withQoder, entry)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, withQoder))
+	withEfficient := strings.Replace(withQoder, entry, unknown, 1)
+	err = w.s.Profiles().ApplyRoleRouting(ctx, withEfficient)
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "reviewer/broad needs at least two identified vendors")
+}
+
+func TestModelVendorKnowsQodersAliases(t *testing.T) {
+	t.Parallel()
+	for model, vendor := range map[string]string{
+		"qmodel_38max":       "alibaba",
+		"qmodel_latest":      "alibaba",
+		"qmodel":             "alibaba",
+		"qfmodel":            "alibaba",
+		"qoder/qmodel_38max": "alibaba",
+		"kmodel_latest":      "moonshot",
+		"kmodel":             "moonshot",
+		"gmodel":             "zai",
+		"gfmodel":            "zai",
+		"dmodel":             "deepseek",
+		"dfmodel":            "deepseek",
+		"mmodel":             "minimax",
+	} {
+		assert.Equal(t, vendor, profilestore.ModelVendor("omp", model), model)
+	}
+	for _, model := range []string{"efficient", "auto", "ultimate", "smodel", "cmodel", "performance", "lite"} {
 		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
 	}
 }
