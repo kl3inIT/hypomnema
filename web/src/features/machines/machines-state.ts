@@ -92,9 +92,15 @@ export function noTerminal(node: Node) {
 // there stays after their Task. Undefined when they do, or when the node's version does not say.
 export function tempIsolationOff(node: Node) {
   const isolation = node.temp_isolation
-  if (!isolation || isolation.on) return undefined
+  if (!isolation || isolation.on || tempViaTmpdir(node)) return undefined
 
   return isolation.reason || "No reason given."
+}
+
+// tempViaTmpdir says a macOS node's workers keep their temp through TMPDIR, their Dispatch's own directory, while /tmp
+// is shared: macOS has no mount namespace to remap it, and Codex and Claude Code isolate temp the same way (issue #2667).
+export function tempViaTmpdir(node: Node) {
+  return node.temp_isolation?.on === false && node.system?.os === "darwin"
 }
 
 // memoryNotLimited is why a node's workers run without a memory ceiling (issue #1313): together they may take all
