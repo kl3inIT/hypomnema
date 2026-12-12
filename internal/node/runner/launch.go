@@ -60,8 +60,9 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return fmt.Errorf("making the Dispatch temp directory: %w", err)
 	}
 
+	reviewer := nodeproto.IsReviewerProfile(o.Profile)
 	var launch Launch
-	if o.Profile != "reviewer" {
+	if !reviewer {
 		var err error
 		launch, err = rt.Prepare(ctx, d)
 		if err != nil {
@@ -110,7 +111,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			return err
 		}
 
-		if o.Profile == "reviewer" {
+		if reviewer {
 			d.ReviewInstructions, err = reviewInstructions(ctx, o, src)
 			if err != nil {
 				return err
@@ -122,7 +123,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return fmt.Errorf("making the worktree: %w", err)
 	}
 
-	if o.Profile == "reviewer" {
+	if reviewer {
 		var err error
 		launch, err = rt.Prepare(ctx, d)
 		if err != nil {

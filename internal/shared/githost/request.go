@@ -71,9 +71,9 @@ type RequestState struct {
 	// createdAt), RFC 3339 in UTC; "" while none ended. A rerun on the same head ends later (issue #1262, review round
 	// 4).
 	Completed string
-	// Base is the branch it merges into, and MergeCommit the commit its merge made on it once it merged, "" before
-	// (issue #1780): CI on the base at that commit, or a later one that contains it, is what a Run waits for after
-	// the merge. Read on GitHub only, whose App alone tells when that CI ends.
+	// Base is the branch the pull or merge request targets.
+	// MergeCommit is read on GitHub after merge (issue #1780): the Run waits for CI on the base at that commit
+	// or a later one that contains it.
 	Base        string
 	MergeCommit string
 	// Author is the login (GitHub) or username (GitLab) that opened the pull request, and CreatedAt is when it was
@@ -817,6 +817,7 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		HasConflicts   bool   `json:"has_conflicts"`
 		SHA            string `json:"sha"`
 		SourceBranch   string `json:"source_branch"`
+		TargetBranch   string `json:"target_branch"`
 		AutoMerge      bool   `json:"merge_when_pipeline_succeeds"`
 		CreatedAt      string `json:"created_at"`
 		Author         *struct {
@@ -835,7 +836,7 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 
 	state := RequestState{
 		Draft: mr.Draft || mr.WorkInProgress, Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge,
-		Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt,
+		Base: mr.TargetBranch, Conflict: mr.HasConflicts, CreatedAt: mr.CreatedAt,
 	}
 	if mr.Author != nil {
 		state.Author = mr.Author.Username

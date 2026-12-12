@@ -102,7 +102,7 @@ type Task struct {
 	// Continues is the Task whose branch it works on and PushBranch that branch, which its publish_branch pushes
 	// to, empty for its own hyp/<id>; PushRepo is the repository that holds it when the pull request comes from a
 	// fork, empty for the Run's repository (issue #2278). StartFrom is the branch its worktree starts from and PRBase
-	// the base of the pull request it opens, empty for the Run's base (issue #690).
+	// the base of the pull request it opens or reviews, empty for the Run's base (issue #690).
 	Continues  string
 	PushBranch string
 	PushRepo   string
@@ -146,6 +146,7 @@ type NewTask struct {
 	PRBase        string `json:",omitempty"`
 	pushBranch    string // internal override for fix rounds whose author pushed to another branch (issue #2278)
 	pushRepo      string // internal override for fix rounds whose pull request head lives in a fork (issue #2278)
+	reviewBase    string // host-reported target of the request under review
 	outsideReview bool   // internal marker for a pull request no worker made, which has no review_of (issue #2468)
 	// Node is the node, by its id or name, that the Task runs on and nowhere else (issue #2297); empty for any node
 	// that is not NamedOnly.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 const maxReviewRounds = 3
@@ -103,7 +104,7 @@ func canonicalReviewRequest(ref string, kindOf func(string) (githost.Kind, bool)
 }
 
 func reviewerProfile(profile string) bool {
-	return profile == "reviewer" || strings.HasPrefix(profile, "reviewer-")
+	return nodeproto.IsReviewerProfile(profile)
 }
 
 func registeredKind(ctx context.Context, q *store.Queries) func(string) (githost.Kind, bool) {
