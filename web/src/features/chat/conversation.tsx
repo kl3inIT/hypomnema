@@ -436,9 +436,7 @@ function WorkingFor({ since }: { since?: string }) {
   )
 }
 
-// use-stick-to-bottom only observes contentRef, so a shrinking scroll container (software keyboard opening or
-// composer growing) leaves the bottom—including WorkingFor—hidden behind the composer. Keep the bottom pinned
-// whenever the viewport shrinks while the reader has not scrolled up (assistant-ui's thread-viewport-auto-scroll.ts).
+// use-stick-to-bottom observes the content, so follow changes to the scroll container too, as assistant-ui does.
 function FollowViewportResize() {
   const { scrollRef, scrollToBottom, state } = useStickToBottomContext()
 
@@ -455,7 +453,16 @@ function FollowViewportResize() {
 
     const observer = new ResizeObserver(() => {
       const nextHeight = el.clientHeight
-      if (nextHeight < prevHeight) {
+      if (nextHeight !== prevHeight) {
+        const difference = nextHeight - prevHeight
+        // Growth can clamp scrollTop. Use the library's resize flag and event ordering so the clamp
+        // does not look like the reader scrolling up.
+        state.resizeDifference = difference
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            if (state.resizeDifference === difference) state.resizeDifference = 0
+          }, 1)
+        })
         followIfPinned()
       }
       prevHeight = nextHeight
@@ -466,7 +473,7 @@ function FollowViewportResize() {
     let prevVisualHeight = vv?.height ?? window.innerHeight
     const onVisualResize = () => {
       if (!vv) return
-      if (vv.height < prevVisualHeight) {
+      if (vv.height !== prevVisualHeight) {
         followIfPinned()
       }
       prevVisualHeight = vv.height
