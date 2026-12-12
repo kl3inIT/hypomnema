@@ -167,7 +167,7 @@ export function DiskCell({ node }: { node: Node }) {
       )}
       {tempViaTmpdir(node) && (
         <div
-          className="truncate text-muted-foreground"
+          className="text-muted-foreground"
           title="Workers write temp files to their own directory through TMPDIR. /tmp is shared by every worker on this Mac."
         >
           Temp through TMPDIR · /tmp is shared

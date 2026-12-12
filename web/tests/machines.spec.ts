@@ -516,6 +516,10 @@ for (const theme of ["light", "dark"] as const) {
     await shot(page, `machines-temp-${theme}`)
     await expect(card).toContainText("Temp through TMPDIR · /tmp is shared")
     await expect(card).not.toContainText("Temp isolation off")
+    // Both halves of the line are readable: it wraps rather than being cut with an ellipsis.
+    const line = card.getByText("Temp through TMPDIR · /tmp is shared")
+    const cut = await line.evaluate((el) => el.scrollWidth > el.clientWidth)
+    expect(cut).toBe(false)
   })
 }
 
