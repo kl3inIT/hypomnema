@@ -54,6 +54,72 @@ func TestOmpModelsNamesTheWire(t *testing.T) {
 	}
 }
 
+// ompThinking is the thinking block of the one model of an omp models.yml.
+type ompThinking struct {
+	Mode      string            `yaml:"mode"`
+	Efforts   []string          `yaml:"efforts"`
+	EffortMap map[string]string `yaml:"effortMap"`
+}
+
+func ompModelThinking(t *testing.T, g agentconfig.Gateway) *ompThinking {
+	t.Helper()
+
+	var got struct {
+		Providers map[string]struct {
+			Models []struct {
+				Reasoning bool         `yaml:"reasoning"`
+				Thinking  *ompThinking `yaml:"thinking"`
+			} `yaml:"models"`
+		} `yaml:"providers"`
+	}
+
+	file := agentconfig.OmpModels(g)
+	require.NoError(t, yaml.Unmarshal([]byte(file), &got), file)
+	models := got.Providers[agentconfig.ProviderID].Models
+	require.Len(t, models, 1)
+
+	return models[0].Thinking
+}
+
+// Scenario (issue #2661): omp is told the effort levels the gateway gives the model, as omp's docs/models.md declares
+// a custom model's thinking, so it clamps a launched level against the model's own ladder rather than one it guesses;
+// a level omp has no name for (none) is left out, which leaves a toggle-only model (hy4: none, high) its one level.
+// A model whose levels are not known, one that does not reason, and one on Messages, whose mode omp reads from the
+// Claude model's generation, get none.
+func TestOmpModelsDeclaresTheModelsEfforts(t *testing.T) {
+	t.Parallel()
+
+	chat := agentconfig.Gateway{URL: "https://hyp.example/v1", Model: "deepseek", Reasoning: true,
+		Efforts: []string{"none", "low", "high", "max"}}
+
+	got := ompModelThinking(t, chat)
+	require.NotNil(t, got)
+	assert.Equal(t, "effort", got.Mode)
+	assert.Equal(t, []string{"low", "high", "max"}, got.Efforts)
+
+	responses := chat
+	responses.API, responses.Efforts = agentconfig.WireResponses, []string{"low", "medium", "high", "xhigh"}
+	got = ompModelThinking(t, responses)
+	require.NotNil(t, got)
+	assert.Equal(t, "effort", got.Mode)
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, got.Efforts)
+
+	toggle := chat
+	toggle.Efforts = []string{"none", "high"}
+	got = ompModelThinking(t, toggle)
+	require.NotNil(t, got)
+	assert.Equal(t, []string{"high"}, got.Efforts, "hy4's one level")
+
+	for name, g := range map[string]agentconfig.Gateway{
+		"unknown":          {URL: chat.URL, Model: "m", Reasoning: true},
+		"only none":        {URL: chat.URL, Model: "m", Reasoning: true, Efforts: []string{"none"}},
+		"no reasoning":     {URL: chat.URL, Model: "m", Efforts: chat.Efforts},
+		"Messages' Claude": {URL: chat.URL, Model: "m", Reasoning: true, API: agentconfig.WireMessages, Efforts: chat.Efforts},
+	} {
+		assert.Nil(t, ompModelThinking(t, g), name)
+	}
+}
+
 // Scenario: Codex's file is TOML naming the gateway's catalog, and Claude Code's and OpenCode's are JSON; each
 // gives back the key and the model as written.
 func TestEachFileParses(t *testing.T) {

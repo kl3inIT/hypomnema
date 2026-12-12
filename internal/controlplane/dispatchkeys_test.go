@@ -46,7 +46,8 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	keys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	mux := http.NewServeMux()
-	nodeapi.New(svc, logger).WithModelKeys(keys.Key).WithModelSizes(keys.Sizes).Register(mux)
+	nodeapi.New(svc, logger).WithModelKeys(keys.Key).WithModelSizes(keys.Sizes).WithModelEfforts(keys.Efforts).
+		Register(mux)
 
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -129,6 +130,7 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	own := offers["under its own account"]
 	assert.Empty(t, own.ModelKey)
 	assert.Zero(t, own.ModelContextWindow, "sizes go with the gateway's models only")
+	assert.Empty(t, own.ModelEfforts, "and so do effort levels")
 
 	through := offers["through the gateway"]
 	assert.Equal(t, profilestore.GatewayAccountRef, through.AccountRef)
@@ -137,6 +139,8 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	assert.Equal(t, int64(400_000), through.ModelContextWindow,
 		"the window capped for a Worker goes with the offer (issue #1019, #2657)")
 	assert.Equal(t, int64(400_000), through.ModelMaxOutput)
+	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, through.ModelEfforts,
+		"the model's effort levels go with the offer (issue #2661)")
 
 	key, err := gateway.Authenticate(ctx, through.ModelKey)
 	require.NoError(t, err)
@@ -229,4 +233,48 @@ func TestDispatchSizesKeepOutputWhenContextIsUnknown(t *testing.T) {
 	assert.True(t, ok)
 	assert.Zero(t, window)
 	assert.Equal(t, int64(64_000), output)
+}
+
+// Scenario (issue #2661): a worker is told its model's effort levels: those the gateway gives the model, else those
+// its vendor's live list gives (OpenCode's capabilities.reasoning.effort), else models.dev's OpenCode Go row; none for
+// a model nothing gives any.
+func TestDispatchEffortsAreTheModelsLadder(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
+		func(context.Context, string) (string, error) { return "", nil }).
+		WithServedEfforts(func(_ context.Context, kind, upstream string) ([]string, bool) {
+			if kind == profilestore.ProviderOpenCodeFree && upstream == "hy4-flash-free" {
+				return []string{"none", "high"}, true
+			}
+
+			return nil, false
+		})
+	keys := dispatchKeys{gateway: gateway, logger: slog.New(slog.DiscardHandler)}
+
+	_, _, err = svc.Profiles().SetProviderModels(ctx, "opencode-go", []string{"deepseek-v4.1-flash", "unlisted"})
+	require.NoError(t, err)
+	_, _, err = svc.Profiles().SetProviderModels(ctx, "opencode-free", []string{"hy4-flash-free"})
+	require.NoError(t, err)
+
+	for _, apply := range []string{
+		"name: deepseek\ntargets: [{provider: opencode-go, model: deepseek-v4.1-flash}]\n",
+		"name: hy4\ntargets: [{provider: opencode-free, model: hy4-flash-free}]\n",
+		"name: unlisted\ntargets: [{provider: opencode-go, model: unlisted}]\n",
+	} {
+		_, err = gateway.ApplyModel(ctx, apply)
+		require.NoError(t, err)
+	}
+
+	assert.Equal(t, []string{"low", "high", "max"}, keys.Efforts(ctx, "deepseek"), "models.dev's OpenCode Go row")
+	assert.Equal(t, []string{"none", "high"}, keys.Efforts(ctx, "hy4"), "OpenCode's live list")
+	assert.Empty(t, keys.Efforts(ctx, "unlisted"))
+	assert.Empty(t, keys.Efforts(ctx, "nobody"))
 }

@@ -741,6 +741,21 @@ func TestTheModelsSizesFromTheOfferReachOmpAndOpencode(t *testing.T) {
 	assert.Contains(t, string(models), "contextWindow: 128000", "the default without the gateway's size")
 }
 
+// Scenario (issue #2661): the offer carries the gateway's effort levels of the model, and omp's models.yml declares
+// them as the model's thinking ladder.
+func TestTheModelsEffortsFromTheOfferReachOmp(t *testing.T) {
+	t.Parallel()
+
+	l := launch{Dir: t.TempDir(), URL: "https://hypomnema.example/v1", Model: "opencode-go/deepseek-v4.1-flash",
+		Effort: "medium", Efforts: []string{"low", "high", "max"}}
+	_, _, err := prepareOmp(l)
+	require.NoError(t, err)
+
+	models, err := os.ReadFile(filepath.Join(l.Dir, "agent", "models.yml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(models), "thinking:\n          mode: effort\n          efforts: [low, high, max]\n")
+}
+
 func TestACPReviewerReceivesRepositoryInstructions(t *testing.T) {
 	t.Parallel()
 

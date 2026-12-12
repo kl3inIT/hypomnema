@@ -192,6 +192,42 @@ func TestOpenCodeFreeGivesTheWireItsListGives(t *testing.T) {
 	}
 }
 
+// Scenario (issue #2661): the effort levels OpenCode's public list gives a free model (capabilities.reasoning.effort,
+// as GET /zen/v1/models answered on 2026-12-12) are what the gateway tells a worker: hy4-flash-free's toggle, none and
+// high; nothing for a model the list gives none, or before any read.
+func TestOpenCodeFreeGivesTheEffortsItsListGives(t *testing.T) {
+	t.Parallel()
+
+	list := `{"object":"list","data":[
+		{"id":"hy4-flash-free","type":"chat","api":{"chat-completions":{}},
+		 "capabilities":{"tools":{"supported":true},"reasoning":{"supported":true,"effort":["none","high"]}},
+		 "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+		{"id":"deepseek-v4.1-flash-free","type":"chat","api":{"chat-completions":{}},
+		 "capabilities":{"reasoning":{"supported":true,"toggle":true,"effort":["low","high","max"]}},
+		 "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
+		{"id":"big-pickle","type":"chat","api":{"chat-completions":{}},
+		 "cost":{"text":{"input":{"price":0},"output":{"price":0}}}}
+	]}`
+	free := NewOpenCodeFree((&publicList{body: list}).serve(t))
+
+	_, ok := free.ServedEfforts(t.Context(), "hy4-flash-free")
+	assert.False(t, ok, "nothing is known before the list is read")
+
+	_, err := free.Models(t.Context())
+	require.NoError(t, err)
+
+	efforts, ok := free.ServedEfforts(t.Context(), "hy4-flash-free")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"none", "high"}, efforts)
+
+	efforts, ok = free.ServedEfforts(t.Context(), "deepseek-v4.1-flash-free")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"low", "high", "max"}, efforts)
+
+	_, ok = free.ServedEfforts(t.Context(), "big-pickle")
+	assert.False(t, ok)
+}
+
 // paidOnly is OpenCode's public list on a day the free tier gives nothing: an answer, with no free chat model in it.
 const paidOnly = `{"object":"list","data":[{"id":"glm-5.3","type":"chat","api":{"chat-completions":{}},
   "cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}]}`
