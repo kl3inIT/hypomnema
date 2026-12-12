@@ -2,6 +2,7 @@ package agentconfig_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/BurntSushi/toml"
@@ -117,6 +118,29 @@ func TestOmpModelsDeclaresTheModelsEfforts(t *testing.T) {
 		"Messages' Claude": {URL: chat.URL, Model: "m", Reasoning: true, API: agentconfig.WireMessages, Efforts: chat.Efforts},
 	} {
 		assert.Nil(t, ompModelThinking(t, g), name)
+	}
+}
+
+// Scenario (issue #2661, the owner's choice of 2026-12-12): a worker launched at medium on a model whose ladder has no
+// medium but has high (DeepSeek and GLM: low, high, max; hy4: high) runs at high, never stepped down to low: omp is
+// given thinking.effortMap medium: high, which its clamp follows to a served tier (packages/catalog/src/
+// model-thinking.ts clampThinkingLevelForModel; compat/resolve.ts effortAliases, "medium \"high\" on a low/high/max
+// ladder"). A ladder with medium, or without high, keeps omp's own clamp.
+func TestOmpModelsRunsMediumAtHighOnALadderWithoutIt(t *testing.T) {
+	t.Parallel()
+
+	for efforts, want := range map[string]map[string]string{
+		"low high max":          {"medium": "high"},
+		"none high":             {"medium": "high"},
+		"low medium high":       nil,
+		"minimal low":           nil,
+		"low medium high xhigh": nil,
+		"high max":              {"medium": "high"},
+	} {
+		got := ompModelThinking(t, agentconfig.Gateway{URL: "https://hyp.example/v1", Model: "m", Reasoning: true,
+			Efforts: strings.Fields(efforts)})
+		require.NotNil(t, got, efforts)
+		assert.Equal(t, want, got.EffortMap, efforts)
 	}
 }
 
