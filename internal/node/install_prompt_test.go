@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || darwin
 
 package node
 
@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -70,10 +71,12 @@ func runPromptHelper(t *testing.T, withTTY bool, typed string) string {
 	require.NoError(t, cmd.Start())
 	require.NoError(t, tty.Close())
 
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		_, _ = ptmx.WriteString(typed + "\n")
-	}()
+	// Type only once the prompt has turned echo off, as a person does after seeing it; a token typed
+	// earlier would be echoed and hide a prompt that never hid its input.
+	waitForEchoOff(t, int(ptmx.Fd()))
+
+	_, err = ptmx.WriteString(typed + "\n")
+	require.NoError(t, err)
 
 	raw, _ := io.ReadAll(ptmx) // EIO when the child exits.
 	require.NoError(t, cmd.Wait())
@@ -81,11 +84,29 @@ func runPromptHelper(t *testing.T, withTTY bool, typed string) string {
 	return string(raw)
 }
 
+// waitForEchoOff blocks until the terminal at fd stops echoing, which the token prompt does before it
+// reads the token.
+func waitForEchoOff(t *testing.T, fd int) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		off, err := terminalEchoOff(fd)
+		if err == nil && off {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the token prompt did not stop echoing the terminal: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestPromptTokenReadsTheTerminalWhenStdinIsAPipe(t *testing.T) {
 	out := runPromptHelper(t, true, "hyp_node_v1_fixture")
 
 	require.Contains(t, out, "TOKEN:hyp_node_v1_fixture")
-	require.NotContains(t, out, "hyp_node_v1_fixture\r\nTOKEN", "the token is not echoed")
+	require.Equal(t, 1, strings.Count(out, "hyp_node_v1_fixture"), "the token is printed once and never echoed")
 }
 
 func TestPromptTokenWithoutATerminalNamesTheEnvironmentVariable(t *testing.T) {
