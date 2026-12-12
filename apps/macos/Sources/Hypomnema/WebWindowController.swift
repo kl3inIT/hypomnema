@@ -14,8 +14,12 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
     private var signInWindows: [WebWindowController] = []
     private var onClose: (() -> Void)?
 
-    /// The main window, signed in with session.
-    convenience init(session: StoredSession) {
+    /// The main window, signed in with session. path tells it when the network is back after a failed load;
+    /// reloadBackoff is how long it waits then, since a satisfied path can come before DNS answers (issue #2668).
+    convenience init(
+        session: StoredSession, path: any NetworkPathWatching = SystemNetworkPath(),
+        reloadBackoff: Duration = .seconds(3)
+    ) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.dataStore(for: session.origin)
         self.init(
@@ -23,19 +27,46 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             title: "Hypomnema", autosave: "main")
         window?.setAccessibilityIdentifier("main-window")
         let webView = webView
+        let recovery = LoadRecovery(origin: session.origin, path: path, backoff: reloadBackoff) { url in
+            webView.load(URLRequest(url: url))
+        }
+        self.recovery = recovery
+        let failure = LoadFailureView(frame: webView.frame)
+        failure.autoresizingMask = [.width, .height]
+        failure.isHidden = true
+        failure.onRetry = { [weak recovery] in recovery?.retry() }
+        webView.superview?.addSubview(failure)
+        recovery.onChange = { state in
+            switch state {
+            case .failed(let url):
+                failure.show(url, retrying: false)
+                failure.isHidden = false
+            case .retrying(let url):
+                failure.show(url, retrying: true)
+                failure.isHidden = false
+            case .loading, .loaded:
+                failure.isHidden = true
+            }
+        }
         Task { @MainActor in
             if let cookie = session.cookie {
                 await configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
             }
-            webView.load(URLRequest(url: session.origin))
+            recovery.load(session.origin)
         }
     }
 
     var server: URL { policy.server }
+    /// The main window's: what a failed or crashed load does. Sign-in windows have none.
+    private(set) var recovery: LoadRecovery?
 
     /// Shows a page of the server in this window.
     func open(_ url: URL) {
-        webView.load(URLRequest(url: url))
+        if let recovery {
+            recovery.load(url)
+        } else {
+            webView.load(URLRequest(url: url))
+        }
     }
 
     private init(configuration: WKWebViewConfiguration, policy: NavigationPolicy, title: String, autosave: String?) {
@@ -48,7 +79,10 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = title
-        window.contentView = webView
+        let content = NSView(frame: webView.frame)
+        webView.autoresizingMask = [.width, .height]
+        content.addSubview(webView)
+        window.contentView = content
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 480, height: 480)
         window.center()
@@ -103,6 +137,26 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKNavigat
         case .deny:
             return .cancel
         }
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+        recovery?.didStart(navigation, url: webView.url)
+    }
+
+    func webView(_: WKWebView, didFinish navigation: WKNavigation?) {
+        recovery?.didFinish(navigation)
+    }
+
+    func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
+        recovery?.didFail(navigation, error: error)
+    }
+
+    func webView(_: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
+        recovery?.didFail(navigation, error: error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        recovery?.contentProcessDidTerminate(at: webView.url)
     }
 
     // MARK: WKUIDelegate
