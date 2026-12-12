@@ -752,7 +752,7 @@ func TestGoogleAIUltraCatalogAttributesAndZeroPlanCost(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NotNil(t, resolved.ContextWindow.Value)
-			assert.Equal(t, modelgateway.MaxContextWindow, *resolved.ContextWindow.Value)
+			assert.Equal(t, int64(1_048_576), *resolved.ContextWindow.Value)
 			assert.Equal(t, modelgateway.SourceGoogleAIUltra, resolved.ContextWindow.Source)
 
 			require.NotNil(t, resolved.MaxOutput.Value)

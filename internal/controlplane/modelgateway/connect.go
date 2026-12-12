@@ -114,8 +114,10 @@ func (s *Service) ToolConfig(ctx context.Context, keyID string, tool Tool, model
 				return ToolConfig{}, err
 			}
 
+			window, output := botSizes(r)
+
 			gw.Others = append(gw.Others, agentconfig.Model{
-				ID: m.Name, ContextWindow: deref(r.ContextWindow.Value), MaxOutput: deref(r.MaxOutput.Value),
+				ID: m.Name, ContextWindow: window, MaxOutput: output,
 			})
 		}
 	}
@@ -144,7 +146,7 @@ func (s *Service) describe(ctx context.Context, m Model, gw *agentconfig.Gateway
 		return err
 	}
 
-	gw.ContextWindow, gw.MaxOutput = deref(r.ContextWindow.Value), deref(r.MaxOutput.Value)
+	gw.ContextWindow, gw.MaxOutput = botSizes(r)
 	gw.Reasoning = deref(r.Reasoning.Value)
 
 	if provider, _, found := strings.Cut(m.Name, "/"); found {
@@ -154,6 +156,22 @@ func (s *Service) describe(ctx context.Context, m Model, gw *agentconfig.Gateway
 	}
 
 	return nil
+}
+
+// botSizes is a model's window and largest output as a tool's config is written for a Bot or Worker (issue #1930,
+// #2657): the real values, the window capped, and no output above that window.
+func botSizes(r Resolved) (window, output int64) {
+	window, output = deref(r.ContextWindow.Value), deref(r.MaxOutput.Value)
+
+	if window > 0 {
+		window = BotContextWindow(window)
+	}
+
+	if output > window && window > 0 {
+		output = window
+	}
+
+	return window, output
 }
 
 func deref[T any](p *T) T {

@@ -388,11 +388,13 @@ func codexCatalogEntry(name string, order int, upstream, kind string, r Resolved
 	entry.set("auto_review_model_override", nil)
 
 	if w := r.ContextWindow.Value; w != nil {
-		entry.set("context_window", *w)
+		// Codex runs as a Worker, so its catalog takes the Bot and Worker window (issue #1930, #2657).
+		window := BotContextWindow(*w)
+		entry.set("context_window", window)
 
 		maxW := entry.int64("max_context_window")
-		if maxW < *w {
-			entry.set("max_context_window", *w)
+		if maxW < window {
+			entry.set("max_context_window", window)
 		} else if maxW > MaxContextWindow {
 			entry.set("max_context_window", MaxContextWindow)
 		}

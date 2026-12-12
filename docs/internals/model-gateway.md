@@ -105,10 +105,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   sends only the new messages. A resume that fails, names another session, or finds a history that was compacted or
   edited is a full fold on a new session, in parts when it is long. The gateway keeps a conversation on one account
   and sends its turns back to the node that served it last (`agyState.order`).
-- **A model served through agy reports its real window.** Capped at `MaxContextWindow`, as every model is, and for a
-  model that is not Gemini at `AgyClaudeContextWindow` (239,000), under agy's own checkpoint summary at 239,616
-  tokens (`attributes.go`, issue #2574; soyelmismo/hermes-antigravity-subscription `README.md:58-60`). This replaced
-  the 63,000 of #2277.- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
+- **The gateway reports the provider's context window.** The Models page and `/v1/models` show the resolved window
+  (`attributes.go`, issue #2657). Bot and Worker client configuration applies the 400,000-token cap (#1930).
+  An agy route reports up to 460,000 for Gemini and 239,000 for other models, following agy's own checkpoint
+  limits (#2574; soyelmismo/hermes-antigravity-subscription `README.md:58-60`).
+- **Reset-wait parsing.** `internal/shared/resetwait` parses provider `"Resets in ..."` notices identically on the
   gateway and on nodes (`agy`) so cooldown windows match vendor reset times.
 - **Client cancellation is not an upstream fault.** `caller_left.go` distinguishes caller disconnects from upstream
   failures so an aborted client request does not trip circuit breakers or cool a healthy account.

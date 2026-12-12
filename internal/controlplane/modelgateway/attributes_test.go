@@ -3,6 +3,7 @@ package modelgateway_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,7 +40,7 @@ func TestAModelThatSetsNothingHasWhatModelsDevSays(t *testing.T) {
 	seed, ok := prices.Find("codex_subscription", "gpt-6.1-sol")
 	require.True(t, ok)
 
-	assert.Equal(t, modelgateway.Value[int64]{Value: ptr(modelgateway.MaxContextWindow), Source: modelgateway.SourceCodex,
+	assert.Equal(t, modelgateway.Value[int64]{Value: ptr[int64](500_000), Source: modelgateway.SourceCodex,
 		ModelsDev: seed.Context}, got.ContextWindow)
 	assert.Greater(t, *seed.Context, int64(500000), "models.dev gives the API's window")
 	assert.Equal(t, modelgateway.SourceModelsDev, got.MaxOutput.Source)
@@ -63,10 +64,11 @@ func TestTheCodexModelsHaveCodexsWindow(t *testing.T) {
 
 	g := newSubscriptionGateway(t)
 
-	// From codex-rs/models-manager/models.json at rust-v0.169.1, each slug's context_window, capped at MaxContextWindow (issue #1930).
+	// From codex-rs/models-manager/models.json at rust-v0.169.1, each slug's context_window, reported as it is since
+	// issue #2657 (the Bot and Worker cap is applied where a client is written, not here).
 	windows := map[string]int64{
-		"gpt-6.2-sol": 400000, "gpt-6.2-astra": 272000, "gpt-6-astra": 272000, "gpt-6.1-sol": 400000,
-		"gpt-6.1-terra": 400000, "gpt-6-sol": 272000, "gpt-6-luna": 272000, "gpt-5.6-sol": 272000,
+		"gpt-6.2-sol": 500000, "gpt-6.2-astra": 272000, "gpt-6-astra": 272000, "gpt-6.1-sol": 500000,
+		"gpt-6.1-terra": 500000, "gpt-6-sol": 272000, "gpt-6-luna": 272000, "gpt-5.6-sol": 272000,
 		"gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000, "gpt-daybreak-blue-latest": 272000,
 		"gpt-daybreak-red-latest": 372000, "gpt-5.5": 272000, "codex-auto-review": 272000,
 		"a-model-codex-does-not-list": 272000,
@@ -248,7 +250,7 @@ func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 }
 
 // Scenario (issue #2574, which lifted #2277's 63,000): an Antigravity provider served through agy reports the window
-// of the model as every model does, capped at 400,000; only a model that is not Gemini is capped at agy's own
+// agy serves a Gemini model with, 460,000 (issue #2657); only a model that is not Gemini is capped at agy's own
 // checkpoint, 239,000 (soyelmismo/hermes-antigravity-subscription README.md:58-60), under whatever the subscription or
 // the model's YAML gives, and a window below it stays. On the direct mode the subscription's window stays.
 func TestAnAgyServedModelReportsItsWindowCappedByAgysCheckpoint(t *testing.T) {
@@ -287,12 +289,12 @@ func TestAnAgyServedModelReportsItsWindowCappedByAgysCheckpoint(t *testing.T) {
 		m      modelgateway.Model
 		window int64
 	}{
-		"gemini keeps the window it has, up to the gateway's cap": {neon, modelgateway.MaxContextWindow},
-		"a gemini window a model sets stays":                      {geminiSet, 300_000},
-		"a gemini window over the gateway's cap is capped":        {geminiHuge, modelgateway.MaxContextWindow},
-		"a claude window over agy's checkpoint is capped":         {sonnetSet, modelgateway.AgyClaudeContextWindow},
-		"a claude window under it stays":                          {sonnetSmall, 100_000},
-		"a claude window the table gives stays under the cap":     {sonnet, 200_000},
+		"gemini keeps the window agy serves it":               {neon, modelgateway.AgyGeminiContextWindow},
+		"a gemini window a model sets stays":                  {geminiSet, 300_000},
+		"a gemini window over agy's is capped by agy's":       {geminiHuge, modelgateway.AgyGeminiContextWindow},
+		"a claude window over agy's checkpoint is capped":     {sonnetSet, modelgateway.AgyClaudeContextWindow},
+		"a claude window under it stays":                      {sonnetSmall, 100_000},
+		"a claude window the table gives stays under the cap": {sonnet, 200_000},
 	} {
 		got, err := g.Resolve(t.Context(), want.m)
 		require.NoError(t, err, name)
@@ -326,16 +328,16 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 		window, output int64
 		source         modelgateway.Source
 	}{
-		{antigravity, "claude-opus-5-5", []string{"-low", "-medium"}, 400000, 128000, antigravitySource},
-		{antigravity, "claude-sonnet-5-5", []string{"-low", "-medium"}, 400000, 128000, antigravitySource},
+		{antigravity, "claude-opus-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
+		{antigravity, "claude-sonnet-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
 		{antigravity, "gemini-3.8-flash", []string{"-low", "-medium", "-tiered"},
-			400000, 65536, antigravitySource},
-		{antigravity, "gemini-4-argon", []string{"-low", "-medium", "-high"}, 400000, 65536, antigravitySource},
-		{antigravity, "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 400000, 65536, antigravitySource},
+			1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-argon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
 		{antigravity, "gemini-4-hydrogen",
 			[]string{"-low", "-medium", "-high", "-xhigh", "-sonar", "-tiered-high", "-tiered-xhigh"},
-			400000, 65536, antigravitySource},
-		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 400000, 65536, antigravitySource},
+			1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 1048576, 65536, antigravitySource},
 		{antigravity, "gemini-4-neon-unlisted-low", []string{""}, 0, 0, unknown},
 	} {
 		for _, variant := range family.variants {
@@ -429,10 +431,9 @@ func TestResolveAllGivesWhatResolveGivesReadingEachProviderOnce(t *testing.T) {
 	assert.Equal(t, map[string]int{"codex-subscription": 1, "router": 1, "gone": 1}, reads)
 }
 
-// Scenario (issue #1930; owner 2026-12-04): any resolved context window above
-// 400,000 tokens is capped at 400,000 for both Bots and Workers, while models
-// with smaller windows (128k, 200k, 272k, 372k) keep their real smaller window.
-func TestContextWindowCappedAt400kWithoutInflatingSmallerWindows(t *testing.T) {
+// Scenario (issue #2657, lifting #1930's global cap): Resolve reports a model's real window, so the Models page and
+// /v1/models show it; the 400,000 cap is applied where a Bot's or Worker's client is written, not here.
+func TestAContextWindowIsReportedAsItIs(t *testing.T) {
 	t.Parallel()
 
 	g := newSubscriptionGateway(t)
@@ -443,20 +444,20 @@ func TestContextWindowCappedAt400kWithoutInflatingSmallerWindows(t *testing.T) {
 		want  int64
 	}{
 		{
-			name: "claude 1M models.dev capped at 400k",
+			name: "claude 1M models.dev reported as 1M",
 			model: modelgateway.Model{
 				Name:    "claude-subscription/claude-opus-5-5",
 				Targets: []modelgateway.Target{{Provider: "claude-subscription", UpstreamModel: "claude-opus-5-5"}},
 			},
-			want: 400_000,
+			want: 1_000_000,
 		},
 		{
-			name: "codex 500k capped at 400k",
+			name: "codex 500k reported as 500k",
 			model: modelgateway.Model{
 				Name:    "codex-subscription/gpt-6.1-sol",
 				Targets: []modelgateway.Target{{Provider: "codex-subscription", UpstreamModel: "gpt-6.1-sol"}},
 			},
-			want: 400_000,
+			want: 500_000,
 		},
 		{
 			name: "codex 272k kept as 272k",
@@ -475,12 +476,12 @@ func TestContextWindowCappedAt400kWithoutInflatingSmallerWindows(t *testing.T) {
 			want: 200_000,
 		},
 		{
-			name: "YAML override 1M capped at 400k",
+			name: "YAML override 1M kept as 1M",
 			model: modelgateway.Model{
 				Name:       "custom-1m",
 				Attributes: modelgateway.Attributes{ContextWindow: ptr[int64](1_000_000)},
 			},
-			want: 400_000,
+			want: 1_000_000,
 		},
 		{
 			name: "YAML override 128k kept as 128k",
@@ -500,6 +501,91 @@ func TestContextWindowCappedAt400kWithoutInflatingSmallerWindows(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, got.ContextWindow.Value)
 			assert.Equal(t, tc.want, *got.ContextWindow.Value)
+		})
+	}
+}
+
+// Equal limits are published separately in the OpenCode catalog. The gateway reports both.
+func TestAnOutputAsLongAsTheWindowDoesNotCostTheWindow(t *testing.T) {
+	t.Parallel()
+
+	limits := map[string]int64{
+		"kimi-k3":                     1_048_576,
+		"kimi-k3.1-pro":               1_048_576,
+		"grok-4.7":                    500_000,
+		"subq-savant-1.4-free":        4_194_304,
+		"flint-v1.1-free":             262_144,
+		"nemotron-3.5-lightning-free": 262_144,
+	}
+
+	g := newSubscriptionGateway(t).WithServedLimits(func(_ context.Context, _, upstream string) (int64, int64, bool) {
+		limit, ok := limits[upstream]
+
+		return limit, limit, ok
+	})
+
+	for upstream, limit := range limits {
+		t.Run(upstream, func(t *testing.T) {
+			t.Parallel()
+
+			provider := "opencode-go"
+			if strings.HasSuffix(upstream, "-free") {
+				provider = "opencode-free"
+			}
+
+			got, err := g.Resolve(t.Context(), modelgateway.Model{
+				Name:    provider + "/" + upstream,
+				Targets: []modelgateway.Target{{Provider: provider, UpstreamModel: upstream}},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, ptr(limit), got.ContextWindow.Value)
+			assert.Equal(t, modelgateway.SourceOpenCodeGo, got.ContextWindow.Source)
+			assert.Equal(t, ptr(limit), got.MaxOutput.Value)
+			assert.Equal(t, modelgateway.SourceOpenCodeGo, got.MaxOutput.Source)
+		})
+	}
+}
+
+// Scenario (issue #2657): every resolved model with both values known has a window at least as large as its largest
+// output, and a model models.dev gives a window keeps it.
+func TestNoResolvedModelReportsAWindowBelowItsOutput(t *testing.T) {
+	t.Parallel()
+
+	g := newSubscriptionGateway(t)
+
+	at := func(provider, upstream string) modelgateway.Model {
+		return modelgateway.Model{
+			Name:    provider + "/" + upstream,
+			Targets: []modelgateway.Target{{Provider: provider, UpstreamModel: upstream}},
+		}
+	}
+
+	models := []modelgateway.Model{
+		at("claude-subscription", "claude-opus-5-5"),
+		at("codex-subscription", "gpt-6.1-sol"),
+		at("antigravity-subscription", "gemini-4-carbon-high"),
+		at("antigravity-subscription", "claude-sonnet-4-6"),
+		at("google-ai-ultra", "gemini-4-neon"),
+		at("qoder", "performance"),
+		at("opencode-go", "gpt-6-luna"),
+		{Name: "custom", Attributes: modelgateway.Attributes{
+			ContextWindow: ptr[int64](1_000_000), MaxOutput: ptr[int64](128_000),
+		}},
+	}
+
+	for _, m := range models {
+		t.Run(m.Name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := g.Resolve(t.Context(), m)
+			require.NoError(t, err)
+
+			require.NotNil(t, got.ContextWindow.Value)
+
+			if got.MaxOutput.Value != nil {
+				assert.GreaterOrEqual(t, *got.ContextWindow.Value, *got.MaxOutput.Value,
+					"a window is never smaller than the largest output")
+			}
 		})
 	}
 }

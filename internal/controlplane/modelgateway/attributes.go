@@ -21,10 +21,29 @@ import (
 // 9router-go, omniroute and omp seed theirs and let a model override them;
 // else it is unknown, and a client keeps its own default.
 
-// MaxContextWindow caps the context window the gateway reports to both Bots
-// and Workers (owner, 2026-12-04; issue #1930). Models with smaller windows
-// keep their real smaller window.
+// MaxContextWindow caps the context window handed to a Bot's or a Worker's
+// client (owner, 2026-12-04; issue #1930, whose scope is Bots and Workers).
+// The gateway itself, its Models page and /v1/models report a model's real
+// window (issue #2657); models with smaller windows keep their smaller one.
 const MaxContextWindow int64 = 400_000
+
+// BotContextWindow is a model's context window as a Bot's or a Worker's client
+// is told it (issue #1930): its real window, at most MaxContextWindow,
+// wherever a window is written into such a client's files: the pi models, a
+// Worker's offer, Codex's catalog and a Connect a tool config.
+func BotContextWindow(window int64) int64 {
+	if window > MaxContextWindow {
+		return MaxContextWindow
+	}
+
+	return window
+}
+
+// AgyGeminiContextWindow is the window agy serves a Gemini model with (issue #2574). The plugin declares 460,000 for
+// Gemini routes (512k less 32k of output and a margin; soyelmismo/hermes-antigravity-subscription README.md:58): agy
+// itself, not the gateway's Bot and Worker cap, is why a Gemini model through agy reports this rather than the
+// subscription's 1,048,576.
+const AgyGeminiContextWindow int64 = 460_000
 
 // AgyClaudeContextWindow caps the window of a model that is not Gemini when it is served through agy (issue #2574).
 // agy answers a long conversation with a summary of its own once the context reaches 239,616 tokens (256k less 16k
@@ -33,8 +52,8 @@ const MaxContextWindow int64 = 400_000
 // routes for that reason. A model that is neither Claude nor Gemini takes the same cap: no reference declares one
 // (inference).
 //
-// A Gemini model has no cap of agy's: the same plugin declares 460,000 for Gemini routes (512k less 32k of output and
-// a margin; README.md:58), above MaxContextWindow, which then caps it. agy no longer limits the window to what one
+// A Gemini model has no cap of agy's below AgyGeminiContextWindow: the same plugin declares 460,000 for Gemini routes
+// (512k less 32k of output and a margin; README.md:58). agy no longer limits the window to what one
 // prompt holds: a prompt over agyPromptLimit is sent as several on one session and a conversation's session is
 // resumed (internal/node/agy segment.go, resume.go), where #2277 capped it at 63,000.
 const AgyClaudeContextWindow int64 = 239_000
@@ -42,7 +61,7 @@ const AgyClaudeContextWindow int64 = 239_000
 // agyWindowLimit is the largest window reported for an upstream model served through agy.
 func agyWindowLimit(upstream string) int64 {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(upstream)), "gemini") {
-		return MaxContextWindow
+		return AgyGeminiContextWindow
 	}
 
 	return AgyClaudeContextWindow
@@ -405,20 +424,18 @@ func (s *Service) resolve(
 				out.MaxOutput = Value[int64]{Value: &output, Source: source, ModelsDev: out.MaxOutput.ModelsDev}
 			}
 
-			// A context window at or below max output is impossible (issue #2529);
-			// ignore it so the static table or models.dev fallback stands.
+			// A served window below max output falls back to the static table or models.dev (#2529).
+			// OpenCode publishes separate context and output limits that can be equal (#2657).
 			maxOutput := output
 			if maxOutput <= 0 && out.MaxOutput.Value != nil {
 				maxOutput = *out.MaxOutput.Value
 			}
 
-			if window > 0 && (maxOutput <= 0 || window > maxOutput) && m.Attributes.ContextWindow == nil {
+			if window > 0 && (maxOutput <= 0 || window >= maxOutput) && m.Attributes.ContextWindow == nil {
 				out.ContextWindow = Value[int64]{Value: &window, Source: source, ModelsDev: out.ContextWindow.ModelsDev}
 			}
 		}
 	}
-
-	out.ContextWindow = capContextWindow(out.ContextWindow, MaxContextWindow)
 
 	// agy summarizes a conversation of its own past its checkpoint whatever the model's own window, or one set on the
 	// model, and a model whose window nothing gives takes the limit (issue #2574).
@@ -441,6 +458,11 @@ func (s *Service) resolve(
 			out.ContextWindow = capContextWindow(out.ContextWindow, limit)
 		}
 	}
+
+	if out.ContextWindow.Value != nil && out.MaxOutput.Value != nil && *out.MaxOutput.Value > *out.ContextWindow.Value {
+		out.MaxOutput = Value[int64]{Source: SourceUnknown, ModelsDev: out.MaxOutput.ModelsDev}
+	}
+
 	return out, nil
 }
 

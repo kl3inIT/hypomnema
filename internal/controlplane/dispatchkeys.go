@@ -53,8 +53,9 @@ func (d dispatchKeys) Key(ctx context.Context, dispatchID, model string) (string
 	return secret, true
 }
 
-// Sizes gives a model's context window and largest output as the gateway resolves them, set or from models.dev
-// (issue #1019), as Settings → Connect a tool writes them into a CLI's files; ok is false when it knows neither.
+// Sizes gives a model's context window and largest output as the gateway resolves them, set or from models.dev, with
+// the window capped for a Bot or Worker (issue #1930, #2657), as Settings → Connect a tool writes them into a CLI's
+// files (issue #1019); ok is false when it knows neither.
 func (d dispatchKeys) Sizes(ctx context.Context, model string) (window, output int64, ok bool) {
 	m, err := d.gateway.GetModel(ctx, model)
 	if err != nil {
@@ -71,11 +72,16 @@ func (d dispatchKeys) Sizes(ctx context.Context, model string) (window, output i
 	}
 
 	if r.ContextWindow.Value != nil {
-		window = *r.ContextWindow.Value
+		window = modelgateway.BotContextWindow(*r.ContextWindow.Value)
 	}
 
 	if r.MaxOutput.Value != nil {
 		output = *r.MaxOutput.Value
+	}
+
+	// A Worker's client cannot take more output tokens than its window holds (issue #1930, #2657).
+	if window > 0 && output > window {
+		output = window
 	}
 
 	return window, output, window > 0 || output > 0

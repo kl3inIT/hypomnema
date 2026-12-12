@@ -160,7 +160,7 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 
 	low := resolve(target("antigravity-subscription", "gemini-3.8-flash-low"))
 	require.NotNil(t, low.ContextWindow.Value)
-	assert.Equal(t, modelgateway.MaxContextWindow, *low.ContextWindow.Value, "live window capped at 400k")
+	assert.Equal(t, int64(512000), *low.ContextWindow.Value, "the live window, not capped (issue #2657)")
 	assert.Equal(t, int64(32768), *low.MaxOutput.Value, "live output wins over the family fallback")
 	assert.Equal(t, modelgateway.SourceAntigravity, low.ContextWindow.Source)
 
@@ -219,18 +219,18 @@ func TestServedWindowAtOrBelowMaxOutputFallsBack(t *testing.T) {
 
 	opus := resolve("claude-opus-5-5-high")
 	require.NotNil(t, opus.ContextWindow.Value)
-	assert.Equal(t, modelgateway.MaxContextWindow, *opus.ContextWindow.Value, "falls back to static 1M capped at 400k")
+	assert.Equal(t, int64(1000000), *opus.ContextWindow.Value, "falls back to the static 1M")
 	assert.Equal(t, modelgateway.SourceAntigravity, opus.ContextWindow.Source)
 	assert.Equal(t, ptr[int64](128000), opus.MaxOutput.Value, "live max_output kept")
 
 	carbon := resolve("gemini-4-carbon-high")
 	require.NotNil(t, carbon.ContextWindow.Value)
-	assert.Equal(t, modelgateway.MaxContextWindow, *carbon.ContextWindow.Value, "falls back to static 1M capped at 400k")
+	assert.Equal(t, int64(1048576), *carbon.ContextWindow.Value, "falls back to the static 1M")
 	assert.Equal(t, ptr[int64](262144), carbon.MaxOutput.Value, "live 262144 max_output adopted over static 65536")
 
 	flash := resolve("gemini-3.8-flash-high")
 	require.NotNil(t, flash.ContextWindow.Value)
-	assert.Equal(t, modelgateway.MaxContextWindow, *flash.ContextWindow.Value, "63k <= static 65536 output falls back")
+	assert.Equal(t, int64(1048576), *flash.ContextWindow.Value, "63k <= static 65536 output falls back")
 	assert.Equal(t, ptr[int64](65536), flash.MaxOutput.Value)
 
 	sonnet := resolve("claude-sonnet-4-6")
