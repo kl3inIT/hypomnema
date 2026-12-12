@@ -16,6 +16,7 @@ import {
   memoryPercent,
   stateNames,
   tempIsolationOff,
+  tempViaTmpdir,
   usedOfTotal,
   type MachineState,
 } from "./machines-state"
@@ -162,6 +163,14 @@ export function DiskCell({ node }: { node: Node }) {
         <div className="text-muted-foreground" title={disk.at}>
           Floor {gib(disk.floor_bytes)} · Trim {gib(disk.trim_bytes)}
           {age !== undefined && ` · ${Math.floor(age / 1000)}s ago`}
+        </div>
+      )}
+      {tempViaTmpdir(node) && (
+        <div
+          className="text-muted-foreground"
+          title="Workers write temp files to their own directory through TMPDIR. /tmp is shared by every worker on this Mac."
+        >
+          Temp through TMPDIR · /tmp is shared
         </div>
       )}
       {isolationOff !== undefined && (

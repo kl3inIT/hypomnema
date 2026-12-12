@@ -495,13 +495,33 @@ test("the meters of a card are as wide as each other", async ({ page }) => {
     expect(widths[0]).toBeGreaterThan(80)
   }
   await expect(page.getByRole("article", { name: "dat-macbook" })).toContainText(
-    "Temp isolation off",
+    "Temp through TMPDIR · /tmp is shared",
   )
   await shot(page, "machines-mac-grid")
   await page.getByRole("button", { name: "table" }).click()
   await expect(page.getByRole("row", { name: /dat-macbook/ })).toBeVisible()
   await shot(page, "machines-mac-table")
 })
+
+// Scenario: a Mac's card says its workers keep temp through TMPDIR and /tmp is shared, not that isolation is off
+// (issue #2667).
+for (const theme of ["light", "dark"] as const) {
+  test(`a Mac's card says how its temp is kept in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    await fakeServer(page, false, false, false, false, false, true)
+    await page.goto("/settings/machines")
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    const card = page.getByRole("article", { name: "dat-macbook" })
+    await expect(card).toBeVisible()
+    await shot(page, `machines-temp-${theme}`)
+    await expect(card).toContainText("Temp through TMPDIR · /tmp is shared")
+    await expect(card).not.toContainText("Temp isolation off")
+    // Both halves of the line are readable: it wraps rather than being cut with an ellipsis.
+    const line = card.getByText("Temp through TMPDIR · /tmp is shared")
+    const cut = await line.evaluate((el) => el.scrollWidth > el.clientWidth)
+    expect(cut).toBe(false)
+  })
+}
 
 // Scenario: the owner adds a machine and gets its token and install line once; then resumes a drained machine,
 // and is refused when removing one that still works.

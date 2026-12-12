@@ -911,6 +911,22 @@ test("a machine whose workers' temp isolation is off says why", async () => {
   expect(await machine("older")).not.toHaveTextContent("Temp isolation")
 })
 
+// Scenario: a Mac's node cannot bind /tmp and says so; the page says temp goes through TMPDIR and /tmp is shared,
+// not that isolation is off (issue #2667).
+test("a Mac's workers keep temp through TMPDIR and the page does not say it is off", async () => {
+  nodesServer([
+    node("mac", {
+      system: { os: "darwin" },
+      temp_isolation: { on: false, reason: "bubblewrap runs on Linux only" },
+    }),
+  ])
+  await open()
+
+  const mac = await machine("mac")
+  expect(mac).toHaveTextContent("Temp through TMPDIR · /tmp is shared")
+  expect(mac).not.toHaveTextContent("Temp isolation off")
+})
+
 // The fleet's agent CLIs as the server answers them while off (issue #919): omp and opencode at this release's pins,
 // no Claude Code or Codex named, the latest releases found.
 const offFleet = (): AgentClis => ({

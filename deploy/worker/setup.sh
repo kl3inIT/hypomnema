@@ -10,12 +10,17 @@
 # - pnpm at the version web/package.json names (packageManager), through Node's corepack; where that Node has no
 #   corepack, corepack from the npm registry, checked against its SHA-512, under $HOME/.local/corepack.
 #
-# Their commands are linked into $HOME/.local/bin, which the node puts first on the worker's PATH, as a login shell's
-# ~/.profile does on Debian and Ubuntu (internal/node/runner/env.go). A tool already on the PATH at the right version
+# - ripgrep (rg), the pinned release from GitHub, checked against the release's .sha256 asset, under $HOME/.local/bin.
+#
+# Linux (x86_64, arm64) and macOS on Apple silicon are supported; the platform names are Buildkite agent's
+# (install.sh); on any other platform the tools already on the PATH are used and ripgrep is skipped. Their commands
+# are linked into $HOME/.local/bin, which the worker's PATH starts with on every OS (internal/node/runner/env.go), as
+# a login shell's ~/.profile does on Debian and Ubuntu. A tool already on the PATH at the right version
 # is used as it is, and a run that finds everything in place ends in a second or two.
 #
-# Left out, because they need sudo: gcc, which `make race` needs, and make itself (it has no official binary and
-# building it takes a C compiler); without make, AGENTS.md says how the checks run. Playwright's Chromium is not
+# Left out, because they need sudo or an interactive install: gcc, which `make race` needs, and make itself (it has no
+# official binary and building it takes a C compiler; on a Mac both come with Xcode's Command Line Tools, installed
+# with `xcode-select --install`); without make, AGENTS.md says how the checks run. Playwright's Chromium is not
 # installed here: it comes with the web client's packages, `pnpm --dir web install --frozen-lockfile` then
 # `pnpm --dir web exec playwright install chromium` (into ~/.cache/ms-playwright), and the system libraries it needs
 # are named, not installed, by `pnpm --dir web exec playwright install-deps --dry-run chromium`.
@@ -28,15 +33,26 @@ PATH="$bin:$PATH"
 export PATH
 
 case "$(uname -s)-$(uname -m)" in
-Linux-x86_64) goarch=linux-amd64 nodearch=linux-x64 ;;
-Linux-aarch64 | Linux-arm64) goarch=linux-arm64 nodearch=linux-arm64 ;;
-*) goarch="" nodearch="" ;;
+Linux-x86_64) goarch=linux-amd64 nodearch=linux-x64 rgtarget=x86_64-unknown-linux-musl ;;
+Linux-aarch64 | Linux-arm64) goarch=linux-arm64 nodearch=linux-arm64 rgtarget=aarch64-unknown-linux-gnu ;;
+Darwin-arm64) goarch=darwin-arm64 nodearch=darwin-arm64 rgtarget=aarch64-apple-darwin ;;
+*) goarch="" nodearch="" rgtarget="" ;;
 esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 fetch() { curl -fsSL --retry 2 "$@"; }
+
+# sha256_check reads "<hash>  <file>" lines on stdin and checks them in the current directory: sha256sum where there
+# is one (Linux), else shasum (macOS).
+sha256_check() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum -c - >/dev/null
+	else
+		shasum -a 256 -c - >/dev/null
+	fi
+}
 
 # link puts the named commands of dir into $HOME/.local/bin.
 link() {
@@ -62,12 +78,12 @@ if go_is "$go_dest/bin/go"; then
 	link "$go_dest/bin" go gofmt
 elif ! go_is go; then
 	[ -n "$goarch" ] || {
-		echo "no Go $go_want here, and this script installs it on Linux only" >&2
+		echo "no Go $go_want here, and this script has no Go for $(uname -s) $(uname -m)" >&2
 		exit 1
 	}
 	file="go$go_want.$goarch.tar.gz"
 	fetch -o "$tmp/$file" "https://dl.google.com/go/$file"
-	echo "$(fetch "https://dl.google.com/go/$file.sha256")  $tmp/$file" | sha256sum -c - >/dev/null
+	echo "$(fetch "https://dl.google.com/go/$file.sha256")  $file" | (cd "$tmp" && sha256_check)
 	tar -xzf "$tmp/$file" -C "$tmp"
 	place "$tmp/go" "$go_dest"
 	link "$go_dest/bin" go gofmt
@@ -83,7 +99,7 @@ if node_is "$node_dest/bin/node"; then
 	link "$node_dest/bin" node npm npx corepack
 elif ! node_is node; then
 	[ -n "$nodearch" ] || {
-		echo "no Node $node_major here, and this script installs it on Linux only" >&2
+		echo "no Node $node_major here, and this script has no Node for $(uname -s) $(uname -m)" >&2
 		exit 1
 	}
 	base="https://nodejs.org/dist/latest-v$node_major.x"
@@ -95,11 +111,30 @@ elif ! node_is node; then
 		exit 1
 	}
 	fetch -o "$tmp/$file" "$base/$file"
-	(cd "$tmp" && grep "  $file\$" SHASUMS256.txt | sha256sum -c - >/dev/null)
+	(cd "$tmp" && grep "  $file\$" SHASUMS256.txt | sha256_check)
 	tar -xzf "$tmp/$file" -C "$tmp"
 	place "$tmp/${file%.tar.gz}" "$node_dest"
 	link "$node_dest/bin" node npm npx corepack
 	echo "node $("$node_dest/bin/node" --version)"
+fi
+
+# ripgrep, which the workers' own tools search with. The release's archive holds one directory with rg in it.
+rg_want=16.0.0
+rg_have=$("$bin/rg" --version 2>/dev/null | sed -n '1s/^ripgrep //p' | cut -d' ' -f1)
+if [ "$rg_have" != "$rg_want" ] && [ -z "$rgtarget" ]; then
+	echo "no ripgrep installed: this script has none for $(uname -s) $(uname -m)" >&2
+elif [ "$rg_have" != "$rg_want" ]; then
+	rg_name="ripgrep-$rg_want-$rgtarget"
+	rg_url="https://github.com/BurntSushi/ripgrep/releases/download/$rg_want/$rg_name.tar.gz"
+	fetch -o "$tmp/$rg_name.tar.gz" "$rg_url"
+	fetch -o "$tmp/$rg_name.tar.gz.sha256" "$rg_url.sha256"
+	(cd "$tmp" && sha256_check <"$rg_name.tar.gz.sha256")
+	tar -xzf "$tmp/$rg_name.tar.gz" -C "$tmp"
+	rg_new=$(mktemp "$bin/rg.XXXXXX")
+	cp "$tmp/$rg_name/rg" "$rg_new"
+	chmod +x "$rg_new"
+	mv -f "$rg_new" "$bin/rg"
+	"$bin/rg" --version | head -n 1
 fi
 
 # pnpm, at the version the web client names. Corepack's shim reads packageManager in web/ and bridges/zalo/; the
