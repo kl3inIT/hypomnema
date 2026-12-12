@@ -67,13 +67,14 @@ func entryRateLimitExhausted(
 // exhaustedRateLimitEntries returns the chain entries that exhausted their
 // rate_limited retry budget during the Task's current uninterrupted trailing
 // sequence of rate_limited Dispatches, mapped to each entry's latest
-// settled_at (issue #1827). placeEarlierEntry uses this so a Task that already
-// advanced past a moving-reset entry does not bounce back to it unless a new
-// account was freed since (#1424).
+// settled_at and latest resets_at (issue #1827). placeEarlierEntry uses this so
+// a Task that already advanced past a moving-reset entry does not bounce back
+// to it unless a new account was freed since (#1424) or its rest ended since
+// (#2666).
 func exhaustedRateLimitEntries(
 	ctx context.Context, q *store.Queries, last store.Dispatch, chainLen int,
-) (map[profilestore.RoleEntry]int64, error) {
-	out := map[profilestore.RoleEntry]int64{}
+) (map[profilestore.RoleEntry]exhaustedEntry, error) {
+	out := map[profilestore.RoleEntry]exhaustedEntry{}
 	if !limited(last) {
 		return out, nil
 	}
@@ -99,10 +100,26 @@ func exhaustedRateLimitEntries(
 	for entry, streak := range byEntry {
 		if rateLimitStreakExhausted(streak) {
 			// streak is newest-first, so streak[0] holds the latest settled_at.
-			out[entry] = streak[0].SettledAt.Int64
+			e := exhaustedEntry{settledAt: streak[0].SettledAt.Int64}
+			for _, d := range streak {
+				if d.ResetsAt.Valid {
+					e.resetsAt = max(e.resetsAt, d.ResetsAt.Int64)
+				}
+			}
+			out[entry] = e
 		}
 	}
 	return out, nil
+}
+
+// exhaustedEntry is when an entry's last rate-limited Dispatch settled, and the latest reset its streak was given (0
+// when none was).
+type exhaustedEntry struct{ settledAt, resetsAt int64 }
+
+// restEndedSince reports whether the entry's latest reset came after a moment and has passed: the entry rested past
+// that moment and is free of that rest now, as an account freed after it is (freedSince).
+func (e exhaustedEntry) restEndedSince(at, now int64) bool {
+	return e.resetsAt > at && e.resetsAt <= now
 }
 
 // rateLimitStreakExhausted reports whether a newest-first slice of consecutive
