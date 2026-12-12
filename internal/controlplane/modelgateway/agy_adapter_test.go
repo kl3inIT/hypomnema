@@ -355,6 +355,11 @@ func TestAWorkersAgyTurnIsPricedAsTheGatewaysOwn(t *testing.T) {
 
 	row := rows[1]
 	assert.Equal(t, modelgateway.UsageSourceWorker, row.Source)
+
+	recorded, err := g.svc.ListUsage(t.Context(), 1)
+	require.NoError(t, err)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, modelgateway.RequestTurn, recorded[0].Kind, "a worker's reported turn is a turn (issue #2661)")
 	assert.Equal(t, "antigravity-subscription/gemini-3.8-flash-high", row.Model)
 	assert.Equal(t, "acc_1", row.AccountID)
 	assert.Equal(t, gateway.Tokens, row.Tokens)
