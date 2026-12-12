@@ -215,7 +215,8 @@ func warnWithoutLinger(ctx context.Context, env serviceEnv, stdout io.Writer) {
 // promptToken asks for the node token on the terminal without echoing it. The
 // install script's own input is the script, so the terminal is opened by name.
 func promptToken() (string, error) {
-	missing := errors.New("no node token: set " + TokenEnv + " or run this from a terminal")
+	missing := errors.New("no node token: run this from a terminal, or set it: " + TokenEnv +
+		"=<token> sh, as in `curl -fsSL URL | HYPOMNEMA_NODE_TOKEN=<token> sh`; a token comes from `hypomnema nodes add`")
 
 	name := "/dev/tty"
 	if runtime.GOOS == "windows" {
