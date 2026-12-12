@@ -62,7 +62,17 @@ func ompThinking(g Gateway) string {
 		return ""
 	}
 
-	return "        thinking:\n          mode: effort\n          efforts: [" + strings.Join(efforts, ", ") + "]\n"
+	block := "        thinking:\n          mode: effort\n          efforts: [" + strings.Join(efforts, ", ") + "]\n"
+
+	// A medium launch on a ladder without medium (DeepSeek's and GLM's low, high, max) runs at high rather than omp's
+	// step down to low (owner, 2026-12-12): its clamp follows an effortMap entry to a served tier
+	// (packages/catalog/src/model-thinking.ts clampThinkingLevelForModel), as omp's catalog maps one
+	// (compat/resolve.ts effortAliases, `medium "high"` on a low/high/max ladder).
+	if !slices.Contains(efforts, "medium") && slices.Contains(efforts, "high") {
+		block += "          effortMap: {medium: high}\n"
+	}
+
+	return block
 }
 
 // OmpModel is how omp names the model of OmpModels on its command line and in its /model picker.
