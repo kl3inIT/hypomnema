@@ -24,8 +24,7 @@ Learned from OpenClaw `apps/macos/AGENTS.md`. Read [`../shared/AGENTS.md`](../sh
 - Build: `make macos-node` first (the universal `hypomnema-node` the build copies into `Contents/MacOS`), then
   `xcodebuild build -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS`.
 - Test: the shared package's `swift test` (see `../shared/AGENTS.md`), then the unit tests (`Tests/`: the Node's
-  supervisor with a real child, the Node's menu rows drawn in each state, the main window when its page does not
-  load and after it recovers) and the UI test, both by
+  supervisor with a real child, the Node's menu rows drawn in each state) and the UI test, both by
   `xcodebuild test -project apps/macos/Hypomnema.xcodeproj -scheme Hypomnema -destination platform=macOS`, with
   `TEST_RUNNER_HYPOMNEMA_SERVER`, `TEST_RUNNER_HYPOMNEMA_USERNAME` and `TEST_RUNNER_HYPOMNEMA_PASSWORD` naming the
   server `UITests/stub-server.py` serves (`python3 apps/macos/UITests/stub-server.py 8765 owner stub-password`), and
