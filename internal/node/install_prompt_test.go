@@ -37,7 +37,8 @@ func TestPromptTokenHelper(t *testing.T) {
 func runPromptHelper(t *testing.T, withTTY bool, typed string) string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPromptTokenHelper$") //nolint:gosec // G204: this binary
+	args := []string{"-test.run=^TestPromptTokenHelper$"}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], args...) //nolint:gosec // G204: this test binary
 	cmd.Env = append(os.Environ(), promptHelperEnv+"=1")
 
 	// stdin is a pipe at EOF, as when the script comes from curl.
