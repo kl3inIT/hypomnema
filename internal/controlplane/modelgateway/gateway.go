@@ -232,6 +232,8 @@ type Service struct {
 	free func(ctx context.Context, kind, upstream string) bool
 	// servedName gives the full name a subscription's vendor gives a model (Qoder, issue #1750).
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
+	// servedEfforts gives the effort levels a subscription's vendor's list gives a model (OpenCode, issue #2661).
+	servedEfforts func(ctx context.Context, kind, upstream string) ([]string, bool)
 	// antigravityMode is how an Antigravity provider's turns are served, AntigravityAgy or AntigravityDirect; nil
 	// reports no model as served through agy (issue #2277).
 	antigravityMode func(ctx context.Context, provider string) (string, error)
@@ -560,6 +562,16 @@ func (s *Service) WithServedLimits(
 	served func(ctx context.Context, kind, upstream string) (window, output int64, ok bool),
 ) *Service {
 	s.served = served
+
+	return s
+}
+
+// WithServedEfforts gives the gateway the effort levels a subscription's vendor's list gives each model (OpenCode's
+// capabilities.reasoning.effort, issue #2661), for a worker's launch (WorkerEfforts).
+func (s *Service) WithServedEfforts(
+	efforts func(ctx context.Context, kind, upstream string) ([]string, bool),
+) *Service {
+	s.servedEfforts = efforts
 
 	return s
 }

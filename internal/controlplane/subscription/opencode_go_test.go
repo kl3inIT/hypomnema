@@ -58,6 +58,7 @@ func newGoWorld(t *testing.T) *goWorld {
 			rw.Header().Set("Content-Type", "application/json")
 			_, _ = rw.Write([]byte(`{"object":"list","data":[
 				{"id":"glm-5.3","type":"chat","limit":{"context":1000000,"output":131072},
+				 "capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}},
 				 "api":{"chat-completions":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}},
 				{"id":"minimax-m3","type":"chat","limit":{"context":1000000,"output":131072},
 				 "api":{"messages":{"base_url":"https://opencode.ai/inference/go/anthropic/v1"}}},
@@ -138,7 +139,7 @@ func TestTwoGoKeysAreTwoAccountsThatRotate(t *testing.T) {
 
 // Scenario: a Go key says the models it is served, each with the wire it is
 // served on and its window; Gemini's generate-content is left out (issue
-// #854). The wire is then known for the gateway.
+// #854). The wire is then known for the gateway, and the effort levels (issue #2661).
 func TestAGoKeySaysItsModelsAndTheirWires(t *testing.T) {
 	t.Parallel()
 
@@ -149,7 +150,10 @@ func TestAGoKeySaysItsModelsAndTheirWires(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []subscription.ServedModel{
 		{Name: "beam-free", Remaining: -1, Window: 200000, Output: 32000, Wire: subscription.WireChat, Free: true},
-		{Name: "glm-5.3", Remaining: -1, Window: 1000000, Output: 131072, Wire: subscription.WireChat},
+		{
+			Name: "glm-5.3", Remaining: -1, Window: 1000000, Output: 131072, Wire: subscription.WireChat,
+			Efforts: []string{"low", "high", "max"},
+		},
 		{Name: "gpt-6-luna", Remaining: -1, Window: 1050000, Output: 128000, Wire: subscription.WireResponses},
 		{Name: "hungerg-free", Remaining: -1, Window: 200000, Output: 32000, Wire: subscription.WireChat},
 		{Name: "kimi-k3", Remaining: -1, Window: 262144, Output: 32000, Wire: subscription.WireChat},
@@ -162,6 +166,14 @@ func TestAGoKeySaysItsModelsAndTheirWires(t *testing.T) {
 
 	_, ok = w.subs.ServedWire(t.Context(), subscription.OpenCodeGoRuntime, "gemini-4-argon")
 	assert.False(t, ok)
+
+	// The effort levels its list gives a model are known for a worker's launch too (issue #2661).
+	efforts, ok := w.subs.ServedEfforts(t.Context(), subscription.OpenCodeGoRuntime, "glm-5.3")
+	assert.True(t, ok)
+	assert.Equal(t, []string{"low", "high", "max"}, efforts)
+
+	_, ok = w.subs.ServedEfforts(t.Context(), subscription.OpenCodeGoRuntime, "kimi-k3")
+	assert.False(t, ok, "a model the list gives no efforts")
 
 	names, ok := w.subs.ServedNames(t.Context(), subscription.OpenCodeGoRuntime)
 	assert.True(t, ok)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 )
 
@@ -36,6 +37,64 @@ func requestEffort(raw []byte) string {
 	}
 
 	return ""
+}
+
+// messagesEffort is requestEffort for a Messages body, which without output_config.effort gives its effort by its
+// thinking (issue #2661), as the translator reads it (claude.chatEffort): a budget's level, and high for adaptive
+// thinking, Anthropic's default effort.
+func messagesEffort(raw []byte) string {
+	if effort := requestEffort(raw); effort != "" {
+		return effort
+	}
+
+	var body struct {
+		Thinking struct {
+			Type   string `json:"type"`
+			Budget int    `json:"budget_tokens"`
+		} `json:"thinking"`
+	}
+
+	if json.Unmarshal(raw, &body) != nil {
+		return ""
+	}
+
+	switch body.Thinking.Type {
+	case "enabled":
+		return claude.BudgetLevel(body.Thinking.Budget)
+	case "adaptive":
+		return "high"
+	default:
+		return ""
+	}
+}
+
+// RequestKind is what kind of request a usage row is (issue #2661).
+type RequestKind string
+
+// Request kinds.
+const (
+	// RequestTurn: an agent's turn, a client's request that offers its tools, or a worker's reported turn.
+	RequestTurn RequestKind = "turn"
+	// RequestSide: a client's request that offers no tools, such as a title or a compaction's summary, which omp
+	// sends with no tools and reasoning off (packages/agent/src/compaction/compaction.ts completeSummaryPrompt,
+	// packages/coding-agent/src/session/side-request.ts).
+	RequestSide RequestKind = "side"
+	// RequestInternal: the control plane's own call (Complete).
+	RequestInternal RequestKind = "internal"
+)
+
+// clientRequestKind is a client's request's kind by its body: a turn when it offers tools, the same top-level tools
+// list on chat, Messages and Responses, else a side request.
+func clientRequestKind(raw []byte) RequestKind {
+	var body struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+
+	if json.Unmarshal(raw, &body) == nil && len(body.Tools) > 0 {
+		return RequestTurn
+	}
+
+	return RequestSide
 }
 
 func nullableText(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }

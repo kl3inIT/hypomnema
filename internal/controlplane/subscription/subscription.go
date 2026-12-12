@@ -1122,6 +1122,9 @@ type ServedModel struct {
 	// #1752, as 9router-go's dashboard names a Qoder model, internal/handlers/dashboard/qoder_catalog.go
 	// qoderModelFromEntry); empty when it gives none.
 	DisplayName string
+	// Efforts are the reasoning effort levels the vendor's list gives the model (OpenCode's
+	// capabilities.reasoning.effort, issue #2661); nil when it gives none.
+	Efforts []string
 }
 
 // ModelLister is a Vendor that can say which models it serves an account.

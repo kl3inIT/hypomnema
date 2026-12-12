@@ -424,7 +424,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
 		WithModelKeys(gw.workerKeys.Key).
-		WithModelSizes(gw.workerKeys.Sizes).WithAgyCredentials(gw.subscriptions.AgyCredentials).
+		WithModelSizes(gw.workerKeys.Sizes).WithModelEfforts(gw.workerKeys.Efforts).
+		WithAgyCredentials(gw.subscriptions.AgyCredentials).
 		WithAgentKeys(gw.workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL).
 		WithWorkerUsage(workerUsage{gateway: gw.gateway, providerOf: egressProviderOf(svc)}.Record)

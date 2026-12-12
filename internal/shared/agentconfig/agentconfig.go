@@ -39,6 +39,8 @@ type Gateway struct {
 	API string
 	// Reasoning says the model reasons.
 	Reasoning bool
+	// Efforts are the model's reasoning effort levels as the gateway knows them (issue #2661); nil when unknown.
+	Efforts []string
 	// ContextWindow and MaxOutput are the model's, when known; zero is DefaultContextWindow and DefaultMaxOutput.
 	ContextWindow int64
 	MaxOutput     int64

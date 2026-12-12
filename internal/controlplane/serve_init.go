@@ -173,12 +173,12 @@ func initGateway(
 	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
 	// The subscription providers' models (VendorModels), made here so that adding an account with a key reads its
 	// list at once (issue #1752); its loop starts below.
-	vendor, servedLimits, servedNames, freeWires := gatewayVendorModels(subscriptions, svc, logger, "")
+	vendor, servedLimits, servedNames, free := gatewayVendorModels(subscriptions, svc, logger, "")
 	gateway := modelgateway.New(pool.WriteDB(), platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithReadDB(pool.ReadDB()).WithKeyVault(secrets).
 		WithProviderList(gatewayProviderList(svc)).
-		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions, freeWires)).
-		WithServedName(servedNames).
+		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions, free)).
+		WithServedName(servedNames).WithServedEfforts(gatewayServedEfforts(subscriptions, free)).
 		WithServedFree(gatewayServedFree(subscriptions)).
 		WithAntigravityMode(svc.AntigravityModeOf).
 		WithModelServed(gatewayModelServed(svc, logger))

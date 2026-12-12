@@ -327,6 +327,40 @@ func (s *Service) Resolve(ctx context.Context, m Model) (Resolved, error) {
 	return s.resolve(ctx, m, s.providers, s.antigravityMode)
 }
 
+// WorkerEfforts are the reasoning effort levels a worker's CLI is told its model takes (issue #2661): the model's own
+// (Resolve: set, or models.dev's), else those its first target's vendor list gives (OpenCode's live list, whose
+// metadata OpenCode Go's catalog rows leave to it, prices.Find), else models.dev's OpenCode Go row, as a role's effort
+// is checked against (prices.Efforts, issue #2155); nil when none gives any.
+func (s *Service) WorkerEfforts(ctx context.Context, m Model) ([]string, error) {
+	r, err := s.Resolve(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+
+	if r.Efforts.Value != nil && len(*r.Efforts.Value) > 0 {
+		return *r.Efforts.Value, nil
+	}
+
+	if len(m.Targets) == 0 {
+		return nil, nil
+	}
+
+	kind := s.providerKindFor(ctx, nil, m.Targets[0].Provider, "")
+	upstream := m.Targets[0].UpstreamModel
+
+	if s.servedEfforts != nil {
+		if efforts, ok := s.servedEfforts(ctx, kind, upstream); ok && len(efforts) > 0 {
+			return efforts, nil
+		}
+	}
+
+	if efforts, ok := prices.Efforts(kind, upstream); ok {
+		return efforts, nil
+	}
+
+	return nil, nil
+}
+
 // ResolveAll is Resolve of each model, in their order, reading each provider once for them all (issue #1582): a list
 // of a hundred models names a handful of providers.
 func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, error) {

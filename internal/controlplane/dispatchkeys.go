@@ -87,6 +87,26 @@ func (d dispatchKeys) Sizes(ctx context.Context, model string) (window, output i
 	return window, output, window > 0 || output > 0
 }
 
+// Efforts are a model's reasoning effort levels as the gateway gives them to a worker's CLI (issue #2661,
+// modelgateway WorkerEfforts); nil when it knows none.
+func (d dispatchKeys) Efforts(ctx context.Context, model string) []string {
+	m, err := d.gateway.GetModel(ctx, model)
+	if err != nil {
+		return nil
+	}
+
+	efforts, err := d.gateway.WorkerEfforts(ctx, m)
+	if err != nil {
+		d.logger.WarnContext(ctx, "reading a model's effort levels",
+			slog.String("event", "controlplane.model_efforts_failed"), slog.String("model", model),
+			slog.String("error", err.Error()))
+
+		return nil
+	}
+
+	return efforts
+}
+
 // Loop revokes the keys of Dispatches that settled, whenever orchestration
 // commits and every dispatchKeysEvery, until ctx ends.
 func (d dispatchKeys) Loop(ctx context.Context) {

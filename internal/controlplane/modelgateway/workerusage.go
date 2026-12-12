@@ -64,7 +64,7 @@ func (s *Service) RecordWorkerTurn(ctx context.Context, dispatchID string, t Wor
 	u := Usage{
 		ID: workerUsageID(dispatchID, t.Turn), KeyID: key.ID, KeyName: key.Name, Model: model, Provider: t.Provider,
 		UpstreamModel: t.UpstreamModel, Attempts: 1, Outcome: OutcomeOK, AccountID: t.AccountID,
-		Tokens: agyTokens(t.Usage), Duration: t.Duration, Source: UsageSourceWorker, CreatedAt: at,
+		Tokens: agyTokens(t.Usage), Duration: t.Duration, Source: UsageSourceWorker, Kind: RequestTurn, CreatedAt: at,
 	}
 	s.priceWithKind(ctx, &u, t.ProviderKind)
 	kind := t.ProviderKind

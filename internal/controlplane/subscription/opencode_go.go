@@ -132,6 +132,13 @@ type openCodeModel struct {
 		Context int64 `json:"context"`
 		Output  int64 `json:"output"`
 	} `json:"limit"`
+	// Capabilities.Reasoning.Effort are the effort levels the model takes (issue #2661), as GET /zen/v1/models gives
+	// them on 2026-12-12 (hy4-flash-free: none and high).
+	Capabilities struct {
+		Reasoning struct {
+			Effort []string `json:"effort"`
+		} `json:"reasoning"`
+	} `json:"capabilities"`
 	Cost struct {
 		Text struct {
 			Input struct {
@@ -189,7 +196,7 @@ func (m openCodeModel) served() (ServedModel, bool) {
 
 	return ServedModel{
 		Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: wire, Free: m.free(),
-		DisplayName: m.Name,
+		DisplayName: m.Name, Efforts: m.efforts(),
 	}, true
 }
 
@@ -266,6 +273,15 @@ func (*OpenCodeGo) limitsPlan(status int, current string) (string, bool) {
 // free says a model is priced 0 both in and out ("`0` means free", models.mdx
 // "Fields"; omniroute opencodeFreeTierContract.ts). A model with no price is
 // not taken for free.
+// efforts are the model's effort levels its row gives, nil for none.
+func (m openCodeModel) efforts() []string {
+	if len(m.Capabilities.Reasoning.Effort) == 0 {
+		return nil
+	}
+
+	return m.Capabilities.Reasoning.Effort
+}
+
 func (m openCodeModel) free() bool {
 	in, out := m.Cost.Text.Input.Price, m.Cost.Text.Output.Price
 

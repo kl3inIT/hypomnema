@@ -1025,13 +1025,13 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, first_answer_ms, video_id, video_rev,
                            cooling_code, refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at,
-                           prompt_messages, created_at)
+                           prompt_messages, request_kind, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14, ?15,
         ?16, ?17, ?18, ?19, ?20, ?21,
         ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
         ?30, ?31, ?32, ?33, ?34,
-        ?35, ?36, ?37)
+        ?35, ?36, ?37, ?38)
 `
 
 type InsertGatewayUsageParams struct {
@@ -1071,6 +1071,7 @@ type InsertGatewayUsageParams struct {
 	ThinkingDropped    sql.NullInt64
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
+	RequestKind        string
 	Now                int64
 }
 
@@ -1112,6 +1113,7 @@ func (q *Queries) InsertGatewayUsage(ctx context.Context, arg InsertGatewayUsage
 		arg.ThinkingDropped,
 		arg.PrefixDivergedAt,
 		arg.PromptMessages,
+		arg.RequestKind,
 		arg.Now,
 	)
 	return err
@@ -1121,10 +1123,11 @@ const insertWorkerUsage = `-- name: InsertWorkerUsage :execrows
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           source, effort, created_at)
+                           source, effort, request_kind, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, 0, 1, 'ok', 0,
         ?6, ?7, ?8, ?9, 0, ?10,
-        ?11, '', ?12, 0, ?13, ?14, 'worker', ?15, ?16)
+        ?11, '', ?12, 0, ?13, ?14, 'worker', ?15, 'turn',
+        ?16)
 ON CONFLICT (id) DO NOTHING
 `
 
@@ -1684,7 +1687,7 @@ func (q *Queries) ListGatewaySearchUsage(ctx context.Context, since string) ([]G
 }
 
 const listGatewayUsage = `-- name: ListGatewayUsage :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, u.first_answer_ms, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, u.first_answer_ms, u.request_kind, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?1
 `
 
@@ -1727,6 +1730,7 @@ type ListGatewayUsageRow struct {
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
 	FirstAnswerMs      sql.NullInt64
+	RequestKind        string
 	KeyName            string
 }
 
@@ -1778,6 +1782,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 			&i.PrefixDivergedAt,
 			&i.PromptMessages,
 			&i.FirstAnswerMs,
+			&i.RequestKind,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -2190,7 +2195,7 @@ func (q *Queries) ListUsageByTask(ctx context.Context, arg ListUsageByTaskParams
 }
 
 const listUsageRequests = `-- name: ListUsageRequests :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, u.first_answer_ms, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, u.source, u.effort, u.thinking_dropped, u.prefix_diverged_at, u.prompt_messages, u.first_answer_ms, u.request_kind, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
   AND (
@@ -2271,6 +2276,7 @@ type ListUsageRequestsRow struct {
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
 	FirstAnswerMs      sql.NullInt64
+	RequestKind        string
 	KeyName            string
 }
 
@@ -2334,6 +2340,7 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 			&i.PrefixDivergedAt,
 			&i.PromptMessages,
 			&i.FirstAnswerMs,
+			&i.RequestKind,
 			&i.KeyName,
 		); err != nil {
 			return nil, err

@@ -513,7 +513,7 @@ func chatEffort(in messagesIn) string {
 	if in.Thinking != nil {
 		switch in.Thinking.Type {
 		case "enabled":
-			effort = budgetLevel(in.Thinking.Budget)
+			effort = BudgetLevel(in.Thinking.Budget)
 		case "disabled":
 			effort = "none"
 		case "adaptive":
@@ -531,7 +531,8 @@ func chatEffort(in messagesIn) string {
 	}
 }
 
-func budgetLevel(budget int) string {
+// BudgetLevel is the effort a Messages thinking budget stands for (9router-go thinking.BudgetToLevel).
+func BudgetLevel(budget int) string {
 	switch {
 	case budget <= 0:
 		return "medium"
