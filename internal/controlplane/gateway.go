@@ -341,6 +341,13 @@ type (
 	servedFreeWires interface {
 		ServedWire(ctx context.Context, model string) (wire string, ok bool)
 	}
+	servedEfforts interface {
+		ServedEfforts(ctx context.Context, runtime, model string) (efforts []string, ok bool)
+	}
+	// servedFreeEfforts are the effort levels OpenCode's public list gives each free model (issue #2661).
+	servedFreeEfforts interface {
+		ServedEfforts(ctx context.Context, model string) (efforts []string, ok bool)
+	}
 )
 
 // subscriptionsServed is what the subscriptions say of the models their vendors serve, for the gateway and the
@@ -361,7 +368,7 @@ func gatewayVendorModels(
 	*subscription.VendorModels,
 	func(ctx context.Context, kind, upstream string) (int64, int64, bool),
 	func(ctx context.Context, kind, upstream string) (string, bool),
-	servedFreeWires,
+	*subscription.OpenCodeFree,
 ) {
 	free := subscription.NewOpenCodeFree(freeBase)
 
@@ -417,6 +424,29 @@ func gatewayServedWire(
 			return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
 		default:
 			return "", false
+		}
+	}
+}
+
+// gatewayServedEfforts gives the gateway the effort levels OpenCode Go's model list gives each model, waiting as
+// gatewayServedLimits does, and those OpenCode's public list gives a free model (issue #2661); a nil free knows none.
+func gatewayServedEfforts(
+	subs servedEfforts, free servedFreeEfforts,
+) func(ctx context.Context, kind, upstream string) ([]string, bool) {
+	return func(ctx context.Context, kind, upstream string) ([]string, bool) {
+		switch kind {
+		case profilestore.ProviderOpenCodeFree:
+			if free == nil {
+				return nil, false
+			}
+
+			return free.ServedEfforts(ctx, upstream)
+		case profilestore.ProviderOpenCodeGo:
+			runtime, _ := profilestore.SubscriptionRuntime(kind)
+
+			return subs.ServedEfforts(keyAccounts(listDeadline(ctx)), runtime, upstream)
+		default:
+			return nil, false
 		}
 	}
 }

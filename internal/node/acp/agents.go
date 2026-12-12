@@ -33,6 +33,8 @@ type launch struct {
 	// API is the wire for the model when it is a subscription's (nodeproto.Offer.ModelAPI); empty is chat.
 	API    string
 	Effort string
+	// Efforts are the model's effort levels as the gateway knows them (nodeproto.Offer ModelEfforts); nil when unknown.
+	Efforts []string
 	// ContextWindow and MaxOutput are the model's sizes as the gateway knows them (nodeproto.Offer
 	// ModelContextWindow, ModelMaxOutput); zero is agentconfig's default.
 	ContextWindow, MaxOutput int64
@@ -101,9 +103,10 @@ func prepareOmp(l launch) ([]string, []string, error) {
 	agentDir, sessions := filepath.Join(l.Dir, "agent"), filepath.Join(l.Dir, "sessions")
 
 	// The model's sizes are the gateway's, from the offer (issue #1019); without them omp is given the defaults
-	// (agentconfig.DefaultContextWindow, DefaultMaxOutput). omp reads the key from keyVariable.
+	// (agentconfig.DefaultContextWindow, DefaultMaxOutput). So are its effort levels (issue #2661). omp reads the key
+	// from keyVariable.
 	gw := agentconfig.Gateway{
-		URL: l.URL, Key: keyVariable, Model: l.Model, API: l.API, Reasoning: l.Effort != "",
+		URL: l.URL, Key: keyVariable, Model: l.Model, API: l.API, Reasoning: l.Effort != "", Efforts: l.Efforts,
 		ContextWindow: l.ContextWindow, MaxOutput: l.MaxOutput,
 	}
 	models := agentconfig.OmpModels(gw)

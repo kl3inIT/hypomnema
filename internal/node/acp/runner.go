@@ -159,7 +159,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 
 	args, agentEnv, err := a.prepare(launch{
 		Dir: convDir, URL: strings.TrimRight(rt.URL, "/") + "/v1", Model: o.Model, API: o.ModelAPI, Effort: o.Effort,
-		ContextWindow: o.ModelContextWindow, MaxOutput: o.ModelMaxOutput, Skills: given,
+		Efforts: o.ModelEfforts, ContextWindow: o.ModelContextWindow, MaxOutput: o.ModelMaxOutput, Skills: given,
 		Credentials: o.AgyCredentials, Now: rt.now(),
 	})
 	if err != nil {

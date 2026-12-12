@@ -47,6 +47,8 @@ type Server struct {
 	// modelSizes gives a model's context window and largest output as the
 	// gateway knows them (issue #1019); nil when the control plane wired none.
 	modelSizes func(ctx context.Context, model string) (window, output int64, ok bool)
+	// modelEfforts gives a model's reasoning effort levels as the gateway knows them (issue #2661).
+	modelEfforts func(ctx context.Context, model string) []string
 	// agyCredentials gives an Antigravity account's token pair, for an agy worker (issue #1956); nil when the control
 	// plane wired none.
 	agyCredentials func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error)
@@ -319,6 +321,14 @@ func (s *Server) WithAgentKeys(key func(ctx context.Context, dispatchID string, 
 func (s *Server) WithModelSizes(sizes func(ctx context.Context, model string) (window, output int64, ok bool),
 ) *Server {
 	s.modelSizes = sizes
+
+	return s
+}
+
+// WithModelEfforts sets where an offer's model effort levels come from: the gateway's, for omp's thinking ladder
+// (issue #2661).
+func (s *Server) WithModelEfforts(efforts func(ctx context.Context, model string) []string) *Server {
+	s.modelEfforts = efforts
 
 	return s
 }
@@ -942,6 +952,11 @@ func (c *session) push(ctx context.Context) error {
 			if window, output, ok := c.srv.modelSizes(ctx, o.Model); ok {
 				o.ModelContextWindow, o.ModelMaxOutput = window, output
 			}
+		}
+
+		// And its effort levels, so that omp clamps a launched level against the model's own (issue #2661).
+		if c.srv.modelEfforts != nil && o.AccountRef == profilestore.GatewayAccountRef && o.Model != "" {
+			o.ModelEfforts = c.srv.modelEfforts(ctx, o.Model)
 		}
 
 		// And the worker's key to the agent API: its tools reach the accounts its Run was given with it, and the

@@ -2,6 +2,8 @@ package agentconfig
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // OmpModels is omp's models.yml naming the gateway as the provider ProviderID with one model (omp docs/models.md):
@@ -30,8 +32,37 @@ func OmpModels(g Gateway) string {
         reasoning: %t
         contextWindow: %d
         maxTokens: %d
-`, ProviderID, quoteYAML(base), quoteYAML(g.Key), api, quoteYAML(g.Model), quoteYAML(g.Model), g.Reasoning,
-		g.window(), g.output())
+%s`, ProviderID, quoteYAML(base), quoteYAML(g.Key), api, quoteYAML(g.Model), quoteYAML(g.Model), g.Reasoning,
+		g.window(), g.output(), ompThinking(g))
+}
+
+// ompEfforts are omp's effort levels, in its order (omp docs/models.md, "Reasoning / thinking").
+var ompEfforts = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// ompThinking is the model's thinking block (issue #2661): its effort levels as the gateway knows them, which omp
+// takes as the model's ladder over the one it would guess from the model's id (omp docs/models.md: a custom model's
+// `thinking` with `mode` and `efforts`; packages/catalog/src/compat/resolve.ts resolveThinkingPolicy, where an
+// explicit vocabulary is authoritative). A level omp has no name for (none) is left out. Empty for a model that does
+// not reason, one whose levels are not known, and one on Messages: omp reads a Claude model's mode, adaptive or budget,
+// from its generation (resolve.ts defaultThinkingMode), which one declared mode would override.
+func ompThinking(g Gateway) string {
+	if !g.Reasoning || g.API == WireMessages {
+		return ""
+	}
+
+	var efforts []string
+
+	for _, e := range ompEfforts {
+		if slices.Contains(g.Efforts, e) {
+			efforts = append(efforts, e)
+		}
+	}
+
+	if len(efforts) == 0 {
+		return ""
+	}
+
+	return "        thinking:\n          mode: effort\n          efforts: [" + strings.Join(efforts, ", ") + "]\n"
 }
 
 // OmpModel is how omp names the model of OmpModels on its command line and in its /model picker.

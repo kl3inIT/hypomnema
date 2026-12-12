@@ -1028,6 +1028,9 @@ type Offer struct {
 	// size it guesses. Zero when unknown.
 	ModelContextWindow int64 `json:"model_context_window,omitempty"`
 	ModelMaxOutput     int64 `json:"model_max_output,omitempty"`
+	// ModelEfforts are the gateway's reasoning effort levels of the offer's model, when it knows them (issue #2661):
+	// omp is told them as the model's thinking ladder. Nil when unknown.
+	ModelEfforts []string `json:"model_efforts,omitempty"`
 	// AgyCredentials is the token pair of the Antigravity account an agy worker runs under (AccountRef), for the
 	// Dispatch's runtime agy only (issue #1956): agy signs in with it from the node itself, with no gateway between.
 	// The node writes it into the Conversation's own home for agy, which refreshes it there for the worker's life; the

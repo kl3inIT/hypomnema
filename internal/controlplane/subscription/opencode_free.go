@@ -3,6 +3,7 @@ package subscription
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -31,6 +32,8 @@ type OpenCodeFree struct {
 	names map[string]string
 	// wires are the wire the latest list read gives each free model it serves (issue #2580).
 	wires map[string]string
+	// efforts are the effort levels the latest list read gives each free model it gives any (issue #2661).
+	efforts map[string][]string
 }
 
 // NewOpenCodeFree returns the reader of OpenCode's free models; base is OpenCode's origin, empty for opencode.ai.
@@ -61,6 +64,7 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 	limits := map[string][2]int64{}
 	names := map[string]string{}
 	wires := map[string]string{}
+	efforts := map[string][]string{}
 
 	for _, m := range answer.Data {
 		wire, ok := freeWire(m)
@@ -70,8 +74,12 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 
 		models = append(models, ServedModel{
 			Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: wire, Free: true,
-			DisplayName: m.Name,
+			DisplayName: m.Name, Efforts: m.efforts(),
 		})
+
+		if e := m.efforts(); e != nil {
+			efforts[m.ID] = e
+		}
 
 		if m.Limit.Context > 0 || m.Limit.Output > 0 {
 			limits[m.ID] = [2]int64{m.Limit.Context, m.Limit.Output}
@@ -88,6 +96,7 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 	f.limits = limits
 	f.names = names
 	f.wires = wires
+	f.efforts = efforts
 	f.mu.Unlock()
 
 	return sortedModels(models), nil
@@ -124,6 +133,17 @@ func (f *OpenCodeFree) ServedWire(_ context.Context, model string) (wire string,
 	wire, ok = f.wires[model]
 
 	return wire, ok
+}
+
+// ServedEfforts are the effort levels the latest list read gives a free model (issue #2661); ok is false when it gave
+// none, or no list was read yet.
+func (f *OpenCodeFree) ServedEfforts(_ context.Context, model string) (efforts []string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	efforts, ok = f.efforts[model]
+
+	return slices.Clone(efforts), ok
 }
 
 // freeWire is the wire the relay serves a model of the list on, or ok false for a model it does not serve: a chat
