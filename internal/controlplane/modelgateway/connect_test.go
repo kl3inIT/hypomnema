@@ -228,7 +228,7 @@ func TestTheModelListHasDisplayNamesAndALimit(t *testing.T) {
 	assert.Equal(t, []string{"anthropic", "openai"}, opus.EndpointTypes)
 	assert.Equal(t, []string{"openai"}, sol.EndpointTypes)
 	require.NotNil(t, sol.ContextLength)
-	assert.Equal(t, modelgateway.MaxContextWindow, *sol.ContextLength)
+	assert.Equal(t, int64(500_000), *sol.ContextLength, "/v1/models gives the real window (issue #2657)")
 	require.NotNil(t, sol.Reasoning)
 	assert.True(t, *sol.Reasoning)
 	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, sol.Levels)

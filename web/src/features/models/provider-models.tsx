@@ -218,6 +218,15 @@ function ModelRowItem({
                       Context not known, set it
                     </Badge>
                   )}
+                  {a.context_window.value !== undefined &&
+                    a.context_window.value > BOT_CONTEXT_WINDOW && (
+                      <span
+                        className="text-2xs text-muted-foreground"
+                        title="A Bot or Worker compacts at this window (issue #1930)"
+                      >
+                        Bots and workers: {shortTokens(BOT_CONTEXT_WINDOW)}
+                      </span>
+                    )}
                   {a.max_output.value !== undefined && (
                     <Fact icon={Type} source={a.max_output.source}>
                       {`${shortTokens(a.max_output.value)} out`}
@@ -264,6 +273,9 @@ function ModelRowItem({
     </div>
   )
 }
+
+// BOT_CONTEXT_WINDOW is the most a Bot's or Worker's client is told a model's window is (issue #1930, #2657).
+const BOT_CONTEXT_WINDOW = 400_000
 
 const sourceNames: Record<GatewayModelSource, string> = {
   set: "Set on this model",

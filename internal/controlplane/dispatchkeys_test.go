@@ -55,7 +55,7 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	require.NoError(t, err)
 	_, err = gateway.ApplyModel(ctx, "name: gpt-sol\ntargets: [{provider: codex-subscription, model: gpt-6.1-sol}]\n")
 	require.NoError(t, err)
-	window, output := int64(400_000), int64(64_000)
+	window, output := int64(1_000_000), int64(64_000)
 	_, err = gateway.SetAttributes(ctx, "gpt-sol", modelgateway.Attributes{ContextWindow: &window, MaxOutput: &output})
 	require.NoError(t, err)
 	_, _, err = svc.Profiles().ApplyProfile(ctx, "",
@@ -134,7 +134,8 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	assert.Equal(t, profilestore.GatewayAccountRef, through.AccountRef)
 	assert.Equal(t, "codex", through.Runtime)
 	require.NotEmpty(t, through.ModelKey)
-	assert.Equal(t, window, through.ModelContextWindow, "the gateway's window goes with the offer (issue #1019)")
+	assert.Equal(t, modelgateway.BotContextWindow(window), through.ModelContextWindow,
+		"the window capped for a Worker goes with the offer (issue #1019, #2657)")
 	assert.Equal(t, output, through.ModelMaxOutput)
 
 	key, err := gateway.Authenticate(ctx, through.ModelKey)

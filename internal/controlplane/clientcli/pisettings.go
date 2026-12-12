@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
@@ -84,12 +85,15 @@ func piSettingsOf(models piModelsFile) piSettingsFile {
 				continue
 			}
 
+			// Compaction is set from the window a Bot's client is given, which is capped (issue #1930, #2657).
+			window := modelgateway.BotContextWindow(m.ContextWindow)
+
 			if settings.Compaction.ModelOverrides == nil {
 				settings.Compaction.ModelOverrides = map[string]piCompactionOverride{}
 			}
 
 			settings.Compaction.ModelOverrides[provider+"/"+m.ID] = piCompactionOverride{
-				ReserveTokens: orchestration.CompactReserve(m.ContextWindow),
+				ReserveTokens: orchestration.CompactReserve(window),
 			}
 		}
 	}

@@ -2014,6 +2014,15 @@ test("every model the gateway serves is listed once, inside its provider", async
   await expect(opus).toContainText("200K context")
   // A subscription's own model has no Edit: its attributes are its provider's.
   await expect(opus.getByRole("button", { name: /^Edit/ })).toHaveCount(0)
+
+  // The gateway reports a model's real window; a window over the Bot and Worker cap says what a Bot gets
+  // (issue #2657).
+  const sonnet = claude.getByLabel("Model claude-sonnet-5-5", { exact: true })
+  await expect(sonnet).toContainText("1M context")
+  await expect(sonnet.getByText("Bots and workers: 400K")).toBeVisible()
+  await sonnet.scrollIntoViewIfNeeded()
+  expect(await fits(page)).toBe(true)
+  await shot(page, "models-window-note")
 })
 
 // Scenario (issue #1401): the owner hides Claude Haiku. It stays in Claude's list, dimmed, and after the page is

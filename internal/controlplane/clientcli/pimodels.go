@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
@@ -156,11 +157,22 @@ func piModels(ctx context.Context, e *env, _ *flag.FlagSet) error {
 	return nil
 }
 
-// piModelOf is a model as pi is given it: each attribute the gateway knows.
+// piModelOf is a model as pi is given it: each attribute the gateway knows, its window capped for a Bot or Worker
+// (issue #1930, #2657).
 func piModelOf(name string, a openapi.GatewayModelAttributes) piModel {
+	window := val(a.ContextWindow.Value)
+	if window > 0 {
+		window = modelgateway.BotContextWindow(window)
+	}
+
+	output := val(a.MaxOutput.Value)
+	if output > window && window > 0 {
+		output = window
+	}
+
 	m := piModel{
 		ID: name, Name: name + " (gateway)", Reasoning: a.Reasoning.Value != nil && *a.Reasoning.Value,
-		ContextWindow: val(a.ContextWindow.Value), MaxTokens: val(a.MaxOutput.Value),
+		ContextWindow: window, MaxTokens: output,
 	}
 
 	for _, in := range val(a.Input.Value) {
