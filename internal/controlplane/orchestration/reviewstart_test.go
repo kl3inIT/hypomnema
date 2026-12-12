@@ -157,6 +157,28 @@ func TestAGreenHeadOfANarrowTasksPullRequestGetsOneReviewerTask(t *testing.T) {
 	assert.NotEmpty(t, waiting.WaitingReason, "the Run shows why it waits")
 }
 
+func TestReviewUsesThePullRequestsTargetBranch(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	author := w.tasks(NewTask{
+		Ref: "stacked", Profile: "implementer", Kind: "narrow", Spec: "Fix the retry.",
+		StartFrom: "release/1",
+	})[0]
+	_, c := w.start(author.ID)
+	require.NoError(t, w.finish(c, withPR(success("Opened the pull request."), startedPR)))
+
+	w.pr = green(firstHead, "")
+	w.pr.Base = "release/2"
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+	assert.Equal(t, "release/2", reviews[0].PRBase, "the host's target can differ from the author's original base")
+	assert.Empty(t, reviews[0].StartFrom, "the reviewer's worktree still starts from the Run's base")
+}
+
 // Scenario (issue #1801): a quick Task's pull request needs green CI and no worker review: it gets none.
 func TestAQuickTasksGreenPullRequestGetsNoReviewer(t *testing.T) {
 	t.Parallel()
@@ -1017,7 +1039,7 @@ func TestAGreenGitLabMergeRequestGetsOneReviewerTask(t *testing.T) {
 	pipelineStatus := "running"
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		body := `{"state":"opened","has_conflicts":false,"sha":"` + firstHead + `","source_branch":"hyp/` +
-			author.ID + `","head_pipeline":{"status":"` + pipelineStatus + `"}}`
+			author.ID + `","target_branch":"release/2","head_pipeline":{"status":"` + pipelineStatus + `"}}`
 
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -1041,6 +1063,7 @@ func TestAGreenGitLabMergeRequestGetsOneReviewerTask(t *testing.T) {
 
 	reviews := w.reviews()
 	require.Len(t, reviews, 1, "one reviewer Task once head_pipeline succeeds")
+	assert.Equal(t, "release/2", reviews[0].PRBase)
 	assert.Equal(t, "narrow", reviews[0].Kind)
 	assert.True(t, strings.HasPrefix(reviews[0].Spec, "Review pull request: "+glMR+"\nHead: "+firstHead+"\n"),
 		reviews[0].Spec)
