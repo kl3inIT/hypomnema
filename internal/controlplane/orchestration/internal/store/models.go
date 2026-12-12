@@ -801,6 +801,7 @@ type GatewayUsage struct {
 	PrefixDivergedAt   sql.NullInt64
 	PromptMessages     sql.NullInt64
 	FirstAnswerMs      sql.NullInt64
+	RequestKind        string
 }
 
 type GatewayUsageDaily struct {

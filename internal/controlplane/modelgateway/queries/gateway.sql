@@ -146,13 +146,13 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, first_answer_ms, video_id, video_rev,
                            cooling_code, refusal, moved_on_reason, effort, thinking_dropped, prefix_diverged_at,
-                           prompt_messages, created_at)
+                           prompt_messages, request_kind, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
         @audio_ms, @characters, @web_searches, @images, @ttft_ms, @first_answer_ms, @video_id, @video_rev,
         @cooling_code, @refusal, @moved_on_reason, sqlc.narg('effort'), sqlc.narg('thinking_dropped'),
-        sqlc.narg('prefix_diverged_at'), sqlc.narg('prompt_messages'), @now);
+        sqlc.narg('prefix_diverged_at'), sqlc.narg('prompt_messages'), @request_kind, @now);
 
 -- name: InsertWorkerUsage :execrows
 -- A turn of a worker that called its model from its node (issue #2118), under an id its Dispatch and turn make, so a
@@ -160,10 +160,11 @@ VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @o
 INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, attempts, outcome, status,
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
-                           source, effort, created_at)
+                           source, effort, request_kind, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, 0, 1, 'ok', 0,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, 0, @duration_ms,
-        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', sqlc.narg('effort'), @created_at)
+        @account_id, '', @cache_write_tokens, 0, @cost_micros, @priced_model, 'worker', sqlc.narg('effort'), 'turn',
+        @created_at)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: AddGatewayUsageDaily :exec

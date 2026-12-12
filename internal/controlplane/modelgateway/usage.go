@@ -132,6 +132,9 @@ type Usage struct {
 	// shared prefix was identical. PromptMessages is the number of messages in that request.
 	PrefixDivergedAt *int64
 	PromptMessages   *int64
+	// Kind tells an agent's turn from a side request and the control plane's own call (issue #2661); empty for a
+	// request that is not a model's turn (speech, an image, a search).
+	Kind RequestKind
 	// Source says who reported the row (issue #2118): UsageSourceGateway for a request the gateway served, UsageSourceWorker for
 	// a turn of a worker that called its model from its node.
 	Source UsageSource
@@ -243,6 +246,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
 			Effort: nullableText(u.Effort), ThinkingDropped: nullable(u.Tokens.ThinkingDropped),
 			PrefixDivergedAt: nullable(u.PrefixDivergedAt), PromptMessages: nullable(u.PromptMessages),
+			RequestKind: string(u.Kind),
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -463,6 +467,7 @@ func usageOf(r store.ListGatewayUsageRow, kind string) Usage {
 		PrefixDivergedAt: fromNullable(r.PrefixDivergedAt),
 		PromptMessages:   fromNullable(r.PromptMessages),
 		Source:           UsageSource(r.Source),
+		Kind:             RequestKind(r.RequestKind),
 		CreatedAt:        time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }
