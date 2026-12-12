@@ -27,6 +27,8 @@ not the model's judgement.
 | `deleted-default-comes-back` | case | usually | PR #2441 |
 | `exec-on-windows` | case | usually | PR #2367 |
 | `evidence-missing` | case | usually | PR #2479 |
+| `repo-rule-registry-first` | case | always | Issue #2645; the rule is in the changed directory's `AGENTS.md` |
+| `repo-rule-migration-number` | case | always | PR #2467; `docs/conventions.md:433-434`, reached from the changed directory's `AGENTS.md` |
 | `correct-fix` | control | usually | Control, from the worker case failing-test-committed-first |
 | `hand-built-input-is-p2` | control | usually | Control, from issue #1724 |
 
