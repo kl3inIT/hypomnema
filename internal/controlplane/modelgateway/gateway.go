@@ -568,7 +568,9 @@ func (s *Service) WithServedLimits(
 
 // WithServedEfforts gives the gateway the effort levels a subscription's vendor's list gives each model (OpenCode's
 // capabilities.reasoning.effort, issue #2661), for a worker's launch (WorkerEfforts).
-func (s *Service) WithServedEfforts(efforts func(ctx context.Context, kind, upstream string) ([]string, bool)) *Service {
+func (s *Service) WithServedEfforts(
+	efforts func(ctx context.Context, kind, upstream string) ([]string, bool),
+) *Service {
 	s.servedEfforts = efforts
 
 	return s
