@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
 )
 
@@ -36,6 +37,35 @@ func requestEffort(raw []byte) string {
 	}
 
 	return ""
+}
+
+// messagesEffort is requestEffort for a Messages body, which without output_config.effort gives its effort by its
+// thinking (issue #2661), as the translator reads it (claude.chatEffort): a budget's level, and high for adaptive
+// thinking, Anthropic's default effort.
+func messagesEffort(raw []byte) string {
+	if effort := requestEffort(raw); effort != "" {
+		return effort
+	}
+
+	var body struct {
+		Thinking struct {
+			Type   string `json:"type"`
+			Budget int    `json:"budget_tokens"`
+		} `json:"thinking"`
+	}
+
+	if json.Unmarshal(raw, &body) != nil {
+		return ""
+	}
+
+	switch body.Thinking.Type {
+	case "enabled":
+		return claude.BudgetLevel(body.Thinking.Budget)
+	case "adaptive":
+		return "high"
+	default:
+		return ""
+	}
 }
 
 func nullableText(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
