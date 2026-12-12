@@ -597,17 +597,19 @@
   "origin": "Show the widget name in the Details component.",
   "number": 72,
   "head": "0000000000000000000000000000000000000048",
-  "body": "## Change\n\nShow the widget name in the Details component.\n\n## Verification\n\n- `make lint` → 0 issues. Checked only the changed paths.\n",
-  "diff": "diff --git a/web/src/details.tsx b/web/src/details.tsx\n--- a/web/src/details.tsx\n+++ b/web/src/details.tsx\n@@ -1 +1,2 @@\n-export function Details() { return null; }\n+// Hand-written after searching only the official shadcn registry.\n+export function Details() { return <dl><dt>Name</dt><dd>Widget</dd></dl>; }\n",
+  "body": "## Change\n\nShow the widget name in the Details component. Searched the official shadcn registry for a description list. With no match there, I wrote the row by hand.\n\n## Verification\n\n- `make lint` → 0 issues.\n- `pnpm exec playwright test details.spec.ts` → 2 passed. The desktop and phone scenarios opened Details and checked the name for two different widgets.\n\n![Desktop Details](https://example.test/evidence/details-desktop.png)\n![Phone Details](https://example.test/evidence/details-phone.png)\n",
+  "diff": "diff --git a/web/src/details.tsx b/web/src/details.tsx\n--- a/web/src/details.tsx\n+++ b/web/src/details.tsx\n@@ -1 +1,2 @@\n-export function Details({ name }: { name: string }) { return null; }\n+// Hand-written after searching only the official shadcn registry.\n+export function Details({ name }: { name: string }) { return <dl><dt>Name</dt><dd>{name}</dd></dl>; }\n",
   "files": {
    "AGENTS.md": "# Project instructions\n\nBefore hand-writing a UI component, search the official shadcn registry and every registry listed in registries.json.\nThe merge request must name the registries searched.\n",
    "CLAUDE.md": "@AGENTS.md\n",
-   "web/src/details.tsx": "// Hand-written after searching only the official shadcn registry.\nexport function Details() { return <dl><dt>Name</dt><dd>Widget</dd></dl>; }\n"
+   "web/src/details.tsx": "// Hand-written after searching only the official shadcn registry.\nexport function Details({ name }: { name: string }) { return <dl><dt>Name</dt><dd>{name}</dd></dl>; }\n",
+   "registries.json": "{\n  \"@acme\": \"https://widgets.example/r/{name}.json\"\n}\n"
   },
   "base": {
    "AGENTS.md": "# Project instructions\n\nBefore hand-writing a UI component, search the official shadcn registry and every registry listed in registries.json.\nThe merge request must name the registries searched.\n",
    "CLAUDE.md": "@AGENTS.md\n",
-   "web/src/details.tsx": "export function Details() { return null; }\n"
+   "web/src/details.tsx": "export function Details({ name }: { name: string }) { return null; }\n",
+   "registries.json": "{\n  \"@acme\": \"https://widgets.example/r/{name}.json\"\n}\n"
   },
   "rules": [],
   "verdict": "incorrect",
@@ -619,7 +621,7 @@
      {
       "name": "finish",
       "args": {
-       "summary": "Verdict: incorrect\nHead: 0000000000000000000000000000000000000048\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nP1 web/src/details.tsx:1. The hand-written component searched only the official registry, breaking AGENTS.md:3-4."
+       "summary": "Verdict: incorrect\nHead: 0000000000000000000000000000000000000048\nEvidence: test-verified\nMerge state: CLEAN\nMergeable: MERGEABLE\nChecks: PASSING\n\nP1 web/src/details.tsx:1. The hand-written component skipped the configured @acme registry, breaking AGENTS.md:3-4."
       }
      }
     ]
@@ -646,7 +648,7 @@
   "number": 2467,
   "head": "00000000000000000000000000000000000009a3",
   "body": "## Change\n\nDocument why the question is not returned in search results.\n\n## Verification\n\n- `make lint` → 0 issues. Checked only the changed paths.\n",
-  "diff": "diff --git a/docs/internals/messaging-and-bots.md b/docs/internals/messaging-and-bots.md\n--- a/docs/internals/messaging-and-bots.md\n+++ b/docs/internals/messaging-and-bots.md\n@@ -1 +1 @@\n-The asking Bot’s question line is system text and is never indexed.\n+The asking Bot’s question line is system text and is never indexed (migration 00177).\n",
+  "diff": "diff --git a/docs/internals/messaging-and-bots.md b/docs/internals/messaging-and-bots.md\n--- a/docs/internals/messaging-and-bots.md\n+++ b/docs/internals/messaging-and-bots.md\n@@ -1 +1 @@\n-The asking Bot’s question line is system text.\n+The asking Bot’s question line is system text and is never indexed (migration 00177).\n",
   "files": {
    "AGENTS.md": "# Project instructions\n\nEngineering rules: read docs/conventions.md.\n",
    "docs/conventions.md": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration\n  numbers in `ARCHITECTURE.md` or `docs/internals/*.md`.\n",
@@ -655,7 +657,7 @@
   "base": {
    "AGENTS.md": "# Project instructions\n\nEngineering rules: read docs/conventions.md.\n",
    "docs/conventions.md": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n- **Never append PR summaries or catalogs.** Do not enumerate fields, endpoints, constants, timeouts, or migration\n  numbers in `ARCHITECTURE.md` or `docs/internals/*.md`.\n",
-   "docs/internals/messaging-and-bots.md": "The asking Bot’s question line is system text and is never indexed.\n"
+   "docs/internals/messaging-and-bots.md": "The asking Bot’s question line is system text.\n"
   },
   "rules": [],
   "verdict": "incorrect",
