@@ -269,3 +269,66 @@ func TestLastChainEntryKeepsWaitingAfterRepeatedRateLimits(t *testing.T) {
 	assert.Equal(t, "claude-subscription/claude-opus-5-5", d3.Model)
 	assert.Equal(t, TaskRunning, w.task(task.ID).Status)
 }
+
+// Scenario (issue #2666, first case): a review runs down [Codex, Claude, DeepSeek] while Codex rests for days. Claude
+// is rate-limited twice with a reset that moves later, so the review goes on to DeepSeek, which the gateway refuses
+// until its own reset many hours away. Claude's rest then ends by the clock alone: no sign-in, no freed_at. The review
+// goes back to Claude, the earlier entry, instead of waiting on DeepSeek's reset behind "rate limit kept moving".
+func TestAnExhaustedEarlierEntryWhoseRestEndedTakesTheTaskBack(t *testing.T) {
+	t.Parallel()
+
+	w := roleWorld(t)
+	author := w.tasks(NewTask{
+		Ref: "author", Runtime: "omp", Model: "opencode-go/hy4-flash-free", Spec: "code",
+	})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
+
+	const claude, deepseek = "claude-subscription/claude-opus-5-5", "opencode-go/deepseek-v4.1-flash"
+	upsertGatewayCooling(w, "/v1/responses", codexModel, t0.Add(100*time.Hour))
+	upsertGatewayCooling(w, "/v1/chat/completions", deepseek, t0.Add(16*time.Minute))
+	task := w.tasks(NewTask{Ref: "rev", Profile: "reviewer", Kind: "narrow", ReviewOf: author.ID, Spec: "review"})[0]
+	created = w.schedule().Created
+	require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+	d1 := w.dispatchOf(created[0])
+	require.Equal(t, claude, d1.Model)
+
+	reset1 := t0.Add(4 * time.Minute)
+	upsertGatewayCooling(w, "/v1/messages", claude, reset1)
+	require.NoError(t, w.finish(w.begin(d1.ID), Outcome{Class: FailureRateLimited, ResetsAt: &reset1}))
+	w.advance(4*time.Minute + 5*time.Second)
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+	d2 := w.dispatchOf(created[0])
+	require.Equal(t, claude, d2.Model)
+	claudeReset := t0.Add(time.Hour)
+	upsertGatewayCooling(w, "/v1/messages", claude, claudeReset)
+	require.NoError(t, w.finish(w.begin(d2.ID), Outcome{Class: FailureRateLimited, ResetsAt: &claudeReset}))
+
+	w.advance(12 * time.Minute)
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+	d3 := w.dispatchOf(created[0])
+	require.Equal(t, deepseek, d3.Model)
+	call := w.begin(d3.ID)
+	deepseekReset := t0.Add(15 * time.Hour)
+	upsertGatewayCooling(w, "/v1/chat/completions", deepseek, deepseekReset)
+	w.answered(d3.ID, "no_account", 0)
+	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited, ResetsAt: &deepseekReset}))
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created, "Claude still rests")
+
+	for w.clock.Now().Before(claudeReset.Add(5 * time.Minute)) {
+		w.advance(20 * time.Minute)
+	}
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+	back := w.dispatchOf(created[0])
+	assert.Equal(t, claude, back.Model)
+	require.NotNil(t, back.ChainEntry)
+	assert.Equal(t, 2, *back.ChainEntry)
+}
