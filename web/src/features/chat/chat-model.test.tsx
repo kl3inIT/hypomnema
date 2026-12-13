@@ -52,7 +52,9 @@ const models: Model[] = [
     hidden: false,
   },
   { provider: "opencode-free", name: "muse-ember-1.1-free", kind: "opencode_free", hidden: false },
-  { provider: "openrouter", name: "router-only", kind: "openrouter", hidden: false },
+  { provider: "openrouter", name: "router-chat", kind: "openrouter", hidden: false },
+  { provider: "custom-anth", name: "claude-proxy", kind: "anthropic_compatible", hidden: false },
+  { provider: "other", name: "unsupported-model", kind: "unknown_kind", hidden: false },
 ]
 
 describe("a chat's model and effort (issue #369)", () => {
@@ -103,6 +105,8 @@ describe("a chat's model and effort (issue #369)", () => {
       "plain-mini",
       "claude-opus-5-5",
       "muse-ember-1.1-free",
+      "router-chat",
+      "claude-proxy",
     ])
   })
 })

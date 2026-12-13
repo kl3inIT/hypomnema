@@ -19,6 +19,7 @@ const piKinds = [
   "google_ai_ultra_subscription",
   "opencode_go",
   "opencode_free",
+  "openrouter",
   "qoder",
   "model_gateway",
   "openai_compatible",

@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { registerServiceWorker } from "@/features/notifications/push"
+import { cleanupLegacyStorage } from "@/lib/cleanup-legacy-storage"
 import { registerStaleChunkReload } from "@/lib/stale-chunk-reload"
 import { router } from "@/router"
 
@@ -22,6 +23,7 @@ if (!root) {
   throw new Error("the #root element is missing")
 }
 
+cleanupLegacyStorage()
 registerStaleChunkReload()
 
 // The service worker shows Web Push notifications (issue #1047); it handles no fetch and caches nothing. A click on one

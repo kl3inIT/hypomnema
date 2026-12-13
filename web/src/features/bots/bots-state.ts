@@ -232,6 +232,7 @@ export function gatewayModels(models: Model[]) {
       model.kind.endsWith("_subscription") ||
       model.kind === "opencode_go" ||
       model.kind === "opencode_free" ||
+      model.kind === "openrouter" ||
       model.kind === "qoder",
   )
 }
