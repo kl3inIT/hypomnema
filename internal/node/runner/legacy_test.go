@@ -118,13 +118,21 @@ func TestACorruptIdentityNeverProvesALegacyStop(t *testing.T) {
 	assert.DirExists(t, filepath.Join(c.dir, "tmp"))
 }
 
-// Scenario (issue #2577): the named scope gone, as systemd removes it with
-// its last process, proves as much as an empty one.
-func TestALegacyRunDirectoryWithAGoneScopeIsProvenStopped(t *testing.T) {
+// Scenario (issue #2577, review of PR #2696): every worker from before
+// shim.identity (2026-11-19) ran before Dispatch scopes existed (2026-11-28,
+// b33ddf892), outside any scope, and the old shim wrote exit.json once its
+// direct child ended, while children of that worker could live on in the
+// worktree. A scope that was never made reads as gone, so a gone named scope
+// proves nothing: the directory is kept.
+func TestALegacyRunDirectoryWithAGoneScopeIsKept(t *testing.T) {
 	t.Parallel()
 
 	c := newLegacyCase(t, false)
 	require.NoError(t, os.RemoveAll(c.scope))
 
-	assert.True(t, c.sup.Stopped(c.id, false))
+	assert.False(t, c.sup.Stopped(c.id, false))
+	err := c.sup.CheckStopped(c.id, false)
+	require.ErrorIs(t, err, diskguard.ErrStopUnproven)
+	require.ErrorIs(t, c.sup.CleanTemp(t.Context(), c.id), diskguard.ErrStopUnproven)
+	assert.DirExists(t, filepath.Join(c.dir, "tmp"))
 }
