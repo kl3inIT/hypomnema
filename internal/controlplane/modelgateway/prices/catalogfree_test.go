@@ -33,6 +33,8 @@ func TestACatalogRowSaysItsModelIsFreeByItsRules(t *testing.T) {
 		{"zero numbers", `{"id":"v/m","pricing":{"prompt":0,"completion":0}}`, true},
 		{"a ratio is no price", `{"id":"v/m","pricing":{"prompt":"0","completion":"0","discount":0.5}}`, true},
 		{"a per-request price", `{"id":"v/m","pricing":{"prompt":"0","completion":"0","request":"0.002"}}`, false},
+		{"a positive price deeper than read", `{"id":"v/m","pricing":{"prompt":"0","completion":"0",` +
+			`"tiers":[{"web":{"search":{"request":"0.01"}}}]}}`, false},
 		{"a paid completion", `{"id":"v/m","pricing":{"prompt":"0","completion":"0.000002"}}`, false},
 		{"no completion price", `{"id":"v/m","pricing":{"prompt":"0"}}`, false},
 		{"no pricing", `{"id":"v/m"}`, false},

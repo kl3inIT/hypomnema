@@ -190,6 +190,41 @@ func TestAPaidOpenRouterModelIsRefusedWhileFreeModelsOnlyIsOn(t *testing.T) {
 	assert.Equal(t, 1, got.calls())
 }
 
+// Scenario (review of PR #2686): a request for a free model names a paid one among OpenRouter's fallback models
+// (the request's models field, openrouter.ai/docs/guides/routing/model-fallbacks), which OpenRouter would bill when
+// it falls back. While the provider serves free models only it is refused before OpenRouter is asked; free fallbacks
+// pass on, and with the option off so does the paid one.
+func TestAPaidOpenRouterFallbackModelIsRefusedWhileFreeModelsOnlyIsOn(t *testing.T) {
+	t.Parallel()
+
+	srv, got := openRouterProvider(t, plain(http.StatusOK,
+		`{"id":"gen-1","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`))
+	g, orch := newOpenRouterGatewayOf(t, srv, &accounts{}, map[string]bool{
+		"meta/muse-ember-1.1:free": true, "vendor/other:free": true, "vendor/paid": false,
+	})
+
+	const askWithPaidFallback = `{"model":"openrouter/meta/muse-ember-1.1:free",` +
+		`"models":["vendor/other:free","vendor/paid"],"messages":[{"role":"user","content":"hi"}]}`
+
+	status, _, body := g.call(t, g.key, askWithPaidFallback)
+	assert.Equal(t, http.StatusNotFound, status, body)
+	assert.Contains(t, body, `"code":"model_not_served"`)
+	assert.Zero(t, got.calls(), "OpenRouter is not asked")
+
+	status, _, body = g.call(t, g.key, `{"model":"openrouter/meta/muse-ember-1.1:free",`+
+		`"models":["vendor/other:free"],"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+	_, sent := got.last(t)
+	assert.Contains(t, sent, `"models":["vendor/other:free"]`)
+
+	_, err := orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
+	require.NoError(t, err)
+
+	status, _, body = g.call(t, g.key, askWithPaidFallback)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 2, got.calls())
+}
+
 // Scenario (issue #2684): OpenRouter's catalog says a ":free" variant is not free (is_free false). With the option
 // off it is served, and its usage is not counted at 0 on the strength of its name.
 func TestAnOpenRouterModelTheCatalogPricesIsNotFreeByItsName(t *testing.T) {
@@ -291,6 +326,45 @@ func TestOpenRouterListsItsChatModels(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "the OpenRouter model is listed: %v", models)
+}
+
+// Scenario (review of PR #2686): the provider's stored list still holds a paid model, as one synced before the
+// option existed or before the option was turned on again does until the next sync of OpenRouter's catalog. While
+// the option is on the gateway does not list it, nor a model the catalog does not name, as it would refuse them;
+// with the option off it lists every one.
+func TestAFreeModelsOnlyOpenRouterProviderListsOnlyFreeModelsBeforeItsListIsSynced(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := openRouterProvider(t, plain(http.StatusOK, `{}`))
+	g, orch := newOpenRouterGatewayOf(t, srv, &accounts{},
+		map[string]bool{"meta/muse-ember-1.1:free": true, "vendor/paid": false})
+	_, err := orch.Profiles().ApplyProvider(t.Context(), "",
+		"name: openrouter\nkind: openrouter\nmodels: [meta/muse-ember-1.1:free, vendor/paid, vendor/unknown]\n")
+	require.NoError(t, err)
+
+	listed := func() []string {
+		t.Helper()
+
+		models, err := g.svc.ModelsFor(t.Context(), modelgateway.Key{Models: []string{modelgateway.AllModels}})
+		require.NoError(t, err)
+
+		var names []string
+		for _, m := range models {
+			if strings.HasPrefix(m.Name, "openrouter/") {
+				names = append(names, m.Name)
+			}
+		}
+
+		return names
+	}
+
+	assert.Equal(t, []string{"openrouter/meta/muse-ember-1.1:free"}, listed())
+
+	_, err = orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"openrouter/meta/muse-ember-1.1:free", "openrouter/vendor/paid",
+		"openrouter/vendor/unknown"}, listed())
 }
 
 // Scenario (issue #2679): an omp worker runs on an OpenRouter free chat model through this gateway, with a tool

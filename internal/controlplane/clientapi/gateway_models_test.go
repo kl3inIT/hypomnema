@@ -244,3 +244,73 @@ type runtimeUpdates struct{ runtimes []string }
 func (u *runtimeUpdates) UpdateRuntime(_ context.Context, runtime string) {
 	u.runtimes = append(u.runtimes, runtime)
 }
+
+// Scenario (review of PR #2686): an OpenRouter provider's stored list still holds a paid model, as one synced before
+// the option existed does until the next sync of OpenRouter's catalog. While "free models only" is on, the provider
+// page and the model pickers list only what OpenRouter's catalog says is free, which is what the gateway serves; with
+// the option off they list every model.
+func TestAFreeModelsOnlyOpenRouterProviderListsOnlyItsFreeModels(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	catalog := map[string]bool{"vendor/a:free": true, "vendor/paid": false}
+	w.srv.WithGatewayModels(gatewayOver(t, w.svc).WithOpenRouterFree(
+		func(_ context.Context, model string) (free, known bool) {
+			free, known = catalog[model]
+
+			return free, known
+		}))
+
+	_, err := w.svc.Profiles().ApplyProvider(ctx, "",
+		"name: openrouter\nkind: openrouter\nmodels: [vendor/a:free, vendor/paid, vendor/unknown]\n")
+	require.NoError(t, err)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	listed := func() (provider, picker []string) {
+		t.Helper()
+
+		providers, err := owner.ListProvidersWithResponse(ctx)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, providers.StatusCode(), string(providers.Body))
+
+		for _, p := range providers.JSON200.Data {
+			if p.Name == "openrouter" {
+				provider = p.Models
+			}
+		}
+
+		models, err := owner.ListModelsWithResponse(ctx)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, models.StatusCode(), string(models.Body))
+
+		for _, m := range models.JSON200.Data {
+			if m.Provider == "openrouter" {
+				picker = append(picker, m.Name)
+			}
+		}
+
+		return provider, picker
+	}
+
+	provider, picker := listed()
+	assert.Equal(t, []string{"vendor/a:free"}, provider)
+	assert.Equal(t, []string{"vendor/a:free"}, picker)
+
+	off, err := owner.SetProviderFreeModelsOnlyWithResponse(ctx, "openrouter",
+		openapi.ProviderFreeModelsOnly{FreeModelsOnly: false})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, off.StatusCode(), string(off.Body))
+	assert.Equal(t, []string{"vendor/a:free", "vendor/paid", "vendor/unknown"}, off.JSON200.Models)
+
+	provider, picker = listed()
+	assert.Equal(t, []string{"vendor/a:free", "vendor/paid", "vendor/unknown"}, provider)
+	assert.Equal(t, []string{"vendor/a:free", "vendor/paid", "vendor/unknown"}, picker)
+
+	on, err := owner.SetProviderFreeModelsOnlyWithResponse(ctx, "openrouter",
+		openapi.ProviderFreeModelsOnly{FreeModelsOnly: true})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, on.StatusCode(), string(on.Body))
+	assert.Equal(t, []string{"vendor/a:free"}, on.JSON200.Models, "the answer to turning it on lists free models only")
+}
