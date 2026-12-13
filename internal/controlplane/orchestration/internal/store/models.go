@@ -543,6 +543,7 @@ type Dispatch struct {
 	WorkerLostAt        sql.NullInt64
 	WorkerLostProcesses sql.NullInt64
 	WorkerLostAlertedAt sql.NullInt64
+	MemoryMaxBytes      sql.NullInt64
 }
 
 type DispatchCheckpoint struct {

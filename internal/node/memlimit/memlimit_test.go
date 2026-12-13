@@ -96,7 +96,7 @@ func TestDefaultScopeMemoryIsAShareOfTheSlice(t *testing.T) {
 		{slice: 2 << 30, want: 2 << 30},
 		{slice: 0, want: 0},
 	} {
-		assert.Equal(t, tc.want, DefaultScopeMemory(tc.slice), "slice %d", tc.slice)
+		assert.Equal(t, tc.want, nodeproto.DefaultScopeMemory(tc.slice), "slice %d", tc.slice)
 	}
 }
 

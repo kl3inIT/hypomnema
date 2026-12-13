@@ -9,6 +9,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // placement is a snapshot of capacity read inside one transaction: the
@@ -93,7 +94,8 @@ func requestOf(v store.ProfileVersion) request {
 }
 
 // sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
-// profile's YAML did not explicitly declare that resource (issue #2287).
+// profile's YAML did not explicitly declare that resource (issue #2287), and its learned memory ceiling when the YAML
+// sets no limits.memory (issue #2700).
 func (p *placement) sized(r resolved, host, repo string) resolved {
 	if p == nil || p.vpa == nil {
 		return r
@@ -106,8 +108,29 @@ func (p *placement) sized(r resolved, host, repo string) resolved {
 	if !r.explicitMemory {
 		r.req.memoryBytes = rec.memoryBytes
 	}
+	if r.memoryLimit <= 0 {
+		r.learnedMax = p.vpa.ceiling(r.profile, host, repo)
+	}
 
 	return r
+}
+
+// memoryMax is the ceiling a worker with a learned one gets on a node, or 0 for the node's default: the learned one
+// only where it is above that default, never above the node's workers' slice (its allocatable, issue #1313), and none
+// on a node whose workers share no ceiling, whose scopes have none either (issue #2700; the replay of #2700 found a
+// learned ceiling under the default kills more workers than the default does).
+func (p *placement) memoryMax(nodeID string, learned int64) int64 {
+	n, ok := p.nodes[nodeID]
+	if !ok || learned <= 0 {
+		return 0
+	}
+
+	slice := n.allocatable().memoryBytes
+	if slice <= 0 || learned <= nodeproto.DefaultScopeMemory(slice) {
+		return 0
+	}
+
+	return min(learned, slice)
 }
 
 func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement, error) {

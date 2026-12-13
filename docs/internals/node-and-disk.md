@@ -84,8 +84,9 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
 - **Zero allocatable never lifts the ceiling.** A `worker_memory_max` of 0 (or missing) keeps the last applied limit
   instead of resetting to `infinity`.
 - **Each worker's scope has its own limits (issue #2576).** `memlimit.ScopeLimits` gives every scope, started or
-  adopted, `TasksMax` (profile `limits.pids`, default 4096) and `MemoryMax` (profile `limits.memory`, default half the
-  slice's `memory.max`, at least 4 GiB, at most the slice), so one worker's fork storm cannot fill the slice. The shim
+  adopted, `TasksMax` (profile `limits.pids`, default 4096) and `MemoryMax` (profile `limits.memory`, else the offer's
+  learned ceiling (issue #2700), else `nodeproto.DefaultScopeMemory`: half the slice's `memory.max`, at least 4 GiB, at
+  most the slice), so one worker's fork storm cannot fill the slice. The shim
   shares the scope today, so a storm at `TasksMax` can kill a Go shim (`newosproc`); the daemon then reads the
   scope's `pids.events` and names the pids limit in the shim's death. A `max` in `pids.events` marks the Dispatch
   `worker_error` (`pids_limited`), as `oom_kill` does. A start whose shim never opens its socket says whether the

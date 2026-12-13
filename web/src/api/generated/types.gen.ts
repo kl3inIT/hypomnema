@@ -6811,7 +6811,7 @@ export type ProfileOwn = {
    */
   memory_request_bytes?: number;
   /**
-   * The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, the node's default (issue #2576): on a node whose workers share a memory limit, half of it and at least 4 GiB, never more than all of it; on a node without one, none.
+   * The most memory each worker of the profile may use, from its YAML's limits.memory (issue #1313); its node kills a process of a worker over it. Left out, its learned high mark where that is above the node's default (issue #2700), else the node's default (issue #2576): on a node whose workers share a memory limit, half of it and at least 4 GiB, never more than all of it; on a node without one, none.
    */
   memory_limit_bytes?: number;
   source: string;

@@ -14,16 +14,19 @@ import (
 // From Kubernetes Vertical Pod Autoscaler (VPA) UpdateModeInitial:
 //   - Newly placed workers receive a learned CPU and memory request without evicting running workers
 //     (pkg/apis/autoscaling.k8s.io/v1/types.go: UpdateModeInitial).
-//   - Target is the exponentially decayed p90 over the last 8 days (24h half-life) with a +15% safety margin
-//     (pkg/recommender/config/config.go:127-137, pkg/recommender/model/aggregations_config.go:67-77,
-//     pkg/recommender/util/decaying_histogram.go:37,119, pkg/recommender/logic/estimator.go:114-125,157-163).
+//   - The request is the exponentially decayed VPARequestPercentile over the last 8 days (24h half-life) with a +15%
+//     safety margin (pkg/recommender/config/config.go:127-137, pkg/recommender/model/aggregations_config.go:67-77,
+//     pkg/recommender/util/decaying_histogram.go:37,119, pkg/recommender/logic/estimator.go:114-125,157-163), and the
+//     memory ceiling the VPACeilingPercentile with the same margin (issue #2700; VPA's upperBound,
+//     logic/recommender.go:134-148). VPA scales its bounds by a confidence in the history's length
+//     (estimator.go:186-204), counted in per-minute samples; a Dispatch is one sample, so it is left out.
 //   - An OOM-killed worker adds a bumped memory sample of max(used*1.2, used+100 MiB) where
 //     used = max(requested, peak) (pkg/recommender/model/aggregations_config.go:79-81,
 //     pkg/recommender/model/container.go:206-231).
-//   - On 0 samples, Percentile(0.9) is 0 (pkg/recommender/util/histogram.go:160-163) and the recommendation
+//   - On 0 samples, a percentile is 0 (pkg/recommender/util/histogram.go:160-163) and the recommendation
 //     floors at PodMinCPUMillicores (25m) and PodMinMemoryMb (250 MiB)
 //     (pkg/recommender/config/config.go:128-129, pkg/recommender/logic/recommender.go:86-98,
-//     pkg/recommender/logic/estimator.go:207-223). As soon as >= 1 sample exists, p90 * 1.15 applies immediately.
+//     pkg/recommender/logic/estimator.go:207-223). As soon as >= 1 sample exists, the percentiles * 1.15 apply.
 //   - Recommendations are clamped to [minAllowed, maxAllowed] (pkg/recommender/routines/capping_post_processor.go:42-49).
 //
 // Lookup hierarchy per resource (CPU and memory independently):
@@ -114,11 +117,11 @@ func (r *vpaRecommender) addMemory(profile, repo string, s weightedSample) {
 // (and to memoryLimit when > 0).
 func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64) request {
 	repoKey := normalizeVPARepo(host, repo)
-	cpuP90 := r.cpuPercentile(profile, repoKey)
-	memP90 := r.memoryPercentile(profile, repoKey)
+	cpuP := r.cpuPercentile(profile, repoKey, VPARequestPercentile)
+	memP := r.memoryPercentile(profile, repoKey, VPARequestPercentile)
 
 	cpuMillis := clampInt64(
-		int64(math.Ceil(cpuP90*(1+VPASafetyMarginFraction))),
+		int64(math.Ceil(cpuP*(1+VPASafetyMarginFraction))),
 		VPAMinCPUMillis,
 		VPAMaxCPUMillis,
 	)
@@ -130,7 +133,7 @@ func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64
 	minMem := min(int64(VPAMinMemoryBytes), maxMem)
 
 	memBytes := clampInt64(
-		int64(math.Ceil(memP90*(1+VPASafetyMarginFraction))),
+		int64(math.Ceil(memP*(1+VPASafetyMarginFraction))),
 		minMem,
 		maxMem,
 	)
@@ -138,32 +141,39 @@ func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64
 	return request{cpuMillis: cpuMillis, memoryBytes: memBytes}
 }
 
-func (r *vpaRecommender) cpuPercentile(profile, repo string) float64 {
+// ceiling is the learned memory ceiling of a worker of (profile, host, repo) in bytes, its series' high mark with
+// VPA's margin (issue #2700); 0 with no history, for the node's default.
+func (r *vpaRecommender) ceiling(profile, host, repo string) int64 {
+	return int64(math.Ceil(r.memoryPercentile(profile, normalizeVPARepo(host, repo), VPACeilingPercentile) *
+		(1 + VPASafetyMarginFraction)))
+}
+
+func (r *vpaRecommender) cpuPercentile(profile, repo string, p float64) float64 {
 	if r == nil {
 		return 0
 	}
 	if repo != "" {
 		if s := r.byProfileRepo[vpaKey{profile: profile, repo: repo}]; s != nil && len(s.cpu) > 0 {
-			return weightedPercentile(s.cpu, VPATargetPercentile)
+			return weightedPercentile(s.cpu, p)
 		}
 	}
 	if s := r.byProfile[profile]; s != nil && len(s.cpu) > 0 {
-		return weightedPercentile(s.cpu, VPATargetPercentile)
+		return weightedPercentile(s.cpu, p)
 	}
 	return 0
 }
 
-func (r *vpaRecommender) memoryPercentile(profile, repo string) float64 {
+func (r *vpaRecommender) memoryPercentile(profile, repo string, p float64) float64 {
 	if r == nil {
 		return 0
 	}
 	if repo != "" {
 		if s := r.byProfileRepo[vpaKey{profile: profile, repo: repo}]; s != nil && len(s.mem) > 0 {
-			return weightedPercentile(s.mem, VPATargetPercentile)
+			return weightedPercentile(s.mem, p)
 		}
 	}
 	if s := r.byProfile[profile]; s != nil && len(s.mem) > 0 {
-		return weightedPercentile(s.mem, VPATargetPercentile)
+		return weightedPercentile(s.mem, p)
 	}
 	return 0
 }

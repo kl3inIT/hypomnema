@@ -159,8 +159,14 @@ const (
 	// From Kubernetes Vertical Pod Autoscaler (VPA):
 	//   - VPASafetyMarginFraction: SafetyMarginFraction = 0.15 (pkg/recommender/config/config.go:127,
 	//     pkg/recommender/logic/estimator.go:114-125).
-	//   - VPATargetPercentile: TargetCPUPercentile = TargetMemoryPercentile = 0.9
-	//     (pkg/recommender/config/config.go:130,134, pkg/recommender/logic/estimator.go:157-163).
+	//   - VPARequestPercentile: what a worker is placed by, its series' typical use (issue #2700). VPA's own
+	//     percentiles are lowerBound 0.5, target 0.9 and upperBound 0.95 (pkg/recommender/config/config.go:130-136);
+	//     0.6 is the replay's result: of the candidates p50, p60, p70 and p90 over the 8 days of Dispatches to
+	//     2026-12-13, it is the densest whose summed peaks never crossed a node's slice at the real load (#2700, PR).
+	//   - VPACeilingPercentile: each worker's own memory ceiling, its series' high mark, VPA's upperBound percentile
+	//     UpperBoundMemoryPercentile = 0.95 (config.go:136), with the same safety margin (logic/recommender.go:146-148),
+	//     sent only above the node's default (nodeproto.DefaultScopeMemory), as Nomad sets a task's memory_max apart
+	//     from the memory it is placed by (scheduler/feasible/rank.go:380-399, drivers/shared/executor/utils.go:182-196).
 	//   - VPAHistoryWindow: 8 days (DefaultMemoryAggregationIntervalCount = 8 * 24h,
 	//     pkg/recommender/model/aggregations_config.go:67-70,85-87; HistoryLength = "8d", config.go:146).
 	//   - VPADecayHalfLife: 24h (DefaultMemoryHistogramDecayHalfLife = DefaultCPUHistogramDecayHalfLife = 24h,
@@ -173,7 +179,8 @@ const (
 	//   - VPAMaxCPUMillis / VPAMaxMemoryBytes: hard upper ceiling (inferred; VPA global MaxAllowed capping,
 	//     pkg/recommender/routines/capping_post_processor.go:27-49) so a single worker cannot starve nodes.
 	VPASafetyMarginFraction = 0.15
-	VPATargetPercentile     = 0.9
+	VPARequestPercentile    = 0.6
+	VPACeilingPercentile    = 0.95
 	VPAHistoryWindow        = 8 * 24 * time.Hour
 	VPADecayHalfLife        = 24 * time.Hour
 	VPAOOMBumpUpRatio       = 1.2

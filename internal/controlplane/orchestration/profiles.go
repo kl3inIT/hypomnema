@@ -227,11 +227,13 @@ type resolved struct {
 	role, kind, handoffFrom, handoffReason string
 	// req is what a worker of the profile version asks of a node (issue #731).
 	// explicitCPU and explicitMemory report whether the profile's YAML set each part, so VPA Initial
-	// only auto-sizes resources left unset (issue #2287); memoryLimit is the profile's limits.memory (0 when unset).
+	// only auto-sizes resources left unset (issue #2287); memoryLimit is the profile's limits.memory (0 when unset),
+	// and learnedMax the learned memory ceiling when it is unset (issue #2700; 0 with no history).
 	req            request
 	explicitCPU    bool
 	explicitMemory bool
 	memoryLimit    int64
+	learnedMax     int64
 	// chain is the chain the Dispatch records it ran with, and chainIndex its entry there.
 	chain      []profilestore.RoleEntry
 	chainIndex int

@@ -56,13 +56,16 @@ func TestVPARecommenderColdStartAndSingleSample(t *testing.T) {
 	}, one.recommend("implementer", "github.com", "kl3inIT/hypomnema", 0))
 }
 
-func TestVPARecommenderKnownSeriesP90TimesSafetyMargin(t *testing.T) {
+// Scenario (issue #2700): a worker is placed by its series' typical use and capped at its high mark, as Nomad keeps
+// memory (placement) apart from memory_max (ceiling): the request is the decayed p60 times VPA's safety margin, the
+// ceiling the p95 (VPA's upperBound percentile) times the same margin.
+func TestVPARecommenderPlacesByTypicalUseAndCapsAtTheHighMark(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).UnixMilli()
 
-	// 10 equal-weight samples (all at now): CPU 100m..1000m, memory 500Mi..5000Mi.
-	// Exact p90 of 10 equal-weight samples is the 9th value: 900m CPU, 4500Mi memory.
+	// 10 equal-weight samples (all at now): CPU 100m..1000m, memory 500Mi..5000Mi. The p60 of 10 equal-weight samples
+	// is the 6th value (600m, 3000Mi), the p95 the 10th (5000Mi).
 	rows := make([]store.ListRecentDispatchResourceSamplesRow, 0, 10)
 	for i := int64(1); i <= 10; i++ {
 		cpuUsec := i * 100 * 10_000 // over 10_000ms => i*100 millicores
@@ -70,9 +73,14 @@ func TestVPARecommenderKnownSeriesP90TimesSafetyMargin(t *testing.T) {
 			now-10_000, now, 0, 512*mib, i*500*mib, cpuUsec, false))
 	}
 
-	rec := newVPARecommender(now, rows).recommend("implementer", "github.com", "org/app", 0)
-	assert.Equal(t, int64(math.Ceil(900*1.15)), rec.cpuMillis)
-	assert.Equal(t, int64(math.Ceil(float64(4500*mib)*1.15)), rec.memoryBytes)
+	vpa := newVPARecommender(now, rows)
+	rec := vpa.recommend("implementer", "github.com", "org/app", 0)
+	assert.Equal(t, int64(math.Ceil(600*1.15)), rec.cpuMillis)
+	assert.Equal(t, int64(math.Ceil(float64(3000*mib)*1.15)), rec.memoryBytes)
+	assert.Equal(t, int64(math.Ceil(float64(5000*mib)*1.15)), vpa.ceiling("implementer", "github.com", "org/app"))
+
+	// No history: no learned ceiling, so the node's default applies.
+	assert.Zero(t, newVPARecommender(now, nil).ceiling("implementer", "github.com", "org/app"))
 }
 
 func TestVPARecommenderDecayAndWindow(t *testing.T) {
@@ -448,4 +456,95 @@ func TestListRecentDispatchResourceSamplesUsesSettledIndex(t *testing.T) {
 	plan := queryPlan(ctx, t, db, rec.query, rec.args...)
 	assert.Contains(t, plan, "USING INDEX dispatches_settled", plan)
 	assert.NotContains(t, plan, "SCAN d\n", plan)
+}
+
+// Scenario (issue #2700): each worker's offer carries its series' learned ceiling only where it is above the node's
+// default (half the workers' slice, at least 4 GiB), never above the slice; a light series, a cold start and a profile
+// with its own limits.memory keep what they had. An OOM kill raises the next worker's ceiling past the wall it hit.
+func TestALearnedCeilingCapsEachWorkerAboveTheNodeDefault(t *testing.T) {
+	t.Parallel()
+
+	w := newScoreWorld(t)
+	ctx := t.Context()
+	// 8 GiB node: allocatable and the workers' slice 7 GiB, so the node's default ceiling is 4 GiB.
+	n := w.sized("node_ceiling", 16, 8*gib)
+
+	offered := func(id string) int64 {
+		t.Helper()
+
+		p, err := w.s.NodePending(ctx, n.ID)
+		require.NoError(t, err)
+		for _, o := range p.Offers {
+			if o.DispatchID == id {
+				return o.MemoryLimit
+			}
+		}
+		t.Fatalf("no offer of %s", id)
+
+		return 0
+	}
+	place := func(profile, repo string) string {
+		t.Helper()
+
+		run, err := w.s.CreateRun(t.Context(), NewRun{Objective: repo, Repo: repo, CreatedBy: "owner"})
+		require.NoError(t, err)
+		_, err = w.s.CreateTasks(t.Context(), run.ID, []NewTask{{Ref: "t", Profile: profile, Spec: "work"}})
+		require.NoError(t, err)
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+
+		return created[0]
+	}
+	finish := func(id string, peak int64, o Outcome) {
+		t.Helper()
+
+		call := w.begin(id)
+		w.advance(10 * time.Second)
+		w.alive(n)
+		cpu := int64(1_000_000)
+		call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu}
+		require.NoError(t, w.finish(call, o))
+	}
+
+	cold := place("implementer", "org/big")
+	assert.Zero(t, offered(cold), "a cold start keeps the node's default")
+	finish(cold, 4*gib, success("done"))
+
+	big := place("implementer", "org/big")
+	assert.Equal(t, int64(math.Ceil(float64(4*gib)*1.15)), offered(big), "above the default: the learned high mark")
+	finish(big, 4*gib, success("done"))
+
+	finish(place("implementer", "org/small"), 1*gib, success("done"))
+	small := place("implementer", "org/small")
+	assert.Zero(t, offered(small), "under the default: the node's default")
+	finish(small, 1*gib, success("done"))
+
+	// A bimodal series (mostly 1 GiB, once 10 GiB) is placed by its typical use and capped at the slice.
+	for _, peak := range []int64{1 * gib, 1 * gib, 10 * gib} {
+		finish(place("implementer", "org/bimodal"), peak, success("done"))
+	}
+	bimodal := place("implementer", "org/bimodal")
+	row, err := store.New(w.db).GetDispatch(ctx, bimodal)
+	require.NoError(t, err)
+	assert.Equal(t, int64(math.Ceil(float64(1*gib)*1.15)), row.MemoryBytes, "placed by the p60")
+	assert.Equal(t, 7*gib, offered(bimodal), "capped at the p95, never above the workers' slice")
+	finish(bimodal, 1*gib, success("done"))
+
+	// An OOM kill at the default's wall bumps the series' sample (VPA's max(used*1.2, used+100 MiB)), so the next
+	// worker of it gets a ceiling past the wall rather than dying at it again.
+	oom := place("implementer", "org/oom")
+	finish(oom, 4*gib, Outcome{
+		Class:  FailureWorkerError,
+		Result: Result{Summary: "killed", Exit: Exit{Kind: "signal", Signal: "SIGKILL", Reason: "oom_killed"}},
+	})
+	again := place("implementer", "org/oom")
+	assert.Greater(t, offered(again), 4*gib, "after an OOM kill the ceiling rises past the default")
+	finish(again, 1*gib, success("done"))
+
+	// A profile's own limits.memory is its ceiling, whatever the history.
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: capped\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway}\nlimits: {memory: 3Gi}\n")
+	require.NoError(t, err)
+	finish(place("capped", "org/big"), 6*gib, success("done"))
+	assert.Equal(t, 3*gib, offered(place("capped", "org/big")), "the profile's own limit")
 }

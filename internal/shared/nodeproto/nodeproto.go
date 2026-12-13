@@ -447,6 +447,25 @@ type HelloRequest struct {
 // runs its agent's jobs in buildkite-agent.slice).
 const WorkerSlice = "hypomnema-workers.slice"
 
+// scopeMemoryFloor is DefaultScopeMemory's least: OpenHands' default per agent container, --memory 4g
+// (config.py:465 at ba2d18e), above Coder's kubernetes template's default 2 GB (main.tf:59-75).
+const scopeMemoryFloor = 4 << 30
+
+// DefaultScopeMemory is a worker scope's MemoryMax when its profile sets no limits.memory, from the slice's MemoryMax
+// (issue #2576): half of it, so one worker never takes the whole slice from the others (on 2026-12-10 one worker's
+// storm did, and killed its own shim and every start beside it), but a big build still fits; at least
+// scopeMemoryFloor, and never more than the slice. A 15.6 GB slice (aioffice-serving) gives 7.8 GB, stc-hy-app's
+// 32.6 GB gives 16.3 GB, a 6 GB one 4 GiB. A slice without a ceiling (0) gives none. The control plane computes it
+// too, to send a worker its learned ceiling only above it (issue #2700). The share is inference: OpenHands and Coder
+// give a fixed value, which would fit neither a 6 GB node nor a 32 GB one.
+func DefaultScopeMemory(sliceMax int64) int64 {
+	if sliceMax <= 0 {
+		return 0
+	}
+
+	return max(sliceMax/2, min(scopeMemoryFloor, sliceMax))
+}
+
 // MemoryLimit is whether a node's workers run under a memory ceiling (issue #1313), and why not when they do not.
 type MemoryLimit struct {
 	On bool `json:"on"`
