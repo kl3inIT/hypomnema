@@ -294,6 +294,9 @@ func TestAResetIsReadFromTheHeadersThenTheWords(t *testing.T) {
 		"x-ratelimit-reset epoch": {
 			map[string]string{"X-Ratelimit-Reset": fmt.Sprint(now.Add(time.Hour).Unix())}, nil, time.Hour,
 		},
+		"x-ratelimit-reset epoch in ms": {
+			map[string]string{"X-Ratelimit-Reset": fmt.Sprint(now.Add(time.Hour).UnixMilli())}, nil, time.Hour,
+		},
 		"x-ratelimit-reset-after": {map[string]string{"X-Ratelimit-Reset-After": "45"}, nil, 45 * time.Second},
 		"nothing":                 {nil, []byte(`{"error":{"message":"Too many requests"}}`), 0},
 		"not a unit":              {nil, []byte("Resets in 5 parsecs"), 0},

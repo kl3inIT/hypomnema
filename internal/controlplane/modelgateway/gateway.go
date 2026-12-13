@@ -399,12 +399,12 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 }
 
 // subscriptionKinds are the providers whose models the gateway auto-exposes under "<provider>/<model>" without a
-// row in its table (issue #549): subscriptions, OpenCode Free, and compatible API providers (openai_compatible,
-// anthropic_compatible), as 9router-go lists the models of every active connection and compatible node
-// (internal/handlers/chat/models_list.go). The table is left for aliases and fallback combos.
+// row in its table (issue #549): subscriptions, OpenCode Free, OpenRouter's chat models (issue #2679), and compatible
+// API providers (openai_compatible, anthropic_compatible), as 9router-go lists the models of every active connection
+// and compatible node (internal/handlers/chat/models_list.go). The table is left for aliases and fallback combos.
 var subscriptionKinds = []string{
 	"claude_subscription", "codex_subscription", "antigravity_subscription", googleAIUltraKind, openCodeGoKind,
-	openCodeFreeKind, qoderKind, "openai_compatible", "anthropic_compatible",
+	openCodeFreeKind, openRouterKind, qoderKind, "openai_compatible", "anthropic_compatible",
 }
 
 // subscriptionModel is the model a subscription offers under "<provider>/<model>", or ok false when the name is

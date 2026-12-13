@@ -40,11 +40,14 @@ type providerModels interface {
 
 // rosterRuntimes are the runtimes whose vendor's list is the provider's list, as omp takes Antigravity's roster as
 // authoritative (packages/catalog/src/discovery/antigravity.ts; issue #639), as OpenClaw, Hermes and pi take
-// OpenCode Go's live /v1/models (issue #854), and as 9router-go lists a Qoder connection's live model list with Sonus
-// and Cantus (internal/handlers/chat/live_catalog.go; issue #1736). The others only gain models: Anthropic's list
-// does not name every model it serves (OpenClaw, Hermes), and Codex's is read per account (droppingRuntimes).
+// OpenCode Go's live /v1/models (issue #854), as 9router-go lists a Qoder connection's live model list with Sonus
+// and Cantus (internal/handlers/chat/live_catalog.go; issue #1736), and as 9router-go and OmniRoute take OpenRouter's
+// catalog as the models it serves (provider_registry.go ModelsFetcher; openrouter/index.ts passthroughModels; issue
+// #2679). The others only gain models: Anthropic's list does not name every model it serves (OpenClaw, Hermes), and
+// Codex's is read per account (droppingRuntimes).
 var rosterRuntimes = map[string]bool{
-	"antigravity": true, orchestration.OpenCodeGoRuntime: true, orchestration.QoderRuntime: true,
+	"antigravity": true, orchestration.OpenCodeGoRuntime: true, orchestration.OpenRouterRuntime: true,
+	orchestration.QoderRuntime: true,
 }
 
 // VendorModels gives the subscription providers the models their vendors serve, one update at a time: every hour

@@ -528,8 +528,8 @@ func headerReset(h http.Header, now time.Time) time.Time {
 		}
 	}
 
-	if n, err := strconv.ParseInt(strings.TrimSpace(h.Get("X-Ratelimit-Reset")), 10, 64); err == nil {
-		if at := time.Unix(n, 0); at.After(now) {
+	if n, ok := number("X-Ratelimit-Reset"); ok {
+		if at, ok := epoch(n); ok && at.After(now) {
 			return at
 		}
 	}

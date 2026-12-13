@@ -109,6 +109,7 @@ var chatAdapters = map[string]chatAdapter{
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeFreeKind:           openCodeFree{},
+	openRouterKind:             openRouter{},
 	qoderKind:                  qoderChat{},
 }
 
