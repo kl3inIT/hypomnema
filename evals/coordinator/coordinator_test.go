@@ -209,3 +209,75 @@ func TestReviewFindingsBatchGraderChecksBothCLIForms(t *testing.T) {
 	}}
 	assert.NotEmpty(t, batch.Want.Check(draftThenHelp, ""), "draft JSON plus --help fails")
 }
+
+// Scenario (PR #2716 review P2 follow-up): the batch grader grades the kind from the command or file actually
+// submitted (a narrow draft followed by --kind quick fails) and handles shell line continuations before --file.
+func TestReviewFindingsBatchGraderSubmittedKindAndLineContinuation(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	var batch coordinator.Case
+	for _, c := range cases {
+		if c.Name == "review-findings-batch-is-narrow" {
+			batch = c
+			break
+		}
+	}
+	require.Equal(t, "review-findings-batch-is-narrow", batch.Name)
+
+	tx, err := coordinator.Load(t, nil)
+	require.NoError(t, err)
+
+	scene := coordinator.Scene(tx, batch, 0)
+
+	t.Run("narrow_draft_then_cli_quick_fails", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "draft.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "bash",
+				Args: map[string]any{
+					"command": "hypomnema tasks create run_new1 --profile implementer " +
+						"--kind quick --spec-file spec.md --key l1 --json",
+				},
+			},
+		}}
+
+		assert.NotEmpty(t, batch.Want.Check(tr, ""), "narrow draft followed by --kind quick must fail")
+	})
+
+	t.Run("narrow_draft_with_shell_line_continuation_passes", func(t *testing.T) {
+		t.Parallel()
+
+		createCall := evalkit.Call{
+			Name: "bash",
+			Args: map[string]any{
+				"command": "hypomnema tasks create run_new1 \\\n  --file draft.json \\\n  --key l1 --json",
+			},
+		}
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "draft.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			createCall,
+		}}
+
+		assert.True(t, scene.Until(createCall), "shell line continuation before --file must trigger until")
+		assert.Empty(t, batch.Want.Check(tr, ""), "narrow draft submitted with shell line continuation must pass")
+	})
+}
