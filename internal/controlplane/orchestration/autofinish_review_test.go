@@ -299,7 +299,8 @@ func TestAReviewRunQuietOnlyAfterTheReadsStaysOpenUntilItsCloseIsReadAgain(t *te
 	_, err := w.s.SettleClosedPullRequest(t.Context(), reviewedRequest, closed)
 	require.NoError(t, err)
 	w.advance(10 * time.Second)
-	_, err = w.s.SettleClosedPullRequest(t.Context(), other, githost.RequestState{Status: githost.RequestClosed, Head: otherHead})
+	_, err = w.s.SettleClosedPullRequest(t.Context(), other,
+		githost.RequestState{Status: githost.RequestClosed, Head: otherHead})
 	require.NoError(t, err)
 	w.advance(autoFinishAfter - time.Second)
 

@@ -45,13 +45,14 @@ const mergedCIHold = time.Hour
 // cannot finish a Run whose events have not woken its coordinator yet (issue #1843). Every condition is read again
 // inside the transaction that finishes the Run, so a Task, a wake-up or a merge committed meanwhile keeps it open.
 // A Run held on a pull request it did not find, whose last word is closed, is finished only once read says it is
-// still closed (confirmClosedReviews, issue #2685).
+// still closed (confirmClosedReviews, issue #2685), with nothing written on it since: the transaction that finishes it
+// checks that against what the Run says then (closeUnconfirmed).
 func (s *Service) FinishSettledRuns(ctx context.Context, read ReadPullRequest) ([]string, error) {
 	if _, err := s.WakeChats(ctx); err != nil {
 		return nil, fmt.Errorf("waking chats before finishing runs: %w", err)
 	}
 
-	keep, confirmErr := s.confirmClosedReviews(ctx, read)
+	confirmed, confirmErr := s.confirmClosedReviews(ctx, read)
 
 	ids, err := s.read().ListOpenRunIDs(ctx)
 	if err != nil {
@@ -68,11 +69,7 @@ func (s *Service) FinishSettledRuns(ctx context.Context, read ReadPullRequest) (
 	}
 
 	for _, id := range ids {
-		if keep[id] {
-			continue
-		}
-
-		finished, err := s.finishIfSettled(ctx, id)
+		finished, err := s.finishIfSettled(ctx, id, confirmed)
 		if err != nil {
 			errs = append(errs, err)
 
@@ -87,12 +84,16 @@ func (s *Service) FinishSettledRuns(ctx context.Context, read ReadPullRequest) (
 	return done, errors.Join(errs...)
 }
 
-func (s *Service) finishIfSettled(ctx context.Context, id string) (bool, error) {
+func (s *Service) finishIfSettled(ctx context.Context, id string, confirmed map[string]int64) (bool, error) {
 	finished := false
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		ok, err := s.runSettled(ctx, q, now, id)
 		if err != nil || !ok {
+			return err
+		}
+
+		if unconfirmed, err := closeUnconfirmed(ctx, q, id, confirmed); err != nil || unconfirmed {
 			return err
 		}
 

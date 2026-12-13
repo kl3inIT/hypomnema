@@ -42,6 +42,11 @@ func heldReviews(ctx context.Context, q *store.Queries) ([]heldReview, error) {
 		return nil, err
 	}
 
+	return heldReviewsOf(ctx, q, ids)
+}
+
+// heldReviewsOf lists the heldReview of those of ids that are open.
+func heldReviewsOf(ctx context.Context, q *store.Queries, ids []string) ([]heldReview, error) {
 	rows, err := q.ListLatestTaskEventsOfOpenRuns(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("reading the last task events of the open runs: %w", err)
@@ -111,16 +116,17 @@ func heldURLs(held []heldReview) []string {
 }
 
 // confirmClosedReviews reads from the host each pull request an open Run is held on whose last word is closed, and
-// returns the Runs that may not finish yet: those whose pull request the host says is open again, on which reopened
-// is written, and those whose pull request could not be read. Only a read that failed for a reason other than having
-// nothing to read is returned as an error.
-func (s *Service) confirmClosedReviews(ctx context.Context, read ReadPullRequest) (map[string]bool, error) {
+// returns those the host still says are closed, keyed by heldKey, with what the Run said of them (ends) when listed.
+// One the host says is open again gets reopened written; one that could not be read is left out. Only a read that
+// failed for a reason other than having nothing to read is returned as an error.
+func (s *Service) confirmClosedReviews(ctx context.Context, read ReadPullRequest) (map[string]int64, error) {
 	held, err := heldReviews(ctx, s.read())
 	if err != nil {
 		return nil, err
 	}
 
-	// Only the Runs that would finish now are worth a read.
+	// Only the Runs that would finish now are worth a read; one that becomes quiet during the reads is read on the
+	// next pass, since closeUnconfirmed keeps it open until then.
 	now := s.clock.Now().UnixMilli()
 
 	var closed []heldReview
@@ -141,45 +147,64 @@ func (s *Service) confirmClosedReviews(ctx context.Context, read ReadPullRequest
 	}
 
 	kindOf := registeredKind(ctx, s.read())
-	keep := map[string]bool{}
+	confirmed := map[string]int64{}
 
 	var errs []error
 
 	for _, url := range heldURLs(closed) {
-		confirmed := false
-
 		var kind githost.Kind
-		if r, ok := githost.ParseRequest(url, func(host string) (githost.Kind, bool) {
+
+		r, ok := githost.ParseRequest(url, func(host string) (githost.Kind, bool) {
 			var known bool
 			kind, known = kindOf(host)
 
 			return kind, known
-		}); ok {
-			_, st, err := read(ctx, FollowedRequest{Kind: kind, Repo: r.Repo, Hint: &r})
-
-			switch {
-			case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest),
-				errors.Is(err, githost.ErrRequestGone):
-			case err != nil:
-				errs = append(errs, fmt.Errorf("reading pull request %s before finishing the runs held on it: %w", url, err))
-			case st.Status == githost.RequestOpen:
-				_, err := s.settleReviewedPullRequest(ctx, url, st, closed)
-				errs = append(errs, err)
-			default:
-				confirmed = true
-			}
+		})
+		if !ok {
+			continue
 		}
 
-		if !confirmed {
+		_, st, err := read(ctx, FollowedRequest{Kind: kind, Repo: r.Repo, Hint: &r})
+
+		switch {
+		case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest),
+			errors.Is(err, githost.ErrRequestGone):
+		case err != nil:
+			errs = append(errs, fmt.Errorf("reading pull request %s before finishing the runs held on it: %w", url, err))
+		case st.Status == githost.RequestOpen:
+			_, err := s.settleReviewedPullRequest(ctx, url, st, closed)
+			errs = append(errs, err)
+		default:
 			for _, h := range closed {
 				if strings.EqualFold(h.url, url) {
-					keep[h.run] = true
+					confirmed[heldKey(h.run, h.url)] = h.ends
 				}
 			}
 		}
 	}
 
-	return keep, errors.Join(errs...)
+	return confirmed, errors.Join(errs...)
+}
+
+// closeUnconfirmed reports whether the Run is held on a pull request whose last word is closed and that close was not
+// confirmed by this pass's read with nothing written on it since (confirmClosedReviews).
+func closeUnconfirmed(ctx context.Context, q *store.Queries, id string, confirmed map[string]int64) (bool, error) {
+	held, err := heldReviewsOf(ctx, q, []string{id})
+	if err != nil {
+		return false, err
+	}
+
+	for _, h := range held {
+		if h.latest != string(PullRequestClosed) {
+			continue
+		}
+
+		if ends, ok := confirmed[heldKey(h.run, h.url)]; !ok || ends != h.ends {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 // settleReviewedPullRequest writes on each heldReview of url a pull_request escalation of what it did: merged or
