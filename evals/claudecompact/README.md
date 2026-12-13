@@ -33,10 +33,12 @@ Samples alternate the settings (a, b, a, b, …), so neither side always reads t
 `-windows` leaves the variable unset. Each sample's directory, next to `-out`, keeps the repository it left and the
 stream-JSON transcript; the results file has, per sample, the grade, the compactions with Claude Code's `pre_tokens`,
 and every `/v1/messages` request with its tokens and its cost at the price book's API prices (a 1h cache write at
-twice the input price). The request after which the prompt falls below half, one per `compact_boundary` the stream
-reported, is counted as the summary.
+twice the input price). For each `compact_boundary` the stream reported, the largest answered prompt since the boundary
+before it is counted as the summary; grading has its own timeout (`GradeTimeout`, 10 minutes by default).
 
 What it leaves out of the node's launch (`internal/node/claude/runner.go`): the worker prompt and the tools server,
 which need the node, and the permission stream; the sample runs with `--permission-mode bypassPermissions`.
 
-A sample costs about $3–4 on Opus 5.5. It is never run in CI; `TestCase` (no model) checks the log and the grader.
+A sample costs about $3–4 on Opus 5.5. It is never run in CI; `TestCase` (no model) checks the log and the grader,
+and `TestRun` runs a sample on a fake `claude` and gateway: the recording proxy, the streamed usage, the cost, the
+summary marked and grading bounded.
