@@ -237,9 +237,13 @@ type Provider struct {
 	HiddenModels []string
 	// Free says the owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts
 	// every model it serves at 0 unless the model sets its own price. Kept apart from the YAML, as HiddenModels is.
-	Free      bool
-	Source    string
-	UpdatedAt time.Time
+	Free bool
+	// FreeModelsOnly says an OpenRouter provider lists and serves only the models OpenRouter's catalog says are free
+	// (issue #2684): on unless the owner turned it off, and false for every other kind. Kept apart from the YAML, as
+	// Free is.
+	FreeModelsOnly bool
+	Source         string
+	UpdatedAt      time.Time
 }
 
 // Model is one model a provider offers.
@@ -730,7 +734,12 @@ func (s *Store) GetProvider(ctx context.Context, name string) (Provider, error) 
 		return Provider{}, fmt.Errorf("reading the free providers: %w", err)
 	}
 
-	return providerFromRow(row, models, hidden, free), nil
+	paid, err := q.ListPaidModelProviders(ctx)
+	if err != nil {
+		return Provider{}, fmt.Errorf("reading the providers that serve paid models: %w", err)
+	}
+
+	return providerFromRow(row, models, hidden, free, paid), nil
 }
 
 // HideModel hides one of a provider's models from the lists offered to clients and pickers (issue #1401), as
@@ -808,6 +817,39 @@ func (s *Store) SetFree(ctx context.Context, provider string, free bool) (Provid
 	return s.GetProvider(ctx, provider)
 }
 
+// SetFreeModelsOnly turns an OpenRouter provider's "free models only" option on or off; only the owner (issue #2684,
+// as OmniRoute's importFreeModelsOnly connection option, src/shared/utils/freeModels.ts:238). A provider of another
+// kind is ErrInvalid, an unknown one ErrNotFound.
+func (s *Store) SetFreeModelsOnly(ctx context.Context, provider string, on bool) (Provider, error) {
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		row, err := q.GetProvider(ctx, provider)
+		if err != nil {
+			return storeutil.NotFound(err, "provider", provider)
+		}
+
+		if row.Kind != ProviderOpenRouter {
+			return fmt.Errorf("%w: only an %s provider serves free models only", storeerr.ErrInvalid,
+				ProviderOpenRouter)
+		}
+
+		mark := q.AllowPaidModels
+		if on {
+			mark = q.ForbidPaidModels
+		}
+
+		if err := mark(ctx, provider); err != nil {
+			return fmt.Errorf("setting provider %s's free models only: %w", provider, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Provider{}, err
+	}
+
+	return s.GetProvider(ctx, provider)
+}
+
 // ProvidersUsingKeyRef names the providers whose api_key_ref is ref, so the
 // vault can refuse to delete a secret a provider still names.
 func (s *Store) ProvidersUsingKeyRef(ctx context.Context, ref string) ([]string, error) {
@@ -841,19 +883,27 @@ func (s *Store) ListProviders(ctx context.Context) ([]Provider, error) {
 		return nil, fmt.Errorf("reading the free providers: %w", err)
 	}
 
+	paid, err := s.read().ListPaidModelProviders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the providers that serve paid models: %w", err)
+	}
+
 	out := make([]Provider, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, providerFromRow(r, models, hidden, free))
+		out = append(out, providerFromRow(r, models, hidden, free, paid))
 	}
 
 	return out, nil
 }
 
-func providerFromRow(r store.Provider, models []Model, hidden []store.HiddenModel, free []string) Provider {
+func providerFromRow(
+	r store.Provider, models []Model, hidden []store.HiddenModel, free, paid []string,
+) Provider {
 	p := Provider{
 		Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl.String, APIKeyRef: r.ApiKeyRef.String, Source: r.Source,
 		UpdatedAt: storeutil.Millis(r.UpdatedAt), Models: []string{}, HiddenModels: []string{},
-		Free: slices.Contains(free, r.Name),
+		Free:           slices.Contains(free, r.Name),
+		FreeModelsOnly: r.Kind == ProviderOpenRouter && !slices.Contains(paid, r.Name),
 	}
 
 	var in providerSource

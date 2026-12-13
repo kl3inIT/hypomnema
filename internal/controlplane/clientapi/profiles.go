@@ -130,9 +130,13 @@ func (s *Server) ListProviders(ctx context.Context, _ openapi.ListProvidersReque
 		return nil, err
 	}
 
+	// A free-only OpenRouter provider's models are each looked up in its catalog, its accounts read once for the
+	// whole list (issue #1582).
+	ctx = subscription.WithAccountsRead(ctx)
+
 	out := openapi.ListProviders200JSONResponse{Data: make([]openapi.Provider, 0, len(providers))}
 	for _, p := range providers {
-		out.Data = append(out.Data, toProvider(p))
+		out.Data = append(out.Data, s.toProvider(ctx, p))
 	}
 
 	return out, nil
@@ -170,7 +174,7 @@ func (s *Server) ApplyProvider(ctx context.Context, req openapi.ApplyProviderReq
 		return nil, err
 	}
 
-	return openapi.ApplyProvider200JSONResponse(toProvider(p)), nil
+	return openapi.ApplyProvider200JSONResponse(s.toProvider(ctx, p)), nil
 }
 
 // ValidateProvider tests connectivity and credentials for a compatible provider; only the owner.
@@ -246,7 +250,7 @@ func (s *Server) HideProviderModel(ctx context.Context, req openapi.HideProvider
 		return nil, err
 	}
 
-	return openapi.HideProviderModel200JSONResponse(toProvider(p)), nil
+	return openapi.HideProviderModel200JSONResponse(s.toProvider(ctx, p)), nil
 }
 
 // ShowProviderModel shows a hidden model of a provider again; only the owner (issue #1401).
@@ -257,7 +261,7 @@ func (s *Server) ShowProviderModel(ctx context.Context, req openapi.ShowProvider
 		return nil, err
 	}
 
-	return openapi.ShowProviderModel200JSONResponse(toProvider(p)), nil
+	return openapi.ShowProviderModel200JSONResponse(s.toProvider(ctx, p)), nil
 }
 
 // SetProviderFree marks a provider free, or not; only the owner (issue #2405). A free provider's models cost 0 in the
@@ -269,7 +273,30 @@ func (s *Server) SetProviderFree(ctx context.Context, req openapi.SetProviderFre
 		return nil, err
 	}
 
-	return openapi.SetProviderFree200JSONResponse(toProvider(p)), nil
+	return openapi.SetProviderFree200JSONResponse(s.toProvider(ctx, p)), nil
+}
+
+// SetProviderFreeModelsOnly turns an OpenRouter provider's "free models only" option on or off; only the owner
+// (issue #2684). Its list is then made again from OpenRouter's catalog, as OmniRoute syncs a connection's models again
+// when the option changes (EditConnectionModal.tsx:871-872).
+func (s *Server) SetProviderFreeModelsOnly(ctx context.Context, req openapi.SetProviderFreeModelsOnlyRequestObject,
+) (openapi.SetProviderFreeModelsOnlyResponseObject, error) {
+	p, err := s.svc.Profiles().SetFreeModelsOnly(ctx, req.Name, req.Body.FreeModelsOnly)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.providerModels != nil {
+		if runtime, ok := profilestore.SubscriptionRuntime(p.Kind); ok {
+			s.providerModels.UpdateRuntime(ctx, runtime)
+
+			if p, err = s.svc.Profiles().GetProvider(ctx, req.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return openapi.SetProviderFreeModelsOnly200JSONResponse(s.toProvider(ctx, p)), nil
 }
 
 // DeleteProvider removes a provider and its models; only the owner (policy.go, issue #610).
@@ -294,8 +321,22 @@ func (s *Server) ListModels(ctx context.Context, _ openapi.ListModelsRequestObje
 	// the whole list (issue #1582).
 	ctx = subscription.WithAccountsRead(ctx)
 
+	providers, err := s.svc.Profiles().ListProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	freeOnly := map[string]bool{}
+	for _, p := range providers {
+		freeOnly[p.Name] = s.freeOnly(p)
+	}
+
 	out := openapi.ListModels200JSONResponse{Data: make([]openapi.Model, 0, len(models))}
 	for _, m := range models {
+		if freeOnly[m.Provider] && !s.gatewayModels.OpenRouterFree(ctx, m.Name) {
+			continue
+		}
+
 		model := openapi.Model{Provider: m.Provider, Name: m.Name, Kind: m.Kind, Hidden: m.Hidden}
 		if s.gatewayModels != nil {
 			if name, ok := s.gatewayModels.ServedName(ctx, m.Kind, m.Name); ok {
@@ -344,10 +385,47 @@ func toProfileList(profiles []profilestore.Profile) openapi.ProfileList {
 	return out
 }
 
-func toProvider(p profilestore.Provider) openapi.Provider {
+// toProvider is a provider as the API shows it: a free-only OpenRouter provider with only the models OpenRouter's
+// catalog says are free (offered).
+func (s *Server) toProvider(ctx context.Context, p profilestore.Provider) openapi.Provider {
+	if s.freeOnly(p) {
+		p.Models = s.offered(ctx, p.Models)
+		p.HiddenModels = s.offered(ctx, p.HiddenModels)
+	}
+
+	return providerOut(p)
+}
+
+// freeOnly says the API lists only a provider's free models: an OpenRouter provider with "free models only" on
+// (issue #2684), when the gateway can say which are free.
+func (s *Server) freeOnly(p profilestore.Provider) bool {
+	return p.Kind == profilestore.ProviderOpenRouter && p.FreeModelsOnly && s.gatewayModels != nil
+}
+
+// offered are the models OpenRouter's catalog says are free among models. A free-only provider's stored list may
+// still hold a paid one until its next sync (subscription.VendorModels); it is not offered, as the gateway does not
+// serve it, as OmniRoute filters a free-only connection's models when it reads them
+// (src/lib/db/models/freeOnlyAdmission.ts:62-76).
+func (s *Server) offered(ctx context.Context, models []string) []string {
+	out := make([]string, 0, len(models))
+
+	for _, m := range models {
+		if s.gatewayModels.OpenRouterFree(ctx, m) {
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
+func providerOut(p profilestore.Provider) openapi.Provider {
 	out := openapi.Provider{
 		Name: p.Name, Kind: openapi.ProviderKind(p.Kind), BaseUrl: ptr(p.BaseURL), ApiKeyRef: ptr(p.APIKeyRef),
 		Models: p.Models, HiddenModels: p.HiddenModels, Free: p.Free, Source: p.Source, UpdatedAt: p.UpdatedAt,
+	}
+	if p.Kind == profilestore.ProviderOpenRouter {
+		freeOnly := p.FreeModelsOnly
+		out.FreeModelsOnly = &freeOnly
 	}
 	if p.APIType != "" {
 		t := openapi.ProviderApiType(p.APIType)

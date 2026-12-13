@@ -27,6 +27,8 @@ const (
 type servedNames interface {
 	// ServedList is what they are served, with when the latest list it was made from was read.
 	ServedList(ctx context.Context, runtime string) ([]string, time.Time, bool)
+	// ServedFreeNames are those of them the vendor's list gives free.
+	ServedFreeNames(ctx context.Context, runtime string) []string
 }
 
 // providerModels lists the providers and adds models to one (orchestration.Service).
@@ -284,6 +286,10 @@ func addVendorModels(
 		)
 
 		switch {
+		case p.FreeModelsOnly:
+			// The paid models go even when a profile or Bot uses one: the gateway refuses them anyway (issue #2684),
+			// as OmniRoute admits only a free-only connection's free rows (src/lib/db/models/freeOnlyAdmission.ts:62-76).
+			added, removed, err = providers.ReplaceProviderModels(ctx, p.Name, subs.ServedFreeNames(ctx, runtime))
 		case rosterRuntimes[runtime]:
 			added, removed, err = providers.SetProviderModels(ctx, p.Name, names)
 		case droppingRuntimes[runtime] && d != nil:

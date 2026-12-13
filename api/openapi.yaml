@@ -5941,6 +5941,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Provider" }
         default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/free-models-only:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    put:
+      operationId: SetProviderFreeModelsOnly
+      summary: Turn an OpenRouter provider's "free models only" option on or off; only the owner
+      description: >-
+        While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free,
+        and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The
+        option is kept apart from the provider's YAML. A provider of another kind is refused.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProviderFreeModelsOnly" }
+      responses:
+        "200":
+          description: The provider, its option set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
   /providers/{name}/hidden-models/{model}:
     parameters:
       - $ref: "#/components/parameters/Name"
@@ -14209,7 +14231,7 @@ components:
       description: >-
         Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a
         provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says
-        it is free (an opencode-free/ name, or one ending -free or :free).
+        it is free (OpenRouter's catalog says so, else an opencode-free/ name, or one ending -free or :free).
       enum: [set, free_provider, models_dev, free_model]
     GatewayModelSettings:
       type: object
@@ -15424,6 +15446,11 @@ components:
           description: >-
             The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every
             model it serves at 0, unless the model sets its own price.
+        free_models_only:
+          type: boolean
+          description: >-
+            An OpenRouter provider lists and serves only the models OpenRouter's catalog says are free (issue #2684):
+            on unless the owner turned it off. Absent for a provider of another kind.
         source: { type: string }
         updated_at: { type: string, format: date-time }
     ProviderFree:
@@ -15432,6 +15459,12 @@ components:
       required: [free]
       properties:
         free: { type: boolean }
+    ProviderFreeModelsOnly:
+      type: object
+      additionalProperties: false
+      required: [free_models_only]
+      properties:
+        free_models_only: { type: boolean }
     ProviderList:
       type: object
       required: [data]

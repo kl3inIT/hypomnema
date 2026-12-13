@@ -326,6 +326,9 @@ type (
 	servedFree interface {
 		ServedFree(ctx context.Context, runtime, model string) bool
 	}
+	servedFreeKnown interface {
+		ServedFreeKnown(ctx context.Context, runtime, model string) (free, known bool)
+	}
 	servedNames interface {
 		ServedDisplayName(ctx context.Context, runtime, model string) (name string, ok bool)
 	}
@@ -356,6 +359,7 @@ type subscriptionsServed interface {
 	servedLimits
 	servedNames
 	ServedList(ctx context.Context, runtime string) ([]string, time.Time, bool)
+	ServedFreeNames(ctx context.Context, runtime string) []string
 }
 
 // gatewayVendorModels makes the subscription providers' models (VendorModels), the window and largest output the
@@ -504,6 +508,14 @@ func gatewayServedFree(subs servedFree) func(ctx context.Context, kind, upstream
 	}
 }
 
+// gatewayOpenRouterFree gives the gateway what OpenRouter's catalog, read under the OpenRouter keys, says of each
+// model (issue #2684), waiting as gatewayServedLimits does.
+func gatewayOpenRouterFree(subs servedFreeKnown) func(ctx context.Context, model string) (free, known bool) {
+	return func(ctx context.Context, model string) (free, known bool) {
+		return subs.ServedFreeKnown(keyAccounts(listDeadline(ctx)), orchestration.OpenRouterRuntime, model)
+	}
+}
+
 // gatewayProviderList lists every provider for the gateway, which serves each subscription's models (issue #549).
 func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
 	return func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
@@ -517,7 +529,7 @@ func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) (
 			out = append(out, modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef,
 				APIType: p.APIType, CustomHeaders: p.CustomHeaders,
-				Models: p.Models, Hidden: p.HiddenModels, Free: p.Free,
+				Models: p.Models, Hidden: p.HiddenModels, Free: p.Free, FreeModelsOnly: p.FreeModelsOnly,
 			})
 		}
 
@@ -540,7 +552,7 @@ func gatewayProviders(svc *orchestration.Service) modelgateway.Providers {
 		return modelgateway.ProviderInfo{
 			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef,
 			APIType: p.APIType, CustomHeaders: p.CustomHeaders,
-			Models: p.Models, Hidden: p.HiddenModels, Free: p.Free,
+			Models: p.Models, Hidden: p.HiddenModels, Free: p.Free, FreeModelsOnly: p.FreeModelsOnly,
 			Admits: func(model string) bool { return !p.BelowFloor(model) },
 		}, nil
 	}

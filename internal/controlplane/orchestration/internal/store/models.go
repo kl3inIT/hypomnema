@@ -1220,6 +1220,10 @@ type NodeToken struct {
 	RevokeReason sql.NullString
 }
 
+type PaidModelProvider struct {
+	Provider string
+}
+
 type PlannerToArchitectMigration struct {
 	Kind string
 	ID   string

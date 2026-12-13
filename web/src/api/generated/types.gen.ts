@@ -5778,7 +5778,7 @@ export type GatewayModelPrice = {
 };
 
 /**
- * Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+ * Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (OpenRouter's catalog says so, else an opencode-free/ name, or one ending -free or :free).
  */
 export type GatewayModelPriceSource = 'set' | 'free_provider' | 'models_dev' | 'free_model';
 
@@ -6861,12 +6861,20 @@ export type Provider = {
    * The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every model it serves at 0, unless the model sets its own price.
    */
   free: boolean;
+  /**
+   * An OpenRouter provider lists and serves only the models OpenRouter's catalog says are free (issue #2684): on unless the owner turned it off. Absent for a provider of another kind.
+   */
+  free_models_only?: boolean;
   source: string;
   updated_at: string;
 };
 
 export type ProviderFree = {
   free: boolean;
+};
+
+export type ProviderFreeModelsOnly = {
+  free_models_only: boolean;
 };
 
 export type ProviderList = {
@@ -17889,6 +17897,33 @@ export type SetProviderFreeResponses = {
 };
 
 export type SetProviderFreeResponse = SetProviderFreeResponses[keyof SetProviderFreeResponses];
+
+export type SetProviderFreeModelsOnlyData = {
+  body: ProviderFreeModelsOnly;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/providers/{name}/free-models-only';
+};
+
+export type SetProviderFreeModelsOnlyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetProviderFreeModelsOnlyError = SetProviderFreeModelsOnlyErrors[keyof SetProviderFreeModelsOnlyErrors];
+
+export type SetProviderFreeModelsOnlyResponses = {
+  /**
+   * The provider, its option set.
+   */
+  200: Provider;
+};
+
+export type SetProviderFreeModelsOnlyResponse = SetProviderFreeModelsOnlyResponses[keyof SetProviderFreeModelsOnlyResponses];
 
 export type ShowProviderModelData = {
   body?: never;

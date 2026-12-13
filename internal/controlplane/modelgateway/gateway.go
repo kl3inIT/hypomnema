@@ -207,6 +207,9 @@ type ProviderInfo struct {
 	// Free says the owner marked the provider free (issue #2405), such as a self-hosted endpoint: every model it
 	// serves costs 0 unless the model sets its own price.
 	Free bool
+	// FreeModelsOnly says an OpenRouter provider serves only the models OpenRouter's catalog says are free (issue
+	// #2684).
+	FreeModelsOnly bool
 }
 
 // Providers looks a provider up; the control plane's wiring gives the
@@ -230,6 +233,8 @@ type Service struct {
 	wire func(ctx context.Context, kind, upstream string) (string, bool)
 	// free says a subscription's vendor gives a model free (OpenCode Go, issue #1424).
 	free func(ctx context.Context, kind, upstream string) bool
+	// openRouterFree is what OpenRouter's catalog says of a model (WithOpenRouterFree); nil knows nothing.
+	openRouterFree func(ctx context.Context, model string) (free, known bool)
 	// servedName gives the full name a subscription's vendor gives a model (Qoder, issue #1750).
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
 	// servedEfforts gives the effort levels a subscription's vendor's list gives a model (OpenCode, issue #2661).
@@ -538,6 +543,13 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 		}
 
 		for _, m := range p.Models {
+			// A free-only OpenRouter provider's list may still hold a paid model until its next sync; it is not offered,
+			// as it is not served (upstreamFor), as OmniRoute filters a free-only connection's models when it reads them
+			// (src/lib/db/models/freeOnlyAdmission.ts:62-76).
+			if p.Kind == openRouterKind && p.FreeModelsOnly && !s.OpenRouterFree(ctx, m) {
+				continue
+			}
+
 			if sub := subscriptionModelOf(p, m); !inTable[sub.Name] {
 				sub.Hidden = slices.Contains(p.Hidden, m)
 				out = append(out, sub)
@@ -631,6 +643,29 @@ func (s *Service) WithServedFree(free func(ctx context.Context, kind, upstream s
 // #2107).
 func (s *Service) ServedFree(ctx context.Context, kind, upstream string) bool {
 	return s.free != nil && s.free(ctx, kind, upstream)
+}
+
+// WithOpenRouterFree gives the gateway what OpenRouter's catalog says of each model (issue #2684): whether it is
+// free by prices.CatalogFree, and whether the catalog names it at all.
+func (s *Service) WithOpenRouterFree(free func(ctx context.Context, model string) (free, known bool)) *Service {
+	s.openRouterFree = free
+
+	return s
+}
+
+// catalogFree is what OpenRouter's catalog says of an OpenRouter model, nil for a model of another kind or one the
+// catalog does not name, whose name alone then says whether it is free (prices.IsFree).
+func (s *Service) catalogFree(ctx context.Context, kind, upstream string) *bool {
+	if kind != openRouterKind || s.openRouterFree == nil {
+		return nil
+	}
+
+	free, known := s.openRouterFree(ctx, upstream)
+	if !known {
+		return nil
+	}
+
+	return &free
 }
 
 func (s *Service) tableModels(ctx context.Context) ([]Model, error) {
