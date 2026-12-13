@@ -117,18 +117,19 @@ func (p *placement) sized(r resolved, host, repo string) resolved {
 	}
 	if r.memoryLimit <= 0 {
 		r.learnedMax = p.vpa.ceiling(r.profile, host, repo)
-		r.req.slice = min(r.learnedMax, p.largestSlice())
+		r.req.slice = min(r.learnedMax, p.largestSlice(r.runtime, host))
 	}
 
 	return r
 }
 
-// largestSlice is the largest workers' slice of the connected nodes: a learned ceiling above every slice asks for the
-// largest, the most room there is, rather than for a node that does not exist.
-func (p *placement) largestSlice() int64 {
+// largestSlice is the largest workers' slice of the nodes that may run a worker of the runtime on the git host, busy
+// or not: a learned ceiling above every slice asks for the largest, the most room there is, rather than for a node
+// that does not exist or that takes no work, such as a drained one (review of #2703).
+func (p *placement) largestSlice(runtime, host string) int64 {
 	var largest int64
 	for _, n := range p.order {
-		if p.connected(n) {
+		if p.serves(n, runtime) == nil && n.reaches(host) {
 			largest = max(largest, n.allocatable().memoryBytes)
 		}
 	}
