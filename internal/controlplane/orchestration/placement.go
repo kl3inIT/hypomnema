@@ -103,12 +103,12 @@ func requestOf(v store.ProfileVersion) request {
 // sets no limits.memory, with a node whose workers' slice holds that ceiling to go to (issue #2700). Kubernetes and
 // Nomad fit on requests only; the slice is the replay's result: at three times the 8 days' load it gave 4 would-be OOM
 // kills where placing by request alone gave 10 (the same 2 and 5 at the real load and twice it), at no added wait.
-func (p *placement) sized(r resolved, host, repo string) resolved {
+func (p *placement) sized(r resolved, w where) resolved {
 	if p == nil || p.vpa == nil {
 		return r
 	}
 
-	rec := p.vpa.recommend(r.profile, host, repo, r.memoryLimit)
+	rec := p.vpa.recommend(r.profile, w.host, w.repo, r.memoryLimit)
 	if !r.explicitCPU {
 		r.req.cpuMillis = rec.cpuMillis
 	}
@@ -116,20 +116,20 @@ func (p *placement) sized(r resolved, host, repo string) resolved {
 		r.req.memoryBytes = rec.memoryBytes
 	}
 	if r.memoryLimit <= 0 {
-		r.learnedMax = p.vpa.ceiling(r.profile, host, repo)
-		r.req.slice = min(r.learnedMax, p.largestSlice(r.runtime, host))
+		r.learnedMax = p.vpa.ceiling(r.profile, w.host, w.repo)
+		r.req.slice = min(r.learnedMax, p.largestSlice(r.runtime, w))
 	}
 
 	return r
 }
 
-// largestSlice is the largest workers' slice of the nodes that may run a worker of the runtime on the git host, busy
-// or not: a learned ceiling above every slice asks for the largest, the most room there is, rather than for a node
-// that does not exist or that takes no work, such as a drained one (review of #2703).
-func (p *placement) largestSlice(runtime, host string) int64 {
+// largestSlice is the largest workers' slice of the nodes eligible for the work, busy or not: a learned ceiling above
+// every slice asks for the largest, the most room there is, rather than for a node that does not exist or may not run
+// it (review of #2703).
+func (p *placement) largestSlice(runtime string, w where) int64 {
 	var largest int64
 	for _, n := range p.order {
-		if p.serves(n, runtime) == nil && n.reaches(host) {
+		if p.eligible(n, runtime, w) {
 			largest = max(largest, n.allocatable().memoryBytes)
 		}
 	}
@@ -638,6 +638,11 @@ func (p *placement) could(n *nodeLoad, runtime string, w where) bool {
 	return p.serves(n, runtime) == nil && n.reaches(w.host) && n.lacks(w.tools) == "" && n.supportsBranches(w)
 }
 
+// eligible reports whether placement may choose the node for a new Conversation of the work, whatever room it has.
+func (p *placement) eligible(n *nodeLoad, runtime string, w where) bool {
+	return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.could(n, runtime, w)
+}
+
 // atLimit reports whether a node could take a Dispatch of the runtime, on the
 // git host, but is full now: the request would fit it empty, but not with what
 // it runs, or it runs as many as its cap (issues #660, #731).
@@ -660,7 +665,7 @@ func (p *placement) tooSmall(id, runtime string, w where) bool {
 // Conversation of the runtime but is full now.
 func (p *placement) anyAtLimit(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.atLimit(n.row.ID, runtime, w)
+		return p.eligible(n, runtime, w) && p.atLimit(n.row.ID, runtime, w)
 	})
 }
 
@@ -668,7 +673,7 @@ func (p *placement) anyAtLimit(runtime string, w where) bool {
 // Conversation of the runtime but for its size.
 func (p *placement) anyTooSmall(runtime string, w where) bool {
 	return slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.chooses(w) && n.row.WorktreeRoot.String != "" && p.tooSmall(n.row.ID, runtime, w)
+		return p.eligible(n, runtime, w) && p.tooSmall(n.row.ID, runtime, w)
 	})
 }
 
@@ -821,8 +826,7 @@ func (p *placement) anyOtherCould(runtime string, host where, avoided map[string
 	}
 
 	return failed && slices.ContainsFunc(p.order, func(n *nodeLoad) bool {
-		return n.chooses(host) && !avoided[n.row.ID].startFailed && n.row.WorktreeRoot.String != "" &&
-			p.could(n, runtime, host) && n.fitsEmpty(host.req)
+		return !avoided[n.row.ID].startFailed && p.eligible(n, runtime, host) && n.fitsEmpty(host.req)
 	})
 }
 

@@ -64,7 +64,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 	if err != nil {
 		return notFound(err, "run", task.RunID)
 	}
-	r = p.sized(r, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String))
+	r = p.sized(r, hostOf(run, task))
 	until := p.gatewayCoolingUntil(r)
 
 	switch {

@@ -251,7 +251,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	}
 
 	host := hostOf(run, task)
-	r = p.sized(r, host.host, host.repo)
+	r = p.sized(r, host)
 
 	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
@@ -1038,7 +1038,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		if err != nil {
 			return nil, r, err
 		}
-		earlier = p.sized(earlier, host.host, host.repo)
+		earlier = p.sized(earlier, host)
 		// The Task's last rate limit came after the entry's: a rest of the entry that ended since is news to it, as an
 		// account freed since is (#2666). One that ended before the Task moved on is not.
 		if e, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, e.settledAt)) &&
