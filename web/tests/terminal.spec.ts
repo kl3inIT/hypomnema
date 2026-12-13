@@ -215,3 +215,50 @@ test("a machine without a terminal says why", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("node build-1 opens no terminal")
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible()
 })
+
+type ViewportGlobal = typeof globalThis & {
+  visualViewport?: EventTarget & { height: number }
+}
+
+// Scenario: on iOS Safari, opening the software keyboard shrinks visualViewport.height while 100dvh stays at the
+// layout height. Both SidebarProvider's wrapper and the terminal page must shrink to the visible height so the
+// terminal prompt does not sit behind the keyboard (issue #2670).
+test("terminal and sidebar wrapper follow visualViewport height under the iOS keyboard (#2670)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "phone", "phone viewport scenario")
+  await page.setViewportSize({ width: 375, height: 664 })
+  await fakeServer(page)
+  await page.goto("/machines/nod_1/terminal")
+  await expect(screenText(page)).toContainText("welcome to shell 1")
+
+  const wrapper = page.locator('[data-slot="sidebar-wrapper"]')
+  const terminal = page.getByRole("application", { name: "Terminal on build-1" })
+
+  await page.evaluate(() => {
+    const vv = (globalThis as unknown as ViewportGlobal).visualViewport
+    if (!vv) return
+    Object.defineProperty(vv, "height", { configurable: true, get: () => 364 })
+    vv.dispatchEvent(new Event("resize"))
+  })
+
+  await expect
+    .poll(async () => {
+      const box = await wrapper.boundingBox()
+      return box ? box.y + box.height : Infinity
+    })
+    .toBeLessThanOrEqual(365)
+
+  await expect
+    .poll(async () => {
+      const box = await terminal.boundingBox()
+      return box ? box.y + box.height : Infinity
+    })
+    .toBeLessThanOrEqual(365)
+
+  if (process.env.UI_CHECK) {
+    await page.screenshot({
+      path: join(process.env.UI_CHECK, "terminal-375-keyboard-open-phone.png"),
+    })
+  }
+})

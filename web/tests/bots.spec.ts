@@ -8,7 +8,12 @@ import type {
   LookAround,
   ChatMessage as Message,
 } from "../src/api/generated/types.gen.js"
-import { exceptedToolAccess, fullToolAccess, toolFamilies } from "./fixtures/tools.js"
+import {
+  exceptedToolAccess,
+  fullToolAccess,
+  redundantToolAccess,
+  toolFamilies,
+} from "./fixtures/tools.js"
 
 // The Bots pages and the Bot of a chat, built, against a fake client API, on a phone and a desktop.
 
@@ -661,6 +666,36 @@ test("a Bot's saved tool access shows only what differs from its preset", async 
   await expect(
     tools.getByRole("list", { name: "Saved tool access" }).getByRole("listitem"),
   ).toHaveCount(7)
+})
+
+// Scenario: a Bot on the Full preset adds the web, which the preset already has, and takes one browser tool away
+// (issue #2655). The web is not listed as a change, and the browser's row names the tool taken away.
+test("a Bot's redundant exception stays quiet and a tool taken away is named", async ({ page }) => {
+  await fakeServer(page, [
+    bot("coordinator", {
+      tool_access: redundantToolAccess,
+      tools: ["web"],
+      tools_off: ["agent_browser_click"],
+    }),
+  ])
+  await page.goto("/bots/coordinator")
+
+  const tools = page.getByRole("group", { name: "Tools", exact: true })
+  await expect(tools.getByRole("heading", { name: /Saved tool access/ })).toBeVisible()
+  await tools.evaluate((element) => element.scrollIntoView({ block: "start" }))
+  await shot(page, "bot-tools-exceptions")
+
+  await expect(tools.getByRole("heading", { name: /Saved tool access/ })).toHaveText(
+    "Saved tool access · 2 differ from the preset",
+  )
+  await expect(
+    tools.getByRole("list", { name: "Families that differ" }).getByRole("listitem"),
+  ).toHaveText([
+    "whatsappNo WhatsApp ConnectionUnavailable",
+    "browserRemoved: agent_browser_clickRemoved",
+  ])
+  await expect(tools).toContainText("On from the preset (4): memory, artifacts, web, superset.")
+  expect(await fits(page)).toBe(true)
 })
 
 // Scenario: a Bot keeps notes beside its memory (issue #589). The owner sees them listed with their sizes, opens

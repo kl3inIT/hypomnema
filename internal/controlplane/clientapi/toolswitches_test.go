@@ -45,13 +45,53 @@ func TestTheOwnerSwitchesABotsTools(t *testing.T) {
 	require.Equal(t, http.StatusOK, detail.StatusCode())
 	require.NotNil(t, detail.JSON200.ToolAccess)
 	for _, family := range detail.JSON200.ToolAccess.Families {
-		if family.Name == "whatsapp" {
+		switch family.Name {
+		case "whatsapp":
+			assert.True(t, family.InPreset)
 			assert.Equal(t, openapi.ToolAccessUnavailable, family.State)
 			assert.Equal(t, openapi.ToolAccessConnection, family.Source)
 			assert.Equal(t, "No WhatsApp Connection", family.Reason)
 			for _, item := range family.Tools {
 				assert.Equal(t, family.Reason, item.Reason)
+				assert.True(t, item.InPreset)
 			}
+		case "phone":
+			assert.False(t, family.InPreset)
+		case "web":
+			assert.True(t, family.InPreset)
+		}
+	}
+
+	// Redundant addition and single-tool removal both preserve the preset baseline (issue #2655).
+	redundantOn := []string{"web"}
+	singleOff := []string{"agent_browser_click"}
+	partial, err := owner.PutBotWithResponse(ctx, made.JSON201.Id, openapi.BotSettings{
+		Instructions: &persona,
+		Tools:        &redundantOn,
+		ToolsOff:     &singleOff,
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, partial.StatusCode())
+	partialDetail, err := owner.GetBotWithResponse(ctx, made.JSON201.Id)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, partialDetail.StatusCode())
+	for _, family := range partialDetail.JSON200.ToolAccess.Families {
+		if family.Name == "web" {
+			assert.True(t, family.InPreset)
+			assert.Equal(t, openapi.ToolAccessAvailable, family.State)
+		}
+		if family.Name == "browser" {
+			assert.True(t, family.InPreset)
+			assert.Equal(t, openapi.ToolAccessAvailable, family.State)
+			var foundClick bool
+			for _, item := range family.Tools {
+				if item.Name == "agent_browser_click" {
+					foundClick = true
+					assert.True(t, item.InPreset)
+					assert.Equal(t, openapi.ToolAccessOff, item.State)
+				}
+			}
+			assert.True(t, foundClick)
 		}
 	}
 

@@ -6946,6 +6946,10 @@ export type ToolFamilyAccess = {
   state: ToolAccessState;
   reason: string;
   source: ToolAccessSource;
+  /**
+   * Whether the selected preset includes this family before exceptions or caps.
+   */
+  in_preset: boolean;
   tools: Array<ToolAccessItem>;
 };
 
@@ -6954,6 +6958,10 @@ export type ToolAccessItem = {
   state: ToolAccessState;
   reason: string;
   source: ToolAccessSource;
+  /**
+   * Whether the selected preset includes this tool before exceptions or caps.
+   */
+  in_preset: boolean;
 };
 
 /**
@@ -6961,7 +6969,7 @@ export type ToolAccessItem = {
  */
 export type ToolAccessState = 'off' | 'on' | 'unavailable' | 'available';
 
-export type ToolAccessSource = 'preset' | 'exception' | 'connection';
+export type ToolAccessSource = 'preset' | 'exception' | 'connection' | 'bot';
 
 export type SkillAccess = {
   name: string;

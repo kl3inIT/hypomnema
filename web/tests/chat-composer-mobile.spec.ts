@@ -375,6 +375,10 @@ test.describe("iPhone 14 mobile composer", () => {
     await expect(composerDock).toHaveAttribute("data-keyboard-open", "true")
     await waitForConversationAtEnd(page)
     expect(await dockPaddingBottom(page)).toBeLessThanOrEqual(8)
+    // SidebarProvider's wrapper must also follow visualViewport.height, not stay at min-h-dvh (issue #2670).
+    const wrapperBox = await page.locator('[data-slot="sidebar-wrapper"]').boundingBox()
+    expect(wrapperBox).not.toBeNull()
+    expect(wrapperBox!.y + wrapperBox!.height).toBeLessThanOrEqual(365)
     await shot(page, "composer-375-keyboard-open")
     await assertFooterControlsDoNotOverlap(page)
     await assertWorkingStatusVisibleAboveComposer(page)

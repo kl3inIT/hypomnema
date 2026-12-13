@@ -45,8 +45,11 @@ function SignedInLayout() {
     void checkSession()
   }, [])
 
+  const frameStyle =
+    visibleHeight === undefined ? undefined : { height: visibleHeight, minHeight: visibleHeight }
+
   return (
-    <SidebarProvider defaultOpen={sidebarWasOpen()}>
+    <SidebarProvider defaultOpen={sidebarWasOpen()} style={frameStyle}>
       <div
         className="flex h-dvh w-full bg-background"
         style={visibleHeight === undefined ? undefined : { height: visibleHeight }}
