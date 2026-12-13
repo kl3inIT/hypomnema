@@ -148,10 +148,14 @@ func (p *placement) lowDisk(id string) bool {
 	return false
 }
 
-func (p *placement) diskPreventsPlacement(runtime string, host where) bool {
+// diskPreventsPlacement reports whether a node would take a new Conversation of the runtime but for its disk. With
+// loaded, pickNode's load and memory filters must pass it too, so that a node busy as well does not hide a node full
+// by requests (issue #2701); without, a node its load or memory keeps out too counts, so that a node busy and low on
+// disk still says what it waits for rather than no_node.
+func (p *placement) diskPreventsPlacement(runtime string, host where, loaded bool) bool {
 	for _, n := range p.order {
 		if n.chooses(host) && n.row.WorktreeRoot.String != "" && p.checkNodeFit(n.row.ID, runtime, host) == nil &&
-			!p.lowMemory(n) && p.lowDisk(n.row.ID) {
+			(!loaded || !p.lowMemory(n) && !p.busy(n, host.req)) && p.lowDisk(n.row.ID) {
 			return true
 		}
 	}

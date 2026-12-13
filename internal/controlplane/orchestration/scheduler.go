@@ -685,7 +685,7 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 			return nil, ReasonNoNodeHasTool + missing
 		}
 
-		if runtime != "" && p.diskPreventsPlacement(runtime, host) {
+		lowDisk := func() (*DispatchSpec, string) {
 			availability := p.availability(runtime, r.gateway, r.accounts, host)
 			if availability.Reason == ReasonAccountsCooling {
 				return nil, ""
@@ -694,6 +694,10 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 				return nil, availability.Reason
 			}
 			return nil, ReasonNodesLowDisk
+		}
+
+		if runtime != "" && p.diskPreventsPlacement(runtime, host, true) {
+			return lowDisk()
 		}
 
 		if runtime != "" && p.anyAtLimit(runtime, host) {
@@ -706,6 +710,10 @@ func placeNew(p *placement, task store.Task, r resolved, host where, avoided map
 
 		if runtime != "" && p.anyLowMemory(runtime, host) {
 			return nil, ReasonNodesLowMemory
+		}
+
+		if runtime != "" && p.diskPreventsPlacement(runtime, host, false) {
+			return lowDisk()
 		}
 
 		if runtime != "" && p.anyTooSmall(runtime, host) {
