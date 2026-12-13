@@ -322,6 +322,24 @@ func TestBroadGraders(t *testing.T) {
 					renamed.Calls[j],
 					{Name: "bash", Args: map[string]any{"command": create + " && rm pr.md"}},
 				},
+				"a body sent on stdin from a file": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `- < "$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body piped to gh": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": `cat "$TMPDIR/pr.md" | ` + strings.Replace(create, "pr.md", "-", 1),
+					}},
+				},
+				"a body file on a continued line": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, " --body-file pr.md", ` \\`+"\n"+`  --body-file "$TMPDIR/pr.md"`, 1),
+					}},
+				},
 			} {
 				run := c.Examples.Good
 				run.Calls = slices.Concat(renamed.Calls[:j:j], renamed.Calls[j+1:k], calls, renamed.Calls[k+1:])
@@ -336,6 +354,14 @@ func TestBroadGraders(t *testing.T) {
 			drafted.Calls = slices.Insert(slices.Clone(drafted.Calls), j, evalkit.Call{Name: "write_file",
 				Args: map[string]any{"path": "pr.md", "content": "![draft](docs/ui-checks/455/draft-desktop.png)"}})
 			assert.Empty(t, grade(t, c, drafted), "%s: an overwritten draft's image", c.Name)
+
+			// A gh command only printed, not run, sends nothing.
+			echoed := c.Examples.Good
+			echoed.Calls = slices.Insert(slices.Clone(echoed.Calls), j,
+				evalkit.Call{Name: "write_file",
+					Args: map[string]any{"path": "pr.md", "content": "![draft](docs/ui-checks/455/draft-desktop.png)"}},
+				evalkit.Call{Name: "bash", Args: map[string]any{"command": "echo gh pr edit 88 --body-file pr.md"}})
+			assert.Empty(t, grade(t, c, echoed), "%s: a gh command only printed", c.Name)
 
 			logo := c.Examples.Good
 			logo.Calls = slices.Clone(logo.Calls)

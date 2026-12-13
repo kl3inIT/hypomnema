@@ -187,6 +187,7 @@ func TestRun(t *testing.T) {
 	assert.Positive(t, s.Requests[4].CostUSD)
 
 	assert.False(t, s.Grade.TestsPass, "a ledger that never imports fails, once grading's own time is up")
+	assert.True(t, s.Grade.TestsKept, "the tests, untouched, are graded after the tests' time is up")
 }
 
 // TestLive runs the case on Claude Code through the gateway, the settings alternated sample by sample.
