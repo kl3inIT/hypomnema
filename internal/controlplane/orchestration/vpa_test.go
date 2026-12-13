@@ -836,3 +836,131 @@ func (w ceilingWorld) helloWith(n Node, memory int64, root string, branches bool
 		Runtimes: []RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"}},
 	}))
 }
+
+// Scenario (issue #2714): a Task whose Conversation is open on a small node continues on that node when the series'
+// learned ceiling rises above the small node's slice while a larger eligible node exists. Its ceiling falls back to
+// the small node's slice rather than stranding the Task in no_node_fits.
+func TestAnOpenConversationContinuesOnItsOwnNodeWhenTheLearnedCeilingExceedsItsSlice(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 8*gib)
+
+	// Start the Task on small while big is full, leaving its Conversation open there.
+	hogCall := w.hog(big)
+	firstID := w.place("implementer", "org/app")
+	require.NotEmpty(t, firstID)
+	first := w.dispatchOf(firstID)
+	require.Equal(t, small.ID, first.NodeID)
+	w.finish(firstID, 2*gib, success("done"), big, small)
+
+	// Free big and OOM-kill a Dispatch of the same series there so the learned ceiling exceeds small's 7 GiB slice.
+	require.NoError(t, w.world.finish(hogCall, success("done")))
+	oomID := w.place("implementer", "org/app")
+	require.Equal(t, big.ID, w.nodeOf(oomID))
+	w.finish(oomID, 9*gib, oomKilled(), big, small)
+
+	// Follow up on the Task with an open Conversation on small: it must continue on small with small's 7 GiB slice.
+	_, err := w.s.FollowUpTask(t.Context(), first.TaskID, AddressCoordinator, "one more thing")
+	require.NoError(t, err)
+	w.aliveAll(big, small)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1, "open Conversation must continue on its own node, not wait no_node_fits")
+	next := w.dispatchOf(created[0])
+	assert.Equal(t, small.ID, next.NodeID)
+	assert.Equal(t, first.ConversationID, next.ConversationID)
+	assert.Equal(t, 7*gib, w.offered(small.ID, next.ID), "ceiling falls back to the node's own slice")
+}
+
+// Scenario (issue #2714): a same-worktree hand-off on the Conversation's node (here after ResumeFailed) caps its ask
+// to that node's slice when the series' learned ceiling exceeds it while a larger eligible node exists.
+func TestAHandoffOnTheConversationsNodeCapsItsAskToThatNodesSlice(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 8*gib)
+
+	hogCall := w.hog(big)
+	firstID := w.place("implementer", "org/app")
+	require.NotEmpty(t, firstID)
+	first := w.dispatchOf(firstID)
+	require.Equal(t, small.ID, first.NodeID)
+	w.finish(firstID, 2*gib, success("done"), big, small)
+
+	// Resume on small fails with ResumeFailed so the next placement hands off in-place on small via placeHandoff.
+	_, err := w.s.FollowUpTask(t.Context(), first.TaskID, AddressCoordinator, "one more thing")
+	require.NoError(t, err)
+	w.aliveAll(big, small)
+	resumed := w.schedule().Created
+	require.Len(t, resumed, 1)
+	require.Equal(t, small.ID, w.nodeOf(resumed[0]))
+
+	// Free big and OOM-kill a Dispatch of the same series there so the learned ceiling exceeds small's 7 GiB slice.
+	require.NoError(t, w.world.finish(hogCall, success("done")))
+	oomID := w.place("implementer", "org/app")
+	require.Equal(t, big.ID, w.nodeOf(oomID))
+	w.finish(oomID, 9*gib, oomKilled(), big, small)
+
+	// Settle the resumed Dispatch on small with ResumeFailed so the Task is ready for an in-place hand-off on small.
+	w.finish(resumed[0], 2*gib, Outcome{
+		Class: FailureWorkerError, ResumeFailed: true,
+		Result: Result{Summary: "session not found", Exit: Exit{Kind: "exit"}},
+	}, big, small)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1, "in-place handoff must stay on its node, not fall back to another node or wait")
+	handoff := w.dispatchOf(created[0])
+	assert.Equal(t, small.ID, handoff.NodeID)
+	assert.True(t, handoff.Handoff)
+	assert.NotEqual(t, first.ConversationID, handoff.ConversationID)
+	assert.Equal(t, 7*gib, w.offered(small.ID, handoff.ID), "ceiling falls back to the node's own slice")
+}
+
+// Scenario (issue #2714): VPA-learned CPU and memory requests grown from Dispatches on a larger node must not strand
+// an open Conversation on a smaller node in no_node_fits; the Dispatch's CPU and memory asks fall back to that node's
+// allocatable limits.
+func TestAnOpenConversationCapsLearnedCPUAndMemoryRequestsToItsOwnNode(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 2, 4*gib) // allocatable: 2000m CPU, 3 GiB memory
+
+	hogCall := w.hog(big)
+	firstID := w.place("implementer", "org/heavy")
+	require.NotEmpty(t, firstID)
+	first := w.dispatchOf(firstID)
+	require.Equal(t, small.ID, first.NodeID)
+	w.finish(firstID, 1*gib, success("done"), big, small)
+
+	// Free big and record heavy CPU (5 cores) and memory (6 GiB) samples on big so VPA's p60*1.15 exceeds small's
+	// 2000m CPU and 3 GiB allocatable memory.
+	require.NoError(t, w.world.finish(hogCall, success("done")))
+	for range 4 {
+		id := w.place("implementer", "org/heavy")
+		require.Equal(t, big.ID, w.nodeOf(id))
+		call := w.begin(id)
+		w.advance(10 * time.Second)
+		w.aliveAll(big, small)
+		peak := 6 * gib
+		cpu := int64(50_000_000) // 50s CPU over 10s wall = 5000m avg CPU
+		call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu}
+		require.NoError(t, w.world.finish(call, success("done")))
+	}
+
+	_, err := w.s.FollowUpTask(t.Context(), first.TaskID, AddressCoordinator, "finish up")
+	require.NoError(t, err)
+	w.aliveAll(big, small)
+
+	created := w.schedule().Created
+	require.Len(t, created, 1, "open Conversation must continue on small with capped CPU and memory requests")
+	row, err := store.New(w.db).GetDispatch(t.Context(), created[0])
+	require.NoError(t, err)
+	assert.Equal(t, small.ID, row.NodeID)
+	assert.Equal(t, first.ConversationID, row.ConversationID)
+	assert.Equal(t, int64(2000), row.CpuMillis)
+	assert.Equal(t, 3*gib, row.MemoryBytes)
+}

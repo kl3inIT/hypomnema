@@ -92,7 +92,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return err
 	}
 
-	conv, node, recovery, err := s.conversationFor(ctx, q, now, task.ID, spec, p, r.req)
+	conv, node, recovery, req, err := s.conversationFor(ctx, q, now, task.ID, spec, p, r.req)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		Model: nullString(r.model), Effort: nullString(r.effort),
 		ProfileVersionID: nullString(r.versionID), FallbackFor: nullString(r.fallbackFor),
 		FallbackUntil: sql.NullInt64{Int64: r.fallbackUntil, Valid: r.fallbackFor != ""},
-		Handoff:       boolInt(r.handoff), CpuMillis: r.req.cpuMillis, MemoryBytes: r.req.memoryBytes, Now: now,
+		Handoff:       boolInt(r.handoff), CpuMillis: req.cpuMillis, MemoryBytes: req.memoryBytes, Now: now,
 		MemoryMaxBytes: nullPositive(p.memoryMax(node, r.learnedMax)), RoleChain: chainSource, ChainEntry: chainEntry,
 	}); err != nil {
 		return fmt.Errorf("inserting dispatch: %w", err)
@@ -147,7 +147,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return err
 	}
 
-	p.take(node, group, r.req)
+	p.take(node, group, req)
 
 	if task.WaitingReason.Valid {
 		if err := q.SetTaskWaitingReason(ctx, store.SetTaskWaitingReasonParams{ID: task.ID}); err != nil {
@@ -193,76 +193,84 @@ func openConversation(ctx context.Context, q *store.Queries, taskID string) (sto
 // The node and the account are checked against the placement snapshot.
 func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int64, taskID string,
 	spec DispatchSpec, p *placement, req request,
-) (string, string, bool, error) {
+) (string, string, bool, request, error) {
 	latest, open, err := openConversation(ctx, q, taskID)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, request{}, err
 	}
 
 	hasLatest := latest.ID != ""
 
 	task, err := q.GetTask(ctx, taskID)
 	if err != nil {
-		return "", "", false, notFound(err, "task", taskID)
+		return "", "", false, request{}, notFound(err, "task", taskID)
 	}
 
 	host, err := taskHost(ctx, q, task)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, request{}, err
 	}
 
 	host.req = req
 
 	if spec.Continue {
 		if !open {
-			return "", "", false, fmt.Errorf("%w: task %s has no open conversation to continue", ErrConflict, taskID)
+			return "", "", false, request{}, fmt.Errorf("%w: task %s has no open conversation to continue", ErrConflict, taskID)
 		}
 
 		if spec.NodeID != "" && spec.NodeID != latest.NodeID {
-			return "", "", false, fmt.Errorf("%w: conversation %s is on node %s", ErrInvalid, latest.ID, latest.NodeID)
+			return "", "", false, request{}, fmt.Errorf(
+				"%w: conversation %s is on node %s", ErrInvalid, latest.ID, latest.NodeID,
+			)
 		}
 
+		host = p.onNode(latest.NodeID, host)
 		if err := p.checkNode(latest.NodeID, latest.Runtime, host); err != nil {
-			return "", "", false, err
+			return "", "", false, request{}, err
 		}
 
 		if err := p.checkAccount(latest.Runtime, latest.AccountRef); err != nil {
-			return "", "", false, err
+			return "", "", false, request{}, err
 		}
 
 		p.hold(latest.Runtime, latest.AccountRef)
 
-		return latest.ID, latest.NodeID, false, nil
+		return latest.ID, latest.NodeID, false, host.req, nil
 	}
 
 	if spec.NodeID == "" || spec.Worktree == "" || spec.Runtime == "" || spec.AccountRef == "" {
-		return "", "", false, fmt.Errorf("%w: a new conversation needs a node, worktree, runtime and account", ErrInvalid)
+		return "", "", false, request{}, fmt.Errorf(
+			"%w: a new conversation needs a node, worktree, runtime and account", ErrInvalid,
+		)
 	}
 
 	if host.node != "" && spec.NodeID != host.node {
-		return "", "", false, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
+		return "", "", false, request{}, fmt.Errorf("%w: task %s runs only on node %s", ErrInvalid, taskID, host.node)
 	}
 	if n, ok := p.nodes[spec.NodeID]; ok && !n.chooses(host) {
-		return "", "", false, fmt.Errorf("%w: node %s takes only work that names it", ErrInvalid, n.row.Name)
+		return "", "", false, request{}, fmt.Errorf("%w: node %s takes only work that names it", ErrInvalid, n.row.Name)
 	}
 
+	if hasLatest && spec.NodeID == latest.NodeID && spec.Worktree == latest.Worktree {
+		host = p.onNode(spec.NodeID, host)
+	}
 	if err := p.checkNode(spec.NodeID, spec.Runtime, host); err != nil {
-		return "", "", false, err
+		return "", "", false, request{}, err
 	}
 	root := p.nodes[spec.NodeID].row.WorktreeRoot.String
 	if err := checkManagedWorktree(root, spec.Worktree, task.RunID, task.ID); err != nil {
-		return "", "", false, err
+		return "", "", false, request{}, err
 	}
 
 	if err := p.checkAccount(spec.Runtime, spec.AccountRef); err != nil {
-		return "", "", false, err
+		return "", "", false, request{}, err
 	}
 
 	p.hold(spec.Runtime, spec.AccountRef)
 
 	if open {
 		if err := closeConversation(ctx, q, now, latest.ID, CloseSuperseded); err != nil {
-			return "", "", false, err
+			return "", "", false, request{}, err
 		}
 	}
 
@@ -271,12 +279,12 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 		ID: id, TaskID: taskID, NodeID: spec.NodeID, Worktree: spec.Worktree, Runtime: spec.Runtime,
 		AccountRef: spec.AccountRef, Now: now,
 	}); err != nil {
-		return "", "", false, fmt.Errorf("inserting conversation: %w", err)
+		return "", "", false, request{}, fmt.Errorf("inserting conversation: %w", err)
 	}
 
 	recovery := hasLatest && CloseReason(latest.CloseReason.String) == CloseInterrupted
 
-	return id, spec.NodeID, recovery, nil
+	return id, spec.NodeID, recovery, host.req, nil
 }
 
 func closeConversation(ctx context.Context, q *store.Queries, now int64, id string, reason CloseReason) error {

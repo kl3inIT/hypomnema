@@ -137,6 +137,34 @@ func (p *placement) largestSlice(runtime string, w where) int64 {
 	return largest
 }
 
+// capTo caps a request to what node id can give: a Dispatch bound to one node (an open Conversation or a same-worktree
+// hand-off) must never ask for more than that node's allocatable CPU, memory or workers' slice, so VPA growth from
+// larger nodes cannot strand it in no_node_fits (issue #2714; owner, 2026-12-13). A node with no positive allocatable
+// capacity is left unchanged so a zero-allocatable reserve still refuses work.
+func (p *placement) capTo(id string, req request) request {
+	n, ok := p.nodes[id]
+	if !ok || !n.sized() {
+		return req
+	}
+
+	alloc := n.allocatable()
+	if alloc.cpuMillis > 0 {
+		req.cpuMillis = min(req.cpuMillis, alloc.cpuMillis)
+	}
+	if alloc.memoryBytes > 0 {
+		req.memoryBytes = min(req.memoryBytes, alloc.memoryBytes)
+		req.slice = min(req.slice, alloc.memoryBytes)
+	}
+
+	return req
+}
+
+func (p *placement) onNode(id string, w where) where {
+	w.req = p.capTo(id, w.req)
+
+	return w
+}
+
 // memoryMax is the ceiling a worker with a learned one gets on a node, or 0 for the node's default: the learned one
 // only where it is above that default, never above the node's workers' slice (its allocatable, issue #1313), and none
 // on a node whose workers share no ceiling, whose scopes have none either (issue #2700; the replay of #2700 found a
