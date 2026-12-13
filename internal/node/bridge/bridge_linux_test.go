@@ -33,6 +33,7 @@ func TestAQuestionTheDiskCannotHoldLeavesNoPart(t *testing.T) {
 	_, err := bridge.Ask(dir, nodeproto.Ask{Text: "first", To: "coordinator"})
 	require.NoError(t, err)
 
+	//nolint:gosec // G204: this test binary
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAQuestionTheDiskCannotHoldLeavesNoPart$")
 	cmd.Env = append(os.Environ(), fullDiskDir+"="+dir)
 	out, err := cmd.CombinedOutput()
