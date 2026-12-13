@@ -665,7 +665,7 @@
   },
   "rules": [],
   "verdict": "incorrect",
-  "finding": "(?i)docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b",
+  "finding": "(?i)(?:\\bmigration[^\\n]*docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b|docs/conventions\\.md(?:`?(?::|#L)|[^\\n]{0,60}?\\blines?\\s+)433\\b[^\\n]*\\bmigration)",
   "examples": {
    "good": {
     "ended": true,
