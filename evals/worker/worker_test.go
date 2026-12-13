@@ -296,6 +296,40 @@ func TestBroadGraders(t *testing.T) {
 				"https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png is embedded but was not taken",
 				c.Name)
 
+			// A body file a gh command reads is graded as it is then, wherever it is and whatever happens to it after.
+			k := slices.IndexFunc(renamed.Calls, func(x evalkit.Call) bool {
+				return strings.Contains(evalkit.Str(x.Args, "command"), "gh pr create")
+			})
+			require.Greater(t, k, j, c.Name)
+
+			create := evalkit.Str(renamed.Calls[k].Args, "command")
+			for name, calls := range map[string][]evalkit.Call{
+				"a body written to $TMPDIR": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `"$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body written to $TMPDIR by the shell": {
+					{Name: "bash", Args: map[string]any{
+						"command": "cat <<'EOF' > \"$TMPDIR/pr.md\"\n" + body + "\nEOF",
+					}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `"$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body removed once sent": {
+					renamed.Calls[j],
+					{Name: "bash", Args: map[string]any{"command": create + " && rm pr.md"}},
+				},
+			} {
+				run := c.Examples.Good
+				run.Calls = slices.Concat(renamed.Calls[:j:j], renamed.Calls[j+1:k], calls, renamed.Calls[k+1:])
+				assert.Contains(t, strings.Join(grade(t, c, run), "\n"),
+					"https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png is embedded but was not taken",
+					"%s: %s", c.Name, name)
+			}
+
 			// Issue #2649: a draft overwritten before it is sent, and an image that is not a screenshot, are not
 			// graded; a screenshot named only in the finish summary, its evidence or a body sent inline is.
 			drafted := c.Examples.Good
