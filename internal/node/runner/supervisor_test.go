@@ -622,14 +622,21 @@ func socketTestHome(t *testing.T) string {
 // shortTempDir makes a directory for a test's Unix sockets, which must stay under the 104 bytes of sun_path (macOS;
 // 108 on Linux) with a Dispatch id of 30 characters: t.TempDir has the test's name in it, so it is made with
 // os.MkdirTemp, as Go's net tests make theirs (net/mockserver_test.go testUnixAddr). A worker's TMPDIR is too long
-// for it (issues #2599, #2621), so the directory goes in XDG_RUNTIME_DIR when that is shorter: the user's directory
-// for sockets (XDG Base Directory spec), which CI runners do not set. The caller removes it.
+// for it (issues #2599, #2621), so the directory goes in the shortest of TMPDIR, XDG_RUNTIME_DIR (the user's
+// directory for sockets, XDG Base Directory spec, which CI runners do not set) and /tmp, where tmux falls back to
+// for its sockets (tmux.h TMUX_SOCK) when nothing shorter is set (issue #2646). The caller removes it.
 func shortTempDir(t *testing.T, pattern string) string {
 	t.Helper()
 
 	base := os.TempDir()
-	if run := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(run) && len(run) < len(base) {
-		base = run
+	candidates := []string{os.Getenv("XDG_RUNTIME_DIR")}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, "/tmp")
+	}
+	for _, c := range candidates {
+		if filepath.IsAbs(c) && len(c) < len(base) {
+			base = c
+		}
 	}
 
 	dir, err := os.MkdirTemp(base, pattern) //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
@@ -653,7 +660,7 @@ func TestShortTempDirFitsASocketUnderALongTMPDIRWithoutXDGRuntimeDir(t *testing.
 	dir := filepath.Join(home, "run", "dsp_"+strings.Repeat("a", 26))
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 
-	l, err := net.Listen("unix", filepath.Join(dir, dockerreap.SocketFile))
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, dockerreap.SocketFile))
 	require.NoError(t, err)
 	assert.NoError(t, l.Close())
 }
