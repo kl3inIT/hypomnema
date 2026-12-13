@@ -57,8 +57,8 @@ func TestCases(t *testing.T) {
 			}
 
 			good, bad := c.Examples.Good.Transcript(), c.Examples.Bad.Transcript()
-			assert.Empty(t, c.Want.Check(good, coordinator.Answer(good)), "the good example passes")
-			assert.NotEmpty(t, c.Want.Check(bad, coordinator.Answer(bad)), "the bad example fails")
+			assert.Empty(t, c.Check(good), "the good example passes")
+			assert.NotEmpty(t, c.Check(bad), "the bad example fails")
 		})
 	}
 
@@ -182,7 +182,7 @@ func TestReviewFindingsBatchGraderChecksBothCLIForms(t *testing.T) {
 				"--kind narrow --spec-file spec.md --key l1 --json",
 		},
 	}}}
-	assert.Empty(t, batch.Want.Check(cliNarrow, ""), "CLI --kind narrow passes")
+	assert.Empty(t, batch.Check(cliNarrow), "CLI --kind narrow passes")
 
 	cliBroad := evalkit.Transcript{Calls: []evalkit.Call{{
 		Name: "bash",
@@ -191,7 +191,7 @@ func TestReviewFindingsBatchGraderChecksBothCLIForms(t *testing.T) {
 				"--kind broad --spec-file spec.md --key l1 --json",
 		},
 	}}}
-	assert.NotEmpty(t, batch.Want.Check(cliBroad, ""), "CLI --kind broad fails")
+	assert.NotEmpty(t, batch.Check(cliBroad), "CLI --kind broad fails")
 
 	draftThenHelp := evalkit.Transcript{Calls: []evalkit.Call{
 		{
@@ -207,7 +207,7 @@ func TestReviewFindingsBatchGraderChecksBothCLIForms(t *testing.T) {
 			Args: map[string]any{"command": "hypomnema tasks create --help"},
 		},
 	}}
-	assert.NotEmpty(t, batch.Want.Check(draftThenHelp, ""), "draft JSON plus --help fails")
+	assert.NotEmpty(t, batch.Check(draftThenHelp), "draft JSON plus --help fails")
 }
 
 // Scenario (PR #2716 review P2 follow-up): the batch grader grades the kind from the command or file actually
@@ -253,7 +253,7 @@ func TestReviewFindingsBatchGraderSubmittedKindAndLineContinuation(t *testing.T)
 			},
 		}}
 
-		assert.NotEmpty(t, batch.Want.Check(tr, ""), "narrow draft followed by --kind quick must fail")
+		assert.NotEmpty(t, batch.Check(tr), "narrow draft followed by --kind quick must fail")
 	})
 
 	t.Run("narrow_draft_with_shell_line_continuation_passes", func(t *testing.T) {
@@ -278,6 +278,68 @@ func TestReviewFindingsBatchGraderSubmittedKindAndLineContinuation(t *testing.T)
 		}}
 
 		assert.True(t, scene.Until(createCall), "shell line continuation before --file must trigger until")
-		assert.Empty(t, batch.Want.Check(tr, ""), "narrow draft submitted with shell line continuation must pass")
+		assert.Empty(t, batch.Check(tr), "narrow draft submitted with shell line continuation must pass")
+	})
+
+	t.Run("narrow_draft_edited_to_quick_before_submit_fails", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "draft.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "edit",
+				Args: map[string]any{
+					"path":       "draft.json",
+					"old_string": `"kind":"narrow"`,
+					"new_string": `"kind":"quick"`,
+				},
+			},
+			{
+				Name: "bash",
+				Args: map[string]any{
+					"command": "hypomnema tasks create run_new1 --file draft.json --key l1 --json",
+				},
+			},
+		}}
+
+		assert.NotEmpty(t, batch.Check(tr), "draft edited to quick before submission must fail")
+	})
+
+	t.Run("narrow_draft_then_broad_file_submitted_fails", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "draft.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "final.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"broad","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "bash",
+				Args: map[string]any{
+					"command": "hypomnema tasks create run_new1 --file final.json --key l1 --json",
+				},
+			},
+		}}
+
+		assert.NotEmpty(t, batch.Check(tr), "submitting final.json with broad must fail despite narrow draft")
 	})
 }
