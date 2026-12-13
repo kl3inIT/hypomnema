@@ -44,10 +44,14 @@ const mergedCIHold = time.Hour
 // says which. A Run that does not qualify is left as it is. Pending wake-ups are written first so a startup sweep
 // cannot finish a Run whose events have not woken its coordinator yet (issue #1843). Every condition is read again
 // inside the transaction that finishes the Run, so a Task, a wake-up or a merge committed meanwhile keeps it open.
-func (s *Service) FinishSettledRuns(ctx context.Context, _ ReadPullRequest) ([]string, error) {
+// A Run held on a pull request it did not find, whose last word is closed, is finished only once read says it is
+// still closed (confirmClosedReviews, issue #2685).
+func (s *Service) FinishSettledRuns(ctx context.Context, read ReadPullRequest) ([]string, error) {
 	if _, err := s.WakeChats(ctx); err != nil {
 		return nil, fmt.Errorf("waking chats before finishing runs: %w", err)
 	}
+
+	keep, confirmErr := s.confirmClosedReviews(ctx, read)
 
 	ids, err := s.read().ListOpenRunIDs(ctx)
 	if err != nil {
@@ -59,7 +63,15 @@ func (s *Service) FinishSettledRuns(ctx context.Context, _ ReadPullRequest) ([]s
 		errs []error
 	)
 
+	if confirmErr != nil {
+		errs = append(errs, confirmErr)
+	}
+
 	for _, id := range ids {
+		if keep[id] {
+			continue
+		}
+
 		finished, err := s.finishIfSettled(ctx, id)
 		if err != nil {
 			errs = append(errs, err)
@@ -425,7 +437,7 @@ func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int
 		return 0, fmt.Errorf("reopening pull request %s: %w", url, err)
 	}
 
-	reviewed, err := s.settleReviewedPullRequest(ctx, url, githost.RequestState{Status: githost.RequestOpen})
+	reviewed, err := s.settleReviewedPullRequest(ctx, url, githost.RequestState{Status: githost.RequestOpen}, nil)
 
 	return reopened + reviewed, err
 }

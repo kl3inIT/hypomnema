@@ -18,12 +18,22 @@ import (
 // so reviewHoldsRun found no end and held it for good. What the pull request did is written on the Run's reviewer
 // Task as it is for an author's: from the App's delivery (SettleClosedPullRequest, ReopenPullRequest) and from the
 // minute's pass (followReviewStallRequests), which also reaches the Runs held before this change on its first pass.
+// A pass's read is written only while the Run's pull request states are what they were before the pass read anything,
+// as the ended Tasks' reads are guarded (settleEndedTaskPullRequest, issue #1843). A close can be undone with no
+// delivery the control plane sees (it was down), so a Run held on a closed pull request is finished only after the
+// host still says closed (confirmClosedReviews), as Orca rechecks before each removal (see autofinish.go).
 
 // heldReview is an open Run whose last Task event holds a review stall on url, a pull request none of the Run's
-// Dispatches found.
+// Dispatches found; latest and ends are what the Run said of url when it was listed: its last merged, closed or
+// reopened, and how many of those it wrote.
 type heldReview struct {
 	run, task, url string
+	latest         string
+	ends           int64
 }
+
+// heldKey keys a heldReview by its Run and pull request.
+func heldKey(run, url string) string { return run + "\x00" + strings.ToLower(url) }
 
 // heldReviews lists the heldReview of the open Runs.
 func heldReviews(ctx context.Context, q *store.Queries) ([]heldReview, error) {
@@ -64,7 +74,21 @@ func heldReviews(ctx context.Context, q *store.Queries) ([]heldReview, error) {
 			continue // its Dispatch's lookup settles it
 		}
 
-		out = append(out, heldReview{run: row.RunID, task: stall.TaskID, url: stall.PullRequest})
+		params := store.PullRequestLatestStateParams{RunID: nullString(row.RunID), Url: stall.PullRequest}
+
+		latest, err := q.PullRequestLatestState(ctx, params)
+		if err != nil {
+			return nil, fmt.Errorf("reading what run %s's reviewed pull request did: %w", row.RunID, err)
+		}
+
+		ends, err := q.PullRequestEndsOfRun(ctx, store.PullRequestEndsOfRunParams(params))
+		if err != nil {
+			return nil, fmt.Errorf("counting what run %s's reviewed pull request did: %w", row.RunID, err)
+		}
+
+		out = append(out, heldReview{
+			run: row.RunID, task: stall.TaskID, url: stall.PullRequest, latest: latest, ends: ends,
+		})
 	}
 
 	return out, nil
@@ -74,13 +98,8 @@ func containsFold(list []string, s string) bool {
 	return slices.ContainsFunc(list, func(v string) bool { return strings.EqualFold(v, s) })
 }
 
-// heldReviewRequests lists the pull requests the open Runs' heldReview are about.
-func (s *Service) heldReviewRequests(ctx context.Context) ([]string, error) {
-	held, err := heldReviews(ctx, s.read())
-	if err != nil {
-		return nil, err
-	}
-
+// heldURLs lists the pull requests of held, each once.
+func heldURLs(held []heldReview) []string {
 	urls := make([]string, 0, len(held))
 	for _, h := range held {
 		if !containsFold(urls, h.url) {
@@ -88,13 +107,89 @@ func (s *Service) heldReviewRequests(ctx context.Context) ([]string, error) {
 		}
 	}
 
-	return urls, nil
+	return urls
+}
+
+// confirmClosedReviews reads from the host each pull request an open Run is held on whose last word is closed, and
+// returns the Runs that may not finish yet: those whose pull request the host says is open again, on which reopened
+// is written, and those whose pull request could not be read. Only a read that failed for a reason other than having
+// nothing to read is returned as an error.
+func (s *Service) confirmClosedReviews(ctx context.Context, read ReadPullRequest) (map[string]bool, error) {
+	held, err := heldReviews(ctx, s.read())
+	if err != nil {
+		return nil, err
+	}
+
+	// Only the Runs that would finish now are worth a read.
+	now := s.clock.Now().UnixMilli()
+
+	var closed []heldReview
+
+	for _, h := range held {
+		if h.latest != string(PullRequestClosed) {
+			continue
+		}
+
+		settled, err := s.runSettled(ctx, s.read(), now, h.run)
+		if err != nil {
+			return nil, err
+		}
+
+		if settled {
+			closed = append(closed, h)
+		}
+	}
+
+	kindOf := registeredKind(ctx, s.read())
+	keep := map[string]bool{}
+
+	var errs []error
+
+	for _, url := range heldURLs(closed) {
+		confirmed := false
+
+		var kind githost.Kind
+		if r, ok := githost.ParseRequest(url, func(host string) (githost.Kind, bool) {
+			var known bool
+			kind, known = kindOf(host)
+
+			return kind, known
+		}); ok {
+			_, st, err := read(ctx, FollowedRequest{Kind: kind, Repo: r.Repo, Hint: &r})
+
+			switch {
+			case errors.Is(err, ErrCannotFollow), errors.Is(err, githost.ErrNoRequest),
+				errors.Is(err, githost.ErrRequestGone):
+			case err != nil:
+				errs = append(errs, fmt.Errorf("reading pull request %s before finishing the runs held on it: %w", url, err))
+			case st.Status == githost.RequestOpen:
+				_, err := s.settleReviewedPullRequest(ctx, url, st, closed)
+				errs = append(errs, err)
+			default:
+				confirmed = true
+			}
+		}
+
+		if !confirmed {
+			for _, h := range closed {
+				if strings.EqualFold(h.url, url) {
+					keep[h.run] = true
+				}
+			}
+		}
+	}
+
+	return keep, errors.Join(errs...)
 }
 
 // settleReviewedPullRequest writes on each heldReview of url a pull_request escalation of what it did: merged or
 // closed when the Run has not said so yet, reopened when the Run's last word is closed and it is open again. It says
-// how many it wrote. The escalation names no merge commit: a review waits for no CI on the base (MergedCIWaits).
-func (s *Service) settleReviewedPullRequest(ctx context.Context, url string, st githost.RequestState) (int, error) {
+// how many it wrote. A read of the host passes the heldReview listed before it read: a Run not among them, or whose
+// pull request states changed since, is left as it is, since the read may be older than what changed them. A
+// delivery passes nil. The escalation names no merge commit: a review waits for no CI on the base (MergedCIWaits).
+func (s *Service) settleReviewedPullRequest(ctx context.Context, url string, st githost.RequestState,
+	before []heldReview,
+) (int, error) {
 	state, reason := string(PullRequestClosed), "closed without a merge"
 
 	switch st.Status {
@@ -118,6 +213,24 @@ func (s *Service) settleReviewedPullRequest(ctx context.Context, url string, st 
 		for _, h := range held {
 			if !strings.EqualFold(h.url, url) {
 				continue
+			}
+
+			if before != nil {
+				i := slices.IndexFunc(before, func(b heldReview) bool { return heldKey(b.run, b.url) == heldKey(h.run, h.url) })
+				if i < 0 {
+					continue
+				}
+
+				ends, err := q.PullRequestEndsOfRun(ctx, store.PullRequestEndsOfRunParams{
+					RunID: nullString(h.run), Url: h.url,
+				})
+				if err != nil {
+					return fmt.Errorf("counting what run %s's reviewed pull request did: %w", h.run, err)
+				}
+
+				if ends != before[i].ends {
+					continue // stale: something was written since the read began
+				}
 			}
 
 			latest, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{

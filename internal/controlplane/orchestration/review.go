@@ -333,17 +333,17 @@ func (s *Service) reportReviewStall(ctx context.Context, q *store.Queries, now i
 
 // A Run can review a pull request without having an author Task in the Run. Follow the reported URL in that
 // case, using the same host reader and cadence as the author path: the pull requests of open review stall to-dos,
-// and those a review stall holds an open Run on (issue #2685), whose end is written on that Run.
-func (s *Service) followReviewStallRequests(ctx context.Context, read ReadPullRequest, seen map[string]bool) error {
+// and those a review stall holds an open Run on (issue #2685), listed in held before the pass read anything, whose
+// end is written on that Run.
+func (s *Service) followReviewStallRequests(ctx context.Context, read ReadPullRequest, seen map[string]bool,
+	heldRuns []heldReview,
+) error {
 	todos, err := s.read().OpenReviewStallRequests(ctx)
 	if err != nil {
 		return fmt.Errorf("listing pull requests with open review stall to-dos: %w", err)
 	}
 
-	held, err := s.heldReviewRequests(ctx)
-	if err != nil {
-		return err
-	}
+	held := heldURLs(heldRuns)
 
 	prs := slices.Clone(todos)
 	for _, pr := range held {
@@ -380,7 +380,7 @@ func (s *Service) followReviewStallRequests(ctx context.Context, read ReadPullRe
 				errs = append(errs, s.closeMergedReviewStalls(ctx, pr))
 			}
 			if containsFold(held, pr) {
-				_, err := s.settleReviewedPullRequest(ctx, pr, state)
+				_, err := s.settleReviewedPullRequest(ctx, pr, state, heldRuns)
 				errs = append(errs, err)
 			}
 		}

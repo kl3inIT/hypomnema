@@ -1022,6 +1022,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 	var (
 		reads = map[string]lookupRead{}
 		ended []endedPRDue
+		held  []heldReview
 		due   []lookupGroup
 		inDue = map[string]bool{}
 		now   = s.clock.Now().UnixMilli()
@@ -1035,6 +1036,10 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 		read = rememberReads(read, reads)
 
 		if ended, err = s.endedTaskPullRequestsDue(ctx); err != nil {
+			return err
+		}
+
+		if held, err = heldReviews(ctx, s.read()); err != nil {
 			return err
 		}
 
@@ -1151,7 +1156,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 	}
 
 	if found {
-		errs = append(errs, s.followReviewStallRequests(ctx, read, seen))
+		errs = append(errs, s.followReviewStallRequests(ctx, read, seen, held))
 		if _, err := s.settleEndedTaskPullRequests(ctx, read, ended); err != nil {
 			errs = append(errs, err)
 		}
@@ -1269,7 +1274,7 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 
 		settled += found
 
-		reviewed, err := s.settleReviewedPullRequest(ctx, requestURL(kind, r), st)
+		reviewed, err := s.settleReviewedPullRequest(ctx, requestURL(kind, r), st, nil)
 		if err != nil {
 			return settled, err
 		}

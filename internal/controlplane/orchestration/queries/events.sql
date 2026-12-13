@@ -186,6 +186,14 @@ SELECT CAST(coalesce((
       AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
     ORDER BY seq DESC LIMIT 1), '') AS TEXT) AS state;
 
+-- name: PullRequestEndsOfRun :one
+-- How many pull_request escalations of the Run said a pull request merged, closed or reopened (issue #2685): a read
+-- of the host taken before one more was written is stale.
+SELECT count(*) FROM events
+WHERE run_id = @run_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+  AND lower(json_extract(payload, '$.pull_request')) = lower(CAST(@url AS TEXT))
+  AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened');
+
 -- name: CountFreshMergedCIWaitsOfRun :one
 -- The merges of a Run whose CI on the base no wake-up has told yet and that were recorded after since (issue #1802):
 -- MergedCIWaits of one Run, bounded.
