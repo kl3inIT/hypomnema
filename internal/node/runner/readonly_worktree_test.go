@@ -68,7 +68,7 @@ func TestReviewerScratchCopyCheckoutLeavesWorktreeCleanAfterEnd(t *testing.T) {
 	assert.Equal(t, prHeadSHA, gitRun(t, g.worktree, "rev-parse", "HEAD"))
 	dirtyBeforeEnd := gitStatusPorcelain(t, g.worktree)
 	require.NotEmpty(t, dirtyBeforeEnd, "scratch copy checkout must make the linked worktree appear dirty")
-	assert.Len(t, strings.Split(strings.TrimRight(dirtyBeforeEnd, "\n"), "\n"), 4)
+	assert.Len(t, strings.Split(strings.TrimRight(dirtyBeforeEnd, "\r\n"), "\n"), 4)
 
 	// Finish the reviewer cleanly.
 	require.NoError(t, bridge.Finish(bridge.Dir(g.sup.dir(d.ID)), bridge.Final{
@@ -84,7 +84,7 @@ func TestReviewerScratchCopyCheckoutLeavesWorktreeCleanAfterEnd(t *testing.T) {
 
 	gotA, err := os.ReadFile(filepath.Join(g.worktree, "a.txt"))
 	require.NoError(t, err)
-	assert.Equal(t, "base-a\n", string(gotA))
+	assert.Equal(t, "base-a\n", strings.ReplaceAll(string(gotA), "\r\n", "\n"))
 	_, err = os.Stat(filepath.Join(g.worktree, "removed.txt"))
 	require.NoError(t, err, "base file must be present")
 	_, err = os.Stat(filepath.Join(g.worktree, "added.txt"))
