@@ -43,6 +43,11 @@ type CleanupWorktree struct {
 	HasRepo    bool     `json:"has_repo"`
 	Dispatches []string `json:"dispatches"`
 	Accepted   []string `json:"accepted,omitempty"`
+	// TaskEnded is the Task's terminal status (succeeded, failed or canceled), empty while it has none, and
+	// RunEndedAt is when its Run finished, in Unix milliseconds. With both, the node removes a worktree that holds
+	// changes once they are old enough, after saving the changes (issue #2702); without them it keeps it.
+	TaskEnded  string `json:"task_ended,omitempty"`
+	RunEndedAt int64  `json:"run_ended_at,omitempty"`
 }
 
 type CleanupAck struct {

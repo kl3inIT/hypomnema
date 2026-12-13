@@ -74,7 +74,8 @@ SELECT * FROM dispatches
 WHERE task_id = @task_id AND status IN ('queued', 'starting', 'running', 'stopping', 'unknown', 'stop_unknown');
 
 -- name: WorktreeDispatches :many
-SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, r.id AS run_id, r.status AS run_status, r.repo
+SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, t.status AS task_status,
+       r.id AS run_id, r.status AS run_status, r.finished_at AS run_finished_at, r.repo
 FROM conversations c JOIN dispatches d ON d.conversation_id = c.id
 JOIN tasks t ON c.task_id = t.id JOIN runs r ON t.run_id = r.id
 WHERE c.node_id = @node_id AND c.worktree = @worktree;

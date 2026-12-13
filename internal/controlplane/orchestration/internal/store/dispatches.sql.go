@@ -2232,7 +2232,8 @@ func (q *Queries) UpsertCooldown(ctx context.Context, arg UpsertCooldownParams) 
 }
 
 const worktreeDispatches = `-- name: WorktreeDispatches :many
-SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, r.id AS run_id, r.status AS run_status, r.repo
+SELECT d.id, d.status, d.accepted_at, d.settled_at, d.declined_low_disk, t.id AS task_id, t.status AS task_status,
+       r.id AS run_id, r.status AS run_status, r.finished_at AS run_finished_at, r.repo
 FROM conversations c JOIN dispatches d ON d.conversation_id = c.id
 JOIN tasks t ON c.task_id = t.id JOIN runs r ON t.run_id = r.id
 WHERE c.node_id = ?1 AND c.worktree = ?2
@@ -2250,8 +2251,10 @@ type WorktreeDispatchesRow struct {
 	SettledAt       sql.NullInt64
 	DeclinedLowDisk int64
 	TaskID          string
+	TaskStatus      string
 	RunID           string
 	RunStatus       string
+	RunFinishedAt   sql.NullInt64
 	Repo            sql.NullString
 }
 
@@ -2271,8 +2274,10 @@ func (q *Queries) WorktreeDispatches(ctx context.Context, arg WorktreeDispatches
 			&i.SettledAt,
 			&i.DeclinedLowDisk,
 			&i.TaskID,
+			&i.TaskStatus,
 			&i.RunID,
 			&i.RunStatus,
+			&i.RunFinishedAt,
 			&i.Repo,
 		); err != nil {
 			return nil, err

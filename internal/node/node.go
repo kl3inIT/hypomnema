@@ -451,6 +451,10 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.CheckStopped,
 			CleanTemp: all.supervisor.CleanTemp, CleanRunDir: all.supervisor.CleanRunDir,
 			CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
+			DiscardWorktree: func(ctx context.Context, path string, stopped func() bool) (daemon.WorktreeSnapshot, error) {
+				saved, err := all.supervisor.Worktrees.Discard(ctx, path, stopped)
+				return daemon.WorktreeSnapshot{Path: saved.Path, Bytes: saved.Bytes, LeftOut: saved.LeftOut}, err
+			},
 			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers, Docker: docker,
 		},
 		Reach: ReachHost,

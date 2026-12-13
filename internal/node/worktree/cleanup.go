@@ -14,8 +14,22 @@ import (
 
 // Clean removes a stopped Dispatch's worktree; its branch stays. It holds the worktree path's lock, and the
 // mirror's lock while Git changes the mirror, as Ensure does (issue #868). The cleanup's Git process holds
-// both locks too, so they stay held until it exits even if the node dies first.
+// both locks too, so they stay held until it exits even if the node dies first. A Git worktree with changes is
+// kept, with diskguard.ErrDirty.
 func (m Maker) Clean(ctx context.Context, path string, hasRepo bool, stopped func() bool) error {
+	return m.remove(ctx, path, hasRepo, stopped, nil)
+}
+
+// Discard removes a stopped Dispatch's Git worktree as Clean does, and one with changes too, after saving them as
+// a Snapshot; when the Snapshot cannot be saved the worktree stays. Codex deletes its managed worktrees once their
+// chat is archived and saves a snapshot of the work first (issue #2702).
+func (m Maker) Discard(ctx context.Context, path string, stopped func() bool) (Snapshot, error) {
+	var saved Snapshot
+	err := m.remove(ctx, path, true, stopped, &saved)
+	return saved, err
+}
+
+func (m Maker) remove(ctx context.Context, path string, hasRepo bool, stopped func() bool, save *Snapshot) error {
 	state, err := m.lockPath("worktree", path)
 	if err != nil {
 		return err
@@ -26,7 +40,7 @@ func (m Maker) Clean(ctx context.Context, path string, hasRepo bool, stopped fun
 	}
 	defer func() { _ = worktree.Close() }()
 
-	if err := m.clean(ctx, path, hasRepo, stopped, worktree); err != nil {
+	if err := m.clean(ctx, path, hasRepo, stopped, worktree, save); err != nil {
 		return err
 	}
 	// A worktree left in place, because its Dispatch was not stopped, keeps its pending marker.
@@ -37,7 +51,7 @@ func (m Maker) Clean(ctx context.Context, path string, hasRepo bool, stopped fun
 }
 
 func (m Maker) clean(
-	ctx context.Context, path string, hasRepo bool, stopped func() bool, worktree *mirrorLock,
+	ctx context.Context, path string, hasRepo bool, stopped func() bool, worktree *mirrorLock, save *Snapshot,
 ) error {
 	allowed := filepath.Join(m.Root, "worktrees")
 	if err := diskguard.CheckTree(ctx, path); err != nil {
@@ -88,8 +102,12 @@ func (m Maker) clean(
 	if !stopped() {
 		return diskguard.ErrInUse
 	}
+	dirty := false
 	if err := cleanStatus(ctx, gitPath, path); err != nil {
-		return err
+		if save == nil || !errors.Is(err, diskguard.ErrDirty) {
+			return err
+		}
+		dirty = true
 	}
 	if !stopped() {
 		return diskguard.ErrInUse
@@ -119,6 +137,11 @@ func (m Maker) clean(
 	if diskguard.DryRun(ctx) {
 		return nil
 	}
+	if dirty {
+		if *save, err = m.saveSnapshot(ctx, gitPath, path, mirror); err != nil {
+			return fmt.Errorf("saving the worktree's changes: %w", err)
+		}
+	}
 	// Git unlinks without making a read-only directory writable, so an ignored Go module cache would stop it half
 	// way, after the .git file went (issue #1472).
 	if err := diskguard.MakeTreeWritable(ctx, path, m.Root, allowed); err != nil {
@@ -130,8 +153,12 @@ func (m Maker) clean(
 		return err
 	}
 	defer func() { _ = lock.Close() }()
-	remove, err := diskguard.ScopedCommand(ctx, scopes, gitPath,
-		"-c", "status.showUntrackedFiles=all", "-c", "core.fsmonitor=false", "-C", mirror, "worktree", "remove", "--", path)
+	args := []string{"-c", "status.showUntrackedFiles=all", "-c", "core.fsmonitor=false", "-C", mirror,
+		"worktree", "remove"}
+	if dirty {
+		args = append(args, "--force")
+	}
+	remove, err := diskguard.ScopedCommand(ctx, scopes, gitPath, append(args, "--", path)...)
 	if err != nil {
 		return err
 	}

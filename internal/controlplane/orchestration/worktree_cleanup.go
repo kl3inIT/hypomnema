@@ -52,6 +52,9 @@ func (s *Service) CheckWorktreeCleanupWithProtection(ctx context.Context, nodeID
 		}
 
 		approved := nodeproto.CleanupWorktree{WorktreePath: candidate, HasRepo: rows[0].Repo.String != ""}
+		if TaskStatus(rows[0].TaskStatus).terminal() && rows[0].RunFinishedAt.Valid {
+			approved.TaskEnded, approved.RunEndedAt = rows[0].TaskStatus, rows[0].RunFinishedAt.Int64
+		}
 		for _, row := range rows {
 			approved.Dispatches = append(approved.Dispatches, row.ID)
 			if row.AcceptedAt.Valid && row.DeclinedLowDisk == 0 {
