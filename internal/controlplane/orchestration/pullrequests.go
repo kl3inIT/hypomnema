@@ -1268,6 +1268,13 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 		}
 
 		settled += found
+
+		reviewed, err := s.settleReviewedPullRequest(ctx, requestURL(kind, r), st)
+		if err != nil {
+			return settled, err
+		}
+
+		settled += reviewed
 	}
 
 	return settled, nil

@@ -161,10 +161,11 @@ func (s *Service) runSettled(ctx context.Context, q *store.Queries, now int64, i
 }
 
 // reviewHoldsRun reports whether the review on the Run's last Task event is a stall that keeps the Run open (issue
-// #2101): one waiting for the owner, or an incorrect verdict while its pull request has not merged or closed. A
-// completed review is put on that event whatever its verdict (completeTask), and a correct or unknown one, or an
-// incorrect one whose pull request merged or closed anyway, asks nothing more of the Run; the board still shows it
-// (activeReviewStall).
+// #2101): one waiting for the owner, or an incorrect verdict, while its pull request has not merged or closed. A
+// completed review is put on that event whatever its verdict (completeTask), and a correct or unknown one, or a stall
+// whose pull request merged or closed anyway, asks nothing more of the Run; the board still shows it
+// (activeReviewStall). A merge closes the owner's to-do of the stall too (CloseMergedReviewStallsTx), so a stall
+// waiting for the owner no longer holds once its pull request ended (issue #2685).
 func reviewHoldsRun(ctx context.Context, q *store.Queries, id string) (bool, error) {
 	stall, err := activeReviewStall(ctx, q, id)
 	if err != nil || stall == nil {
@@ -172,9 +173,7 @@ func reviewHoldsRun(ctx context.Context, q *store.Queries, id string) (bool, err
 	}
 
 	switch {
-	case stall.WaitingForOwner:
-		return true, nil
-	case stall.Verdict != "incorrect":
+	case !stall.WaitingForOwner && stall.Verdict != "incorrect":
 		return false, nil
 	case stall.PullRequest == "":
 		return true, nil
@@ -360,8 +359,9 @@ func lookupPending(ctx context.Context, q *store.Queries, now int64, run store.R
 
 // ReopenPullRequest makes followed again, in the open Runs, the pull request a pull_request event of the GitHub
 // App said reopened (issue #1802): its last settling says closed, so the Run must not count it as ended. A
-// pull_request escalation of state reopened is written on the Dispatch that settled it; the minute's pass reads the
-// current state from the host from then on. It says how many it reopened.
+// pull_request escalation of state reopened is written on the Dispatch that settled it, and on the reviewer Task of a
+// Run a review stall holds on it (issue #2685); the minute's pass reads the current state from the host from then
+// on. It says how many it reopened.
 func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int, error) {
 	kind, known := registeredKind(ctx, s.read())(r.Repo.Host)
 	if !known {
@@ -425,5 +425,7 @@ func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int
 		return 0, fmt.Errorf("reopening pull request %s: %w", url, err)
 	}
 
-	return reopened, nil
+	reviewed, err := s.settleReviewedPullRequest(ctx, url, githost.RequestState{Status: githost.RequestOpen})
+
+	return reopened + reviewed, err
 }

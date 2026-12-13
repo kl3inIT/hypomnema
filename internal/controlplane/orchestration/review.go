@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
@@ -331,17 +332,31 @@ func (s *Service) reportReviewStall(ctx context.Context, q *store.Queries, now i
 }
 
 // A Run can review a pull request without having an author Task in the Run. Follow the reported URL in that
-// case, using the same host reader and cadence as the author path.
+// case, using the same host reader and cadence as the author path: the pull requests of open review stall to-dos,
+// and those a review stall holds an open Run on (issue #2685), whose end is written on that Run.
 func (s *Service) followReviewStallRequests(ctx context.Context, read ReadPullRequest, seen map[string]bool) error {
-	prs, err := s.read().OpenReviewStallRequests(ctx)
+	todos, err := s.read().OpenReviewStallRequests(ctx)
 	if err != nil {
 		return fmt.Errorf("listing pull requests with open review stall to-dos: %w", err)
+	}
+
+	held, err := s.heldReviewRequests(ctx)
+	if err != nil {
+		return err
+	}
+
+	prs := slices.Clone(todos)
+	for _, pr := range held {
+		if !containsFold(prs, pr) {
+			prs = append(prs, pr)
+		}
 	}
 
 	kindOf := registeredKind(ctx, s.read())
 	var errs []error
 	for _, pr := range prs {
-		if seen[strings.ToLower(pr)] {
+		// A pull request a Dispatch's lookup settled in this pass needs no second read, unless a Run holds on it.
+		if seen[strings.ToLower(pr)] && !containsFold(held, pr) {
 			continue
 		}
 		var kind githost.Kind
@@ -360,8 +375,14 @@ func (s *Service) followReviewStallRequests(ctx context.Context, read ReadPullRe
 			// errReadBefore: the part of the pass that read it said its failure (issue #2101).
 		case err != nil:
 			errs = append(errs, fmt.Errorf("reading pull request %s for its review stall to-do: %w", pr, err))
-		case state.Status == githost.RequestMerged:
-			errs = append(errs, s.closeMergedReviewStalls(ctx, pr))
+		default:
+			if state.Status == githost.RequestMerged {
+				errs = append(errs, s.closeMergedReviewStalls(ctx, pr))
+			}
+			if containsFold(held, pr) {
+				_, err := s.settleReviewedPullRequest(ctx, pr, state)
+				errs = append(errs, err)
+			}
 		}
 	}
 	return errors.Join(errs...)
