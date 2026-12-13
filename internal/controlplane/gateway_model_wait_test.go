@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -331,4 +332,36 @@ func TestARestRestoredAtStartIsTheStoresRest(t *testing.T) {
 	require.True(t, cooling, "the scheduler and the CLI read the rest from the store")
 	assert.Equal(t, resets, rest.Until.UTC())
 	assert.Equal(t, "The weekly usage window is used up.", rest.Reason)
+}
+
+// Scenario (issue #2666, second case): one Codex account rests on its 5-hour window for two hours; the other does not
+// rest, but its access token is due and the token endpoint does not answer its refresh this once. Without a token its
+// list of models cannot be read either when it was never read. Either way the pick leaves it out and the request is
+// refused, yet an account of the runtime is free now: the gateway must not write a model-wide wait until the resting
+// account's reset, which holds every Task on the model for two hours.
+func TestAPassedOverAccountThatDoesNotRestWritesNoModelWideWait(t *testing.T) {
+	t.Parallel()
+	for _, listKnown := range []bool{false, true} {
+		t.Run(fmt.Sprint("its list known: ", listKnown), func(t *testing.T) {
+			t.Parallel()
+			w := newCodexWaitWorld(t, "resting", "free")
+			ctx := t.Context()
+			resets := w.clock.Now().Add(2 * time.Hour).Truncate(time.Second)
+			require.NoError(t, w.orch.CoolAccount(ctx, "codex", w.ids["resting"], resets, "usage_limit",
+				"The 5-hour usage window is used up."))
+			if listKnown {
+				rec, bearers := w.ask()
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, []string{"free"}, bearers)
+			}
+			w.exec(`UPDATE secret_versions SET access_token_expires_at = ?
+				WHERE secret_id = (SELECT id FROM secrets WHERE name = 'free')`, w.clock.Now().Add(time.Second).UnixMilli())
+			w.vendor.err = errors.New("the token endpoint answered 503")
+
+			rec, bearers := w.ask()
+			require.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
+			assert.Empty(t, bearers)
+			assert.Empty(t, w.waits(), "the account that does not rest may serve the model now")
+		})
+	}
 }
