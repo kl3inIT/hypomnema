@@ -118,7 +118,9 @@ func TestWorktreeCleanupDoesNotRequireAShimForAnAcceptedDiskDecline(t *testing.T
 	call := w.accept(dispatch)
 	require.NoError(t, w.s.ReportStarted(ctx, w.again(call), "pid:123", "session"))
 	require.NoError(t, w.finish(call, success("done")))
+	finished := w.clock.now
 	require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
+	w.advance(time.Hour)
 	approved, _, err := w.s.CheckWorktreeCleanupWithProtection(ctx, w.node.ID, []nodeproto.WorktreePath{{
 		RunID: w.run.ID, TaskID: task.ID, Path: path.Join("/srv/wt", w.run.ID, task.ID),
 	}})
@@ -126,6 +128,9 @@ func TestWorktreeCleanupDoesNotRequireAShimForAnAcceptedDiskDecline(t *testing.T
 	require.Len(t, approved, 1)
 	assert.ElementsMatch(t, []string{offer.ID, dispatch.ID}, approved[0].Dispatches)
 	assert.Equal(t, []string{dispatch.ID}, approved[0].Accepted)
+	// The node saves and removes a worktree that holds changes by these (issue #2702).
+	assert.Equal(t, string(TaskSucceeded), approved[0].TaskEnded)
+	assert.Equal(t, finished.UnixMilli(), approved[0].RunEndedAt)
 }
 
 func TestDiskReceiptUsesControlPlaneClockAndDeclineCannotReplaceNewerHeartbeat(t *testing.T) {

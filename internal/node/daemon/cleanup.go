@@ -21,6 +21,20 @@ import (
 
 const cleanupEvery = 5 * time.Minute
 
+// defaultDirtyWorktreeRetention is how long after its Run finished a worktree that holds changes of an ended Task
+// is kept before it is saved and removed: the node's retention for a settled Dispatch's run directory (run_gc.go),
+// so a worktree goes with its transcript. Codex removes its managed worktrees, a snapshot saved first, once their
+// chat is archived (issue #2702).
+const defaultDirtyWorktreeRetention = defaultRunDirRetention
+
+// WorktreeSnapshot is what DiscardWorktree saved of a worktree: the file, its size, and how many untracked files
+// its limits left out.
+type WorktreeSnapshot struct {
+	Path    string
+	Bytes   int64
+	LeftOut int
+}
+
 type Maintenance struct {
 	NodeHome string
 	Binary   string
@@ -31,6 +45,11 @@ type Maintenance struct {
 	CleanTemp     func(ctx context.Context, id string) error
 	CleanRunDir   func(ctx context.Context, id string) error
 	CleanWorktree func(ctx context.Context, path string, hasRepo bool, stopped func() bool) error
+	// DiscardWorktree removes a Git worktree as CleanWorktree does, and one holding changes too, after saving them
+	// (issue #2702). Nil: such a worktree is kept.
+	DiscardWorktree func(ctx context.Context, path string, stopped func() bool) (WorktreeSnapshot, error)
+	// DirtyWorktreeRetention overrides defaultDirtyWorktreeRetention when positive.
+	DirtyWorktreeRetention time.Duration
 	// RunDirRetention and RunDirMaxBytes override the settled run-directory GC defaults when positive (issue #2082).
 	RunDirRetention time.Duration
 	RunDirMaxBytes  int64
@@ -287,6 +306,12 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		}
 		_, bytes := diskguard.TreeSize(ctx, tree.Path)
 		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
+		if errors.Is(err, diskguard.ErrDirty) && tree.HasRepo && d.dirtyWorktreeDue(tree) {
+			var saved WorktreeSnapshot
+			if saved, err = d.cfg.Maintenance.DiscardWorktree(ctx, tree.Path, stopped); err == nil && !r.DryRun {
+				r.saved(home, id, tree.TaskEnded, saved)
+			}
+		}
 		d.outcome(ctx, r, ClassWorktree, id, bytes, err)
 		if err != nil || r.DryRun {
 			keepDispatches(kept, tree.Dispatches)
@@ -299,6 +324,24 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 	}
 
 	return nil
+}
+
+// dirtyWorktreeDue says a worktree that holds changes may be saved and removed: its Task ended and its Run finished
+// at least the retention ago. Codex does it for any outcome of the chat; t3code only for a finished thread
+// (apps/server/src/storageCleanup.ts:1717 at 29ef2e201d4d).
+func (d *Daemon) dirtyWorktreeDue(tree nodeproto.CleanupWorktree) bool {
+	if d.cfg.Maintenance.DiscardWorktree == nil || tree.TaskEnded == "" || tree.RunEndedAt <= 0 {
+		return false
+	}
+	retention := d.cfg.Maintenance.DirtyWorktreeRetention
+	if retention <= 0 {
+		retention = defaultDirtyWorktreeRetention
+	}
+	now := time.Now
+	if d.cfg.Maintenance.Now != nil {
+		now = d.cfg.Maintenance.Now
+	}
+	return now().Sub(time.UnixMilli(tree.RunEndedAt)) >= retention
 }
 
 func (d *Daemon) requestCleanup(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,

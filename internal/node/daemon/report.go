@@ -54,6 +54,8 @@ type CleanupReport struct {
 	Kept        []ReportItem   `json:"kept"`
 	Failed      []ReportItem   `json:"failed"`
 	NotLookedAt []ReportItem   `json:"not_looked_at"`
+	// Saved is where the pass saved the changes of each worktree it removed with them (issue #2702).
+	Saved []SavedItem `json:"saved,omitempty"`
 	// Blocked says the volume was still below its byte or inode floor after the pass; GoCache is then the build caches by age.
 	Blocked bool                 `json:"blocked,omitempty"`
 	GoCache *diskguard.CacheAges `json:"go_cache_by_age,omitempty"`
@@ -103,6 +105,26 @@ type ReportItem struct {
 	Class  string `json:"class"`
 	ID     string `json:"id,omitempty"`
 	Reason string `json:"reason"`
+}
+
+// SavedItem is the saved changes of one removed worktree: its ids, how its Task ended, the file under the node's
+// home that `git apply` restores on the Task's base, its size, and how many untracked files the limits left out.
+type SavedItem struct {
+	Class     string `json:"class"`
+	ID        string `json:"id"`
+	TaskEnded string `json:"task_ended"`
+	Path      string `json:"path"`
+	Bytes     int64  `json:"bytes"`
+	LeftOut   int    `json:"left_out,omitempty"`
+}
+
+func (r *CleanupReport) saved(home, id, taskEnded string, s WorktreeSnapshot) {
+	path := s.Path
+	if rel, err := filepath.Rel(home, s.Path); err == nil && home != "" {
+		path = filepath.ToSlash(rel)
+	}
+	r.Saved = append(r.Saved, SavedItem{Class: ClassWorktree, ID: id, TaskEnded: taskEnded, Path: path,
+		Bytes: s.Bytes, LeftOut: s.LeftOut})
 }
 
 func (r *CleanupReport) removed(class string, bytes int64) {
