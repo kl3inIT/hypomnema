@@ -2,8 +2,10 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
+import { listBots } from "@/api/generated/sdk.gen"
+
 import { LoginScreen } from "./login-screen"
-import { resetSession, useSession } from "./session"
+import { checkSession, resetSession, signOut, useSession } from "./session"
 
 function State() {
   return <output>{useSession()}</output>
@@ -78,4 +80,76 @@ test("a locked address is told how long to wait", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Too many wrong tries; try again in 30s.",
   )
+})
+
+// Scenario: an unauthenticated checkSession (/api/v1/me) is already in flight when the owner signs in
+// (for example, / beforeLoad's 401 rendered LoginScreen while SignedInLayout's mount effect called
+// checkSession). When that pre-sign-in 401 settles after POST /api/v1/session succeeds, the page stays
+// signed in; a later 401 from a request started after sign-in still signs it out.
+test("a pre-sign-in 401 settling after sign-in does not sign out", async () => {
+  const user = userEvent.setup()
+  let finishMe!: (res: Response) => void
+  const mePending = new Promise<Response>((resolve) => {
+    finishMe = resolve
+  })
+
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = input instanceof Request ? input.url : String(input)
+    const pathname = new URL(url).pathname
+    if (pathname === "/api/v1/me") return mePending
+    if (pathname === "/api/v1/session") return Promise.resolve(new Response(null, { status: 204 }))
+    return Promise.resolve(new Response(null, { status: 401 }))
+  })
+
+  render(
+    <>
+      <LoginScreen />
+      <State />
+    </>,
+  )
+
+  const check = checkSession()
+  await fill(user, "admin", "correct horse")
+  expect(await screen.findByText("signed-in")).toBeInTheDocument()
+
+  finishMe(new Response(null, { status: 401 }))
+  await check
+
+  expect(screen.getByText("signed-in")).toBeInTheDocument()
+
+  // A request started after sign-in that gets 401 still ends the session.
+  await listBots().catch(() => {})
+  expect(await screen.findByText("signed-out")).toBeInTheDocument()
+})
+
+// Scenario: a checkSession started while signed in settles with 200 after the owner signs out;
+// the page stays signed out.
+test("a pre-sign-out session check settling after sign-out does not sign back in", async () => {
+  let finishMe!: (res: Response) => void
+  const mePending = new Promise<Response>((resolve) => {
+    finishMe = resolve
+  })
+
+  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = input instanceof Request ? input.url : String(input)
+    const pathname = new URL(url).pathname
+    if (pathname === "/api/v1/me") return mePending
+    return Promise.resolve(new Response(null, { status: 204 }))
+  })
+
+  render(<State />)
+
+  const check = checkSession()
+  await signOut()
+  expect(await screen.findByText("signed-out")).toBeInTheDocument()
+
+  finishMe(
+    new Response(JSON.stringify({ id: "usr_1", username: "admin" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  )
+  await check
+
+  expect(screen.getByText("signed-out")).toBeInTheDocument()
 })
