@@ -206,9 +206,11 @@ func TestAStackedTaskStartsFromItsParentsBranch(t *testing.T) {
 }
 
 // Scenario (issue #2663): the coordinator asks for a review of a stacked pull request by hand, naming its author Task.
-// The review diffs against the branch the author's pull request targets, not the Run's base, as an automatic review
-// does; a review of a pull request on the Run's base keeps the default.
-func TestAReviewMadeByHandOfAStackedPullRequestTakesItsBase(t *testing.T) {
+// The branch the author's pull request was opened against may be gone: once the parent merged and its branch was
+// deleted, the host retargeted the pull request. So the review is refused until the coordinator names the pull
+// request's current target as start_from, and a named one wins over the author's; a review of a pull request on the
+// Run's base keeps the default.
+func TestAReviewMadeByHandOfAStackedPullRequestNamesItsCurrentBase(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -225,11 +227,21 @@ func TestAReviewMadeByHandOfAStackedPullRequestTakesItsBase(t *testing.T) {
 	w.succeed(parent.ID, "PR #1")
 	w.succeed(stacked.ID, "PR #2")
 
-	created := w.tasks(
-		NewTask{Ref: "review-page", Profile: "reviewer", Kind: "narrow", ReviewOf: stacked.ID, Spec: "review"},
-		NewTask{Ref: "review-api", Profile: "reviewer", Kind: "narrow", ReviewOf: parent.ID, Spec: "review"},
-	)
-	assert.Equal(t, [2]string{branch, ""}, [2]string{created[0].PRBase, created[1].PRBase})
+	review := func(ref, of string) NewTask {
+		return NewTask{Ref: ref, Profile: "reviewer", Kind: "narrow", ReviewOf: of, Spec: "review"}
+	}
+
+	_, err = w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{review("review-page", stacked.ID)})
+	require.ErrorIs(t, err, ErrInvalid, "the author's base may have been retargeted")
+	assert.ErrorContains(t, err, "start_from")
+
+	stillStacked := review("review-stacked", stacked.ID)
+	stillStacked.StartFrom = branch
+	retargeted := review("review-retargeted", stacked.ID)
+	retargeted.StartFrom, retargeted.PRBase = branch, PRBaseRunBase
+	created := w.tasks(stillStacked, retargeted, review("review-api", parent.ID))
+	assert.Equal(t, [3]string{branch, "", ""},
+		[3]string{created[0].PRBase, created[1].PRBase, created[2].PRBase})
 }
 
 // Scenario (issue #690): while a Task continues another's branch, the other's worker takes no follow-up and a failed
