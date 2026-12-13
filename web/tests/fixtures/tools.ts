@@ -94,3 +94,30 @@ export const exceptedToolAccess: ToolAccess = {
   }),
   skills: [],
 }
+
+// The Full preset with the web, which the preset already has, added again and one browser tool taken away by
+// exceptions (issue #2655).
+export const redundantToolAccess: ToolAccess = {
+  families: fullToolAccess.families.map((family) => {
+    if (family.name === "web") {
+      const reason = "Added by an exception"
+      return {
+        ...family,
+        reason,
+        source: "exception",
+        tools: family.tools.map((tool) => ({ ...tool, reason, source: "exception" })),
+      }
+    }
+    if (family.name !== "browser") return family
+
+    return {
+      ...family,
+      tools: family.tools.map((tool) =>
+        tool.name === "agent_browser_click"
+          ? { ...tool, state: "off", reason: "Removed by an exception", source: "exception" }
+          : tool,
+      ),
+    }
+  }),
+  skills: [],
+}
