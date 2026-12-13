@@ -257,8 +257,9 @@ func profilesMetrics(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
-// failedShare is the real failures over the Dispatches that ran to an outcome, leaving out the rate-limited ones as
-// OpenRouter's uptime leaves out 429s (issue #2627).
+// failedShare is the real failures over the Dispatches that ran to an outcome, succeeded or failed: the rate-limited
+// ones are left out as OpenRouter's uptime leaves out 429s (issue #2627), and the canceled and other ones never ran to
+// an outcome.
 func failedShare(succeeded, failed int64) string {
 	if succeeded+failed == 0 {
 		return ""
