@@ -21,9 +21,10 @@
 
   <section>
     <h2>Implemented: option A + T1 for the card, A for Tools (owner, 2026-12-11)</h2>
-    <p>The shots below are the built client against the e2e tests' fake server, desktop 1280×720 and phone 390×844,
-      taken by the browser tests in <code>web/tests/chat.spec.ts</code> (a finished Task with a marked-up result and
-      a merged PR, over the wallpaper) and <code>web/tests/bots.spec.ts</code> (a Bot's Tools section).</p>
+    <p>The shots below are the built client against the e2e tests' fake server, desktop 1280×720 and phone 412×839
+      (Playwright's Pixel 7 at DPR 2.625, 1082×2202 px), taken by the browser tests in
+      <code>web/tests/chat.spec.ts</code> (a finished Task with a short title, a marked-up result and a merged PR, over
+      the wallpaper) and <code>web/tests/bots.spec.ts</code> (a Bot's Tools section).</p>
     <h3>Task card: one see-through pill, title as its link, PR as “#n merged”, result on a second line</h3>
     <div class="screens">
       <figure><figcaption>Desktop, two lines of the result</figcaption><img src="chat-task-card-desktop.png" alt="A finished Task's card: #2552 title, done, #2641 merged, and the start of the result on a second line"></figure>
@@ -35,8 +36,8 @@
     </div>
     <h3>Every system row on the same surface over a wallpaper</h3>
     <div class="screens">
-      <figure><figcaption>Desktop, dark over a wallpaper: notices, approvals and wake-ups</figcaption><img src="chat-system-rows-dark-desktop.png" alt="Notice, approval and wake-up rows in see-through pills over a wallpaper"></figure>
-      <figure class="phone"><figcaption>Phone, dark</figcaption><img src="chat-system-rows-dark-phone.png" alt="The same system rows on a phone"></figure>
+      <figure><figcaption>Desktop, dark over a wallpaper: notices, approvals and wake-ups</figcaption><img src="chat-status-timeline-dark-desktop.png" alt="Notice, approval and wake-up rows in see-through pills over a wallpaper"></figure>
+      <figure class="phone"><figcaption>Phone, dark</figcaption><img src="chat-status-timeline-dark-phone.png" alt="The same system rows on a phone"></figure>
     </div>
     <h3>Tools: what a preset is in one line, then only the families that differ</h3>
     <div class="screens">
@@ -51,7 +52,8 @@
 
   <h2>Design options that the owner chose from (PR #2636)</h2>
   <p>Drawn in <a href="prototype.html">prototype.html</a> (open with <code>?show=task-a</code> and so on for one frame).
-    Screenshots of the prototype, desktop 1280×800 and phone 390×844. Data is made up.</p>
+    Screenshots of the prototype: desktop 1280px-wide crops (heights 455–1627px) and phone 390px-wide crops at 2× DPR
+    (780px wide, heights 996–3478px). Data is made up.</p>
 
   <section>
     <h2>Items 3 + 4 — Task card in the chat</h2>

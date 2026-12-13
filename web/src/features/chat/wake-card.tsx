@@ -222,9 +222,9 @@ function RunChatChip({ runId, label }: { runId: string; label: string }) {
   )
 }
 
-// useWakeNames names a wake-up's ids from the work the app already reads: a Task's first line and its agent, a
-// Run's objective, an open question's text. The Task itself is the one the chat's dock read with its Run, else the
-// board's.
+// useWakeNames names a wake-up's ids from the work the app already reads: a Task's title (falling back to its
+// spec's first line) and its agent, a Run's objective, an open question's text. The Task itself is the one the
+// chat's dock read with its Run, else the board's.
 function useWakeNames(): WakeNames {
   const { cards } = useWork()
   const dock = useDock()

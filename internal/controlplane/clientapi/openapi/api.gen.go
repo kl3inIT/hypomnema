@@ -3608,6 +3608,7 @@ func (e TokenKind) Valid() bool {
 
 // Defines values for ToolAccessSource.
 const (
+	ToolAccessBot        ToolAccessSource = "bot"
 	ToolAccessConnection ToolAccessSource = "connection"
 	ToolAccessException  ToolAccessSource = "exception"
 	ToolAccessPreset     ToolAccessSource = "preset"
@@ -3616,6 +3617,8 @@ const (
 // Valid indicates whether the value is a known member of the ToolAccessSource enum.
 func (e ToolAccessSource) Valid() bool {
 	switch e {
+	case ToolAccessBot:
+		return true
 	case ToolAccessConnection:
 		return true
 	case ToolAccessException:
@@ -11522,9 +11525,11 @@ type ToolAccess struct {
 
 // ToolAccessItem defines model for ToolAccessItem.
 type ToolAccessItem struct {
-	Name   string           `json:"name"`
-	Reason string           `json:"reason"`
-	Source ToolAccessSource `json:"source"`
+	// InPreset Whether the selected preset includes this tool before exceptions or caps.
+	InPreset bool             `json:"in_preset"`
+	Name     string           `json:"name"`
+	Reason   string           `json:"reason"`
+	Source   ToolAccessSource `json:"source"`
 
 	// State Off by policy, on but confirmed only in context, unavailable despite policy, or available.
 	State ToolAccessState `json:"state"`
@@ -11551,10 +11556,13 @@ type ToolFamily struct {
 
 // ToolFamilyAccess defines model for ToolFamilyAccess.
 type ToolFamilyAccess struct {
-	Description string           `json:"description"`
-	Name        string           `json:"name"`
-	Reason      string           `json:"reason"`
-	Source      ToolAccessSource `json:"source"`
+	Description string `json:"description"`
+
+	// InPreset Whether the selected preset includes this family before exceptions or caps.
+	InPreset bool             `json:"in_preset"`
+	Name     string           `json:"name"`
+	Reason   string           `json:"reason"`
+	Source   ToolAccessSource `json:"source"`
 
 	// State Off by policy, on but confirmed only in context, unavailable despite policy, or available.
 	State ToolAccessState  `json:"state"`

@@ -49,6 +49,7 @@ export const toolFamilies: ToolFamily[] = [
 
 export const fullToolAccess: ToolAccess = {
   families: toolFamilies.map((family) => {
+    const inPreset = family.name !== "phone"
     const state =
       family.name === "phone" ? "off" : family.name === "whatsapp" ? "unavailable" : "available"
     const reason =
@@ -64,7 +65,8 @@ export const fullToolAccess: ToolAccess = {
       state,
       reason,
       source,
-      tools: family.tools.map((name) => ({ name, state, reason, source })),
+      in_preset: inPreset,
+      tools: family.tools.map((name) => ({ name, state, reason, source, in_preset: inPreset })),
     }
   }),
   skills: [{ name: "android-device", missing: true, reason: "Phone tools are off" }],

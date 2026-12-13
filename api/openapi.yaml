@@ -15545,24 +15545,30 @@ components:
           items: { $ref: "#/components/schemas/SkillAccess" }
     ToolFamilyAccess:
       type: object
-      required: [name, description, state, reason, source, tools]
+      required: [name, description, state, reason, source, in_preset, tools]
       properties:
         name: { type: string }
         description: { type: string }
         state: { $ref: "#/components/schemas/ToolAccessState" }
         reason: { type: string }
         source: { $ref: "#/components/schemas/ToolAccessSource" }
+        in_preset:
+          type: boolean
+          description: Whether the selected preset includes this family before exceptions or caps.
         tools:
           type: array
           items: { $ref: "#/components/schemas/ToolAccessItem" }
     ToolAccessItem:
       type: object
-      required: [name, state, reason, source]
+      required: [name, state, reason, source, in_preset]
       properties:
         name: { type: string }
         state: { $ref: "#/components/schemas/ToolAccessState" }
         reason: { type: string }
         source: { $ref: "#/components/schemas/ToolAccessSource" }
+        in_preset:
+          type: boolean
+          description: Whether the selected preset includes this tool before exceptions or caps.
     ToolAccessState:
       type: string
       enum: [off, on, unavailable, available]
@@ -15570,8 +15576,8 @@ components:
       description: Off by policy, on but confirmed only in context, unavailable despite policy, or available.
     ToolAccessSource:
       type: string
-      enum: [preset, exception, connection]
-      x-enum-varnames: [ToolAccessPreset, ToolAccessException, ToolAccessConnection]
+      enum: [preset, exception, connection, bot]
+      x-enum-varnames: [ToolAccessPreset, ToolAccessException, ToolAccessConnection, ToolAccessBot]
     SkillAccess:
       type: object
       required: [name, missing, reason]

@@ -590,6 +590,7 @@ const reported = {
     "# #2552: measure the starting cost of a worker before it calls its model\n\nRead the dispatch timeline.",
     "succeeded",
   ),
+  title: "#2552 · measure worker starting cost",
   latest_dispatch: {
     id: "dsp_1",
     task_id: "tsk_1",
@@ -645,7 +646,7 @@ test("a finished Task's card shows its title, result and pull request", async ({
       }),
   )
 
-  const title = "#2552: measure the starting cost of a worker before it calls its model"
+  const title = "#2552 · measure worker starting cost"
   const result = page.getByText(/^Done\. Each worker now records the seconds/)
   const card = page.getByRole("log").getByRole("note", { name: new RegExp(`^Task ${title} done`) })
   await expect(card).toBeVisible()

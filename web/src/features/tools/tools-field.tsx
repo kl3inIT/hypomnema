@@ -132,11 +132,11 @@ function SavedAccess({ access }: { access: ToolAccess }) {
       </h3>
       {diff.changed.length > 0 && (
         <ul aria-label="Families that differ" className="divide-y rounded-lg border">
-          {diff.changed.map(({ family, change }) => (
+          {diff.changed.map(({ family, change, reason }) => (
             <li key={family.name} className="flex min-w-0 items-start gap-3 px-3 py-2 text-sm">
               <span className="min-w-0 flex-1">
                 <span className="font-medium capitalize">{family.name}</span>
-                <span className="block pt-0.5 text-xs text-muted-foreground">{family.reason}</span>
+                <span className="block pt-0.5 text-xs text-muted-foreground">{reason}</span>
               </span>
               <Badge variant={changes[change].variant}>{changes[change].label}</Badge>
             </li>

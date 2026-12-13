@@ -29,11 +29,16 @@ func (s *Server) toolAccess(ctx context.Context, bot *orchestration.Bot, runtime
 		unavailable = s.toolUnavailability(ctx, runtime)
 	}
 
+	presetOnly := agenttool.ToolSwitches{Preset: switches.Preset}
 	out := &openapi.ToolAccess{Families: []openapi.ToolFamilyAccess{}, Skills: []openapi.SkillAccess{}}
 	for _, family := range agenttool.ToolFamilies {
-		access := openapi.ToolFamilyAccess{Name: family.Name, Description: family.Description}
+		access := openapi.ToolFamilyAccess{
+			Name:        family.Name,
+			Description: family.Description,
+			InPreset:    presetOnly.AllowsFamily(family.Name),
+		}
 		for _, name := range family.Tools {
-			item := toolAccessItem(name, family.Name, bot, switches, connections, unavailable)
+			item := toolAccessItem(name, family.Name, bot, switches, presetOnly, connections, unavailable)
 			access.Tools = append(access.Tools, item)
 
 			// A family's state is its own tools': the phone is not on because the browser's family gives the video
@@ -88,11 +93,17 @@ func (s *Server) toolAccess(ctx context.Context, bot *orchestration.Bot, runtime
 	return out, nil
 }
 
-func toolAccessItem(name, family string, bot *orchestration.Bot, switches agenttool.ToolSwitches,
+func toolAccessItem(name, family string, bot *orchestration.Bot, switches, presetOnly agenttool.ToolSwitches,
 	connections []orchestration.Connection, unavailable map[string]string,
 ) openapi.ToolAccessItem {
 	allowed, source, reason := switches.Decision(name)
-	item := openapi.ToolAccessItem{Name: name, State: "off", Source: openapi.ToolAccessSource(source), Reason: reason}
+	item := openapi.ToolAccessItem{
+		Name:     name,
+		State:    "off",
+		Source:   openapi.ToolAccessSource(source),
+		Reason:   reason,
+		InPreset: presetOnly.Allows(name),
+	}
 	if !allowed {
 		return item
 	}
