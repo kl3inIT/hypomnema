@@ -563,3 +563,54 @@ func TestAnOpenRouterProviderListsChatModels(t *testing.T) {
 	assert.True(t, profilestore.ThroughGateway(p.Kind))
 	assert.Equal(t, "openrouter/meta/muse-ember-1.1:free", profilestore.GatewayModelName(p.Kind, p.Name, p.Models[0]))
 }
+
+// Scenario (issue #2684): an OpenRouter provider serves free models only until the owner turns the option off, as
+// OmniRoute's connection option keeps a connection to its free models (src/shared/utils/freeModels.ts); the option
+// stays off when the vendor's list rewrites the provider's YAML, comes back when the provider is made again, and is
+// refused on a provider of another kind.
+func TestAnOpenRouterProviderServesFreeModelsOnlyUntilTurnedOff(t *testing.T) {
+	t.Parallel()
+
+	s := newSeedStore(t)
+	ctx := t.Context()
+	source := "name: openrouter\nkind: openrouter\nmodels: [vendor/a:free]\n"
+
+	p, err := s.ApplyProvider(ctx, "", source)
+	require.NoError(t, err)
+	assert.True(t, p.FreeModelsOnly, "on by default")
+
+	p, err = s.SetFreeModelsOnly(ctx, "openrouter", false)
+	require.NoError(t, err)
+	assert.False(t, p.FreeModelsOnly)
+
+	_, _, err = s.SetProviderModels(ctx, "openrouter", []string{"vendor/a:free", "vendor/paid"})
+	require.NoError(t, err)
+
+	listed, err := s.ListProviders(ctx)
+	require.NoError(t, err)
+
+	for _, l := range listed {
+		assert.False(t, l.FreeModelsOnly, l.Name)
+	}
+
+	p, err = s.SetFreeModelsOnly(ctx, "openrouter", true)
+	require.NoError(t, err)
+	assert.True(t, p.FreeModelsOnly)
+
+	_, err = s.SetFreeModelsOnly(ctx, "openrouter", false)
+	require.NoError(t, err)
+	require.NoError(t, s.DeleteProvider(ctx, "openrouter"))
+	p, err = s.ApplyProvider(ctx, "", source)
+	require.NoError(t, err)
+	assert.True(t, p.FreeModelsOnly, "a provider made again under the name starts free-only")
+
+	_, err = s.ApplyProvider(ctx, "", "name: gpu\nkind: openai_compatible\nbase_url: https://gpu.example/v1\n"+
+		"models: [qwen3-4b]\n")
+	require.NoError(t, err)
+
+	_, err = s.SetFreeModelsOnly(ctx, "gpu", true)
+	require.ErrorIs(t, err, storeerr.ErrInvalid)
+
+	_, err = s.SetFreeModelsOnly(ctx, "nobody", false)
+	require.ErrorIs(t, err, storeerr.ErrNotFound)
+}

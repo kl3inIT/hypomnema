@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,9 @@ import (
 
 type fakeServed map[string][]string
 
+// freeSuffix marks the models a fakeServed's vendor prices free.
+const freeSuffix = ":free"
+
 // readAt is when every list of a fakeServed was read.
 var readAt = time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
 
@@ -23,6 +27,18 @@ func (f fakeServed) ServedList(_ context.Context, runtime string) ([]string, tim
 	names, ok := f[runtime]
 
 	return names, readAt, ok
+}
+
+func (f fakeServed) ServedFreeNames(_ context.Context, runtime string) []string {
+	var free []string
+
+	for _, name := range f[runtime] {
+		if strings.HasSuffix(name, freeSuffix) {
+			free = append(free, name)
+		}
+	}
+
+	return free
 }
 
 // readings serves one list, read anew at each step.
@@ -34,6 +50,8 @@ type readings struct {
 func (r *readings) ServedList(_ context.Context, runtime string) ([]string, time.Time, bool) {
 	return r.names, r.read, runtime == "codex"
 }
+
+func (*readings) ServedFreeNames(context.Context, string) []string { return nil }
 
 type fakeProviders struct {
 	list  []profilestore.Provider
@@ -111,6 +129,27 @@ func TestEachSubscriptionProviderIsGivenWhatItsVendorServes(t *testing.T) {
 	assert.Contains(t, logs.String(), "provider=antigravity-subscription models=gemini-3.8-flash-high removed=gemini-old")
 	assert.Contains(t, logs.String(), "event=gateway.vendor_models_added provider=codex-subscription models=gpt-6.1-terra")
 	assert.Contains(t, logs.String(), "event=gateway.vendor_models_failed provider=claude-subscription")
+}
+
+// Scenario (issue #2684): an OpenRouter provider with "free models only" on, as it is by default, lists only the
+// models OpenRouter's catalog says are free, the paid ones going even when a profile uses one (the gateway refuses
+// them anyway); with the option off it lists the whole catalog, as before.
+func TestAnOpenRouterProviderListsOnlyFreeModelsWhileTheOptionIsOn(t *testing.T) {
+	providers := &fakeProviders{
+		list: []profilestore.Provider{
+			{Name: "openrouter", Kind: profilestore.ProviderOpenRouter, FreeModelsOnly: true},
+			{Name: "openrouter-paid", Kind: profilestore.ProviderOpenRouter},
+		},
+		asked: map[string][]string{},
+	}
+	served := fakeServed{"openrouter": {"vendor/a:free", "vendor/paid", "vendor/b:free"}}
+
+	addVendorModels(t.Context(), served, providers, slog.New(slog.DiscardHandler), nil, "")
+
+	assert.Equal(t, map[string][]string{
+		"replace openrouter":  {"vendor/a:free", "vendor/b:free"},
+		"set openrouter-paid": {"vendor/a:free", "vendor/paid", "vendor/b:free"},
+	}, providers.asked)
 }
 
 // Scenario (review of #832): a Codex model the provider lists is left out of two readings in a row. After the first

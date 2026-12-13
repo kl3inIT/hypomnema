@@ -48,6 +48,8 @@ func (noAccounts) ServedList(context.Context, string) ([]string, time.Time, bool
 	return nil, time.Time{}, false
 }
 
+func (noAccounts) ServedFreeNames(context.Context, string) []string { return nil }
+
 // Scenario: issue #1764. With no account at all, the hourly update reads OpenCode's public list, and the Models page's
 // attributes of the opencode-free provider's model big-pickle are the window and largest output that list gives it,
 // through the same wiring the control plane makes (gatewayVendorModels); a free model the list gives no limit stays

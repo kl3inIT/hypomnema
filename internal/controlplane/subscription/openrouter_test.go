@@ -95,6 +95,33 @@ func TestOpenRouterListsItsChatModels(t *testing.T) {
 	assert.False(t, models[1].Free)
 }
 
+// Scenario (issue #2684): OpenRouter's list says which models are free by the one check (prices.CatalogFree): an
+// explicit is_free false makes a ":free" variant paid, and a model priced 0 in and out is free whatever its id.
+func TestOpenRouterSaysWhichModelsAreFreeByTheirRows(t *testing.T) {
+	t.Parallel()
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"vendor/vetoed:free","is_free":false,"pricing":{"prompt":"0","completion":"0"}},
+			{"id":"vendor/zero","pricing":{"prompt":"0","completion":"0","request":"0"}},
+			{"id":"vendor/paid","pricing":{"prompt":"0.000001","completion":"0.000002"}}
+		]}`))
+	}))
+	t.Cleanup(backend.Close)
+
+	vendor := subscription.NewOpenRouterAt(backend.URL+"/api/v1", &fakeClock{now: t0})
+
+	models, err := vendor.Models(t.Context(), subscription.Token{AccessToken: "test-token"})
+	require.NoError(t, err)
+
+	free := map[string]bool{}
+	for _, m := range models {
+		free[m.Name] = m.Free
+	}
+
+	assert.Equal(t, map[string]bool{"vendor/vetoed:free": false, "vendor/zero": true, "vendor/paid": false}, free)
+}
+
 // Scenario (issue #2679): an OpenRouter key's free models share a daily cap, shown as a window that starts again at
 // midnight UTC.
 func TestOpenRouterShowsItsFreeDailyRequests(t *testing.T) {

@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,8 +27,20 @@ import (
 )
 
 // newOpenRouterGateway serves the OpenRouter provider with one chat model, meta/muse-ember-1.1:free, under the
-// key of the accounts fake (issue #2679).
+// key of the accounts fake (issue #2679), OpenRouter's catalog saying it is free.
 func newOpenRouterGateway(t *testing.T, backend *httptest.Server, subs modelgateway.Subscriptions) chatGateway {
+	t.Helper()
+
+	g, _ := newOpenRouterGatewayOf(t, backend, subs, map[string]bool{"meta/muse-ember-1.1:free": true})
+
+	return g
+}
+
+// newOpenRouterGatewayOf serves the OpenRouter provider with the models of catalog, each free as catalog says
+// (OpenRouter's list read, issue #2684), and returns the provider store too.
+func newOpenRouterGatewayOf(
+	t *testing.T, backend *httptest.Server, subs modelgateway.Subscriptions, catalog map[string]bool,
+) (chatGateway, *orchestration.Service) {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -35,8 +49,15 @@ func newOpenRouterGateway(t *testing.T, backend *httptest.Server, subs modelgate
 
 	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
 
+	models := make([]string, 0, len(catalog))
+	for name := range catalog {
+		models = append(models, name)
+	}
+
+	slices.Sort(models)
+
 	_, err = orch.Profiles().ApplyProvider(t.Context(), "",
-		"name: openrouter\nkind: openrouter\nmodels: [meta/muse-ember-1.1:free]\n")
+		"name: openrouter\nkind: openrouter\nmodels: ["+strings.Join(models, ", ")+"]\n")
 	require.NoError(t, err)
 
 	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
@@ -48,6 +69,7 @@ func newOpenRouterGateway(t *testing.T, backend *httptest.Server, subs modelgate
 
 			return modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+				FreeModelsOnly: p.FreeModelsOnly,
 			}, nil
 		},
 		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
@@ -62,10 +84,16 @@ func newOpenRouterGateway(t *testing.T, backend *httptest.Server, subs modelgate
 			for _, p := range providers {
 				out = append(out, modelgateway.ProviderInfo{
 					Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+					FreeModelsOnly: p.FreeModelsOnly,
 				})
 			}
 
 			return out, nil
+		}).
+		WithOpenRouterFree(func(_ context.Context, model string) (free, known bool) {
+			free, known = catalog[model]
+
+			return free, known
 		})
 
 	_, key, err := svc.AddKey(t.Context(), "pi", []string{modelgateway.AllModels}, nil)
@@ -76,7 +104,7 @@ func newOpenRouterGateway(t *testing.T, backend *httptest.Server, subs modelgate
 		modelgateway.Config{Subscriptions: subs, OpenRouterBaseURL: backend.URL + "/api/v1"})
 	server.Register(mux)
 
-	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}, orch
 }
 
 // openRouterProvider is a fake OpenRouter that records each chat request on its API root and answers with handle.
@@ -134,6 +162,53 @@ func TestOpenRouterServesAChatModelWithToolCalls(t *testing.T) {
 	assert.Zero(t, *u.CostMicros)
 	assert.EqualValues(t, 120, u.Tokens.Prompt)
 	assert.EqualValues(t, 18, u.Tokens.Completion)
+}
+
+// Scenario (issue #2684): while the OpenRouter provider serves free models only, as it does by default, a request
+// for a model OpenRouter's catalog prices is refused before it reaches OpenRouter, as a model no account serves;
+// with the option off the same request reaches OpenRouter.
+func TestAPaidOpenRouterModelIsRefusedWhileFreeModelsOnlyIsOn(t *testing.T) {
+	t.Parallel()
+
+	srv, got := openRouterProvider(t, plain(http.StatusOK,
+		`{"id":"gen-1","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}`))
+	g, orch := newOpenRouterGatewayOf(t, srv, &accounts{},
+		map[string]bool{"meta/muse-ember-1.1:free": true, "vendor/paid": false})
+
+	const askPaid = `{"model":"openrouter/vendor/paid","messages":[{"role":"user","content":"hi"}]}`
+
+	status, _, body := g.call(t, g.key, askPaid)
+	assert.Equal(t, http.StatusNotFound, status, body)
+	assert.Contains(t, body, `"code":"model_not_served"`)
+	assert.Zero(t, got.calls(), "OpenRouter is not asked")
+
+	_, err := orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
+	require.NoError(t, err)
+
+	status, _, body = g.call(t, g.key, askPaid)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, got.calls())
+}
+
+// Scenario (issue #2684): OpenRouter's catalog says a ":free" variant is not free (is_free false). With the option
+// off it is served, and its usage is not counted at 0 on the strength of its name.
+func TestAnOpenRouterModelTheCatalogPricesIsNotFreeByItsName(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := openRouterProvider(t, plain(http.StatusOK,
+		`{"id":"gen-1","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`))
+	g, orch := newOpenRouterGatewayOf(t, srv, &accounts{}, map[string]bool{"meta/muse-ember-1.1:free": false})
+
+	_, err := orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
+	require.NoError(t, err)
+
+	status, _, body := g.call(t, g.key,
+		`{"model":"openrouter/meta/muse-ember-1.1:free","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	u := g.lastUsage(t)
+	assert.Nil(t, u.CostMicros, "not priced 0 by its name")
 }
 
 // Scenario (issue #2679): OpenRouter answers 429 with the moment its rate limit starts again. The model rests until
