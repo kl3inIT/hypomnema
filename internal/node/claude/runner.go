@@ -597,6 +597,8 @@ func (t *turn) awaitNudge() bool {
 		return false
 	}
 
+	// The turn before is over: neither its hold nor its idle, which may arrive after the nudge, ends this one.
+	t.wait.Held, t.wait.Idle = false, false
 	t.wait.Active = true
 	t.wait.IdleAt = time.Time{}
 
