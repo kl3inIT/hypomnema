@@ -761,3 +761,78 @@ func TestADrainedLargeNodeDoesNotStrandAWorkerItsCeilingAskedFor(t *testing.T) {
 	require.NotEmpty(t, id, "the small node is the only one that may run it: the Task does not wait")
 	assert.Equal(t, small.ID, w.nodeOf(id))
 }
+
+// Scenario (review of #2703): the same bimodal series, its learned ceiling over the small node's slice, while the big
+// node cannot run this Task for a reason of its own or of the Task: the big node is named-only, the Task names the
+// small node, the big node lacks a tool the Run uses, lacks Task branch settings the Task asks for, or has no worktree
+// root. Only the small node may run the Task, so its slice is the most room there is: the Task runs there at once.
+func TestTheSliceATaskAsksForIsOfTheNodesThatMayRunIt(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []struct {
+		name  string
+		setup func(w ceilingWorld, big, small Node) (NewRun, NewTask)
+	}{
+		{name: "big node named-only", setup: func(w ceilingWorld, big, _ Node) (NewRun, NewTask) {
+			w.namedOnly(big, true)
+			return NewRun{}, NewTask{}
+		}},
+		{name: "Task names the small node", setup: func(_ ceilingWorld, _, small Node) (NewRun, NewTask) {
+			return NewRun{}, NewTask{Node: small.Name}
+		}},
+		{name: "big node lacks a tool the Run uses", setup: func(w ceilingWorld, _, small Node) (NewRun, NewTask) {
+			_, err := w.s.SaveServiceConnection(w.t.Context(),
+				Connection{Integration: "google", Label: "work", Secret: "vault:work"}, nil)
+			require.NoError(w.t, err)
+			require.NoError(w.t, w.s.NodeTools(w.t.Context(), small.ID, []NodeTool{{Name: "gws", Version: "1.0.0"}}))
+			return NewRun{Uses: []string{"google:work"}}, NewTask{}
+		}},
+		{name: "big node lacks Task branch settings", setup: func(w ceilingWorld, big, small Node) (NewRun, NewTask) {
+			w.helloWith(big, 24*gib, "/srv/wt", false)
+			w.helloWith(small, 8*gib, "/srv/wt", true)
+			return NewRun{}, NewTask{StartFrom: "feature", PRBase: PRBaseRunBase}
+		}},
+		{name: "big node has no worktree root", setup: func(w ceilingWorld, big, _ Node) (NewRun, NewTask) {
+			w.helloWith(big, 24*gib, "", false)
+			return NewRun{}, NewTask{}
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := ceilingWorld{world: newScoreWorld(t), t: t}
+			big := w.sized("node_big", 16, 24*gib)
+			small := w.sized("node_small", 16, 8*gib)
+			for i := range 14 {
+				peak := 1 * gib
+				if i%4 == 3 {
+					peak = 9 * gib
+				}
+				w.finish(w.place("implementer", "org/bimodal"), peak, success("done"), big, small)
+			}
+
+			run, task := scenario.setup(w, big, small)
+			run.Objective, run.Repo, run.CreatedBy = "bimodal", "org/bimodal", "owner"
+			task.Ref, task.Profile, task.Spec = "t", "implementer", "work"
+			made, err := w.s.CreateRun(t.Context(), run)
+			require.NoError(t, err)
+			_, err = w.s.CreateTasks(t.Context(), made.ID, []NewTask{task})
+			require.NoError(t, err)
+			w.aliveAll(big, small)
+
+			created := w.schedule().Created
+			require.Len(t, created, 1, "the small node is the only one that may run it: the Task does not wait")
+			assert.Equal(t, small.ID, w.nodeOf(created[0]))
+		})
+	}
+}
+
+// helloWith says the node's size again with its worktree root and whether it supports Task branch settings.
+func (w ceilingWorld) helloWith(n Node, memory int64, root string, branches bool) {
+	w.t.Helper()
+
+	require.NoError(w.t, w.s.NodeHello(w.t.Context(), n.ID, Hello{
+		WorktreeRoot: root, TaskBranches: branches, System: SystemInfo{CPUs: 16, MemoryBytes: memory},
+		Runtimes: []RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"}},
+	}))
+}
