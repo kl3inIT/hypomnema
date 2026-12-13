@@ -118,6 +118,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			}
 		}
 
+		s.recordReadOnlyHead(ctx, dir, d.ID, o)
 		preCheckpoint = s.captureTurnCheckpoint(ctx, d.ID, o, "pre")
 	} else if err := os.MkdirAll(o.Worktree, 0o700); err != nil {
 		return fmt.Errorf("making the worktree: %w", err)

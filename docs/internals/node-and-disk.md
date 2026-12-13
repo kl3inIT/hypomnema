@@ -16,6 +16,13 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   node reads the review's pinned Git tree and includes root rules and scoped `AGENTS.md` for the changed paths
   in the first message. Automatic reviews use the request's target branch for the diff. For fork reviews, the
   target branch also supplies the rules.
+- **Read-only worktree preservation (issue #2702).** Before starting a read-only or reviewer Dispatch, the node
+  records its worktree's branch, `HEAD` OID, and pre-turn baseline (status, index flags, and a tree snapshot when
+  non-clean, so files created by `scripts.setup` are preserved) in `run/<dispatch>/readonly-head.json`. After exit
+  (including adopted workers), `worktree.Maker.VerifyAndRestoreReadOnly` checks whether `HEAD`, the index (including
+  hidden index flags shared with worktree cleanup), or the working tree drifted from that baseline (for example, when
+  a scratch copy made with `cp -a` shares a linked worktree's `.git` pointer and runs `git checkout`) and restores the
+  worktree to its pre-turn state so cleanup never keeps it as dirty.
 - **Managed CLIs and skills.** `internal/node/agentcli` installs and switches vendor CLI versions directed by the
   control plane; `internal/node/skills` fetches skill archives by digest (`internal/shared/skillpack`) and places them
   where each CLI reads them.

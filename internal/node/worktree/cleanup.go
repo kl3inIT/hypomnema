@@ -186,25 +186,49 @@ func worktreeTaskID(ctx context.Context, gitPath, path string) string {
 	return filepath.Base(path)
 }
 
-func cleanStatus(ctx context.Context, gitPath, path string) error {
-	//nolint:gosec // checked worktree
-	flags, err := exec.CommandContext(ctx, gitPath, "-C", path, "ls-files", "-v", "-z").Output()
+type worktreeStatus struct {
+	IndexFlags []string
+	StatusRaw  string
+}
+
+func readWorktreeStatus(ctx context.Context, gitPath, path string) (worktreeStatus, error) {
+	readEnv := []string{"GIT_OPTIONAL_LOCKS=0", "LC_ALL=C"}
+	flagsOut, err := runCheckpointGitBin(ctx, gitPath, path, readEnv,
+		"--no-optional-locks", "ls-files", "-v", "-z")
 	if err != nil {
-		return err
+		return worktreeStatus{}, err
 	}
-	for entry := range strings.SplitSeq(string(flags), "\x00") {
+	var indexFlags []string
+	for entry := range strings.SplitSeq(string(flagsOut), "\x00") {
 		if entry != "" && entry[0] != 'H' {
-			return fmt.Errorf("%w: index flags or entries that can hide tracked changes", diskguard.ErrDirty)
+			indexFlags = append(indexFlags, entry)
 		}
 	}
-	args := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false",
-		"-c", "core.trustCtime=true", "-c", "core.checkStat=default", "-c", "core.fileMode=true", "-C", path, "status", "--porcelain=v1",
-		"--untracked-files=all", "--ignore-submodules=none"}
-	status, err := exec.CommandContext(ctx, gitPath, args...).Output() //nolint:gosec // checked worktree
+
+	statusOut, err := runCheckpointGitBin(ctx, gitPath, path, readEnv,
+		"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false",
+		"-c", "core.trustCtime=true", "-c", "core.checkStat=default", "-c", "core.fileMode=true",
+		"-c", "core.quotepath=off", "status", "--porcelain=v1", "-z",
+		"--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return worktreeStatus{}, err
+	}
+
+	return worktreeStatus{
+		IndexFlags: indexFlags,
+		StatusRaw:  string(statusOut),
+	}, nil
+}
+
+func cleanStatus(ctx context.Context, gitPath, path string) error {
+	st, err := readWorktreeStatus(ctx, gitPath, path)
 	if err != nil {
 		return err
 	}
-	if len(status) != 0 {
+	if len(st.IndexFlags) > 0 {
+		return fmt.Errorf("%w: index flags or entries that can hide tracked changes", diskguard.ErrDirty)
+	}
+	if st.StatusRaw != "" {
 		return fmt.Errorf("%w: tracked or untracked changes", diskguard.ErrDirty)
 	}
 	return nil

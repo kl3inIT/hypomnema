@@ -288,56 +288,22 @@ func deleteTaskCheckpointRefsInRepo(ctx context.Context, gitPath, repoDir, taskI
 }
 
 func (m Maker) captureCheckpointLocked(ctx context.Context, path, ref string) (Checkpoint, error) {
-	commonDirRaw, err := runCheckpointGit(ctx, path, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return Checkpoint{}, fmt.Errorf("resolving git common dir: %w", err)
-	}
-	commonDir := filepath.FromSlash(strings.TrimSpace(string(commonDirRaw)))
-
 	headSHA, err := resolveCommitRef(ctx, path, "HEAD")
 	if err != nil {
 		return Checkpoint{}, err
 	}
 
-	indexID, err := randomHex(16)
+	treeOID, err := captureWorkingTreeOID(ctx, path, headSHA)
 	if err != nil {
-		return Checkpoint{}, fmt.Errorf("naming checkpoint index: %w", err)
+		return Checkpoint{}, err
 	}
-	tempIndex := filepath.Join(commonDir, "hyp-checkpoint-index-"+indexID)
-	defer func() {
-		_ = os.Remove(tempIndex)
-		_ = os.Remove(tempIndex + ".lock")
-	}()
 
 	commitEnv := []string{
-		"GIT_INDEX_FILE=" + tempIndex,
 		"GIT_AUTHOR_NAME=Hypomnema",
 		"GIT_AUTHOR_EMAIL=hypomnema@users.noreply.github.com",
 		"GIT_COMMITTER_NAME=Hypomnema",
 		"GIT_COMMITTER_EMAIL=hypomnema@users.noreply.github.com",
 		"LC_ALL=C",
-	}
-
-	if headSHA != "" {
-		args := append(append([]string{}, checkpointIndexConfig...), "read-tree", headSHA)
-		if _, err := runCheckpointGit(ctx, path, commitEnv, args...); err != nil {
-			return Checkpoint{}, fmt.Errorf("seeding checkpoint index from HEAD: %w", err)
-		}
-	}
-
-	addArgs := append(append([]string{}, checkpointIndexConfig...), "add", "-A", "--", ".")
-	if _, err := runCheckpointGit(ctx, path, commitEnv, addArgs...); err != nil {
-		return Checkpoint{}, fmt.Errorf("staging worktree into checkpoint index: %w", err)
-	}
-
-	writeTreeArgs := append(append([]string{}, checkpointIndexConfig...), "write-tree")
-	treeOut, err := runCheckpointGit(ctx, path, commitEnv, writeTreeArgs...)
-	if err != nil {
-		return Checkpoint{}, fmt.Errorf("writing checkpoint tree: %w", err)
-	}
-	treeOID := strings.TrimSpace(string(treeOut))
-	if treeOID == "" {
-		return Checkpoint{}, errors.New("git write-tree returned an empty tree oid")
 	}
 
 	commitArgs := []string{"commit-tree", treeOID}
@@ -363,6 +329,53 @@ func (m Maker) captureCheckpointLocked(ctx context.Context, path, ref string) (C
 		CommitOID: commitOID,
 		HeadSHA:   headSHA,
 	}, nil
+}
+
+func captureWorkingTreeOID(ctx context.Context, path, headSHA string) (string, error) {
+	commonDirRaw, err := runCheckpointGit(ctx, path, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", fmt.Errorf("resolving git common dir: %w", err)
+	}
+	commonDir := filepath.FromSlash(strings.TrimSpace(string(commonDirRaw)))
+
+	indexID, err := randomHex(16)
+	if err != nil {
+		return "", fmt.Errorf("naming checkpoint index: %w", err)
+	}
+	tempIndex := filepath.Join(commonDir, "hyp-checkpoint-index-"+indexID)
+	defer func() {
+		_ = os.Remove(tempIndex)
+		_ = os.Remove(tempIndex + ".lock")
+	}()
+
+	indexEnv := []string{
+		"GIT_INDEX_FILE=" + tempIndex,
+		"LC_ALL=C",
+	}
+
+	if headSHA != "" {
+		args := append(append([]string{}, checkpointIndexConfig...), "read-tree", headSHA)
+		if _, err := runCheckpointGit(ctx, path, indexEnv, args...); err != nil {
+			return "", fmt.Errorf("seeding checkpoint index from HEAD: %w", err)
+		}
+	}
+
+	addArgs := append(append([]string{}, checkpointIndexConfig...), "add", "-A", "--", ".")
+	if _, err := runCheckpointGit(ctx, path, indexEnv, addArgs...); err != nil {
+		return "", fmt.Errorf("staging worktree into checkpoint index: %w", err)
+	}
+
+	writeTreeArgs := append(append([]string{}, checkpointIndexConfig...), "write-tree")
+	treeOut, err := runCheckpointGit(ctx, path, indexEnv, writeTreeArgs...)
+	if err != nil {
+		return "", fmt.Errorf("writing checkpoint tree: %w", err)
+	}
+	treeOID := strings.TrimSpace(string(treeOut))
+	if treeOID == "" {
+		return "", errors.New("git write-tree returned an empty tree oid")
+	}
+
+	return treeOID, nil
 }
 
 func (m Maker) applyCheckpointTree(ctx context.Context, path, commitOID string) error {
