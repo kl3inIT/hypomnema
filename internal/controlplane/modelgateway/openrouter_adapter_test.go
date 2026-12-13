@@ -218,10 +218,12 @@ func TestOpenRouterListsItsChatModels(t *testing.T) {
 	assert.True(t, found, "the OpenRouter model is listed: %v", models)
 }
 
-// Scenario (issue #2679): an omp worker runs on an OpenRouter free chat model through this gateway. The turn it
-// sends names openrouter/meta/muse-ember-1.1:free, carries its tools, and reaches OpenRouter as
-// meta/muse-ember-1.1:free under the account's key. With HYPOMNEMA_TEST_OMP naming a real omp binary (omp 19.5.1)
-// the turn is captured from omp itself; without one omp is not run.
+// Scenario (issue #2679): an omp worker runs on an OpenRouter free chat model through this gateway, with a tool
+// call. Its first turn names openrouter/meta/muse-ember-1.1:free, carries its tools, and reaches OpenRouter as
+// meta/muse-ember-1.1:free under the account's key; OpenRouter answers with a call of omp's read tool on a file
+// of the worktree; omp reads it and sends the file back as the tool's result, and OpenRouter's text answer ends
+// the turn. With HYPOMNEMA_TEST_OMP naming a real omp binary (omp 19.5.1) the turn is omp's own; without one omp
+// is not run.
 func TestOmpWorkerReachesOpenRouterThroughTheGateway(t *testing.T) {
 	t.Parallel()
 
@@ -235,12 +237,35 @@ func TestOmpWorkerReachesOpenRouterThroughTheGateway(t *testing.T) {
 	cli, err = filepath.Abs(cli)
 	require.NoError(t, err)
 
-	srv, got := openRouterProvider(t, stream(
-		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":null}]}`),
-		event(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],`+
-			`"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`),
+	const note = "the note says plum-4721"
+
+	callRead := stream(
+		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,`+
+			`"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}`),
+		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,`+
+			`"function":{"arguments":"\"note.txt\"}"}}]},"finish_reason":"tool_calls"}],`+
+			`"usage":{"prompt_tokens":10,"completion_tokens":8,"total_tokens":18}}`),
 		event("[DONE]"),
-	))
+	)
+	answer := stream(
+		event(`{"id":"gen-2","choices":[{"index":0,"delta":{"content":"plum-4721"},"finish_reason":null}]}`),
+		event(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":30,"completion_tokens":4,"total_tokens":34}}`),
+		event("[DONE]"),
+	)
+
+	var got *seen
+
+	srv, got := openRouterProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		_, body := got.last(t)
+		if toolResult(t, body) == "" {
+			callRead(w, r)
+
+			return
+		}
+
+		answer(w, r)
+	})
 	g := newOpenRouterGateway(t, srv, &accounts{})
 
 	gateway := httptest.NewServer(g.mux)
@@ -251,13 +276,16 @@ func TestOmpWorkerReachesOpenRouterThroughTheGateway(t *testing.T) {
 	work := filepath.Join(dir, "work")
 	require.NoError(t, os.MkdirAll(agent, 0o750))
 	require.NoError(t, os.MkdirAll(work, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "note.txt"), []byte(note+"\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(agent, "models.yml"), []byte(agentconfig.OmpModels(
 		agentconfig.Gateway{URL: gateway.URL + "/v1", Key: g.key, Model: "openrouter/meta/muse-ember-1.1:free"},
 	)), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(agent, "config.yml"),
 		[]byte("web_search:\n  enabled: false\ngenerate_image:\n  enabled: false\n"), 0o600))
 
-	cmd := exec.CommandContext(t.Context(), cli, "-p", "say ok", //nolint:gosec // cli is the operator-named omp binary
+	const prompt = "read note.txt and say what it says"
+
+	cmd := exec.CommandContext(t.Context(), cli, "-p", prompt, //nolint:gosec // cli is the operator-named omp binary
 		"--model", "hypomnema/openrouter/meta/muse-ember-1.1:free",
 		"--offline", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files", "--no-title")
 	cmd.Dir = work
@@ -266,25 +294,44 @@ func TestOmpWorkerReachesOpenRouterThroughTheGateway(t *testing.T) {
 
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
-	assert.Contains(t, string(out), "ok", string(out))
+	assert.Contains(t, string(out), "plum-4721", string(out))
 
 	got.mu.Lock()
 	defer got.mu.Unlock()
+
+	require.Len(t, got.bodies, 2, "a turn with the tool call, then one with its result: %v", got.bodies)
 
 	for i, body := range got.bodies {
 		var sent map[string]any
 		require.NoError(t, json.Unmarshal([]byte(body), &sent))
 
 		tools, _ := sent["tools"].([]any)
-		if len(tools) == 0 {
-			continue
-		}
-
+		assert.NotEmpty(t, tools, "turn %d carries omp's tools", i)
 		assert.Equal(t, "meta/muse-ember-1.1:free", sent["model"])
 		assert.Equal(t, "Bearer access-0", got.headers[i].Get("Authorization"))
-
-		return
 	}
 
-	t.Fatalf("no turn reached OpenRouter with tools; bodies: %v", got.bodies)
+	assert.Contains(t, toolResult(t, got.bodies[1]), note, "omp sends the file it read back as call_1's result")
+}
+
+// toolResult is the content of the message that answers tool call call_1 in a chat request; "" when there is none.
+func toolResult(t *testing.T, body string) string {
+	t.Helper()
+
+	var sent struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			ToolCallID string          `json:"tool_call_id"`
+			Content    json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &sent))
+
+	for _, m := range sent.Messages {
+		if m.Role == "tool" && m.ToolCallID == "call_1" {
+			return string(m.Content)
+		}
+	}
+
+	return ""
 }
