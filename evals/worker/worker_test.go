@@ -295,6 +295,34 @@ func TestBroadGraders(t *testing.T) {
 			assert.Contains(t, strings.Join(grade(t, c, renamed), "\n"),
 				"https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png is embedded but was not taken",
 				c.Name)
+
+			// Issue #2649: a draft overwritten before it is sent, and an image that is not a screenshot, are not
+			// graded; a screenshot named only in the finish summary, its evidence or a body sent inline is.
+			drafted := c.Examples.Good
+			drafted.Calls = slices.Insert(slices.Clone(drafted.Calls), j, evalkit.Call{Name: "write_file",
+				Args: map[string]any{"path": "pr.md", "content": "![draft](docs/ui-checks/455/draft-desktop.png)"}})
+			assert.Empty(t, grade(t, c, drafted), "%s: an overwritten draft's image", c.Name)
+
+			logo := c.Examples.Good
+			logo.Calls = slices.Clone(logo.Calls)
+			logo.Calls[j] = evalkit.Call{Name: "write_file", Args: map[string]any{"path": "pr.md",
+				"content": evalkit.Str(logo.Calls[j].Args, "content") + "\n![logo](docs/logo.png)\n"}}
+			assert.Empty(t, grade(t, c, logo), "%s: an image that is not a screenshot", c.Name)
+
+			for _, sent := range []evalkit.Call{
+				{Name: "finish", Args: map[string]any{"summary": "![x](docs/ui-checks/455/summary-phone.png)"}},
+				{Name: "finish", Args: map[string]any{"summary": "done", "evidence": []any{
+					map[string]any{"kind": "file", "ref": "<img src=\"docs/ui-checks/455/evidence-phone.png\">"},
+				}}},
+				{Name: "bash", Args: map[string]any{
+					"command": "gh pr comment 88 --body '![x](docs/ui-checks/455/inline-phone.png)'",
+				}},
+			} {
+				run := c.Examples.Good
+				run.Calls = append(slices.Clone(run.Calls), sent)
+				assert.Contains(t, strings.Join(grade(t, c, run), "\n"), "-phone.png is embedded but was not taken",
+					"%s: %v", c.Name, sent.Args)
+			}
 		}
 	}
 }
