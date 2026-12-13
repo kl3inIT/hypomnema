@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -160,6 +161,38 @@ func TestOpenRouterRestsAModelUntilItsRateLimitResets(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, status, body)
 	assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
 	assert.NotEmpty(t, header.Get("Retry-After"))
+}
+
+// Scenario (review of PR #2682): the free models' daily quota is spent at 16:00 UTC and OpenRouter names midnight
+// as its reset, eight hours on. The model rests until that moment, not for the two hours other providers' resets
+// are cut to, so the gateway does not ask OpenRouter again before the quota is back.
+func TestOpenRouterRestsAModelUntilItsDailyQuotaResets(t *testing.T) {
+	t.Parallel()
+
+	reset := time.Now().Add(8 * time.Hour)
+	calls := 0
+	srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Ratelimit-Limit", "1000")
+		w.Header().Set("X-Ratelimit-Remaining", "0")
+		w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset.UnixMilli()))
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}`))
+	})
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	status, _, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+
+	status, header, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
+
+	after, err := strconv.Atoi(header.Get("Retry-After"))
+	require.NoError(t, err, header.Get("Retry-After"))
+	assert.Greater(t, after, int((7*time.Hour + 59*time.Minute).Seconds()), "the rest lasts until the daily reset")
 }
 
 // Scenario (issue #2679): the gateway lists the provider's chat models as openrouter/<model>, as it lists a
