@@ -23,7 +23,7 @@ const dispatch = {
   id: "dsp_1",
   task_id: "tsk_1",
   node_id: "nod_1",
-  node_name: "aioffice-app",
+  node_name: "node-a",
   status: "running",
   epoch: 2,
   runtime: "claude",
@@ -73,7 +73,7 @@ const bot = {
 
 const node = {
   id: "nod_1",
-  name: "aioffice-app",
+  name: "node-a",
   status: "active",
   max_dispatches: 2,
   reserved: { cpu_millis: 0, memory_bytes: 0 },
