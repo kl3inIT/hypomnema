@@ -41,7 +41,7 @@ func CatalogFree(row []byte) bool {
 		return true
 	}
 
-	if pricing == nil || positivePrice(pricing, 0) {
+	if pricing == nil || positivePrice(pricing) {
 		return false
 	}
 
@@ -51,24 +51,18 @@ func CatalogFree(row []byte) bool {
 	return okPrompt && okCompletion && prompt == 0 && completion == 0
 }
 
-// positivePrice says a value of a row's pricing holds a price above 0, read to OmniRoute's depth of four. A value
-// deeper than that counts as a price: OmniRoute stops there without saying anything, but a row it has not read is not
-// shown free (review of PR #2686).
-func positivePrice(value any, depth int) bool {
-	if depth > 4 {
-		return true
-	}
-
+// positivePrice reports whether any price in a row's pricing tree is above 0 (issue #2689).
+func positivePrice(value any) bool {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, item := range v {
-			if !notPrices[key] && positivePrice(item, depth+1) {
+			if !notPrices[key] && positivePrice(item) {
 				return true
 			}
 		}
 	case []any:
 		for _, item := range v {
-			if positivePrice(item, depth+1) {
+			if positivePrice(item) {
 				return true
 			}
 		}

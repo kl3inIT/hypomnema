@@ -37,8 +37,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
     Anthropic-compatible providers.
 - **OpenRouter's chat models are served beside its decision models** (issue #2679). `openrouter_adapter.go` passes a
   chat body to OpenRouter's `/api/v1/chat/completions` with the account's Bearer key, as 9router-go and OmniRoute do,
-  and a model OpenRouter's catalog says is free costs 0. A 429 rests that model on the key until `X-RateLimit-Reset`
-  (or `Retry-After`), kept whole rather than cut to two hours since the free daily quota resets up to a day on, the key
+  and a model OpenRouter's catalog says is free costs 0. A 429 rests that model on the key until the later of
+  `X-RateLimit-Reset` and `Retry-After` (issue #2683), kept whole rather than cut to two hours since the free daily
+  quota resets up to a day on, the key
   still serving its other models, as OmniRoute locks the exact model on a connection; a refused key or spent credit
   rests the key, and a 401 marks it refused. The key's free models' daily requests
   (`free_model_daily_requests` of `GET /api/v1/key`) are the account's **day** window, resetting at midnight UTC.
@@ -48,10 +49,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   `pricing`. While the provider's option is on (it is unless listed in `paid_model_providers`), the hourly update
   makes its list only the free models, paid ones going even when a profile uses one (`ReplaceProviderModels`); until
   then every listing (the provider page, the pickers, `GET /v1/models`) leaves out a stored model the catalog does not
-  say is free, as OmniRoute filters a free-only connection when it reads it. The gateway refuses any other model of
+  say is free, and any gateway alias whose targets are all refused by a free-only OpenRouter provider (issue #2688),
+  as OmniRoute filters a free-only connection when it reads it. The gateway refuses any other model of
   it before OpenRouter is asked (`upstreamFor`, `model_not_served`), a model the catalog does not name too, and a
   request whose OpenRouter fallback list (`models`) names one (`freeFallbacks`), since OpenRouter bills the model it
-  falls back to. A positive price nested deeper than the four levels the check reads counts as paid. The option is the "Free models only" switch on the provider's page, or
+  falls back to. The option is the "Free models only" switch on the provider's page, or
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
