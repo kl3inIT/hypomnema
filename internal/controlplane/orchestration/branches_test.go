@@ -205,6 +205,33 @@ func TestAStackedTaskStartsFromItsParentsBranch(t *testing.T) {
 	assert.Equal(t, [3]string{"", branch, ""}, [3]string{offer.PushBranch, offer.StartFrom, offer.PRBase})
 }
 
+// Scenario (issue #2663): the coordinator asks for a review of a stacked pull request by hand, naming its author Task.
+// The review diffs against the branch the author's pull request targets, not the Run's base, as an automatic review
+// does; a review of a pull request on the Run's base keeps the default.
+func TestAReviewMadeByHandOfAStackedPullRequestTakesItsBase(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.branchHello(w.node.ID, true)
+
+	run, err := w.runOn("kl3inIT/hypomnema", "")
+	require.NoError(t, err)
+	w.run = run
+
+	parent := w.tasks(NewTask{Ref: "api", Spec: "the endpoint"})[0]
+	branch := "hyp/" + parent.ID
+	stacked := w.tasks(NewTask{Ref: "page", Spec: "the page", StartFrom: branch})[0]
+	require.Equal(t, branch, stacked.PRBase)
+	w.succeed(parent.ID, "PR #1")
+	w.succeed(stacked.ID, "PR #2")
+
+	created := w.tasks(
+		NewTask{Ref: "review-page", Profile: "reviewer", Kind: "narrow", ReviewOf: stacked.ID, Spec: "review"},
+		NewTask{Ref: "review-api", Profile: "reviewer", Kind: "narrow", ReviewOf: parent.ID, Spec: "review"},
+	)
+	assert.Equal(t, [2]string{branch, ""}, [2]string{created[0].PRBase, created[1].PRBase})
+}
+
 // Scenario (issue #690): while a Task continues another's branch, the other's worker takes no follow-up and a failed
 // one is not reopened: both would push to the same branch at once.
 func TestTheTaskWhoseBranchIsContinuedWaits(t *testing.T) {
