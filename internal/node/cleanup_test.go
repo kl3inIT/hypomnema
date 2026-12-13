@@ -118,6 +118,21 @@ func TestADryRunPrintsTheLeftovers(t *testing.T) {
 	assert.Contains(t, text, "Not counted: untagged processes outside a verified scope")
 }
 
+// Scenario: issue #2702. The record of a pass that removed a dirty worktree says where its changes were saved.
+func TestTheRecordSaysWhereAWorktreesChangesWereSaved(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	require.NoError(t, printReport(&out, daemon.CleanupReport{
+		At:      time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC),
+		Removed: []daemon.RemovedClass{{Class: daemon.ClassWorktree, Count: 1, Bytes: 900 << 20}},
+		Saved: []daemon.SavedItem{{Class: daemon.ClassWorktree, ID: "run_1/tsk_1", TaskEnded: "canceled",
+			Path: "worktree-snapshots/run_1/tsk_1.patch", Bytes: 4 << 10, LeftOut: 2}},
+	}))
+
+	assert.Regexp(t, `run_1/tsk_1\s+canceled\s+worktree-snapshots/run_1/tsk_1\.patch\s+4\.0 KiB\s+2 untracked`,
+		out.String())
+}
+
 // Scenario: issue #1705, the owner's command. `hypomnema-node cleanup kill-scope <dispatch>` asks the running node:
 // without --yes it prints what it would kill and kills nothing; with --yes it prints what it killed, the kills for
 // memory read first and the proof; a refusal is the command's error.
