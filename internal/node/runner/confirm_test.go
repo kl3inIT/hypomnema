@@ -92,14 +92,6 @@ func (f *fakeScopes) held(dir string) (string, int) {
 	return f.dir, f.holder
 }
 
-func (f *fakeScopes) namedScope(id string) string {
-	if dir, ok := f.byID[id]; ok {
-		return dir
-	}
-
-	return f.dir
-}
-
 func (f *fakeScopes) named(_ context.Context, id string) (string, error) {
 	if f.finding != nil {
 		f.finding()

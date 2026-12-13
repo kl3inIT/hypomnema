@@ -1966,8 +1966,6 @@ type lookupScopes struct {
 func (*lookupScopes) on() bool                  { return true }
 func (*lookupScopes) held(string) (string, int) { return "", 0 }
 
-func (l *lookupScopes) namedScope(string) string { return l.dir }
-
 func (l *lookupScopes) named(context.Context, string) (string, error) {
 	if l.finding != nil {
 		l.finding()

@@ -1021,10 +1021,6 @@ func PID(dir string) (int, error) {
 
 const identityFile = "shim.identity"
 
-// IdentityFile is the file a shim records its identity in (issue #2577): a run directory without it predates
-// it, and its cleanup takes a different proof than one whose identity cannot be read.
-const IdentityFile = identityFile
-
 // BootID is the machine's boot ID, the one a shim's identity is checked with: the kernel's on Linux, empty on a
 // system without one. The node says it at hello (issue #1608).
 func BootID() (string, error) { return bootID() }
