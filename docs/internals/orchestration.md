@@ -81,7 +81,9 @@ worker itself.
   / min `+100 MiB` and explicit YAML `requests` as override; issue #2287, p60 since #2700). A worker is placed by that
   typical use and capped at its series' high mark, `p95 × 1.15` (`dispatches.memory_max_bytes`, sent as the offer's
   `MemoryLimit`), only where it is above the node's default scope ceiling and never above its workers' slice; a profile's
-  `limits.memory` wins (issue #2700, as Nomad's `memory` / `memory_max`). Each role chain entry runs with its own effort,
+  `limits.memory` wins (issue #2700, as Nomad's `memory` / `memory_max`). An OOM kill holds the series' ceiling, for
+  the window, at least at VPA's bump of the ceiling it was killed at, as one sample among many moves no percentile; and
+  a worker goes only to a node whose slice holds its learned ceiling (the largest connected slice when none does). Each role chain entry runs with its own effort,
   else its role's default, checked against what its runtime and model take when the routing is applied and lowered to
   the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
 - **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with

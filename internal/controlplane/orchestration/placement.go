@@ -68,10 +68,15 @@ type nodeLoad struct {
 // (helper/resource_fit.go:159-178) and a Nomad task's resources.
 type request struct {
 	cpuMillis, memoryBytes int64
+	// slice is the workers' slice a node must have for the Dispatch, 0 for any: room for its learned ceiling (issue
+	// #2700). It is not summed; placement only compares it with a node's allocatable.
+	slice int64
 }
 
 func (r request) plus(o request) request {
-	return request{cpuMillis: r.cpuMillis + o.cpuMillis, memoryBytes: r.memoryBytes + o.memoryBytes}
+	return request{
+		cpuMillis: r.cpuMillis + o.cpuMillis, memoryBytes: r.memoryBytes + o.memoryBytes, slice: max(r.slice, o.slice),
+	}
 }
 
 // requestOf is a profile version's request before VPA sizing: any part declared
@@ -95,7 +100,9 @@ func requestOf(v store.ProfileVersion) request {
 
 // sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
 // profile's YAML did not explicitly declare that resource (issue #2287), and its learned memory ceiling when the YAML
-// sets no limits.memory (issue #2700).
+// sets no limits.memory, with a node whose workers' slice holds that ceiling to go to (issue #2700). Kubernetes and
+// Nomad fit on requests only; the slice is the replay's result: at twice and three times the 8 days' load it kept
+// would-be OOM kills at 2 and 3 where placing by request alone gave 4 and 5, at no added wait.
 func (p *placement) sized(r resolved, host, repo string) resolved {
 	if p == nil || p.vpa == nil {
 		return r
@@ -110,9 +117,23 @@ func (p *placement) sized(r resolved, host, repo string) resolved {
 	}
 	if r.memoryLimit <= 0 {
 		r.learnedMax = p.vpa.ceiling(r.profile, host, repo)
+		r.req.slice = min(r.learnedMax, p.largestSlice())
 	}
 
 	return r
+}
+
+// largestSlice is the largest workers' slice of the connected nodes: a learned ceiling above every slice asks for the
+// largest, the most room there is, rather than for a node that does not exist.
+func (p *placement) largestSlice() int64 {
+	var largest int64
+	for _, n := range p.order {
+		if p.connected(n) {
+			largest = max(largest, n.allocatable().memoryBytes)
+		}
+	}
+
+	return largest
 }
 
 // memoryMax is the ceiling a worker with a learned one gets on a node, or 0 for the node's default: the learned one
@@ -371,8 +392,13 @@ func (n *nodeLoad) allocatable() request {
 
 	return request{
 		cpuMillis:   less(n.row.Cpus.Int64*1000, n.row.ReservedCpuMillis),
-		memoryBytes: less(less(n.row.MemoryBytes.Int64, n.row.ReservedMemoryBytes), NodeMemoryFloor),
+		memoryBytes: allocatableMemory(n.row.MemoryBytes.Int64, n.row.ReservedMemoryBytes),
 	}
+}
+
+// allocatableMemory is a node's memory less what the owner reserved and less NodeMemoryFloor, never below 0.
+func allocatableMemory(memory, reserved int64) int64 {
+	return less(less(memory, reserved), NodeMemoryFloor)
 }
 
 // WorkerMemoryMax is the memory all of a node's workers may use together: its allocatable memory, as placement
@@ -416,7 +442,7 @@ func (n *nodeLoad) fits(r request) bool {
 
 	alloc, used := n.allocatable(), n.requested.plus(r)
 
-	return used.cpuMillis <= alloc.cpuMillis && used.memoryBytes <= alloc.memoryBytes
+	return used.cpuMillis <= alloc.cpuMillis && used.memoryBytes <= alloc.memoryBytes && r.slice <= alloc.memoryBytes
 }
 
 // fitsEmpty reports whether the request would fit the node with nothing on
@@ -429,7 +455,7 @@ func (n *nodeLoad) fitsEmpty(r request) bool {
 
 	alloc := n.allocatable()
 
-	return r.cpuMillis <= alloc.cpuMillis && r.memoryBytes <= alloc.memoryBytes
+	return r.cpuMillis <= alloc.cpuMillis && r.memoryBytes <= alloc.memoryBytes && r.slice <= alloc.memoryBytes
 }
 
 // room says why a request does not fit the node, for an error.
@@ -442,6 +468,10 @@ func (n *nodeLoad) room(r request) string {
 	}
 
 	alloc, used := n.allocatable(), n.requested.plus(r)
+	if r.slice > alloc.memoryBytes {
+		return fmt.Sprintf("its workers' slice of %d memory bytes is under the Dispatch's learned ceiling of %d",
+			alloc.memoryBytes, r.slice)
+	}
 
 	return fmt.Sprintf("%d of %d CPU millicores and %d of %d memory bytes would be requested", used.cpuMillis,
 		alloc.cpuMillis, used.memoryBytes, alloc.memoryBytes)

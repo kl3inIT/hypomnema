@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Automatic VPA Initial resource sizing (issue #2287):
@@ -44,6 +45,9 @@ type weightedSample struct {
 type vpaSeries struct {
 	cpu []weightedSample // millicores
 	mem []weightedSample // bytes
+	// oomFloor is the largest dispatchOOMFloor in the window, in bytes: the ceiling the series' next worker gets at
+	// least, and the slice its node must hold (issue #2700).
+	oomFloor float64
 }
 
 type vpaRecommender struct {
@@ -71,7 +75,7 @@ func newVPARecommender(now int64, rows []store.ListRecentDispatchResourceSamples
 		}
 
 		if memBytes, ok := dispatchMemorySample(row); ok {
-			r.addMemory(row.Profile, repo, weightedSample{value: memBytes, weight: weight})
+			r.addMemory(row.Profile, repo, weightedSample{value: memBytes, weight: weight}, dispatchOOMFloor(row))
 		}
 	}
 
@@ -105,11 +109,13 @@ func (r *vpaRecommender) addCPU(profile, repo string, s weightedSample) {
 	}
 }
 
-func (r *vpaRecommender) addMemory(profile, repo string, s weightedSample) {
+func (r *vpaRecommender) addMemory(profile, repo string, s weightedSample, oomFloor float64) {
 	prof, pair := r.series(profile, repo)
 	prof.mem = append(prof.mem, s)
+	prof.oomFloor = max(prof.oomFloor, oomFloor)
 	if pair != nil {
 		pair.mem = append(pair.mem, s)
+		pair.oomFloor = max(pair.oomFloor, oomFloor)
 	}
 }
 
@@ -142,10 +148,25 @@ func (r *vpaRecommender) recommend(profile, host, repo string, memoryLimit int64
 }
 
 // ceiling is the learned memory ceiling of a worker of (profile, host, repo) in bytes, its series' high mark with
-// VPA's margin (issue #2700); 0 with no history, for the node's default.
+// VPA's margin, and at least its OOM floor (issue #2700); 0 with no history, for the node's default.
 func (r *vpaRecommender) ceiling(profile, host, repo string) int64 {
-	return int64(math.Ceil(r.memoryPercentile(profile, normalizeVPARepo(host, repo), VPACeilingPercentile) *
-		(1 + VPASafetyMarginFraction)))
+	repoKey := normalizeVPARepo(host, repo)
+	high := int64(math.Ceil(r.memoryPercentile(profile, repoKey, VPACeilingPercentile) * (1 + VPASafetyMarginFraction)))
+
+	return max(high, r.oomFloor(profile, host, repo))
+}
+
+// oomFloor is the largest OOM floor of the series the memory percentiles read, 0 with no OOM kill in the window. In
+// VPA one bumped sample dominates its container's 24 h peak of the day, of which the target and upper bound read
+// eight (model/container.go:150-231, aggregations_config.go:67-70), so the next recommendation is over the memory the
+// container was killed at; here a Dispatch is a sample of its own, and one among many moves no percentile, so the
+// floor holds it for the window (issue #2700, review of #2703).
+func (r *vpaRecommender) oomFloor(profile, host, repo string) int64 {
+	if s := r.memorySeries(profile, normalizeVPARepo(host, repo)); s != nil {
+		return int64(math.Ceil(s.oomFloor))
+	}
+
+	return 0
 }
 
 func (r *vpaRecommender) cpuPercentile(profile, repo string, p float64) float64 {
@@ -164,18 +185,26 @@ func (r *vpaRecommender) cpuPercentile(profile, repo string, p float64) float64 
 }
 
 func (r *vpaRecommender) memoryPercentile(profile, repo string, p float64) float64 {
-	if r == nil {
-		return 0
-	}
-	if repo != "" {
-		if s := r.byProfileRepo[vpaKey{profile: profile, repo: repo}]; s != nil && len(s.mem) > 0 {
-			return weightedPercentile(s.mem, p)
-		}
-	}
-	if s := r.byProfile[profile]; s != nil && len(s.mem) > 0 {
+	if s := r.memorySeries(profile, repo); s != nil {
 		return weightedPercentile(s.mem, p)
 	}
 	return 0
+}
+
+// memorySeries is the series a worker's memory is learned from: (profile, repo) with samples, else the profile's.
+func (r *vpaRecommender) memorySeries(profile, repo string) *vpaSeries {
+	if r == nil {
+		return nil
+	}
+	if repo != "" {
+		if s := r.byProfileRepo[vpaKey{profile: profile, repo: repo}]; s != nil && len(s.mem) > 0 {
+			return s
+		}
+	}
+	if s := r.byProfile[profile]; s != nil && len(s.mem) > 0 {
+		return s
+	}
+	return nil
 }
 
 // vpaDecayWeight is 2^(-(now - settledAt) / VPADecayHalfLife), matching VPA's decayingHistogram.decayFactor
@@ -217,6 +246,35 @@ func dispatchMemorySample(row store.ListRecentDispatchResourceSamplesRow) (float
 		return 0, false
 	}
 	return float64(peak), true
+}
+
+// dispatchOOMFloor is the ceiling an OOM-killed Dispatch's series is held at or over: VPA's bump of the memory it
+// was killed at, max(used*1.2, used+100 MiB) with used = max(requested, peak, its ceiling) (container.go:218-220).
+// VPA's used is the request, the memory a container is killed at when its limit equals its request; a worker here is
+// killed at its own ceiling, above its request, so the ceiling joins (issue #2700). 0 for a Dispatch not OOM-killed.
+func dispatchOOMFloor(row store.ListRecentDispatchResourceSamplesRow) float64 {
+	if row.OomKilled != 1 {
+		return 0
+	}
+	used := max(row.MemoryBytes, row.MemoryPeakBytes.Int64, killedAt(row))
+	if used <= 0 {
+		return 0
+	}
+
+	return vpaOOMBumpBytes(used)
+}
+
+// killedAt is the memory ceiling an OOM-killed Dispatch ran under: its learned one, else its node's default scope
+// ceiling from the node's size now; 0 when neither is known.
+func killedAt(row store.ListRecentDispatchResourceSamplesRow) int64 {
+	if row.MemoryMaxBytes > 0 {
+		return row.MemoryMaxBytes
+	}
+	if slice := allocatableMemory(row.NodeMemoryBytes, row.NodeReservedMemoryBytes); slice > 0 {
+		return nodeproto.DefaultScopeMemory(slice)
+	}
+
+	return 0
 }
 
 // vpaOOMBumpBytes computes VPA's OOM memory bump: max(used + 100 MiB, used * 1.2)
