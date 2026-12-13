@@ -159,6 +159,13 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   [2026-12-11-dispatch-docker-cleanup.md](../research/2026-12-11-dispatch-docker-cleanup.md).
 - **Manual scope kill only.** Unfollowed leftover scopes reported by `hypomnema-node cleanup --dry-run` are never
   auto-killed by the daemon; only the owner stops them one at a time via `hypomnema-node cleanup kill-scope --yes <id>`.
+- **Legacy run directories are kept (issue #2577).** A run directory from before `shim.identity` existed
+  (landed 2026-11-19) has `shim.pid` and often a confirmed `exit.json`, but no identity, so `shim.Proof` stops at
+  "the shim's recorded identity cannot be read" before its boot check: not even a reboot frees it. Nothing else
+  proves its worker gone. Those workers ran before Dispatch scopes existed (2026-11-28), so the Dispatch's named
+  scope is empty or gone whether or not they live; the old shim wrote `exit.json` once its direct child ended, while
+  that child's children could still use the worktree; and those versions set no `HYPOMNEMA_DISPATCH_ID` tag to scan
+  for. Such a directory, and a worktree whose Dispatch has one, stays until the owner decides how to free them.
 - **A lost worker is reported, never killed by the daemon.** When a Dispatch's shim is gone while live processes of its
   verified scope remain and its stop is not proven (#1705), the Supervisor says so with the scope's live count
   (`runner.Supervisor.WorkerLost`), the daemon puts it on the lease heartbeat (`nodeproto.DispatchHeartbeat.WorkerLost`),
