@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
@@ -620,20 +622,47 @@ func socketTestHome(t *testing.T) string {
 // shortTempDir makes a directory for a test's Unix sockets, which must stay under the 104 bytes of sun_path (macOS;
 // 108 on Linux) with a Dispatch id of 30 characters: t.TempDir has the test's name in it, so it is made with
 // os.MkdirTemp, as Go's net tests make theirs (net/mockserver_test.go testUnixAddr). A worker's TMPDIR is too long
-// for it (issues #2599, #2621), so the directory goes in XDG_RUNTIME_DIR when that is shorter: the user's directory
-// for sockets (XDG Base Directory spec), which CI runners do not set. The caller removes it.
+// for it (issues #2599, #2621), so the directory goes in the shortest of TMPDIR, XDG_RUNTIME_DIR (the user's
+// directory for sockets, XDG Base Directory spec, which CI runners do not set) and /tmp, where tmux falls back to
+// for its sockets (tmux.h TMUX_SOCK) when nothing shorter is set (issue #2646). The caller removes it.
 func shortTempDir(t *testing.T, pattern string) string {
 	t.Helper()
 
 	base := os.TempDir()
-	if run := os.Getenv("XDG_RUNTIME_DIR"); filepath.IsAbs(run) && len(run) < len(base) {
-		base = run
+	candidates := []string{os.Getenv("XDG_RUNTIME_DIR")}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, "/tmp")
+	}
+	for _, c := range candidates {
+		if filepath.IsAbs(c) && len(c) < len(base) {
+			base = c
+		}
 	}
 
 	dir, err := os.MkdirTemp(base, pattern) //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
 	require.NoError(t, err)
 
 	return dir
+}
+
+// A Dispatch's socket fits under shortTempDir even when TMPDIR is long and XDG_RUNTIME_DIR is not set (issue #2646).
+func TestShortTempDirFitsASocketUnderALongTMPDIRWithoutXDGRuntimeDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the runner's sockets are tested on Unix")
+	}
+	long := filepath.Join(t.TempDir(), strings.Repeat("x", 70))
+	require.NoError(t, os.MkdirAll(long, 0o700))
+	t.Setenv("TMPDIR", long)
+	t.Setenv("XDG_RUNTIME_DIR", "")
+
+	home := shortTempDir(t, "hy-")
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+	dir := filepath.Join(home, "run", "dsp_"+strings.Repeat("a", 26))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, dockerreap.SocketFile))
+	require.NoError(t, err)
+	assert.NoError(t, l.Close())
 }
 
 // noShimLeft fails the test when a shim it started under home still runs once the test and its other cleanups are
