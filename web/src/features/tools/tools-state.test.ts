@@ -47,3 +47,54 @@ test("saved tool access splits into what differs from the preset and the rest", 
   expect(diff.on).toEqual(["memory", "artifacts", "web"])
   expect(diff.off).toEqual(["superset"])
 })
+
+// Issue #2655: an exception naming a family the preset already gives is not a diff, and a tool-level removal
+// inside a preset-on family must not be hidden as "on from the preset".
+test("presetDiff ignores redundant family additions and surfaces tool-level removals (#2655)", () => {
+  const access: ToolAccess = {
+    families: [
+      {
+        name: "web",
+        description: "Search the web",
+        state: "available",
+        source: "exception",
+        reason: "Added by an exception",
+        tools: [
+          {
+            name: "web_search",
+            state: "available",
+            source: "exception",
+            reason: "Added by an exception",
+          },
+        ],
+      },
+      {
+        name: "browser",
+        description: "Shared browser",
+        state: "available",
+        source: "preset",
+        reason: "Included in the preset",
+        tools: [
+          {
+            name: "agent_browser_open",
+            state: "available",
+            source: "preset",
+            reason: "Included in the preset",
+          },
+          {
+            name: "agent_browser_click",
+            state: "off",
+            source: "exception",
+            reason: "Removed by an exception",
+          },
+        ],
+      },
+    ],
+    skills: [],
+  }
+
+  const diff = presetDiff(access)
+  expect(diff.changed.map((c) => [c.family.name, c.change])).toEqual([["browser", "removed"]])
+  expect(diff.on).toEqual(["web"])
+  expect(diff.off).toEqual([])
+})
