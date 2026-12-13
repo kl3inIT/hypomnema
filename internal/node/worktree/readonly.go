@@ -129,12 +129,8 @@ func (m Maker) VerifyAndRestoreReadOnly(
 		return res, nil
 	}
 
-	// Clear the index before checkout so assume-unchanged and skip-worktree bits are dropped and cannot hide
-	// tracked edits from `git checkout --force` or subsequent worktree cleanup.
-	if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, "read-tree", "--empty"); err != nil {
-		return res, fmt.Errorf("clearing read-only worktree index: %w", err)
-	}
-
+	// Keep the current index intact during checkout so Git still knows which tracked files (including PR-only
+	// files ignored on the base branch) to remove when switching back to want.
 	var checkoutArgs []string
 	checkoutArgs = append(checkoutArgs, checkpointLongPaths...)
 	if want.Branch != "" {
@@ -144,6 +140,17 @@ func (m Maker) VerifyAndRestoreReadOnly(
 	}
 	if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, checkoutArgs...); err != nil {
 		return res, fmt.Errorf("restoring read-only worktree HEAD: %w", err)
+	}
+
+	// If hidden index flags (assume-unchanged / skip-worktree) were present, clear the index only after the first
+	// checkout has removed PR-only tracked files, then re-checkout so no hidden flags or tracked edits survive.
+	if len(curStatus.IndexFlags) > 0 {
+		if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, "read-tree", "--empty"); err != nil {
+			return res, fmt.Errorf("clearing read-only worktree index: %w", err)
+		}
+		if _, err := runCheckpointGit(ctx, path, []string{"LC_ALL=C"}, checkoutArgs...); err != nil {
+			return res, fmt.Errorf("restoring read-only worktree after clearing index flags: %w", err)
+		}
 	}
 
 	if want.TreeOID != "" {
