@@ -23,9 +23,9 @@ import (
 // delivery the control plane sees (it was down), so a Run held on a closed pull request is finished only after the
 // host still says closed (confirmClosedReviews), as Orca rechecks before each removal (see autofinish.go).
 
-// heldReview is an open Run whose last Task event holds a review stall on url, a pull request none of the Run's
-// Dispatches found; latest and ends are what the Run said of url when it was listed: its last merged, closed or
-// reopened, and how many of those it wrote.
+// heldReview is an open Run whose last Task event holds a review, of any verdict (issue #2690), on url, a pull request
+// none of the Run's Dispatches found; latest and ends are what the Run said of url when it was listed: its last
+// merged, closed or reopened, and how many of those it wrote.
 type heldReview struct {
 	run, task, url string
 	latest         string
@@ -60,8 +60,7 @@ func heldReviewsOf(ctx context.Context, q *store.Queries, ids []string) ([]heldR
 			return nil, err
 		}
 
-		if stall == nil || stall.PullRequest == "" || stall.TaskID == "" ||
-			(!stall.WaitingForOwner && stall.Verdict != "incorrect") {
+		if stall == nil || stall.PullRequest == "" || stall.TaskID == "" {
 			continue
 		}
 

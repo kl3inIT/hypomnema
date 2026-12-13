@@ -173,23 +173,19 @@ func (s *Service) runSettled(ctx context.Context, q *store.Queries, now int64, i
 	return requestsEnded(ctx, q, now, run, tasks)
 }
 
-// reviewHoldsRun reports whether the review on the Run's last Task event is a stall that keeps the Run open (issue
-// #2101): one waiting for the owner, or an incorrect verdict, while its pull request has not merged or closed. A
-// completed review is put on that event whatever its verdict (completeTask), and a correct or unknown one, or a stall
-// whose pull request merged or closed anyway, asks nothing more of the Run; the board still shows it
-// (activeReviewStall). A merge closes the owner's to-do of the stall too (CloseMergedReviewStallsTx), so a stall
-// waiting for the owner no longer holds once its pull request ended (issue #2685).
+// reviewHoldsRun reports whether the review on the Run's last Task event keeps the Run open: any review, whatever its
+// verdict, while its pull request has not merged or closed (issues #2101, #2690). A completed review is put on that
+// event whatever its verdict (completeTask). One that names no pull request holds only as a stall: waiting for the
+// owner, or an incorrect verdict. A merge closes the owner's to-do of the stall too (CloseMergedReviewStallsTx), so a
+// stall waiting for the owner no longer holds once its pull request ended (issue #2685).
 func reviewHoldsRun(ctx context.Context, q *store.Queries, id string) (bool, error) {
 	stall, err := activeReviewStall(ctx, q, id)
 	if err != nil || stall == nil {
 		return false, err
 	}
 
-	switch {
-	case !stall.WaitingForOwner && stall.Verdict != "incorrect":
-		return false, nil
-	case stall.PullRequest == "":
-		return true, nil
+	if stall.PullRequest == "" {
+		return stall.WaitingForOwner || stall.Verdict == "incorrect", nil
 	}
 
 	state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
