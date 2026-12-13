@@ -76,9 +76,7 @@ func TestALegacyRunDirectoryWithoutTheWholeProofIsKept(t *testing.T) {
 		setup func(t *testing.T, c *legacyCase)
 		why   string
 	}{
-		{name: "scope still holds a process", why: "scope", setup: func(t *testing.T, c *legacyCase) {
-			_ = c
-		}},
+		{name: "scope still holds a process", why: "scope", setup: func(t *testing.T, c *legacyCase) {}},
 		{name: "unconfirmed exit", why: "exit", setup: func(t *testing.T, c *legacyCase) {
 			require.NoError(t, os.WriteFile(filepath.Join(c.dir, shim.ExitFile),
 				[]byte(`{"code":1,"unconfirmed":true}`), 0o600))
@@ -93,7 +91,7 @@ func TestALegacyRunDirectoryWithoutTheWholeProofIsKept(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			c := newLegacyCase(t, tc.name == "scope still holds a process")
+			c := newLegacyCase(t, tc.why == "scope")
 			tc.setup(t, c)
 
 			assert.False(t, c.sup.Stopped(c.id, false))

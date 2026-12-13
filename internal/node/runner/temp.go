@@ -123,6 +123,17 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 			return true, "", scope.Holder > 0
 		}
 
+		// (b3) A run directory from before shim.identity existed (issue #2577): shim.Proof stops at its
+		// missing identity, so nothing but a reboot could ever prove it. The Dispatch's named scope is
+		// still verified here, by its own name in the workers' slice (memlimit.Limit.ScopePath,
+		// OwnScope), never from a file: empty or gone, with a confirmed exit record beside it, the
+		// worker is gone. Anything without the identity file gets no other exception.
+		if legacy, legacyWhy := s.legacyProof(id, dir, scope.On); legacy {
+			return true, "", false
+		} else if why == "the shim's recorded identity cannot be read" {
+			why = legacyWhy
+		}
+
 		// What the record says keeps it, when the live look finds no proof either: a kill never seen empty, say.
 		if recorded {
 			why = recordWhy
@@ -148,6 +159,44 @@ func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok boo
 	info, err = os.Lstat(filepath.Join(dir, shim.PreparingFile))
 
 	return err == nil && info.Mode().IsRegular(), "", false
+}
+
+// legacyProof says, reading only, whether a Dispatch whose run directory predates shim.identity (issue #2577)
+// is proven stopped by (b3): no identity file at all, a confirmed exit record (one that is not unconfirmed),
+// scopes on, and the Dispatch's named scope — verified by its own name in the workers' slice, never read from
+// a file — empty or gone. A directory whose identity cannot be read gets no exception. The reasons name no
+// file.
+func (s *Supervisor) legacyProof(id, dir string, on bool) (bool, string) {
+	if _, err := os.Lstat(filepath.Join(dir, shim.IdentityFile)); !errors.Is(err, os.ErrNotExist) {
+		return false, "the shim's recorded identity cannot be read"
+	}
+
+	if !on {
+		return false, shim.StrictReason
+	}
+
+	exit, present, err := shim.ReadExit(dir)
+	if err != nil || !present || exit.Unconfirmed {
+		return false, "the exit record does not confirm the worker ended"
+	}
+
+	scope := s.Memory.ScopePath(id)
+	if s.scopes != nil {
+		scope = s.scopes.namedScope(id)
+	}
+	if scope == "" || !memlimit.OwnScope(scope, id) {
+		return false, "no verified scope: the Dispatch's scope cannot be named, and no holder keeps one"
+	}
+
+	empty, err := memlimit.ScopeEmpty(scope, 0)
+	if err != nil {
+		return false, "the Dispatch's scope cannot be read"
+	}
+	if !empty {
+		return false, "the Dispatch's scope still holds a process"
+	}
+
+	return true, ""
 }
 
 // CleanTemp removes the Dispatch's temp directory once its worker is proven stopped (stopped). A dry run only reads.

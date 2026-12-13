@@ -21,6 +21,9 @@ type scopeOps interface {
 	held(dir string) (string, int)
 	// named is the cgroup of the Dispatch's scope, found by its unit's name (memlimit.Limit.ScopeDir).
 	named(ctx context.Context, id string) (string, error)
+	// namedScope is the cgroup a Dispatch's scope would have by its unit's name, without asking systemd
+	// (memlimit.Limit.ScopePath); empty when the node has no slice to name it in.
+	namedScope(id string) string
 	// kill kills every process of the scope (memlimit.KillScope).
 	kill(dir string) error
 }
@@ -35,6 +38,8 @@ func (hostScopes) held(dir string) (string, int) { return memlimit.Held(dir) }
 func (h hostScopes) named(ctx context.Context, id string) (string, error) {
 	return h.limit.ScopeDir(ctx, id)
 }
+
+func (h hostScopes) namedScope(id string) string { return h.limit.ScopePath(id) }
 
 func (hostScopes) kill(dir string) error { return memlimit.KillScope(dir) }
 
