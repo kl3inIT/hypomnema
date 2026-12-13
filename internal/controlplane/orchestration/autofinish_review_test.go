@@ -104,39 +104,53 @@ func readAs(state *githost.RequestState) ReadPullRequest {
 	}
 }
 
+// Whatever its verdict, a review Run stays open while its pull request is open (issue #2690).
+var reviewSummaries = map[string]string{
+	"incorrect": incorrectReview,
+	"correct":   "Verdict: correct\nHead: " + statusHead + "\nEvidence: test-verified\n\nFindings: none\n",
+	"unknown":   "Looked at it; no verdict.\n",
+}
+
 func TestAReviewRunOfTheAppFinishesWhenItsPullRequestMergesOrCloses(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []githost.RequestStatus{githost.RequestMerged, githost.RequestClosed} {
-		for _, via := range []string{"delivery", "pass"} {
-			t.Run(string(status)+" by "+via, func(t *testing.T) {
-				t.Parallel()
-
-				w := newWorld(t)
-				run, task := outsideReviewRun(t, w)
-				w.reviewIn(run, task, incorrectReview)
-
-				state := &githost.RequestState{Status: githost.RequestOpen, Head: statusHead}
-				require.NoError(t, w.s.FollowPullRequests(t.Context(), readAs(state), true))
-				w.advance(10 * autoFinishAfter)
-				assert.Empty(t, w.sweep(t), "its pull request is open and its review asks for a change")
-				assert.False(t, w.worktreeRemovable(t, run, task), "an open Run keeps its worktree")
-
-				*state = githost.RequestState{Status: status, Head: statusHead, Base: "main", MergeCommit: mergeCommit(status)}
-				if via == "delivery" {
-					_, err := w.s.SettleClosedPullRequest(t.Context(), reviewedRequest, *state)
-					require.NoError(t, err)
-				} else {
-					require.NoError(t, w.s.FollowPullRequests(t.Context(), readAs(state), true))
-				}
-
-				w.advance(autoFinishAfter)
-				assert.Equal(t, []string{run}, w.sweepReading(t, readAs(state)), "a close is read again first")
-				assert.Equal(t, RunFinished, w.runStatus(t, run))
-				assert.True(t, w.worktreeRemovable(t, run, task), "a finished Run's worktree can be removed")
-			})
+	for verdict, summary := range reviewSummaries {
+		for _, status := range []githost.RequestStatus{githost.RequestMerged, githost.RequestClosed} {
+			for _, via := range []string{"delivery", "pass"} {
+				t.Run(verdict+" "+string(status)+" by "+via, func(t *testing.T) {
+					t.Parallel()
+					aReviewRunFinishesWhenItsPullRequestEnds(t, summary, status, via)
+				})
+			}
 		}
 	}
+}
+
+func aReviewRunFinishesWhenItsPullRequestEnds(t *testing.T, summary string, status githost.RequestStatus, via string) {
+	t.Helper()
+
+	w := newWorld(t)
+	run, task := outsideReviewRun(t, w)
+	w.reviewIn(run, task, summary)
+
+	state := &githost.RequestState{Status: githost.RequestOpen, Head: statusHead}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), readAs(state), true))
+	w.advance(10 * autoFinishAfter)
+	assert.Empty(t, w.sweep(t), "its pull request is open")
+	assert.False(t, w.worktreeRemovable(t, run, task), "an open Run keeps its worktree")
+
+	*state = githost.RequestState{Status: status, Head: statusHead, Base: "main", MergeCommit: mergeCommit(status)}
+	if via == "delivery" {
+		_, err := w.s.SettleClosedPullRequest(t.Context(), reviewedRequest, *state)
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, w.s.FollowPullRequests(t.Context(), readAs(state), true))
+	}
+
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{run}, w.sweepReading(t, readAs(state)), "a close is read again first")
+	assert.Equal(t, RunFinished, w.runStatus(t, run))
+	assert.True(t, w.worktreeRemovable(t, run, task), "a finished Run's worktree can be removed")
 }
 
 func mergeCommit(status githost.RequestStatus) string {
