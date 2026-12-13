@@ -572,15 +572,7 @@ func (t *turn) nudge(ctx context.Context, w *runner.Worker) bool {
 		return false
 	}
 
-	t.mu.Lock()
-	closed := t.inputClosed
-	if !closed {
-		t.wait.Active = true
-		t.wait.IdleAt = time.Time{}
-	}
-	t.mu.Unlock()
-
-	if closed {
+	if !t.awaitNudge() {
 		return false
 	}
 
@@ -592,6 +584,21 @@ func (t *turn) nudge(ctx context.Context, w *runner.Worker) bool {
 
 	w.Logger().InfoContext(ctx, "the worker ended its turn without finish; nudging it once",
 		slog.String("event", "node.finish_nudge"), slog.String("dispatch_id", w.ID()))
+
+	return true
+}
+
+// awaitNudge readies the turn for the one the nudge starts, and says whether its input is still open to send it.
+func (t *turn) awaitNudge() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.inputClosed {
+		return false
+	}
+
+	t.wait.Active = true
+	t.wait.IdleAt = time.Time{}
 
 	return true
 }
