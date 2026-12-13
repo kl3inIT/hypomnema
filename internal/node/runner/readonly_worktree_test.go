@@ -208,6 +208,64 @@ func TestReadOnlyWorktreeRestoreCases(t *testing.T) {
 		assert.Equal(t, "implementer-edit\n", string(gotA))
 		assert.NotEmpty(t, gitStatusPorcelain(t, g.worktree))
 	})
+
+	t.Run("preserves repository setup output when reviewer leaves worktree unchanged or mutates it", func(t *testing.T) {
+		t.Parallel()
+
+		origin, baseSHA, prHeadSHA := setupReviewOriginRepoWithFiles(t, map[string]string{
+			"hypomnema.yaml": "scripts:\n  setup: |\n    test -n \"$HYPOMNEMA_WORKTREE_PATH\" && echo ran >> setup.log\n",
+		})
+		g := newRig(t, "hang")
+		g.sup.Worktrees = worktree.Maker{
+			Root: filepath.Join(t.TempDir(), "wt-root"),
+			URL:  filepath.ToSlash(origin) + "/%s.git",
+		}
+
+		// First reviewer turn does not touch the worktree: setup.log must remain untouched.
+		d1 := reviewerDispatch(g.worktree, "dsp_rev_setup_clean", "tsk_rev_setup", "reviewer", true)
+		r1 := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, d1, r1))
+		require.Eventually(t, func() bool { return r1.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+
+		setupLogPath := filepath.Join(g.worktree, "setup.log")
+		gotBefore, err := os.ReadFile(setupLogPath)
+		require.NoError(t, err, "scripts.setup must have created setup.log before reviewer started")
+		assert.Equal(t, "ran\n", strings.ReplaceAll(string(gotBefore), "\r\n", "\n"))
+
+		require.NoError(t, bridge.Finish(bridge.Dir(g.sup.dir(d1.ID)), bridge.Final{Summary: "Verdict: correct"}))
+		require.NoError(t, shim.Send(t.Context(), g.sup.dir(d1.ID), []byte(shim.CloseLine)))
+		r1.wait(t)
+
+		gotAfterClean, err := os.ReadFile(setupLogPath)
+		require.NoError(t, err, "clean reviewer turn must preserve setup.log")
+		assert.Equal(t, "ran\n", strings.ReplaceAll(string(gotAfterClean), "\r\n", "\n"))
+		assert.Equal(t, "?? setup.log\n", strings.ReplaceAll(gitStatusPorcelain(t, g.worktree), "\r\n", "\n"))
+
+		// Second reviewer turn reuses the worktree (setup does not rerun), mutates HEAD/files, corrupts setup.log,
+		// and adds a stray file: restore must undo reviewer changes while preserving setup.log's pre-turn content.
+		d2 := reviewerDispatch(g.worktree, "dsp_rev_setup_dirty", "tsk_rev_setup", "reviewer", true)
+		r2 := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, d2, r2))
+		require.Eventually(t, func() bool { return r2.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+
+		gitRun(t, g.worktree, "fetch", "origin", "refs/pull/42/head:pr-head")
+		gitRun(t, g.worktree, "checkout", prHeadSHA, "--quiet")
+		require.NoError(t, os.WriteFile(setupLogPath, []byte("corrupted-by-reviewer\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(g.worktree, "stray.txt"), []byte("stray\n"), 0o600))
+
+		require.NoError(t, bridge.Finish(bridge.Dir(g.sup.dir(d2.ID)), bridge.Final{Summary: "Verdict: correct"}))
+		require.NoError(t, shim.Send(t.Context(), g.sup.dir(d2.ID), []byte(shim.CloseLine)))
+		r2.wait(t)
+
+		assert.Equal(t, worktree.Branch("tsk_rev_setup"), gitRun(t, g.worktree, "symbolic-ref", "--short", "HEAD"))
+		assert.Equal(t, baseSHA, gitRun(t, g.worktree, "rev-parse", "HEAD"))
+		gotAfterDirty, err := os.ReadFile(setupLogPath)
+		require.NoError(t, err, "mutated reviewer restore must preserve pre-turn setup.log")
+		assert.Equal(t, "ran\n", strings.ReplaceAll(string(gotAfterDirty), "\r\n", "\n"))
+		_, err = os.Stat(filepath.Join(g.worktree, "stray.txt"))
+		assert.True(t, os.IsNotExist(err), "stray reviewer file must be removed")
+		assert.Equal(t, "?? setup.log\n", strings.ReplaceAll(gitStatusPorcelain(t, g.worktree), "\r\n", "\n"))
+	})
 }
 
 func reviewerDispatch(wt, dispatchID, taskID, profile string, roleRouted bool) statedb.Dispatch {
@@ -231,6 +289,12 @@ func reviewerDispatch(wt, dispatchID, taskID, profile string, roleRouted bool) s
 func setupReviewOriginRepo(t *testing.T) (originRoot, baseSHA, prHeadSHA string) {
 	t.Helper()
 
+	return setupReviewOriginRepoWithFiles(t, nil)
+}
+
+func setupReviewOriginRepoWithFiles(t *testing.T, extraBaseFiles map[string]string) (originRoot, baseSHA, prHeadSHA string) {
+	t.Helper()
+
 	originRoot = t.TempDir()
 	bare := filepath.Join(originRoot, "acme", "widgets.git")
 	require.NoError(t, os.MkdirAll(filepath.Dir(bare), 0o700))
@@ -242,6 +306,9 @@ func setupReviewOriginRepo(t *testing.T) (originRoot, baseSHA, prHeadSHA string)
 	require.NoError(t, os.WriteFile(filepath.Join(seed, "a.txt"), []byte("base-a\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(seed, "b.txt"), []byte("base-b\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(seed, "removed.txt"), []byte("base-removed\n"), 0o600))
+	for name, content := range extraBaseFiles {
+		require.NoError(t, os.WriteFile(filepath.Join(seed, name), []byte(content), 0o600))
+	}
 	gitRun(t, seed, "add", ".")
 	gitRun(t, seed, "commit", "-q", "-m", "base")
 	baseSHA = gitRun(t, seed, "rev-parse", "HEAD")
