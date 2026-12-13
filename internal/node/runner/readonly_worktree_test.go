@@ -86,7 +86,7 @@ func TestReviewerScratchCopyCheckoutLeavesWorktreeCleanAfterEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "base-a\n", string(gotA))
 	_, err = os.Stat(filepath.Join(g.worktree, "removed.txt"))
-	assert.NoError(t, err, "base file must be present")
+	require.NoError(t, err, "base file must be present")
 	_, err = os.Stat(filepath.Join(g.worktree, "added.txt"))
 	assert.True(t, os.IsNotExist(err), "PR-only file must not remain")
 
@@ -264,7 +264,8 @@ func setupReviewOriginRepo(t *testing.T) (originRoot, baseSHA, prHeadSHA string)
 func gitStatusPorcelain(t *testing.T, dir string) string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), "git", "-C", dir, "status", "--porcelain=v1")
+	cmd := exec.CommandContext(t.Context(), "git", "status", "--porcelain=v1")
+	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git status failed: %s", string(out))
 
@@ -276,25 +277,33 @@ func gitStatusPorcelain(t *testing.T, dir string) string {
 func copyTree(t *testing.T, src, dst string) {
 	t.Helper()
 
+	require.NoError(t, os.MkdirAll(dst, 0o700))
+	srcRoot, err := os.OpenRoot(src)
+	require.NoError(t, err)
+	defer func() { _ = srcRoot.Close() }()
+
+	dstRoot, err := os.OpenRoot(dst)
+	require.NoError(t, err)
+	defer func() { _ = dstRoot.Close() }()
+
 	require.NoError(t, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(src, p)
-		if err != nil {
+		if err != nil || rel == "." {
 			return err
 		}
-		target := filepath.Join(dst, rel)
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o700)
+			return dstRoot.Mkdir(rel, 0o700)
 		}
-		in, err := os.Open(p)
+		in, err := srcRoot.Open(rel)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = in.Close() }()
 
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		out, err := dstRoot.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}

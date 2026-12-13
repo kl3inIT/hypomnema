@@ -33,6 +33,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	s.setEmptying(w, true)
 	s.forget(w)
 
+	s.restoreReadOnlyWorktree(ctx, w)
 	postCheckpoint := s.captureTurnCheckpoint(ctx, w.id, w.offer, "post")
 
 	w.mu.Lock()
