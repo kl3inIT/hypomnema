@@ -9,12 +9,12 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
-// Scenario: OpenRouter is a built-in provider (issue #1216), seeded by its migration as opencode-go is: the owner adds
-// an OpenRouter API key as an account, a secret kept here as an OpenCode Go key is (9Router
-// providers/registry/openrouter.js: one connection, its API key). Its chat models are not switched on: it lists none,
-// and a list of models given to it is refused, so no profile, Bot or chain can name one (OmniRoute
-// config/decisionsProviders.ts).
-func TestOpenRouterIsAKeyedProviderWithoutChatModels(t *testing.T) {
+// Scenario: OpenRouter is a built-in provider (issues #1216, #2679), seeded by its migration as opencode-go is: the
+// owner adds an OpenRouter API key as an account, a secret kept here as an OpenCode Go key is (9Router
+// providers/registry/openrouter.js: one connection, its API key). It lists the chat models the owner names, served by
+// the gateway as openrouter/<vendor>/<model> on /v1/chat/completions (9router-go provider_registry.go ModelsFetcher;
+// OmniRoute open-sse/config/providers/registry/openrouter/index.ts), beside the decision models /v1/systemone asks.
+func TestOpenRouterIsAKeyedProviderOfChatModels(t *testing.T) {
 	t.Parallel()
 
 	s, _, _ := newTestService(t)
@@ -22,13 +22,19 @@ func TestOpenRouterIsAKeyedProviderWithoutChatModels(t *testing.T) {
 	p, err := s.Profiles().GetProvider(t.Context(), "openrouter")
 	require.NoError(t, err, "the migration seeds the provider")
 	assert.Equal(t, profilestore.ProviderOpenRouter, p.Kind)
-	assert.Empty(t, p.Models)
+	assert.Empty(t, p.Models, "the seeded provider lists what its key's model list has read")
 
 	_, err = s.Profiles().ApplyProvider(t.Context(), "", "name: openrouter\nkind: openrouter\nmodels: [openai/gpt-6]\n")
-	require.ErrorIs(t, err, ErrInvalid, "its chat models are not switched on")
+	require.NoError(t, err)
+	assert.True(t, profilestore.ThroughGateway(profilestore.ProviderOpenRouter))
 
-	_, err = s.Profiles().AddProviderModels(t.Context(), "openrouter", []string{"openai/gpt-6"})
-	require.ErrorIs(t, err, ErrInvalid)
+	_, err = s.Profiles().AddProviderModels(t.Context(), "openrouter", []string{"meta/muse-ember-1.1:free"})
+	require.NoError(t, err)
+	p, err = s.Profiles().GetProvider(t.Context(), "openrouter")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"openai/gpt-6", "meta/muse-ember-1.1:free"}, p.Models)
+	assert.Equal(t, "openrouter/meta/muse-ember-1.1:free",
+		profilestore.GatewayModelName(p.Kind, p.Name, "meta/muse-ember-1.1:free"))
 
 	_, err = s.Profiles().ApplyProvider(t.Context(), "", "name: openrouter\nkind: openrouter\n")
 	require.NoError(t, err, "the owner may apply it again as it is")

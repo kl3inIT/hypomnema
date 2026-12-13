@@ -548,3 +548,18 @@ func TestAProviderMarkedFreeStaysFreeUntilUnmarked(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, p.Free, "a provider made again under the name starts priced")
 }
+
+// Scenario (issue #2679): an OpenRouter provider lists the chat models the owner names, served by the gateway as
+// "<provider>/<model>" beside the decision models the gateway asks on /v1/systemone.
+func TestAnOpenRouterProviderListsChatModels(t *testing.T) {
+	t.Parallel()
+
+	s := newSeedStore(t)
+
+	p, err := s.ApplyProvider(t.Context(), "",
+		"name: openrouter\nkind: openrouter\nmodels: [meta/muse-ember-1.1:free]\n")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"meta/muse-ember-1.1:free"}, p.Models)
+	assert.True(t, profilestore.ThroughGateway(p.Kind))
+	assert.Equal(t, "openrouter/meta/muse-ember-1.1:free", profilestore.GatewayModelName(p.Kind, p.Name, p.Models[0]))
+}

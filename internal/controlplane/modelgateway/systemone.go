@@ -33,8 +33,8 @@ import (
 //     whose models are asked on https://openrouter.ai/api/v1/systemone under the OpenRouter keys the owner added as
 //     accounts (9Router providers/registry/openrouter.js systemoneConfig; OmniRoute config/systemOneRegistry.ts, where
 //     openrouter/<vendor>/<model> picks OpenRouter's decisions and forwards the model verbatim). A decision model is
-//     never chat: the provider lists no chat models and no chat adapter serves its kind (OmniRoute
-//     config/decisionsProviders.ts);
+//     never chat: it is not the chat models the same provider serves on /v1/chat/completions (issue #2679;
+//     OmniRoute config/decisionsProviders.ts keeps decisions and chat apart);
 //   - a request that names no model is asked of decisionOrder in turn, the next when the one before is limited, has
 //     no endpoint (404) or fails, a 200 that breaks off or is no answer included, which is read whole before anything
 //     of it is answered; never after a refusal for the provider's safety policy (the design's decision 8a; OmniRoute
@@ -86,6 +86,7 @@ const (
 // systemone). OpenRouter's /systemone takes questions (its DecisionsRequest requires them,
 // openrouter.ai/docs/api/api-reference/systemone): none is an extraction model. Any other model of OpenRouter's,
 // such as a chat model, is no decision model and is refused before anything is sent (review round 1 of PR #1713).
+// OpenRouter's chat models are served by the chat route (openrouter_adapter.go, issue #2679).
 //
 // Each has its full name as OpenRouter's catalog names it (GET /api/v1/models?output_modalities=decisions, read on
 // 2026-12-02 for issue #1751), for the Decisions page.

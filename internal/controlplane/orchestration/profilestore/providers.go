@@ -39,9 +39,10 @@ const (
 	// and no key, through the Bun relay on the control plane's host.
 	ProviderOpenCodeFree = "opencode_free"
 	// ProviderOpenRouter is OpenRouter (issue #1216), keyed by the API keys the owner pastes (the root's
-	// OpenRouterRuntime). The model gateway asks only its decision models, on POST /v1/systemone; its chat models are
-	// not switched on, so a provider of the kind lists none (OmniRoute open-sse/config/decisionsProviders.ts: a
-	// decisions-only provider is never picked by chat).
+	// OpenRouterRuntime). The model gateway serves its chat models on POST /v1/chat/completions (issue #2679) and its
+	// decision models on POST /v1/systemone; a provider of the kind lists the chat models the owner names (9router-go
+	// internal/providers/provider_registry.go:786 gives openrouter the llm kind and 9router providers_known.go its
+	// chat base URL; OmniRoute open-sse/config/providers/registry/openrouter/index.ts:1-30 is a chat provider).
 	ProviderOpenRouter = "openrouter"
 	// ProviderQoder is Qoder (issue #1736), served by the model gateway only under the Personal Access Tokens the
 	// owner pastes (the root's QoderRuntime). It is in no default role routing or fallback order: the plan's credits
@@ -64,7 +65,7 @@ const GatewayAccountRef = "gateway"
 // subscription runs through the gateway: no subscription token leaves the control plane (issue #381).
 var subscriptionKinds = []string{
 	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription,
-	ProviderGoogleAIUltraSubscription, ProviderOpenCodeGo, ProviderOpenCodeFree, ProviderQoder,
+	ProviderGoogleAIUltraSubscription, ProviderOpenCodeGo, ProviderOpenCodeFree, ProviderOpenRouter, ProviderQoder,
 }
 
 // ThroughGateway reports whether a provider of the kind is reached through the model gateway: the gateway itself,
@@ -99,7 +100,7 @@ var providerRuntimes = []providerRuntimeEntry{
 	{kind: ProviderGoogleAIUltraSubscription, runtime: "google-ai-ultra", subscription: true},
 	{kind: ProviderOpenCodeGo, runtime: "opencode_go", subscription: true},
 	{kind: ProviderQoder, runtime: "qoder", subscription: true},
-	{kind: ProviderOpenRouter, runtime: "openrouter", subscription: false},
+	{kind: ProviderOpenRouter, runtime: "openrouter", subscription: true},
 }
 
 // AccountRuntime returns the account runtime of a provider kind; ok is false for kinds without accounts (such as
@@ -125,8 +126,9 @@ func KindForAccountRuntime(runtime string) (kind string, ok bool) {
 	return "", false
 }
 
-// SubscriptionRuntime returns the account runtime of a subscription provider kind (excluding API-key providers such
-// as openrouter); ok is false for a kind that is not a subscription.
+// SubscriptionRuntime returns the account runtime of a provider kind whose vendor lists the models it serves, its
+// accounts on the control plane (OpenRouter's API keys included, issue #2679); ok is false for a kind that is not
+// one, such as opencode_free, which has no accounts, or a compatible provider, whose base URL is its own.
 func SubscriptionRuntime(kind string) (runtime string, ok bool) {
 	for _, entry := range providerRuntimes {
 		if entry.kind == kind && entry.subscription {
@@ -574,9 +576,6 @@ func validProvider(in providerSource) error {
 		return fmt.Errorf("%w: api_type is only supported for %s providers", storeerr.ErrInvalid, ProviderOpenAICompatible)
 	case in.APIType != "" && in.APIType != APITypeChat && in.APIType != APITypeResponses:
 		return fmt.Errorf("%w: api_type is one of %s, %s", storeerr.ErrInvalid, APITypeChat, APITypeResponses)
-	case in.Kind == ProviderOpenRouter && len(in.Models) > 0:
-		return fmt.Errorf("%w: an %s provider lists no models: its chat models are not switched on, and its decision "+
-			"models are asked on the gateway's /v1/systemone", storeerr.ErrInvalid, ProviderOpenRouter)
 	}
 
 	if err := CheckCloudMetadataURL(in.BaseURL); err != nil {

@@ -2124,8 +2124,8 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 // Scenario (issue #1216): OpenRouter, seeded as a built-in provider, is a row of its own whose account is an API key
-// pasted as an OpenCode Go key is, in the same place. Its chat models are not switched on, so it lists none; the
-// dialog says the key is asked for decision models. The key added is an account of runtime openrouter, under the row.
+// pasted as an OpenCode Go key is, in the same place. With no model picked it lists none; the dialog says the key
+// serves its chat models and asks its decision models (issue #2679). The key added is an account of runtime openrouter, under the row.
 for (const theme of ["light", "dark"] as const) {
   test(`the owner adds an OpenRouter key on the page in ${theme}`, async ({ page }) => {
     const calls = await fakeServer(page, [])
@@ -2151,7 +2151,9 @@ for (const theme of ["light", "dark"] as const) {
 
     await router.getByRole("button", { name: "Add account" }).click()
     const dialog = page.getByRole("dialog", { name: "Add a OpenRouter account" })
-    await expect(dialog).toContainText("OpenRouter's decision models")
+    await expect(dialog).toContainText(
+      "serves OpenRouter's chat models and asks its decision models",
+    )
     await expect(dialog.getByRole("tab", { name: "Sign in" })).toHaveCount(0)
     await dialog.getByLabel("Name").fill("main")
     await dialog.getByLabel("Key").fill("sk-or-v1-made-up")
@@ -2162,6 +2164,68 @@ for (const theme of ["light", "dark"] as const) {
     await expect(router.getByLabel("OpenRouter account main")).toBeVisible()
     expect(calls).toContain("POST /accounts")
     expect(calls).not.toContain("POST /account-sign-ins")
+  })
+}
+
+// Scenario (issue #2679): an OpenRouter key's account shows the daily requests its free chat models may make, read
+// from OpenRouter's key, as a "Day" window that starts again at midnight UTC, beside the free chat model the provider
+// lists. Before, the key said no limits and the provider listed no chat model.
+for (const theme of ["light", "dark"] as const) {
+  test(`an OpenRouter key shows its free models' day in ${theme}`, async ({ page }) => {
+    const key: Account = {
+      id: "acc_router",
+      runtime: "openrouter",
+      label: "main",
+      status: "active",
+      position: 1,
+      created_at: added,
+      sign_in: "active",
+    }
+    await fakeServer(page, [key])
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    let models: string[] = []
+    let limits: object = { windows: [], unavailable: "not_given" }
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            ...providers.filter((p) => p.name !== "openrouter"),
+            provider("openrouter", "openrouter", models),
+          ],
+        },
+      }),
+    )
+    await page.route("**/api/v1/gateway/models", (route) => route.fulfill({ json: { data: [] } }))
+    await page.route("**/api/v1/accounts/acc_router/limits*", (route) =>
+      route.fulfill({ json: limits }),
+    )
+    await page.goto("/settings/models")
+
+    const router = await card(page, "OpenRouter")
+    const account = () => router.getByLabel("OpenRouter account main")
+    await expect(account()).toBeVisible()
+    await expect(account().getByTestId("limits")).toHaveCount(0)
+    await shot(page, `models-openrouter-day-before-${theme}`)
+
+    const midnight = new Date(now)
+    midnight.setUTCHours(24, 0, 0, 0)
+    models = ["meta/muse-ember-1.1:free"]
+    limits = {
+      windows: [{ name: "day", used_percent: 42, resets_at: midnight.toISOString() }],
+      read_at: iso(now),
+    }
+    await page.reload()
+
+    await expect(account().getByTestId("limits")).toContainText("Day")
+    await expect(account().getByRole("meter", { name: "Day used by main" })).toHaveAttribute(
+      "aria-valuenow",
+      "42",
+    )
+    expect(await fits(page)).toBe(true)
+    await shot(page, `models-openrouter-day-after-${theme}`)
+
+    await openModels(router)
+    await expect(router.getByLabel("Model meta/muse-ember-1.1:free")).toBeVisible()
   })
 }
 

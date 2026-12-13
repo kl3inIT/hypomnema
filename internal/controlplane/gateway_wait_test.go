@@ -67,7 +67,7 @@ func TestAQoderModelTakesTheWindowItsAccountsListGives(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, [2]int64{128000, 32768}, [2]int64{window, output})
 
-	_, _, ok = served(t.Context(), profilestore.ProviderOpenRouter, "dfmodel")
+	_, _, ok = served(t.Context(), profilestore.ProviderOpenAICompatible, "dfmodel")
 	assert.False(t, ok)
 }
 

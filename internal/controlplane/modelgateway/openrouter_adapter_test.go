@@ -1,0 +1,337 @@
+package modelgateway_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/shared/agentconfig"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
+)
+
+// newOpenRouterGateway serves the OpenRouter provider with one chat model, meta/muse-ember-1.1:free, under the
+// key of the accounts fake (issue #2679).
+func newOpenRouterGateway(t *testing.T, backend *httptest.Server, subs modelgateway.Subscriptions) chatGateway {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+
+	_, err = orch.Profiles().ApplyProvider(t.Context(), "",
+		"name: openrouter\nkind: openrouter\nmodels: [meta/muse-ember-1.1:free]\n")
+	require.NoError(t, err)
+
+	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
+		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
+			p, err := orch.Profiles().GetProvider(ctx, name)
+			if err != nil {
+				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
+			}
+
+			return modelgateway.ProviderInfo{
+				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+			}, nil
+		},
+		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
+		WithKeyVault(testKeyVault(t, db)).
+		WithProviderList(func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
+			providers, err := orch.Profiles().ListProviders(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			out := make([]modelgateway.ProviderInfo, 0, len(providers))
+			for _, p := range providers {
+				out = append(out, modelgateway.ProviderInfo{
+					Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+				})
+			}
+
+			return out, nil
+		})
+
+	_, key, err := svc.AddKey(t.Context(), "pi", []string{modelgateway.AllModels}, nil)
+	require.NoError(t, err)
+
+	mux := http.NewServeMux()
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{Subscriptions: subs, OpenRouterBaseURL: backend.URL + "/api/v1"})
+	server.Register(mux)
+
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
+}
+
+// openRouterProvider is a fake OpenRouter that records each chat request on its API root and answers with handle.
+func openRouterProvider(t *testing.T, handle http.HandlerFunc) (*httptest.Server, *seen) {
+	t.Helper()
+
+	got := &seen{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/chat/completions" || r.Method != http.MethodPost {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
+
+			return
+		}
+
+		got.add(r)
+		handle(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv, got
+}
+
+const askOpenRouter = `{"model":"openrouter/meta/muse-ember-1.1:free","messages":[{"role":"user","content":"hi"}],` +
+	`"stream":true}`
+
+// Scenario (issue #2679): an omp worker asks OpenRouter's free chat model through the gateway. The body passes on
+// with the model's upstream name under the OpenRouter key, a streamed tool call comes back as OpenAI's chunks, and
+// the request costs nothing.
+func TestOpenRouterServesAChatModelWithToolCalls(t *testing.T) {
+	t.Parallel()
+
+	srv, got := openRouterProvider(t, stream(
+		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,`+
+			`"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}`),
+		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,`+
+			`"function":{"arguments":"\"README.md\"}"}}]},"finish_reason":"tool_calls"}]}`),
+		event(`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":18,"total_tokens":138,"cost":0}}`),
+		event("[DONE]"),
+	))
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	status, _, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"tool_calls"`)
+	assert.Contains(t, body, `"read"`)
+
+	header, sent := got.last(t)
+	assert.Equal(t, "Bearer access-0", header.Get("Authorization"))
+	assert.Contains(t, sent, `"model":"meta/muse-ember-1.1:free"`)
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "openrouter/meta/muse-ember-1.1:free", u.Model)
+	assert.Equal(t, "meta/muse-ember-1.1:free", u.UpstreamModel)
+	require.NotNil(t, u.CostMicros)
+	assert.Zero(t, *u.CostMicros)
+	assert.EqualValues(t, 120, u.Tokens.Prompt)
+	assert.EqualValues(t, 18, u.Tokens.Completion)
+}
+
+// Scenario (issue #2679): OpenRouter answers 429 with the moment its rate limit starts again. The model rests until
+// then, and a second request for it is answered without asking OpenRouter again.
+func TestOpenRouterRestsAModelUntilItsRateLimitResets(t *testing.T) {
+	t.Parallel()
+
+	reset := time.Now().Add(90 * time.Second).Unix()
+	calls := 0
+	srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset))
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded"}}`))
+	})
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	status, _, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	require.Equal(t, 1, calls)
+
+	status, header, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
+	assert.NotEmpty(t, header.Get("Retry-After"))
+}
+
+// Scenario (review of PR #2682): the free models' daily quota is spent at 16:00 UTC and OpenRouter names midnight
+// as its reset, eight hours on. The model rests until that moment, not for the two hours other providers' resets
+// are cut to, so the gateway does not ask OpenRouter again before the quota is back.
+func TestOpenRouterRestsAModelUntilItsDailyQuotaResets(t *testing.T) {
+	t.Parallel()
+
+	reset := time.Now().Add(8 * time.Hour)
+	calls := 0
+	srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Ratelimit-Limit", "1000")
+		w.Header().Set("X-Ratelimit-Remaining", "0")
+		w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset.UnixMilli()))
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day"}}`))
+	})
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	status, _, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+
+	status, header, body := g.call(t, g.key, askOpenRouter)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
+
+	after, err := strconv.Atoi(header.Get("Retry-After"))
+	require.NoError(t, err, header.Get("Retry-After"))
+	assert.Greater(t, after, int((7*time.Hour + 59*time.Minute).Seconds()), "the rest lasts until the daily reset")
+}
+
+// Scenario (issue #2679): the gateway lists the provider's chat models as openrouter/<model>, as it lists a
+// subscription's.
+func TestOpenRouterListsItsChatModels(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := openRouterProvider(t, plain(http.StatusOK, `{}`))
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	models, err := g.svc.ListModels(t.Context())
+	require.NoError(t, err)
+
+	found := false
+	for _, m := range models {
+		if m.Name == "openrouter/meta/muse-ember-1.1:free" {
+			found = true
+			require.Len(t, m.Targets, 1)
+			assert.Equal(t, "openrouter", m.Targets[0].Provider)
+			assert.Equal(t, "meta/muse-ember-1.1:free", m.Targets[0].UpstreamModel)
+		}
+	}
+	assert.True(t, found, "the OpenRouter model is listed: %v", models)
+}
+
+// Scenario (issue #2679): an omp worker runs on an OpenRouter free chat model through this gateway, with a tool
+// call. Its first turn names openrouter/meta/muse-ember-1.1:free, carries its tools, and reaches OpenRouter as
+// meta/muse-ember-1.1:free under the account's key; OpenRouter answers with a call of omp's read tool on a file
+// of the worktree; omp reads it and sends the file back as the tool's result, and OpenRouter's text answer ends
+// the turn. With HYPOMNEMA_TEST_OMP naming a real omp binary (omp 19.5.1) the turn is omp's own; without one omp
+// is not run.
+func TestOmpWorkerReachesOpenRouterThroughTheGateway(t *testing.T) {
+	t.Parallel()
+
+	omp := os.Getenv("HYPOMNEMA_TEST_OMP")
+	if omp == "" {
+		t.Skip("set HYPOMNEMA_TEST_OMP to a real omp binary to run its turn through the gateway")
+	}
+
+	cli, err := exec.LookPath(omp)
+	require.NoError(t, err)
+	cli, err = filepath.Abs(cli)
+	require.NoError(t, err)
+
+	const note = "the note says plum-4721"
+
+	callRead := stream(
+		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,`+
+			`"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}`),
+		event(`{"id":"gen-1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,`+
+			`"function":{"arguments":"\"note.txt\"}"}}]},"finish_reason":"tool_calls"}],`+
+			`"usage":{"prompt_tokens":10,"completion_tokens":8,"total_tokens":18}}`),
+		event("[DONE]"),
+	)
+	answer := stream(
+		event(`{"id":"gen-2","choices":[{"index":0,"delta":{"content":"plum-4721"},"finish_reason":null}]}`),
+		event(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],`+
+			`"usage":{"prompt_tokens":30,"completion_tokens":4,"total_tokens":34}}`),
+		event("[DONE]"),
+	)
+
+	var got *seen
+
+	srv, got := openRouterProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		_, body := got.last(t)
+		if toolResult(t, body) == "" {
+			callRead(w, r)
+
+			return
+		}
+
+		answer(w, r)
+	})
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	gateway := httptest.NewServer(g.mux)
+	t.Cleanup(gateway.Close)
+
+	dir := t.TempDir()
+	agent := filepath.Join(dir, "agent")
+	work := filepath.Join(dir, "work")
+	require.NoError(t, os.MkdirAll(agent, 0o750))
+	require.NoError(t, os.MkdirAll(work, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "note.txt"), []byte(note+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(agent, "models.yml"), []byte(agentconfig.OmpModels(
+		agentconfig.Gateway{URL: gateway.URL + "/v1", Key: g.key, Model: "openrouter/meta/muse-ember-1.1:free"},
+	)), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(agent, "config.yml"),
+		[]byte("web_search:\n  enabled: false\ngenerate_image:\n  enabled: false\n"), 0o600))
+
+	const prompt = "read note.txt and say what it says"
+
+	cmd := exec.CommandContext(t.Context(), cli, "-p", prompt, //nolint:gosec // cli is the operator-named omp binary
+		"--model", "hypomnema/openrouter/meta/muse-ember-1.1:free",
+		"--offline", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files", "--no-title")
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(),
+		"PI_CODING_AGENT_DIR="+agent, "PI_NO_PTY=1", "HOME="+dir, "XDG_CACHE_HOME="+filepath.Join(dir, "cache"))
+
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "plum-4721", string(out))
+
+	got.mu.Lock()
+	defer got.mu.Unlock()
+
+	require.Len(t, got.bodies, 2, "a turn with the tool call, then one with its result: %v", got.bodies)
+
+	for i, body := range got.bodies {
+		var sent map[string]any
+		require.NoError(t, json.Unmarshal([]byte(body), &sent))
+
+		tools, _ := sent["tools"].([]any)
+		assert.NotEmpty(t, tools, "turn %d carries omp's tools", i)
+		assert.Equal(t, "meta/muse-ember-1.1:free", sent["model"])
+		assert.Equal(t, "Bearer access-0", got.headers[i].Get("Authorization"))
+	}
+
+	assert.Contains(t, toolResult(t, got.bodies[1]), note, "omp sends the file it read back as call_1's result")
+}
+
+// toolResult is the content of the message that answers tool call call_1 in a chat request; "" when there is none.
+func toolResult(t *testing.T, body string) string {
+	t.Helper()
+
+	var sent struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			ToolCallID string          `json:"tool_call_id"`
+			Content    json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &sent))
+
+	for _, m := range sent.Messages {
+		if m.Role == "tool" && m.ToolCallID == "call_1" {
+			return string(m.Content)
+		}
+	}
+
+	return ""
+}

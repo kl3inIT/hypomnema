@@ -42,14 +42,17 @@ const (
 	limitsTimeout     = 15 * time.Second
 	maxLimitsBytes    = 1 << 20
 
-	// The names of the two windows every subscription has.
+	// The names of the two windows every subscription has, and the day OpenRouter's free models are limited by.
 	WindowFiveHours = "5 hours"
 	WindowWeek      = "week"
+	// WindowDay is OpenRouter's daily window of requests to its free models, which starts again at midnight UTC
+	// (openrouter.ai/docs/api-reference/limits; issue #2679).
+	WindowDay = "day"
 )
 
 // Window is one window of a subscription's limits.
 type Window struct {
-	// Name is "5 hours", "week", or "week (Opus)" for a model's own week.
+	// Name is "5 hours", "week", "day" for OpenRouter's free models, or "week (Opus)" for a model's own week.
 	Name string
 	// UsedPercent is the part used, from 0 to 100.
 	UsedPercent float64

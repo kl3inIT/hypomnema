@@ -254,7 +254,7 @@ export function AccountSignInDialog({
               : keyRuntime === "qoder"
                 ? "Paste a Personal Access Token from Qoder's settings; it starts with pt-. Each token is an account; the gateway serves Qoder's models with it, and moves to the next token when one is out of credits. Qoder's models are picked by hand: no default routing uses them."
                 : keyRuntime === "openrouter"
-                  ? "Paste an API key from OpenRouter's settings. Each key is an account; the gateway asks OpenRouter's decision models with it, not its chat models. When one key is limited or out of credits, the next is used."
+                  ? "Paste an API key from OpenRouter's settings. Each key is an account; the gateway serves OpenRouter's chat models and asks its decision models with it. When one key is limited or out of credits, the next is used."
                   : keyOnly
                     ? "Paste an API key from OpenCode's Console, of a workspace with a Go subscription. Each key is an account; the gateway moves to the next key when one reaches its limit."
                     : way === "token"

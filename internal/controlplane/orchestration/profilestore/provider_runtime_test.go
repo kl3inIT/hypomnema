@@ -33,7 +33,7 @@ func TestProviderRuntimeMapping(t *testing.T) {
 		assert.Equal(t, kind, gotKind, wantRuntime)
 	}
 
-	// OpenRouter has accounts (API keys) but is not a subscription provider.
+	// OpenRouter has accounts (API keys) and its vendor lists the chat models it serves (issue #2679).
 	rt, ok := profilestore.AccountRuntime(profilestore.ProviderOpenRouter)
 	assert.True(t, ok)
 	assert.Equal(t, "openrouter", rt)
@@ -43,8 +43,8 @@ func TestProviderRuntimeMapping(t *testing.T) {
 	assert.Equal(t, profilestore.ProviderOpenRouter, gotKind)
 
 	rt, ok = profilestore.SubscriptionRuntime(profilestore.ProviderOpenRouter)
-	assert.False(t, ok)
-	assert.Empty(t, rt)
+	assert.True(t, ok)
+	assert.Equal(t, "openrouter", rt)
 
 	// OpenCode Free has no accounts.
 	rt, ok = profilestore.AccountRuntime(profilestore.ProviderOpenCodeFree)
