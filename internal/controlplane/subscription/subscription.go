@@ -76,6 +76,10 @@ type CoolingError struct {
 	// ListUnknown says no account is known to have the model asked for while an account's list of models is not
 	// known yet (TokenFor, issue #814): the request is to be tried again then, whatever an account answered before.
 	ListUnknown bool
+	// Partial says the pick left out a usable account that does not rest: its list of models is not known yet, or its
+	// token's refresh did not complete this once (vault.ErrRefreshFailed, which may pass). Until is then when the
+	// first of the others is free, not every usable account's (issue #2666).
+	Partial bool
 }
 
 func (e *CoolingError) Error() string {
@@ -669,7 +673,12 @@ func (s *Service) TokenFor(ctx context.Context, runtime, model, session string, 
 
 	switch {
 	case len(servers) > 0:
-		return s.tokenAmong(ctx, runtime, model, session, servers, skip)
+		token, err := s.tokenAmong(ctx, runtime, model, session, servers, skip)
+		// An account whose list is not known may have the model: the others' rest is not every account's.
+		if cooling, ok := errors.AsType[*CoolingError](err); ok && unknown {
+			cooling.Partial = true
+		}
+		return token, err
 	case unknown:
 		return Token{}, &CoolingError{Until: s.clock.Now().Add(servedUnknownRetry), ListUnknown: true}
 	case len(ofRuntime) == 0:
@@ -762,6 +771,7 @@ func (s *Service) tokenAmong(
 	var (
 		free         *time.Time
 		code, reason string
+		partial      bool
 	)
 
 	// rests notes an account that is free again at until, for why it rests (code) and the provider's words.
@@ -839,6 +849,7 @@ func (s *Service) tokenAmong(
 			var verify *VerificationError
 			if !errors.As(err, &verify) {
 				if s.skipFailedToken(ctx, a, a.secretVersion, err) {
+					partial = partial || errors.Is(err, vault.ErrRefreshFailed)
 					leave(a, choseHomeGone)
 
 					continue
@@ -866,7 +877,7 @@ func (s *Service) tokenAmong(
 	}
 
 	if free != nil {
-		return Token{}, &CoolingError{Until: *free, Code: code, Reason: reason}
+		return Token{}, &CoolingError{Until: *free, Code: code, Reason: reason, Partial: partial}
 	}
 
 	// The accounts' lists may have changed while they were tried (a refresh in between): when no account's list has

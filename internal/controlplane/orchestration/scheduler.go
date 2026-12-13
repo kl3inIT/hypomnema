@@ -1039,7 +1039,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 			return nil, r, err
 		}
 		earlier = p.sized(earlier, host.host, host.repo)
-		if settledAt, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, settledAt)) {
+		// The Task's last rate limit came after the entry's: a rest of the entry that ended since is news to it, as an
+		// account freed since is (#2666). One that ended before the Task moved on is not.
+		if e, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, e.settledAt)) &&
+			!e.restEndedSince(last.SettledAt.Int64, p.now) {
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
 		}

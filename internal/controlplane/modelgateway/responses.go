@@ -371,7 +371,7 @@ type responsesAttempt struct {
 func (s *Server) recordResponsesCooling(
 	ctx context.Context, route, model string, cooling modelCooling, targets []upstream,
 ) {
-	if cooling.other {
+	if cooling.other || cooling.partial {
 		return
 	}
 	kept := context.WithoutCancel(ctx)

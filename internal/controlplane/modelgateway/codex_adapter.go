@@ -114,6 +114,9 @@ type CoolingError struct {
 	// ListUnknown says no account is known to have the model asked for while an account's list of models is not
 	// known yet (issue #814).
 	ListUnknown bool
+	// Partial says an account that does not rest was passed over for a failure that may pass, so Until is not when
+	// the first of every usable account is free: it is no model-wide wait (issue #2666).
+	Partial bool
 	// liveOverload says this error came from a live upstream overload failure across accounts rather than
 	// pre-existing account rests (issue #1984).
 	liveOverload bool
