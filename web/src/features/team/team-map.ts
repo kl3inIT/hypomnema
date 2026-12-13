@@ -119,11 +119,13 @@ export function teamBots({
               ? questions.length === 1
                 ? "A worker asks you a question"
                 : `${questions.length} questions wait for you`
-              : lost.length > 0
+              : lost.length > 0 && lost.length === needs.length
                 ? lost.length === 1
                   ? "A worker is lost, its stop not proven"
                   : `${lost.length} workers are lost, their stop not proven`
-                : `${plural(needs.length, "Task needs", "Tasks need")} you`,
+                : `${plural(needs.length, "Task needs", "Tasks need")} you` +
+                  // The count leads: the card cuts the reason at its width.
+                  (lost.length > 0 ? `; ${plural(lost.length, "worker", "workers")} lost` : ""),
         chat: home,
       }
     }

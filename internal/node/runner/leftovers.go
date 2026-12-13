@@ -260,6 +260,11 @@ func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id stri
 		if lost, _, ok := s.workerLost(ctx, id); ok && lost {
 			return s.killLostScope(ctx, w, yes)
 		}
+
+		if s.lostStopProven(ctx, w) {
+			return ScopeKill{}, fmt.Errorf("the Dispatch %s's stop is already proven: its scope holds no live "+
+				"process, and the node reports its end; nothing is killed", id)
+		}
 	}
 
 	if s.get(id) != nil || live(id) {
@@ -322,6 +327,27 @@ func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id stri
 	}
 
 	return kill, nil
+}
+
+// lostStopProven says a followed worker whose shim is gone has its stop proven since it was lost (issue #2621): by
+// its stop record, or by its verified scope holding no live process. The node confirms and reports its end.
+func (s *Supervisor) lostStopProven(ctx context.Context, w *Worker) bool {
+	if !w.isConfirming() || !workerShimDead(w) || !s.scopeOps().on() {
+		return false
+	}
+
+	if proven, _, _ := stopProof(w.dir, true); proven {
+		return true
+	}
+
+	scope, holder, err := s.verifiedScopeOf(ctx, w.id, w.dir, w.adopted)
+	if err != nil {
+		return false
+	}
+
+	empty, err := memlimit.ScopeEmpty(scope, holder)
+
+	return err == nil && empty
 }
 
 // killLostScope is KillScope on a lost worker the Supervisor still follows (issue #2576).

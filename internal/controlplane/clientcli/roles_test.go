@@ -1,7 +1,9 @@
 package clientcli
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +60,42 @@ reviewer: {broad: *chain, narrow: *chain, quick: *chain}
 	assert.Contains(t, Usage(), "hypomnema roles routing\n")
 	assert.NotContains(t, Usage(), "hypomnema profiles routing")
 	assert.Contains(t, Commands(), "roles")
+}
+
+// Scenario (issues #2627, #2644): `roles metrics` prints an entry's failures with their share of the Dispatches that
+// ran to an outcome (succeeded or failed); the rate-limited ones moved on and the canceled ones did not run to one.
+// An account refused for good is a failure.
+func TestRolesMetricsPrintsTheFailedShare(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+
+	at := time.Now().Add(-time.Hour).UnixMilli()
+	w.exec(`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
+		VALUES ('run_m', 'Work', 'open', 'owner', 1000, 1000)`)
+	w.exec(`INSERT INTO tasks (id, run_id, position, profile, kind, spec, status, created_at, updated_at)
+		VALUES ('tsk_m', 'run_m', 1, 'reviewer', 'narrow', 'Review it', 'running', 1000, 1000)`)
+	w.exec(`INSERT INTO conversations (id, task_id, node_id, worktree, runtime, account_ref, status, created_at,
+		updated_at) VALUES ('cnv_m', 'tsk_m', 'nod_1', '/wt/m', 'codex', 'codex', 'open', 1000, 1000)`)
+
+	for i, d := range []struct{ status, class, result string }{
+		{"succeeded", "", ""}, {"succeeded", "", ""}, {"succeeded", "", ""},
+		{"failed", "worker_error", ""},
+		{"failed", "rate_limited", `{"summary":"limited","cooling_code":"rate_limit"}`},
+		{"failed", "rate_limited", `{"summary":"banned","cooling_code":"auth"}`},
+		{"canceled", "", ""},
+	} {
+		w.exec(`INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, failure_class, result, model,
+			chain_entry, settled_at, created_at, updated_at)
+			VALUES (?, 'tsk_m', 'cnv_m', 'nod_1', ?, NULLIF(?, ''), NULLIF(?, ''), 'codex-subscription/gpt-6.2-sol', 1,
+				?, ?, ?)`, fmt.Sprintf("dsp_m%d", i), d.status, d.class, d.result, at, at, at)
+	}
+
+	out, err := w.cmd(t, "roles", "metrics")
+	require.NoError(t, err)
+	assert.Equal(t, "reviewer/narrow #1 codex codex-subscription/gpt-6.2-sol: 3 succeeded, 2 failed (40%), "+
+		"1 moved on (rate limited), 1 canceled, 0 other, 7 settled; 0 microUSD (0 unpriced)\n", out)
 }
 
 // Scenario (issue #1336): --instructions-file sets a Bot's instructions.

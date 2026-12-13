@@ -56,9 +56,9 @@ func recordWorkerLost(ctx context.Context, q *store.Queries, now int64, d store.
 		return WorkerLostAlert{}, false, nil
 	}
 
-	processes := sql.NullInt64{Int64: int64(max(call.WorkerLostProcesses, 0)), Valid: true}
+	count := max(call.WorkerLostProcesses, 0)
 	if _, err := q.MarkWorkerLost(ctx, store.MarkWorkerLostParams{
-		Now: now, Processes: processes, ID: d.ID, Epoch: d.Epoch,
+		Now: now, Processes: sql.NullInt64{Int64: int64(count), Valid: true}, ID: d.ID, Epoch: d.Epoch,
 	}); err != nil {
 		return WorkerLostAlert{}, false, fmt.Errorf("recording the lost worker of %s: %w", d.ID, err)
 	}
@@ -80,7 +80,7 @@ func recordWorkerLost(ctx context.Context, q *store.Queries, now int64, d store.
 	task, err := q.GetTask(ctx, d.TaskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorkerLostAlert{
-			NodeID: d.NodeID, Node: nodes.Name, DispatchID: d.ID, TaskID: d.TaskID, Processes: call.WorkerLostProcesses,
+			NodeID: d.NodeID, Node: nodes.Name, DispatchID: d.ID, TaskID: d.TaskID, Processes: count,
 		}, true, nil
 	}
 
@@ -90,7 +90,7 @@ func recordWorkerLost(ctx context.Context, q *store.Queries, now int64, d store.
 
 	return WorkerLostAlert{
 		NodeID: d.NodeID, Node: nodes.Name, DispatchID: d.ID, TaskID: d.TaskID,
-		Task: firstLine(task.Spec), Processes: call.WorkerLostProcesses,
+		Task: firstLine(task.Spec), Processes: count,
 	}, true, nil
 }
 

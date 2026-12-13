@@ -192,3 +192,26 @@ func TestTheOwnersScopeKillRefusesALiveWorker(t *testing.T) {
 	require.ErrorContains(t, err, "is live on this node")
 	assert.Zero(t, scopes.killed())
 }
+
+// Scenario (issue #2621): the lost worker's scope empties before the node reports its end, and the owner runs the
+// command again. Its stop is proven: the command says so, not that the Dispatch is live, and kills nothing.
+func TestTheOwnersScopeKillSaysAnEmptiedScopeIsAProvenStop(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	id := platform.NewID("dsp")
+	scopes := &fakeScopes{dir: fakeScope(t, id, false)}
+	g.sup.scopes = scopes
+	dir := g.sup.dir(id)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte(strconv.Itoa(deadPID(t))), 0o600))
+
+	w := &Worker{id: id, dir: dir, adopted: true, logger: g.sup.Logger}
+	w.confirm()
+	require.True(t, g.sup.put(w))
+	t.Cleanup(func() { g.sup.Release(id) })
+
+	_, err := g.sup.KillScope(t.Context(), id, func(string) bool { return true }, true)
+	require.ErrorContains(t, err, "stop is already proven")
+	assert.Zero(t, scopes.killed())
+}

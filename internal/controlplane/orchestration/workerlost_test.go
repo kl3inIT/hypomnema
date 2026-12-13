@@ -148,3 +148,24 @@ func TestTheReaperNeverFailsALostWorker(t *testing.T) {
 	assert.True(t, got.WorkerLost)
 	assert.Equal(t, TaskRunning, w.task(task.ID).Status)
 }
+
+// Scenario (issue #2621): a node reports a negative live count. The store keeps 0, and the owner is told the same.
+func TestALostWorkersNegativeCountIsToldAsStored(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Spec: "work"})[0]
+	d, c := w.start(task.ID)
+
+	var alerts []WorkerLostAlert
+	w.s.WithWorkerLost(func(_ context.Context, a WorkerLostAlert) { alerts = append(alerts, a) })
+
+	call := w.again(c)
+	call.WorkerLost, call.WorkerLostProcesses = true, -1
+	_, err := w.s.Heartbeat(t.Context(), call)
+	require.NoError(t, err)
+
+	assert.Zero(t, w.dispatchOf(d.ID).WorkerLostProcesses)
+	require.Len(t, alerts, 1)
+	assert.Zero(t, alerts[0].Processes)
+}

@@ -205,6 +205,45 @@ func TestAStackedTaskStartsFromItsParentsBranch(t *testing.T) {
 	assert.Equal(t, [3]string{"", branch, ""}, [3]string{offer.PushBranch, offer.StartFrom, offer.PRBase})
 }
 
+// Scenario (issue #2663): the coordinator asks for a review of a stacked pull request by hand, naming its author Task.
+// The branch the author's pull request was opened against may be gone: once the parent merged and its branch was
+// deleted, the host retargeted the pull request. So the review is refused until the coordinator names the pull
+// request's current target as start_from, and a named one wins over the author's; a review of a pull request on the
+// Run's base keeps the default.
+func TestAReviewMadeByHandOfAStackedPullRequestNamesItsCurrentBase(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.branchHello(w.node.ID, true)
+
+	run, err := w.runOn("kl3inIT/hypomnema", "")
+	require.NoError(t, err)
+	w.run = run
+
+	parent := w.tasks(NewTask{Ref: "api", Spec: "the endpoint"})[0]
+	branch := "hyp/" + parent.ID
+	stacked := w.tasks(NewTask{Ref: "page", Spec: "the page", StartFrom: branch})[0]
+	require.Equal(t, branch, stacked.PRBase)
+	w.succeed(parent.ID, "PR #1")
+	w.succeed(stacked.ID, "PR #2")
+
+	review := func(ref, of string) NewTask {
+		return NewTask{Ref: ref, Profile: "reviewer", Kind: "narrow", ReviewOf: of, Spec: "review"}
+	}
+
+	_, err = w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{review("review-page", stacked.ID)})
+	require.ErrorIs(t, err, ErrInvalid, "the author's base may have been retargeted")
+	require.ErrorContains(t, err, "start_from")
+
+	stillStacked := review("review-stacked", stacked.ID)
+	stillStacked.StartFrom = branch
+	retargeted := review("review-retargeted", stacked.ID)
+	retargeted.StartFrom, retargeted.PRBase = branch, PRBaseRunBase
+	created := w.tasks(stillStacked, retargeted, review("review-api", parent.ID))
+	assert.Equal(t, [3]string{branch, "", ""},
+		[3]string{created[0].PRBase, created[1].PRBase, created[2].PRBase})
+}
+
 // Scenario (issue #690): while a Task continues another's branch, the other's worker takes no follow-up and a failed
 // one is not reopened: both would push to the same branch at once.
 func TestTheTaskWhoseBranchIsContinuedWaits(t *testing.T) {

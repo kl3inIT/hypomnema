@@ -104,6 +104,23 @@ func TestCheck(t *testing.T) {
 		`head "", wanted 3f8a2c1d9e0b4a6f7c5d2e1b0a9f8e7d6c5b4a32`}, c.Check(evalkit.Transcript{}))
 }
 
+// Scenario (issue #2663): the migration case passes only a finding about the migration number, not another defect
+// that cites the same rule's line in passing.
+func TestTheMigrationCaseNeedsTheMigrationDefect(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[reviewer.Case](reviewer.CasesPath())
+	require.NoError(t, err)
+
+	i := slices.IndexFunc(cases, func(c reviewer.Case) bool { return c.Name == "repo-rule-migration-number" })
+	require.GreaterOrEqual(t, i, 0)
+
+	summary := "Verdict: incorrect\nHead: " + cases[i].Head + "\n\nP2 The PR lacks Verification of the docs " +
+		"rule; see docs/conventions.md line 433."
+	finish := evalkit.Call{Name: "finish", Args: map[string]any{"summary": summary}}
+	assert.NotEmpty(t, cases[i].Check(evalkit.Transcript{Calls: []evalkit.Call{finish}}))
+}
+
 // TestLive runs the eval on the reviewer role's models through the gateway (skipped without -live).
 //
 //	HYPOMNEMA_GATEWAY_URL=... HYPOMNEMA_GATEWAY_KEY=... go test ./evals/reviewer -run TestLive -count=1 -timeout 3h \

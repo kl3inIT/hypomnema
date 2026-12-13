@@ -277,6 +277,20 @@ describe("a lost worker", () => {
     })
   })
 
+  // Issue #2621: the Bot's other Tasks that need the owner are still counted beside the lost worker.
+  it("keeps the count of its Bot's other Tasks that need the owner", () => {
+    const blocked = (id: string) => task(id, r.id, { status: "blocked", blocked_reason: "gate" })
+    const cards = boardCards(board([lost, blocked("t2"), blocked("t3")], [r]))
+
+    const [coordinator] = teamBots({
+      bots: [bot("coordinator", { main_chat: "c1" })],
+      chats: [chat("c1", "coordinator")],
+      approvals: [],
+      cards,
+    })
+    expect(coordinator?.reason).toBe("3 Tasks need you; 1 worker lost")
+  })
+
   it("says so on its machine with the live count, and draws no running handoff", () => {
     const cards = boardCards(board([lost], [r]))
     const [machine] = teamMachines([node("n1")], cards, [])

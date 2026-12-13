@@ -97,7 +97,9 @@ const run = {
   updated_at: now,
 }
 
-async function fakeServer(page: Page) {
+// nodeName replaces the fixture's machine name, so a new screenshot shows a placeholder.
+async function fakeServer(page: Page, others: object[] = [], nodeName = node.name) {
+  const lost = { ...task, latest_dispatch: { ...dispatch, node_name: nodeName } }
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname.replace("/api/v1", "")
@@ -107,7 +109,7 @@ async function fakeServer(page: Page) {
     if (path === "/me") return json({ id: "tok_1", name: "web", kind: "owner" })
     if (path === "/bots") return json({ data: [bot] })
     if (path === "/chats") return json({ data: [chat] })
-    if (path === "/nodes") return json({ data: [node] })
+    if (path === "/nodes") return json({ data: [{ ...node, name: nodeName }] })
     if (path === "/chats/cht_1") return json(chat)
     if (path === "/chats/cht_1/messages") {
       return json({ data: [], next_after: 0, has_more: false })
@@ -116,8 +118,8 @@ async function fakeServer(page: Page) {
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
     }
     if (path === "/runs") return json({ data: [run] })
-    if (path === "/runs/run_1") return json({ ...run, tasks: [task] })
-    if (path === "/tasks") return json({ data: [task], runs: [run], after: 0 })
+    if (path === "/runs/run_1") return json({ ...run, tasks: [lost, ...others] })
+    if (path === "/tasks") return json({ data: [lost, ...others], runs: [run], after: 0 })
     if (path === "/dispatches/dsp_1/items") return json({ data: [], has_more: false })
 
     return json({ data: [] })
@@ -164,4 +166,23 @@ test("a lost worker shows its state on the Team page", async ({ page }) => {
   await expect(page.getByText("A worker is lost, its stop not proven")).toBeVisible()
   await expect(page.getByTestId("team-work").getByText("Running")).toHaveCount(0)
   await shot(page, "worker-lost-team")
+})
+
+// Issue #2621: the Bot of a lost worker that has other Tasks waiting on the owner still counts them.
+test("a lost worker's Bot keeps the count of its other Tasks that need the owner", async ({
+  page,
+}) => {
+  const blocked = (id: string, position: number) => ({
+    ...task,
+    id,
+    position,
+    spec: `Gated step ${position}`,
+    status: "blocked",
+    blocked_reason: "gate",
+    latest_dispatch: undefined,
+  })
+  await fakeServer(page, [blocked("tsk_2", 2), blocked("tsk_3", 3)], "node-a")
+  await page.goto("/team")
+  await expect(page.getByText("3 Tasks need you; 1 worker lost")).toBeVisible()
+  await shot(page, "worker-lost-team-others")
 })

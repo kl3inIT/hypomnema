@@ -49,6 +49,21 @@ func resolveBranches(ctx context.Context, q *store.Queries, run store.Run, nt Ne
 		return taskBranches{prBase: nt.reviewBase}, nil
 	}
 
+	// A review the coordinator makes of a stacked pull request names the pull request's target now as start_from: the
+	// branch its author opened it against is gone once the parent merged and the host retargeted it (issue #2663).
+	if nt.reviewBase == "" && nt.ReviewOf != "" && reviewerProfile(nt.Profile) && nt.StartFrom == "" {
+		author, err := q.GetTask(ctx, nt.ReviewOf)
+		if err != nil {
+			return taskBranches{}, notFound(err, "task", nt.ReviewOf)
+		}
+
+		if base := author.PrBase.String; base != "" && base != run.Base.String {
+			return taskBranches{}, fmt.Errorf("%w: review %q of task %s, whose pull request was opened against %s: "+
+				"name the pull request's target branch now as start_from (gh pr view <url> --json baseRefName)",
+				ErrInvalid, nt.Ref, author.ID, base)
+		}
+	}
+
 	if nt.Continues == "" && nt.StartFrom == "" && nt.PRBase == "" {
 		return taskBranches{}, nil
 	}
