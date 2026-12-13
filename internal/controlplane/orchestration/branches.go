@@ -49,6 +49,19 @@ func resolveBranches(ctx context.Context, q *store.Queries, run store.Run, nt Ne
 		return taskBranches{prBase: nt.reviewBase}, nil
 	}
 
+	// A review the coordinator makes names its author Task (review_of, same Run): its pull request targets what the
+	// author's targeted, as continuedBranches takes it (issue #2663).
+	if nt.reviewBase == "" && nt.ReviewOf != "" && reviewerProfile(nt.Profile) {
+		author, err := q.GetTask(ctx, nt.ReviewOf)
+		if err != nil {
+			return taskBranches{}, notFound(err, "task", nt.ReviewOf)
+		}
+
+		if base := author.PrBase.String; base != "" && base != run.Base.String {
+			return taskBranches{prBase: base}, nil
+		}
+	}
+
 	if nt.Continues == "" && nt.StartFrom == "" && nt.PRBase == "" {
 		return taskBranches{}, nil
 	}
