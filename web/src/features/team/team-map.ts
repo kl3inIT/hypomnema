@@ -120,9 +120,12 @@ export function teamBots({
                 ? "A worker asks you a question"
                 : `${questions.length} questions wait for you`
               : lost.length > 0
-                ? lost.length === 1
-                  ? "A worker is lost, its stop not proven"
-                  : `${lost.length} workers are lost, their stop not proven`
+                ? (lost.length === 1
+                    ? "A worker is lost, its stop not proven"
+                    : `${lost.length} workers are lost, their stop not proven`) +
+                  (needs.length > lost.length
+                    ? `; ${plural(needs.length - lost.length, "other Task needs", "other Tasks need")} you`
+                    : "")
                 : `${plural(needs.length, "Task needs", "Tasks need")} you`,
         chat: home,
       }
