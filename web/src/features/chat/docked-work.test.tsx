@@ -122,9 +122,9 @@ function show(tasks: TaskDetail[]) {
   )
 }
 
-// Scenario: the owner follows a Run from its chat (issue #687). The running Task's row says how long its worker
-// runs and what it does now, the strip's head says the same newest step, a Task asked to stop says so with how
-// long since, and a queued Task still says why it waits.
+// Scenario: the owner follows a Run from its chat (issue #687). The running Task's row says what its worker does now
+// and not how long it runs (issue #2674), the strip's head says the same newest step, a Task asked to stop says so,
+// and a queued Task still says why it waits.
 test("a docked Run says what its running Tasks do and which one stops", async () => {
   server()
   show([running, stopping, queued])
@@ -133,15 +133,16 @@ test("a docked Run says what its running Tasks do and which one stops", async ()
   expect(head).toHaveTextContent("Bash: go test ./...")
 
   const row = screen.getByRole("button", { name: /^Open Task Add the \/health handler/ })
-  expect(row).toHaveTextContent("Running 3m 12s · Bash: go test ./...")
-  expect(screen.getByText("Running 3m 12s · Bash: go test ./...")).toHaveAttribute(
+  expect(row).toHaveTextContent("Bash: go test ./...")
+  expect(row).not.toHaveTextContent(/Running \d/)
+  expect(within(row).getByText("Bash: go test ./...")).toHaveAttribute(
     "title",
-    "Running 3m 12s · Bash: go test ./...",
+    "Bash: go test ./...",
   )
 
   const stops = screen.getByRole("button", { name: /^Open Task Write the release notes/ })
-  expect(stops).toHaveTextContent("Stopping · 4s")
   expect(stops).toHaveTextContent("Stopping")
+  expect(stops).not.toHaveTextContent("·")
   expect(screen.queryByRole("button", { name: "Stop Task Write the release notes" })).toBeNull()
 
   expect(screen.getByRole("button", { name: /^Open Task Update the README/ })).toHaveTextContent(

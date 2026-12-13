@@ -794,8 +794,8 @@ test("a docked Run opens to its Tasks", async ({ page }) => {
   await shot(page, "task-panel-used")
 })
 
-// Scenario: a worker of the chat's Run is at work (issue #687). Its row says how long it runs and what it does,
-// as does the strip's head. The owner stops it from its row: asked first, the row then says it is stopping.
+// Scenario: a worker of the chat's Run is at work (issue #687). Its row says what it does, and not for how long
+// (issue #2674), as does the strip's head. The owner stops it from its row: asked first, the row then says it is stopping.
 test("a running Task's row says what it does, and Stop stops it", async ({ page }) => {
   const calls = await fakeServer(
     page,
@@ -832,7 +832,9 @@ test("a running Task's row says what it does, and Stop stops it", async ({ page 
     docked.getByRole("button", { name: /^Add a \/health page to the control plane: Working/ }),
   ).toContainText("Bash: go test ./internal/auth/...")
   const row = docked.getByRole("button", { name: /^Open Task Add Google login/ })
-  await expect(row).toContainText(/Running 3m \d\ds · Bash: go test \.\/internal\/auth\/\.\.\./)
+  await expect(row).toContainText("Bash: go test ./internal/auth/...")
+  await expect(row).not.toContainText(/Running \d/)
+  await shot(page, "dock-working")
 
   await docked.getByRole("button", { name: "Stop Task Add Google login to the web client" }).click()
   const ask = page.getByRole("alertdialog")
@@ -840,7 +842,9 @@ test("a running Task's row says what it does, and Stop stops it", async ({ page 
   await ask.getByRole("button", { name: "Stop Task" }).click()
 
   await expect.poll(() => calls).toContain("POST /tasks/tsk_3/cancel")
-  await expect(row).toContainText(/Stopping · \d+s/)
+  await expect(row).toContainText("Stopping")
+  await expect(row).not.toContainText(/Stopping · \d+s/)
+  await shot(page, "dock-stopping")
   await expect(
     docked.getByRole("button", { name: "Stop Task Add Google login to the web client" }),
   ).toHaveCount(0)

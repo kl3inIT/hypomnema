@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { useNavigate } from "@tanstack/react-router"
+import { useNavigate, useRouterState } from "@tanstack/react-router"
 import { useState } from "react"
 
 import "@/api/client"
@@ -44,6 +44,8 @@ import { wakeCount } from "./dock-state"
 import { DockedQuestions, DockedRuns } from "./docked-work"
 import { chatDraft, readDraft } from "./drafts"
 import { sentTexts } from "./recall"
+import { useRun, useTask } from "@/features/work/use-work"
+
 import { useDockedWork } from "./use-docked-work"
 import { useChatStream } from "./use-chat-stream"
 import { useComposerCatalog } from "./use-composer-triggers"
@@ -100,7 +102,25 @@ export function ChatBody({
   ])
   // What waits above the composer: the Approvals, the questions of this chat's Runs and the Runs themselves.
   const approvals = usePending({ chatId })
-  const work = useDockedWork(chatId, wakeCount(view.messages), approvals.data?.length ?? 0)
+  // The Task open in the URL, whose Run's strip opens (issue #2674).
+  const openTask = useRouterState({
+    select: (s) => {
+      const task = (s.location.search as Record<string, unknown>).task
+      return typeof task === "string" ? task : undefined
+    },
+  })
+  // The Task is read for its Run, so the strip opens for a Run that has ended too (it is the TaskPanel's read).
+  // Every chat of a Grid sees the same ?task=, so only the chat of the Task's Run opens its strip.
+  const openTaskRun = useTask(openTask ?? "", openTask !== undefined).data?.run_id
+  const openTaskChat = useRun(openTaskRun).data?.chat_id
+  const work = useDockedWork(
+    chatId,
+    wakeCount(view.messages),
+    approvals.data?.length ?? 0,
+    openTask !== undefined && openTaskRun !== undefined && openTaskChat === chatId
+      ? { task: openTask, run: openTaskRun }
+      : undefined,
+  )
   const requests = usePendingConnectionRequests(chatId)
   // Something here waits on the owner: where notifications are offered once (issue #1047).
   const waiting =

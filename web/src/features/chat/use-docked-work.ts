@@ -43,8 +43,15 @@ export type DockedWork = {
 
 // useDockedWork reads the chat's open Runs with their Tasks and the open questions to the owner, and keeps which
 // strips are open. wakes is how many wake-up rows the chat holds: a new one reads the Runs again at once. waiting
-// is how many Approval cards wait above the composer, to decide which strips start open.
-export function useDockedWork(chatId: string, wakes: number, waiting: number): DockedWork {
+// is how many Approval cards wait above the composer, to decide which strips start open. focus is the Task open in
+// the URL with its Run, as a worker's row in the sidebar opens it (issue #2674): the Run's strip opens and comes into
+// view as a wake-up's chip opens it, an ended Run included.
+export function useDockedWork(
+  chatId: string,
+  wakes: number,
+  waiting: number,
+  focus?: { task: string; run: string },
+): DockedWork {
   const queryClient = useQueryClient()
   const { live } = useLiveConnection()
   const runInterval = live ? runsEveryLive : runsEvery
@@ -106,14 +113,31 @@ export function useDockedWork(chatId: string, wakes: number, waiting: number): D
   // A strip asked for by a chip comes into view once it is drawn, in the list the chip opens, which for a Run not
   // docked yet is after its read.
   // focus is a new object on every press, so a second press on the same chip scrolls again.
-  const [focus, setFocus] = useState<{ runId: string }>()
-  const drawn = focus !== undefined && runs.some((r) => r.id === focus.runId)
+  const [scrollTo, setScrollTo] = useState<{ runId: string }>()
+  const drawn = scrollTo !== undefined && runs.some((r) => r.id === scrollTo.runId)
   useEffect(() => {
-    if (!drawn || !focus) return
+    if (!drawn || !scrollTo) return
     document
-      .getElementById(dockId(chatId, focus.runId))
+      .getElementById(dockId(chatId, scrollTo.runId))
       ?.scrollIntoView({ block: "nearest", behavior: "smooth" })
-  }, [drawn, focus, chatId])
+  }, [drawn, scrollTo, chatId])
+
+  const show = (runId: string) => {
+    setPinned((p) => (p.includes(runId) ? p : [...p, runId]))
+    setListOpen(true)
+    setOpen(runId, true)
+    setScrollTo({ runId })
+  }
+
+  // The strip of the Task open in the URL opens once for each time a Task is opened: closing the Task's panel
+  // forgets it, so opening the same Task again opens its strip again.
+  const [focused, setFocused] = useState<string>()
+  if (focus && focused !== focus.task) {
+    setFocused(focus.task)
+    show(focus.run)
+  } else if (!focus && focused !== undefined) {
+    setFocused(undefined)
+  }
 
   return {
     runs,
@@ -124,12 +148,7 @@ export function useDockedWork(chatId: string, wakes: number, waiting: number): D
     setListOpen,
     dock: {
       docked: (runId) => !foreign.has(runId),
-      show: (runId) => {
-        setPinned((p) => (p.includes(runId) ? p : [...p, runId]))
-        setListOpen(true)
-        setOpen(runId, true)
-        setFocus({ runId })
-      },
+      show,
       task: (taskId) => tasks.get(taskId),
     },
   }

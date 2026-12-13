@@ -1,6 +1,6 @@
-import { Link } from "@tanstack/react-router"
+import { Link, useRouterState } from "@tanstack/react-router"
 import { CircleDashed } from "lucide-react"
-import { type DragEvent, type ReactNode, useState } from "react"
+import { type DragEvent, type ReactNode, useEffect, useRef, useState } from "react"
 
 import "@/api/client"
 import type { Chat } from "@/api/generated/types.gen"
@@ -15,6 +15,7 @@ import {
 } from "@/features/bots/use-departments"
 import { setDragged, tabDrag } from "@/features/workbench/use-grid"
 import { useWork } from "@/features/work/use-work"
+import type { Card } from "@/features/work/work-state"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { since } from "@/lib/time"
 import { said } from "@/lib/said"
@@ -27,9 +28,12 @@ import { useChat, useChats } from "./chats"
 import { useCollapsedDepartments } from "./collapsed-departments"
 import { type DepartmentAttention, DepartmentHeader } from "./department-header"
 import { DepartmentNameDialog } from "./department-name-dialog"
+import { useOpenBotWorkers } from "./open-bot-workers"
 import { ReorderableList, RowGrab } from "./reorderable-list"
 import { SidebarBotThreadsPeek } from "./sidebar-bot-threads-peek"
 import { SidebarWorkingStep } from "./sidebar-working-step"
+import { SidebarWorkers, WorkerFold } from "./sidebar-workers"
+import { foldRoom, workerCounts, workersByBot } from "./sidebar-workers-state"
 import { workingThreadId } from "./sidebar-working-step-state"
 import { type SortableBindings, useSortableBindings } from "./use-sortable-bindings"
 
@@ -82,6 +86,27 @@ export function BotList({ current }: { current?: string }) {
     }
   }
 
+  // Each Bot's workers, unfolded under its row (issue #2674); the Bot of the Task open in the URL unfolds by itself.
+  const workers = workersByBot(cards)
+  const { open: openWorkers, toggle: toggleWorkers, show: showWorkers } = useOpenBotWorkers()
+  const openTask = useRouterState({
+    select: (s) => {
+      const task = (s.location.search as Record<string, unknown>).task
+      return typeof task === "string" ? task : undefined
+    },
+  })
+  const openTaskBot = openTask
+    ? cards.find((card) => card.task.id === openTask)?.run.bot
+    : undefined
+  const unfoldedFor = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    // Closing the Task's panel forgets it, so opening the same Task again unfolds its Bot again.
+    if (!openTask) unfoldedFor.current = undefined
+    if (!openTask || !openTaskBot || unfoldedFor.current === openTask) return
+    unfoldedFor.current = openTask
+    showWorkers(openTaskBot)
+  }, [openTask, openTaskBot, showWorkers])
+
   const departmentOf = new Map(bots.data?.map((bot) => [bot.id, bot.department] as const))
   const sections = chats.data && botSections(bots.data ?? [], chats.data, departments.data)
 
@@ -101,6 +126,9 @@ export function BotList({ current }: { current?: string }) {
         viewed={viewed?.bot === row.bot ? viewed : undefined}
         waiting={waiting}
         livePhrase={livePhrase}
+        workers={workers.get(row.bot) ?? []}
+        workersOpen={openWorkers.has(row.bot)}
+        onToggleWorkers={() => toggleWorkers(row.bot)}
       />
     )
   }
@@ -215,6 +243,9 @@ function BotItem({
   viewed,
   waiting,
   livePhrase,
+  workers,
+  workersOpen,
+  onToggleWorkers,
 }: {
   row: BotRow
   main: boolean
@@ -226,8 +257,20 @@ function BotItem({
   viewed?: Chat
   waiting: Set<string>
   livePhrase?: string
+  // The work of the Bot's Runs, in the sidebar's order, and whether it is unfolded under the row (issue #2674).
+  workers: readonly Card[]
+  workersOpen: boolean
+  onToggleWorkers: () => void
 }) {
   const { bot, chats } = row
+  // The presses of "Show more" under the row; folding starts the list again from its first page.
+  const [steps, setSteps] = useState(0)
+  const counts = workerCounts(workers)
+  const shownCounts = [counts.needsYou, counts.failed, counts.running].filter((n) => n > 0).length
+  const toggleWorkers = () => {
+    if (workersOpen) setSteps(0)
+    onToggleWorkers()
+  }
   // The row is the Bot's id; it is shown by its name, which may change (issue #466).
   const name = useBotName(bot)
   // The chat the Bot opens to: its main chat, or with none its latest (bot-rows.ts opensTo).
@@ -326,7 +369,12 @@ function BotItem({
                 )}
               </span>
             </span>
-            <span className="truncate text-xs leading-4 text-muted-foreground">
+            <span
+              className={cn(
+                "truncate text-xs leading-4 text-muted-foreground",
+                workers.length > 0 && foldRoom[shownCounts],
+              )}
+            >
               <RowStatus
                 chat={homeChat}
                 hasHome={Boolean(home)}
@@ -353,6 +401,17 @@ function BotItem({
           <span className="pointer-events-none absolute start-2.5 top-1/2 flex -translate-y-1/2">
             {face}
           </span>
+        )}
+        {/* The Bot's worker counts, which fold its workers under the row (issue #2674). */}
+        {workers.length > 0 && (
+          <WorkerFold
+            name={name}
+            counts={counts}
+            total={workers.length}
+            open={workersOpen}
+            onToggle={toggleWorkers}
+            className="absolute end-1.5 bottom-1.5"
+          />
         )}
         {/* Click-only 3-thread peek popover (issue #2187), after OpenMausBot's SidebarBotThreadsPeek. */}
         <SidebarBotThreadsPeek
@@ -389,6 +448,9 @@ function BotItem({
           </BotMenu>
         )}
       </div>
+      {workersOpen && workers.length > 0 && (
+        <SidebarWorkers name={name} workers={workers} steps={steps} onSteps={setSteps} />
+      )}
     </div>
   )
 }

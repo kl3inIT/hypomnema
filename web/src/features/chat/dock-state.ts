@@ -1,7 +1,6 @@
 import type { ChatMessage, Question, RunDetail, TaskDetail } from "@/api/generated/types.gen"
 import { allEnded } from "@/features/runs/use-run-actions"
 import { lostLine, lostProcesses, stopping } from "@/features/work/work-state"
-import { elapsed } from "@/lib/time"
 
 // What the chat docks above its composer (issue #314): its open Runs, each a strip that opens to its Tasks, after
 // Orca's task list docked above the composer (MIT, Copyright (c) 2026 Lovecast Inc., https://github.com/stablyai/orca;
@@ -116,24 +115,16 @@ export function canStop(task: TaskDetail): boolean {
   return ["pending", "ready", "running"].includes(task.status) && !task.cancel_requested_at
 }
 
-// liveLine is what a Task's row says under its title while it runs or stops, with a clock that ticks on the page:
-// "Running 3m 12s · <the worker's newest activity>" or "Stopping · 4s", after t3code's running subagent row
-// (V2LifecycleRow.tsx, its progress line and elapsed time) and its "Stopping" with a timer
-// (ThreadActivityBanners.tsx). The activity is the Run's last read, up to 10 s old.
-export function liveLine(task: TaskDetail, now: number): string | undefined {
+// liveLine is what a Task's row says under its title while it runs: the worker's newest activity, after t3code's
+// running subagent row (V2LifecycleRow.tsx, its progress line). No time is shown: the owner follows what a worker
+// does, not how long it runs (issue #2674, owner 2026-12-12); a Task asked to stop says so in its word. A lost
+// worker says what is left of it. The activity is the Run's last read, up to 30 s old.
+export function liveLine(task: TaskDetail): string | undefined {
   const lost = lostProcesses(task)
   if (lost !== undefined) return lostLine(lost)
-  if (stopping(task)) return `Stopping · ${elapsed(task.cancel_requested_at ?? "", now)}`
-  if (task.status !== "running") return undefined
+  if (stopping(task) || task.status !== "running") return undefined
 
-  // A worker not started yet has nothing to add to the row's "Working".
-  const dispatch = task.latest_dispatch
-  const activity = oneLine(dispatch?.activity)
-  if (!dispatch?.started_at) return activity || undefined
-
-  const running = `Running ${elapsed(dispatch.started_at, now)}`
-
-  return activity ? `${running} · ${activity}` : running
+  return oneLine(task.latest_dispatch?.activity) || undefined
 }
 
 // newestActivity is what the strip's head says of a Run at work: the newest activity of its running Tasks, with the

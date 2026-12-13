@@ -80,7 +80,7 @@ describe("a docked Run", () => {
       },
     })
     expect(taskState(lost)).toMatchObject({ word: "Worker lost", tone: "needs-you", icon: "lost" })
-    expect(liveLine(lost, 0)).toBe("Stop not proven · 9324 processes alive")
+    expect(liveLine(lost)).toBe("Stop not proven · 9324 processes alive")
     expect(runState(run("r", [lost]), new Set()).word).toBe("Needs you")
   })
 
@@ -101,7 +101,7 @@ describe("a docked Run", () => {
       },
     })
     expect(taskState(ended).word).toBe("Canceled")
-    expect(liveLine(ended, 0)).toBeUndefined()
+    expect(liveLine(ended)).toBeUndefined()
     expect(runState(run("r", [ended]), new Set()).word).not.toBe("Needs you")
   })
 
@@ -118,7 +118,6 @@ describe("a docked Run", () => {
 })
 
 describe("a docked Task at work", () => {
-  const now = Date.parse("2026-11-17T10:03:12Z")
   const working = (id: string, position: number, activity: string, progressAt: string) =>
     task(id, "running", {
       position,
@@ -136,13 +135,14 @@ describe("a docked Task at work", () => {
       },
     })
 
-  // Scenario: the owner follows a Run from its chat (issue #687). A running Task's row says how long its worker
-  // has run, by the page's clock, and the newest thing it did, folded onto one line; the strip's head says the
-  // newest activity of its running Tasks, naming the Task when more than one runs.
-  test("says how long it runs and what its worker does", () => {
+  // Scenario: the owner follows a Run from its chat (issue #687). A running Task's row says the newest thing its
+  // worker did, folded onto one line, and not how long it runs (issue #2674); the strip's head says the newest
+  // activity of its running Tasks, naming the Task when more than one runs.
+  test("says what its worker does, not how long it runs", () => {
     const a = working("a", 1, "Bash: go test\n  ./...", "2026-11-17T10:03:00Z")
-    expect(liveLine(a, now)).toBe("Running 3m 12s · Bash: go test ./...")
-    expect(liveLine(task("q", "ready"), now)).toBeUndefined()
+    expect(liveLine(a)).toBe("Bash: go test ./...")
+    expect(liveLine(task("w", "running"))).toBeUndefined()
+    expect(liveLine(task("q", "ready"))).toBeUndefined()
     expect(newestActivity(run("r", [a, task("q", "ready")]))).toBe("Bash: go test ./...")
 
     const b = working("b", 2, "Edit: web/src/app.tsx", "2026-11-17T10:03:10Z")
@@ -151,7 +151,7 @@ describe("a docked Task at work", () => {
   })
 
   // Scenario: the owner stops a Task from its row. Stop is offered on a running or queued Task only; once asked,
-  // the row says "Stopping" with how long since, until the Task ends, and offers Stop no more.
+  // the row's word says "Stopping", with no time under it (issue #2674), until the Task ends, and offers Stop no more.
   test("offers Stop, then says it is stopping until it ends", () => {
     expect(canStop(task("a", "running"))).toBe(true)
     expect(canStop(task("a", "ready"))).toBe(true)
@@ -163,10 +163,10 @@ describe("a docked Task at work", () => {
     Object.assign(stopping, asked)
     expect(canStop(stopping)).toBe(false)
     expect(taskState(stopping)).toMatchObject({ word: "Stopping", icon: "stopping" })
-    expect(liveLine(stopping, now)).toBe("Stopping · 4s")
+    expect(liveLine(stopping)).toBeUndefined()
     expect(newestActivity(run("r", [stopping]))).toBeUndefined()
     expect(taskState(task("a", "canceled", asked)).word).toBe("Canceled")
-    expect(liveLine(task("a", "canceled", asked), now)).toBeUndefined()
+    expect(liveLine(task("a", "canceled", asked))).toBeUndefined()
   })
 })
 

@@ -77,9 +77,94 @@ const held = {
   created_at: ago(600),
 }
 
+// The work of the Bots' Runs (issue #2674): a Run of coordinator's main chat with a worker asking the owner, one at
+// work, one waiting for a machine and one done.
+const workRun = {
+  id: "run_1",
+  objective: "Add Google login",
+  status: "open",
+  created_by: "pi",
+  chat_id: "cht_2",
+  bot: "coordinator",
+  created_at: ago(900),
+  updated_at: ago(60),
+}
+const workTask = (id: string, position: number, spec: string, status: string, m: object = {}) => ({
+  id,
+  run_id: workRun.id,
+  position,
+  profile: "implementer",
+  kind: "broad",
+  spec,
+  status,
+  failure_count: 0,
+  created_at: ago(900),
+  updated_at: ago(60 * position),
+  ...m,
+})
+const workTasks = [
+  workTask("tsk_ask", 1, "Pick the chart library", "running", {
+    latest_dispatch: {
+      id: "dsp_ask",
+      task_id: "tsk_ask",
+      node_id: "nod_1",
+      status: "running",
+      epoch: 1,
+      created_at: ago(600),
+      updated_at: ago(120),
+      started_at: ago(600),
+      activity: "Read: package.json",
+    },
+  }),
+  workTask("tsk_run", 2, "Add Google login to the web client", "running", {
+    latest_dispatch: {
+      id: "dsp_run",
+      task_id: "tsk_run",
+      node_id: "nod_1",
+      status: "running",
+      epoch: 1,
+      created_at: ago(300),
+      updated_at: ago(5),
+      started_at: ago(192),
+      activity: "Bash: go test ./internal/auth/...",
+    },
+  }),
+  workTask("tsk_queued", 3, "Write the release notes", "ready", {
+    waiting_reason: "nodes_full",
+  }),
+  workTask("tsk_done", 4, "Remove the old branches", "succeeded"),
+]
+const asked = {
+  id: "qst_1",
+  dispatch_id: "dsp_ask",
+  task_id: "tsk_ask",
+  run_id: workRun.id,
+  mode: "wait",
+  addressed_to: "owner",
+  text: "Recharts or Chart.js?",
+  options: [{ label: "Recharts" }, { label: "Chart.js" }],
+  status: "open",
+  created_at: ago(120),
+}
+// A Run of the same chat that finished an hour ago: its worker still lists, done, and opens the ended Run's strip.
+const oldRun = {
+  ...workRun,
+  id: "run_old",
+  objective: "Clean the old logs",
+  status: "finished",
+  updated_at: ago(3600),
+}
+const oldTask = {
+  ...workTask("tsk_old", 1, "Clean the old logs", "succeeded"),
+  run_id: oldRun.id,
+  updated_at: ago(3600),
+}
+const busy = { runs: [workRun, oldRun], tasks: [...workTasks, oldTask], questions: [asked] }
+const idle = { runs: [], tasks: [], questions: [] }
+
 // fakeServer answers as the control plane; the Bots' order and departments are kept across reloads, and every order
 // the page sends is returned.
-async function fakeServer(page: Page, list = chats, approvals = [held]) {
+async function fakeServer(page: Page, list = chats, approvals = [held], work: typeof busy = idle) {
   const listed: (ReturnType<typeof bot> & { department?: string })[] = [
     "coordinator",
     "researcher",
@@ -146,6 +231,11 @@ async function fakeServer(page: Page, list = chats, approvals = [held]) {
     }
     if (path === "/departments") return json({ data: departments })
 
+    const runOf = work.runs.find((r) => path === `/runs/${r.id}`)
+    if (runOf) return json({ ...runOf, tasks: work.tasks.filter((t) => t.run_id === runOf.id) })
+    const taskOf = work.tasks.find((t) => path === `/tasks/${t.id}`)
+    if (taskOf) return json(taskOf)
+
     const open = list.find((c) => path.startsWith(`/chats/${c.id}`))
     if (open && path.endsWith("/stream")) {
       const said = {
@@ -178,7 +268,11 @@ async function fakeServer(page: Page, list = chats, approvals = [held]) {
       case "/events/stream":
         return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
       case "/tasks":
-        return json({ data: [], runs: [], after: 0 })
+        return json({ data: work.tasks, runs: work.runs, after: 0 })
+      case "/runs":
+        return json({ data: work.runs })
+      case "/questions":
+        return json({ data: work.questions })
       default:
         return json({ data: [] })
     }
@@ -462,4 +556,108 @@ test("a Bot's row shows its main chat's newest line as the Bot answers", async (
   await expect(page.getByText("The menu is under the logo now").first()).toBeVisible()
   await openMenu(page)
   await expect(botRow(page, "coordinator")).toContainText("The menu is under the logo now")
+})
+
+// Scenario (issue #2674): the owner follows coordinator's workers from the sidebar. Folded, its row counts the
+// worker that asks him and the one at work; unfolded, the asking one comes first, the one at work says what it does
+// now and never for how long, the queued one says it waits, and the finished one is last. A worker opens its Run's
+// chat with its Task open, and the Run's strip opens above the composer.
+test("a Bot's row unfolds to what its workers do", async ({ page }) => {
+  await fakeServer(page, chats, [held], busy)
+  await page.goto("/chats/cht_5")
+  await openMenu(page)
+
+  const fold = bots(page).getByRole("button", {
+    name: "Show the 5 workers of coordinator: 1 needs you, 1 running",
+  })
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await expect(bots(page).getByRole("list", { name: "Workers of coordinator" })).toHaveCount(0)
+  await showList(page)
+  await shot(page, "sidebar-workers-folded")
+
+  await fold.click()
+  const list = bots(page).getByRole("list", { name: "Workers of coordinator" })
+  await expect(list.getByRole("link")).toHaveText([
+    /Pick the chart library.*Waiting for you/,
+    /Add Google login to the web client.*Bash: go test \.\/internal\/auth\/\.\.\./,
+    /Write the release notes.*Waiting: every machine that can run it is busy/,
+    /Remove the old branches/,
+    /Clean the old logs/,
+  ])
+  // The worker that asks says so, not the tool it ran before it asked.
+  await expect(
+    list.getByRole("link", { name: /^Open Task Pick the chart library/ }),
+  ).not.toContainText("Read: package.json")
+  await expect(list).not.toContainText(/\d+m \d+s|Running \d/)
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+  await shot(page, "sidebar-workers")
+
+  await list.getByRole("link", { name: /^Open Task Add Google login/ }).click()
+  await expect(page).toHaveURL(/\/chats\/cht_2\?task=tsk_run$/)
+  const panel = page.getByRole("dialog", { name: "Add Google login to the web client" })
+  await expect(panel).toBeVisible()
+  await shot(page, "sidebar-workers-opened")
+  await panel.getByRole("button", { name: "Close" }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(
+    page.getByRole("list", { name: "Runs of this chat" }).getByRole("button", {
+      name: /^Open Task Add Google login/,
+    }),
+  ).toBeVisible()
+  await shot(page, "sidebar-workers-strip")
+
+  // A worker of the Run that finished opens that Run's strip too.
+  await openMenu(page)
+  await bots(page)
+    .getByRole("list", { name: "Workers of coordinator" })
+    .getByRole("link", { name: /^Open Task Clean the old logs/ })
+    .click()
+  await expect(page).toHaveURL(/\/chats\/cht_2\?task=tsk_old$/)
+  await page
+    .getByRole("dialog", { name: "Clean the old logs" })
+    .getByRole("button", { name: "Close" })
+    .click()
+  await expect(
+    page.getByRole("list", { name: "Runs of this chat" }).getByRole("button", {
+      name: /^Open Task Clean the old logs/,
+    }),
+  ).toBeVisible()
+  await shot(page, "sidebar-workers-ended")
+})
+
+// Scenario (issue #2674): a busy Bot has more workers than the list shows at once. It shows five at work and the two
+// newest done, "Show 4 more" adds the rest without hiding a row shown, and "Show fewer" goes back.
+test("a busy Bot's workers show a few at a time", async ({ page }) => {
+  const working = Array.from({ length: 8 }, (_, i) =>
+    workTask(`tsk_w${i}`, i + 1, `Port module ${i + 1} to the new API`, "running"),
+  )
+  const finished = Array.from({ length: 3 }, (_, i) =>
+    workTask(`tsk_d${i}`, 20 + i, `Delete old module ${i + 1}`, "succeeded"),
+  )
+  await fakeServer(page, chats, [held], {
+    runs: [workRun],
+    tasks: [...working, ...finished],
+    questions: [],
+  })
+  await page.goto("/chats/cht_5")
+  await openMenu(page)
+  await bots(page)
+    .getByRole("button", { name: /^Show the 11 workers of coordinator/ })
+    .click()
+  const list = bots(page).getByRole("list", { name: "Workers of coordinator" })
+  await expect(list.getByRole("link")).toHaveCount(7)
+  await expect(list.getByRole("link").nth(5)).toContainText("Delete old module 1")
+  await showList(page)
+  await shot(page, "sidebar-workers-more")
+
+  await bots(page).getByRole("button", { name: "Show 4 more" }).click()
+  await expect(list.getByRole("link")).toHaveCount(11)
+  await expect(list).toContainText("Delete old module 1")
+  await expect(list).toContainText("Delete old module 2")
+  await shot(page, "sidebar-workers-all")
+
+  await bots(page).getByRole("button", { name: "Show fewer" }).click()
+  await expect(list.getByRole("link")).toHaveCount(7)
 })
