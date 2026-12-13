@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/dockerreap"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
@@ -634,6 +636,26 @@ func shortTempDir(t *testing.T, pattern string) string {
 	require.NoError(t, err)
 
 	return dir
+}
+
+// A Dispatch's socket fits under shortTempDir even when TMPDIR is long and XDG_RUNTIME_DIR is not set (issue #2646).
+func TestShortTempDirFitsASocketUnderALongTMPDIRWithoutXDGRuntimeDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the runner's sockets are tested on Unix")
+	}
+	long := filepath.Join(t.TempDir(), strings.Repeat("x", 70))
+	require.NoError(t, os.MkdirAll(long, 0o700))
+	t.Setenv("TMPDIR", long)
+	t.Setenv("XDG_RUNTIME_DIR", "")
+
+	home := shortTempDir(t, "hy-")
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+	dir := filepath.Join(home, "run", "dsp_"+strings.Repeat("a", 26))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+
+	l, err := net.Listen("unix", filepath.Join(dir, dockerreap.SocketFile))
+	require.NoError(t, err)
+	assert.NoError(t, l.Close())
 }
 
 // noShimLeft fails the test when a shim it started under home still runs once the test and its other cleanups are
