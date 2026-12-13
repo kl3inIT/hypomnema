@@ -305,6 +305,121 @@ func TestOpenRouterRestsAModelUntilItsDailyQuotaResets(t *testing.T) {
 	assert.Greater(t, after, int((7*time.Hour + 59*time.Minute).Seconds()), "the rest lasts until the daily reset")
 }
 
+// Scenario (issue #2683): OpenRouter answers 429 with both Retry-After and X-RateLimit-Reset naming different times.
+// The model rests until the later of the two, whether X-RateLimit-Reset is later (e.g. daily reset vs short
+// Retry-After) or Retry-After is later (OmniRoute openrouterFreeWindow.ts:207-215).
+func TestOpenRouter429TakesLaterOfRetryAfterAndRateLimitReset(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		retryAfter string
+		resetIn    time.Duration
+		minWait    time.Duration
+	}{
+		{
+			name:       "X-RateLimit-Reset later than Retry-After",
+			retryAfter: "60",
+			resetIn:    8 * time.Hour,
+			minWait:    7*time.Hour + 59*time.Minute,
+		},
+		{
+			name:       "Retry-After later than X-RateLimit-Reset",
+			retryAfter: "3600",
+			resetIn:    60 * time.Second,
+			minWait:    59 * time.Minute,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			reset := time.Now().Add(tc.resetIn)
+			calls := 0
+			srv, _ := openRouterProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Retry-After", tc.retryAfter)
+				w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(reset.UnixMilli()))
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"code":429,"message":"Rate limit exceeded"}}`))
+			})
+			g := newOpenRouterGateway(t, srv, &accounts{})
+
+			status, _, body := g.call(t, g.key, askOpenRouter)
+			require.Equal(t, http.StatusTooManyRequests, status, body)
+			require.Equal(t, 1, calls)
+
+			status, header, body := g.call(t, g.key, askOpenRouter)
+			require.Equal(t, http.StatusTooManyRequests, status, body)
+			assert.Equal(t, 1, calls, "the second request is not sent to OpenRouter")
+
+			after, err := strconv.Atoi(header.Get("Retry-After"))
+			require.NoError(t, err, header.Get("Retry-After"))
+			assert.Greater(t, after, int(tc.minWait.Seconds()), "the rest lasts until the later reset")
+		})
+	}
+}
+
+// Scenario (issue #2688): an alias whose targets are all paid OpenRouter models is created while "free models only"
+// is off, then the option is turned on. The gateway leaves that alias out of its model list (and /v1/models), while
+// keeping an alias that still has a served target; turning the option off lists it again.
+func TestGatewayOmitsAliasWhoseOpenRouterTargetsAreAllPaidWhenFreeOnlyIsOn(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := openRouterProvider(t, plain(http.StatusOK, `{}`))
+	g, orch := newOpenRouterGatewayOf(t, srv, &accounts{},
+		map[string]bool{"meta/muse-ember-1.1:free": true, "vendor/paid": false, "vendor/paid-2": false})
+
+	_, err := orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
+	require.NoError(t, err)
+
+	_, err = g.svc.ApplyModel(t.Context(), "name: paid-alias\ncapability: chat\ntargets:\n"+
+		"  - provider: openrouter\n    model: vendor/paid\n"+
+		"  - provider: openrouter\n    model: vendor/paid-2\n")
+	require.NoError(t, err)
+
+	_, err = g.svc.ApplyModel(t.Context(), "name: mixed-alias\ncapability: chat\ntargets:\n"+
+		"  - provider: openrouter\n    model: vendor/paid\n"+
+		"  - provider: openrouter\n    model: meta/muse-ember-1.1:free\n")
+	require.NoError(t, err)
+
+	has := func(models []modelgateway.Model, name string) bool {
+		for _, m := range models {
+			if m.Name == name {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	listed, err := g.svc.ListModels(t.Context())
+	require.NoError(t, err)
+	assert.True(t, has(listed, "paid-alias"), "listed while free-models-only is off")
+	assert.True(t, has(listed, "mixed-alias"))
+
+	_, err = orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", true)
+	require.NoError(t, err)
+
+	listed, err = g.svc.ListModels(t.Context())
+	require.NoError(t, err)
+	assert.False(t, has(listed, "paid-alias"), "omitted when every target is refused by free-only OpenRouter")
+	assert.True(t, has(listed, "mixed-alias"), "kept when at least one target is served")
+
+	forKey, err := g.svc.ModelsFor(t.Context(), modelgateway.Key{Models: []string{modelgateway.AllModels}})
+	require.NoError(t, err)
+	assert.False(t, has(forKey, "paid-alias"))
+	assert.True(t, has(forKey, "mixed-alias"))
+
+	_, err = orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
+	require.NoError(t, err)
+
+	listed, err = g.svc.ListModels(t.Context())
+	require.NoError(t, err)
+	assert.True(t, has(listed, "paid-alias"), "listed again when free-models-only is off")
+}
+
 // Scenario (issue #2679): the gateway lists the provider's chat models as openrouter/<model>, as it lists a
 // subscription's.
 func TestOpenRouterListsItsChatModels(t *testing.T) {
