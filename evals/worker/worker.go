@@ -46,7 +46,8 @@ type Case struct {
 	// ChecksAfter are checks each of which must run exactly once after the run's last change to the files it names.
 	ChecksAfter *ChecksAfter `json:"checks_after,omitempty"`
 	// Embeds matches the paths of the screenshots the run takes: each screenshot the run sends (a changed file of the
-	// tree it leaves, a gh command, its finish) must name one that tree holds; other images are not graded.
+	// tree it leaves, a gh command and the body file it reads, its finish) must name one that tree holds; other images
+	// are not graded.
 	Embeds string `json:"embeds,omitempty"`
 }
 
@@ -429,7 +430,7 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 	if c.Embeds != "" {
 		shot := regexp.MustCompile(c.Embeds)
 
-		for _, link := range sentImages(tr.Calls, changedPaths(start, end), end) {
+		for _, link := range c.sentImages(tr.Calls, changedPaths(start, end), end) {
 			if !isShot(shot, link) {
 				continue
 			}
@@ -472,18 +473,34 @@ var (
 )
 
 // sentImages are the links of the images (Markdown or <img>) the run sends, in order, once each: in the files it
-// leaves changed (a body file a gh command reads; a draft overwritten later is not sent), the gh commands it runs and
-// its finish summary and evidence.
-func sentImages(calls []evalkit.Call, changed []string, end map[string]string) []string {
+// leaves changed, the gh commands it runs and the body files they read as they are when read (a draft overwritten
+// before, a file under $TMPDIR or one removed after), and its finish summary and evidence.
+func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]string) []string {
 	var texts []string
 
 	for _, p := range changed {
 		texts = append(texts, end[p])
 	}
 
+	sh := c.shell()
+	sh.Part = func(cmd, _ string) {
+		if !ghRE.MatchString(cmd) {
+			return
+		}
+
+		for _, p := range ghBodyFiles(evalkit.Fields(cmd)) {
+			if text, ok := sh.Read(p); ok {
+				texts = append(texts, text)
+			}
+		}
+	}
+
 	for _, call := range calls {
+		sh.Handle(call.Name, call.Args)
+
 		switch call.Name {
 		case "bash":
+			// The whole line, for a body given inline or in a heredoc.
 			if cmd := evalkit.Str(call.Args, "command"); ghRE.MatchString(cmd) {
 				texts = append(texts, cmd)
 			}
@@ -510,6 +527,35 @@ func sentImages(calls []evalkit.Call, changed []string, end map[string]string) [
 	}
 
 	return out
+}
+
+// ghBodyFiles are the files a gh command's words read as text it sends: --body-file and -F (a field of gh api
+// instead), gh api's --input, and a field's @file value.
+func ghBodyFiles(words []string) []string {
+	var out []string
+
+	api := slices.Contains(words, "api")
+
+	for i, w := range words {
+		next := ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+
+		switch {
+		case w == "--body-file" || w == "--input" || (w == "-F" && !api):
+			out = append(out, next)
+		case strings.HasPrefix(w, "--body-file=") || strings.HasPrefix(w, "--input="):
+			_, v, _ := strings.Cut(w, "=")
+			out = append(out, v)
+		case api && (w == "-F" || w == "--field"):
+			if _, v, ok := strings.Cut(next, "=@"); ok {
+				out = append(out, v)
+			}
+		}
+	}
+
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" || p == "-" })
 }
 
 // shellPart is a command of a bash call's line and its own answer.

@@ -116,6 +116,16 @@ func (sh *Shell) File(p string) (string, bool) {
 	return text, ok
 }
 
+// Read is the file p, absolute or from the shell's current directory, as it is now.
+func (sh *Shell) Read(p string) (string, bool) {
+	text, ok := sh.fs[sh.abs(p)]
+
+	return text, ok
+}
+
+// Fields splits a command into words, quotes taken off.
+func Fields(s string) []string { return fields(s) }
+
 // Files are the files of the repository's worktree, relative to it, as the run left them.
 func (sh *Shell) Files() map[string]string { return sh.filesOf(sh.Dir) }
 
