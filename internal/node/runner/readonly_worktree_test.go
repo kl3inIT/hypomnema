@@ -228,7 +228,7 @@ func TestReadOnlyWorktreeRestoreCases(t *testing.T) {
 		require.Eventually(t, func() bool { return r1.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
 
 		setupLogPath := filepath.Join(g.worktree, "setup.log")
-		gotBefore, err := os.ReadFile(setupLogPath)
+		gotBefore, err := os.ReadFile(filepath.Join(g.worktree, "setup.log"))
 		require.NoError(t, err, "scripts.setup must have created setup.log before reviewer started")
 		assert.Equal(t, "ran\n", strings.ReplaceAll(string(gotBefore), "\r\n", "\n"))
 
@@ -236,7 +236,7 @@ func TestReadOnlyWorktreeRestoreCases(t *testing.T) {
 		require.NoError(t, shim.Send(t.Context(), g.sup.dir(d1.ID), []byte(shim.CloseLine)))
 		r1.wait(t)
 
-		gotAfterClean, err := os.ReadFile(setupLogPath)
+		gotAfterClean, err := os.ReadFile(filepath.Join(g.worktree, "setup.log"))
 		require.NoError(t, err, "clean reviewer turn must preserve setup.log")
 		assert.Equal(t, "ran\n", strings.ReplaceAll(string(gotAfterClean), "\r\n", "\n"))
 		assert.Equal(t, "?? setup.log\n", strings.ReplaceAll(gitStatusPorcelain(t, g.worktree), "\r\n", "\n"))
@@ -259,7 +259,7 @@ func TestReadOnlyWorktreeRestoreCases(t *testing.T) {
 
 		assert.Equal(t, worktree.Branch("tsk_rev_setup"), gitRun(t, g.worktree, "symbolic-ref", "--short", "HEAD"))
 		assert.Equal(t, baseSHA, gitRun(t, g.worktree, "rev-parse", "HEAD"))
-		gotAfterDirty, err := os.ReadFile(setupLogPath)
+		gotAfterDirty, err := os.ReadFile(filepath.Join(g.worktree, "setup.log"))
 		require.NoError(t, err, "mutated reviewer restore must preserve pre-turn setup.log")
 		assert.Equal(t, "ran\n", strings.ReplaceAll(string(gotAfterDirty), "\r\n", "\n"))
 		_, err = os.Stat(filepath.Join(g.worktree, "stray.txt"))
@@ -292,7 +292,9 @@ func setupReviewOriginRepo(t *testing.T) (originRoot, baseSHA, prHeadSHA string)
 	return setupReviewOriginRepoWithFiles(t, nil)
 }
 
-func setupReviewOriginRepoWithFiles(t *testing.T, extraBaseFiles map[string]string) (originRoot, baseSHA, prHeadSHA string) {
+func setupReviewOriginRepoWithFiles(
+	t *testing.T, extraBaseFiles map[string]string,
+) (originRoot, baseSHA, prHeadSHA string) {
 	t.Helper()
 
 	originRoot = t.TempDir()
