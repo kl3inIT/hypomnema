@@ -101,7 +101,7 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
     whose method the spec fixes; or a small feature whose design is approved. "Fix the reproduced duplicate retry;
     preserve the response shape."
   - `broad` (high): only for work that needs research or a new design first, debugging an unknown cause from symptoms,
-    or an approved design that needs 4+ dependent steps across API, server and web (or a wide refactor). "The API can
+    or an approved design that needs 4+ dependent steps across API, server and web. "The API can
     take several shapes; refactor its callers and add regression tests."
 - `architect` designs across the whole system (new systems, new modules, changes across many parts) without changing
   project files; an implementer plans its own work and builds it in the same turn. Get independent review before the
@@ -300,8 +300,8 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   ```
   Each rewind captures a `pre_rewind` undo checkpoint before mutating the worktree so the rewind can be undone.
 - When the follow-up is refused (the worker's conversation was closed, its Run finished) or the Task failed or was
-  canceled with its work on a pull request, create a Task with `"continues": "<task_id>"` and a spec that names
-  what is left. It works on that Task's branch and pushes into it, so the same pull request takes the commits and
+  canceled with its work on a pull request, create a Task with `"continues": "<task_id>"`, the original Task's `kind`
+  (so the continuation keeps its item's kind), and a spec that names what is left. It works on that Task's branch and pushes into it, so the same pull request takes the commits and
   keeps its number and reviews; the Task may be of another Run of the same repository. Do not open a new pull request
   with `Supersedes #n`, and do not write a branch to check out in the spec. It is refused while a Task that pushes
   to that branch is unfinished; its own pull request is found with `gh pr list --head <its push_branch>`, the

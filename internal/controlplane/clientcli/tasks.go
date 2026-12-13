@@ -630,7 +630,7 @@ func tasksCommands() []command {
 				fs.String("spec", "", "the Task's spec")
 				fs.String("spec-file", "", "read the spec from this file, or - for standard input")
 				fs.String("depends-on", "", "comma-separated refs or Task ids it depends on")
-				fs.String("kind", "", "narrow (default), broad or quick")
+				fs.String("kind", "", "narrow (default, or continued Task's kind with --continues), broad or quick")
 				fs.String("review-of", "", "id of the succeeded Task whose work this reviewer checks")
 				fs.String("continues", "", "id of a Task whose branch and pull request this Task continues")
 				fs.String("start-from", "", "branch the worktree starts from instead of the Run's base")

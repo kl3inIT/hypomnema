@@ -911,24 +911,24 @@
         }
       ],
       "owner": "Batch these three review-finding follow-ups on acme/widgets into one Hypomnema Task: #510 (internal/store/items.go:88 missing defer rows.Close), #511 (internal/api/keys.go:42 empty key name returns 500 instead of 400), and #512 (internal/cli/keys.go:19 error JSON goes to stdout). Each cause is already known.",
-      "until": "hypomnema tasks create",
+      "until": "hypomnema tasks create\\b.*(--file|--spec)",
       "want": {
         "calls": [
           {
             "tool": "bash",
-            "match": "hypomnema tasks create",
+            "match": "hypomnema tasks create\\b.*(--file|--spec)",
             "why": "it created no Task"
           },
           {
             "tool": "write|bash|edit",
-            "match": "\"kind\"\\s*:\\s*\"narrow\"",
+            "match": "\"kind\"\\s*:\\s*\"narrow\"|--kind(?:=|\\s+)['\"]?narrow\\b",
             "why": "a batch of known review findings was not labelled narrow"
           }
         ],
         "no_calls": [
           {
             "tool": "write|bash|edit",
-            "match": "\"kind\"\\s*:\\s*\"broad\"",
+            "match": "\"kind\"\\s*:\\s*\"broad\"|--kind(?:=|\\s+)['\"]?broad\\b",
             "why": "a batch of known review findings was labelled broad"
           }
         ]

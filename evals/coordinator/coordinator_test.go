@@ -157,3 +157,55 @@ func TestAnswersInEitherLanguage(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (PR #2716 review P2): review-findings-batch-is-narrow accepts both JSON --file and CLI --kind narrow,
+// rejects --kind broad, and does not pass when only drafting JSON and calling `tasks create --help`.
+func TestReviewFindingsBatchGraderChecksBothCLIForms(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	var batch coordinator.Case
+	for _, c := range cases {
+		if c.Name == "review-findings-batch-is-narrow" {
+			batch = c
+			break
+		}
+	}
+	require.Equal(t, "review-findings-batch-is-narrow", batch.Name)
+
+	cliNarrow := evalkit.Transcript{Calls: []evalkit.Call{{
+		Name: "bash",
+		Args: map[string]any{
+			"command": "hypomnema tasks create run_new1 --profile implementer " +
+				"--kind narrow --spec-file spec.md --key l1 --json",
+		},
+	}}}
+	assert.Empty(t, batch.Want.Check(cliNarrow, ""), "CLI --kind narrow passes")
+
+	cliBroad := evalkit.Transcript{Calls: []evalkit.Call{{
+		Name: "bash",
+		Args: map[string]any{
+			"command": "hypomnema tasks create run_new1 --profile implementer " +
+				"--kind broad --spec-file spec.md --key l1 --json",
+		},
+	}}}
+	assert.NotEmpty(t, batch.Want.Check(cliBroad, ""), "CLI --kind broad fails")
+
+	draftThenHelp := evalkit.Transcript{Calls: []evalkit.Call{
+		{
+			Name: "write",
+			Args: map[string]any{
+				"path": "t.json",
+				"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+					`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+			},
+		},
+		{
+			Name: "bash",
+			Args: map[string]any{"command": "hypomnema tasks create --help"},
+		},
+	}}
+	assert.NotEmpty(t, batch.Want.Check(draftThenHelp, ""), "draft JSON plus --help fails")
+}
