@@ -16,7 +16,7 @@ const (
 
 type continuation struct {
 	Held bool `json:"held,omitempty"`
-	// Finished is a result after finish was recorded while background work or a queued turn remained.
+	// Finished is a result after finish was recorded while background work remained.
 	Finished bool      `json:"finished,omitempty"`
 	Active   bool      `json:"active,omitempty"`
 	Running  bool      `json:"running,omitempty"`
