@@ -82,25 +82,27 @@ creating a second Run or second Tasks.
 Read `hypomnema profiles list --json` to confirm the roles exist. A role has no fixed runtime, model or
 availability: these depend on the kind and the accounts. Do not dispatch a retired vendor copy instead.
 
-- `implementer` investigates and edits in one Task. Set `kind` when the work's size is clear and say in one line how
-  open the work is. Pick the kind by the work, not by its importance. When unsure, leave `kind` unset: the control plane runs `broad`, and follow-ups keep the author's kind (the owner's rule before #1800 was "Use `broad` when unsure", 2026-11-18, issue #661).
-  No reference has a task kind; by analogy, most keep the parent's model for an unlabelled or follow-up task (Codex
-  `codex-rs/core/src/agent/child_config.rs:163-169` at `daa59eb`; OpenHands
-  `openhands-sdk/openhands/sdk/subagent/registry.py:223-231`; Claude Code subagents and Factory droids inherit it).
+- `implementer` investigates and edits in one Task. Set `kind` up front from the issue and spec before dispatch, and
+  say in one line how open the work is. Pick the kind by the work, not by its importance. When unsure, use `narrow`
+  (or leave `kind` unset: the control plane defaults to `narrow`, and follow-ups keep their item's kind; owner,
+  2026-12-13, #2603; From: oh-my-openagent `packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:114,121,123`
+  at `f392ea7` and https://github.com/code-yeongyu/oh-my-openagent/issues/11923; follow-ups keep their category:
+  oh-my-openagent #14835).
   Effort follows the kind; architect and reviewer use high. The rubric is learned from Gemini CLI's classifier
   (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,
   bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
-  oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
-  (`packages/model-core/src/category-model-requirements.ts:111-160`;
-  `packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:147`, commit e47b8eef, says when to pick each).
+  oh-my-openagent's `unspecified-low` (default, contained work) and `unspecified-high` (multi-module work) categories
+  (`packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:114-123,157-170`, commit `f392ea7`).
   - `quick` (low): a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
     one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."
-  - `narrow` (medium): a planned change with a clear scope: a reproduced bug, review findings, a red CI run, tests
-    for existing code, or a small feature whose design is approved. "Fix the reproduced duplicate retry; preserve
-    the response shape."
-  - `broad` (high): work that needs 4+ dependent steps across modules, a new design, debugging an unknown cause
-    from symptoms, or a wide refactor. "The API can take several shapes; refactor its callers and add regression
-    tests."
+  - `narrow` (medium, default when unsure): a planned change with a clear scope: a batch of follow-up issues or known
+    review findings when each item's cause is known (whatever the number of packages); a bug whose cause is already
+    located (`path:line` in the issue or spec), red CI or flaky tests; tests for existing code; measurement-only Tasks
+    whose method the spec fixes; or a small feature whose design is approved. "Fix the reproduced duplicate retry;
+    preserve the response shape."
+  - `broad` (high): only for work that needs research or a new design first, debugging an unknown cause from symptoms,
+    or an approved design that needs 4+ dependent steps across API, server and web (or a wide refactor). "The API can
+    take several shapes; refactor its callers and add regression tests."
 - `architect` designs across the whole system (new systems, new modules, changes across many parts) without changing
   project files; an implementer plans its own work and builds it in the same turn. Get independent review before the
   owner sees it. Load `investigate` and `review`.

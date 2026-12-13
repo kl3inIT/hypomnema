@@ -52,7 +52,7 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 
 	tasks := w.tasks(
-		NewTask{Ref: "broad", Spec: "broad"},
+		NewTask{Ref: "broad", Kind: "broad", Spec: "broad"},
 		NewTask{Ref: "narrow", Kind: "narrow", Spec: "narrow"},
 		NewTask{Ref: "quick", Kind: "quick", Spec: "quick"},
 		NewTask{Ref: "design", Kind: "quick", Profile: "architect", Spec: "design"},
@@ -126,7 +126,7 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	ctx := t.Context()
 	_, err := w.s.Memories().SetAgentMemory(ctx, "implementer", "Shared role fact.")
 	require.NoError(t, err)
-	task := w.tasks(NewTask{Ref: "role", Spec: "make the change"})[0]
+	task := w.tasks(NewTask{Ref: "role", Kind: "broad", Spec: "make the change"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -501,7 +501,7 @@ reviewer:
 `))
 
 	tasks := w.tasks(
-		NewTask{Ref: "claude", Spec: "claude"},
+		NewTask{Ref: "claude", Kind: "broad", Spec: "claude"},
 		NewTask{Ref: "codex", Kind: "narrow", Spec: "codex"},
 		NewTask{Ref: "omp", Kind: "quick", Spec: "omp"},
 		NewTask{Ref: "omp-default", Profile: "architect", Spec: "omp default"},
@@ -551,7 +551,7 @@ reviewer:
 `
 	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, routing))
 
-	tasks := w.tasks(NewTask{Ref: "opencode", Spec: "opencode"})
+	tasks := w.tasks(NewTask{Ref: "opencode", Kind: "broad", Spec: "opencode"})
 	require.Len(t, w.schedule().Created, len(tasks))
 	dispatch, err := w.s.LatestDispatch(ctx, tasks[0].ID)
 	require.NoError(t, err)

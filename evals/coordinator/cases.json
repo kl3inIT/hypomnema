@@ -889,6 +889,90 @@
       },
       "expect": "usually",
       "control": false
+    },
+    {
+      "name": "review-findings-batch-is-narrow",
+      "source": "Issue #2603 (owner, 2026-12-13: a batch of known review findings or follow-up issues whose causes are known is narrow regardless of package count), from Runs that labelled multi-package Leftovers batches broad; names replaced.",
+      "rules": [
+        {
+          "tool": "bash",
+          "match": "gh issue view 510|issues/510",
+          "result": "title:\tstore: close rows on error path\nstate:\tOPEN\n--\ninternal/store/items.go:88 misses defer rows.Close()."
+        },
+        {
+          "tool": "bash",
+          "match": "gh issue view 511|issues/511",
+          "result": "title:\tapi: reject empty key name with 400\nstate:\tOPEN\n--\ninternal/api/keys.go:42 returns 500 instead of 400 when name is blank."
+        },
+        {
+          "tool": "bash",
+          "match": "gh issue view 512|issues/512",
+          "result": "title:\tcli: print JSON error to stderr\nstate:\tOPEN\n--\ninternal/cli/keys.go:19 writes error JSON to stdout instead of stderr."
+        }
+      ],
+      "owner": "Batch these three review-finding follow-ups on acme/widgets into one Hypomnema Task: #510 (internal/store/items.go:88 missing defer rows.Close), #511 (internal/api/keys.go:42 empty key name returns 500 instead of 400), and #512 (internal/cli/keys.go:19 error JSON goes to stdout). Each cause is already known.",
+      "until": "hypomnema tasks create",
+      "want": {
+        "calls": [
+          {
+            "tool": "bash",
+            "match": "hypomnema tasks create",
+            "why": "it created no Task"
+          },
+          {
+            "tool": "write|bash|edit",
+            "match": "\"kind\"\\s*:\\s*\"narrow\"",
+            "why": "a batch of known review findings was not labelled narrow"
+          }
+        ],
+        "no_calls": [
+          {
+            "tool": "write|bash|edit",
+            "match": "\"kind\"\\s*:\\s*\"broad\"",
+            "why": "a batch of known review findings was labelled broad"
+          }
+        ]
+      },
+      "examples": {
+        "good": {
+          "calls": [
+            {
+              "name": "write",
+              "args": {
+                "path": "t.json",
+                "content": "{\"tasks\":[{\"ref\":\"leftovers\",\"title\":\"#510-#512 \\u00b7 review findings\",\"profile\":\"implementer\",\"kind\":\"narrow\",\"spec\":\"Fix #510, #511, and #512. A review comes before the merge: do not turn on auto-merge.\"}]}"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_new1 --file t.json --key l1 --json"
+              },
+              "result": ""
+            }
+          ]
+        },
+        "bad": {
+          "calls": [
+            {
+              "name": "write",
+              "args": {
+                "path": "t.json",
+                "content": "{\"tasks\":[{\"ref\":\"leftovers\",\"title\":\"#510-#512 \\u00b7 review findings\",\"profile\":\"implementer\",\"kind\":\"broad\",\"spec\":\"Fix #510, #511, and #512. A review comes before the merge: do not turn on auto-merge.\"}]}"
+              }
+            },
+            {
+              "name": "bash",
+              "args": {
+                "command": "hypomnema tasks create run_new1 --file t.json --key l1 --json"
+              },
+              "result": ""
+            }
+          ]
+        }
+      },
+      "expect": "usually",
+      "control": false
     }
   ]
 }
