@@ -233,7 +233,7 @@ func TestAReviewMadeByHandOfAStackedPullRequestNamesItsCurrentBase(t *testing.T)
 
 	_, err = w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{review("review-page", stacked.ID)})
 	require.ErrorIs(t, err, ErrInvalid, "the author's base may have been retargeted")
-	assert.ErrorContains(t, err, "start_from")
+	require.ErrorContains(t, err, "start_from")
 
 	stillStacked := review("review-stacked", stacked.ID)
 	stillStacked.StartFrom = branch
