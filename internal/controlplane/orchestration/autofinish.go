@@ -44,7 +44,7 @@ const mergedCIHold = time.Hour
 // says which. A Run that does not qualify is left as it is. Pending wake-ups are written first so a startup sweep
 // cannot finish a Run whose events have not woken its coordinator yet (issue #1843). Every condition is read again
 // inside the transaction that finishes the Run, so a Task, a wake-up or a merge committed meanwhile keeps it open.
-func (s *Service) FinishSettledRuns(ctx context.Context) ([]string, error) {
+func (s *Service) FinishSettledRuns(ctx context.Context, _ ReadPullRequest) ([]string, error) {
 	if _, err := s.WakeChats(ctx); err != nil {
 		return nil, fmt.Errorf("waking chats before finishing runs: %w", err)
 	}

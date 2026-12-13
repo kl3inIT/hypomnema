@@ -122,7 +122,7 @@ func (f *Follower) Follow(ctx context.Context, lookUp, every time.Duration) {
 
 // finishSettledRuns finishes the open Runs whose Tasks and pull requests have ended (issue #1802).
 func (f *Follower) finishSettledRuns(ctx context.Context) {
-	done, err := f.svc.FinishSettledRuns(ctx)
+	done, err := f.svc.FinishSettledRuns(ctx, f.ReadPullRequest)
 	if err != nil && ctx.Err() == nil {
 		f.logger.WarnContext(ctx, "finishing the runs that have ended",
 			slog.String("event", "controlplane.finish_runs_failed"), slog.String("error", err.Error()))

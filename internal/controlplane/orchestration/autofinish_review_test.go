@@ -2,12 +2,14 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"path"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -121,7 +123,7 @@ func TestAReviewRunOfTheAppFinishesWhenItsPullRequestMergesOrCloses(t *testing.T
 				}
 
 				w.advance(autoFinishAfter)
-				assert.Equal(t, []string{run}, w.sweep(t))
+				assert.Equal(t, []string{run}, w.sweepReading(t, readAs(state)), "a close is read again first")
 				assert.Equal(t, RunFinished, w.runStatus(t, run))
 				assert.True(t, w.worktreeRemovable(t, run, task), "a finished Run's worktree can be removed")
 			})
@@ -202,4 +204,69 @@ func TestAReviewRunOfTheAppWhosePullRequestReopenedStaysOpen(t *testing.T) {
 	w.advance(10 * autoFinishAfter)
 	assert.Empty(t, w.sweep(t), "the pull request is open again")
 	assert.Equal(t, RunOpen, w.runStatus(t, run))
+}
+
+// The pull request was closed, then reopened while the control plane was down, so no delivery said so: the Run's
+// last word is closed. The sweep reads the host before it finishes the Run and keeps it open.
+func TestAReviewRunOfTheAppWhosePullRequestReopenedUnseenStaysOpen(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"read open", "read fails"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			run, task := outsideReviewRun(t, w)
+			w.reviewIn(run, task, incorrectReview)
+
+			_, err := w.s.SettleClosedPullRequest(t.Context(), reviewedRequest,
+				githost.RequestState{Status: githost.RequestClosed, Head: statusHead})
+			require.NoError(t, err)
+
+			read := readAs(&githost.RequestState{Status: githost.RequestOpen, Head: statusHead})
+			if name == "read fails" {
+				read = func(context.Context, FollowedRequest) (githost.Request, githost.RequestState, error) {
+					return githost.Request{}, githost.RequestState{}, errors.New("host unreachable")
+				}
+			}
+
+			w.advance(10 * autoFinishAfter)
+			done, _ := w.s.FinishSettledRuns(t.Context(), read)
+			assert.Empty(t, done, "its pull request may be open again")
+			assert.Equal(t, RunOpen, w.runStatus(t, run))
+			assert.False(t, w.worktreeRemovable(t, run, task), "an open Run keeps its worktree")
+		})
+	}
+}
+
+// A pass reads the pull request closed, and a delivery says it reopened before the pass writes what it read: the
+// pass's read is stale and writes nothing.
+func TestAStaleReadOfAReviewedPullRequestWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	run, task := outsideReviewRun(t, w)
+	w.reviewIn(run, task, incorrectReview)
+
+	_, err := w.s.SettleClosedPullRequest(t.Context(), reviewedRequest,
+		githost.RequestState{Status: githost.RequestClosed, Head: statusHead})
+	require.NoError(t, err)
+
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		if f.Hint == nil || f.Hint.Number != reviewedRequest.Number {
+			return githost.Request{}, githost.RequestState{}, githost.ErrNoRequest
+		}
+
+		_, err := w.s.ReopenPullRequest(ctx, reviewedRequest)
+		require.NoError(t, err)
+
+		return reviewedRequest, githost.RequestState{Status: githost.RequestClosed, Head: statusHead}, nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	state, err := w.s.read().PullRequestLatestState(t.Context(), store.PullRequestLatestStateParams{
+		RunID: nullString(run), Url: requestURL(githost.GitHub, reviewedRequest),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, string(PullRequestReopened), state, "the delivery came after the read")
 }
