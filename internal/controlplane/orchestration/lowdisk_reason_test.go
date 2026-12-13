@@ -115,3 +115,18 @@ func TestReviewsWaitForRoomWhenTheLowDiskNodeIsBusyToo(t *testing.T) {
 		assert.Equal(t, ReasonNodesLowDisk, w.task(review.ID).WaitingReason, review.Spec)
 	}
 }
+
+// Scenario (review of issue #2701's fix): one node, as the README's one-node setup has, busy by its measured load
+// and below its disk floor at once. The Task waits for that node, with a reason it will leave: its disk, not
+// no_node, which says no node could ever take it.
+func TestATaskWaitsForTheOnlyNodeBusyAndLowOnDisk(t *testing.T) {
+	t.Parallel()
+
+	w := newScoreWorld(t)
+	nodes := issue2701Table(w, []issue2701Node{{name: "F", cpus: 15, memory: 47 * gib, free: 2 << 30}})
+	w.stats(nodes["F"], SystemStats{CPUPercent: 78, MemoryUsedBytes: 8 * gib})
+
+	task := w.tasks(NewTask{Ref: "review", Spec: "review"})[0]
+	assert.Empty(t, w.schedule().Created)
+	assert.Equal(t, ReasonNodesLowDisk, w.task(task.ID).WaitingReason)
+}
