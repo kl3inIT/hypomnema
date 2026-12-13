@@ -176,6 +176,17 @@ func fakeClaude(mode string) int {
 				emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 				continue
 			}
+			if mode == "finished-queued" {
+				// The worker finished in a turn that has a message queued; the queued turn runs after it and asks
+				// for a permission, which needs stdin (issue #2650).
+				_ = bridge.Finish(bridgeDir(), bridge.Final{Summary: "finished with a turn queued"})
+				_ = os.WriteFile("queued.txt", []byte("not run"), 0o600)
+				emit(out, map[string]any{"type": "result", "subtype": "success", "result": "done", "queued_turn_count": 1})
+				emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "running"})
+				emit(out, map[string]any{"type": "control_request", "request_id": "perm_queued",
+					"request": map[string]any{"subtype": "can_use_tool", "tool_name": "Write"}})
+				continue
+			}
 			if mode == "idle-after-background" || mode == "stuck-after-eof" {
 				emit(out, map[string]any{"type": "system", "subtype": "background_tasks_changed",
 					"tasks": []map[string]string{{"task_id": "bg", "task_type": "local_bash"}}})
@@ -237,6 +248,9 @@ func fakeClaude(mode string) int {
 			emit(out, map[string]any{"type": "result", "subtype": "success", "is_error": false,
 				"result": "did it; https://github.com/kl3inIT/second-bite/pull/7",
 				"usage":  map[string]any{"input_tokens": 1200, "output_tokens": 300, "cache_read_input_tokens": 9000}})
+		case msg.Type == "control_response" && msg.Response.RequestID == "perm_queued":
+			_ = os.WriteFile("queued.txt", []byte("done"), 0o600)
+			emit(out, map[string]any{"type": "result", "subtype": "success", "result": "answered the queued message"})
 		case msg.Type == "control_response" && msg.Response.RequestID == "perm_after":
 			emit(out, map[string]any{"type": "control_request", "request_id": "perm_finish",
 				"request": map[string]any{"subtype": "can_use_tool", "tool_name": "mcp__hypomnema__finish"}})
@@ -903,6 +917,23 @@ func TestFinishedWorkerWaitingOnBackgroundIsStopped(t *testing.T) {
 	assert.Empty(t, r.finished[0].Class)
 	assert.Equal(t, "finished with Bash in the background", r.finished[0].Summary)
 	assert.Equal(t, "yes", g.file("input-closed.txt"))
+}
+
+// Scenario (issue #2650): the worker calls finish in a turn that has a message queued, with no background work. The
+// queued turn still runs with its input open, so what it does is not lost; its own result ends the Dispatch.
+func TestAQueuedTurnAfterFinishRunsToItsEnd(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "finished-queued")
+	r := newReporter("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	t.Cleanup(func() { g.sup.Release(r.ID()) })
+	r.wait(t)
+
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class)
+	assert.Equal(t, "finished with a turn queued", r.finished[0].Summary)
+	assert.Equal(t, "done", g.file("queued.txt"))
 }
 
 func TestBackgroundContinuationThatIgnoresEOFIsKilled(t *testing.T) {
