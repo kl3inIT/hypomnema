@@ -148,10 +148,12 @@ func (p *placement) lowDisk(id string) bool {
 	return false
 }
 
+// diskPreventsPlacement reports whether a node would take a new Conversation of the runtime but for its disk: pickNode's
+// other filters pass it, so that a node busy by its measured load too does not hide why the work waits (issue #2701).
 func (p *placement) diskPreventsPlacement(runtime string, host where) bool {
 	for _, n := range p.order {
 		if n.chooses(host) && n.row.WorktreeRoot.String != "" && p.checkNodeFit(n.row.ID, runtime, host) == nil &&
-			!p.lowMemory(n) && p.lowDisk(n.row.ID) {
+			!p.lowMemory(n) && !p.busy(n, host.req) && p.lowDisk(n.row.ID) {
 			return true
 		}
 	}
