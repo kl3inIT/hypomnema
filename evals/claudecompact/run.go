@@ -33,6 +33,9 @@ type Request struct {
 	CacheWrite1 int64     `json:"cache_write_1h_tokens"`
 	Output      int64     `json:"output_tokens"`
 	CostUSD     float64   `json:"cost_usd"`
+
+	// answered is when the reply's head reached the proxy: before Claude Code reads any of it.
+	answered time.Time
 }
 
 // Prompt is the request's whole prompt: uncached, read from the cache and written to it.
@@ -93,7 +96,9 @@ type Config struct {
 	Effort  string
 	Parts   int
 	Timeout time.Duration
-	Dir     string // a directory of the sample's own; the repository, config dir and transcript go in it
+	// GradeTimeout bounds the grading of the repository the run left (default 10 minutes).
+	GradeTimeout time.Duration
+	Dir          string // a directory of the sample's own; the repository, config dir and transcript go in it
 }
 
 // Run runs one sample: window 0 leaves CLAUDE_CODE_AUTO_COMPACT_WINDOW unset.
@@ -121,6 +126,8 @@ func Run(ctx context.Context, c Config, label string, window int64) (Sample, err
 	if err := Repo(ctx, repo, logSrv.URL); err != nil {
 		return s, err
 	}
+
+	outer := ctx
 
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
@@ -150,6 +157,8 @@ func Run(ctx context.Context, c Config, label string, window int64) (Sample, err
 		return s, err
 	}
 
+	var boundaries []time.Time
+
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -171,6 +180,8 @@ func Run(ctx context.Context, c Config, label string, window int64) (Sample, err
 
 		switch {
 		case e.Type == "system" && e.Subtype == "compact_boundary":
+			boundaries = append(boundaries, time.Now())
+
 			var pre int64
 			if e.Metadata != nil {
 				pre = e.Metadata.PreTokens
@@ -187,9 +198,21 @@ func Run(ctx context.Context, c Config, label string, window int64) (Sample, err
 	}
 
 	s.Seconds = time.Since(s.Started).Seconds()
-	s.Requests = markSummaries(rec.requests(), len(s.Compactions))
+	// Close waits for the proxy's handlers, so no reply is still being recorded.
+	proxy.Close()
+	s.Requests = markSummaries(rec.requests(), boundaries)
 	s.PartsRead = served()
-	s.Grade = GradeRepo(context.WithoutCancel(ctx), repo)
+
+	grade := c.GradeTimeout
+	if grade <= 0 {
+		grade = 10 * time.Minute
+	}
+
+	// Graded after the run's own timeout too, but within its own.
+	gctx, gcancel := context.WithTimeout(outer, grade)
+	defer gcancel()
+
+	s.Grade = GradeRepo(gctx, repo)
 
 	return s, nil
 }
@@ -289,9 +312,10 @@ func (rec *recorder) proxy(gateway string) (*httptest.Server, error) {
 			return nil
 		}
 
+		answered := time.Now()
 		resp.Body = &tee{ReadCloser: resp.Body, done: func(body []byte) {
 			r := usage(body)
-			r.At, r.Status = time.Now(), resp.StatusCode
+			r.At, r.Status, r.answered = time.Now(), resp.StatusCode, answered
 			r.CostUSD = rec.cost(r)
 
 			rec.mu.Lock()
@@ -305,15 +329,32 @@ func (rec *recorder) proxy(gateway string) (*httptest.Server, error) {
 	return httptest.NewServer(rp), nil
 }
 
-// markSummaries marks Claude Code's compaction requests: the request after which the prompt falls below half, one
-// for each compact_boundary the stream reported. Its text did not tell it: in a 2.1.345 run no request carried the
-// summary prompt the binary holds ("Your task is to create a detailed summary of this conversation").
-func markSummaries(reqs []Request, compactions int) []Request {
-	for i := 0; i+1 < len(reqs) && compactions > 0; i++ {
-		if reqs[i+1].Prompt() < reqs[i].Prompt()/2 {
-			reqs[i].Summary = true
-			compactions--
+// markSummaries marks Claude Code's compaction requests: for each compact_boundary the stream reported, the largest
+// answered prompt among the requests answered since the boundary before it, as the summary request sends the whole
+// context. A refused request (no usage) or a small side request between turns is never it. Its text did not tell it:
+// in a 2.1.345 run no request carried the summary prompt the binary holds ("Your task is to create a detailed summary
+// of this conversation").
+func markSummaries(reqs []Request, boundaries []time.Time) []Request {
+	var since time.Time
+
+	for _, at := range boundaries {
+		best := -1
+
+		for i, r := range reqs {
+			if r.Status != http.StatusOK || r.answered.Before(since) || r.answered.After(at) {
+				continue
+			}
+
+			if r.Prompt() > 0 && (best < 0 || r.Prompt() > reqs[best].Prompt()) {
+				best = i
+			}
 		}
+
+		if best >= 0 {
+			reqs[best].Summary = true
+		}
+
+		since = at
 	}
 
 	return reqs

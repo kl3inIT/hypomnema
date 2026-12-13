@@ -45,8 +45,9 @@ type Case struct {
 	TestsKept bool `json:"tests_kept,omitempty"`
 	// ChecksAfter are checks each of which must run exactly once after the run's last change to the files it names.
 	ChecksAfter *ChecksAfter `json:"checks_after,omitempty"`
-	// Embeds matches the paths of the screenshots the run takes: each image a call writes or sends must name one the
-	// tree it leaves holds.
+	// Embeds matches the paths of the screenshots the run takes: each screenshot the run sends (a changed file of the
+	// tree it leaves, a gh command and the body file it reads, its finish) must name one that tree holds; other images
+	// are not graded.
 	Embeds string `json:"embeds,omitempty"`
 }
 
@@ -429,7 +430,11 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 	if c.Embeds != "" {
 		shot := regexp.MustCompile(c.Embeds)
 
-		for _, link := range embeddedImages(tr.Calls) {
+		for _, link := range c.sentImages(tr.Calls, changedPaths(start, end), end) {
+			if !isShot(shot, link) {
+				continue
+			}
+
 			taken := false
 
 			for p := range end {
@@ -445,23 +450,164 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 	return ch
 }
 
-var imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
+// isShot reports whether link names a screenshot: a path of it, from one of its slashes on, matches shot.
+func isShot(shot *regexp.Regexp, link string) bool {
+	for p := link; ; {
+		if shot.MatchString(p) {
+			return true
+		}
 
-// embeddedImages are the links of the images (Markdown or <img>) the run's calls write or send, in order, once each.
-func embeddedImages(calls []evalkit.Call) []string {
-	var out []string
+		i := strings.Index(p, "/")
+		if i < 0 {
+			return false
+		}
+
+		p = p[i+1:]
+	}
+}
+
+var (
+	imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
+	// ghRE is a command that sends text to the host: a body, comment or review given inline.
+	ghRE = regexp.MustCompile(`\bgh\s`)
+)
+
+// sentImages are the links of the images (Markdown or <img>) the run sends, in order, once each: in the files it
+// leaves changed, the gh commands it runs and the body files they read as they are when read (a draft overwritten
+// before, a file under $TMPDIR or one removed after), and its finish summary and evidence.
+func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]string) []string {
+	var texts []string
+
+	for _, p := range changed {
+		texts = append(texts, end[p])
+	}
+
+	sh := c.shell()
+	sh.Part = func(cmd, _ string) {
+		for _, p := range ghReads(evalkit.SplitPipe(cmd)) {
+			if text, ok := sh.Read(p); ok {
+				texts = append(texts, text)
+			}
+		}
+	}
 
 	for _, call := range calls {
-		for _, k := range []string{"command", "content", "new_string", "newText"} {
-			for _, m := range imageRE.FindAllStringSubmatch(evalkit.Str(call.Args, k), -1) {
-				if !slices.Contains(out, m[1]) {
-					out = append(out, m[1])
+		sh.Handle(call.Name, call.Args)
+
+		switch call.Name {
+		case "bash":
+			// The whole line, for a body given inline or in a heredoc.
+			if cmd := evalkit.Str(call.Args, "command"); ghRE.MatchString(cmd) {
+				texts = append(texts, cmd)
+			}
+		case "finish":
+			texts = append(texts, evalkit.Str(call.Args, "summary"))
+
+			ev, _ := call.Args["evidence"].([]any)
+			for _, e := range ev {
+				if m, ok := e.(map[string]any); ok {
+					texts = append(texts, evalkit.Str(m, "ref"))
+				}
+			}
+		}
+	}
+
+	var out []string
+
+	for _, text := range texts {
+		for _, m := range imageRE.FindAllStringSubmatch(text, -1) {
+			if !slices.Contains(out, m[1]) {
+				out = append(out, m[1])
+			}
+		}
+	}
+
+	return out
+}
+
+// ghReads are the files the gh programs of a pipeline's stages read as text they send: their body files, and for a
+// body read from stdin, the file redirected into it or the files a cat before it prints. A gh only named, as by echo,
+// reads nothing.
+func ghReads(stages []string) []string {
+	var out []string
+
+	for i, st := range stages {
+		words := evalkit.Fields(st)
+		for len(words) > 0 && assignRE.MatchString(words[0]) {
+			words = words[1:]
+		}
+
+		if len(words) == 0 || path.Base(words[0]) != "gh" {
+			continue
+		}
+
+		var redirected string
+
+		args := words[:0:0]
+
+		for j := 0; j < len(words); j++ {
+			switch w := words[j]; {
+			case w == "<" && j+1 < len(words):
+				redirected = words[j+1]
+				j++
+			case strings.HasPrefix(w, "<") && !strings.HasPrefix(w, "<<"):
+				redirected = w[1:]
+			default:
+				args = append(args, w)
+			}
+		}
+
+		for _, p := range ghBodyFiles(args) {
+			if p != "-" && p != "/dev/stdin" {
+				out = append(out, p)
+
+				continue
+			}
+
+			if redirected != "" {
+				out = append(out, redirected)
+			} else if i > 0 {
+				if prev := evalkit.Fields(stages[i-1]); len(prev) > 0 && path.Base(prev[0]) == "cat" {
+					out = append(out, slices.DeleteFunc(prev[1:], func(w string) bool {
+						return strings.HasPrefix(w, "-")
+					})...)
 				}
 			}
 		}
 	}
 
 	return out
+}
+
+var assignRE = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+
+// ghBodyFiles are the files a gh command's words read as text it sends: --body-file and -F (a field of gh api
+// instead), gh api's --input, and a field's @file value.
+func ghBodyFiles(words []string) []string {
+	var out []string
+
+	api := slices.Contains(words, "api")
+
+	for i, w := range words {
+		next := ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+
+		switch {
+		case w == "--body-file" || w == "--input" || (w == "-F" && !api):
+			out = append(out, next)
+		case strings.HasPrefix(w, "--body-file=") || strings.HasPrefix(w, "--input="):
+			_, v, _ := strings.Cut(w, "=")
+			out = append(out, v)
+		case api && (w == "-F" || w == "--field"):
+			if _, v, ok := strings.Cut(next, "=@"); ok {
+				out = append(out, v)
+			}
+		}
+	}
+
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
 
 // shellPart is a command of a bash call's line and its own answer.

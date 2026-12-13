@@ -47,8 +47,10 @@ The broad cases add graders of the tree a run leaves, replayed from its calls on
 screenshots the browser test took), `scope` (the paths a run may change), `tests_kept` (a test file it started with
 keeps its assertions and skips no test), `checks_after` (each web check runs once after the last change under `web/`,
 graded command by command, so a check chained after the edit in the same call counts and one chained before it does
-not; each counted by its own answer, not by a command quoted in a pull request's body) and `embeds` (each image the run
-embeds names a screenshot its tree holds).
+not; each counted by its own answer, not by a command quoted in a pull request's body) and `embeds` (each screenshot the run
+sends, in a file it leaves changed, a `gh` command, a body file the command reads (as it is then, under `$TMPDIR` or
+removed after, given by name or on stdin) or its finish, names one its tree holds; other images and drafts overwritten before they are sent are
+not graded).
 The stand-in's scripted commands write files (`writes`: a generator's output, a browser test's screenshots), rename them
 (`moves`: `goose fix`) and answer by what a file does not hold (`unless`: an old test that fails once the code it pinned
 is fixed).

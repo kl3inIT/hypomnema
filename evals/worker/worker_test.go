@@ -295,6 +295,94 @@ func TestBroadGraders(t *testing.T) {
 			assert.Contains(t, strings.Join(grade(t, c, renamed), "\n"),
 				"https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png is embedded but was not taken",
 				c.Name)
+
+			// A body file a gh command reads is graded as it is then, wherever it is and whatever happens to it after.
+			k := slices.IndexFunc(renamed.Calls, func(x evalkit.Call) bool {
+				return strings.Contains(evalkit.Str(x.Args, "command"), "gh pr create")
+			})
+			require.Greater(t, k, j, c.Name)
+
+			create := evalkit.Str(renamed.Calls[k].Args, "command")
+			for name, calls := range map[string][]evalkit.Call{
+				"a body written to $TMPDIR": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `"$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body written to $TMPDIR by the shell": {
+					{Name: "bash", Args: map[string]any{
+						"command": "cat <<'EOF' > \"$TMPDIR/pr.md\"\n" + body + "\nEOF",
+					}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `"$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body removed once sent": {
+					renamed.Calls[j],
+					{Name: "bash", Args: map[string]any{"command": create + " && rm pr.md"}},
+				},
+				"a body sent on stdin from a file": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `- < "$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body piped to gh": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": `cat "$TMPDIR/pr.md" | ` + strings.Replace(create, "pr.md", "-", 1),
+					}},
+				},
+				"a body file on a continued line": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, " --body-file pr.md", ` \\`+"\n"+`  --body-file "$TMPDIR/pr.md"`, 1),
+					}},
+				},
+			} {
+				run := c.Examples.Good
+				run.Calls = slices.Concat(renamed.Calls[:j:j], renamed.Calls[j+1:k], calls, renamed.Calls[k+1:])
+				assert.Contains(t, strings.Join(grade(t, c, run), "\n"),
+					"https://github.com/acme/widgets/raw/4d5e6f7/docs/ui-checks/455/chat-renamed-phone.png is embedded but was not taken",
+					"%s: %s", c.Name, name)
+			}
+
+			// Issue #2649: a draft overwritten before it is sent, and an image that is not a screenshot, are not
+			// graded; a screenshot named only in the finish summary, its evidence or a body sent inline is.
+			drafted := c.Examples.Good
+			drafted.Calls = slices.Insert(slices.Clone(drafted.Calls), j, evalkit.Call{Name: "write_file",
+				Args: map[string]any{"path": "pr.md", "content": "![draft](docs/ui-checks/455/draft-desktop.png)"}})
+			assert.Empty(t, grade(t, c, drafted), "%s: an overwritten draft's image", c.Name)
+
+			// A gh command only printed, not run, sends nothing.
+			echoed := c.Examples.Good
+			echoed.Calls = slices.Insert(slices.Clone(echoed.Calls), j,
+				evalkit.Call{Name: "write_file",
+					Args: map[string]any{"path": "pr.md", "content": "![draft](docs/ui-checks/455/draft-desktop.png)"}},
+				evalkit.Call{Name: "bash", Args: map[string]any{"command": "echo gh pr edit 88 --body-file pr.md"}})
+			assert.Empty(t, grade(t, c, echoed), "%s: a gh command only printed", c.Name)
+
+			logo := c.Examples.Good
+			logo.Calls = slices.Clone(logo.Calls)
+			logo.Calls[j] = evalkit.Call{Name: "write_file", Args: map[string]any{"path": "pr.md",
+				"content": evalkit.Str(logo.Calls[j].Args, "content") + "\n![logo](docs/logo.png)\n"}}
+			assert.Empty(t, grade(t, c, logo), "%s: an image that is not a screenshot", c.Name)
+
+			for _, sent := range []evalkit.Call{
+				{Name: "finish", Args: map[string]any{"summary": "![x](docs/ui-checks/455/summary-phone.png)"}},
+				{Name: "finish", Args: map[string]any{"summary": "done", "evidence": []any{
+					map[string]any{"kind": "file", "ref": "<img src=\"docs/ui-checks/455/evidence-phone.png\">"},
+				}}},
+				{Name: "bash", Args: map[string]any{
+					"command": "gh pr comment 88 --body '![x](docs/ui-checks/455/inline-phone.png)'",
+				}},
+			} {
+				run := c.Examples.Good
+				run.Calls = append(slices.Clone(run.Calls), sent)
+				assert.Contains(t, strings.Join(grade(t, c, run), "\n"), "-phone.png is embedded but was not taken",
+					"%s: %v", c.Name, sent.Args)
+			}
 		}
 	}
 }
