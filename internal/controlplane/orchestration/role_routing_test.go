@@ -693,4 +693,45 @@ func TestOmittedKindDefaultsToNarrowAndFollowUpKeepsAuthorsKind(t *testing.T) {
 		require.Len(t, fixes, 1)
 		assert.Equal(t, "broad", fixes[0].Kind)
 	})
+
+	t.Run("manual continuation keeps continued task kind when kind is omitted", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newReviewWorld(t)
+		broadAuthor := w.author("broad", "Design and implement the cross-layer refactor.")
+		assert.Equal(t, "broad", broadAuthor.Kind)
+
+		// Finish the first Run so follow-up is refused and the coordinator creates a manual continuation Task.
+		require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
+
+		nextRun, err := w.s.CreateRun(ctx, NewRun{
+			Objective: "Continue the refactor", CreatedBy: "pi", Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+
+		created, err := w.s.CreateTasks(ctx, nextRun.ID, []NewTask{{
+			Ref: "continue-broad", Profile: "implementer", Continues: broadAuthor.ID,
+			Spec: "Finish the remaining steps.",
+		}})
+		require.NoError(t, err)
+		require.Len(t, created, 1)
+		assert.Equal(t, "broad", created[0].Kind)
+
+		// An explicit kind still overrides the continued Task's kind.
+		otherRun, err := w.s.CreateRun(ctx, NewRun{
+			Objective: "Override kind on continuation", CreatedBy: "pi", Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+		// Complete the previous continuation so its branch is free.
+		require.NoError(t, w.s.CancelRun(ctx, nextRun.ID))
+
+		overridden, err := w.s.CreateTasks(ctx, otherRun.ID, []NewTask{{
+			Ref: "override-kind", Profile: "implementer", Kind: "narrow", Continues: broadAuthor.ID,
+			Spec: "Apply one small review fix.",
+		}})
+		require.NoError(t, err)
+		require.Len(t, overridden, 1)
+		assert.Equal(t, "narrow", overridden[0].Kind)
+	})
 }
