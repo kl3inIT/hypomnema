@@ -126,6 +126,9 @@ func (sh *Shell) Read(p string) (string, bool) {
 // Fields splits a command into words, quotes taken off.
 func Fields(s string) []string { return fields(s) }
 
+// SplitPipe splits a command at the pipes outside quotes.
+func SplitPipe(s string) []string { return splitPipe(s) }
+
 // Files are the files of the repository's worktree, relative to it, as the run left them.
 func (sh *Shell) Files() map[string]string { return sh.filesOf(sh.Dir) }
 
@@ -372,7 +375,8 @@ func (sh *Shell) Run(line string) (string, bool) {
 // listPart is a command of a list and the operator before it.
 type listPart struct{ op, seg string }
 
-// splitList splits a command list at &&, ||, ; and newlines outside quotes, keeping the operator before each part.
+// splitList splits a command list at &&, ||, ; and newlines outside quotes, keeping the operator before each part. A
+// backslash before a newline, outside single quotes, joins the lines, as bash does.
 func splitList(s string) []listPart {
 	var (
 		out   []listPart
@@ -383,6 +387,12 @@ func splitList(s string) []listPart {
 
 	for i := 0; i < len(s); i++ {
 		ch := rune(s[i])
+
+		if quote != '\'' && strings.HasPrefix(s[i:], "\\\n") {
+			i++
+
+			continue
+		}
 
 		switch {
 		case quote != 0:

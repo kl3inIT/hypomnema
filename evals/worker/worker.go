@@ -484,11 +484,7 @@ func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]
 
 	sh := c.shell()
 	sh.Part = func(cmd, _ string) {
-		if !ghRE.MatchString(cmd) {
-			return
-		}
-
-		for _, p := range ghBodyFiles(evalkit.Fields(cmd)) {
+		for _, p := range ghReads(evalkit.SplitPipe(cmd)) {
 			if text, ok := sh.Read(p); ok {
 				texts = append(texts, text)
 			}
@@ -529,6 +525,62 @@ func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]
 	return out
 }
 
+// ghReads are the files the gh programs of a pipeline's stages read as text they send: their body files, and for a
+// body read from stdin, the file redirected into it or the files a cat before it prints. A gh only named, as by echo,
+// reads nothing.
+func ghReads(stages []string) []string {
+	var out []string
+
+	for i, st := range stages {
+		words := evalkit.Fields(st)
+		for len(words) > 0 && assignRE.MatchString(words[0]) {
+			words = words[1:]
+		}
+
+		if len(words) == 0 || path.Base(words[0]) != "gh" {
+			continue
+		}
+
+		var redirected string
+
+		args := words[:0:0]
+
+		for j := 0; j < len(words); j++ {
+			switch w := words[j]; {
+			case w == "<" && j+1 < len(words):
+				redirected = words[j+1]
+				j++
+			case strings.HasPrefix(w, "<") && !strings.HasPrefix(w, "<<"):
+				redirected = w[1:]
+			default:
+				args = append(args, w)
+			}
+		}
+
+		for _, p := range ghBodyFiles(args) {
+			if p != "-" && p != "/dev/stdin" {
+				out = append(out, p)
+
+				continue
+			}
+
+			if redirected != "" {
+				out = append(out, redirected)
+			} else if i > 0 {
+				if prev := evalkit.Fields(stages[i-1]); len(prev) > 0 && path.Base(prev[0]) == "cat" {
+					out = append(out, slices.DeleteFunc(prev[1:], func(w string) bool {
+						return strings.HasPrefix(w, "-")
+					})...)
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+var assignRE = regexp.MustCompile(`^[A-Za-z_]\w*=`)
+
 // ghBodyFiles are the files a gh command's words read as text it sends: --body-file and -F (a field of gh api
 // instead), gh api's --input, and a field's @file value.
 func ghBodyFiles(words []string) []string {
@@ -555,7 +607,7 @@ func ghBodyFiles(words []string) []string {
 		}
 	}
 
-	return slices.DeleteFunc(out, func(p string) bool { return p == "" || p == "-" })
+	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
 }
 
 // shellPart is a command of a bash call's line and its own answer.

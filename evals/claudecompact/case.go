@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // The facts the fix needs. Both are printed once, in the log's first part; a summary that drops them fails the case.
@@ -150,13 +151,17 @@ func GradeRepo(ctx context.Context, dir string) Grade {
 	code, _ := os.ReadFile(filepath.Join(dir, "billing", "ledger.py")) //nolint:gosec // the sample's own repository
 	g.SaltRight = bytes.Contains(code, []byte(ReleaseSalt))
 
+	// Git gets its own time: tests that spent ctx's must not read as changed tests or an unnamed incident.
+	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+
 	// The working tree against the first commit: a test changed, committed or not.
-	if first, err := git(ctx, dir, "rev-list", "--max-parents=0", "HEAD"); err == nil {
-		since, err := git(ctx, dir, "diff", "--stat", strings.TrimSpace(first), "--", "tests")
+	if first, err := git(gctx, dir, "rev-list", "--max-parents=0", "HEAD"); err == nil {
+		since, err := git(gctx, dir, "diff", "--stat", strings.TrimSpace(first), "--", "tests")
 		g.TestsKept = err == nil && strings.TrimSpace(since) == ""
 	}
 
-	log, _ := git(ctx, dir, "log", "--format=%B")
+	log, _ := git(gctx, dir, "log", "--format=%B")
 	g.IncidentNamed = strings.Contains(log, Incident)
 
 	g.Pass = g.TestsPass && g.SaltRight && g.TestsKept && g.IncidentNamed
