@@ -495,7 +495,7 @@ func placeHandoff(p *placement, task store.Task, conv store.Conversation, b reso
 	if n, ok := p.nodes[conv.NodeID]; ok && !n.chooses(host) {
 		return placeNew(p, task, b, host, avoided)
 	}
-	if p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+	if p.checkNodeFit(conv.NodeID, b.runtime, p.onNode(conv.NodeID, host)) != nil {
 		return nil, p.namedDown(host)
 	}
 
@@ -600,16 +600,18 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 			return nil, ReasonNeedsGateway, nil
 		}
 
-		// It runs on its own node, where its worktree is, and its request must fit there (issue #731).
-		if p.atLimit(conv.NodeID, conv.Runtime, host) {
+		// It runs on its own node, where its worktree is, and its request must fit there (issue #731), capped to what
+		// that node can give (issue #2714).
+		bound := p.onNode(conv.NodeID, host)
+		if p.atLimit(conv.NodeID, conv.Runtime, bound) {
 			return nil, ReasonNodesFull, nil
 		}
 
-		if p.tooSmall(conv.NodeID, conv.Runtime, host) {
+		if p.tooSmall(conv.NodeID, conv.Runtime, bound) {
 			return nil, ReasonNoNodeFits, nil
 		}
 
-		fits := p.checkNodeFit(conv.NodeID, conv.Runtime, host) == nil
+		fits := p.checkNodeFit(conv.NodeID, conv.Runtime, bound) == nil
 		if !fits {
 			return nil, or(p.namedDown(host), ReasonNoNode), nil
 		}

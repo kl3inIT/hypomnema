@@ -85,7 +85,7 @@ worker itself.
   `MemoryLimit`), only where it is above the node's default scope ceiling and never above its workers' slice; a profile's
   `limits.memory` wins (issue #2700, as Nomad's `memory` / `memory_max`). An OOM kill holds the series' ceiling, for
   the window, at least at VPA's bump of the ceiling it was killed at, as one sample among many moves no percentile; and
-  a worker goes only to a node whose slice holds its learned ceiling (the largest slice of the nodes placement may choose for the Task, busy or not, when none does: not a drained, offline or named-only node, nor one the Task does not name, nor one without its tools, Task branch support or a worktree root). Each role chain entry runs with its own effort,
+  a worker goes only to a node whose slice holds its learned ceiling (the largest slice of the nodes placement may choose for the Task, busy or not, when none does: not a drained, offline or named-only node, nor one the Task does not name, nor one without its tools, Task branch support or a worktree root). When a Dispatch is bound to one node (an open Conversation or a same-worktree hand-off), its CPU, memory and slice asks are capped to that node's allocatable capacity (`placement.capTo`) so VPA growth on larger nodes cannot strand it in `no_node_fits` (issue #2714; owner, 2026-12-13). Each role chain entry runs with its own effort,
   else its role's default, checked against what its runtime and model take when the routing is applied and lowered to
   the nearest level they take when it runs (`profilestore/role_effort.go`, issue #2155; [role routing](../role-routing.md)).
 - **A banned account is off, and its Task moves on at once** (issue #2401). A Dispatch that ends `rate_limited` with

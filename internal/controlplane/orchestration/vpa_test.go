@@ -871,7 +871,7 @@ func TestAnOpenConversationContinuesOnItsOwnNodeWhenTheLearnedCeilingExceedsItsS
 	next := w.dispatchOf(created[0])
 	assert.Equal(t, small.ID, next.NodeID)
 	assert.Equal(t, first.ConversationID, next.ConversationID)
-	assert.Equal(t, int64(7*gib), w.offered(small.ID, next.ID), "ceiling falls back to the node's own slice")
+	assert.Equal(t, 7*gib, w.offered(small.ID, next.ID), "ceiling falls back to the node's own slice")
 }
 
 // Scenario (issue #2714): a same-worktree hand-off on the Conversation's node (here after ResumeFailed) caps its ask
@@ -916,7 +916,7 @@ func TestAHandoffOnTheConversationsNodeCapsItsAskToThatNodesSlice(t *testing.T) 
 	assert.Equal(t, small.ID, handoff.NodeID)
 	assert.True(t, handoff.Handoff)
 	assert.NotEqual(t, first.ConversationID, handoff.ConversationID)
-	assert.Equal(t, int64(7*gib), w.offered(small.ID, handoff.ID), "ceiling falls back to the node's own slice")
+	assert.Equal(t, 7*gib, w.offered(small.ID, handoff.ID), "ceiling falls back to the node's own slice")
 }
 
 // Scenario (issue #2714): VPA-learned CPU and memory requests grown from Dispatches on a larger node must not strand
@@ -945,7 +945,7 @@ func TestAnOpenConversationCapsLearnedCPUAndMemoryRequestsToItsOwnNode(t *testin
 		call := w.begin(id)
 		w.advance(10 * time.Second)
 		w.aliveAll(big, small)
-		peak := int64(6 * gib)
+		peak := 6 * gib
 		cpu := int64(50_000_000) // 50s CPU over 10s wall = 5000m avg CPU
 		call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu}
 		require.NoError(t, w.world.finish(call, success("done")))
@@ -962,5 +962,5 @@ func TestAnOpenConversationCapsLearnedCPUAndMemoryRequestsToItsOwnNode(t *testin
 	assert.Equal(t, small.ID, row.NodeID)
 	assert.Equal(t, first.ConversationID, row.ConversationID)
 	assert.Equal(t, int64(2000), row.CpuMillis)
-	assert.Equal(t, int64(3*gib), row.MemoryBytes)
+	assert.Equal(t, 3*gib, row.MemoryBytes)
 }
