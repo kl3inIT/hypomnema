@@ -167,7 +167,9 @@ test("a lost worker shows its state on the Team page", async ({ page }) => {
 })
 
 // Issue #2621: the Bot of a lost worker that has other Tasks waiting on the owner still counts them.
-test("a lost worker's Bot keeps the count of its other Tasks that need the owner", async ({ page }) => {
+test("a lost worker's Bot keeps the count of its other Tasks that need the owner", async ({
+  page,
+}) => {
   const blocked = (id: string, position: number) => ({
     ...task,
     id,
@@ -179,8 +181,6 @@ test("a lost worker's Bot keeps the count of its other Tasks that need the owner
   })
   await fakeServer(page, [blocked("tsk_2", 2), blocked("tsk_3", 3)])
   await page.goto("/team")
-  await expect(
-    page.getByText("3 Tasks need you; 1 worker lost"),
-  ).toBeVisible()
+  await expect(page.getByText("3 Tasks need you; 1 worker lost")).toBeVisible()
   await shot(page, "worker-lost-team-others")
 })
