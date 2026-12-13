@@ -288,7 +288,7 @@ describe("a lost worker", () => {
       approvals: [],
       cards,
     })
-    expect(coordinator?.reason).toBe("A worker is lost, its stop not proven; 2 other Tasks need you")
+    expect(coordinator?.reason).toBe("3 Tasks need you; 1 worker lost")
   })
 
   it("says so on its machine with the live count, and draws no running handoff", () => {
