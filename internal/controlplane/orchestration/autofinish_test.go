@@ -69,7 +69,19 @@ func (p prRun) deliver(t *testing.T) {
 func (w *world) sweep(t *testing.T) []string {
 	t.Helper()
 
-	done, err := w.s.FinishSettledRuns(t.Context())
+	return w.sweepReading(t, readNothing)
+}
+
+// readNothing is a host that has none of the pull requests a sweep reads.
+func readNothing(context.Context, FollowedRequest) (githost.Request, githost.RequestState, error) {
+	return githost.Request{}, githost.RequestState{}, githost.ErrNoRequest
+}
+
+// sweepReading finishes the settled Runs, reading the host with read where a Run's end must be confirmed.
+func (w *world) sweepReading(t *testing.T, read ReadPullRequest) []string {
+	t.Helper()
+
+	done, err := w.s.FinishSettledRuns(t.Context(), read)
 	require.NoError(t, err)
 
 	return done

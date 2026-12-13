@@ -741,6 +741,27 @@ func (q *Queries) PostponePullRequestRead(ctx context.Context, arg PostponePullR
 	return err
 }
 
+const pullRequestEndsOfRun = `-- name: PullRequestEndsOfRun :one
+SELECT count(*) FROM events
+WHERE run_id = ?1 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+  AND lower(json_extract(payload, '$.pull_request')) = lower(CAST(?2 AS TEXT))
+  AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
+`
+
+type PullRequestEndsOfRunParams struct {
+	RunID sql.NullString
+	Url   string
+}
+
+// How many pull_request escalations of the Run said a pull request merged, closed or reopened (issue #2685): a read
+// of the host taken before one more was written is stale.
+func (q *Queries) PullRequestEndsOfRun(ctx context.Context, arg PullRequestEndsOfRunParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, pullRequestEndsOfRun, arg.RunID, arg.Url)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const pullRequestEscalationOf = `-- name: PullRequestEscalationOf :one
 SELECT CAST(coalesce((
     SELECT CASE WHEN json_extract(payload, '$.state') = 'reopened' THEN 0 ELSE 1 END FROM events
