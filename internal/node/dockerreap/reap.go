@@ -138,8 +138,8 @@ func (s Setup) Reaper(logger *slog.Logger) *Reaper {
 	return &Reaper{Engine: NewEngine(s.Socket), Node: s.Node, Logger: logger}
 }
 
-// Usage is what one Dispatch holds in the Engine: Bytes are its containers' writable layers, the anonymous volumes
-// they mount and the volumes it created.
+// Usage is what one Dispatch holds in the Engine: Bytes are its containers' writable layers and, when Reaper.Usage
+// measured its volumes, the anonymous volumes they mount and the volumes it created.
 type Usage struct {
 	Containers, Networks, Volumes int
 	Bytes                         int64
