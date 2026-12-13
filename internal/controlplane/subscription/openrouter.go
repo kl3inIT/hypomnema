@@ -25,8 +25,9 @@ import (
 //     them served as chat; a variant ending ":free" is free (9router-go internal/providers/provider_registry.go:786
 //     ModelsFetcher; OmniRoute open-sse/services/openrouterFreeWindow.ts isFreeVariantModel);
 //   - the limits are GET /api/v1/key, whose free_model_daily_requests names the daily requests to free models, used
-//     and limit (openrouter.ai/docs/api-reference/limits; OmniRoute open-sse/services/openrouterFreeWindow.ts reads
-//     the key's quota). The window starts again at midnight UTC (openrouter.ai/docs/api-reference/limits).
+//     and limit (OpenRouter's schema of GET /api/v1/key, openrouter.ai/docs/api/api-reference/api-keys/
+//     get-current-api-key; OmniRoute open-sse/services/openrouterQuotaFetcher.ts:145-160 reads the same call for
+//     the key's credits). The window starts again at midnight UTC (openrouter.ai/docs/api-reference/limits).
 
 // OpenRouterRuntime is the runtime of an OpenRouter key's account (orchestration.OpenRouterRuntime).
 const OpenRouterRuntime = orchestration.OpenRouterRuntime
