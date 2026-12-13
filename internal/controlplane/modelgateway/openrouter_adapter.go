@@ -128,7 +128,7 @@ func (s *Server) openRouterRefused(
 
 	now := s.svc.clock.Now()
 	code := classifyFailure(resp.StatusCode, providerCodes(body), string(body))
-	reset := providerReset(resp.Header, body, now)
+	reset := latestProviderReset(resp.Header, body, now)
 	message := providerMessage(body)
 
 	// A 429's X-RateLimit-Reset is kept whole, not cut to maxProviderReset: the free models' daily quota resets

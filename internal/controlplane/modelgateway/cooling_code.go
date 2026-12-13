@@ -471,72 +471,137 @@ func providerReset(h http.Header, body []byte, now time.Time) time.Time {
 	return time.Time{}
 }
 
+// latestProviderReset is like providerReset, except when multiple retry or rate-limit headers are present it takes
+// the later reset instead of stopping at the first (issue #2683; OmniRoute
+// open-sse/services/openrouterFreeWindow.ts:207-215).
+func latestProviderReset(h http.Header, body []byte, now time.Time) time.Time {
+	if at := latestHeaderReset(h, now); !at.IsZero() {
+		return at
+	}
+
+	if wait := textReset(string(body)); wait > 0 {
+		return now.Add(wait)
+	}
+
+	return time.Time{}
+}
+
 // headerReset is the reset the headers name, in omp's order (fetch-retry.ts:80-117); zero when none does.
 func headerReset(h http.Header, now time.Time) time.Time {
-	number := func(name string) (float64, bool) {
-		value := strings.TrimSpace(h.Get(name))
-		if value == "" {
-			return 0, false
-		}
-
-		n, err := strconv.ParseFloat(value, 64)
-
-		return n, err == nil && !math.IsInf(n, 0) && !math.IsNaN(n)
-	}
-
-	after := func(d time.Duration) time.Time {
-		if d <= 0 {
-			return time.Time{}
-		}
-
-		return now.Add(d)
-	}
-
-	// epoch is a reset given as a Unix time in milliseconds or seconds, by its size (fetch-retry.ts:96-98).
-	epoch := func(n float64) (time.Time, bool) {
-		switch {
-		case n > 1e12:
-			return time.UnixMilli(int64(n)), true
-		case n > 1e9:
-			return time.Unix(int64(n), 0), true
-		default:
-			return time.Time{}, false
-		}
-	}
-
-	if ms, ok := number("Retry-After-Ms"); ok && ms >= 0 {
-		return after(time.Duration(ms * float64(time.Millisecond)))
-	}
-
-	if value := strings.TrimSpace(h.Get("Retry-After")); value != "" {
-		if secs, err := strconv.ParseFloat(value, 64); err == nil {
-			return after(time.Duration(secs * float64(time.Second)))
-		}
-
-		if at, err := http.ParseTime(value); err == nil {
-			return after(at.Sub(now))
-		}
-	}
-
-	if n, ok := number("X-Ratelimit-Reset-Ms"); ok && n > 0 {
-		if at, ok := epoch(n); ok {
-			if at.After(now) {
-				return at
-			}
-		} else {
-			return after(time.Duration(n * float64(time.Millisecond)))
-		}
-	}
-
-	if n, ok := number("X-Ratelimit-Reset"); ok {
-		if at, ok := epoch(n); ok && at.After(now) {
+	for _, parse := range headerResetParsers {
+		if at, ok := parse(h, now); ok {
 			return at
 		}
 	}
 
-	if secs, ok := number("X-Ratelimit-Reset-After"); ok && secs > 0 {
-		return after(time.Duration(secs * float64(time.Second)))
+	return time.Time{}
+}
+
+// latestHeaderReset is the latest future reset named by any retry or rate-limit header; zero when none does.
+func latestHeaderReset(h http.Header, now time.Time) time.Time {
+	var best time.Time
+
+	for _, parse := range headerResetParsers {
+		if at, _ := parse(h, now); at.After(best) {
+			best = at
+		}
 	}
 
-	return time.Time{}
+	return best
+}
+
+// headerResetParsers reads each retry or rate-limit header in omp's order (fetch-retry.ts:80-117). The second return
+// value reports whether the header was present and valid (even when its wait is zero, which stops headerReset).
+var headerResetParsers = []func(http.Header, time.Time) (time.Time, bool){
+	func(h http.Header, now time.Time) (time.Time, bool) {
+		ms, ok := headerNumber(h, "Retry-After-Ms")
+		if !ok || ms < 0 {
+			return time.Time{}, false
+		}
+
+		return resetAfter(now, time.Duration(ms*float64(time.Millisecond))), true
+	},
+	func(h http.Header, now time.Time) (time.Time, bool) {
+		value := strings.TrimSpace(h.Get("Retry-After"))
+		if value == "" {
+			return time.Time{}, false
+		}
+
+		if secs, err := strconv.ParseFloat(value, 64); err == nil {
+			return resetAfter(now, time.Duration(secs*float64(time.Second))), true
+		}
+
+		if at, err := http.ParseTime(value); err == nil {
+			return resetAfter(now, at.Sub(now)), true
+		}
+
+		return time.Time{}, false
+	},
+	func(h http.Header, now time.Time) (time.Time, bool) {
+		n, ok := headerNumber(h, "X-Ratelimit-Reset-Ms")
+		if !ok || n <= 0 {
+			return time.Time{}, false
+		}
+
+		if at, isEpoch := resetEpoch(n); isEpoch {
+			if at.After(now) {
+				return at, true
+			}
+
+			return time.Time{}, false
+		}
+
+		return resetAfter(now, time.Duration(n*float64(time.Millisecond))), true
+	},
+	func(h http.Header, now time.Time) (time.Time, bool) {
+		n, ok := headerNumber(h, "X-Ratelimit-Reset")
+		if !ok {
+			return time.Time{}, false
+		}
+
+		if at, isEpoch := resetEpoch(n); isEpoch && at.After(now) {
+			return at, true
+		}
+
+		return time.Time{}, false
+	},
+	func(h http.Header, now time.Time) (time.Time, bool) {
+		secs, ok := headerNumber(h, "X-Ratelimit-Reset-After")
+		if !ok || secs <= 0 {
+			return time.Time{}, false
+		}
+
+		return resetAfter(now, time.Duration(secs*float64(time.Second))), true
+	},
+}
+
+func headerNumber(h http.Header, name string) (float64, bool) {
+	value := strings.TrimSpace(h.Get(name))
+	if value == "" {
+		return 0, false
+	}
+
+	n, err := strconv.ParseFloat(value, 64)
+
+	return n, err == nil && !math.IsInf(n, 0) && !math.IsNaN(n)
+}
+
+func resetAfter(now time.Time, d time.Duration) time.Time {
+	if d <= 0 {
+		return time.Time{}
+	}
+
+	return now.Add(d)
+}
+
+// resetEpoch is a reset given as a Unix time in milliseconds or seconds, by its size (fetch-retry.ts:96-98).
+func resetEpoch(n float64) (time.Time, bool) {
+	switch {
+	case n > 1e12:
+		return time.UnixMilli(int64(n)), true
+	case n > 1e9:
+		return time.Unix(int64(n), 0), true
+	default:
+		return time.Time{}, false
+	}
 }

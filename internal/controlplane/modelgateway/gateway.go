@@ -537,6 +537,19 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 		inTable[m.Name] = true
 	}
 
+	freeOnlyOpenRouter := map[string]bool{}
+	for _, p := range providers {
+		if p.Kind == openRouterKind && p.FreeModelsOnly {
+			freeOnlyOpenRouter[p.Name] = true
+		}
+	}
+
+	if len(freeOnlyOpenRouter) > 0 {
+		out = slices.DeleteFunc(out, func(m Model) bool {
+			return len(m.Targets) > 0 && !s.hasServedOpenRouterTarget(ctx, m.Targets, freeOnlyOpenRouter)
+		})
+	}
+
 	for _, p := range providers {
 		if !slices.Contains(subscriptionKinds, p.Kind) {
 			continue
@@ -560,6 +573,20 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 	slices.SortFunc(out, func(a, b Model) int { return strings.Compare(a.Name, b.Name) })
 
 	return out, nil
+}
+
+// hasServedOpenRouterTarget reports whether at least one target of a gateway alias is not blocked by a free-only
+// OpenRouter provider (issue #2688).
+func (s *Service) hasServedOpenRouterTarget(
+	ctx context.Context, targets []Target, freeOnlyOpenRouter map[string]bool,
+) bool {
+	for _, t := range targets {
+		if !freeOnlyOpenRouter[t.Provider] || s.OpenRouterFree(ctx, t.UpstreamModel) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // WithProviderList gives the gateway the providers it serves, so that it lists every subscription's models.
