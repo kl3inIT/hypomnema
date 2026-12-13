@@ -101,8 +101,8 @@ func requestOf(v store.ProfileVersion) request {
 // sized returns r with its CPU and memory requests auto-sized by VPA Initial for (r.profile, host, repo) when the
 // profile's YAML did not explicitly declare that resource (issue #2287), and its learned memory ceiling when the YAML
 // sets no limits.memory, with a node whose workers' slice holds that ceiling to go to (issue #2700). Kubernetes and
-// Nomad fit on requests only; the slice is the replay's result: at twice and three times the 8 days' load it kept
-// would-be OOM kills at 2 and 3 where placing by request alone gave 4 and 5, at no added wait.
+// Nomad fit on requests only; the slice is the replay's result: at three times the 8 days' load it gave 4 would-be OOM
+// kills where placing by request alone gave 10 (the same 2 and 5 at the real load and twice it), at no added wait.
 func (p *placement) sized(r resolved, host, repo string) resolved {
 	if p == nil || p.vpa == nil {
 		return r
