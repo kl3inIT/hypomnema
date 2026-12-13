@@ -11,6 +11,10 @@ export type SessionState = "checking" | "signed-in" | "signed-out"
 const listeners = new Set<() => void>()
 let state: SessionState = "checking"
 let version = 0
+// Incremented on sign-in, sign-out and reset so an in-flight request or checkSession started before
+// the transition cannot overwrite the new state when it settles later.
+let epoch = 0
+const requestEpoch = new WeakMap<Request, number>()
 
 function set(next: SessionState) {
   if (state === next) return
@@ -40,20 +44,27 @@ export function useSessionVersion() {
 }
 
 // A request the server refuses for want of a session ends the one this page thought it had: it ran out, or a new
-// password ended it.
-client.interceptors.response.use((response) => {
-  if (response.status === 401) set("signed-out")
+// password ended it. A 401 from a request started before a newer sign-in is ignored.
+client.interceptors.request.use((request) => {
+  requestEpoch.set(request, epoch)
+
+  return request
+})
+
+client.interceptors.response.use((response, request) => {
+  if (response.status === 401 && requestEpoch.get(request) === epoch) set("signed-out")
 
   return response
 })
 
 // Asks the server whether the cookie this browser has, if any, is a session.
 export async function checkSession() {
+  const started = epoch
   try {
     await getMe()
-    set("signed-in")
+    if (started === epoch) set("signed-in")
   } catch {
-    set("signed-out")
+    if (started === epoch) set("signed-out")
   }
 }
 
@@ -72,10 +83,12 @@ export async function signIn(username: string, password: string) {
     )
   }
 
+  epoch += 1
   set("signed-in")
 }
 
 export async function signOut() {
+  epoch += 1
   try {
     await deleteSession()
   } catch {
@@ -87,5 +100,6 @@ export async function signOut() {
 
 // For tests: a page starts not knowing.
 export function resetSession() {
+  epoch += 1
   set("checking")
 }
