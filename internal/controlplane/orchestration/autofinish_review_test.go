@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,9 +38,16 @@ func outsideReviewRun(t *testing.T, w *world) (string, string) {
 func outsideReviewAt(t *testing.T, w *world, head string) (string, string) {
 	t.Helper()
 
+	return outsideReviewOf(t, w, reviewedRequest, head)
+}
+
+// outsideReviewOf delivers that pull request req's head is head and returns the Run and reviewer Task of its review.
+func outsideReviewOf(t *testing.T, w *world, req githost.Request, head string) (string, string) {
+	t.Helper()
+
 	ctx := t.Context()
 
-	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, reviewedRequest, ReviewHead{
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, req, ReviewHead{
 		Branch: "docs/faster", SHA: head,
 		Current: func(context.Context) (string, error) { return head, nil },
 	}))
@@ -269,4 +277,59 @@ func TestAStaleReadOfAReviewedPullRequestWritesNothing(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, string(PullRequestReopened), state, "the delivery came after the read")
+}
+
+// Two Runs are held on closed pull requests, and 43 reopened while the control plane was down. When the sweep starts,
+// 42's Run is quiet and 43's is a second short, so only 42 is read; that read takes two seconds, after which 43's Run
+// is quiet too. Its close was never read again, so it stays open.
+func TestAReviewRunQuietOnlyAfterTheReadsStaysOpenUntilItsCloseIsReadAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	first, _ := outsideReviewRun(t, w)
+	w.reviewIn(first, w.reviewerOf(t, first), incorrectReview)
+
+	other := reviewedRequest
+	other.Number = 43
+	otherHead := "f00dfeedb1b2c3d4e5f60718293a4b5c6d7e8f9a"
+	second, task := outsideReviewOf(t, w, other, otherHead)
+	w.reviewIn(second, task, incorrectAt(otherHead))
+
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: statusHead}
+	_, err := w.s.SettleClosedPullRequest(t.Context(), reviewedRequest, closed)
+	require.NoError(t, err)
+	w.advance(10 * time.Second)
+	_, err = w.s.SettleClosedPullRequest(t.Context(), other, githost.RequestState{Status: githost.RequestClosed, Head: otherHead})
+	require.NoError(t, err)
+	w.advance(autoFinishAfter - time.Second)
+
+	var read []int
+	slowRead := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		read = append(read, f.Hint.Number)
+		w.advance(2 * time.Second)
+
+		if f.Hint.Number == other.Number {
+			return other, githost.RequestState{Status: githost.RequestOpen, Head: otherHead}, nil
+		}
+
+		return reviewedRequest, closed, nil
+	}
+
+	assert.Equal(t, []string{first}, w.sweepReading(t, slowRead))
+	assert.Equal(t, []int{42}, read, "only the Run quiet at the start is read")
+	assert.Equal(t, RunOpen, w.runStatus(t, second), "its close was not read again")
+	assert.False(t, w.worktreeRemovable(t, second, task), "an open Run keeps its worktree")
+
+	assert.Empty(t, w.sweepReading(t, slowRead), "the next pass reads 43 open again")
+	assert.Equal(t, RunOpen, w.runStatus(t, second))
+}
+
+// reviewerOf is the reviewer Task of the App's review Run.
+func (w *world) reviewerOf(t *testing.T, run string) string {
+	t.Helper()
+
+	var task string
+	require.NoError(t, w.db.QueryRowContext(t.Context(), `SELECT id FROM tasks WHERE run_id = ?`, run).Scan(&task))
+
+	return task
 }
