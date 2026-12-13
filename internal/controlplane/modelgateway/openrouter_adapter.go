@@ -26,7 +26,10 @@ import (
 //     (openrouter.ai/docs/api-reference/limits); the gateway prices a model
 //     its catalog says is free at 0 (prices.CatalogFree), so a usage row
 //     costs nothing, and a provider serving free models only refuses the
-//     others before OpenRouter is asked (upstreamFor, issue #2684);
+//     others before OpenRouter is asked (upstreamFor, issue #2684), and a
+//     request whose fallback models (its models field, which OpenRouter
+//     tries and bills in turn, openrouter.ai/docs/guides/routing/
+//     model-fallbacks) name one that is not free (freeFallbacks);
 //   - a 429 carries Retry-After or X-RateLimit-Reset, and the model rests on
 //     that key until then, even a day on for the daily free quota, while the
 //     key serves its other models (OmniRoute
@@ -43,6 +46,12 @@ func (openRouter) declared() bool { return false }
 func (openRouter) do(ctx context.Context, s *Server, call chatCall) (*http.Response, error) {
 	if s.accounts == nil {
 		return nil, fmt.Errorf("%w: provider %q has no accounts to run under", ErrNoAccount, call.upstream.Provider)
+	}
+
+	if call.upstream.FreeModelsOnly {
+		if err := s.svc.freeFallbacks(ctx, call.upstream.Provider, call.req.fields["models"]); err != nil {
+			return nil, err
+		}
 	}
 
 	body, err := call.req.forUpstream(call.upstream.Model)

@@ -543,6 +543,13 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 		}
 
 		for _, m := range p.Models {
+			// A free-only OpenRouter provider's list may still hold a paid model until its next sync; it is not offered,
+			// as it is not served (upstreamFor), as OmniRoute filters a free-only connection's models when it reads them
+			// (src/lib/db/models/freeOnlyAdmission.ts:62-76).
+			if p.Kind == openRouterKind && p.FreeModelsOnly && !s.OpenRouterFree(ctx, m) {
+				continue
+			}
+
 			if sub := subscriptionModelOf(p, m); !inTable[sub.Name] {
 				sub.Hidden = slices.Contains(p.Hidden, m)
 				out = append(out, sub)

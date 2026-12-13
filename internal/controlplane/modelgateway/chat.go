@@ -69,6 +69,8 @@ type upstream struct {
 	APIKey        string
 	APIType       string
 	CustomHeaders map[string]string
+	// FreeModelsOnly says an OpenRouter provider serves free models only (issue #2684).
+	FreeModelsOnly bool
 }
 
 // chatCall is one chat request on its way to one upstream.
@@ -382,7 +384,7 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 		// the Bot's fallback, is tried.
 		return upstream{}, nil, fmt.Errorf("%w: %s is not among OpenCode's free models now", ErrModelNotServed,
 			t.UpstreamModel)
-	case p.Kind == openRouterKind && p.FreeModelsOnly && !s.servesFree(ctx, t.UpstreamModel):
+	case p.Kind == openRouterKind && p.FreeModelsOnly && !s.OpenRouterFree(ctx, t.UpstreamModel):
 		// Refused before OpenRouter is asked, as OmniRoute admits only a free-only connection's free models
 		// (src/lib/db/models/freeOnlyAdmission.ts:62-76); a model the catalog does not name is refused too. As a
 		// model no account's list has, the next target, or the Bot's fallback, is tried.
@@ -391,7 +393,10 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 	case !adapter.declared():
 		// A built-in provider has its address in its adapter and its
 		// credentials in the accounts logged in on the control plane.
-		return upstream{Provider: p.Name, Kind: p.Kind, Model: t.UpstreamModel}, adapter, nil
+		return upstream{
+			Provider: p.Name, Kind: p.Kind, Model: t.UpstreamModel,
+			FreeModelsOnly: p.Kind == openRouterKind && p.FreeModelsOnly,
+		}, adapter, nil
 	case p.BaseURL == "":
 		return upstream{}, nil, fmt.Errorf("provider %q has no base_url", p.Name)
 	case p.APIKeyRef == "":
@@ -409,11 +414,37 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 	}, adapter, nil
 }
 
-// servesFree says OpenRouter's catalog names an OpenRouter model free (issue #2684).
-func (s *Service) servesFree(ctx context.Context, model string) bool {
+// OpenRouterFree says OpenRouter's catalog names an OpenRouter model free (issue #2684): what a free-only OpenRouter
+// provider serves and lists.
+func (s *Service) OpenRouterFree(ctx context.Context, model string) bool {
 	free := s.catalogFree(ctx, openRouterKind, model)
 
 	return free != nil && *free
+}
+
+// freeFallbacks refuses, as upstreamFor refuses a paid model, a request to a free-only OpenRouter provider whose
+// fallback models (the request's models field, openrouter.ai/docs/guides/routing/model-fallbacks) name one
+// OpenRouter's catalog does not say is free, or that are not a list of names: OpenRouter would bill a paid one when
+// it falls back to it (review of PR #2686).
+func (s *Service) freeFallbacks(ctx context.Context, provider string, field json.RawMessage) error {
+	if len(field) == 0 || string(field) == "null" {
+		return nil
+	}
+
+	var models []string
+	if err := json.Unmarshal(field, &models); err != nil {
+		return fmt.Errorf("%w: models is not a list of OpenRouter model names, and provider %s serves free models only",
+			ErrModelNotServed, provider)
+	}
+
+	for _, model := range models {
+		if !s.OpenRouterFree(ctx, model) {
+			return fmt.Errorf("%w: fallback model %s is not free on OpenRouter, and provider %s serves free models only",
+				ErrModelNotServed, model, provider)
+		}
+	}
+
+	return nil
 }
 
 // chatCompletions answers POST /v1/chat/completions.

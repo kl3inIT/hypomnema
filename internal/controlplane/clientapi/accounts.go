@@ -330,14 +330,14 @@ func (s *Server) ListGatewayModels(ctx context.Context, _ openapi.ListGatewayMod
 		return out, nil
 	}
 
+	// Listing a free-only OpenRouter provider's models (issue #2684) and each model's attributes may read what its
+	// accounts are served: they read the accounts once for the whole list (issue #1582).
+	ctx = subscription.WithAccountsRead(ctx)
+
 	models, err := s.gatewayModels.ListModels(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	// Each model's attributes may read what its accounts are served: they read the accounts once for the whole list
-	// (issue #1582).
-	ctx = subscription.WithAccountsRead(ctx)
 
 	resolved, err := s.gatewayModels.ResolveAll(ctx, models)
 	if err != nil {

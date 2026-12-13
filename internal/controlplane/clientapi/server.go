@@ -234,6 +234,8 @@ type GatewayModels interface {
 	ServedName(ctx context.Context, kind, upstream string) (string, bool)
 	// ServedFree reports whether a subscription's vendor gives one of its models free (OpenCode Go, issues #1424, #2107).
 	ServedFree(ctx context.Context, kind, upstream string) bool
+	// OpenRouterFree says OpenRouter's catalog names an OpenRouter model free (issue #2684).
+	OpenRouterFree(ctx context.Context, model string) bool
 }
 
 // GatewayKeys manages the keys clients give the gateway

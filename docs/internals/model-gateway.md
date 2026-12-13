@@ -46,9 +46,12 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   free (`prices.CatalogFree`, OmniRoute's `payloadFreeEvidence.ts` order): an explicit `isFree`/`is_free`/`free` flag
   wins both ways, else a `:free` id, else a zero `prompt` and `completion` price with no positive price elsewhere in
   `pricing`. While the provider's option is on (it is unless listed in `paid_model_providers`), the hourly update
-  makes its list only the free models, paid ones going even when a profile uses one (`ReplaceProviderModels`), and
-  the gateway refuses any other model of it before OpenRouter is asked (`upstreamFor`, `model_not_served`), a model
-  the catalog does not name too. The option is the "Free models only" switch on the provider's page, or
+  makes its list only the free models, paid ones going even when a profile uses one (`ReplaceProviderModels`); until
+  then every listing (the provider page, the pickers, `GET /v1/models`) leaves out a stored model the catalog does not
+  say is free, as OmniRoute filters a free-only connection when it reads it. The gateway refuses any other model of
+  it before OpenRouter is asked (`upstreamFor`, `model_not_served`), a model the catalog does not name too, and a
+  request whose OpenRouter fallback list (`models`) names one (`freeFallbacks`), since OpenRouter bills the model it
+  falls back to. A positive price nested deeper than the four levels the check reads counts as paid. The option is the "Free models only" switch on the provider's page, or
   `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to

@@ -51,10 +51,12 @@ func CatalogFree(row []byte) bool {
 	return okPrompt && okCompletion && prompt == 0 && completion == 0
 }
 
-// positivePrice says a value of a row's pricing holds a price above 0, at any depth up to OmniRoute's four.
+// positivePrice says a value of a row's pricing holds a price above 0, read to OmniRoute's depth of four. A value
+// deeper than that counts as a price: OmniRoute stops there without saying anything, but a row it has not read is not
+// shown free (review of PR #2686).
 func positivePrice(value any, depth int) bool {
 	if depth > 4 {
-		return false
+		return true
 	}
 
 	switch v := value.(type) {
