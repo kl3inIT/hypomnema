@@ -737,3 +737,27 @@ func (w ceilingWorld) effective(nodeID, id string, slice int64) int64 {
 
 	return nodeproto.DefaultScopeMemory(slice)
 }
+
+// Scenario (review of #2703): the same bimodal series, its learned ceiling over the small node's slice, while the big
+// node is drained. The drained node takes no work, so the slice the Task asks for is the largest of the nodes that may
+// run it: it runs on the small node at once rather than wait for a node the owner took out of service.
+func TestADrainedLargeNodeDoesNotStrandAWorkerItsCeilingAskedFor(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 8*gib)
+
+	for i := range 14 {
+		peak := 1 * gib
+		if i%4 == 3 {
+			peak = 9 * gib
+		}
+		w.finish(w.place("implementer", "org/bimodal"), peak, success("done"), big, small)
+	}
+	require.NoError(t, w.s.DrainNode(t.Context(), big.ID))
+
+	id := w.place("implementer", "org/bimodal")
+	require.NotEmpty(t, id, "the small node is the only one that may run it: the Task does not wait")
+	assert.Equal(t, small.ID, w.nodeOf(id))
+}
