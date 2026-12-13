@@ -477,6 +477,10 @@ func offerOf(ctx context.Context, q *store.Queries, d store.Dispatch) (Offer, er
 		role = d.ChainEntry.Valid && roleRouted(v, task)
 	}
 
+	if limit <= 0 {
+		limit = d.MemoryMaxBytes.Int64 // the learned ceiling, 0 for the node's default (issue #2700)
+	}
+
 	memory, err := memorystore.AgentMemoryTx(ctx, q, agent)
 	if err != nil {
 		return Offer{}, err

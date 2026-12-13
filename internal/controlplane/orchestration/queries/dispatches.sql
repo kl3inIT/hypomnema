@@ -29,10 +29,10 @@ UPDATE conversations SET cli_session_ref = @cli_session_ref, updated_at = @now W
 -- name: InsertDispatch :exec
 INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, recovery, gate_question_id, follow_up_id,
                         model, effort, profile_version_id, fallback_for, fallback_until, handoff, cpu_millis,
-                        memory_bytes, created_at, updated_at, role_chain, chain_entry)
+                        memory_bytes, memory_max_bytes, created_at, updated_at, role_chain, chain_entry)
 VALUES (@id, @task_id, @conversation_id, @node_id, 'queued', @recovery, @gate_question_id, @follow_up_id,
         @model, @effort, @profile_version_id, @fallback_for, @fallback_until, @handoff, @cpu_millis, @memory_bytes,
-        @now, @now, @role_chain, @chain_entry);
+        @memory_max_bytes, @now, @now, @role_chain, @chain_entry);
 
 -- name: PreviousDispatchOfTask :one
 -- The Dispatch of a Task before this one: the worker a hand-off takes over from.
@@ -413,7 +413,9 @@ WHERE id = @id;
 
 -- name: ListRecentDispatchResourceSamples :many
 -- Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
--- repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed.
+-- repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed;
+-- with the learned ceiling it ran under and its node's memory and reserve now, for the ceiling an OOM kill hit
+-- (issue #2700).
 SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
        CAST(COALESCE(r.repo_host, '') AS TEXT) AS repo_host,
        CAST(COALESCE(NULLIF(t.push_repo, ''), r.repo, '') AS TEXT) AS repo,
@@ -423,11 +425,15 @@ SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
        d.memory_bytes,
        d.memory_peak_bytes,
        d.cpu_usec,
-       CAST(CASE WHEN json_valid(d.result) AND json_extract(d.result, '$.exit.reason') = 'oom_killed' THEN 1 ELSE 0 END AS INTEGER) AS oom_killed
+       CAST(CASE WHEN json_valid(d.result) AND json_extract(d.result, '$.exit.reason') = 'oom_killed' THEN 1 ELSE 0 END AS INTEGER) AS oom_killed,
+       CAST(COALESCE(d.memory_max_bytes, 0) AS INTEGER) AS memory_max_bytes,
+       CAST(COALESCE(n.memory_bytes, 0) AS INTEGER) AS node_memory_bytes,
+       CAST(COALESCE(n.reserved_memory_bytes, 0) AS INTEGER) AS node_reserved_memory_bytes
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
 LEFT JOIN profile_versions v ON v.id = d.profile_version_id
+LEFT JOIN nodes n ON n.id = d.node_id
 WHERE d.settled_at IS NOT NULL
   AND d.settled_at >= CAST(@since AS INTEGER)
   AND d.declined_low_disk = 0

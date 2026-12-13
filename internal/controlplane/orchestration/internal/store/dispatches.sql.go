@@ -44,7 +44,7 @@ func (q *Queries) AcceptDispatch(ctx context.Context, arg AcceptDispatchParams) 
 }
 
 const activeDispatchOfTask = `-- name: ActiveDispatchOfTask :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at FROM dispatches
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at, memory_max_bytes FROM dispatches
 WHERE task_id = ?1 AND status IN ('queued', 'starting', 'running', 'stopping', 'unknown', 'stop_unknown')
 `
 
@@ -101,6 +101,7 @@ func (q *Queries) ActiveDispatchOfTask(ctx context.Context, taskID string) (Disp
 		&i.WorkerLostAt,
 		&i.WorkerLostProcesses,
 		&i.WorkerLostAlertedAt,
+		&i.MemoryMaxBytes,
 	)
 	return i, err
 }
@@ -408,7 +409,7 @@ func (q *Queries) GetCooldown(ctx context.Context, arg GetCooldownParams) (Accou
 }
 
 const getDispatch = `-- name: GetDispatch :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at FROM dispatches WHERE id = ?1
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at, memory_max_bytes FROM dispatches WHERE id = ?1
 `
 
 func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) {
@@ -464,6 +465,7 @@ func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) 
 		&i.WorkerLostAt,
 		&i.WorkerLostProcesses,
 		&i.WorkerLostAlertedAt,
+		&i.MemoryMaxBytes,
 	)
 	return i, err
 }
@@ -522,10 +524,10 @@ func (q *Queries) InsertConversation(ctx context.Context, arg InsertConversation
 const insertDispatch = `-- name: InsertDispatch :exec
 INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, recovery, gate_question_id, follow_up_id,
                         model, effort, profile_version_id, fallback_for, fallback_until, handoff, cpu_millis,
-                        memory_bytes, created_at, updated_at, role_chain, chain_entry)
+                        memory_bytes, memory_max_bytes, created_at, updated_at, role_chain, chain_entry)
 VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7,
         ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-        ?16, ?16, ?17, ?18)
+        ?16, ?17, ?17, ?18, ?19)
 `
 
 type InsertDispatchParams struct {
@@ -544,6 +546,7 @@ type InsertDispatchParams struct {
 	Handoff          int64
 	CpuMillis        int64
 	MemoryBytes      int64
+	MemoryMaxBytes   sql.NullInt64
 	Now              int64
 	RoleChain        string
 	ChainEntry       sql.NullInt64
@@ -566,6 +569,7 @@ func (q *Queries) InsertDispatch(ctx context.Context, arg InsertDispatchParams) 
 		arg.Handoff,
 		arg.CpuMillis,
 		arg.MemoryBytes,
+		arg.MemoryMaxBytes,
 		arg.Now,
 		arg.RoleChain,
 		arg.ChainEntry,
@@ -600,7 +604,7 @@ func (q *Queries) InsertReceipt(ctx context.Context, arg InsertReceiptParams) er
 }
 
 const lastDispatchOfTask = `-- name: LastDispatchOfTask :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed, memory_peak_bytes, cpu_usec, cpu_user_usec, cpu_system_usec, worker_lost_at, worker_lost_processes, worker_lost_alerted_at, memory_max_bytes FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispatch, error) {
@@ -656,6 +660,7 @@ func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispat
 		&i.WorkerLostAt,
 		&i.WorkerLostProcesses,
 		&i.WorkerLostAlertedAt,
+		&i.MemoryMaxBytes,
 	)
 	return i, err
 }
@@ -941,7 +946,7 @@ func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGate
 }
 
 const listLastDispatchesOfTasks = `-- name: ListLastDispatchesOfTasks :many
-SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed, d.memory_peak_bytes, d.cpu_usec, d.cpu_user_usec, d.cpu_system_usec, d.worker_lost_at, d.worker_lost_processes, d.worker_lost_alerted_at FROM tasks t
+SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed, d.memory_peak_bytes, d.cpu_usec, d.cpu_user_usec, d.cpu_system_usec, d.worker_lost_at, d.worker_lost_processes, d.worker_lost_alerted_at, d.memory_max_bytes FROM tasks t
 JOIN dispatches d ON d.id = (
     SELECT l.id FROM dispatches l WHERE l.task_id = t.id
     ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
@@ -1018,6 +1023,7 @@ func (q *Queries) ListLastDispatchesOfTasks(ctx context.Context, taskIds []strin
 			&i.WorkerLostAt,
 			&i.WorkerLostProcesses,
 			&i.WorkerLostAlertedAt,
+			&i.MemoryMaxBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -1138,11 +1144,15 @@ SELECT CAST(COALESCE(NULLIF(v.profile, ''), t.profile) AS TEXT) AS profile,
        d.memory_bytes,
        d.memory_peak_bytes,
        d.cpu_usec,
-       CAST(CASE WHEN json_valid(d.result) AND json_extract(d.result, '$.exit.reason') = 'oom_killed' THEN 1 ELSE 0 END AS INTEGER) AS oom_killed
+       CAST(CASE WHEN json_valid(d.result) AND json_extract(d.result, '$.exit.reason') = 'oom_killed' THEN 1 ELSE 0 END AS INTEGER) AS oom_killed,
+       CAST(COALESCE(d.memory_max_bytes, 0) AS INTEGER) AS memory_max_bytes,
+       CAST(COALESCE(n.memory_bytes, 0) AS INTEGER) AS node_memory_bytes,
+       CAST(COALESCE(n.reserved_memory_bytes, 0) AS INTEGER) AS node_reserved_memory_bytes
 FROM dispatches d
 JOIN tasks t ON t.id = d.task_id
 JOIN runs r ON r.id = t.run_id
 LEFT JOIN profile_versions v ON v.id = d.profile_version_id
+LEFT JOIN nodes n ON n.id = d.node_id
 WHERE d.settled_at IS NOT NULL
   AND d.settled_at >= CAST(?1 AS INTEGER)
   AND d.declined_low_disk = 0
@@ -1153,20 +1163,25 @@ ORDER BY d.settled_at ASC, d.rowid ASC
 `
 
 type ListRecentDispatchResourceSamplesRow struct {
-	Profile         string
-	RepoHost        string
-	Repo            string
-	StartedAt       sql.NullInt64
-	SettledAt       sql.NullInt64
-	WaitedMs        int64
-	MemoryBytes     int64
-	MemoryPeakBytes sql.NullInt64
-	CpuUsec         sql.NullInt64
-	OomKilled       int64
+	Profile                 string
+	RepoHost                string
+	Repo                    string
+	StartedAt               sql.NullInt64
+	SettledAt               sql.NullInt64
+	WaitedMs                int64
+	MemoryBytes             int64
+	MemoryPeakBytes         sql.NullInt64
+	CpuUsec                 sql.NullInt64
+	OomKilled               int64
+	MemoryMaxBytes          int64
+	NodeMemoryBytes         int64
+	NodeReservedMemoryBytes int64
 }
 
 // Finished Dispatches within the VPA history window (issue #2287), with their resolved profile, git host,
-// repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed.
+// repository, recorded memory peak and CPU time, running duration, requested memory, and whether OOM-killed;
+// with the learned ceiling it ran under and its node's memory and reserve now, for the ceiling an OOM kill hit
+// (issue #2700).
 func (q *Queries) ListRecentDispatchResourceSamples(ctx context.Context, since int64) ([]ListRecentDispatchResourceSamplesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRecentDispatchResourceSamples, since)
 	if err != nil {
@@ -1187,6 +1202,9 @@ func (q *Queries) ListRecentDispatchResourceSamples(ctx context.Context, since i
 			&i.MemoryPeakBytes,
 			&i.CpuUsec,
 			&i.OomKilled,
+			&i.MemoryMaxBytes,
+			&i.NodeMemoryBytes,
+			&i.NodeReservedMemoryBytes,
 		); err != nil {
 			return nil, err
 		}
@@ -1612,7 +1630,7 @@ func (q *Queries) NodesToAvoidForTasks(ctx context.Context, arg NodesToAvoidForT
 }
 
 const previousDispatchOfTask = `-- name: PreviousDispatchOfTask :one
-SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk, p.stop_reason, p.resume_failed, p.memory_peak_bytes, p.cpu_usec, p.cpu_user_usec, p.cpu_system_usec, p.worker_lost_at, p.worker_lost_processes, p.worker_lost_alerted_at FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk, p.stop_reason, p.resume_failed, p.memory_peak_bytes, p.cpu_usec, p.cpu_user_usec, p.cpu_system_usec, p.worker_lost_at, p.worker_lost_processes, p.worker_lost_alerted_at, p.memory_max_bytes FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
 WHERE d.id = ?1 AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
 ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
 `
@@ -1671,6 +1689,7 @@ func (q *Queries) PreviousDispatchOfTask(ctx context.Context, id string) (Dispat
 		&i.WorkerLostAt,
 		&i.WorkerLostProcesses,
 		&i.WorkerLostAlertedAt,
+		&i.MemoryMaxBytes,
 	)
 	return i, err
 }

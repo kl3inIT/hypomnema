@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 const mib = int64(1) << 20
@@ -56,13 +57,16 @@ func TestVPARecommenderColdStartAndSingleSample(t *testing.T) {
 	}, one.recommend("implementer", "github.com", "kl3inIT/hypomnema", 0))
 }
 
-func TestVPARecommenderKnownSeriesP90TimesSafetyMargin(t *testing.T) {
+// Scenario (issue #2700): a worker is placed by its series' typical use and capped at its high mark, as Nomad keeps
+// memory (placement) apart from memory_max (ceiling): the request is the decayed p60 times VPA's safety margin, the
+// ceiling the p95 (VPA's upperBound percentile) times the same margin.
+func TestVPARecommenderPlacesByTypicalUseAndCapsAtTheHighMark(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC).UnixMilli()
 
-	// 10 equal-weight samples (all at now): CPU 100m..1000m, memory 500Mi..5000Mi.
-	// Exact p90 of 10 equal-weight samples is the 9th value: 900m CPU, 4500Mi memory.
+	// 10 equal-weight samples (all at now): CPU 100m..1000m, memory 500Mi..5000Mi. The p60 of 10 equal-weight samples
+	// is the 6th value (600m, 3000Mi), the p95 the 10th (5000Mi).
 	rows := make([]store.ListRecentDispatchResourceSamplesRow, 0, 10)
 	for i := int64(1); i <= 10; i++ {
 		cpuUsec := i * 100 * 10_000 // over 10_000ms => i*100 millicores
@@ -70,9 +74,14 @@ func TestVPARecommenderKnownSeriesP90TimesSafetyMargin(t *testing.T) {
 			now-10_000, now, 0, 512*mib, i*500*mib, cpuUsec, false))
 	}
 
-	rec := newVPARecommender(now, rows).recommend("implementer", "github.com", "org/app", 0)
-	assert.Equal(t, int64(math.Ceil(900*1.15)), rec.cpuMillis)
-	assert.Equal(t, int64(math.Ceil(float64(4500*mib)*1.15)), rec.memoryBytes)
+	vpa := newVPARecommender(now, rows)
+	rec := vpa.recommend("implementer", "github.com", "org/app", 0)
+	assert.Equal(t, int64(math.Ceil(600*1.15)), rec.cpuMillis)
+	assert.Equal(t, int64(math.Ceil(float64(3000*mib)*1.15)), rec.memoryBytes)
+	assert.Equal(t, int64(math.Ceil(float64(5000*mib)*1.15)), vpa.ceiling("implementer", "github.com", "org/app"))
+
+	// No history: no learned ceiling, so the node's default applies.
+	assert.Zero(t, newVPARecommender(now, nil).ceiling("implementer", "github.com", "org/app"))
 }
 
 func TestVPARecommenderDecayAndWindow(t *testing.T) {
@@ -448,4 +457,382 @@ func TestListRecentDispatchResourceSamplesUsesSettledIndex(t *testing.T) {
 	plan := queryPlan(ctx, t, db, rec.query, rec.args...)
 	assert.Contains(t, plan, "USING INDEX dispatches_settled", plan)
 	assert.NotContains(t, plan, "SCAN d\n", plan)
+}
+
+// Scenario (issue #2700): each worker's offer carries its series' learned ceiling only where it is above the node's
+// default (half the workers' slice, at least 4 GiB), never above the slice; a light series, a cold start and a profile
+// with its own limits.memory keep what they had. An OOM kill raises the next worker's ceiling past the wall it hit.
+func TestALearnedCeilingCapsEachWorkerAboveTheNodeDefault(t *testing.T) {
+	t.Parallel()
+
+	w := newScoreWorld(t)
+	ctx := t.Context()
+	// 8 GiB node: allocatable and the workers' slice 7 GiB, so the node's default ceiling is 4 GiB.
+	n := w.sized("node_ceiling", 16, 8*gib)
+
+	offered := func(id string) int64 {
+		t.Helper()
+
+		p, err := w.s.NodePending(ctx, n.ID)
+		require.NoError(t, err)
+		for _, o := range p.Offers {
+			if o.DispatchID == id {
+				return o.MemoryLimit
+			}
+		}
+		t.Fatalf("no offer of %s", id)
+
+		return 0
+	}
+	place := func(profile, repo string) string {
+		t.Helper()
+
+		run, err := w.s.CreateRun(t.Context(), NewRun{Objective: repo, Repo: repo, CreatedBy: "owner"})
+		require.NoError(t, err)
+		_, err = w.s.CreateTasks(t.Context(), run.ID, []NewTask{{Ref: "t", Profile: profile, Spec: "work"}})
+		require.NoError(t, err)
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+
+		return created[0]
+	}
+	finish := func(id string, peak int64, o Outcome) {
+		t.Helper()
+
+		call := w.begin(id)
+		w.advance(10 * time.Second)
+		w.alive(n)
+		cpu := int64(1_000_000)
+		call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu}
+		require.NoError(t, w.finish(call, o))
+	}
+
+	cold := place("implementer", "org/big")
+	assert.Zero(t, offered(cold), "a cold start keeps the node's default")
+	finish(cold, 4*gib, success("done"))
+
+	big := place("implementer", "org/big")
+	assert.Equal(t, int64(math.Ceil(float64(4*gib)*1.15)), offered(big), "above the default: the learned high mark")
+	finish(big, 4*gib, success("done"))
+
+	finish(place("implementer", "org/small"), 1*gib, success("done"))
+	small := place("implementer", "org/small")
+	assert.Zero(t, offered(small), "under the default: the node's default")
+	finish(small, 1*gib, success("done"))
+
+	// A bimodal series (mostly 1 GiB, once 10 GiB) is placed by its typical use and capped at the slice.
+	for _, peak := range []int64{1 * gib, 1 * gib, 10 * gib} {
+		finish(place("implementer", "org/bimodal"), peak, success("done"))
+	}
+	bimodal := place("implementer", "org/bimodal")
+	row, err := store.New(w.db).GetDispatch(ctx, bimodal)
+	require.NoError(t, err)
+	assert.Equal(t, int64(math.Ceil(float64(1*gib)*1.15)), row.MemoryBytes, "placed by the p60")
+	assert.Equal(t, 7*gib, offered(bimodal), "capped at the p95, never above the workers' slice")
+	finish(bimodal, 1*gib, success("done"))
+
+	// An OOM kill at the default's wall bumps the series' sample (VPA's max(used*1.2, used+100 MiB)), so the next
+	// worker of it gets a ceiling past the wall rather than dying at it again.
+	oom := place("implementer", "org/oom")
+	finish(oom, 4*gib, Outcome{
+		Class:  FailureWorkerError,
+		Result: Result{Summary: "killed", Exit: Exit{Kind: "signal", Signal: "SIGKILL", Reason: "oom_killed"}},
+	})
+	again := place("implementer", "org/oom")
+	assert.Greater(t, offered(again), 4*gib, "after an OOM kill the ceiling rises past the default")
+	finish(again, 1*gib, success("done"))
+
+	// A profile's own limits.memory is its ceiling, whatever the history.
+	_, _, err = w.s.Profiles().ApplyProfile(ctx, "", "name: capped\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway}\nlimits: {memory: 3Gi}\n")
+	require.NoError(t, err)
+	finish(place("capped", "org/big"), 6*gib, success("done"))
+	assert.Equal(t, 3*gib, offered(place("capped", "org/big")), "the profile's own limit")
+}
+
+// ceilingWorld is two sized nodes and helpers to place, offer and finish Dispatches of a profile on a repository.
+type ceilingWorld struct {
+	*world
+	t *testing.T
+}
+
+func (w ceilingWorld) offered(nodeID, id string) int64 {
+	w.t.Helper()
+
+	p, err := w.s.NodePending(w.t.Context(), nodeID)
+	require.NoError(w.t, err)
+	for _, o := range p.Offers {
+		if o.DispatchID == id {
+			return o.MemoryLimit
+		}
+	}
+	w.t.Fatalf("no offer of %s on %s", id, nodeID)
+
+	return 0
+}
+
+// place creates a Task of the profile on the repository and schedules; it returns the Dispatch created, "" for none.
+func (w ceilingWorld) place(profile, repo string) string {
+	w.t.Helper()
+
+	run, err := w.s.CreateRun(w.t.Context(), NewRun{Objective: repo, Repo: repo, CreatedBy: "owner"})
+	require.NoError(w.t, err)
+	_, err = w.s.CreateTasks(w.t.Context(), run.ID, []NewTask{{Ref: "t", Profile: profile, Spec: "work"}})
+	require.NoError(w.t, err)
+	created := w.schedule().Created
+	require.LessOrEqual(w.t, len(created), 1)
+	if len(created) == 0 {
+		return ""
+	}
+
+	return created[0]
+}
+
+func (w ceilingWorld) nodeOf(id string) string {
+	w.t.Helper()
+
+	row, err := store.New(w.db).GetDispatch(w.t.Context(), id)
+	require.NoError(w.t, err)
+
+	return row.NodeID
+}
+
+func (w ceilingWorld) finish(id string, peak int64, o Outcome, nodes ...Node) {
+	w.t.Helper()
+
+	call := w.begin(id)
+	w.advance(10 * time.Second)
+	w.aliveAll(nodes...)
+	cpu := int64(1_000_000)
+	call.Used = &WorkerUsage{MemoryPeakBytes: &peak, CPUUsec: &cpu}
+	require.NoError(w.t, w.world.finish(call, o))
+}
+
+func oomKilled() Outcome {
+	return Outcome{
+		Class:  FailureWorkerError,
+		Result: Result{Summary: "killed", Exit: Exit{Kind: "signal", Signal: "SIGKILL", Reason: "oom_killed"}},
+	}
+}
+
+// Scenario (review of #2703): a series with a long history learns a ceiling above the node's default; one worker of it
+// is OOM-killed at that ceiling, its sampled working set a little under it. One bumped sample among 25 moves neither
+// its p60 nor its p95, yet the next worker must not get the ceiling the last one died at: VPA's OOM bump is taken
+// from the memory the container was killed at (model/container.go:205-231), and the next ceiling is at least it.
+func TestAnOOMKillRaisesTheNextCeilingOverAnEstablishedHistory(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	// 8 GiB node: the workers' slice is 7 GiB, the node's default ceiling 4 GiB.
+	n := w.sized("node_ceiling", 16, 8*gib)
+
+	for i := range 24 {
+		peak := 2 * gib
+		if i%6 == 5 {
+			peak = 4 * gib
+		}
+		w.finish(w.place("implementer", "org/app"), peak, success("done"), n)
+	}
+
+	wall := int64(math.Ceil(float64(4*gib) * 1.15))
+	died := w.place("implementer", "org/app")
+	require.Equal(t, wall, w.offered(n.ID, died), "the learned p95 ceiling, above the node's default")
+	w.finish(died, wall-300*mib, oomKilled(), n)
+
+	next := w.place("implementer", "org/app")
+	assert.Equal(t, int64(math.Ceil(float64(wall)*VPAOOMBumpUpRatio)), w.offered(n.ID, next),
+		"the next ceiling is the OOM bump of the ceiling the last worker was killed at")
+}
+
+// Scenario (review of #2703): a bimodal series (mostly 1 GiB, at times 9 GiB) has a learned ceiling over the small
+// node's slice. While the big node is full it waits rather than run on the small node at a ceiling under its high
+// mark, and goes to the big node once it has room.
+func TestAWorkerWaitsForASliceThatHoldsItsLearnedCeiling(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 8*gib)
+
+	for i := range 14 {
+		peak := 1 * gib
+		if i%4 == 3 {
+			peak = 9 * gib
+		}
+		w.finish(w.place("implementer", "org/bimodal"), peak, success("done"), big, small)
+	}
+	hogCall := w.hog(big)
+
+	assert.Empty(t, w.place("implementer", "org/bimodal"),
+		"its p95 ceiling is over the small node's slice and the big node is full: the Task waits")
+
+	w.advance(10 * time.Second)
+	w.aliveAll(big, small)
+	require.NoError(t, w.world.finish(hogCall, success("done")))
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, big.ID, w.nodeOf(created[0]))
+	assert.GreaterOrEqual(t, w.effective(big.ID, created[0], 23*gib), int64(math.Ceil(float64(9*gib)*1.15)),
+		"its ceiling holds its high mark")
+}
+
+// Scenario (review of #2703): a series whose learned ceiling fits the small node runs there; once a worker of it is
+// OOM-killed at that ceiling, the bumped ceiling is over the small node's slice, so the next one waits for the big
+// node rather than go back to the same wall.
+func TestAfterAnOOMKillTheNextWorkerWaitsForASliceThatHoldsTheBump(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 8*gib)
+	hogCall := w.hog(big)
+
+	for i := range 10 {
+		peak := 2 * gib
+		if i == 9 {
+			peak = 5*gib + 512*mib
+		}
+		w.finish(w.place("implementer", "org/app"), peak, success("done"), big, small)
+	}
+
+	wall := int64(math.Ceil(float64(5*gib+512*mib) * 1.15))
+	before := w.place("implementer", "org/app")
+	require.Equal(t, small.ID, w.nodeOf(before), "placed by its typical use on the node with room")
+	require.Equal(t, wall, w.offered(small.ID, before), "its learned ceiling fits the small node's 7 GiB slice")
+	w.finish(before, wall-300*mib, oomKilled(), big, small)
+
+	assert.Empty(t, w.place("implementer", "org/app"),
+		"the bumped ceiling is over the small node's slice and the big node is full: the Task waits")
+
+	w.advance(10 * time.Second)
+	w.aliveAll(big, small)
+	require.NoError(t, w.world.finish(hogCall, success("done")))
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, big.ID, w.nodeOf(created[0]))
+	assert.GreaterOrEqual(t, w.effective(big.ID, created[0], 23*gib), int64(math.Ceil(float64(wall)*VPAOOMBumpUpRatio)),
+		"its ceiling holds the bump")
+}
+
+// hog fills the node with one running Dispatch that asks for 22 GiB.
+func (w ceilingWorld) hog(n Node) NodeCall {
+	w.t.Helper()
+
+	_, _, err := w.s.Profiles().ApplyProfile(w.t.Context(), "", "name: hog\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway}\nrequests: {cpu: 1, memory: 22Gi}\n")
+	require.NoError(w.t, err)
+	id := w.place("hog", "org/hog")
+	require.Equal(w.t, n.ID, w.nodeOf(id))
+
+	return w.begin(id)
+}
+
+// effective is the ceiling a Dispatch's worker runs under on a node of the slice: its offer, else the node's default.
+func (w ceilingWorld) effective(nodeID, id string, slice int64) int64 {
+	w.t.Helper()
+
+	if c := w.offered(nodeID, id); c > 0 {
+		return c
+	}
+
+	return nodeproto.DefaultScopeMemory(slice)
+}
+
+// Scenario (review of #2703): the same bimodal series, its learned ceiling over the small node's slice, while the big
+// node is drained. The drained node takes no work, so the slice the Task asks for is the largest of the nodes that may
+// run it: it runs on the small node at once rather than wait for a node the owner took out of service.
+func TestADrainedLargeNodeDoesNotStrandAWorkerItsCeilingAskedFor(t *testing.T) {
+	t.Parallel()
+
+	w := ceilingWorld{world: newScoreWorld(t), t: t}
+	big := w.sized("node_big", 16, 24*gib)
+	small := w.sized("node_small", 16, 8*gib)
+
+	for i := range 14 {
+		peak := 1 * gib
+		if i%4 == 3 {
+			peak = 9 * gib
+		}
+		w.finish(w.place("implementer", "org/bimodal"), peak, success("done"), big, small)
+	}
+	require.NoError(t, w.s.DrainNode(t.Context(), big.ID))
+
+	id := w.place("implementer", "org/bimodal")
+	require.NotEmpty(t, id, "the small node is the only one that may run it: the Task does not wait")
+	assert.Equal(t, small.ID, w.nodeOf(id))
+}
+
+// Scenario (review of #2703): the same bimodal series, its learned ceiling over the small node's slice, while the big
+// node cannot run this Task for a reason of its own or of the Task: the big node is named-only, the Task names the
+// small node, the big node lacks a tool the Run uses, lacks Task branch settings the Task asks for, or has no worktree
+// root. Only the small node may run the Task, so its slice is the most room there is: the Task runs there at once.
+func TestTheSliceATaskAsksForIsOfTheNodesThatMayRunIt(t *testing.T) {
+	t.Parallel()
+
+	for _, scenario := range []struct {
+		name  string
+		setup func(w ceilingWorld, big, small Node) (NewRun, NewTask)
+	}{
+		{name: "big node named-only", setup: func(w ceilingWorld, big, _ Node) (NewRun, NewTask) {
+			w.namedOnly(big, true)
+			return NewRun{}, NewTask{}
+		}},
+		{name: "Task names the small node", setup: func(_ ceilingWorld, _, small Node) (NewRun, NewTask) {
+			return NewRun{}, NewTask{Node: small.Name}
+		}},
+		{name: "big node lacks a tool the Run uses", setup: func(w ceilingWorld, _, small Node) (NewRun, NewTask) {
+			_, err := w.s.SaveServiceConnection(w.t.Context(),
+				Connection{Integration: "google", Label: "work", Secret: "vault:work"}, nil)
+			require.NoError(w.t, err)
+			require.NoError(w.t, w.s.NodeTools(w.t.Context(), small.ID, []NodeTool{{Name: "gws", Version: "1.0.0"}}))
+			return NewRun{Uses: []string{"google:work"}}, NewTask{}
+		}},
+		{name: "big node lacks Task branch settings", setup: func(w ceilingWorld, big, small Node) (NewRun, NewTask) {
+			w.helloWith(big, 24*gib, "/srv/wt", false)
+			w.helloWith(small, 8*gib, "/srv/wt", true)
+			return NewRun{}, NewTask{StartFrom: "feature", PRBase: PRBaseRunBase}
+		}},
+		{name: "big node has no worktree root", setup: func(w ceilingWorld, big, _ Node) (NewRun, NewTask) {
+			w.helloWith(big, 24*gib, "", false)
+			return NewRun{}, NewTask{}
+		}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := ceilingWorld{world: newScoreWorld(t), t: t}
+			big := w.sized("node_big", 16, 24*gib)
+			small := w.sized("node_small", 16, 8*gib)
+			for i := range 14 {
+				peak := 1 * gib
+				if i%4 == 3 {
+					peak = 9 * gib
+				}
+				w.finish(w.place("implementer", "org/bimodal"), peak, success("done"), big, small)
+			}
+
+			run, task := scenario.setup(w, big, small)
+			run.Objective, run.Repo, run.CreatedBy = "bimodal", "org/bimodal", "owner"
+			task.Ref, task.Profile, task.Spec = "t", "implementer", "work"
+			made, err := w.s.CreateRun(t.Context(), run)
+			require.NoError(t, err)
+			_, err = w.s.CreateTasks(t.Context(), made.ID, []NewTask{task})
+			require.NoError(t, err)
+			w.aliveAll(big, small)
+
+			created := w.schedule().Created
+			require.Len(t, created, 1, "the small node is the only one that may run it: the Task does not wait")
+			assert.Equal(t, small.ID, w.nodeOf(created[0]))
+		})
+	}
+}
+
+// helloWith says the node's size again with its worktree root and whether it supports Task branch settings.
+func (w ceilingWorld) helloWith(n Node, memory int64, root string, branches bool) {
+	w.t.Helper()
+
+	require.NoError(w.t, w.s.NodeHello(w.t.Context(), n.ID, Hello{
+		WorktreeRoot: root, TaskBranches: branches, System: SystemInfo{CPUs: 16, MemoryBytes: memory},
+		Runtimes: []RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"}},
+	}))
 }

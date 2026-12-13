@@ -64,7 +64,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 	if err != nil {
 		return notFound(err, "run", task.RunID)
 	}
-	r = p.sized(r, run.RepoHost.String, or(task.PushRepo.String, run.Repo.String))
+	r = p.sized(r, hostOf(run, task))
 	until := p.gatewayCoolingUntil(r)
 
 	switch {
@@ -138,7 +138,7 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		ProfileVersionID: nullString(r.versionID), FallbackFor: nullString(r.fallbackFor),
 		FallbackUntil: sql.NullInt64{Int64: r.fallbackUntil, Valid: r.fallbackFor != ""},
 		Handoff:       boolInt(r.handoff), CpuMillis: r.req.cpuMillis, MemoryBytes: r.req.memoryBytes, Now: now,
-		RoleChain: chainSource, ChainEntry: chainEntry,
+		MemoryMaxBytes: nullPositive(p.memoryMax(node, r.learnedMax)), RoleChain: chainSource, ChainEntry: chainEntry,
 	}); err != nil {
 		return fmt.Errorf("inserting dispatch: %w", err)
 	}

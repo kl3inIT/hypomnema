@@ -226,27 +226,9 @@ type Limits struct {
 // test run) over 25 minutes of pids.current sampled every 2 s (Linux 5.15 has no pids.peak), and aioffice-serving's
 // at 114 and 58 (pids.peak). 4096 is six times the highest, and still stops a fork storm long before the slice fills:
 // the storm of 2026-12-10 made 9,324 processes of about 1.6 MB each, so 4096 of them is about 6.5 GB, under
-// DefaultScopeMemory of aioffice-serving's 15.6 GB slice, and the storm meets the pids wall, where forks fail with
+// nodeproto.DefaultScopeMemory of aioffice-serving's 15.6 GB slice, and the storm meets the pids wall, where forks fail with
 // EAGAIN and nothing is killed, before the memory one. The shim shares the scope and counts in it too.
 const DefaultTasksMax = 4096
-
-// scopeMemoryFloor is DefaultScopeMemory's least: OpenHands' default per agent container, --memory 4g
-// (config.py:465 at ba2d18e), above Coder's kubernetes template's default 2 GB (main.tf:59-75).
-const scopeMemoryFloor = 4 << 30
-
-// DefaultScopeMemory is a worker scope's MemoryMax when its profile sets no limits.memory, from the slice's MemoryMax
-// (issue #2576): half of it, so one worker never takes the whole slice from the others (on 2026-12-10 one worker's
-// storm did, and killed its own shim and every start beside it), but a big build still fits; at least
-// scopeMemoryFloor, and never more than the slice. A 15.6 GB slice (aioffice-serving) gives 7.8 GB, stc-hy-app's
-// 32.6 GB gives 16.3 GB, a 6 GB one 4 GiB. A slice without a ceiling (0) gives none. The share is inference: OpenHands
-// and Coder give a fixed value, which would fit neither a 6 GB node nor a 32 GB one.
-func DefaultScopeMemory(sliceMax int64) int64 {
-	if sliceMax <= 0 {
-		return 0
-	}
-
-	return max(sliceMax/2, min(scopeMemoryFloor, sliceMax))
-}
 
 // ScopeLimits are the limits a Dispatch's scope gets: the profile's own where it sets them, else the defaults, the
 // memory one from the slice's memory.max as the kernel has it now. Every way a scope is made (Scope, Adopt) takes
@@ -257,7 +239,7 @@ func (l Limit) ScopeLimits(own Limits) Limits {
 	}
 
 	if own.Memory <= 0 {
-		own.Memory = DefaultScopeMemory(cgroupValue(l.Slice, "memory.max"))
+		own.Memory = nodeproto.DefaultScopeMemory(cgroupValue(l.Slice, "memory.max"))
 	}
 
 	return own
