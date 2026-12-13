@@ -23,7 +23,7 @@ const dispatch = {
   id: "dsp_1",
   task_id: "tsk_1",
   node_id: "nod_1",
-  node_name: "node-a",
+  node_name: "aioffice-app",
   status: "running",
   epoch: 2,
   runtime: "claude",
@@ -73,7 +73,7 @@ const bot = {
 
 const node = {
   id: "nod_1",
-  name: "node-a",
+  name: "aioffice-app",
   status: "active",
   max_dispatches: 2,
   reserved: { cpu_millis: 0, memory_bytes: 0 },
@@ -97,7 +97,9 @@ const run = {
   updated_at: now,
 }
 
-async function fakeServer(page: Page, others: object[] = []) {
+// nodeName replaces the fixture's machine name, so a new screenshot shows a placeholder.
+async function fakeServer(page: Page, others: object[] = [], nodeName = node.name) {
+  const lost = { ...task, latest_dispatch: { ...dispatch, node_name: nodeName } }
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname.replace("/api/v1", "")
@@ -107,7 +109,7 @@ async function fakeServer(page: Page, others: object[] = []) {
     if (path === "/me") return json({ id: "tok_1", name: "web", kind: "owner" })
     if (path === "/bots") return json({ data: [bot] })
     if (path === "/chats") return json({ data: [chat] })
-    if (path === "/nodes") return json({ data: [node] })
+    if (path === "/nodes") return json({ data: [{ ...node, name: nodeName }] })
     if (path === "/chats/cht_1") return json(chat)
     if (path === "/chats/cht_1/messages") {
       return json({ data: [], next_after: 0, has_more: false })
@@ -116,8 +118,8 @@ async function fakeServer(page: Page, others: object[] = []) {
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
     }
     if (path === "/runs") return json({ data: [run] })
-    if (path === "/runs/run_1") return json({ ...run, tasks: [task, ...others] })
-    if (path === "/tasks") return json({ data: [task, ...others], runs: [run], after: 0 })
+    if (path === "/runs/run_1") return json({ ...run, tasks: [lost, ...others] })
+    if (path === "/tasks") return json({ data: [lost, ...others], runs: [run], after: 0 })
     if (path === "/dispatches/dsp_1/items") return json({ data: [], has_more: false })
 
     return json({ data: [] })
@@ -179,7 +181,7 @@ test("a lost worker's Bot keeps the count of its other Tasks that need the owner
     blocked_reason: "gate",
     latest_dispatch: undefined,
   })
-  await fakeServer(page, [blocked("tsk_2", 2), blocked("tsk_3", 3)])
+  await fakeServer(page, [blocked("tsk_2", 2), blocked("tsk_3", 3)], "node-a")
   await page.goto("/team")
   await expect(page.getByText("3 Tasks need you; 1 worker lost")).toBeVisible()
   await shot(page, "worker-lost-team-others")
