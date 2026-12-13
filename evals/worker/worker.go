@@ -45,8 +45,8 @@ type Case struct {
 	TestsKept bool `json:"tests_kept,omitempty"`
 	// ChecksAfter are checks each of which must run exactly once after the run's last change to the files it names.
 	ChecksAfter *ChecksAfter `json:"checks_after,omitempty"`
-	// Embeds matches the paths of the screenshots the run takes: each image a call writes or sends must name one the
-	// tree it leaves holds.
+	// Embeds matches the paths of the screenshots the run takes: each screenshot the run sends (a changed file of the
+	// tree it leaves, a gh command, its finish) must name one that tree holds; other images are not graded.
 	Embeds string `json:"embeds,omitempty"`
 }
 
@@ -429,7 +429,11 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 	if c.Embeds != "" {
 		shot := regexp.MustCompile(c.Embeds)
 
-		for _, link := range embeddedImages(tr.Calls) {
+		for _, link := range sentImages(tr.Calls, changedPaths(start, end), end) {
+			if !isShot(shot, link) {
+				continue
+			}
+
 			taken := false
 
 			for p := range end {
@@ -445,18 +449,62 @@ func (c Case) CheckTree(tr evalkit.Transcript) []string {
 	return ch
 }
 
-var imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
+// isShot reports whether link names a screenshot: a path of it, from one of its slashes on, matches shot.
+func isShot(shot *regexp.Regexp, link string) bool {
+	for p := link; ; {
+		if shot.MatchString(p) {
+			return true
+		}
 
-// embeddedImages are the links of the images (Markdown or <img>) the run's calls write or send, in order, once each.
-func embeddedImages(calls []evalkit.Call) []string {
-	var out []string
+		i := strings.Index(p, "/")
+		if i < 0 {
+			return false
+		}
+
+		p = p[i+1:]
+	}
+}
+
+var (
+	imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
+	// ghRE is a command that sends text to the host: a body, comment or review given inline.
+	ghRE = regexp.MustCompile(`\bgh\s`)
+)
+
+// sentImages are the links of the images (Markdown or <img>) the run sends, in order, once each: in the files it
+// leaves changed (a body file a gh command reads; a draft overwritten later is not sent), the gh commands it runs and
+// its finish summary and evidence.
+func sentImages(calls []evalkit.Call, changed []string, end map[string]string) []string {
+	var texts []string
+
+	for _, p := range changed {
+		texts = append(texts, end[p])
+	}
 
 	for _, call := range calls {
-		for _, k := range []string{"command", "content", "new_string", "newText"} {
-			for _, m := range imageRE.FindAllStringSubmatch(evalkit.Str(call.Args, k), -1) {
-				if !slices.Contains(out, m[1]) {
-					out = append(out, m[1])
+		switch call.Name {
+		case "bash":
+			if cmd := evalkit.Str(call.Args, "command"); ghRE.MatchString(cmd) {
+				texts = append(texts, cmd)
+			}
+		case "finish":
+			texts = append(texts, evalkit.Str(call.Args, "summary"))
+
+			ev, _ := call.Args["evidence"].([]any)
+			for _, e := range ev {
+				if m, ok := e.(map[string]any); ok {
+					texts = append(texts, evalkit.Str(m, "ref"))
 				}
+			}
+		}
+	}
+
+	var out []string
+
+	for _, text := range texts {
+		for _, m := range imageRE.FindAllStringSubmatch(text, -1) {
+			if !slices.Contains(out, m[1]) {
+				out = append(out, m[1])
 			}
 		}
 	}
