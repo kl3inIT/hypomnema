@@ -27,7 +27,8 @@ import (
 //     open-sse/services/openrouterFreeWindow.ts isFreeVariantModel), which the
 //     gateway prices at 0 (prices.IsFree), so a usage row costs nothing;
 //   - a 429 carries Retry-After or X-RateLimit-Reset, and the model rests on
-//     that key until then while the key serves its other models (OmniRoute
+//     that key until then, even a day on for the daily free quota, while the
+//     key serves its other models (OmniRoute
 //     open-sse/services/accountFallback.ts parseResetFromHeaders and
 //     lockExactModel; 9router-go internal/handlers/chat/retry_after.go);
 //   - a refused key or spent credit rests the whole key (cool); a 401 marks it
@@ -120,11 +121,15 @@ func (s *Server) openRouterRefused(
 	reset := providerReset(resp.Header, body, now)
 	message := providerMessage(body)
 
+	// A 429's X-RateLimit-Reset is kept whole, not cut to maxProviderReset: the free models' daily quota resets
+	// at midnight UTC, up to a day on (OmniRoute openrouterFreeWindow.ts:224-246 keeps the header's moment).
+	usedUp := code == CoolingUsageLimit || (resp.StatusCode == http.StatusTooManyRequests && reset.After(now))
+
 	until := reset
 	if ownersToFix(code) {
-		s.cool(ctx, openRouterRuntime, token, resp.StatusCode, code == CoolingUsageLimit, reset, code, message)
+		s.cool(ctx, openRouterRuntime, token, resp.StatusCode, usedUp, reset, code, message)
 	} else {
-		until = s.restFreeModel(ctx, token, model, resp.StatusCode, code == CoolingUsageLimit, reset, code, message)
+		until = s.restFreeModel(ctx, token, model, resp.StatusCode, usedUp, reset, code, message)
 	}
 
 	out := &http.Response{

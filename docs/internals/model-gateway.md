@@ -38,8 +38,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **OpenRouter's chat models are served beside its decision models** (issue #2679). `openrouter_adapter.go` passes a
   chat body to OpenRouter's `/api/v1/chat/completions` with the account's Bearer key, as 9router-go and OmniRoute do,
   and a variant ending `:free` costs 0 (`prices.IsFree`). A 429 rests that model on the key until `X-RateLimit-Reset`
-  (or `Retry-After`), the key still serving its other models, as OmniRoute locks the exact model on a connection; a
-  refused key or spent credit rests the key, and a 401 marks it refused. The key's free models' daily requests
+  (or `Retry-After`), kept whole rather than cut to two hours since the free daily quota resets up to a day on, the key
+  still serving its other models, as OmniRoute locks the exact model on a connection; a refused key or spent credit
+  rests the key, and a 401 marks it refused. The key's free models' daily requests
   (`free_model_daily_requests` of `GET /api/v1/key`) are the account's **day** window, resetting at midnight UTC.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
