@@ -656,3 +656,41 @@ func TestOutsideReviewStartsAndSchedulesWithoutReviewOfWhileHandMadeReviewNeedsI
 	assert.Equal(t, head, verdicts[0].HeadSha)
 	assert.Equal(t, row.ID, verdicts[0].TaskID)
 }
+
+// Scenario (issue #2603): a Task created without kind defaults to narrow, and a follow-up (fix round) keeps its
+// author's kind rather than reverting to the default.
+func TestOmittedKindDefaultsToNarrowAndFollowUpKeepsAuthorsKind(t *testing.T) {
+	t.Parallel()
+
+	t.Run("omitted kind defaults to narrow and follow-up keeps it", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("", "Fix the located bug.")
+		assert.Equal(t, "narrow", author.Kind)
+
+		w.verdict(firstHead, fixFinding)
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1)
+		assert.Equal(t, "narrow", fixes[0].Kind)
+	})
+
+	t.Run("broad author follow-up keeps broad", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("broad", "Design and implement the cross-layer refactor.")
+		assert.Equal(t, "broad", author.Kind)
+
+		w.verdict(firstHead, fixFinding)
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1)
+		assert.Equal(t, "broad", fixes[0].Kind)
+	})
+}
