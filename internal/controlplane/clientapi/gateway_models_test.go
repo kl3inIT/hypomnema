@@ -182,3 +182,65 @@ func TestTheOwnerSetsAModelsPriceAndMarksAProviderFree(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, unknown.StatusCode())
 }
+
+// Scenario (issue #2684): an OpenRouter provider serves free models only until the owner turns the option off, and
+// its list is made again at once; a coordinator cannot change it, and a provider of another kind has no such option.
+func TestTheOwnerTurnsOffAnOpenRouterProvidersFreeModelsOnly(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	updated := &runtimeUpdates{}
+	w.srv.WithProviderModels(updated)
+
+	_, err := w.svc.Profiles().ApplyProvider(ctx, "", "name: openrouter\nkind: openrouter\nmodels: [vendor/a:free]\n")
+	require.NoError(t, err)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	coord, _ := w.token("pi", bearertoken.Coordinator)
+
+	listed := func() map[string]*bool {
+		t.Helper()
+
+		providers, err := owner.ListProvidersWithResponse(ctx)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, providers.StatusCode(), string(providers.Body))
+
+		out := map[string]*bool{}
+		for _, p := range providers.JSON200.Data {
+			out[p.Name] = p.FreeModelsOnly
+		}
+
+		return out
+	}
+
+	before := listed()
+	require.NotNil(t, before["openrouter"])
+	assert.True(t, *before["openrouter"], "on by default")
+	assert.Nil(t, before["claude-subscription"], "no such option on another kind")
+
+	refused, err := coord.SetProviderFreeModelsOnlyWithResponse(ctx, "openrouter",
+		openapi.ProviderFreeModelsOnly{FreeModelsOnly: false})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	off, err := owner.SetProviderFreeModelsOnlyWithResponse(ctx, "openrouter",
+		openapi.ProviderFreeModelsOnly{FreeModelsOnly: false})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, off.StatusCode(), string(off.Body))
+	require.NotNil(t, off.JSON200.FreeModelsOnly, string(off.Body))
+	assert.False(t, *off.JSON200.FreeModelsOnly)
+	assert.Equal(t, []string{"openrouter"}, updated.runtimes)
+
+	other, err := owner.SetProviderFreeModelsOnlyWithResponse(ctx, "claude-subscription",
+		openapi.ProviderFreeModelsOnly{FreeModelsOnly: true})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, other.StatusCode(), string(other.Body))
+}
+
+// runtimeUpdates records the runtimes whose providers were brought up to date.
+type runtimeUpdates struct{ runtimes []string }
+
+func (u *runtimeUpdates) UpdateRuntime(_ context.Context, runtime string) {
+	u.runtimes = append(u.runtimes, runtime)
+}

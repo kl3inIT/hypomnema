@@ -10,6 +10,15 @@ import (
 	"database/sql"
 )
 
+const allowPaidModels = `-- name: AllowPaidModels :exec
+INSERT INTO paid_model_providers (provider) VALUES (?1) ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) AllowPaidModels(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, allowPaidModels, provider)
+	return err
+}
+
 const botsNamingWorker = `-- name: BotsNamingWorker :many
 SELECT name FROM bots WHERE workers IS NOT NULL AND ',' || workers || ',' LIKE '%,' || ?1 || ',%' ORDER BY name
 `
@@ -164,6 +173,15 @@ func (q *Queries) DeleteProvider(ctx context.Context, name string) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const forbidPaidModels = `-- name: ForbidPaidModels :exec
+DELETE FROM paid_model_providers WHERE provider = ?1
+`
+
+func (q *Queries) ForbidPaidModels(ctx context.Context, provider string) error {
+	_, err := q.db.ExecContext(ctx, forbidPaidModels, provider)
+	return err
 }
 
 const getProfile = `-- name: GetProfile :one
@@ -499,6 +517,33 @@ func (q *Queries) ListModels(ctx context.Context) ([]ListModelsRow, error) {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPaidModelProviders = `-- name: ListPaidModelProviders :many
+SELECT provider FROM paid_model_providers ORDER BY provider
+`
+
+func (q *Queries) ListPaidModelProviders(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPaidModelProviders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var provider string
+		if err := rows.Scan(&provider); err != nil {
+			return nil, err
+		}
+		items = append(items, provider)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -180,6 +180,7 @@ func initGateway(
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions, free)).
 		WithServedName(servedNames).WithServedEfforts(gatewayServedEfforts(subscriptions, free)).
 		WithServedFree(gatewayServedFree(subscriptions)).
+		WithOpenRouterFree(gatewayOpenRouterFree(subscriptions)).
 		WithAntigravityMode(svc.AntigravityModeOf).
 		WithModelServed(gatewayModelServed(svc, logger))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
@@ -688,7 +689,8 @@ type clientAPIDeps struct {
 func registerClientAPI(ctx context.Context, mux *http.ServeMux, d clientAPIDeps) error {
 	api := clientapi.New(d.svc, d.logger, ctx.Done()).WithCoordinator(d.sup).
 		WithRunCoordinator(d.cfg.CoordinatorToken).
-		WithAccounts(d.gw.subscriptions).WithGatewayModels(d.gw.gateway).WithGatewayKeys(d.gw.gateway).
+		WithAccounts(d.gw.subscriptions).WithProviderModels(d.gw.vendor).WithGatewayModels(d.gw.gateway).
+		WithGatewayKeys(d.gw.gateway).
 		WithGatewayUsage(d.gw.gateway).
 		WithGatewayBreakers(d.gatewayServer).
 		WithCompatibleProviders(d.gw.gateway).

@@ -37,11 +37,19 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
     Anthropic-compatible providers.
 - **OpenRouter's chat models are served beside its decision models** (issue #2679). `openrouter_adapter.go` passes a
   chat body to OpenRouter's `/api/v1/chat/completions` with the account's Bearer key, as 9router-go and OmniRoute do,
-  and a variant ending `:free` costs 0 (`prices.IsFree`). A 429 rests that model on the key until `X-RateLimit-Reset`
+  and a model OpenRouter's catalog says is free costs 0. A 429 rests that model on the key until `X-RateLimit-Reset`
   (or `Retry-After`), kept whole rather than cut to two hours since the free daily quota resets up to a day on, the key
   still serving its other models, as OmniRoute locks the exact model on a connection; a refused key or spent credit
   rests the key, and a 401 marks it refused. The key's free models' daily requests
   (`free_model_daily_requests` of `GET /api/v1/key`) are the account's **day** window, resetting at midnight UTC.
+- **An OpenRouter provider serves free models only, by default** (issue #2684). One check says a catalog row is
+  free (`prices.CatalogFree`, OmniRoute's `payloadFreeEvidence.ts` order): an explicit `isFree`/`is_free`/`free` flag
+  wins both ways, else a `:free` id, else a zero `prompt` and `completion` price with no positive price elsewhere in
+  `pricing`. While the provider's option is on (it is unless listed in `paid_model_providers`), the hourly update
+  makes its list only the free models, paid ones going even when a profile uses one (`ReplaceProviderModels`), and
+  the gateway refuses any other model of it before OpenRouter is asked (`upstreamFor`, `model_not_served`), a model
+  the catalog does not name too. The option is the "Free models only" switch on the provider's page, or
+  `PUT /providers/{name}/free-models-only`, which makes the list again at once.
 - **Sticky fallback and circuit breaking.** When a target hits rate limits, transient transport failures, or quota
   exhaustion, `cooling.go`, `modelbreaker.go`, and `fallback_sticky.go` cool the failing account/target and fall back to
   the next eligible target while preserving sticky routing for healthy streams. A Bot chat is pinned to its fallback
@@ -152,9 +160,9 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   fixed when it is recorded (no repricing of old rows), at the first of: the model's own price (`price:` in a gateway
   model's YAML, dollars per million tokens, `0` included; a cache price left out is the input's); `0` when the
   target's provider is marked free (the `free_providers` table, kept apart from its YAML, shown as `Provider.free` in
-  the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for a model whose
-  name says it is free (`opencode-free/…`, or
-  ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
+  the API) or is OpenCode Free; the book's price for the public name, then the upstream model; `0` for an OpenRouter
+  model its catalog says is free (`prices.CatalogFree`), or, where no catalog says, a model whose name says it is
+  free (`opencode-free/…`, or ending `-free` or `:free`, `prices.IsFree`); else it stays unpriced. The model's settings show the price with its
   `source` (`set`, `free_provider`, `models_dev`, `free_model`). Only a model of the gateway's table can set a price;
   a subscription's or a compatible provider's `<provider>/<model>` name takes its provider's mark instead. Search,
   audio and Qoder stay unpriced (per-request units, #304). From the owner's terminal:

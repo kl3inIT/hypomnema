@@ -6762,7 +6762,7 @@ type GatewayModelPrice struct {
 	Input      float64  `json:"input"`
 	Output     float64  `json:"output"`
 
-	// Source Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+	// Source Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (OpenRouter's catalog says so, else an opencode-free/ name, or one ending -free or :free).
 	Source GatewayModelPriceSource `json:"source"`
 }
 
@@ -6774,7 +6774,7 @@ type GatewayModelPriceSettings struct {
 	Output     float64  `json:"output"`
 }
 
-// GatewayModelPriceSource Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (an opencode-free/ name, or one ending -free or :free).
+// GatewayModelPriceSource Where a model's price comes from, in the order tried (issue #2405): set on the model; free_provider, 0 for a provider marked free or OpenCode Free; models_dev, the price book; free_model, 0 for a model whose name says it is free (OpenRouter's catalog says so, else an opencode-free/ name, or one ending -free or :free).
 type GatewayModelPriceSource string
 
 // GatewayModelReasoning defines model for GatewayModelReasoning.
@@ -9573,6 +9573,9 @@ type Provider struct {
 	// Free The owner marked the provider free (issue #2405), such as a self-hosted endpoint: the gateway counts every model it serves at 0, unless the model sets its own price.
 	Free bool `json:"free"`
 
+	// FreeModelsOnly An OpenRouter provider lists and serves only the models OpenRouter's catalog says are free (issue #2684): on unless the owner turned it off. Absent for a provider of another kind.
+	FreeModelsOnly *bool `json:"free_models_only,omitempty"`
+
 	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
 	HiddenModels []string     `json:"hidden_models"`
 	Kind         ProviderKind `json:"kind"`
@@ -9591,6 +9594,11 @@ type ProviderKind string
 // ProviderFree defines model for ProviderFree.
 type ProviderFree struct {
 	Free bool `json:"free"`
+}
+
+// ProviderFreeModelsOnly defines model for ProviderFreeModelsOnly.
+type ProviderFreeModelsOnly struct {
+	FreeModelsOnly bool `json:"free_models_only"`
 }
 
 // ProviderList defines model for ProviderList.
@@ -14145,6 +14153,9 @@ type ApplyProviderJSONRequestBody = Source
 // SetProviderFreeJSONRequestBody defines body for SetProviderFree for application/json ContentType.
 type SetProviderFreeJSONRequestBody = ProviderFree
 
+// SetProviderFreeModelsOnlyJSONRequestBody defines body for SetProviderFreeModelsOnly for application/json ContentType.
+type SetProviderFreeModelsOnlyJSONRequestBody = ProviderFreeModelsOnly
+
 // PutPushSubscriptionJSONRequestBody defines body for PutPushSubscription for application/json ContentType.
 type PutPushSubscriptionJSONRequestBody = NewPushSubscription
 
@@ -17796,6 +17807,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
 	SetProviderFree(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetProviderFreeModelsOnlyWithBody Turn an OpenRouter provider's "free models only" option on or off; only the owner
+	//
+	// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+	SetProviderFreeModelsOnlyWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetProviderFreeModelsOnly Turn an OpenRouter provider's "free models only" option on or off; only the owner
+	//
+	// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+	SetProviderFreeModelsOnly(ctx context.Context, name Name, body SetProviderFreeModelsOnlyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	//
@@ -26348,6 +26377,44 @@ func (c *Client) SetProviderFreeWithBody(ctx context.Context, name Name, content
 // Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
 func (c *Client) SetProviderFree(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetProviderFreeRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetProviderFreeModelsOnlyWithBody Turn an OpenRouter provider's "free models only" option on or off; only the owner
+//
+// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+func (c *Client) SetProviderFreeModelsOnlyWithBody(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetProviderFreeModelsOnlyRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetProviderFreeModelsOnly Turn an OpenRouter provider's "free models only" option on or off; only the owner
+//
+// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+func (c *Client) SetProviderFreeModelsOnly(ctx context.Context, name Name, body SetProviderFreeModelsOnlyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetProviderFreeModelsOnlyRequest(c.Server, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -42615,6 +42682,53 @@ func NewSetProviderFreeRequestWithBody(server string, name Name, contentType str
 	return req, nil
 }
 
+// NewSetProviderFreeModelsOnlyRequest calls the generic SetProviderFreeModelsOnly builder with application/json body
+func NewSetProviderFreeModelsOnlyRequest(server string, name Name, body SetProviderFreeModelsOnlyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetProviderFreeModelsOnlyRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewSetProviderFreeModelsOnlyRequestWithBody constructs an http.Request for the SetProviderFreeModelsOnly method, with any body, and a specified content type
+func NewSetProviderFreeModelsOnlyRequestWithBody(server string, name Name, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/free-models-only", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewShowProviderModelRequest constructs an http.Request for the ShowProviderModel method
 func NewShowProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
 	var err error
@@ -50718,6 +50832,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /providers/{name}/free (the `SetProviderFree` operationId).
 	SetProviderFreeWithResponse(ctx context.Context, name Name, body SetProviderFreeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeResponse, error)
+
+	// SetProviderFreeModelsOnlyWithBodyWithResponse Turn an OpenRouter provider's "free models only" option on or off; only the owner
+	//
+	// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+	SetProviderFreeModelsOnlyWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetProviderFreeModelsOnlyResponse, error)
+
+	// SetProviderFreeModelsOnlyWithResponse Turn an OpenRouter provider's "free models only" option on or off; only the owner
+	//
+	// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+	SetProviderFreeModelsOnlyWithResponse(ctx context.Context, name Name, body SetProviderFreeModelsOnlyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeModelsOnlyResponse, error)
 
 	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
 	//
@@ -66077,6 +66209,54 @@ func (r SetProviderFreeResponse) ContentType() string {
 	return ""
 }
 
+type SetProviderFreeModelsOnlyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetProviderFreeModelsOnlyResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetProviderFreeModelsOnlyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetProviderFreeModelsOnlyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetProviderFreeModelsOnlyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetProviderFreeModelsOnlyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetProviderFreeModelsOnlyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ShowProviderModelResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -77071,6 +77251,36 @@ func (c *ClientWithResponses) SetProviderFreeWithResponse(ctx context.Context, n
 		return nil, err
 	}
 	return ParseSetProviderFreeResponse(rsp)
+}
+
+// SetProviderFreeModelsOnlyWithBodyWithResponse Turn an OpenRouter provider's "free models only" option on or off; only the owner
+//
+// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+func (c *ClientWithResponses) SetProviderFreeModelsOnlyWithBodyWithResponse(ctx context.Context, name Name, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetProviderFreeModelsOnlyResponse, error) {
+	rsp, err := c.SetProviderFreeModelsOnlyWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetProviderFreeModelsOnlyResponse(rsp)
+}
+
+// SetProviderFreeModelsOnlyWithResponse Turn an OpenRouter provider's "free models only" option on or off; only the owner
+//
+// While it is on, as it is by default, the provider lists only the models OpenRouter's catalog says are free, and the gateway refuses a request for any other model of it before OpenRouter is asked (issue #2684). The option is kept apart from the provider's YAML. A provider of another kind is refused.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/free-models-only (the `SetProviderFreeModelsOnly` operationId).
+func (c *ClientWithResponses) SetProviderFreeModelsOnlyWithResponse(ctx context.Context, name Name, body SetProviderFreeModelsOnlyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetProviderFreeModelsOnlyResponse, error) {
+	rsp, err := c.SetProviderFreeModelsOnly(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetProviderFreeModelsOnlyResponse(rsp)
 }
 
 // ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
@@ -88770,6 +88980,39 @@ func ParseSetProviderFreeResponse(rsp *http.Response) (*SetProviderFreeResponse,
 	return response, nil
 }
 
+// ParseSetProviderFreeModelsOnlyResponse parses an HTTP response from a SetProviderFreeModelsOnlyWithResponse call
+func ParseSetProviderFreeModelsOnlyResponse(rsp *http.Response) (*SetProviderFreeModelsOnlyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetProviderFreeModelsOnlyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseShowProviderModelResponse parses an HTTP response from a ShowProviderModelWithResponse call
 func ParseShowProviderModelResponse(rsp *http.Response) (*ShowProviderModelResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -92964,6 +93207,9 @@ type ServerInterface interface {
 	// SetProviderFree Mark a provider free, or not; only the owner
 	// (PUT /providers/{name}/free)
 	SetProviderFree(w http.ResponseWriter, r *http.Request, name Name)
+	// SetProviderFreeModelsOnly Turn an OpenRouter provider's "free models only" option on or off; only the owner
+	// (PUT /providers/{name}/free-models-only)
+	SetProviderFreeModelsOnly(w http.ResponseWriter, r *http.Request, name Name)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
@@ -102540,6 +102786,32 @@ func (siw *ServerInterfaceWrapper) SetProviderFree(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// SetProviderFreeModelsOnly operation middleware
+func (siw *ServerInterfaceWrapper) SetProviderFreeModelsOnly(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetProviderFreeModelsOnly(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ShowProviderModel operation middleware
 func (siw *ServerInterfaceWrapper) ShowProviderModel(w http.ResponseWriter, r *http.Request) {
 
@@ -106132,6 +106404,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/providers/{name}/discover-models", wrapper.DiscoverProviderModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/free", wrapper.SetProviderFree)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/free-models-only", wrapper.SetProviderFreeModelsOnly)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
@@ -118141,6 +118414,46 @@ func (response SetProviderFreedefaultJSONResponse) VisitSetProviderFreeResponse(
 	return err
 }
 
+type SetProviderFreeModelsOnlyRequestObject struct {
+	Name Name `json:"name"`
+	Body *SetProviderFreeModelsOnlyJSONRequestBody
+}
+
+type SetProviderFreeModelsOnlyResponseObject interface {
+	VisitSetProviderFreeModelsOnlyResponse(w http.ResponseWriter) error
+}
+
+type SetProviderFreeModelsOnly200JSONResponse Provider
+
+func (response SetProviderFreeModelsOnly200JSONResponse) VisitSetProviderFreeModelsOnlyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetProviderFreeModelsOnlydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetProviderFreeModelsOnlydefaultJSONResponse) VisitSetProviderFreeModelsOnlyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ShowProviderModelRequestObject struct {
 	Name  Name   `json:"name"`
 	Model string `json:"model"`
@@ -123176,6 +123489,9 @@ type StrictServerInterface interface {
 	// SetProviderFree Mark a provider free, or not; only the owner
 	// (PUT /providers/{name}/free)
 	SetProviderFree(ctx context.Context, request SetProviderFreeRequestObject) (SetProviderFreeResponseObject, error)
+	// SetProviderFreeModelsOnly Turn an OpenRouter provider's "free models only" option on or off; only the owner
+	// (PUT /providers/{name}/free-models-only)
+	SetProviderFreeModelsOnly(ctx context.Context, request SetProviderFreeModelsOnlyRequestObject) (SetProviderFreeModelsOnlyResponseObject, error)
 	// ShowProviderModel Show a hidden model of a provider again; only the owner
 	// (DELETE /providers/{name}/hidden-models/{model})
 	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
@@ -132259,6 +132575,39 @@ func (sh *strictHandler) SetProviderFree(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetProviderFreeResponseObject); ok {
 		if err := validResponse.VisitSetProviderFreeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetProviderFreeModelsOnly operation middleware
+func (sh *strictHandler) SetProviderFreeModelsOnly(w http.ResponseWriter, r *http.Request, name Name) {
+	var request SetProviderFreeModelsOnlyRequestObject
+
+	request.Name = name
+
+	var body SetProviderFreeModelsOnlyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetProviderFreeModelsOnly(ctx, request.(SetProviderFreeModelsOnlyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetProviderFreeModelsOnly")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetProviderFreeModelsOnlyResponseObject); ok {
+		if err := validResponse.VisitSetProviderFreeModelsOnlyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

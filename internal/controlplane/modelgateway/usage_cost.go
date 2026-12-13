@@ -67,7 +67,8 @@ func (s *Service) priceWithKind(ctx context.Context, u *Usage, fallbackKind stri
 		}
 	}
 
-	p, _, ok := priceOf(s.ownPrice(ctx, u.Model), free, kind, u.Model, u.UpstreamModel)
+	p, _, ok := priceOf(s.ownPrice(ctx, u.Model), free, s.catalogFree(ctx, kind, u.UpstreamModel), kind, u.Model,
+		u.UpstreamModel)
 	if !ok {
 		return
 	}

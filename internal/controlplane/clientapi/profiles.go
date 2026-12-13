@@ -272,6 +272,29 @@ func (s *Server) SetProviderFree(ctx context.Context, req openapi.SetProviderFre
 	return openapi.SetProviderFree200JSONResponse(toProvider(p)), nil
 }
 
+// SetProviderFreeModelsOnly turns an OpenRouter provider's "free models only" option on or off; only the owner
+// (issue #2684). Its list is then made again from OpenRouter's catalog, as OmniRoute syncs a connection's models again
+// when the option changes (EditConnectionModal.tsx:871-872).
+func (s *Server) SetProviderFreeModelsOnly(ctx context.Context, req openapi.SetProviderFreeModelsOnlyRequestObject,
+) (openapi.SetProviderFreeModelsOnlyResponseObject, error) {
+	p, err := s.svc.Profiles().SetFreeModelsOnly(ctx, req.Name, req.Body.FreeModelsOnly)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.providerModels != nil {
+		if runtime, ok := profilestore.SubscriptionRuntime(p.Kind); ok {
+			s.providerModels.UpdateRuntime(ctx, runtime)
+
+			if p, err = s.svc.Profiles().GetProvider(ctx, req.Name); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return openapi.SetProviderFreeModelsOnly200JSONResponse(toProvider(p)), nil
+}
+
 // DeleteProvider removes a provider and its models; only the owner (policy.go, issue #610).
 func (s *Server) DeleteProvider(ctx context.Context, req openapi.DeleteProviderRequestObject,
 ) (openapi.DeleteProviderResponseObject, error) {
@@ -348,6 +371,10 @@ func toProvider(p profilestore.Provider) openapi.Provider {
 	out := openapi.Provider{
 		Name: p.Name, Kind: openapi.ProviderKind(p.Kind), BaseUrl: ptr(p.BaseURL), ApiKeyRef: ptr(p.APIKeyRef),
 		Models: p.Models, HiddenModels: p.HiddenModels, Free: p.Free, Source: p.Source, UpdatedAt: p.UpdatedAt,
+	}
+	if p.Kind == profilestore.ProviderOpenRouter {
+		freeOnly := p.FreeModelsOnly
+		out.FreeModelsOnly = &freeOnly
 	}
 	if p.APIType != "" {
 		t := openapi.ProviderApiType(p.APIType)

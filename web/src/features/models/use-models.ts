@@ -46,6 +46,7 @@ import {
   setGatewayAntigravityMode,
   setGatewayEgressProvider,
   setProviderFree,
+  setProviderFreeModelsOnly,
   showProviderModel,
   testAccountEgress,
   validateProvider,
@@ -111,6 +112,27 @@ export function useSetProviderFree(provider: string) {
     mutationFn: async (free: boolean) =>
       (await setProviderFree({ path: { name: provider }, body: { free }, throwOnError: true }))
         .data,
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(listProvidersQueryKey(), listGatewayModelsQueryKey()),
+      }),
+  })
+}
+
+// useSetProviderFreeModelsOnly turns an OpenRouter provider's "free models only" option on or off (issue #2684), then
+// reads the providers and the gateway's models again: the provider's list is made again from OpenRouter's catalog.
+export function useSetProviderFreeModelsOnly(provider: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (on: boolean) =>
+      (
+        await setProviderFreeModelsOnly({
+          path: { name: provider },
+          body: { free_models_only: on },
+          throwOnError: true,
+        })
+      ).data,
     onSettled: () =>
       queryClient.invalidateQueries({
         predicate: callsOf(listProvidersQueryKey(), listGatewayModelsQueryKey()),

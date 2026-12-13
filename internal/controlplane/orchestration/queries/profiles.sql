@@ -130,6 +130,15 @@ DELETE FROM free_providers WHERE provider = @provider;
 -- name: ListFreeProviders :many
 SELECT provider FROM free_providers ORDER BY provider;
 
+-- name: AllowPaidModels :exec
+INSERT INTO paid_model_providers (provider) VALUES (@provider) ON CONFLICT DO NOTHING;
+
+-- name: ForbidPaidModels :exec
+DELETE FROM paid_model_providers WHERE provider = @provider;
+
+-- name: ListPaidModelProviders :many
+SELECT provider FROM paid_model_providers ORDER BY provider;
+
 -- name: HasSeededDefaultProfile :one
 SELECT EXISTS(SELECT 1 FROM seeded_default_profiles WHERE name = @name) AS seeded;
 

@@ -382,6 +382,12 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 		// the Bot's fallback, is tried.
 		return upstream{}, nil, fmt.Errorf("%w: %s is not among OpenCode's free models now", ErrModelNotServed,
 			t.UpstreamModel)
+	case p.Kind == openRouterKind && p.FreeModelsOnly && !s.servesFree(ctx, t.UpstreamModel):
+		// Refused before OpenRouter is asked, as OmniRoute admits only a free-only connection's free models
+		// (src/lib/db/models/freeOnlyAdmission.ts:62-76); a model the catalog does not name is refused too. As a
+		// model no account's list has, the next target, or the Bot's fallback, is tried.
+		return upstream{}, nil, fmt.Errorf("%w: %s is not free on OpenRouter, and provider %s serves free models only",
+			ErrModelNotServed, t.UpstreamModel, p.Name)
 	case !adapter.declared():
 		// A built-in provider has its address in its adapter and its
 		// credentials in the accounts logged in on the control plane.
@@ -401,6 +407,13 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 		Provider: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, Model: t.UpstreamModel, APIKey: key,
 		APIType: p.APIType, CustomHeaders: p.CustomHeaders,
 	}, adapter, nil
+}
+
+// servesFree says OpenRouter's catalog names an OpenRouter model free (issue #2684).
+func (s *Service) servesFree(ctx context.Context, model string) bool {
+	free := s.catalogFree(ctx, openRouterKind, model)
+
+	return free != nil && *free
 }
 
 // chatCompletions answers POST /v1/chat/completions.

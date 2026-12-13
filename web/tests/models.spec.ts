@@ -2229,6 +2229,65 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario (issue #2684): an OpenRouter provider serves free models only by default: its page shows the option on,
+// beside the account, and lists only the free models. The owner turns it off; the provider's list is made again
+// from OpenRouter's whole catalog, the paid model among them, and on again.
+for (const theme of ["light", "dark"] as const) {
+  test(`the owner turns off an OpenRouter provider's free models only in ${theme}`, async ({
+    page,
+  }) => {
+    const key: Account = {
+      id: "acc_router",
+      runtime: "openrouter",
+      label: "main",
+      status: "active",
+      position: 1,
+      created_at: added,
+      sign_in: "active",
+    }
+    const calls = await fakeServer(page, [key])
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    const free = ["meta/muse-ember-1.1:free"]
+    let freeOnly = true
+    const router = () =>
+      provider("openrouter", "openrouter", freeOnly ? free : [...free, "vendor/paid-model"], {
+        free_models_only: freeOnly,
+      })
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: { data: [...providers.filter((p) => p.name !== "openrouter"), router()] },
+      }),
+    )
+    await page.route("**/api/v1/providers/openrouter/free-models-only", (route) => {
+      const body = route.request().postDataJSON() as { free_models_only: boolean }
+      calls.push(`PUT /providers/openrouter/free-models-only ${JSON.stringify(body)}`)
+      freeOnly = body.free_models_only
+
+      return route.fulfill({ json: router() })
+    })
+    await page.route("**/api/v1/gateway/models", (route) => route.fulfill({ json: { data: [] } }))
+    await page.goto("/settings/models/openrouter")
+
+    const option = page.getByRole("switch", { name: "Free models only" })
+    await expect(option).toBeChecked()
+    await expect(page.getByLabel("Model meta/muse-ember-1.1:free")).toBeVisible()
+    await expect(page.getByLabel("Model vendor/paid-model")).toHaveCount(0)
+    expect(await fits(page)).toBe(true)
+    await shot(page, `provider-openrouter-free-only-on-${theme}`)
+
+    await option.click()
+    await expect(option).not.toBeChecked()
+    expect(calls).toContain('PUT /providers/openrouter/free-models-only {"free_models_only":false}')
+    await expect(page.getByLabel("Model vendor/paid-model")).toBeVisible()
+    expect(await fits(page)).toBe(true)
+    await shot(page, `provider-openrouter-free-only-off-${theme}`)
+
+    await option.click()
+    await expect(option).toBeChecked()
+    await expect(page.getByLabel("Model vendor/paid-model")).toHaveCount(0)
+  })
+}
+
 // Scenario (issue #1736): Qoder is a provider whose account is a Personal Access Token. Its card lists the account's
 // own models and the account's credits, used and when they end; adding one asks for a Personal Access Token (pt-…),
 // says the models are picked by hand, and sends it as an account of runtime qoder.

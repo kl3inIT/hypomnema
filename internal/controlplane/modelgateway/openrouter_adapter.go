@@ -22,10 +22,11 @@ import (
 //     openrouter chat; OmniRoute
 //     open-sse/config/providers/registry/openrouter/index.ts), so the client's
 //     body passes on with the model's upstream name;
-//   - its free variants end ":free" and have a daily request cap of their own
-//     (openrouter.ai/docs/api-reference/limits; OmniRoute
-//     open-sse/services/openrouterFreeWindow.ts isFreeVariantModel), which the
-//     gateway prices at 0 (prices.IsFree), so a usage row costs nothing;
+//   - its free models have a daily request cap of their own
+//     (openrouter.ai/docs/api-reference/limits); the gateway prices a model
+//     its catalog says is free at 0 (prices.CatalogFree), so a usage row
+//     costs nothing, and a provider serving free models only refuses the
+//     others before OpenRouter is asked (upstreamFor, issue #2684);
 //   - a 429 carries Retry-After or X-RateLimit-Reset, and the model rests on
 //     that key until then, even a day on for the daily free quota, while the
 //     key serves its other models (OmniRoute

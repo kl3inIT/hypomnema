@@ -124,6 +124,29 @@ func (s *Service) ServedFree(ctx context.Context, runtime, model string) bool {
 	return s.servedOf(ctx, runtime).free[model]
 }
 
+// ServedFreeKnown is ServedFree with whether the vendor's list has the model at all, so that a caller can tell a
+// model the list prices from one it does not name (OpenRouter's catalog, issue #2684).
+func (s *Service) ServedFreeKnown(ctx context.Context, runtime, model string) (free, known bool) {
+	free, known = s.servedOf(ctx, runtime).free[model]
+
+	return free, known
+}
+
+// ServedFreeNames are the models the vendor's list gives free under a runtime's accounts, in its order (issue #2684).
+func (s *Service) ServedFreeNames(ctx context.Context, runtime string) []string {
+	v := s.servedOf(ctx, runtime)
+
+	var names []string
+
+	for _, name := range v.names {
+		if v.free[name] {
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+
 // ServedDisplayName is a model's full name as the vendor's list gives it under a runtime's accounts (Qoder's
 // display_name, issue #1750), read as ServedLimits reads. ok is false when the list gives none.
 func (s *Service) ServedDisplayName(ctx context.Context, runtime, model string) (name string, ok bool) {

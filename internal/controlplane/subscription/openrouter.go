@@ -22,8 +22,8 @@ import (
 // learned from the references (issue #2679):
 //
 //   - the model list is GET /api/v1/models, each row's id, name and context length, the text-output models among
-//     them served as chat; a variant ending ":free" is free (9router-go internal/providers/provider_registry.go:786
-//     ModelsFetcher; OmniRoute open-sse/services/openrouterFreeWindow.ts isFreeVariantModel);
+//     them served as chat (9router-go internal/providers/provider_registry.go:786 ModelsFetcher); whether one is
+//     free is the row's own say, read by prices.CatalogFree (issue #2684);
 //   - the limits are GET /api/v1/key, whose free_model_daily_requests names the daily requests to free models, used
 //     and limit (OpenRouter's schema of GET /api/v1/key, openrouter.ai/docs/api/api-reference/api-keys/
 //     get-current-api-key; OmniRoute open-sse/services/openrouterQuotaFetcher.ts:145-160 reads the same call for
@@ -105,10 +105,10 @@ type openRouterModel struct {
 	} `json:"top_provider"`
 }
 
-// Models implements ModelLister with OpenRouter's list: the text-output models, a variant ending ":free" free.
+// Models implements ModelLister with OpenRouter's list: the text-output models, each free as its row says.
 func (o *OpenRouter) Models(ctx context.Context, token Token) ([]ServedModel, error) {
 	var answer struct {
-		Data []openRouterModel `json:"data"`
+		Data []json.RawMessage `json:"data"`
 	}
 
 	if err := getModels(ctx, o.client, o.base+"/models", o.header(token), &answer); err != nil {
@@ -117,14 +117,15 @@ func (o *OpenRouter) Models(ctx context.Context, token Token) ([]ServedModel, er
 
 	models := []ServedModel{}
 
-	for _, m := range answer.Data {
-		if m.ID == "" || !m.textOutput() {
+	for _, row := range answer.Data {
+		var m openRouterModel
+		if json.Unmarshal(row, &m) != nil || m.ID == "" || !m.textOutput() {
 			continue
 		}
 
 		models = append(models, ServedModel{
 			Name: m.ID, Remaining: -1, Window: m.ContextLength, Output: m.TopProvider.MaxCompletionTokens,
-			Wire: WireChat, Free: prices.IsFree(m.ID), DisplayName: m.Name,
+			Wire: WireChat, Free: prices.CatalogFree(row), DisplayName: m.Name,
 		})
 	}
 

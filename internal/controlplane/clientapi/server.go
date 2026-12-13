@@ -173,6 +173,9 @@ type Server struct {
 	gatewayBreakers       GatewayBreakers
 	// tokenAccounts keeps an account from a pasted token; nil when the vault has no key.
 	tokenAccounts TokenAccounts
+	// providerModels brings a provider's list up to date after its "free models only" option changes; nil leaves it
+	// to the hourly update.
+	providerModels ProviderModels
 	// gatewayModels lists what the model gateway serves; nil when the control plane wired none.
 	gatewayModels GatewayModels
 	// accountSignIns are the sign-ins of subscription accounts begun and not completed.
@@ -266,6 +269,19 @@ type TokenAccounts interface {
 // WithTokenAccounts lets the owner add an account by pasting its token.
 func (s *Server) WithTokenAccounts(t TokenAccounts) *Server {
 	s.tokenAccounts = t
+
+	return s
+}
+
+// ProviderModels brings the providers of one account runtime up to date with their vendor's list
+// (subscription.VendorModels).
+type ProviderModels interface {
+	UpdateRuntime(ctx context.Context, runtime string)
+}
+
+// WithProviderModels lets a change of a provider's "free models only" option change its list at once (issue #2684).
+func (s *Server) WithProviderModels(m ProviderModels) *Server {
+	s.providerModels = m
 
 	return s
 }

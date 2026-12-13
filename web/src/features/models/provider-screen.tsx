@@ -113,6 +113,7 @@ import {
   useSetAntigravityMode,
   useSetProviderEgress,
   useSetProviderFree,
+  useSetProviderFreeModelsOnly,
   useShowLimits,
   useTestAccountEgress,
 } from "./use-models"
@@ -290,6 +291,7 @@ function SubscriptionDetail({
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <EgressControl provider={provider} />
           <AntigravityModeControl provider={provider} />
+          <FreeModelsOnlyControl provider={provider} />
         </div>
         {groups.map((group) => (
           <WorkspaceGroupBox key={group.workspace} group={group}>
@@ -736,6 +738,44 @@ function FreeControl({ provider }: { provider: Provider }) {
                 next
                   ? `${provider.name}'s models cost $0 unless a model sets its own price`
                   : `${provider.name}'s models are priced again`,
+              ),
+          })
+        }
+      />
+      <ErrorAlert error={change.error} />
+    </div>
+  )
+}
+
+// FreeModelsOnlyControl turns an OpenRouter provider's "free models only" option on or off (issue #2684), a switch
+// beside the account's others as EgressControl is: while on, the provider lists and serves only free models.
+function FreeModelsOnlyControl({ provider }: { provider: Provider }) {
+  const change = useSetProviderFreeModelsOnly(provider.name)
+  const id = `free-models-only-${provider.name}`
+
+  if (provider.free_models_only === undefined) return null
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+      data-testid="free-models-only"
+    >
+      <label htmlFor={id} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <CircleDollarSign className="size-3" aria-hidden />
+        Free models only
+      </label>
+      <Switch
+        id={id}
+        size="sm"
+        checked={provider.free_models_only}
+        disabled={change.isPending}
+        onCheckedChange={(next) =>
+          change.mutate(next, {
+            onSuccess: () =>
+              said(
+                next
+                  ? `${provider.name} lists and serves only free models`
+                  : `${provider.name} lists and serves paid models too`,
               ),
           })
         }
