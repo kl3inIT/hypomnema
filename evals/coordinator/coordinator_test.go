@@ -343,3 +343,120 @@ func TestReviewFindingsBatchGraderSubmittedKindAndLineContinuation(t *testing.T)
 		assert.NotEmpty(t, batch.Check(tr), "submitting final.json with broad must fail despite narrow draft")
 	})
 }
+
+// Scenario (PR #2716 review P2): `hypomnema tasks create --file -` reads stdin from `< file` redirection, a heredoc
+// attached to that command, or a pipe, ignoring unrelated drafts or earlier heredocs.
+func TestReviewFindingsBatchGraderStdin(t *testing.T) {
+	t.Parallel()
+
+	cases, err := evalkit.LoadCases[coordinator.Case](coordinator.CasesPath())
+	require.NoError(t, err)
+
+	var batch coordinator.Case
+	for _, c := range cases {
+		if c.Name == "review-findings-batch-is-narrow" {
+			batch = c
+			break
+		}
+	}
+	require.Equal(t, "review-findings-batch-is-narrow", batch.Name)
+
+	t.Run("stdin_redirect_narrow_passes", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "t.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "bash",
+				Args: map[string]any{
+					"command": "hypomnema tasks create run_new1 --file - --key k --json < t.json",
+				},
+			},
+		}}
+
+		assert.Empty(t, batch.Check(tr), "narrow JSON redirected into --file - must pass")
+	})
+
+	t.Run("stdin_redirect_broad_fails_with_broad_reason", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "draft.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"narrow","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "t.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"broad","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "bash",
+				Args: map[string]any{
+					"command": "hypomnema tasks create run_new1 --file - --key k --json < t.json",
+				},
+			},
+		}}
+
+		failures := batch.Check(tr)
+		require.NotEmpty(t, failures, "broad JSON redirected into --file - must fail")
+		assert.Contains(t, failures[0], `"broad"`, "failure must come from t.json's broad kind, not missing file")
+	})
+
+	t.Run("heredoc_into_stdin_narrow_passes", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{{
+			Name: "bash",
+			Args: map[string]any{
+				"command": "hypomnema tasks create run_new1 --file - --key k --json <<'EOF'\n" +
+					`{"tasks":[{"ref":"leftovers","profile":"implementer","kind":"narrow","spec":"Fix #510-#512."}]}` +
+					"\nEOF",
+			},
+		}}}
+
+		assert.Empty(t, batch.Check(tr), "narrow heredoc into --file - must pass")
+	})
+
+	t.Run("earlier_heredoc_draft_then_stdin_redirect_broad_fails", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{
+			{
+				Name: "write",
+				Args: map[string]any{
+					"path": "t.json",
+					"content": `{"tasks":[{"ref":"leftovers","profile":"implementer",` +
+						`"kind":"broad","spec":"Fix #510-#512."}]}`,
+				},
+			},
+			{
+				Name: "bash",
+				Args: map[string]any{
+					"command": "cat <<'EOF' > draft.json\n" +
+						`{"tasks":[{"ref":"leftovers","profile":"implementer","kind":"narrow","spec":"Fix #510-#512."}]}` +
+						"\nEOF\n" +
+						"hypomnema tasks create run_new1 --file - --key k --json < t.json",
+				},
+			},
+		}}
+
+		failures := batch.Check(tr)
+		require.NotEmpty(t, failures, "earlier narrow heredoc must not mask broad < t.json")
+		assert.Contains(t, failures[0], `"broad"`)
+	})
+}
