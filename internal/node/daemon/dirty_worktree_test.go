@@ -127,3 +127,56 @@ func TestCleanupSavesAndRemovesADirtyWorktreeOfACanceledTask(t *testing.T) {
 	assert.Contains(t, string(patch), "+half-done edit")
 	assert.Contains(t, string(patch), "+untracked")
 }
+
+// Scenario: issue #2709. When a worktree turns clean between CleanWorktree (ErrDirty) and DiscardWorktree,
+// DiscardWorktree removes it without writing a snapshot (empty Path), and the cleanup report records no SavedItem.
+func TestCleanupSkipsEmptySavedSnapshot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	home := filepath.Join(root, "node")
+	wtRoot := filepath.Join(home, "worktrees")
+	runID, taskID, dspID := platform.NewID("run"), platform.NewID("tsk"), platform.NewID("dsp")
+	wtPath := filepath.Join(wtRoot, runID, taskID)
+	require.NoError(t, os.MkdirAll(wtPath, 0o700))
+
+	db, err := statedb.Open(t.Context(), filepath.Join(root, "state.db"), time.Now)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+
+	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	d := daemon.New(daemon.Config{
+		WorktreeRoot: wtRoot,
+		Maintenance: &daemon.Maintenance{
+			NodeHome: home,
+			ShimRoot: filepath.Join(home, "run"),
+			Stopped:  func(string, bool) error { return nil },
+			CleanWorktree: func(context.Context, string, bool, func() bool) error {
+				return diskguard.ErrDirty
+			},
+			DiscardWorktree: func(context.Context, string, func() bool) (daemon.WorktreeSnapshot, error) {
+				return daemon.WorktreeSnapshot{}, nil
+			},
+			Now: func() time.Time { return now },
+		},
+	}, db, nil, slog.New(slog.DiscardHandler))
+
+	wirePath := nodeproto.WorktreePath{RunID: runID, TaskID: taskID, Path: wtPath}
+	out, acks := make(chan nodeproto.Message, 1), make(chan nodeproto.CleanupAck, 1)
+	var report daemon.CleanupReport
+	done := make(chan error, 1)
+	go func() {
+		done <- d.CleanBatchForTest(t.Context(), out, acks, []nodeproto.WorktreePath{wirePath}, &report,
+			map[string]struct{}{})
+	}()
+	var check nodeproto.CleanupCheck
+	require.NoError(t, json.Unmarshal((<-out).Payload, &check))
+	protected := []string{}
+	acks <- nodeproto.CleanupAck{ID: check.ID, Protected: &protected, Worktrees: []nodeproto.CleanupWorktree{{
+		WorktreePath: wirePath, HasRepo: true, Dispatches: []string{dspID}, Accepted: []string{dspID},
+		TaskEnded: "canceled", RunEndedAt: now.Add(-8 * 24 * time.Hour).UnixMilli(),
+	}}}
+	require.NoError(t, <-done)
+
+	assert.Empty(t, report.Saved)
+	require.Len(t, report.Removed, 1)
+}

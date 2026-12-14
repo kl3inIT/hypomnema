@@ -619,23 +619,25 @@ func socketTestHome(t *testing.T) string {
 	return home
 }
 
+// unixSunPathLimit is the macOS sun_path size (108 on Linux), NUL-terminated.
+const unixSunPathLimit = 104
+
 // shortTempDir makes a directory for a test's Unix sockets, which must stay under the 104 bytes of sun_path (macOS;
 // 108 on Linux) with a Dispatch id of 30 characters: t.TempDir has the test's name in it, so it is made with
-// os.MkdirTemp, as Go's net tests make theirs (net/mockserver_test.go testUnixAddr). A worker's TMPDIR is too long
-// for it (issues #2599, #2621), so the directory goes in the shortest of TMPDIR, XDG_RUNTIME_DIR (the user's
-// directory for sockets, XDG Base Directory spec, which CI runners do not set) and /tmp, where tmux falls back to
-// for its sockets (tmux.h TMUX_SOCK) when nothing shorter is set (issue #2646). The caller removes it.
+// os.MkdirTemp, as Go's net tests make theirs (net/mockserver_test.go testUnixAddr). It keeps the configured temp
+// dir when a Dispatch's socket fits under it (tmux prefers the user's configured dir, tmux.c#L240-L258 at 264e7494;
+// issue #2708), and falls back to XDG_RUNTIME_DIR then /tmp only when it does not (issues #2599, #2621, #2646).
+// The caller removes it.
 func shortTempDir(t *testing.T, pattern string) string {
 	t.Helper()
 
 	base := os.TempDir()
-	candidates := []string{os.Getenv("XDG_RUNTIME_DIR")}
-	if runtime.GOOS != "windows" {
-		candidates = append(candidates, "/tmp")
-	}
-	for _, c := range candidates {
-		if filepath.IsAbs(c) && len(c) < len(base) {
-			base = c
+	if runtime.GOOS != "windows" && !socketPathFits(base, pattern) {
+		for _, c := range []string{os.Getenv("XDG_RUNTIME_DIR"), "/tmp"} {
+			if socketPathFits(c, pattern) {
+				base = c
+				break
+			}
 		}
 	}
 
@@ -643,6 +645,15 @@ func shortTempDir(t *testing.T, pattern string) string {
 	require.NoError(t, err)
 
 	return dir
+}
+
+func socketPathFits(base, pattern string) bool {
+	if !filepath.IsAbs(base) {
+		return false
+	}
+	// os.MkdirTemp appends a decimal uint32 (at most 10 digits) to pattern.
+	worst := filepath.Join(base, pattern+"0123456789", "run", "dsp_"+strings.Repeat("a", 26), dockerreap.SocketFile)
+	return len(worst) < unixSunPathLimit
 }
 
 // A Dispatch's socket fits under shortTempDir even when TMPDIR is long and XDG_RUNTIME_DIR is not set (issue #2646).
@@ -663,6 +674,47 @@ func TestShortTempDirFitsASocketUnderALongTMPDIRWithoutXDGRuntimeDir(t *testing.
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, dockerreap.SocketFile))
 	require.NoError(t, err)
 	assert.NoError(t, l.Close())
+}
+
+// shortTempDir keeps a configured TMPDIR when a Dispatch's socket fits under it, and falls back to XDG_RUNTIME_DIR
+// before /tmp when TMPDIR is too long (issue #2708).
+func TestShortTempDirKeepsAShortConfiguredTMPDIR(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the runner's sockets are tested on Unix")
+	}
+	parent := "/tmp"
+	if cur := os.TempDir(); filepath.IsAbs(cur) && len(cur) <= 20 {
+		parent = cur
+	}
+	short, err := os.MkdirTemp(parent, "st-") //nolint:usetesting // Needs a short directory longer than /tmp.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(short)) })
+
+	t.Run("keeps short TMPDIR over shorter /tmp", func(t *testing.T) {
+		t.Setenv("TMPDIR", short)
+		t.Setenv("XDG_RUNTIME_DIR", "")
+
+		home := shortTempDir(t, "hy-")
+		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+		assert.Equal(t, short, filepath.Dir(home))
+
+		dir := filepath.Join(home, "run", "dsp_"+strings.Repeat("a", 26))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, dockerreap.SocketFile))
+		require.NoError(t, err)
+		assert.NoError(t, l.Close())
+	})
+
+	t.Run("falls back to XDG_RUNTIME_DIR when TMPDIR is too long", func(t *testing.T) {
+		long := filepath.Join(t.TempDir(), strings.Repeat("x", 70))
+		require.NoError(t, os.MkdirAll(long, 0o700))
+		t.Setenv("TMPDIR", long)
+		t.Setenv("XDG_RUNTIME_DIR", short)
+
+		home := shortTempDir(t, "hy-")
+		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+		assert.Equal(t, short, filepath.Dir(home))
+	})
 }
 
 // noShimLeft fails the test when a shim it started under home still runs once the test and its other cleanups are
