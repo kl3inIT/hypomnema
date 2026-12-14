@@ -605,6 +605,41 @@ test("a model told no task shows no Task and sends none", async () => {
   expect(posted[0]).toMatchObject({ ratio: "16:9" })
 })
 
+// A video edited on Seedance 2.5, made again once the link is on a model told no task, keeps its task shown with
+// the refusal, so Auto can be chosen there rather than Generate staying off for a reason not shown.
+test("Make again of an edit on a model told no task shows it refused and can set Auto", async () => {
+  const user = userEvent.setup()
+  vi.stubGlobal("createImageBitmap", bitmap(640, 640))
+  clipsOf(6)
+  const posted = serve(
+    link("doubao-seedance-2-0-260128", { name: "Seedance 2.0", tasks: [] }),
+    undefined,
+    [new Uint8Array([4])],
+  )
+  const onMade = open(
+    made({
+      state: "succeeded",
+      mode: "references",
+      task: "edit",
+      ratio: "adaptive",
+      duration: -1,
+      inputs: [{ role: "reference_video", mime_type: "video/mp4", bytes: 1, kept: true }],
+    }),
+  )
+
+  expect(
+    await screen.findByText("Seedance 2.0 is told no task; choose Auto and say it in the prompt."),
+  ).toBeVisible()
+  expect(choice("Edit a video")).toHaveAttribute("aria-pressed", "true")
+  expect(generate()).toBeDisabled()
+
+  await user.click(choice("Auto"))
+  await vi.waitFor(() => expect(generate()).toBeEnabled())
+  await user.click(generate())
+  await vi.waitFor(() => expect(onMade).toHaveBeenCalledOnce())
+  expect(posted[0]).not.toHaveProperty("task")
+})
+
 test("Auto length lets the model choose and is estimated at its longest", async () => {
   const user = userEvent.setup()
   const posted = serve(link("doubao-seedance-2-5-260628"))
