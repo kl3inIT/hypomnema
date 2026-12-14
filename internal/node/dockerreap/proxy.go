@@ -323,7 +323,9 @@ func (p *Proxy) hijack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	up, err := (&net.Dialer{}).DialContext(r.Context(), "unix", p.Upstream)
+	// The server cancels a request's context when it reads the client's EOF, which a half-close right behind the
+	// request's bytes brings before the handler dials; the attach must still reach the Engine.
+	up, err := (&net.Dialer{}).DialContext(context.WithoutCancel(r.Context()), "unix", p.Upstream)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 
