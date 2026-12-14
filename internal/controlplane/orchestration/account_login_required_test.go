@@ -184,3 +184,24 @@ func TestOnlyLoginRequiredAccountWaitsOrFallsBackThenRecoversOnSignIn(t *testing
 			"open conversation must hand off to the usable sibling account")
 	})
 }
+
+// Scenario (issue #2724): a queued Dispatch whose account gave no credentials is withdrawn: it counts no failure, its
+// account rests, and the Task falls to the next entry of its chain.
+func TestWithdrawOfferFallsToNextEntryWithoutFailure(t *testing.T) {
+	t.Parallel()
+
+	w, accounts, _ := newAgyOpusWorld(t, 1)
+	task := w.tasks(NewTask{Ref: "review", Kind: "narrow", Spec: "work"})[0]
+	first := w.schedule().Created
+	require.Len(t, first, 1)
+	require.Equal(t, accounts[0].ID, w.conversation(w.dispatchOf(first[0]).ConversationID).AccountRef)
+
+	require.NoError(t, w.s.WithdrawOffer(t.Context(), first[0], "the login is no longer accepted"))
+	assert.Equal(t, DispatchExpired, w.dispatchOf(first[0]).Status)
+	assert.Zero(t, w.task(task.ID).FailureCount)
+
+	next := w.schedule().Created
+	require.Len(t, next, 1, "wait: %s", w.task(task.ID).WaitingReason)
+	assert.Equal(t, "claude-subscription/claude-opus-5-5", w.dispatchOf(next[0]).Model)
+	assert.Zero(t, w.task(task.ID).FailureCount)
+}

@@ -27,6 +27,8 @@ export function waitingText(reason: string | undefined): string | undefined {
       return "Waiting: every account of its agent waits for its limit to reset"
     case "usage_limit":
       return "Waiting: every account of its agent reached its usage limit"
+    case "login_required":
+      return "Waiting: every account of its agent needs a new sign-in"
     case "no_node":
       return "Waiting: no machine online can run its agent"
     case "no_account":

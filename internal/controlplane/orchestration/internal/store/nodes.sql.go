@@ -996,6 +996,37 @@ func (q *Queries) ListAnsweredModelsOfTask(ctx context.Context, taskID string) (
 	return items, nil
 }
 
+const listLoginRequiredAccounts = `-- name: ListLoginRequiredAccounts :many
+SELECT a.id FROM accounts a
+JOIN secrets s ON a.secret_ref = 'vault:' || s.name
+WHERE s.login_required_at IS NOT NULL
+`
+
+// The accounts whose saved login the vendor refused for good (vault.MarkLoginRequired): placement keeps them out of
+// use until the owner signs in again, which writes a new secret version and clears the mark (issue #2724).
+func (q *Queries) ListLoginRequiredAccounts(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listLoginRequiredAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodeTokens = `-- name: ListNodeTokens :many
 SELECT id, node_id, name, token_hash, created_at, last_used_at, revoked_at, revoke_reason FROM node_tokens WHERE node_id = ?1 ORDER BY created_at, id
 `
