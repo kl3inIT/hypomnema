@@ -182,19 +182,8 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			return nil, current, reason, err
 		}
 	}
-	// A Conversation a model answered stays on its model or goes down the chain, as it does for placeEarlierEntry:
-	// only one that no model answered goes back up it.
-	stays := false
-	if started {
-		stays = conv.AccountRef != profilestore.GatewayAccountRef
-		if !stays {
-			if stays, err = q.ConversationAnswered(ctx, conv.ID); err != nil {
-				return nil, current, reason, fmt.Errorf("reading whether conversation %s was answered: %w", conv.ID, err)
-			}
-		}
-	}
 	for index := range current.routing {
-		if index == current.routingAt || (stays && index < current.routingAt) {
+		if index == current.routingAt {
 			continue
 		}
 		entry := current.routing[index]
