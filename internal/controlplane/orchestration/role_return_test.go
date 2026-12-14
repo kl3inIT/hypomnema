@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 const (
@@ -17,10 +19,16 @@ const (
 // entry answers a request and then meets a limit, its rest ending at the given time, the last for good.
 func runDownTheChain(t *testing.T, w *world, rests [4]time.Duration) Task {
 	t.Helper()
-	w.routeReviews(codexEntry, claudeEntry, deepseekEntry, hy4Entry, glmEntry)
+	return runDownChainEndingAt(t, w, rests, glmEntry, glmModel)
+}
+
+// runDownChainEndingAt is runDownTheChain with another last entry.
+func runDownChainEndingAt(t *testing.T, w *world, rests [4]time.Duration, lastEntry, lastModel string) Task {
+	t.Helper()
+	w.routeReviews(codexEntry, claudeEntry, deepseekEntry, hy4Entry, lastEntry)
 	author := claudeAuthor(t, w)
 	review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", ReviewOf: author.ID, Spec: "review"})[0]
-	models := [4]string{codexModel, deepseekModel, hy4Model, glmModel}
+	models := [4]string{codexModel, deepseekModel, hy4Model, lastModel}
 	for i, model := range models {
 		w.alive(w.node)
 		created := w.schedule().Created
@@ -68,6 +76,46 @@ func TestATaskReturnsOnlyToAModelThatRestsNoMore(t *testing.T) {
 	created := w.schedule().Created
 	require.Len(t, created, 1, "waits: %s", w.task(review.ID).WaitingReason)
 	assert.Equal(t, deepseekModel, w.dispatchOf(created[0]).Model, "Codex and Hy4 still rest")
+}
+
+// Scenario (issue #2749, the live case): the last entry, an OpenRouter model, met a limit and its account was then
+// turned off; the earlier ones rest no more, so the Task goes back to the first of them instead of waiting.
+func TestATaskReturnsWhenTheLastEntrysAccountIsTurnedOff(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	w.gatewayAccount(OpenRouterRuntime)
+	_, err := w.s.Profiles().AddProviderModels(t.Context(), "openrouter", []string{"meta/muse-ember-1.1:free"})
+	require.NoError(t, err)
+	review := runDownChainEndingAt(t, w, [4]time.Duration{time.Hour, time.Hour, time.Hour, 15 * time.Hour},
+		"    - {runtime: omp, provider: openrouter, model: \"meta/muse-ember-1.1:free\"}\n",
+		"openrouter/meta/muse-ember-1.1:free")
+	require.NoError(t, w.s.DisableAccount(t.Context(), "acc_gateway_"+OpenRouterRuntime))
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+	created := w.schedule().Created
+	require.Len(t, created, 1, "waits: %s", w.task(review.ID).WaitingReason)
+	assert.Equal(t, codexModel, w.dispatchOf(created[0]).Model)
+}
+
+// Scenario (issue #2749, #2724): the first entry's rest ended, but its only account waits for the owner to sign in
+// again: the gateway would refuse it, so the Task goes back to the next entry that recovered.
+func TestATaskDoesNotReturnToAModelWhoseAccountNeedsANewLogin(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	review := runDownTheChain(t, w, [4]time.Duration{time.Hour, time.Hour, time.Hour, 15 * time.Hour})
+	v := testVault(t, w.db)
+	_, err := v.Create(t.Context(), vault.NewSecret{
+		Name: "codex", Kind: vault.KindOAuthTokenSet,
+		Payload:              vault.Payload{vault.KeyAccessToken: "access", vault.KeyRefreshToken: "refresh"},
+		AccessTokenExpiresAt: t0.Add(time.Hour),
+	})
+	require.NoError(t, err)
+	require.NoError(t, v.MarkLoginRequired(t.Context(), "codex", 1))
+	w.advance(2 * time.Hour)
+	w.alive(w.node)
+	created := w.schedule().Created
+	require.Len(t, created, 1, "waits: %s", w.task(review.ID).WaitingReason)
+	assert.Equal(t, deepseekModel, w.dispatchOf(created[0]).Model, "Codex's account needs a new login")
 }
 
 // Scenario (issue #2749): while every earlier entry rests, the Task waits and says why of each.

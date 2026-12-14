@@ -157,6 +157,24 @@ func TestModelBreakerReturns503WhenNoFallbackExists(t *testing.T) {
 	assert.Equal(t, 5, calls.calls(), "open breaker must not call upstream")
 }
 
+// Scenario (issue #2749): every target of a model is short-circuited by its open breaker, so the gateway writes the
+// model's wait until the breaker lets a probe through, which placement holds work by, as it does a 429's.
+func TestAnOpenBreakerTellsPlacementWhenTheModelMayBeAsked(t *testing.T) {
+	t.Parallel()
+
+	clk := newTestClock()
+	failing, _ := provider(t, plain(http.StatusServiceUnavailable, `{"error":{"message":"upstream down"}}`))
+	g := newClockedChatGateway(t, clk, modelgateway.Config{}, failing)
+	for range 5 {
+		g.call(t, g.key, `{"model":"gpt","messages":[]}`)
+	}
+	assert.Zero(t, g.modelCooling(t, "gpt"), "an upstream error is not a wait")
+
+	status, _, body := g.call(t, g.key, `{"model":"gpt","messages":[]}`)
+	require.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Equal(t, clk.Now().Add(30*time.Second).UnixMilli(), g.modelCooling(t, "gpt"))
+}
+
 // Scenario: once primary's circuit breaker opens (e.g. from 5 failing calls), a brand-new Bot chat
 // (with no per-chat fallback pin) fast-skips primary and serves immediately from the Bot's fallback model
 // without touching primary.
