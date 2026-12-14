@@ -97,7 +97,8 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **Opting out of Claude's automatic cache breakpoints** (issue #2551, `claude/cache.go`). A chat request carrying
   OpenRouter's `prompt_cache_options: {"mode": "explicit"}` (used by `deploy/coordinator/pi-compaction.mts` for one-off
   compaction summaries) skips the gateway's automatic 1-hour breakpoints while keeping any client-placed marks;
-  `forUpstream` strips the field before forwarding to other OpenAI-compatible vendors.
+  `forUpstreamWith` keeps `prompt_cache_options` for OpenRouter (which supports it, issue #2572) and strips it before
+  forwarding to other OpenAI-compatible vendors.
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
