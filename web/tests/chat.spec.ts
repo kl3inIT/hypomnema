@@ -851,6 +851,42 @@ test("a running Task's row says what it does, and Stop stops it", async ({ page 
   ).toHaveCount(0)
 })
 
+// Scenario (issue #2692): a worker that has the owner's question open says "Waiting for you" in the dock, as the
+// sidebar's row does, and not the last thing it did.
+test("a Task that asks the owner says Waiting for you in the dock", async ({ page }) => {
+  await fakeServer(page, (text) => ({ status: 201, body: message(2, { role: "owner", text }) }), {
+    runs: [
+      openRun("run_1", run.objective, [
+        {
+          ...task("tsk_3", 1, "Add Google login to the web client", "running"),
+          latest_dispatch: {
+            id: "dsp_3",
+            task_id: "tsk_3",
+            node_id: "n1",
+            status: "running",
+            epoch: 1,
+            created_at: new Date(Date.now() - 200_000).toISOString(),
+            updated_at: new Date().toISOString(),
+            started_at: new Date(Date.now() - 200_000).toISOString(),
+            progress_at: new Date().toISOString(),
+            activity: "Read: package.json",
+          },
+        },
+      ]),
+    ],
+    questions: [{ ...asked, addressed_to: "owner" }],
+  })
+  await open(page)
+  await write(page, state(false))
+
+  const docked = page.getByRole("list", { name: "Runs of this chat" })
+  await docked.getByRole("button", { name: /^Add a \/health page to the control plane: Needs you/ }).click()
+  const row = docked.getByRole("button", { name: /^Open Task Add Google login/ })
+  await expect(row).toContainText("Waiting for you")
+  await expect(row).not.toContainText("Read: package.json")
+  await shot(page, "dock-waiting-for-you")
+})
+
 // Scenario: every Task of the chat's Run has ended. The owner presses Finish Run, is asked first, and the Run
 // finishes and leaves the dock.
 test("a completed review leaves the docked Run stalled", async ({ page }) => {
