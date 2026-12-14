@@ -16,6 +16,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -89,11 +91,38 @@ type Client interface {
 		optFns ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error)
 }
 
+// readCloserOnly hides io.WriterTo on a request body. smithy-go wraps seekable request bodies in a
+// safeWriteToReadCloser whose WriteTo returns io.EOF once closed (smithy-go/transport/http/internal/io/safe.go:33-35)
+// and closes the body as soon as client.Do returns (smithy-go/transport/http/client.go:115-117). If that races with
+// net/http's transferWriter.writeBody draining trailing bytes via io.Copy(io.Discard, body) (net/http/transfer.go:385),
+// WriteTo returns io.EOF to persistConn.writeLoop, which closes the TCP connection while the 200 response body is
+// still being read (#2712). Hiding io.WriterTo routes the drain through io.Discard.ReadFrom, which treats io.EOF as
+// nil (io/io.go:670-671).
+type readCloserOnly struct {
+	io.ReadCloser
+}
+
+type noWriterToBodyClient struct {
+	base aws.HTTPClient
+}
+
+func (c noWriterToBodyClient) Do(req *http.Request) (*http.Response, error) {
+	if req.Body != nil && req.Body != http.NoBody {
+		if _, ok := req.Body.(io.WriterTo); ok {
+			r := *req
+			r.Body = readCloserOnly{req.Body}
+			req = &r
+		}
+	}
+
+	return c.base.Do(req)
+}
+
 // CostExplorer returns the SDK's Cost Explorer client of a session, at endpoint, or AWS's when it is empty. It never
 // retries: a retry would be another paid request, and a failed read waits for the next day's (Versus,
 // aws-finops-agent.md:235-237).
 func CostExplorer(endpoint string) func(aws.CredentialsProvider) Client {
-	httpClient := awshttp.NewBuildableClient()
+	httpClient := noWriterToBodyClient{base: awshttp.NewBuildableClient().Freeze()}
 
 	return func(creds aws.CredentialsProvider) Client {
 		options := costexplorer.Options{
