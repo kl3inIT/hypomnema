@@ -247,3 +247,31 @@ func TestWithdrawnSkipsEarlierReportPairingForFreshWorker(t *testing.T) {
 	assert.True(t, g.sup.Withdrawn("dsp_1", daemon.QuestionReportID("dsp_1", seq)),
 		"the fresh worker's own derived report id is still withdrawn")
 }
+
+// Scenario (issue #2732): the control plane repeats its acknowledgement of a question until the answer arrives. The
+// question's mark is written once: rewriting it renames over the file, and on Windows a reader racing that rename
+// fails, so a late answer would carry the fallback "ask_<seq>" id instead of the question's.
+func TestARepeatedAcknowledgementDoesNotRewriteTheQuestionMark(t *testing.T) {
+	t.Parallel()
+
+	g := newRelayRig(t)
+	seq := g.ask("which one?")
+	require.NoError(t, bridge.Mark(g.bridge(), seq, "report", "rep_1"))
+
+	g.sup.Asked("dsp_1", "rep_1", "q_1")
+
+	markPath := filepath.Join(g.bridge(), "asks", strconv.Itoa(seq)+".question")
+	first, err := os.Stat(markPath)
+	require.NoError(t, err)
+
+	g.sup.Asked("dsp_1", "rep_1", "q_1")
+
+	second, err := os.Stat(markPath)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(first, second), "the same acknowledgement must not replace the mark file")
+
+	g.sup.Asked("dsp_1", "rep_1", "q_2")
+
+	id, _ := bridge.Marked(g.bridge(), seq, "question")
+	assert.Equal(t, "q_2", id, "a different question id still replaces the mark")
+}
