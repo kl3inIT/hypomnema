@@ -301,3 +301,15 @@ func TestShellOnExecAndRedirs(t *testing.T) {
 		{name: "gh", args: []string{"pr", "create", "--body-file", "-"}, stdin: "hello\n"},
 	}, got)
 }
+
+// Scenario: a scripted rule answers the whole line when a later pipe stage is a program the shell does not know.
+func TestShellScriptedPipedToUnknown(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/work/widgets", nil, "hyp/tsk_x", nil)
+	sh.Scripted = []evalkit.Rule{{Tool: "bash", Match: `gh pr view.*state`, Result: `{"state":"OPEN"}`}}
+
+	out, ok := sh.Run("gh pr view 57 --json state | jq -r .state")
+	assert.True(t, ok)
+	assert.JSONEq(t, `{"state":"OPEN"}`, out)
+}

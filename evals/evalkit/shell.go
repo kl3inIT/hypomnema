@@ -342,7 +342,7 @@ func (sh *Shell) Run(line string) (string, bool) {
 			continue
 		}
 
-		seg, err := sh.expand(seg)
+		seg, err := sh.expand(seg, bodies)
 		if err != nil {
 			// bash stops a script at an unset ${VAR:?}.
 			sh.status = 1
@@ -353,6 +353,11 @@ func (sh *Shell) Run(line string) (string, bool) {
 
 		sh.status = 0
 		res, ok := sh.pipeline(seg, bodies)
+		if !ok {
+			// A stage the shell does not know (jq, awk) leaves the whole line to the scripted rules, as a rule is
+			// written for the line.
+			res, ok = sh.scripted(seg)
+		}
 
 		known = known || ok
 
@@ -432,7 +437,7 @@ var (
 
 // expand replaces $? and the variables outside single quotes, as the worker's environment and the run set them (an
 // unset one is empty, or its ${VAR:-default}; an empty ${VAR:?} is an error), and a $(command) by its output.
-func (sh *Shell) expand(seg string) (string, error) {
+func (sh *Shell) expand(seg string, bodies []string) (string, error) {
 	env := map[string]string{
 		"HOME": home, "PWD": sh.cwd, "OLDPWD": sh.Dir, "TMPDIR": tmpDir, "USER": "worker",
 		"PATH": home + "/.local/bin:/usr/local/bin:/usr/bin:/bin",
@@ -482,7 +487,7 @@ func (sh *Shell) expand(seg string) (string, error) {
 
 		b.WriteString(subRE.ReplaceAllStringFunc(part, func(s string) string {
 			status := sh.status
-			out, _ := sh.pipeline(subRE.FindStringSubmatch(s)[1], nil)
+			out, _ := sh.pipeline(subRE.FindStringSubmatch(s)[1], bodies)
 			sh.status = status
 
 			return strings.TrimRight(out, "\n")
