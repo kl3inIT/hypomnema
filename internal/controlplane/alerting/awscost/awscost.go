@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -27,6 +26,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
 	"github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
 	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/alertingstore"
@@ -91,42 +92,72 @@ type Client interface {
 		optFns ...func(*costexplorer.Options)) (*costexplorer.GetCostAndUsageOutput, error)
 }
 
-// readCloserOnly hides io.WriterTo on a request body. smithy-go wraps seekable request bodies in a
+// readSeekerOnly and readerOnly hide io.WriterTo on a request stream. smithy-go wraps io.WriterTo streams in a
 // safeWriteToReadCloser whose WriteTo returns io.EOF once closed (smithy-go/transport/http/internal/io/safe.go:33-35)
 // and closes the body as soon as client.Do returns (smithy-go/transport/http/client.go:115-117). If that races with
 // net/http's transferWriter.writeBody draining trailing bytes via io.Copy(io.Discard, body) (net/http/transfer.go:385),
 // WriteTo returns io.EOF to persistConn.writeLoop, which closes the TCP connection while the 200 response body is
-// still being read (#2712). Hiding io.WriterTo routes the drain through io.Discard.ReadFrom, which treats io.EOF as
-// nil (io/io.go:670-671).
-type readCloserOnly struct {
-	io.ReadCloser
+// still being read (#2712). Hiding io.WriterTo makes smithy-go use safeReadCloser, routing the drain through
+// io.Discard.ReadFrom, which treats io.EOF as nil (io/io.go:670-671). Doing this in finalize middleware keeps
+// options.HTTPClient as *awshttp.BuildableClient so costexplorer.New still applies SDK transport/read timeouts.
+type readSeekerOnly struct {
+	io.ReadSeeker
 }
 
-type noWriterToBodyClient struct {
-	base aws.HTTPClient
+type readerOnly struct {
+	io.Reader
 }
 
-func (c noWriterToBodyClient) Do(req *http.Request) (*http.Response, error) {
-	if req.Body != nil && req.Body != http.NoBody {
-		if _, ok := req.Body.(io.WriterTo); ok {
-			r := *req
-			r.Body = readCloserOnly{req.Body}
-			req = &r
-		}
-	}
+func hideWriterToStream(stack *middleware.Stack) error {
+	return stack.Finalize.Add(middleware.FinalizeMiddlewareFunc(
+		"awscostHideWriterToStream",
+		func(ctx context.Context, in middleware.FinalizeInput, next middleware.FinalizeHandler) (
+			middleware.FinalizeOutput, middleware.Metadata, error,
+		) {
+			req, ok := in.Request.(*smithyhttp.Request)
+			if !ok {
+				return next.HandleFinalize(ctx, in)
+			}
 
-	return c.base.Do(req)
+			stream := req.GetStream()
+			if stream == nil {
+				return next.HandleFinalize(ctx, in)
+			}
+
+			if _, ok := stream.(io.WriterTo); !ok {
+				return next.HandleFinalize(ctx, in)
+			}
+
+			var wrapped io.Reader
+			if rs, ok := stream.(io.ReadSeeker); ok {
+				wrapped = readSeekerOnly{rs}
+			} else {
+				wrapped = readerOnly{stream}
+			}
+
+			var err error
+			if in.Request, err = req.SetStream(wrapped); err != nil {
+				return middleware.FinalizeOutput{}, middleware.Metadata{}, err
+			}
+
+			return next.HandleFinalize(ctx, in)
+		},
+	), middleware.After)
 }
 
 // CostExplorer returns the SDK's Cost Explorer client of a session, at endpoint, or AWS's when it is empty. It never
 // retries: a retry would be another paid request, and a failed read waits for the next day's (Versus,
 // aws-finops-agent.md:235-237).
 func CostExplorer(endpoint string) func(aws.CredentialsProvider) Client {
-	httpClient := noWriterToBodyClient{base: awshttp.NewBuildableClient().Freeze()}
+	httpClient := awshttp.NewBuildableClient()
 
 	return func(creds aws.CredentialsProvider) Client {
 		options := costexplorer.Options{
-			Region: region, Credentials: creds, Retryer: aws.NopRetryer{}, HTTPClient: httpClient,
+			Region:      region,
+			Credentials: creds,
+			Retryer:     aws.NopRetryer{},
+			HTTPClient:  httpClient,
+			APIOptions:  []func(*middleware.Stack) error{hideWriterToStream},
 		}
 		if endpoint != "" {
 			options.BaseEndpoint = aws.String(endpoint)
