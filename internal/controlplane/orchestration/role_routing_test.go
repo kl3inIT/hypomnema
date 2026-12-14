@@ -295,26 +295,25 @@ func TestModelVendorKnowsTheFamiliesTheGatewayServes(t *testing.T) {
 	}
 }
 
-// Scenario (issue #2680): a reviewer chain naming a Qoder alias is refused today because ModelVendor returns ""
-// for it; the aliases of 9router's Qoder registry (open-sse/providers/registry/qoder.js) name their makers, and
-// efficient, auto, ultimate, smodel and cmodel stay unknown.
-func TestReviewerChainAcceptsQoderQmodel38MaxButStillRefusesEfficient(t *testing.T) {
+// Scenario (issues #2680, #2744): a reviewer chain naming a Qoder alias was refused because ModelVendor returned ""
+// for it. The aliases of 9router's Qoder registry name their makers; Qoder's own tiers are vendor qoder (owner,
+// 2026-12-14), so the free efficient tier makes a reviewer chain with one other vendor; smodel and cmodel stay unknown.
+func TestReviewerChainAcceptsQoderEfficientButStillRefusesSmodel(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	ctx := t.Context()
-	_, err := w.s.Profiles().AddProviderModels(ctx, "qoder", []string{"qmodel_38max", "efficient"})
+	_, err := w.s.Profiles().AddProviderModels(ctx, "qoder", []string{"efficient", "smodel"})
 	require.NoError(t, err)
 	source, err := w.s.Profiles().RoleRouting(ctx)
 	require.NoError(t, err)
-	entry := "{runtime: omp, provider: qoder, model: qmodel_38max}"
-	unknown := "{runtime: omp, provider: qoder, model: efficient}"
+	entry := "{runtime: omp, provider: qoder, model: efficient}"
 	withQoder := strings.Replace(source,
 		"- {runtime: omp, provider: opencode-go, model: hy4-flash-free}",
 		"- "+entry, 1)
 	assert.Contains(t, withQoder, entry)
 	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, withQoder))
-	withEfficient := strings.Replace(withQoder, entry, unknown, 1)
-	err = w.s.Profiles().ApplyRoleRouting(ctx, withEfficient)
+	withSmodel := strings.Replace(withQoder, entry, "{runtime: omp, provider: qoder, model: smodel}", 1)
+	err = w.s.Profiles().ApplyRoleRouting(ctx, withSmodel)
 	require.ErrorIs(t, err, ErrInvalid)
 	assert.Contains(t, err.Error(), "reviewer/broad needs at least two identified vendors")
 }
@@ -337,8 +336,18 @@ func TestModelVendorKnowsQodersAliases(t *testing.T) {
 	} {
 		assert.Equal(t, vendor, profilestore.ModelVendor("omp", model), model)
 	}
-	for _, model := range []string{"efficient", "auto", "ultimate", "smodel", "cmodel", "performance", "lite"} {
+	for _, tier := range []string{"efficient", "auto", "ultimate", "performance", "lite"} {
+		assert.Equal(t, "qoder", profilestore.ModelVendor("omp", "qoder/"+tier), tier)
+		entry := profilestore.RoleEntry{Runtime: "omp", Provider: "qoder", Model: tier}
+		assert.Equal(t, "qoder", profilestore.EntryVendor(entry), tier)
+	}
+	for _, model := range []string{"qoder/smodel", "qoder/cmodel", "smodel", "cmodel", "efficient", "auto", "lite",
+		"openrouter/auto", "qodercli/auto"} {
 		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
+	}
+	for _, model := range []string{"auto", "openrouter/auto"} {
+		entry := profilestore.RoleEntry{Runtime: "omp", Provider: "openrouter", Model: model}
+		assert.Empty(t, profilestore.EntryVendor(entry), model)
 	}
 }
 

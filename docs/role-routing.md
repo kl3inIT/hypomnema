@@ -40,6 +40,8 @@ A change applied with `routing-apply` reaches the Tasks already waiting (issue #
 its open Conversation, and for which no request to a service was approved, is placed by the new chain, from its entry found by its runtime, provider and model, or
 from the first entry when the new chain has it no more. A Task a model answered keeps that model; when its limit
 is used up and it may be handed off, it goes to an entry after its own in the new chain that has not answered it.
+A review that finds no such entry free goes to the first free entry after its own that answered it, in chain order, never to
+the author's vendor or one that refused it (issue #2751; owner, 2026-12-14).
 Many Tasks moved to a newly added entry ask it one at a time until it answers. No running Dispatch is stopped, and
 each Dispatch keeps the chain it ran with, so `roles metrics` counts every attempt under the entry it ran.
 
