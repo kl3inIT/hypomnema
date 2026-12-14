@@ -338,7 +338,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		p.loginRequired[id] = true
 		if _, ok := p.cooling[key]; !ok {
 			p.cooling[key] = now + SuspendedCooldown.Milliseconds()
-			p.reasons[key] = "login required: sign in again"
+			p.reasons[key] = loginRequiredReason
 			p.codes[key] = CoolingAuth
 		}
 	}
@@ -573,6 +573,9 @@ func (p *placement) checkAccount(runtime, id string) error {
 
 	return nil
 }
+
+// loginRequiredReason marks the rest placement gives an account whose login was refused, in place of a cooldown row.
+const loginRequiredReason = "login required: sign in again"
 
 // agyWorkersPerAccount is how many workers that sign in themselves run under one account at once: an Antigravity
 // account runs at most 3 native agy workers (owner, 2026-12-05, issues #2067 and #1959; the number from 9router-go's
@@ -1285,11 +1288,14 @@ func (p *placement) accountOut(a store.Account) Account {
 	}
 	out.OffCode, out.OffReason, out.OffAt = a.OffCode.String, a.OffReason.String, optionalTime(a.OffAt)
 
-	if until, ok := p.cooling[[2]string{a.Runtime, a.ID}]; ok {
+	// The account's own state already says "login required" (subscription.StateLoginRequired); the rest placement
+	// borrows from a cooldown has no end to show.
+	key := [2]string{a.Runtime, a.ID}
+	if until, ok := p.cooling[key]; ok && p.reasons[key] != loginRequiredReason {
 		t := millis(until)
 		out.CoolingUntil = &t
-		out.CoolingReason = p.reasons[[2]string{a.Runtime, a.ID}]
-		out.CoolingCode = p.codes[[2]string{a.Runtime, a.ID}]
+		out.CoolingReason = p.reasons[key]
+		out.CoolingCode = p.codes[key]
 	}
 
 	return out
