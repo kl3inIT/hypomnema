@@ -56,7 +56,7 @@ export function pickGroups(models: GatewayModel[], providers: Provider[]): PickG
       name: model.display_name ?? modelName(model.name),
       provider,
       kind,
-      hidden: model.hidden,
+      hidden: model.hidden || Boolean(model.hidden_by_free_models_only),
     })
     groups.set(provider, group)
   }

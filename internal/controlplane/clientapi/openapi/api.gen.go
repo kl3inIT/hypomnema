@@ -6707,6 +6707,9 @@ type GatewayModel struct {
 	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
 	Hidden bool `json:"hidden"`
 
+	// HiddenByFreeModelsOnly Every target of this gateway alias is refused by a free-only OpenRouter provider (issue #2707): GET /v1/models and the pickers leave it out, while the owner's model lists keep it marked.
+	HiddenByFreeModelsOnly *bool `json:"hidden_by_free_models_only,omitempty"`
+
 	// Name What a client calls the model.
 	Name string `json:"name"`
 

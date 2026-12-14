@@ -90,4 +90,26 @@ describe("a provider's models (issue #1401)", () => {
     expect(modelsText(modelRowsOf(provider("cx", ["gpt-6-luna"]), []))).toBe("1 model")
     expect(modelsText([])).toBeUndefined()
   })
+
+  // Issue #2707: a gateway alias whose OpenRouter targets are all paid is kept in the owner's list and marked hidden
+  // by free-only mode.
+  it("marks a gateway alias hidden by free-only mode and counts it as hidden", () => {
+    const paidAlias: GatewayModel = {
+      ...served("paid-alias", ["openrouter", "vendor/paid"]),
+      hidden_by_free_models_only: true,
+    }
+    const rows = modelRowsOf(
+      { ...provider("openrouter", ["meta/muse-ember-1.1:free"]), kind: "openrouter" },
+      [
+        paidAlias,
+        served("openrouter/meta/muse-ember-1.1:free", ["openrouter", "meta/muse-ember-1.1:free"]),
+      ],
+    )
+
+    expect(rows.map((r) => [r.name, r.table, r.hiddenByFreeModelsOnly])).toEqual([
+      ["paid-alias", true, true],
+      ["openrouter/meta/muse-ember-1.1:free", false, false],
+    ])
+    expect(modelsText(rows)).toBe("2 models · 1 hidden")
+  })
 })

@@ -93,6 +93,9 @@ type Model struct {
 	// /v1/models leaves it out, and a request that names it is still served. A name made in the table is never
 	// hidden.
 	Hidden bool
+	// HiddenByFreeModelsOnly says every target of a gateway alias is refused by a free-only OpenRouter provider
+	// (issue #2707): the owner's lists still show it marked, while ModelsFor (GET /v1/models) leaves it out.
+	HiddenByFreeModelsOnly bool
 }
 
 // Key is a gateway key without its secret.
@@ -545,9 +548,11 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 	}
 
 	if len(freeOnlyOpenRouter) > 0 {
-		out = slices.DeleteFunc(out, func(m Model) bool {
-			return len(m.Targets) > 0 && !s.hasServedOpenRouterTarget(ctx, m.Targets, freeOnlyOpenRouter)
-		})
+		for i := range out {
+			if len(out[i].Targets) > 0 && !s.hasServedOpenRouterTarget(ctx, out[i].Targets, freeOnlyOpenRouter) {
+				out[i].HiddenByFreeModelsOnly = true
+			}
+		}
 	}
 
 	for _, p := range providers {
@@ -1369,7 +1374,7 @@ func (s *Service) ModelsFor(ctx context.Context, k Key) ([]Model, error) {
 	}
 
 	return slices.DeleteFunc(all, func(m Model) bool {
-		return m.Hidden || !k.Allows(m.Name) || !s.KeyServes(ctx, k, m)
+		return m.Hidden || m.HiddenByFreeModelsOnly || !k.Allows(m.Name) || !s.KeyServes(ctx, k, m)
 	}), nil
 }
 

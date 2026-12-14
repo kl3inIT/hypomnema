@@ -215,7 +215,11 @@ func (o *owner) gatewayModelsList(ctx context.Context) error {
 	}
 
 	for _, m := range models {
-		o.printf("%s\t%s\t%s\n", m.Name, m.Capability, targetList(m.Targets))
+		if m.HiddenByFreeModelsOnly {
+			o.printf("%s\t%s\t%s\thidden (free models only)\n", m.Name, m.Capability, targetList(m.Targets))
+		} else {
+			o.printf("%s\t%s\t%s\n", m.Name, m.Capability, targetList(m.Targets))
+		}
 	}
 
 	return nil
