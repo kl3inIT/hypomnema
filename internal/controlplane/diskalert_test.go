@@ -37,12 +37,12 @@ func TestDiskAlertTellsTheMainChatAndTheMainBotsChannels(t *testing.T) {
 	r := &diskAlertRecorder{mainChat: "chat_main"}
 	tell := tellDiskAlert(r, r, slog.New(slog.DiscardHandler))
 
-	tell(t.Context(), orchestration.DiskAlert{Node: "stc-hy-app", FreeBytes: 4 << 30, FloorBytes: 5 << 30})
-	tell(t.Context(), orchestration.DiskAlert{Node: "stc-hy-app", Recovered: true, FreeBytes: 30 << 30,
+	tell(t.Context(), orchestration.DiskAlert{Node: "node-a", FreeBytes: 4 << 30, FloorBytes: 5 << 30})
+	tell(t.Context(), orchestration.DiskAlert{Node: "node-a", Recovered: true, FreeBytes: 30 << 30,
 		FloorBytes: 5 << 30})
 
 	require.Len(t, r.lines, 2)
-	assert.Contains(t, r.lines[0], "chat_main: Node stc-hy-app has 4.0 GiB free")
+	assert.Contains(t, r.lines[0], "chat_main: Node node-a has 4.0 GiB free")
 	assert.Contains(t, r.lines[0], "below its floor of 5.0 GiB")
 	assert.Contains(t, r.lines[1], "has 30.0 GiB free on its worktree volume again")
 	assert.Equal(t, []string{

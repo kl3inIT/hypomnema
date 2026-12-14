@@ -192,8 +192,8 @@ func TestNodesToAvoidForTasksKeepsTheWindow(t *testing.T) {
 }
 
 // Scenario: zm on 2026-11-17. elitex (cap 1, 3.8 GiB, 99.8% CPU) and
-// stc-hy-app (cap 4, 31.4 GiB, 0.1% CPU). elitex has the smaller id, and won
-// the tie under the count of Dispatches; stc-hy-app has more free capacity,
+// node-large (cap 4, 31.4 GiB, 0.1% CPU). elitex has the smaller id, and won
+// the tie under the count of Dispatches; node-large has more free capacity,
 // when both are idle and when it already runs one (and elitex no longer fits
 // a building worker at all: capacity_test.go).
 func TestPlacementZmCaseGoesToTheIdleBigNode(t *testing.T) {
@@ -201,17 +201,17 @@ func TestPlacementZmCaseGoesToTheIdleBigNode(t *testing.T) {
 
 	w := newScoreWorld(t)
 	elitex := w.addNode("elitex", 1, "claude")
-	stc := w.addNode("stc-hy-app", 4, "claude")
-	require.Less(t, elitex.ID, stc.ID, "elitex wins a tie by id")
+	large := w.addNode("node-large", 4, "claude")
+	require.Less(t, elitex.ID, large.ID, "elitex wins a tie by id")
 
 	w.measure(elitex, 3891*gib/1024, 99.8, 1700*gib/1024)
-	w.measure(stc, 31*gib+gib*4/10, 0.1, 6*gib)
+	w.measure(large, 31*gib+gib*4/10, 0.1, 6*gib)
 
 	w.tasks(specs(1)...)
-	assert.Equal(t, map[string]string{"a": stc.ID}, w.placed(w.schedule().Created), "0 of 1 against 0 of 4")
+	assert.Equal(t, map[string]string{"a": large.ID}, w.placed(w.schedule().Created), "0 of 1 against 0 of 4")
 
 	w.tasks(NewTask{Ref: "b", Profile: "implementer", Spec: "b"})
-	assert.Equal(t, map[string]string{"b": stc.ID}, w.placed(w.schedule().Created), "0 of 1 against 1 of 4")
+	assert.Equal(t, map[string]string{"b": large.ID}, w.placed(w.schedule().Created), "0 of 1 against 1 of 4")
 }
 
 // Scenario: nodes that differ only in what they measured. The idler CPU wins;

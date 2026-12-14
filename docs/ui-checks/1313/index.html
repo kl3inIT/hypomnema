@@ -22,7 +22,7 @@
   <main>
     <h1>Memory not limited (#1313)</h1>
     <p>
-      Settings &rarr; Machines with three machines: aioffice-app runs its workers in hypomnema-workers.slice under its
+      Settings &rarr; Machines with three machines: node-a runs its workers in hypomnema-workers.slice under its
       allocatable memory and says nothing more; gpu-box's user manager does not delegate the memory controller, so its
       Memory row says "Memory not limited:" with the node's reason (the whole reason is the line's title); old-laptop is
       of an earlier release, which does not say, and says nothing. Taken by <code>web/tests/machines.spec.ts</code>,

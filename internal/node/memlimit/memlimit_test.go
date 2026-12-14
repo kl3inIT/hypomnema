@@ -22,7 +22,7 @@ import (
 func TestSlicePropertiesAreTheCeilingAsMaxAndHighAndNoSwap(t *testing.T) {
 	t.Parallel()
 
-	// aioffice-app's 33652387840 bytes, less a reserve of 4 GiB and the 1 GiB floor.
+	// A 32 GB node's 33652387840 bytes, less a reserve of 4 GiB and the 1 GiB floor.
 	assert.Equal(t, []string{"MemoryMax=28283678720", "MemoryHigh=28283678720", "MemorySwapMax=0"},
 		SliceProperties(33652387840-5<<30))
 	assert.Equal(t, []string{"MemoryMax=536870912", "MemoryHigh=536870912", "MemorySwapMax=0"},
@@ -90,8 +90,8 @@ func TestDefaultScopeMemoryIsAShareOfTheSlice(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ slice, want int64 }{
-		{slice: 15693860864, want: 7846930432},  // aioffice-serving
-		{slice: 32623456256, want: 16311728128}, // stc-hy-app
+		{slice: 15693860864, want: 7846930432},  // 15.6 GB slice
+		{slice: 32623456256, want: 16311728128}, // 32.6 GB slice
 		{slice: 6 << 30, want: 4 << 30},
 		{slice: 2 << 30, want: 2 << 30},
 		{slice: 0, want: 0},

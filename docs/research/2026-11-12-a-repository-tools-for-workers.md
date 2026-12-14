@@ -19,7 +19,7 @@ repository was found in `server/` or `docs/`).
 
 ## 2. Tried on a node, 2026-11-11
 
-Run `run_ixlirddnrwnah6xde6odkhpf44`: a Codex worker on `aioffice-serving`, as the node's user without sudo, was
+Run `run_ixlirddnrwnah6xde6odkhpf44`: a Codex worker on `node-a`, as the node's user without sudo, was
 told to install Go when it is missing. By its report it downloaded Go 1.27.4 from go.dev to `$HOME/.local/go` in
 about 10 seconds, checked the SHA-256, and ran `go test ./internal/node/acp/` with it. The worker's report was not
 checked on the machine by hand.

@@ -21,7 +21,7 @@ const workspace = {
   name: "add GET /health",
   root: "/srv/hyp/run_1/tsk_1",
   online: true,
-  node_name: "stc-hy-app",
+  node_name: "node-a",
 }
 
 // A 1×1 PNG.

@@ -29,7 +29,7 @@ const workspaces = [
     name: "add a retry button",
     root: "/home/hyp/run_1/tsk_2",
     online: false,
-    node_name: "kdlstc-dev",
+    node_name: "node-a",
   },
   {
     id: "tsk_1",
@@ -37,7 +37,7 @@ const workspaces = [
     name: "add GET /health",
     root: "/srv/hyp/run_1/tsk_1",
     online: true,
-    node_name: "stc-hy-app",
+    node_name: "node-b",
   },
 ]
 
@@ -218,7 +218,7 @@ test("the Files panel shows a chat's folders, their changes and files", async ({
   // Another Task's worktree, on a machine that is offline, is not read.
   await (await shown(page)).getByRole("combobox", { name: "Folder" }).click()
   await page.getByRole("option", { name: /add a retry button/ }).click()
-  await expect(panel(page)).toContainText("kdlstc-dev is offline")
+  await expect(panel(page)).toContainText("node-a is offline")
   expect(asked.some((a) => a.startsWith("tsk_2"))).toBe(false)
 
   await panel(page).getByRole("combobox", { name: "Folder" }).click()
