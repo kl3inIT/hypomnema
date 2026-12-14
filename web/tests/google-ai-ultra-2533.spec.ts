@@ -21,6 +21,14 @@ const ultraModels = [
   "gemini-3.5-flash-lite",
 ]
 
+// Each model's efforts as the catalog lists them (modelgateway/google_ai_ultra_adapter.go googleAIUltraCatalog).
+const ultraEfforts: Record<string, string[]> = {
+  "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+  "gemini-4-neon": ["low", "medium", "high", "xhigh"],
+  "gemini-4-carbon": ["low", "medium", "high"],
+  "gemini-3.5-flash-lite": ["minimal", "low", "medium", "high"],
+}
+
 const ultraAccount: Account = {
   id: "acc_ultra",
   runtime: "google-ai-ultra",
@@ -73,7 +81,7 @@ async function serve(page: Page) {
               max_output: { value: 65_536, source: "google_ai_ultra" },
               input: { value: ["text", "image"], source: "google_ai_ultra" },
               reasoning: { value: true, source: "google_ai_ultra" },
-              efforts: { value: ["low", "medium", "high"], source: "google_ai_ultra" },
+              efforts: { value: ultraEfforts[m], source: "google_ai_ultra" },
             },
           })),
         })
