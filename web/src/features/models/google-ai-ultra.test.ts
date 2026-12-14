@@ -45,4 +45,12 @@ describe("Google AI Ultra models UI state", () => {
     const hint = tokensHint({ source: "google_ai_ultra", value: 400_000 }, 128_000)
     expect(hint.description).toContain("Google AI Ultra's fixed catalog")
   })
+
+  it("names OpenRouter's model list as the source of a served window", () => {
+    const hint = tokensHint(
+      { source: "openrouter", value: 262_144, models_dev: undefined },
+      128_000,
+    )
+    expect(hint.description).toContain("From OpenRouter's model list")
+  })
 })

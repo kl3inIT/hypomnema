@@ -199,6 +199,9 @@ const (
 	// SourceOpenCodeGo is the window or largest output OpenCode's model list gives a model: Go's list a Go model (issue
 	// #854), OpenCode's public list a free one (issue #1764).
 	SourceOpenCodeGo Source = "opencode_go"
+	// SourceOpenRouter is the window or largest output OpenRouter's model list gives a model, a free one models.dev
+	// does not list too (issue #2735).
+	SourceOpenRouter Source = "openrouter"
 	// SourceQoder is the window or largest output of a Qoder model: what the account's own list gives it, else
 	// 9router-go's table of Qoder's models (qoder.StaticModels; issue #1752).
 	SourceQoder   Source = "qoder"
@@ -456,10 +459,11 @@ func (s *Service) resolve(
 	// What Google serves an Antigravity model with comes before the copied table, as omp takes maxTokens and
 	// maxOutputTokens from fetchAvailableModels (issue #587); a value the model sets still wins.
 	// OpenCode Go's list gives each model's window and largest output too (issue #854), as OpenCode's public list
-	// gives a free model's, in the same rows (issue #1764), and so does a Qoder account's (issue #1752).
+	// gives a free model's, in the same rows (issue #1764), and so does a Qoder account's (issue #1752) and OpenRouter's (issue #2735).
 	source := map[string]Source{
 		"antigravity_subscription": SourceAntigravity, googleAIUltraKind: SourceGoogleAIUltra,
-		openCodeGoKind: SourceOpenCodeGo, openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
+		openCodeGoKind: SourceOpenCodeGo, openCodeFreeKind: SourceOpenCodeGo, openRouterKind: SourceOpenRouter,
+		qoderKind: SourceQoder,
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {
