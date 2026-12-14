@@ -338,14 +338,17 @@ func TestModelVendorKnowsQodersAliases(t *testing.T) {
 	}
 	for _, tier := range []string{"efficient", "auto", "ultimate", "performance", "lite"} {
 		assert.Equal(t, "qoder", profilestore.ModelVendor("omp", "qoder/"+tier), tier)
-		assert.Equal(t, "qoder", profilestore.EntryVendor(profilestore.RoleEntry{Runtime: "omp", Provider: "qoder", Model: tier}), tier)
+		entry := profilestore.RoleEntry{Runtime: "omp", Provider: "qoder", Model: tier}
+		assert.Equal(t, "qoder", profilestore.EntryVendor(entry), tier)
 	}
 	for _, model := range []string{"qoder/smodel", "qoder/cmodel", "smodel", "cmodel", "efficient", "auto", "lite",
 		"openrouter/auto", "qodercli/auto"} {
 		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
 	}
-	assert.Empty(t, profilestore.EntryVendor(profilestore.RoleEntry{Runtime: "omp", Provider: "openrouter", Model: "auto"}))
-	assert.Empty(t, profilestore.EntryVendor(profilestore.RoleEntry{Runtime: "omp", Provider: "openrouter", Model: "openrouter/auto"}))
+	for _, model := range []string{"auto", "openrouter/auto"} {
+		entry := profilestore.RoleEntry{Runtime: "omp", Provider: "openrouter", Model: model}
+		assert.Empty(t, profilestore.EntryVendor(entry), model)
+	}
 }
 
 func TestReviewFallsToHy4WhenTheOtherVendorsCannotRun(t *testing.T) {
