@@ -471,7 +471,10 @@ test("pullRequest maps polled state and pullRequestStaleAge flags stale open PRs
 // as waiting for him, as its row says Stopping.
 test("needsYou does not count a Task that is being stopped", () => {
   const open = run("run_s", { bot: "coder" })
-  const stopped = task("t_stop", open.id, { status: "running", cancel_requested_at: "2026-12-12T10:05:00Z" })
+  const stopped = task("t_stop", open.id, {
+    status: "running",
+    cancel_requested_at: "2026-12-12T10:05:00Z",
+  })
 
   expect(needsYou(boardCards(board([stopped], [open]), [question("q_s", stopped)]))).toBe(0)
 })

@@ -148,7 +148,7 @@ for (const state of ["row", "panel"] as const) {
         panel.locator("span", { hasText: /^Worker lost, stop not proven$/ }),
       ).toBeVisible()
     } else {
-      await expect(page.getByText("Worker lost", { exact: true })).toBeVisible()
+      await expect(page.getByText("Worker lost", { exact: true }).first()).toBeVisible()
       await expect(page.getByText("Stop not proven · 9324 processes alive")).toBeVisible()
     }
     await shot(page, `worker-lost-${state}`)

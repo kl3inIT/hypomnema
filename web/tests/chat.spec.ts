@@ -880,7 +880,9 @@ test("a Task that asks the owner says Waiting for you in the dock", async ({ pag
   await write(page, state(false))
 
   const docked = page.getByRole("list", { name: "Runs of this chat" })
-  await docked.getByRole("button", { name: /^Add a \/health page to the control plane: Needs you/ }).click()
+  await docked
+    .getByRole("button", { name: /^Add a \/health page to the control plane: Needs you/ })
+    .click()
   const row = docked.getByRole("button", { name: /^Open Task Add Google login/ })
   await expect(row).toContainText("Waiting for you")
   await expect(row).not.toContainText("Read: package.json")
