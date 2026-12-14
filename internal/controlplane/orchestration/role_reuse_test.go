@@ -79,7 +79,7 @@ func TestAnImplementerStillWaitsWhenEveryFreeModelAnsweredIt(t *testing.T) {
 	w.routeImplementers(deepseekEntry, hy4Entry, codexEntry)
 	task := w.tasks(NewTask{Ref: "work", Kind: "narrow", Spec: "work"})[0]
 	workedDownItsChain(t, w, task)
-	w.routeImplementers(codexEntry, claudeEntry, deepseekEntry, hy4Entry)
+	w.routeImplementers(codexEntry, deepseekEntry, hy4Entry)
 
 	require.Empty(t, w.schedule().Created)
 	assert.Contains(t, w.task(task.ID).WaitingReason, deepseekModel+": skipped, it already answered this Task")
