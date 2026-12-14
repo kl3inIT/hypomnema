@@ -2288,6 +2288,91 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario (issue #2707): with an OpenRouter provider's "Free models only" on, a custom gateway alias whose OpenRouter
+// targets are all paid stays visible on the owner's provider page, marked "Hidden by free-only mode"; turning the
+// option off clears the mark.
+for (const theme of ["light", "dark"] as const) {
+  test(`OpenRouter paid-only alias is shown marked hidden by free-only mode in ${theme}`, async ({
+    page,
+  }) => {
+    const key: Account = {
+      id: "acc_router",
+      runtime: "openrouter",
+      label: "main",
+      status: "active",
+      position: 1,
+      created_at: added,
+      sign_in: "active",
+    }
+    await fakeServer(page, [key])
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    const free = ["meta/muse-ember-1.1:free"]
+    let freeOnly = true
+    const router = () =>
+      provider("openrouter", "openrouter", freeOnly ? free : [...free, "vendor/paid-model"], {
+        free_models_only: freeOnly,
+      })
+    const gatewayList = () => [
+      {
+        name: "paid-alias",
+        targets: [{ provider: "openrouter", upstream_model: "vendor/paid-model" }],
+        hidden: false,
+        hidden_by_free_models_only: freeOnly || undefined,
+        updated_at: added,
+        attributes: {
+          context_window: { value: 128_000, source: "models_dev", models_dev: 128_000 },
+          max_output: { value: 16_384, source: "models_dev", models_dev: 16_384 },
+          input: { value: ["text"], source: "models_dev", models_dev: ["text"] },
+          reasoning: { value: false, source: "models_dev", models_dev: false },
+          efforts: { source: "unknown" },
+          price: { input: 2.5, output: 10, source: "models_dev" },
+        },
+      },
+      {
+        name: "openrouter/meta/muse-ember-1.1:free",
+        targets: [{ provider: "openrouter", upstream_model: "meta/muse-ember-1.1:free" }],
+        hidden: false,
+        updated_at: added,
+        attributes: {
+          context_window: { value: 131_072, source: "models_dev", models_dev: 131_072 },
+          max_output: { value: 8192, source: "models_dev", models_dev: 8192 },
+          input: { value: ["text"], source: "models_dev", models_dev: ["text"] },
+          reasoning: { value: false, source: "models_dev", models_dev: false },
+          efforts: { source: "unknown" },
+          price: { input: 0, output: 0, source: "free_model" },
+        },
+      },
+    ]
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: { data: [...providers.filter((p) => p.name !== "openrouter"), router()] },
+      }),
+    )
+    await page.route("**/api/v1/providers/openrouter/free-models-only", (route) => {
+      const body = route.request().postDataJSON() as { free_models_only: boolean }
+      freeOnly = body.free_models_only
+
+      return route.fulfill({ json: router() })
+    })
+    await page.route("**/api/v1/gateway/models", (route) =>
+      route.fulfill({ json: { data: gatewayList() } }),
+    )
+    await page.goto("/settings/models/openrouter")
+
+    const aliasRow = page.getByLabel("Model paid-alias")
+    await expect(aliasRow).toBeVisible()
+    await expect(aliasRow.getByText("Hidden by free-only mode")).toBeVisible()
+    expect(await fits(page)).toBe(true)
+    await shot(page, `provider-openrouter-paid-alias-hidden-${theme}`)
+
+    await page.getByRole("switch", { name: "Free models only" }).click()
+    await expect(aliasRow).toBeVisible()
+    await expect(aliasRow.getByText("Hidden by free-only mode")).toHaveCount(0)
+    expect(await fits(page)).toBe(true)
+    await shot(page, `provider-openrouter-paid-alias-active-${theme}`)
+  })
+}
+
 // Scenario (issue #1736): Qoder is a provider whose account is a Personal Access Token. Its card lists the account's
 // own models and the account's credits, used and when they end; adding one asks for a Personal Access Token (pt-…),
 // says the models are picked by hand, and sends it as an account of runtime qoder.

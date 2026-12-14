@@ -939,12 +939,23 @@ func (c *session) push(ctx context.Context) error {
 			o.AccountRef != profilestore.GatewayAccountRef {
 			creds, err := c.srv.agyCredentials(ctx, o.AccountRef)
 			if err != nil {
-				c.srv.logger.WarnContext(ctx, "an agy worker's account gives no token pair",
+				// Its node would refuse an offer with no token pair, and the Dispatch would fail to start and count
+				// against its Task: the offer is taken back instead, and placement chooses again, another account
+				// or the next entry of the chain (issue #2724; as a login the vendor refused rests the account,
+				// gateway.go ErrAccountResting).
+				c.srv.logger.WarnContext(ctx, "an agy worker's account gives no token pair; its offer is withdrawn",
 					slog.String("dispatch", o.DispatchID), slog.String("account_id", o.AccountRef),
 					slog.String("error", err.Error()))
-			} else {
-				o.AgyCredentials = &creds
+				delete(c.offered, o.DispatchID)
+				if werr := c.srv.svc.WithdrawOffer(ctx, o.DispatchID, err.Error()); werr != nil {
+					c.srv.logger.WarnContext(ctx, "withdrawing an offer",
+						slog.String("dispatch", o.DispatchID), slog.String("error", werr.Error()))
+				}
+
+				continue
 			}
+
+			o.AgyCredentials = &creds
 		}
 
 		// And the model's sizes, so its CLI compacts before the window is full (issue #1019).

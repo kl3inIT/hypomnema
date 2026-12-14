@@ -478,16 +478,19 @@ func TestTheFormReadsTheModelsCapabilitiesAndAVideoItsCost(t *testing.T) {
 	assert.Equal(t, 4, c.MinDuration)
 	assert.True(t, c.Audio)
 	assert.Contains(t, c.Prices, openapi.VideoPrice{Resolution: "720p", UsdPerMillionTokens: 10})
+	assert.Equal(t, []openapi.VideoReferenceTask{"reference", "edit", "extend"}, c.Tasks)
 
 	w.exec(`INSERT INTO video_generations (id, state, provider, model, prompt, params, task_id, key_name, requested_by,
 		expires_at, seed, completion_tokens, duration_s, resolution, created_at, updated_at)
 		VALUES ('vgen_dddddddddddddddddddddddddd', 'succeeded', 'seedance', 'doubao-seedance-2-5-260628', 'A cat',
-		'{"seed":42}', 'cgt-1', 'video-seedance', 'owner', 0, 78674, 108000, 5, '720p', 1, 1)`)
+		'{"seed":42,"mode":"references","task":"edit"}', 'cgt-1', 'video-seedance', 'owner', 0, 78674, 108000, 5,
+		'720p', 1, 1)`)
 
 	got, err := owner.GetVideoGenerationWithResponse(t.Context(), "vgen_dddddddddddddddddddddddddd")
 	require.NoError(t, err)
 	require.NotNil(t, got.JSON200, string(got.Body))
 	assert.Equal(t, ptr(int64(42)), got.JSON200.RequestedSeed)
+	assert.Equal(t, ptr(openapi.VideoReferenceTask("edit")), got.JSON200.Task)
 	assert.Equal(t, ptr(int64(78674)), got.JSON200.Seed)
 	require.NotNil(t, got.JSON200.CostUsd)
 	assert.InDelta(t, 1.08, *got.JSON200.CostUsd, 1e-9)

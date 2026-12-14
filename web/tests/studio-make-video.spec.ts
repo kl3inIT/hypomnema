@@ -43,6 +43,7 @@ const providers = {
         references: { images: 30, videos: 10, audios: 10, longest_seconds: 30, audio_alone: true },
         draft: true,
         final_resolutions: ["1080p", "4k"],
+        tasks: ["reference", "edit", "extend"],
         prices: [
           { resolution: "480p", usd_per_million_tokens: 10 },
           { resolution: "720p", usd_per_million_tokens: 10 },
@@ -360,7 +361,8 @@ function wav(seconds: number) {
 
 // Scenario (issue #2570): the form shows only the inputs of the mode chosen. First and last frame takes two images;
 // References takes images, a video and a sound in one drop, each numbered as the prompt names it, in the order
-// chosen, and sends them all.
+// chosen, and sends them all. Issue #2595: an edit of the 3 s clip is refused (Seedance edits 4 s and longer); an
+// extend keeps the clip's ratio, so only Adaptive is offered, and is sent as Ark's task.
 test("the owner makes a video from first and last frames, and one from references", async ({
   page,
 }) => {
@@ -397,10 +399,24 @@ test("the owner makes a video from first and last frames, and one from reference
   await expect(dialog.getByRole("button", { name: "Generate" })).toBeEnabled()
   await shot(page, "mode-references")
 
+  await dialog.getByRole("button", { name: "Edit a video" }).click()
+  await expect(
+    dialog.getByText("seg-001.mp4 is shorter than 4 s, the shortest video Seedance edits."),
+  ).toBeVisible()
+  await expect(dialog.getByText("As long as the video it edits.")).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Generate" })).toBeDisabled()
+  await shot(page, "task-edit-refused")
+
+  await dialog.getByRole("button", { name: "Extend a video" }).click()
+  await expect(dialog.getByRole("button", { name: "16:9" })).toHaveCount(0)
+  await expect(dialog.getByRole("button", { name: "Generate" })).toBeEnabled()
+  await shot(page, "task-extend")
+
   await dialog.getByRole("button", { name: "Generate" }).click()
   await expect(dialog).toBeHidden()
   expect(p.asked).toMatchObject({
     mode: "references",
+    task: "extend",
     // The frame mode before switched 16:9 to Adaptive; it stays.
     ratio: "adaptive",
     inputs: [

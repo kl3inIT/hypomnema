@@ -376,6 +376,9 @@ const (
 	// ReasonAccountsCooling: every account of the runtime cools down or is occupied
 	// by another native worker. A Task that waits for one is not escalated by it.
 	ReasonAccountsCooling = "accounts_cooling"
+	// ReasonLoginRequired: every active worker account of the runtime was refused for good by its vendor and waits
+	// for the owner to sign in again (issue #2724). Nothing ends it by itself.
+	ReasonLoginRequired = "login_required"
 	// ReasonUsageLimit: every active worker account of the runtime rests in
 	// account_cooldowns (none is free or merely occupied by an active worker) and at
 	// least one rests on CoolingUsageLimit (issue #2027). Distinguishes exhausted

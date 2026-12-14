@@ -1,13 +1,23 @@
 package awscost_test
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/costexplorer"
+	"github.com/aws/aws-sdk-go-v2/service/costexplorer/types"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -523,4 +533,144 @@ func TestAProlongedFailureKeepsTheLastRise(t *testing.T) {
 		assert.Equal(t, []string{mainAccount + " read-failed warning", rise}, kinds(w.collectFailed()),
 			"day %d of the failure", day)
 	}
+}
+
+type afterTransmitFunc func(context.Context, *smithyhttp.InterceptorContext) error
+
+func (f afterTransmitFunc) AfterTransmit(ctx context.Context, in *smithyhttp.InterceptorContext) error {
+	return f(ctx, in)
+}
+
+// pauseAfterBodyWriteConn holds net/http's persistConn.writeLoop right after the request body bytes are written
+// to the kernel so smithy-go receives the 200 headers and closes the request body before writeLoop runs its
+// trailing io.Copy(io.Discard, body) drain (#2712).
+type pauseAfterBodyWriteConn struct {
+	net.Conn
+
+	ctx        context.Context //nolint:containedctx // test conn unblocks if the test context is canceled
+	writes     atomic.Int32
+	release    <-chan struct{}
+	closed     chan struct{}
+	closedOnce sync.Once
+}
+
+func (c *pauseAfterBodyWriteConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err == nil && c.writes.Add(1) == 2 {
+		select {
+		case <-c.release:
+		case <-c.ctx.Done():
+		}
+	}
+
+	return n, err
+}
+
+func (c *pauseAfterBodyWriteConn) Close() error {
+	err := c.Conn.Close()
+	c.closedOnce.Do(func() { close(c.closed) })
+
+	return err
+}
+
+// Regression test for #2712: smithy-go closes the request body as soon as client.Do returns, before deserializing
+// the 200 response body. If persistConn.writeLoop has not yet drained the request body, an io.WriterTo request body
+// returns io.EOF from WriteTo(io.Discard), causing writeLoop to close the TCP connection while the 200 response body
+// is still unread.
+func TestCostExplorerResponseOutlivesClosedRequestBody(t *testing.T) {
+	t.Parallel()
+
+	ce := newEndpoint(t)
+	ce.bill(mainAccount).daily(ec2, 10, monthBack, morning)
+	ce.bill(mainAccount).daily(s3, 5, monthBack, morning)
+
+	creds := credentials.NewStaticCredentialsProvider("AKID"+mainAccount, "secret", "")
+	client := awscost.CostExplorer(ce.URL)(creds)
+
+	release := make(chan struct{})
+	closed := make(chan struct{})
+	wrote := make(chan error, 1)
+
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			wrote <- info.Err
+		},
+	})
+
+	var wroteErr error
+
+	in := &costexplorer.GetCostAndUsageInput{
+		TimePeriod:  &types.DateInterval{Start: aws.String(day(firstDay)), End: aws.String("2026-12-02")},
+		Granularity: types.GranularityDaily,
+		Metrics:     []string{"UnblendedCost"},
+		GroupBy: []types.GroupDefinition{
+			{Type: types.GroupDefinitionTypeDimension, Key: aws.String(string(types.DimensionService))},
+			{Type: types.GroupDefinitionTypeDimension, Key: aws.String(string(types.DimensionRecordType))},
+		},
+	}
+
+	out, err := client.GetCostAndUsage(ctx, in, func(o *costexplorer.Options) {
+		buildable, ok := o.HTTPClient.(*awshttp.BuildableClient)
+		require.True(t, ok, "HTTPClient should be *awshttp.BuildableClient")
+
+		var dialer net.Dialer
+
+		o.HTTPClient = buildable.WithTransportOptions(func(tr *http.Transport) {
+			tr.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+				conn, dialErr := dialer.DialContext(dialCtx, network, addr)
+				if dialErr != nil {
+					return nil, dialErr
+				}
+
+				return &pauseAfterBodyWriteConn{
+					Conn:    conn,
+					ctx:     ctx,
+					release: release,
+					closed:  closed,
+				}, nil
+			}
+		})
+
+		o.Interceptors.AddAfterTransmit(afterTransmitFunc(
+			func(icCtx context.Context, _ *smithyhttp.InterceptorContext) error {
+				close(release)
+
+				select {
+				case wroteErr = <-wrote:
+					if wroteErr != nil {
+						select {
+						case <-closed:
+						case <-icCtx.Done():
+						}
+					}
+				case <-icCtx.Done():
+				}
+
+				return nil
+			},
+		))
+	})
+
+	require.NoError(t, err)
+	assert.NoError(t, wroteErr, "persistConn.writeLoop should not receive io.EOF after smithy closes the request body")
+	assert.Len(t, out.ResultsByTime, 30)
+}
+
+// Regression test for SDK read-timeout configuration: CostExplorer must keep HTTPClient as *awshttp.BuildableClient
+// so costexplorer.New installs the service read timeout when AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026=true.
+func TestCostExplorerHonorsSDKReadTimeoutFlag(t *testing.T) {
+	t.Setenv("AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026", "true")
+
+	creds := credentials.NewStaticCredentialsProvider("AKID"+mainAccount, "secret", "")
+	client := awscost.CostExplorer("https://ce.us-east-1.amazonaws.com")(creds)
+
+	ceClient, ok := client.(*costexplorer.Client)
+	require.True(t, ok)
+
+	buildable, ok := ceClient.Options().HTTPClient.(*awshttp.BuildableClient)
+	require.True(t, ok, "HTTPClient must remain *awshttp.BuildableClient")
+
+	readTimeout, ok := buildable.GetReadTimeout()
+	require.True(t, ok, "SDK should configure a default read timeout when AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026=true")
+	assert.Positive(t, readTimeout)
 }

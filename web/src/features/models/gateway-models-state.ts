@@ -208,6 +208,7 @@ const ownLists: Partial<Record<GatewayModelSource, string>> = {
   antigravity: "CLIProxyAPI's list of Antigravity's models",
   google_ai_ultra: "Google AI Ultra's fixed catalog",
   opencode_go: "OpenCode's model list",
+  openrouter: "OpenRouter's model list",
   qoder: "Qoder's model list",
 }
 

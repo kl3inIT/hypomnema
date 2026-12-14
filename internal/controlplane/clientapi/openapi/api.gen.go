@@ -1255,6 +1255,7 @@ const (
 	GatewayModelSourceGoogleAiUltra GatewayModelSource = "google_ai_ultra"
 	GatewayModelSourceModelsDev     GatewayModelSource = "models_dev"
 	GatewayModelSourceOpencodeGo    GatewayModelSource = "opencode_go"
+	GatewayModelSourceOpenrouter    GatewayModelSource = "openrouter"
 	GatewayModelSourceQoder         GatewayModelSource = "qoder"
 	GatewayModelSourceSet           GatewayModelSource = "set"
 	GatewayModelSourceUnknown       GatewayModelSource = "unknown"
@@ -1272,6 +1273,8 @@ func (e GatewayModelSource) Valid() bool {
 	case GatewayModelSourceModelsDev:
 		return true
 	case GatewayModelSourceOpencodeGo:
+		return true
+	case GatewayModelSourceOpenrouter:
 		return true
 	case GatewayModelSourceQoder:
 		return true
@@ -4011,6 +4014,27 @@ func (e VideoRatio) Valid() bool {
 	}
 }
 
+// Defines values for VideoReferenceTask.
+const (
+	Edit      VideoReferenceTask = "edit"
+	Extend    VideoReferenceTask = "extend"
+	Reference VideoReferenceTask = "reference"
+)
+
+// Valid indicates whether the value is a known member of the VideoReferenceTask enum.
+func (e VideoReferenceTask) Valid() bool {
+	switch e {
+	case Edit:
+		return true
+	case Extend:
+		return true
+	case Reference:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VideoResolution.
 const (
 	N1080p VideoResolution = "1080p"
@@ -6707,6 +6731,9 @@ type GatewayModel struct {
 	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
 	Hidden bool `json:"hidden"`
 
+	// HiddenByFreeModelsOnly Every target of this gateway alias is refused by a free-only OpenRouter provider (issue #2707): GET /v1/models and the pickers leave it out, while the owner's model lists keep it marked.
+	HiddenByFreeModelsOnly *bool `json:"hidden_by_free_models_only,omitempty"`
+
 	// Name What a client calls the model.
 	Name string `json:"name"`
 
@@ -6736,7 +6763,7 @@ type GatewayModelEffort string
 type GatewayModelEfforts struct {
 	ModelsDev *[]GatewayModelEffort `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, openrouter the one OpenRouter's model list gives, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource    `json:"source"`
 	Value  *[]GatewayModelEffort `json:"value,omitempty"`
 }
@@ -6745,7 +6772,7 @@ type GatewayModelEfforts struct {
 type GatewayModelInput struct {
 	ModelsDev *[]GatewayModelInputKind `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, openrouter the one OpenRouter's model list gives, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource       `json:"source"`
 	Value  *[]GatewayModelInputKind `json:"value,omitempty"`
 }
@@ -6784,7 +6811,7 @@ type GatewayModelPriceSource string
 type GatewayModelReasoning struct {
 	ModelsDev *bool `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, openrouter the one OpenRouter's model list gives, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 	Value  *bool              `json:"value,omitempty"`
 }
@@ -6801,7 +6828,7 @@ type GatewayModelSettings struct {
 	Reasoning *bool                      `json:"reasoning,omitempty"`
 }
 
-// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, openrouter the one OpenRouter's model list gives, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 type GatewayModelSource string
 
 // GatewayModelTarget defines model for GatewayModelTarget.
@@ -6815,7 +6842,7 @@ type GatewayModelTokens struct {
 	// ModelsDev What models.dev gives, when it gives one.
 	ModelsDev *int64 `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, openrouter the one OpenRouter's model list gives, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
 	Source GatewayModelSource `json:"source"`
 
 	// Value The number of tokens used; absent when unknown.
@@ -11015,7 +11042,7 @@ type Task struct {
 	Title     *string   `json:"title,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -11120,7 +11147,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -11863,6 +11890,9 @@ type VideoGeneration struct {
 	Seed  *int64               `json:"seed,omitempty"`
 	State VideoGenerationState `json:"state"`
 
+	// Task What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+	Task *VideoReferenceTask `json:"task,omitempty"`
+
 	// TaskId The provider's task.
 	TaskId string `json:"task_id"`
 
@@ -11919,6 +11949,9 @@ type VideoGenerationRequest struct {
 
 	// Seed The same seed and request make the same video; a random one when left out.
 	Seed *int64 `json:"seed,omitempty"`
+
+	// Task What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+	Task *VideoReferenceTask `json:"task,omitempty"`
 }
 
 // VideoImageInput defines model for VideoImageInput.
@@ -12085,6 +12118,9 @@ type VideoModelCapabilities struct {
 
 	// Seed Whether it takes a seed.
 	Seed bool `json:"seed"`
+
+	// Tasks The references tasks a request may name (Seedance 2.5); empty when it names none.
+	Tasks []VideoReferenceTask `json:"tasks"`
 }
 
 // VideoModelChoice defines model for VideoModelChoice.
@@ -12256,6 +12292,9 @@ type VideoReferenceLimits struct {
 	LongestSeconds int `json:"longest_seconds"`
 	Videos         int `json:"videos"`
 }
+
+// VideoReferenceTask What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+type VideoReferenceTask string
 
 // VideoResolution defines model for VideoResolution.
 type VideoResolution string

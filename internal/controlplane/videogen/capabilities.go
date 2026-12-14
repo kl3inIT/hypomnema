@@ -42,6 +42,24 @@ func ModeRoles(mode string) []string {
 	return nil
 }
 
+// The tasks of the references mode, Ark's omni_reference_task_type: a new video from the references, an edit of a
+// reference video, or an extend of one forward or backward. Left out, Ark tells the task from the inputs and the
+// prompt, and fails the task after it started when its ratio or length does not fit (InvalidParameter.
+// TaskTypeConstraint); named, it checks them before. Seedance 2.5 alone takes it (Ark's create-task reference,
+// "Supported models: Dreamina-Seedance-2.5 series"; byteplus-sa/ark-mcp model_capabilities.py
+// SEEDANCE_2_5_TASK_TYPES; ComfyUI offers task_type on its 2.5 nodes only).
+const (
+	TaskReference = "reference"
+	TaskEdit      = "edit"
+	TaskExtend    = "extend"
+)
+
+// Tasks are every task of the references mode.
+func Tasks() []string { return []string{TaskReference, TaskEdit, TaskExtend} }
+
+// ShortestEditSeconds is the shortest video Seedance 2.5 edits ("the video must be 4–30 seconds long").
+const ShortestEditSeconds = 4
+
 // framedMode says the output follows a first frame, so Seedance 2.5 takes only an adaptive ratio.
 func framedMode(mode string) bool { return mode == ModeFirstFrame || mode == ModeFirstLastFrame }
 
@@ -86,6 +104,9 @@ type Capabilities struct {
 	References References
 	// Draft says it makes a 480p draft a final is made from (Seedance 2.5 alone).
 	Draft bool
+	// Tasks are the references tasks it is told (Tasks), each with Ark's checks: an edit only at an adaptive ratio
+	// and duration -1, an extend only at an adaptive ratio. None: the request names no task.
+	Tasks []string
 	// USDPerMillion is the price of a million output tokens by resolution, where it is known.
 	USDPerMillion map[string]float64
 }
@@ -188,12 +209,12 @@ var models = map[string]Capabilities{
 	"2-5": {
 		Name: "Seedance 2.5", Resolutions: Resolutions, MinDuration: 4, MaxDuration: 30, Auto: true, Audio: true,
 		Seed: true, Modes: Modes(), References: seedance25References, Draft: true, FrameRatios: []string{"adaptive"},
-		USDPerMillion: seedance25Prices,
+		Tasks: Tasks(), USDPerMillion: seedance25Prices,
 	},
 	"2-5-flash": {
 		Name: "Seedance 2.5 Flash", Resolutions: lowResolutions, MinDuration: 4, MaxDuration: 30, Auto: true,
 		Audio: true, Modes: Modes(), References: seedance25FlashReferences, FrameRatios: []string{"adaptive"},
-		USDPerMillion: seedance25FlashPrices,
+		Tasks: Tasks(), USDPerMillion: seedance25FlashPrices,
 	},
 }
 
@@ -211,7 +232,7 @@ func CapabilitiesOf(model string) Capabilities {
 		return Capabilities{
 			Name: model, Resolutions: Resolutions, Ratios: Ratios, FrameRatios: Ratios, MinDuration: MinDuration,
 			MaxDuration: MaxDuration, Auto: true, Audio: true, Seed: true, Modes: Modes(),
-			References: seedance25References, Draft: true,
+			References: seedance25References, Draft: true, Tasks: Tasks(),
 		}
 	}
 
@@ -248,6 +269,8 @@ var refusalWords = map[string]string{
 	RefusedInputType: "Ark takes PNG, JPEG or WebP images, MP4 or MOV videos and WAV or MP3 sound.",
 	RefusedDraft:     "Only Seedance 2.5 makes a draft, and only at 480p.",
 	RefusedFinal:     "A final is made from a draft Ark made in the last 14 days, at 1080p or 4K.",
+	RefusedTask: "An edit or an extend takes the reference video it changes, in the references mode, on " +
+		"Seedance 2.5; it keeps that video's ratio, and an edit its length.",
 	RefusedNoPublicOrigin: "Ark fetches reference media from this control plane's public address, " +
 		"which is not set or is not an https address (HYPOMNEMA_PUBLIC_URL).",
 }
@@ -266,6 +289,7 @@ const (
 	RefusedDraft          = "SEEDANCE_DRAFT_NOT_SUPPORTED"
 	RefusedFinal          = "SEEDANCE_FINAL_NOT_AVAILABLE"
 	RefusedNoPublicOrigin = "SEEDANCE_NO_PUBLIC_ORIGIN"
+	RefusedTask           = "SEEDANCE_TASK_NOT_SUPPORTED"
 )
 
 func refused(code, detail string, args ...any) *RefusalError {
@@ -302,6 +326,13 @@ func (c Capabilities) refuse(model string, req Request) error {
 	case req.Ratio != "" && framedMode(req.Mode) && !slices.Contains(c.FrameRatios, req.Ratio):
 		return refused(RefusedRatio, "%s keeps the first frame's ratio: ask %s, not %s", who,
 			strings.Join(c.FrameRatios, ", "), req.Ratio)
+	case req.Task != "" && !slices.Contains(c.Tasks, req.Task):
+		return refused(RefusedTask, "%s is told no task; leave it out and say it in the prompt", who)
+	case (req.Task == TaskEdit || req.Task == TaskExtend) && req.Ratio != "adaptive":
+		return refused(RefusedRatio, "an %s keeps its video's ratio: ask adaptive, not %s", req.Task, req.Ratio)
+	case req.Task == TaskEdit && req.Duration != AutoDuration:
+		return refused(RefusedDuration, "an edit keeps its video's length: ask %d, not %d", AutoDuration,
+			req.Duration)
 	case req.Duration == AutoDuration && !c.Auto:
 		return refused(RefusedDuration, "%s makes %d to %d seconds and does not choose its length", who,
 			c.MinDuration, c.MaxDuration)
@@ -319,14 +350,14 @@ func (c Capabilities) refuse(model string, req Request) error {
 	}
 
 	if req.Mode == ModeReferences {
-		return c.References.refuse(who, req.Inputs)
+		return c.References.refuse(who, req.Task, req.Inputs)
 	}
 
 	return nil
 }
 
-// refuse checks the references of a request against what the model takes.
-func (r References) refuse(who string, inputs []Input) error {
+// refuse checks the references of a request, and of its task, against what the model takes.
+func (r References) refuse(who, task string, inputs []Input) error {
 	count := map[string]int{}
 	seconds := map[string]float64{}
 
@@ -337,6 +368,11 @@ func (r References) refuse(who string, inputs []Input) error {
 		if in.Seconds != 0 && (in.Seconds < ShortestReferenceSeconds || in.Seconds > float64(r.LongestSeconds)) {
 			return refused(RefusedReferenceLimit, "input %d is %.1f s; %s takes a clip of %d to %d s", i+1,
 				in.Seconds, who, ShortestReferenceSeconds, r.LongestSeconds)
+		}
+
+		if task == TaskEdit && in.Role == RoleReferenceVideo && in.Seconds != 0 && in.Seconds < ShortestEditSeconds {
+			return refused(RefusedReferenceLimit, "input %d is %.1f s; %s edits a video of %d to %d s", i+1,
+				in.Seconds, who, ShortestEditSeconds, r.LongestSeconds)
 		}
 	}
 

@@ -308,7 +308,8 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
 		if errors.Is(err, diskguard.ErrDirty) && tree.HasRepo && d.dirtyWorktreeDue(tree) {
 			var saved WorktreeSnapshot
-			if saved, err = d.cfg.Maintenance.DiscardWorktree(ctx, tree.Path, stopped); err == nil && !r.DryRun {
+			if saved, err = d.cfg.Maintenance.DiscardWorktree(ctx, tree.Path, stopped); err == nil && !r.DryRun &&
+				saved.Path != "" {
 				r.saved(home, id, tree.TaskEnded, saved)
 			}
 		}

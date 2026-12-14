@@ -454,8 +454,8 @@ const scopeMemoryFloor = 4 << 30
 // DefaultScopeMemory is a worker scope's MemoryMax when its profile sets no limits.memory, from the slice's MemoryMax
 // (issue #2576): half of it, so one worker never takes the whole slice from the others (on 2026-12-10 one worker's
 // storm did, and killed its own shim and every start beside it), but a big build still fits; at least
-// scopeMemoryFloor, and never more than the slice. A 15.6 GB slice (aioffice-serving) gives 7.8 GB, stc-hy-app's
-// 32.6 GB gives 16.3 GB, a 6 GB one 4 GiB. A slice without a ceiling (0) gives none. The control plane computes it
+// scopeMemoryFloor, and never more than the slice. A 15.6 GB slice gives 7.8 GB, a 32.6 GB slice gives 16.3 GB,
+// a 6 GB one 4 GiB. A slice without a ceiling (0) gives none. The control plane computes it
 // too, to send a worker its learned ceiling only above it (issue #2700). The share is inference: OpenHands and Coder
 // give a fixed value, which would fit neither a 6 GB node nor a 32 GB one.
 func DefaultScopeMemory(sliceMax int64) int64 {

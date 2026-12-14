@@ -280,11 +280,11 @@ test("a card names its machine and runtime", () => {
   const [card] = boardCards(
     board([t], [open]),
     [],
-    [{ id: "nod_1", name: "aioffice-app" } as never],
+    [{ id: "nod_1", name: "node-a" } as never],
     [{ name: "implementer", runtime: "codex" } as never],
   )
 
-  expect(card?.node).toBe("aioffice-app")
+  expect(card?.node).toBe("node-a")
   expect(card?.runtime).toBe("codex")
 })
 

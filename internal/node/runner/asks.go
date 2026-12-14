@@ -32,9 +32,18 @@ func (s *Supervisor) Asked(id, reportID, questionID string) {
 	}
 
 	for _, q := range qs {
-		if r, _ := bridge.Marked(dir, q.Seq, "report"); r == reportID {
-			_ = bridge.Mark(dir, q.Seq, "question", questionID)
+		if r, _ := bridge.Marked(dir, q.Seq, "report"); r != reportID {
+			continue
 		}
+
+		// The control plane repeats its acknowledgement until the answer arrives. Rewriting an unchanged mark
+		// renames over it, and on Windows a reader racing that rename fails and falls back to the "ask_<seq>"
+		// id instead of the question's (issue #2732).
+		if cur, _ := bridge.Marked(dir, q.Seq, "question"); cur == questionID {
+			continue
+		}
+
+		_ = bridge.Mark(dir, q.Seq, "question", questionID)
 	}
 }
 

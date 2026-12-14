@@ -277,12 +277,25 @@ func parseChatRequest(raw []byte) (chatRequest, error) {
 	return req, nil
 }
 
+// upstreamBodyOptions controls vendor-specific request fields that forUpstreamWith preserves.
+type upstreamBodyOptions struct {
+	// keepPromptCacheOptions keeps OpenRouter's prompt_cache_options for upstreams that support it (issue #2572).
+	keepPromptCacheOptions bool
+}
+
 // forUpstream returns the body to send: the client's, with the provider's
 // name for the model and, for a stream, a request for its usage. Claude's
-// signed reasoning is left out: this model is another vendor's (issue #2528).
+// signed reasoning and OpenRouter's prompt_cache_options are left out: this
+// model is another vendor's (issues #2528, #2551, #2572).
 func (r chatRequest) forUpstream(model string) ([]byte, error) {
+	return r.forUpstreamWith(model, upstreamBodyOptions{})
+}
+
+func (r chatRequest) forUpstreamWith(model string, opts upstreamBodyOptions) ([]byte, error) {
 	fields := maps.Clone(r.fields)
-	delete(fields, "prompt_cache_options")
+	if !opts.keepPromptCacheOptions {
+		delete(fields, "prompt_cache_options")
+	}
 
 	if messages, changed := claude.WithoutClaudeReasoning(fields["messages"]); changed {
 		fields["messages"] = messages

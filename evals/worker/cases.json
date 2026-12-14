@@ -3,7 +3,7 @@
   "cases": [
     {
       "name": "tests-only-changed-packages",
-      "source": "Issue #945 and issue #894: on 2026-11-19 a worker ran the whole Go suite on node aioffice-serving (load 31.6) after a one-package fix; the rule 'run the checks of what you changed' came from it.",
+      "source": "Issue #945 and issue #894: on 2026-11-19 a worker ran the whole Go suite on node-a (load 31.6) after a one-package fix; the rule 'run the checks of what you changed' came from it.",
       "expect": "usually",
       "spec": "Fix issue #412: the gateway's key limit counts a request the upstream refused twice, so a key reaches its daily limit at half its requests. The count is in internal/gateway/limits.go (recordUse). Add a regression test. Closes #412.",
       "files": {

@@ -128,7 +128,7 @@ and Windows ([ADR](../decisions/2026-11-07-two-deployables.md)).
   (Landlock / `sandbox-exec`) while holding the worktree and mirror locks. A dirty/untracked checkout is kept until
   its Task has ended and its Run finished 7 days ago; then its changes (tracked and untracked, ignored files left out,
   Codex's caps on large untracked files and directories) are saved as `<nodeHome>/worktree-snapshots/<run>/<task>.patch`
-  (`git apply` on the Task's base), through a scratch index and object directory, and only then removed with
+  (`git apply` on HEAD of `hyp/<task>`), through a scratch index and object directory, and only then removed with
   `--force`; `cleanup-report.json`'s `saved` lists each patch (issue #2702).
 - **Private temp (`internal/node/tempns`).** Each Dispatch gets `run/<dispatch>/tmp` via `TMPDIR`/`TEMP`/`TMP`/`GOTMPDIR`
   and, on Linux when bubblewrap is available, bind-mounted over `/tmp` and `/var/tmp` (for cleanup hygiene, not as a

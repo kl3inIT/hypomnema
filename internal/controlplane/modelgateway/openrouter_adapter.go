@@ -54,7 +54,7 @@ func (openRouter) do(ctx context.Context, s *Server, call chatCall) (*http.Respo
 		}
 	}
 
-	body, err := call.req.forUpstream(call.upstream.Model)
+	body, err := call.req.forUpstreamWith(call.upstream.Model, upstreamBodyOptions{keepPromptCacheOptions: true})
 	if err != nil {
 		return nil, err
 	}

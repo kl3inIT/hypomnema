@@ -239,7 +239,7 @@ branch's head commit; classic branch protection; required status checks from rul
 | petclinic-ms (`main`) | no | no | 2026-09-21 | 0 | 0/0 | none (404) | none | false |
 | vnr_spst (`master`) | no | yes | 2026-08-20 | 0 | 0/1 | none (404) | none | false |
 | OrgMemory (`main`) | no | no | 2026-10-25 | 9 | 155/0 | none (404) | none | false |
-| kdlstc (`main`) | no | no | 2026-08-24 | 1 | 0/0 | none (404) | none | false |
+| private-repo (`main`) | no | no | 2026-08-24 | 1 | 0/0 | none (404) | none | false |
 | dth-crm (`main`) | no | no | 2026-08-10 | 3 | 29/0 | none (404) | none | false |
 | myfschoolse1913 (`main`) | no | no | 2026-10-05 | 1 | 74/0 | none (404) | none | false |
 | ai-agent-core (`main`) | no | no | 2026-08-31 | 3 | 34/0 | none (404) | none | false |

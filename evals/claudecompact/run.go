@@ -3,6 +3,7 @@ package claudecompact
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +38,7 @@ type Request struct {
 
 	// answered is when the reply's head reached the proxy: before Claude Code reads any of it.
 	answered time.Time
+	seq      int
 }
 
 // Prompt is the request's whole prompt: uncached, read from the cache and written to it.
@@ -283,6 +286,7 @@ func serveLog(parts []string) (*httptest.Server, func() int) {
 type recorder struct {
 	model string
 	mu    sync.Mutex
+	next  int
 	seen  []Request
 }
 
@@ -290,7 +294,10 @@ func (rec *recorder) requests() []Request {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 
-	return append([]Request(nil), rec.seen...)
+	out := append([]Request(nil), rec.seen...)
+	slices.SortFunc(out, func(a, b Request) int { return cmp.Compare(a.seq, b.seq) })
+
+	return out
 }
 
 func (rec *recorder) proxy(gateway string) (*httptest.Server, error) {
@@ -313,9 +320,14 @@ func (rec *recorder) proxy(gateway string) (*httptest.Server, error) {
 		}
 
 		answered := time.Now()
+		rec.mu.Lock()
+		seq := rec.next
+		rec.next++
+		rec.mu.Unlock()
+
 		resp.Body = &tee{ReadCloser: resp.Body, done: func(body []byte) {
 			r := usage(body)
-			r.At, r.Status, r.answered = time.Now(), resp.StatusCode, answered
+			r.At, r.Status, r.answered, r.seq = time.Now(), resp.StatusCode, answered, seq
 			r.CostUSD = rec.cost(r)
 
 			rec.mu.Lock()

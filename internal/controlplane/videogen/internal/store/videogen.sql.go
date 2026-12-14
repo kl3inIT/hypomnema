@@ -39,6 +39,19 @@ func (q *Queries) DeleteGenerationMedia(ctx context.Context, generationID string
 	return err
 }
 
+const deleteGenerationMediaExpiredBefore = `-- name: DeleteGenerationMediaExpiredBefore :execrows
+DELETE FROM video_generation_media WHERE expires_at < ?1
+`
+
+// The addresses that closed before a time, which nothing opens again.
+func (q *Queries) DeleteGenerationMediaExpiredBefore(ctx context.Context, before int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGenerationMediaExpiredBefore, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const expireGenerationMedia = `-- name: ExpireGenerationMedia :exec
 UPDATE video_generation_media SET expires_at = ?1 WHERE generation_id = ?2 AND expires_at > ?1
 `

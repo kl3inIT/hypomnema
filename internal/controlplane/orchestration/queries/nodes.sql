@@ -382,3 +382,10 @@ GROUP BY d.model;
 -- The account may serve again from now: its rest ended early (issue #1438), which makes the waits stored before it
 -- stale (freed_at, issue #1424).
 UPDATE accounts SET freed_at = @now WHERE id = @id;
+
+-- name: ListLoginRequiredAccounts :many
+-- The accounts whose saved login the vendor refused for good (vault.MarkLoginRequired): placement keeps them out of
+-- use until the owner signs in again, which writes a new secret version and clears the mark (issue #2724).
+SELECT a.id FROM accounts a
+JOIN secrets s ON a.secret_ref = 'vault:' || s.name
+WHERE s.login_required_at IS NOT NULL;

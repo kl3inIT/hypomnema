@@ -25,6 +25,7 @@ type placement struct {
 	groups         map[string]int
 	accounts       []store.Account
 	cooling        map[[2]string]int64
+	loginRequired  map[string]bool // account ids whose login the vendor refused for good (issue #2724)
 	gatewayCooling map[[2]string]storedWait
 	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
 	// request of has been answered yet (issue #1424): a Task let past a stale wait asks alone.
@@ -204,6 +205,11 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		return nil, fmt.Errorf("counting active dispatches per bot: %w", err)
 	}
 
+	loginRequired, err := q.ListLoginRequiredAccounts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing the accounts that need a login: %w", err)
+	}
+
 	cooldowns, err := q.ListActiveCooldowns(ctx, now)
 	if err != nil {
 		return nil, fmt.Errorf("listing cooldowns: %w", err)
@@ -239,7 +245,7 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
-		answered: map[string]int64{}, held: map[string]int{},
+		answered: map[string]int64{}, held: map[string]int{}, loginRequired: map[string]bool{},
 	}
 	for _, runtime := range profilestore.SigningIn() {
 		held, err := q.ListAccountsInWorkers(ctx, store.ListAccountsInWorkersParams{
@@ -318,6 +324,23 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		p.cooling[[2]string{c.Runtime, c.AccountRef}] = c.Until
 		p.reasons[[2]string{c.Runtime, c.AccountRef}] = c.Reason
 		p.codes[[2]string{c.Runtime, c.AccountRef}] = c.Code
+	}
+
+	// An account whose login was refused for good rests as one the vendor refused (CoolingAuth) until the owner signs
+	// in again, which clears the vault's mark: every rule for a cooling account holds for it, with no cooldown row to
+	// reset (issue #2724). Its end is not known, so each pass puts it a day on.
+	for _, id := range loginRequired {
+		i := slices.IndexFunc(accounts, func(a store.Account) bool { return a.ID == id })
+		if i < 0 {
+			continue
+		}
+		key := [2]string{accounts[i].Runtime, id}
+		p.loginRequired[id] = true
+		if _, ok := p.cooling[key]; !ok {
+			p.cooling[key] = now + SuspendedCooldown.Milliseconds()
+			p.reasons[key] = loginRequiredReason
+			p.codes[key] = CoolingAuth
+		}
 	}
 
 	return p, nil
@@ -535,6 +558,10 @@ func (p *placement) checkAccount(runtime, id string) error {
 			runtime, id)
 	}
 
+	if p.loginRequired[id] {
+		return fmt.Errorf("%w: account %s: login required; sign in again", ErrUnavailable, id)
+	}
+
 	if until, ok := p.cooling[[2]string{accounts, id}]; ok {
 		return fmt.Errorf("%w: %s/%s until %s", ErrCoolingDown, accounts, id, millis(until))
 	}
@@ -546,6 +573,9 @@ func (p *placement) checkAccount(runtime, id string) error {
 
 	return nil
 }
+
+// loginRequiredReason marks the rest placement gives an account whose login was refused, in place of a cooldown row.
+const loginRequiredReason = "login required: sign in again"
 
 // agyWorkersPerAccount is how many workers that sign in themselves run under one account at once: an Antigravity
 // account runs at most 3 native agy workers (owner, 2026-12-05, issues #2067 and #1959; the number from 9router-go's
@@ -1136,9 +1166,33 @@ func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
 	return found && usageLimit
 }
 
+// allLoginRequired reports whether every active worker account of runtime waits for the owner to sign in again.
+func (p *placement) allLoginRequired(runtime string) bool {
+	if profilestore.GatewayOnly(runtime) {
+		return false
+	}
+
+	found := false
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) {
+			continue
+		}
+		if !p.loginRequired[a.ID] {
+			return false
+		}
+		found = true
+	}
+
+	return found
+}
+
 // coolingWaitReason is ReasonUsageLimit when every active worker account of r's runtime rests on a non-transient
 // account block with at least one on CoolingUsageLimit, else ReasonAccountsCooling (issue #2027, #2040).
 func (p *placement) coolingWaitReason(r resolved) string {
+	if !r.gateway && p.allLoginRequired(r.runtime) {
+		return ReasonLoginRequired
+	}
+
 	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime) {
 		return ReasonUsageLimit
 	}
@@ -1234,11 +1288,14 @@ func (p *placement) accountOut(a store.Account) Account {
 	}
 	out.OffCode, out.OffReason, out.OffAt = a.OffCode.String, a.OffReason.String, optionalTime(a.OffAt)
 
-	if until, ok := p.cooling[[2]string{a.Runtime, a.ID}]; ok {
+	// The account's own state already says "login required" (subscription.StateLoginRequired); the rest placement
+	// borrows from a cooldown has no end to show.
+	key := [2]string{a.Runtime, a.ID}
+	if until, ok := p.cooling[key]; ok && p.reasons[key] != loginRequiredReason {
 		t := millis(until)
 		out.CoolingUntil = &t
-		out.CoolingReason = p.reasons[[2]string{a.Runtime, a.ID}]
-		out.CoolingCode = p.codes[[2]string{a.Runtime, a.ID}]
+		out.CoolingReason = p.reasons[key]
+		out.CoolingCode = p.codes[key]
 	}
 
 	return out

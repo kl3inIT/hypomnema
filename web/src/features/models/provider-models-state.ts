@@ -21,6 +21,8 @@ export type ModelRow = {
   table: boolean
   // hidden says the owner hid it from the pickers.
   hidden: boolean
+  // hiddenByFreeModelsOnly says every target of this alias is refused by a free-only OpenRouter provider (issue #2707).
+  hiddenByFreeModelsOnly: boolean
 }
 
 // subscriptionsOwn says the gateway serves a subscription's model under "<provider>/<model>" with no row in its table
@@ -46,6 +48,7 @@ export function modelRowsOf(provider: Provider, gateway: GatewayModel[]): ModelR
       gateway: m,
       table: true,
       hidden: false,
+      hiddenByFreeModelsOnly: Boolean(m.hidden_by_free_models_only),
     }))
 
   const vendor = provider.models.map((upstream) => {
@@ -58,6 +61,7 @@ export function modelRowsOf(provider: Provider, gateway: GatewayModel[]): ModelR
       gateway: own,
       table: false,
       hidden: hidden.has(upstream),
+      hiddenByFreeModelsOnly: false,
     }
   })
 
@@ -92,7 +96,7 @@ export function modelsText(rows: ModelRow[]) {
   if (rows.length === 0) return undefined
 
   const count = rows.length === 1 ? "1 model" : `${rows.length} models`
-  const hidden = rows.filter((row) => row.hidden).length
+  const hidden = rows.filter((row) => row.hidden || row.hiddenByFreeModelsOnly).length
 
   return hidden > 0 ? `${count} · ${hidden} hidden` : count
 }

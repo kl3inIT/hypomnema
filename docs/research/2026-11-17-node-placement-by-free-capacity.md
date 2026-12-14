@@ -28,7 +28,7 @@ Read on `main` at `00943bf`.
   escalated (`dispatch_types.go:320-323`, `scheduler.go:476-479`), the others are escalated after
   `UnplaceableAfter`.
 
-The zm case of 2026-11-17 (issue #731): `elitex` (limit 1, about one core, 3.8 GiB, 99.8% CPU) and `stc-hy-app` (limit
+The zm case of 2026-11-17 (issue #731): `elitex` (limit 1, about one core, 3.8 GiB, 99.8% CPU) and `node-large` (limit
 4, 31.4 GiB, 0.1% CPU), both with no Dispatch. Both count 0, so the tie went to the smaller id. Inferred: the ids were
 not read on zm. The issue's text also speaks of "0 of 1" against "1 of 4"; with that count the current rule picks
 `elitex` without a tie.
@@ -161,9 +161,9 @@ The one scheduler read that scores by measured load.
   `least_allocated.go:30-47`, Nomad `funcs.go:284-295`); none breaks ties by a second live measurement. Measured CPU
   and memory are real numbers that almost never tie, so a "tie-break by memory, then CPU" would in practice be decided
   by memory alone, or never reached.
-- Scoring by free share alone does not fix the zm case: `elitex` 0/1 and `stc-hy-app` 0/4 are both 1.0, and with the
+- Scoring by free share alone does not fix the zm case: `elitex` 0/1 and `node-large` 0/4 are both 1.0, and with the
   issue's "1 of 4" `elitex` still wins (1.0 against 0.75). Free share plus measured CPU and memory, averaged as
-  LeastAllocated does, picks `stc-hy-app` in both: `elitex` (1 + 0.002 + m)/3 ≤ 0.67, `stc-hy-app` at least
+  LeastAllocated does, picks `node-large` in both: `elitex` (1 + 0.002 + m)/3 ≤ 0.67, `node-large` at least
   (0.75 + 0.999 + 0.8)/3 ≈ 0.85, for any `elitex` memory share m.
 - Freshness is a filter in Kubernetes, Nomad, Jenkins and Orca, and it is the node's heartbeat, which Hypomnema already
   checks. Trimaran, the only one scoring by measurement, does not refuse a node without metrics; it scores it lowest.
@@ -324,7 +324,7 @@ WHERE d.started_at IS NOT NULL AND d.settled_at IS NOT NULL
 GROUP BY 1, 2 ORDER BY 1, 3 DESC;
 ```
 
-**Measured here instead.** On `stc-hy-app` (24 CPUs, 31.4 GiB), 2026-11-17, Hypomnema at `03e5c21`, Go 1.27.4: the
+**Measured here instead.** On the large node (24 CPUs, 31.4 GiB), 2026-11-17, Hypomnema at `03e5c21`, Go 1.27.4: the
 repository's own checks, the work an implementer or a reviewer of this repository runs. A sampler read `MemAvailable`
 and `/proc/stat` every 0.5 s (script `.tmp/scripts/measure.sh`, not kept); memory is the largest drop of
 `MemAvailable` during the command, so it counts the whole process tree. Three other workers (two Codex, one Claude)

@@ -361,10 +361,11 @@ func TestOpenRouter429TakesLaterOfRetryAfterAndRateLimitReset(t *testing.T) {
 	}
 }
 
-// Scenario (issue #2688): an alias whose targets are all paid OpenRouter models is created while "free models only"
-// is off, then the option is turned on. The gateway leaves that alias out of its model list (and /v1/models), while
-// keeping an alias that still has a served target; turning the option off lists it again.
-func TestGatewayOmitsAliasWhoseOpenRouterTargetsAreAllPaidWhenFreeOnlyIsOn(t *testing.T) {
+// Scenario (issues #2688, #2707): an alias whose targets are all paid OpenRouter models is created while "free models
+// only" is off, then the option is turned on. The owner's list (ListModels) keeps the alias and marks it
+// HiddenByFreeModelsOnly, while the worker/caller list (ModelsFor / GET /v1/models) hides it; an alias with at least
+// one served target stays unmarked and served; turning the option off clears the mark.
+func TestGatewayMarksAliasWhoseOpenRouterTargetsAreAllPaidWhenFreeOnlyIsOn(t *testing.T) {
 	t.Parallel()
 
 	srv, _ := openRouterProvider(t, plain(http.StatusOK, `{}`))
@@ -384,40 +385,52 @@ func TestGatewayOmitsAliasWhoseOpenRouterTargetsAreAllPaidWhenFreeOnlyIsOn(t *te
 		"  - provider: openrouter\n    model: meta/muse-ember-1.1:free\n")
 	require.NoError(t, err)
 
-	has := func(models []modelgateway.Model, name string) bool {
+	find := func(models []modelgateway.Model, name string) (modelgateway.Model, bool) {
 		for _, m := range models {
 			if m.Name == name {
-				return true
+				return m, true
 			}
 		}
 
-		return false
+		return modelgateway.Model{}, false
 	}
 
 	listed, err := g.svc.ListModels(t.Context())
 	require.NoError(t, err)
-	assert.True(t, has(listed, "paid-alias"), "listed while free-models-only is off")
-	assert.True(t, has(listed, "mixed-alias"))
+	paid, ok := find(listed, "paid-alias")
+	require.True(t, ok, "listed while free-models-only is off")
+	assert.False(t, paid.HiddenByFreeModelsOnly)
+	mixed, ok := find(listed, "mixed-alias")
+	require.True(t, ok)
+	assert.False(t, mixed.HiddenByFreeModelsOnly)
 
 	_, err = orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", true)
 	require.NoError(t, err)
 
 	listed, err = g.svc.ListModels(t.Context())
 	require.NoError(t, err)
-	assert.False(t, has(listed, "paid-alias"), "omitted when every target is refused by free-only OpenRouter")
-	assert.True(t, has(listed, "mixed-alias"), "kept when at least one target is served")
+	paid, ok = find(listed, "paid-alias")
+	require.True(t, ok, "kept in the owner's list when every target is refused by free-only OpenRouter")
+	assert.True(t, paid.HiddenByFreeModelsOnly, "marked hidden by free-only mode")
+	mixed, ok = find(listed, "mixed-alias")
+	require.True(t, ok, "kept when at least one target is served")
+	assert.False(t, mixed.HiddenByFreeModelsOnly, "not marked when at least one target is served")
 
 	forKey, err := g.svc.ModelsFor(t.Context(), modelgateway.Key{Models: []string{modelgateway.AllModels}})
 	require.NoError(t, err)
-	assert.False(t, has(forKey, "paid-alias"))
-	assert.True(t, has(forKey, "mixed-alias"))
+	_, ok = find(forKey, "paid-alias")
+	assert.False(t, ok, "omitted from worker/caller list when every target is refused by free-only OpenRouter")
+	_, ok = find(forKey, "mixed-alias")
+	assert.True(t, ok)
 
 	_, err = orch.Profiles().SetFreeModelsOnly(t.Context(), "openrouter", false)
 	require.NoError(t, err)
 
 	listed, err = g.svc.ListModels(t.Context())
 	require.NoError(t, err)
-	assert.True(t, has(listed, "paid-alias"), "listed again when free-models-only is off")
+	paid, ok = find(listed, "paid-alias")
+	require.True(t, ok, "still listed when free-models-only is off")
+	assert.False(t, paid.HiddenByFreeModelsOnly, "mark cleared when free-models-only is off")
 }
 
 // Scenario (issue #2679): the gateway lists the provider's chat models as openrouter/<model>, as it lists a
@@ -441,6 +454,27 @@ func TestOpenRouterListsItsChatModels(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "the OpenRouter model is listed: %v", models)
+}
+
+// Scenario (issue #2572): OpenRouter supports prompt_cache_options
+// (https://openrouter.ai/docs/features/prompt-caching#disabling-prompt-caching), so a caller's
+// prompt_cache_options reaches OpenRouter intact instead of being stripped as for upstreams that do not support it.
+func TestOpenRouterForwardsPromptCacheOptions(t *testing.T) {
+	t.Parallel()
+
+	srv, got := openRouterProvider(t, plain(http.StatusOK, answer))
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	status, _, body := g.call(t, g.key,
+		`{"model":"openrouter/meta/muse-ember-1.1:free","prompt_cache_options":{"mode":"explicit"},`+
+			`"messages":[{"role":"user","content":"summarize"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	_, sent := got.last(t)
+	var request map[string]any
+	require.NoError(t, json.Unmarshal([]byte(sent), &request))
+	assert.Equal(t, map[string]any{"mode": "explicit"}, request["prompt_cache_options"],
+		"OpenRouter receives the caller's prompt_cache_options")
 }
 
 // Scenario (review of PR #2686): the provider's stored list still holds a paid model, as one synced before the

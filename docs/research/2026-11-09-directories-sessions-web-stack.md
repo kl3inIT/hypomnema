@@ -3,7 +3,7 @@
 Date: 2026-11-09. Read from the clones in `.tmp/` and the owner's repositories (MemoryOS, BeyondPilot, second-bite,
 northstar). Paths are relative to each clone.
 
-The context: the first real runs on aioffice-app (issue #32) worked. The coordinator (pi) and the web chat are next.
+The context: the first real runs on node-a (issue #32) worked. The coordinator (pi) and the web chat are next.
 This note covers three questions: where the coordinator and the workers work, how the owner sees a worker's session,
 and which stack the web client uses.
 

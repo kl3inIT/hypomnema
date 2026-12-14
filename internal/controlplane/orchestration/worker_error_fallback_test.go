@@ -71,7 +71,7 @@ func TestWorkerErrorFallsBackDownTheChainThenFails(t *testing.T) {
 	t.Parallel()
 
 	w := fiveEntryWorld(t)
-	task := w.tasks(NewTask{Ref: "chain", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "chain", Kind: "broad", Spec: "work"})[0]
 
 	want := []string{"codex-subscription/gpt-6.2-sol", "claude-subscription/claude-opus-5-5",
 		"opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.3-flash"}
@@ -94,12 +94,12 @@ func TestFailedEntryIsSkippedForAMinuteByOtherTasks(t *testing.T) {
 	t.Parallel()
 
 	w := fiveEntryWorld(t)
-	w.tasks(NewTask{Ref: "a", Spec: "a"})
+	w.tasks(NewTask{Ref: "a", Kind: "broad", Spec: "a"})
 	first := failWorkerError(t, w)
 	require.Equal(t, "codex-subscription/gpt-6.2-sol", first.Model)
 
 	// Task a moves on, to entry 2; other tasks must not start on entry 1.
-	w.tasks(NewTask{Ref: "b", Spec: "b"})
+	w.tasks(NewTask{Ref: "b", Kind: "broad", Spec: "b"})
 	w.alive(w.node)
 	var models []string
 	for _, id := range w.schedule().Created {
@@ -110,7 +110,7 @@ func TestFailedEntryIsSkippedForAMinuteByOtherTasks(t *testing.T) {
 
 	w.advance(WorkerErrorEntryCooldown + time.Second)
 	w.alive(w.node)
-	w.tasks(NewTask{Ref: "c", Spec: "c"})
+	w.tasks(NewTask{Ref: "c", Kind: "broad", Spec: "c"})
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	assert.Equal(t, "codex-subscription/gpt-6.2-sol", w.dispatchOf(created[0]).Model)
@@ -121,7 +121,7 @@ func TestCanceledDispatchDoesNotFallBack(t *testing.T) {
 	t.Parallel()
 
 	w := fiveEntryWorld(t)
-	task := w.tasks(NewTask{Ref: "stop", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "stop", Kind: "broad", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	d := w.dispatchOf(created[0])
@@ -151,7 +151,7 @@ func TestSilentDispatchFallsBackAfterFiveMinutes(t *testing.T) {
 	t.Parallel()
 
 	w := fiveEntryWorld(t)
-	task := w.tasks(NewTask{Ref: "silent", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "silent", Kind: "broad", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -183,12 +183,12 @@ func TestTaskWaitsWhenEveryEntryItCouldTakeFailedLately(t *testing.T) {
 	applyBroad(t, w, `    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
     - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
 `)
-	w.tasks(NewTask{Ref: "a", Spec: "a"})
+	w.tasks(NewTask{Ref: "a", Kind: "broad", Spec: "a"})
 	failWorkerError(t, w)
 	w.alive(w.node)
 	failWorkerError(t, w)
 
-	b := w.tasks(NewTask{Ref: "b", Spec: "b"})[0]
+	b := w.tasks(NewTask{Ref: "b", Kind: "broad", Spec: "b"})[0]
 	w.advance(time.Second)
 	w.alive(w.node)
 	assert.Empty(t, w.schedule().Created)
@@ -210,7 +210,7 @@ func TestFourthWorkerErrorAtTheLastEntryFailsTheTask(t *testing.T) {
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
     - {runtime: omp, provider: opencode-go, model: hy4-flash-free}
 `)
-	task := w.tasks(NewTask{Ref: "last", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "last", Kind: "broad", Spec: "work"})[0]
 	for range 4 {
 		failWorkerError(t, w)
 		w.alive(w.node)
@@ -226,7 +226,7 @@ func TestGateAnsweredDispatchDoesNotFallBack(t *testing.T) {
 	t.Parallel()
 
 	w := fiveEntryWorld(t)
-	task := w.tasks(NewTask{Ref: "gate", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "gate", Kind: "broad", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -258,7 +258,7 @@ func TestHandoffIsRecordedWhenTheNextEntryIsResting(t *testing.T) {
 	t.Parallel()
 
 	w := fiveEntryWorld(t)
-	tasks := w.tasks(NewTask{Ref: "t", Spec: "t"}, NewTask{Ref: "z", Spec: "z"})
+	tasks := w.tasks(NewTask{Ref: "t", Kind: "broad", Spec: "t"}, NewTask{Ref: "z", Kind: "broad", Spec: "z"})
 	created := w.schedule().Created
 	require.Len(t, created, 2)
 	byTask := map[string]Dispatch{}

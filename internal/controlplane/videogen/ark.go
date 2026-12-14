@@ -58,6 +58,9 @@ type arkCreate struct {
 	GenerateAudio *bool        `json:"generate_audio,omitempty"`
 	Seed          *int64       `json:"seed,omitempty"`
 	Draft         bool         `json:"draft,omitempty"`
+	// OmniReferenceTaskType is what a references request does, which Ark checks at once rather than after the task
+	// started (its create-task reference); empty: auto.
+	OmniReferenceTaskType string `json:"omni_reference_task_type,omitempty"`
 }
 
 type arkErrorBody struct {
@@ -126,6 +129,7 @@ func createBody(model string, req Request, addresses map[int]string) arkCreate {
 	body := arkCreate{
 		Model: model, Content: []arkContent{{Type: "text", Text: req.Prompt}}, Duration: req.Duration,
 		Resolution: req.Resolution, Ratio: req.Ratio, GenerateAudio: req.Audio, Seed: req.Seed, Draft: req.Draft,
+		OmniReferenceTaskType: req.Task,
 	}
 
 	for i, in := range req.Inputs {

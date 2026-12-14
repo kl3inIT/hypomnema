@@ -127,7 +127,8 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if err != nil {
 		return nil, current, reason, err
 	}
-	started := conv.ID != ""
+	// A Conversation whose worker never began holds no work to hand off: the Task starts fresh on the next entry.
+	started := conv.ID != "" && conv.CloseReason.String != string(CloseNeverStarted)
 	until := p.roleCoolingUntil(current)
 	if until == 0 && task.NotBefore.Int64 > p.now {
 		until = task.NotBefore.Int64 // a rate limit's not_before holds it on its entry (issue #1446)

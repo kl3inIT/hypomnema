@@ -206,7 +206,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node, no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling or usage_limit, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -1454,6 +1454,10 @@ export type VideoModelCapabilities = {
    */
   draft: boolean;
   /**
+   * The references tasks a request may name (Seedance 2.5); empty when it names none.
+   */
+  tasks: Array<VideoReferenceTask>;
+  /**
    * The resolutions a final is made at from its draft; empty when it makes no draft.
    */
   final_resolutions: Array<VideoResolution>;
@@ -1484,6 +1488,11 @@ export type VideoReferenceLimits = {
  * What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos and sound. The modes exclude each other.
  */
 export type VideoMode = 'text' | 'first_frame' | 'first_last_frame' | 'references';
+
+/**
+ * What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+ */
+export type VideoReferenceTask = 'reference' | 'edit' | 'extend';
 
 export type VideoPrice = {
   resolution: VideoResolution;
@@ -1588,6 +1597,7 @@ export type VideoGenerationRequest = {
    * Make a 480p draft, which a final is made from (Seedance 2.5).
    */
   draft?: boolean;
+  task?: VideoReferenceTask;
   /**
    * The files the video is made from, in their order, each with its role in the mode.
    */
@@ -1646,6 +1656,7 @@ export type VideoGeneration = {
    * The draft this final was made from.
    */
   draft_of?: string;
+  task?: VideoReferenceTask;
   /**
    * The model the provider named on the task.
    */
@@ -5705,6 +5716,10 @@ export type GatewayModel = {
    */
   hidden: boolean;
   /**
+   * Every target of this gateway alias is refused by a free-only OpenRouter provider (issue #2707): GET /v1/models and the pickers leave it out, while the owner's model lists keep it marked.
+   */
+  hidden_by_free_models_only?: boolean;
+  /**
    * Where it is served from, tried in order.
    */
   targets: Array<GatewayModelTarget>;
@@ -5725,9 +5740,9 @@ export type GatewayModelAttributes = {
 };
 
 /**
- * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
+ * Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, google_ai_ultra the fixed catalog for Google AI Ultra, opencode_go the one OpenCode's model list gives an OpenCode Go or OpenCode Free model, openrouter the one OpenRouter's model list gives, qoder the one a Qoder account's model list gives, else 9router-go's table of Qoder's models.
  */
-export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'google_ai_ultra' | 'opencode_go' | 'qoder' | 'unknown';
+export type GatewayModelSource = 'set' | 'models_dev' | 'codex' | 'antigravity' | 'google_ai_ultra' | 'opencode_go' | 'openrouter' | 'qoder' | 'unknown';
 
 export type GatewayModelInputKind = 'text' | 'image';
 

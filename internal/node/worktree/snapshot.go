@@ -107,7 +107,8 @@ func (m Maker) saveSnapshot(ctx context.Context, gitPath, path, mirror string) (
 		return Snapshot{}, err
 	}
 	defer patch.Close() //nolint:errcheck // closed below; this covers an early return
-	_, err = git(nil, patch, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv")
+	_, err = git(nil, patch, "diff", "--cached", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/")
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -125,32 +126,44 @@ func (m Maker) saveSnapshot(ctx context.Context, gitPath, path, mirror string) (
 	if err := os.Rename(patch.Name(), target); err != nil {
 		return Snapshot{}, err
 	}
+	if err := syncDir(dir); err != nil {
+		return Snapshot{}, err
+	}
 	return Snapshot{Path: target, Bytes: info.Size(), LeftOut: leftOut}, nil
 }
 
 // snapshotUntracked splits the untracked files `git ls-files -z` named into those a snapshot keeps, NUL-separated,
-// and the count it leaves out. Codex counts a file in its parent directory (ghost_commits.rs:200-240 at
+// and the count it leaves out. It skips directories (untracked nested Git repositories; Codex
+// ghost_commits.rs:572-574) and counts files per non-root parent directory (ghost_commits.rs:200-240,633 at
 // rust-v0.90.0).
 func snapshotUntracked(root string, listed []byte) ([]byte, int) {
 	var files []string
 	perDir := map[string]int{}
 	for name := range strings.SplitSeq(string(listed), "\x00") {
-		if name == "" {
+		if name == "" || strings.HasSuffix(name, "/") || isDir(filepath.Join(root, name)) {
 			continue
 		}
 		files = append(files, name)
-		perDir[filepath.Dir(filepath.FromSlash(name))]++
+		if dir := filepath.Dir(filepath.FromSlash(name)); dir != "." {
+			perDir[dir]++
+		}
 	}
 	var kept []byte
 	leftOut := 0
 	for _, name := range files {
-		if perDir[filepath.Dir(filepath.FromSlash(name))] >= snapshotMaxDirFiles || tooLarge(filepath.Join(root, name)) {
+		dir := filepath.Dir(filepath.FromSlash(name))
+		if (dir != "." && perDir[dir] >= snapshotMaxDirFiles) || tooLarge(filepath.Join(root, name)) {
 			leftOut++
 			continue
 		}
 		kept = append(append(kept, name...), 0)
 	}
 	return kept, leftOut
+}
+
+func isDir(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
 }
 
 func tooLarge(path string) bool {

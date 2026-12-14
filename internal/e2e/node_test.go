@@ -600,7 +600,7 @@ func TestALeaseHeartbeatRefusedAfterTheLeasePassedRecovers(t *testing.T) {
 	w.eventually(task.ID, orchestration.TaskSucceeded)
 }
 
-// Scenario (issue #833, as on stc-hy-app): the reaper marked the Dispatch
+// Scenario (issue #833): the reaper marked the Dispatch
 // unknown, lease_lost, while its node stayed connected and the worker ran.
 // The node's lease heartbeat is refused, it says hello again and is told to
 // reattach; the Dispatch is running again at a new epoch, nothing is left

@@ -171,7 +171,11 @@ function ModelRowItem({
   const words = rowTitle(row)
 
   return (
-    <div className={row.hidden ? "opacity-60" : undefined} data-hidden={row.hidden || undefined}>
+    <div
+      className={row.hidden || row.hiddenByFreeModelsOnly ? "opacity-60" : undefined}
+      data-hidden={row.hidden || undefined}
+      data-hidden-by-free-models-only={row.hiddenByFreeModelsOnly || undefined}
+    >
       <Item variant="muted" size="sm" aria-label={`Model ${row.name}`}>
         <ItemContent>
           <ItemTitle>
@@ -184,6 +188,14 @@ function ModelRowItem({
               >
                 custom
               </span>
+            )}
+            {row.hiddenByFreeModelsOnly && (
+              <Badge
+                variant="outline"
+                title="Every target is refused while Free models only is on; hidden from workers and pickers"
+              >
+                Hidden by free-only mode
+              </Badge>
             )}
           </ItemTitle>
           <ItemDescription>
@@ -284,6 +296,7 @@ const sourceNames: Record<GatewayModelSource, string> = {
   antigravity: "From CLIProxyAPI's list of Antigravity's models",
   google_ai_ultra: "From Google AI Ultra's fixed catalog",
   opencode_go: "From OpenCode's model list",
+  openrouter: "From OpenRouter's model list",
   qoder: "From Qoder's model list",
   unknown: "Not known",
 }
