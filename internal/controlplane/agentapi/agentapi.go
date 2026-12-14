@@ -38,6 +38,7 @@
 package agentapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,9 @@ type Store interface {
 	RoutineRunOf(ctx context.Context, tok orchestration.Token) (string, error)
 	// RoutineScriptReads says whether a Routine's run's script reads only, by the run's own snapshot (issue #1023).
 	RoutineScriptReads(ctx context.Context, runID string) (bool, error)
+	// RoutineScriptRunsAlone says whether the run is a script Routine's with full access, whose script runs no model
+	// (issue #2752), by the run's own snapshot.
+	RoutineScriptRunsAlone(ctx context.Context, runID string) (bool, error)
 	// ChatTurn names the turn a chat's pi works on now, empty between turns (issue #817).
 	ChatTurn(ctx context.Context, chatID string) (string, error)
 	// ApprovedOnce says whether the owner approved a chat's request once and it has not run (issue #748).
@@ -279,6 +283,9 @@ type agent struct {
 	chatID  string
 	bot     string
 	readRun bool
+	// scriptBot is the Bot of a script Routine's run, for the service proxy's judgement of its sends (issue #2752). It
+	// is not bot: the run is no chat's pi, so the pi's other tools (inbox, meetings, Routines, the phone) stay off.
+	scriptBot string
 	// consult says the agent's chat answers another Bot's question (issue #2250): a work chat, whose tools only read
 	// (agenttool.ConsultAllows).
 	consult bool
@@ -318,7 +325,7 @@ func (a agent) hasAgentTools() bool { return a.owner || a.dispatchID != "" || a.
 func (a agent) proxyCaller() serviceproxy.Caller {
 	return serviceproxy.Caller{
 		Name: a.name, DispatchID: a.dispatchID, Coordinator: a.coordinator, ChatID: a.chatID, ReadRun: a.readRun,
-		Bot: a.bot, OwnerReadOnly: a.ownerReadOnly, GitHubRepos: a.githubRepos,
+		Bot: cmp.Or(a.bot, a.scriptBot), OwnerReadOnly: a.ownerReadOnly, GitHubRepos: a.githubRepos,
 	}
 }
 
@@ -401,7 +408,9 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 		}
 
 		// A Routine's script's token (issue #211) is bound to its Bot and no chat: its tab is its Routine's.
-		// A Routine's run is never the owner's turn: one that should act as him needs a grant of its own.
+		// A prompt Routine's run, and its check, are never the owner's turn: a model drives the run, and what it
+		// reads could be an instruction. A script Routine's run drives no model, so it gets what its Bot has, the
+		// owner's own accounts included (owner, 2026-12-14 on #2752); its sends keep their approvals.
 		if token.Routine != "" {
 			// By the access its run started with: a change of the Routine meanwhile changes nothing of it (review
 			// of #1037).
@@ -419,6 +428,22 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 					bot: token.Bot, routine: token.Routine, key: "r-" + token.Routine, readRun: true, readLive: true,
 					ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 					may:           bot.MayUse, offered: bot.MayUse, botSwitches: bot.ToolSwitches(),
+					scope:       func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
+					githubRepos: githubReposOf(bot),
+				}, nil
+			}
+
+			alone, err := s.store.RoutineScriptRunsAlone(r.Context(), token.RoutineRun)
+			if err != nil {
+				return agent{}, errNoCredential
+			}
+
+			if alone {
+				return agent{
+					name: fmt.Sprintf("bot %s in script routine %s", token.Bot, token.Routine), coordinator: true,
+					scriptBot: token.Bot, routine: token.Routine, key: "r-" + token.Routine,
+					ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
+					may:           bot.MayUse, offered: bot.MayUse,
 					scope:       func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
 					githubRepos: githubReposOf(bot),
 				}, nil

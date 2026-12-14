@@ -95,5 +95,6 @@ func TestTheOwnersNewOwnAccountStartsOnOnlyForHisTurn(t *testing.T) {
 	require.NoError(t, err)
 	script, err := w.svc.AddRoutineToken(ctx, "pi", routine.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"work"}, labels(script), "a plain Routine never gets the owner's own account")
+	assert.ElementsMatch(t, []string{"work", "me"}, labels(script),
+		"a script Routine runs no model: it gets its Bot's accounts, the owner's own included (#2752)")
 }

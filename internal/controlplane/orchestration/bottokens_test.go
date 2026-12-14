@@ -222,3 +222,44 @@ func TestARunLaunchesAndWakesWhatItStartedWith(t *testing.T) {
 	assert.Contains(t, msgs[0].Text, "Triage the new messages.")
 	assert.NotContains(t, msgs[0].Text, "Send everyone a reply.")
 }
+
+// Scenario (issue #2752): only a script Routine's run with full access runs its script alone; a prompt Routine's
+// check does not, and a change of the Routine meanwhile changes nothing of the run that goes on.
+func TestOnlyAFullScriptRoutinesRunRunsItsScriptAlone(t *testing.T) {
+	t.Parallel()
+
+	s, _, _ := newTestService(t)
+	ctx := t.Context()
+
+	start := func(spec routinestore.RoutineSpec) (routinestore.Routine, string) {
+		t.Helper()
+
+		spec.Bot, spec.EveryMinutes = DefaultBotID, 60
+		r, err := s.Routines().PutRoutine(ctx, spec, routinestore.RoutineAuthor{})
+		require.NoError(t, err)
+		run, err := s.RunRoutineNow(ctx, r.ID)
+		require.NoError(t, err)
+
+		return r, run.Run.ID
+	}
+
+	_, scriptRun := start(routinestore.RoutineSpec{
+		Name: "sync", Kind: routinestore.RoutineScript, Script: "sync.sh", ScriptText: syncScript,
+	})
+	_, checkRun := start(routinestore.RoutineSpec{
+		Name: "triage", Kind: routinestore.RoutinePrompt, Prompt: "Triage.", Script: "check.mjs", ScriptText: syncScript,
+	})
+	_, readRun := start(routinestore.RoutineSpec{
+		Name: "watch", Kind: routinestore.RoutinePrompt, Prompt: "Watch.", Script: "check.mjs", ScriptText: syncScript,
+		Access: routinestore.AccessRead,
+	})
+
+	for run, want := range map[string]bool{scriptRun: true, checkRun: false, readRun: false} {
+		alone, err := s.RoutineScriptRunsAlone(ctx, run)
+		require.NoError(t, err)
+		assert.Equal(t, want, alone, run)
+	}
+
+	_, err := s.RoutineScriptRunsAlone(ctx, "run_missing")
+	require.Error(t, err)
+}

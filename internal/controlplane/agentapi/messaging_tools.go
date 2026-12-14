@@ -149,7 +149,8 @@ func (s *Server) WithMessaging(m Messaging) *Server {
 // messagingLabels are all the owner's accounts, or the ones a Bot's pi was given, whoever's turn it is
 // (onTurn says which it may use now).
 func (s *Server) messagingLabels(ctx context.Context, a agent, m messagingService) ([]string, error) {
-	// The owner, a Bot's pi, and the check of a Bot's read Routine, which reads as its runs do (#1023).
+	// The owner, a Bot's pi, the check of a Bot's read Routine, which reads as its runs do (#1023), and a script
+	// Routine's run (#2752).
 	if s.messaging == nil || !(a.owner || a.isBotPi() || a.routine != "") {
 		return nil, nil
 	}
