@@ -354,7 +354,7 @@ function PanelBody({
 // WorkerLost says a Dispatch whose shim died while processes of its cgroup scope remain and whose stop is not proven
 // (issue #2576): nothing ends it, and only the owner's verified-scope kill of issue #1705 does.
 function WorkerLost({ dispatch, node }: { dispatch: Dispatch; node?: string }) {
-  const n = dispatch.worker_lost_processes ?? 0
+  const n = Math.max(dispatch.worker_lost_processes ?? 0, 0)
   const command = `hypomnema-node cleanup kill-scope --yes ${dispatch.id}`
 
   return (
