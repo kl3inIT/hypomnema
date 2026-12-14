@@ -108,7 +108,7 @@ type ReportItem struct {
 }
 
 // SavedItem is the saved changes of one removed worktree: its ids, how its Task ended, the file under the node's
-// home that `git apply` restores on the Task's base, its size, and how many untracked files the limits left out.
+// home that `git apply` restores on HEAD of `hyp/<task>`, its size, and how many untracked files the limits left out.
 type SavedItem struct {
 	Class     string `json:"class"`
 	ID        string `json:"id"`

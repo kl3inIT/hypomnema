@@ -327,7 +327,7 @@ func printReport(stdout io.Writer, r daemon.CleanupReport) error {
 		_, _ = fmt.Fprintf(w, "  %s\t%d\t%s\n", c.Class, c.Count, bytesText(c.Bytes))
 	}
 	if len(r.Saved) > 0 {
-		_, _ = fmt.Fprintln(w, "Saved changes of removed worktrees (git apply on the Task's base):")
+		_, _ = fmt.Fprintln(w, "Saved changes of removed worktrees (git apply on HEAD of hyp/<task>):")
 		for _, s := range r.Saved {
 			_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%d untracked files left out\n", s.ID, s.TaskEnded, s.Path,
 				bytesText(s.Bytes), s.LeftOut)

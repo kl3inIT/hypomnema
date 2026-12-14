@@ -126,7 +126,7 @@ func TestDiscardForcesStandardDiffPrefixes(t *testing.T) {
 	saved, err := m.Discard(t.Context(), path, func() bool { return true })
 	require.NoError(t, err)
 
-	raw, err := os.ReadFile(saved.Path) //nolint:gosec // the test's own file
+	raw, err := os.ReadFile(saved.Path)
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "--- a/README.md\n+++ b/README.md\n")
 
