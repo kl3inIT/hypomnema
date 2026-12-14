@@ -181,7 +181,7 @@ func resolveRefusalFallback(ctx context.Context, q *store.Queries, task store.Ta
 	}
 
 	return resolveNextEntry(ctx, q, task, stored, current, version, at, open, func(e profilestore.RoleEntry) bool {
-		vendor := profilestore.ModelVendor(e.Runtime, e.Model)
+		vendor := profilestore.EntryVendor(e)
 		return vendor == "" || refused[vendor]
 	})
 }
@@ -264,7 +264,7 @@ func dispatchVendor(ctx context.Context, q *store.Queries, d store.Dispatch) (st
 	if d.RoleChain != "" {
 		if stored, err := dispatchRoleChain(d); err == nil {
 			entry := stored[d.ChainEntry.Int64-1]
-			return profilestore.ModelVendor(entry.Runtime, entry.Model), nil
+			return profilestore.EntryVendor(entry), nil
 		}
 	}
 

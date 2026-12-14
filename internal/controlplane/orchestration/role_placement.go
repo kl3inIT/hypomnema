@@ -174,7 +174,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	for index := current.routingAt + 1; index < len(current.routing); index++ {
 		entry := current.routing[index]
 		name := entryName(entry)
-		if vendor := profilestore.ModelVendor(entry.Runtime, entry.Model); vendor != "" && refused[vendor] {
+		if vendor := profilestore.EntryVendor(entry); vendor != "" && refused[vendor] {
 			*tried = append(*tried, name+": skipped, its vendor refused this Task")
 			continue
 		}
@@ -302,7 +302,7 @@ func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) (
 	var lines, names []string
 	for _, entry := range chain {
 		names = append(names, entryName(entry))
-		if profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor &&
+		if profilestore.EntryVendor(entry) == task.AuthorVendor &&
 			(!task.Runtime.Valid || entry.Runtime == task.Runtime.String) {
 			lines = append(lines, entryName(entry)+": skipped, the same vendor as the author ("+task.AuthorVendor+")")
 		}

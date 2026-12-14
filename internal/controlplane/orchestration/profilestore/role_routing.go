@@ -149,7 +149,7 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting)
 				if err := CheckRoleEntryTx(ctx, q, entry.RoleEntry, entry.Effort); err != nil {
 					return fmt.Errorf("%s/%s entry %d: %w", role, kind, index+1, err)
 				}
-				vendors[ModelVendor(entry.Runtime, entry.Model)] = true
+				vendors[EntryVendor(entry.RoleEntry)] = true
 			}
 			if role == "reviewer" && (vendors[""] || len(vendors) < 2) {
 				return fmt.Errorf("%w: reviewer/%s needs at least two identified vendors", storeerr.ErrInvalid, kind)
@@ -159,8 +159,21 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting)
 	return nil
 }
 
-// ModelVendor is the vendor of a model, by its name, or by its runtime for none; "" when it cannot be told.
+// EntryVendor is the vendor of a chain entry: ModelVendor of its model named under its provider.
+func EntryVendor(entry RoleEntry) string {
+	if entry.Provider == "" {
+		return ModelVendor(entry.Runtime, entry.Model)
+	}
+	return ModelVendor(entry.Runtime, entry.Provider+"/"+entry.Model)
+}
+
+// ModelVendor is the vendor of a model, by its name, or by its runtime for none; "" when it cannot be told. A model
+// is <provider>/<model> or a bare name; Qoder's own tiers are named only under the qoder provider.
 func ModelVendor(runtime, model string) string {
+	provider, _, _ := strings.Cut(model, "/")
+	if provider == model {
+		provider = ""
+	}
 	model = model[strings.LastIndex(model, "/")+1:]
 	lower := strings.ToLower(model)
 	switch {
@@ -186,6 +199,10 @@ func ModelVendor(runtime, model string) string {
 		return "deepseek"
 	case strings.HasPrefix(lower, "mmodel"):
 		return "minimax"
+	// From the owner's decision (2026-12-14, issue #2744): no reference says which model Qoder's tiers run. Keyed on
+	// the provider because a bare auto or lite is another provider's too (openrouter/auto).
+	case provider == "qoder" && slices.Contains([]string{"efficient", "auto", "ultimate", "performance", "lite"}, lower):
+		return "qoder"
 	}
 
 	// The other families the gateway serves (hypomnema models list, issue #997), by the prefix their makers give them.
