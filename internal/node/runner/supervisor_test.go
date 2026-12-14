@@ -665,6 +665,47 @@ func TestShortTempDirFitsASocketUnderALongTMPDIRWithoutXDGRuntimeDir(t *testing.
 	assert.NoError(t, l.Close())
 }
 
+// shortTempDir keeps a configured TMPDIR when a Dispatch's socket fits under it, and falls back to XDG_RUNTIME_DIR
+// before /tmp when TMPDIR is too long (issue #2708).
+func TestShortTempDirKeepsAShortConfiguredTMPDIR(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the runner's sockets are tested on Unix")
+	}
+	parent := "/tmp"
+	if cur := os.TempDir(); filepath.IsAbs(cur) && len(cur) <= 20 {
+		parent = cur
+	}
+	short, err := os.MkdirTemp(parent, "st-") //nolint:usetesting // Needs a short directory longer than /tmp.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(short)) })
+
+	t.Run("keeps short TMPDIR over shorter /tmp", func(t *testing.T) {
+		t.Setenv("TMPDIR", short)
+		t.Setenv("XDG_RUNTIME_DIR", "")
+
+		home := shortTempDir(t, "hy-")
+		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+		assert.Equal(t, short, filepath.Dir(home))
+
+		dir := filepath.Join(home, "run", "dsp_"+strings.Repeat("a", 26))
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(dir, dockerreap.SocketFile))
+		require.NoError(t, err)
+		assert.NoError(t, l.Close())
+	})
+
+	t.Run("falls back to XDG_RUNTIME_DIR when TMPDIR is too long", func(t *testing.T) {
+		long := filepath.Join(t.TempDir(), strings.Repeat("x", 70))
+		require.NoError(t, os.MkdirAll(long, 0o700))
+		t.Setenv("TMPDIR", long)
+		t.Setenv("XDG_RUNTIME_DIR", short)
+
+		home := shortTempDir(t, "hy-")
+		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+		assert.Equal(t, short, filepath.Dir(home))
+	})
+}
+
 // noShimLeft fails the test when a shim it started under home still runs once the test and its other cleanups are
 // done, whether the test passed or failed, and kills that shim's process group, its worker included: a shim runs
 // in a session of its own to outlive the daemon, so nothing else ends it (issue #1525).
