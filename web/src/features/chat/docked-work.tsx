@@ -262,7 +262,7 @@ function TaskRow({
   const title = taskTitle(task, 120)
   const waiting = task.status === "ready" && !asking ? waitingText(task.waiting_reason) : undefined
   // What waits on the owner is said before what the worker did last, as the sidebar's row does (issue #2692).
-  const detail = state.tone === "needs-you" ? state.word : (liveLine(task) ?? waiting)
+  const detail = asking ? state.word : (liveLine(task) ?? waiting)
   const pr = pullRequest(task)
 
   return (
