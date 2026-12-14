@@ -268,6 +268,47 @@ func TestAChatGoesOutSignedAndComesBackAsChunks(t *testing.T) {
 	assert.NotContains(t, string(raw), "base64")
 }
 
+// Scenario: issue #2763. omp names the worker's tools, reached as commands through `bash`
+// (`mcp__hypomnema_finish`), only in its system prompt; Qoder's format=openai models ignore the top-level
+// "system" and read it from a leading role:system message, so without one the model called `finish`, a name it was
+// never offered. The system and developer prompts go out folded, once at the top level and once as the first
+// message, and no other message is a system one (9router-go qoder_body_test.go
+// TestForwardQoder_HoistsDeveloperIntoSystem).
+func TestTheSystemPromptIsTheFirstMessage(t *testing.T) {
+	stand := qodertest.New(t)
+	c := client(stand, newClock())
+
+	creds, err := c.Credentials(t.Context(), stand.PAT)
+	require.NoError(t, err)
+
+	key, config, err := c.ModelConfig(t.Context(), creds, "qmodel_latest")
+	require.NoError(t, err)
+
+	request := []byte(`{"model":"qoder/efficient","messages":[` +
+		`{"role":"system","content":"More commands: mcp__hypomnema_finish."},` +
+		`{"role":"developer","content":"Run <tool-name> --help before first use."},` +
+		`{"role":"user","content":"Fix the test, then call finish."}],` +
+		`"tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}]}`)
+
+	chat, err := c.BuildChat(t.Context(), request, key, config, creds)
+	require.NoError(t, err)
+
+	system, ok := chat.Payload["system"].(string)
+	require.True(t, ok)
+	assert.Contains(t, system, "mcp__hypomnema_finish")
+	assert.Contains(t, system, "--help before first use")
+
+	raw, err := json.Marshal(chat.Payload["messages"])
+	require.NoError(t, err)
+
+	want, err := json.Marshal([]any{
+		map[string]any{"role": "system", "content": system},
+		map[string]any{"role": "user", "content": "Fix the test, then call finish."},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, string(want), string(raw))
+}
+
 // Scenario: a model list Qoder cannot answer is not asked again for 30 seconds while none was ever read, then is.
 func TestAFailedModelListWaitsBeforeItIsReadAgain(t *testing.T) {
 	stand := qodertest.New(t)

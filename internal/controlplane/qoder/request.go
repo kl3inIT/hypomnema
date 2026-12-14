@@ -36,9 +36,9 @@ type Chat struct {
 }
 
 // BuildChat maps an OpenAI chat body onto Qoder's payload for the model key, with its model_config (ModelConfig):
-// the system and developer messages hoisted out, content flattened but for images, which are uploaded to Qoder's
-// file API when inlined (UploadImages), tools and tool calls as the client sent them, the largest output, and the
-// context tier the prompt needs (buildQoderChatRequestWithAttachments).
+// the system and developer messages folded into the leading system one, content flattened but for images, which
+// are uploaded to Qoder's file API when inlined (UploadImages), tools and tool calls as the client sent them, the
+// largest output, and the context tier the prompt needs (buildQoderChatRequestWithAttachments).
 func (c *Client) BuildChat(ctx context.Context, body []byte, key string, config map[string]any, creds Creds) (
 	Chat, error,
 ) {
@@ -62,10 +62,18 @@ func (c *Client) BuildChat(ctx context.Context, body []byte, key string, config 
 	system = nameAlone(harnessComma(asAgentSDK(neutralKimi(system))))
 	tools, _ := request["tools"].([]any)
 
+	// Qoder's format=openai models (every model of its list) ignore the top-level system and read it from a leading
+	// role:system message, so it goes out in both; the context tier counts it once, from the top level
+	// (qoder_request.go buildQoderChatRequestWithAttachments, wireMessages).
+	wire := messages
+	if system != "" {
+		wire = append([]any{map[string]any{"role": "system", "content": system}}, messages...)
+	}
+
 	maxTokens := resolveMaxTokens(config, request)
 	lastUser := lastUserText(messages)
 	session := stableHash("qoder-session", creds.UserID, key)
-	record := stableRecordID(key, messages, tools, maxTokens)
+	record := stableRecordID(key, wire, tools, maxTokens)
 
 	requestID, err := newUUID()
 	if err != nil {
@@ -89,7 +97,7 @@ func (c *Client) BuildChat(ctx context.Context, body []byte, key string, config 
 		"stream": true, "chat_task": "FREE_INPUT", "is_reply": true, "is_retry": false, "source": 1,
 		"version": "3", "session_type": "qodercli", "agent_id": "agent_common", "task_id": "common",
 		"code_language": "", "chat_prompt": "", "image_urls": nil, "aliyun_user_type": "",
-		"system": system, "messages": messages, "tools": tools,
+		"system": system, "messages": wire, "tools": tools,
 		"parameters": map[string]any{"max_tokens": maxTokens},
 		"chat_context": map[string]any{
 			"chatPrompt": "", "imageUrls": nil,
@@ -312,7 +320,7 @@ func truncate(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// normalizedMessages hoists the system and developer messages out, which Qoder refuses inside messages, and
+// normalizedMessages folds the system and developer messages into one text, Qoder refusing a developer role, and
 // flattens content but for images (qoderNormalizedMessages).
 func normalizedMessages(messages []any) ([]any, string) {
 	var system []string
