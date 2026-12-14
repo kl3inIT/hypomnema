@@ -356,7 +356,7 @@ func TestARerouteKeepsTheAuthorsVendorPinsAndRefusals(t *testing.T) {
 // Scenario: the entry a waiting review is on changes. Its entry is found in the new chain by what it is, never by its
 // stored number, so an entry is neither run twice nor skipped. Removed, or of a model no longer offered, the review
 // starts from the new chain's first entry (omp's findRetryFallbackCandidates returns the whole chain when the model is
-// not in it). Moved, it records its new place. A model that answered the review is not handed it again. A role left
+// not in it). Moved, it records its new place. A model that answered the review and rested takes it again once it rests no more (issue #2749). A role left
 // with no entry for it leaves it waiting with the reason, not dropped.
 func TestARemovedOrMovedEntryIsNeitherRunTwiceNorSkipped(t *testing.T) {
 	t.Parallel()
@@ -423,7 +423,7 @@ func TestARemovedOrMovedEntryIsNeitherRunTwiceNorSkipped(t *testing.T) {
 		created = w.schedule().Created
 		require.Len(t, created, 1)
 		third := w.dispatchOf(created[0])
-		assert.Equal(t, hy4Model, third.Model, "Codex, after DeepSeek now, answered the review already")
+		assert.Equal(t, codexModel, third.Model, "Codex answered the review and rests no more: it takes it again")
 		assert.Equal(t, 3, w.dispatchCount(review.ID))
 	})
 	t.Run("its model no longer offered", func(t *testing.T) {

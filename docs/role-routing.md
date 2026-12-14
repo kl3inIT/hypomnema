@@ -34,14 +34,15 @@ offers a model, or no worker advertises the runtime, leave that entry unavailabl
 model catalog, not the mapping, says which models a provider can serve.
 When an OpenCode Go key uses up its allowance, only its paid models wait: Go's free models are still served, so a
 free Go model in a chain stays usable (issue #1424). A refused key still makes every Go entry wait.
-A Task held on a later entry goes back to an earlier entry once that one is free, unless a model of its later
-entry already answered it (issue #1424): the gateway refusing it before any model answered is not work done.
+A Task moves off its entry when that entry rests, and takes the first entry of the chain, in chain order, that does not
+rest: an earlier one that recovered too, as omp goes back to a model after its cooldown (issue #2749). A model that
+answered the Task is not left out for that. An entry rests while its gateway model waits, its account cools, its
+breaker is open or its account needs a login. Never taken: the entry the Task is on, one whose vendor refused the Task
+(issue #1917), and, for a review, the author's vendor. A Task takes a new Conversation in its worktree on each entry.
 A change applied with `routing-apply` reaches the Tasks already waiting (issue #1446). A Task no model answered in
 its open Conversation, and for which no request to a service was approved, is placed by the new chain, from its entry found by its runtime, provider and model, or
 from the first entry when the new chain has it no more. A Task a model answered keeps that model; when its limit
-is used up and it may be handed off, it goes to an entry after its own in the new chain that has not answered it.
-A review that finds no such entry free goes to the first free entry after its own that answered it, in chain order, never to
-the author's vendor or one that refused it (issue #2751; owner, 2026-12-14).
+is used up and it may be handed off, it goes to the first entry of the new chain that does not rest (issue #2749).
 Many Tasks moved to a newly added entry ask it one at a time until it answers. No running Dispatch is stopped, and
 each Dispatch keeps the chain it ran with, so `roles metrics` counts every attempt under the entry it ran.
 

@@ -518,7 +518,9 @@ func placeHandoff(p *placement, task store.Task, conv store.Conversation, b reso
 // be taken over by a backup of its profile:
 //
 //   - it names no runtime or model of its own, and its profile lists backups;
-//   - it was not handed off before (t3code: one hop; omp: each model once);
+//   - its chain has an entry after its own, or, with back, any other entry: one that rests is skipped when it is
+//     placed, and one that recovered may take the Task again (issue #2749). A Task on the last entry is held on its
+//     rest by its not_before (back false: the settle of a rate limit); the scheduler's pass looks back up the chain;
 //   - no request to a service was approved for it: what its worker did
 //     outside the worktree cannot be seen there, and could be done twice
 //     (OpenClaw, replay-state.ts: a tool with side effects makes a run unsafe
@@ -527,7 +529,7 @@ func placeHandoff(p *placement, task store.Task, conv store.Conversation, b reso
 //
 // A Task that waits on a question or a gate is not ready, so the scheduler
 // never asks about it (OpenMausBot sends nothing again while a question waits).
-func mayHandOff(ctx context.Context, q *store.Queries, task store.Task) (bool, error) {
+func mayHandOff(ctx context.Context, q *store.Queries, task store.Task, back bool) (bool, error) {
 	if task.Runtime.String != "" || task.Model.String != "" {
 		return false, nil
 	}
@@ -553,7 +555,7 @@ func mayHandOff(ctx context.Context, q *store.Queries, task store.Task) (bool, e
 		case err != nil:
 			return false, err
 		}
-		if entryIndex(current, stored[last.ChainEntry.Int64-1])+1 >= len(current) {
+		if len(current) < 2 || (!back && entryIndex(current, stored[last.ChainEntry.Int64-1])+1 >= len(current)) {
 			return false, nil
 		}
 		return handoffWithoutApprovedWrites(ctx, q, task.ID)

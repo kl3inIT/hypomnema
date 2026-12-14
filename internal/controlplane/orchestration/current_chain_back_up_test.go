@@ -66,9 +66,9 @@ func TestAReviewHeldOnHy4GoesBackToCodexWhenItIsFree(t *testing.T) {
 	assert.Nil(t, w.task(review.ID).NotBefore)
 }
 
-// Scenario: Hy4 answered before the 429. That Conversation was worked on: it stays on Hy4 after the reset, although
-// Codex is free.
-func TestAReviewThatWorkedOnHy4StaysThere(t *testing.T) {
+// Scenario (issue #2749): Hy4 answered before the 429 and rests for long. Once Codex is free, the review hands off
+// to Codex in a new Conversation in the same worktree instead of waiting for Hy4's reset.
+func TestAReviewThatWorkedOnHy4HandsOffToCodexWhenItIsFree(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	codexUntil, goUntil := t0.Add(2*time.Hour), t0.Add(15*time.Hour)
@@ -78,16 +78,15 @@ func TestAReviewThatWorkedOnHy4StaysThere(t *testing.T) {
 	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
 
 	w.advance(codexUntil.Sub(w.clock.Now()) + time.Second)
-	for w.clock.Now().Before(goUntil) {
-		w.alive(w.node)
-		require.Empty(t, w.schedule().Created)
-		w.advance(time.Hour)
-	}
 	w.alive(w.node)
 	created := w.schedule().Created
 	require.Len(t, created, 1)
-	again := w.dispatchOf(created[0])
-	assert.Equal(t, hy4.ConversationID, again.ConversationID)
-	assert.Equal(t, hy4Model, again.Model)
-	assert.Equal(t, 2, w.dispatchCount(review.ID))
+	back := w.dispatchOf(created[0])
+	assert.Equal(t, codexModel, back.Model)
+	assert.True(t, back.Handoff)
+	require.NotNil(t, back.ChainEntry)
+	assert.Equal(t, 1, *back.ChainEntry)
+	assert.NotEqual(t, hy4.ConversationID, back.ConversationID)
+	assert.Equal(t, w.conversation(hy4.ConversationID).Worktree, w.conversation(back.ConversationID).Worktree)
+	assert.Nil(t, w.task(review.ID).NotBefore)
 }

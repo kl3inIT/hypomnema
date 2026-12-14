@@ -70,6 +70,14 @@ func (s *Server) coolingResponse(
 
 	if c.first.IsZero() {
 		if c.circuitOpen {
+			// The model waits until its breaker admits a probe, written as a 429's wait is so that placement does not
+			// hand work to it meanwhile, as litellm's router keeps a deployment its failures put in cooldown out of
+			// its picks until cooldown_time ends (router_utils/cooldown_handlers.py _set_cooldown_deployments;
+			// issue #2749).
+			if c.circuitRetryAfter > 0 {
+				now := s.svc.clock.Now()
+				s.recordModelCooling(ctx, route, record.Model, now.Add(c.circuitRetryAfter), now)
+			}
 			noteServed(ctx, "")
 			record.Status, record.Outcome = http.StatusServiceUnavailable, OutcomeUpstreamError
 			record.Error = "model circuit breaker open"

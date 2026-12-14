@@ -51,7 +51,7 @@ func workedDownItsChain(t *testing.T, w *world, task Task) {
 	w.alive(w.node)
 }
 
-// Scenario (issue #2751): a review whose models all answered it and met their limits, then the first to rest ends
+// Scenario (issues #2751, #2749): a review whose models all answered it and met their limits, then the first to rest ends
 // while the others still rest. A review on a model that answered it is better than a review that waits: it goes to the
 // first free model of its chain.
 func TestAReviewGoesBackToAModelThatAnsweredItWhenNoOtherIsFree(t *testing.T) {
@@ -71,9 +71,9 @@ func TestAReviewGoesBackToAModelThatAnsweredItWhenNoOtherIsFree(t *testing.T) {
 	assert.Empty(t, w.task(review.ID).WaitingReason)
 }
 
-// Scenario (issue #2751): the same state for an implementer waits, as before: only the reviewer role goes back to a
-// model that answered.
-func TestAnImplementerStillWaitsWhenEveryFreeModelAnsweredIt(t *testing.T) {
+// Scenario (issue #2749): the same state for an implementer goes back to the first model that recovered, as a review
+// does: no role skips a model for having answered.
+func TestAnImplementerGoesBackToAModelThatAnsweredIt(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	w.routeImplementers(deepseekEntry, hy4Entry, codexEntry)
@@ -81,8 +81,9 @@ func TestAnImplementerStillWaitsWhenEveryFreeModelAnsweredIt(t *testing.T) {
 	workedDownItsChain(t, w, task)
 	w.routeImplementers(codexEntry, deepseekEntry, hy4Entry)
 
-	require.Empty(t, w.schedule().Created)
-	assert.Contains(t, w.task(task.ID).WaitingReason, deepseekModel+": skipped, it already answered this Task")
+	created := w.schedule().Created
+	require.Len(t, created, 1, "waits: %s", w.task(task.ID).WaitingReason)
+	assert.Equal(t, deepseekModel, w.dispatchOf(created[0]).Model, "the first free entry in chain order")
 }
 
 // Scenario (issue #2751): the author's vendor stays out of the chain, though every other entry rests.

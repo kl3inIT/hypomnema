@@ -1933,9 +1933,9 @@ func TestDiskWaitUsesPlainLanguage(t *testing.T) {
 func TestAChainWaitListsEachEntryOnItsOwnLine(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "no account can run its agent\n  b/two: no account free until 2026-12-03T15:05:14Z\n"+
-		"  c/three: skipped, it already answered this Task",
+		"  c/three: skipped, its vendor refused this Task",
 		waitingLine("no_account\nb/two: no account free until 2026-12-03T15:05:14Z\n"+
-			"c/three: skipped, it already answered this Task", "  "))
+			"c/three: skipped, its vendor refused this Task", "  "))
 }
 
 // Scenario: issue #1334. The owner gives a project Bot its repository with `bots set --repos`, and `repos list` names
