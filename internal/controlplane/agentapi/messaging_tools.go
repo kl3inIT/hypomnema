@@ -683,7 +683,7 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 	}
 
 	chatID := a.chatID
-	if chatID == "" {
+	if chatID == "" && a.routine != "" {
 		chatID = a.routine
 	}
 	err := s.judge.Judge(ctx, serviceproxy.Act{
