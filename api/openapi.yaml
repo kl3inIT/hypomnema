@@ -8600,7 +8600,7 @@ components:
           minLength: 1
           maxLength: 100
           description: The profile it runs with; implementer when left out.
-        kind: { $ref: "#/components/schemas/TaskKind", description: Use broad when unsure or when omitted. }
+        kind: { $ref: "#/components/schemas/TaskKind", description: "Use narrow when unsure or when omitted (or the continued Task's kind when continues is set)." }
         review_of:
           type: string
           minLength: 1

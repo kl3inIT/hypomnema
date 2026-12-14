@@ -249,7 +249,7 @@ reviewer:
 `
 		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), routing))
 
-		task := w.tasks(NewTask{Ref: "mixed", Spec: "mixed chain"})[0]
+		task := w.tasks(NewTask{Ref: "mixed", Kind: "broad", Spec: "mixed chain"})[0]
 		created := w.schedule().Created
 		require.Len(t, created, 1)
 		first := w.dispatchOf(created[0])

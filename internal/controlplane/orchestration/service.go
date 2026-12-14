@@ -568,7 +568,12 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 		if nt.Profile == "" {
 			nt.Profile = profilestore.DefaultProfile
 		}
-		nt.Kind = or(nt.Kind, "broad")
+		if nt.Kind == "" && nt.Continues != "" {
+			if earlier, err := q.GetTask(ctx, nt.Continues); err == nil && earlier.Kind != "" {
+				nt.Kind = earlier.Kind
+			}
+		}
+		nt.Kind = or(nt.Kind, "narrow")
 		nt.Title = strings.TrimSpace(nt.Title)
 
 		if err := validNewTask(nt, byRef); err != nil {
