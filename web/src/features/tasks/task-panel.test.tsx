@@ -155,7 +155,9 @@ test("a lost worker's Task says its stop is not proven and how to kill its scope
 
 // Scenario (issue #2621): a negative count from a node reads as none, as the database and the alert read it.
 test("a lost worker's negative process count reads as 0", async () => {
-  show(task({ latest_dispatch: { ...activeDispatch, worker_lost: true, worker_lost_processes: -3 } }))
+  show(
+    task({ latest_dispatch: { ...activeDispatch, worker_lost: true, worker_lost_processes: -3 } }),
+  )
 
   expect(await screen.findByText(/0 processes are still alive/)).toBeVisible()
 })
