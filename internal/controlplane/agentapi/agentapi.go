@@ -17,7 +17,7 @@
 // a Bot that may use it on the owner's own turn in its chat, may use it
 // (issue #618), as a personal OpenMausBot installation gives every bot the
 // person's connected apps (docs/composio.md). A worker, a coordinator token
-// and a Routine's script never get it, whatever the switches say, as
+// and the script of a prompt or read Routine never get it, whatever the switches say, as
 // OpenMausBot keeps a person's connected app to the requests that are that
 // person's own and out of a team (server/cloud-team.ts).
 //
@@ -286,13 +286,15 @@ type agent struct {
 	// scriptBot is the Bot of a script Routine's run, for the service proxy's judgement of its sends (issue #2752). It
 	// is not bot: the run is no chat's pi, so the pi's other tools (inbox, meetings, Routines, the phone) stay off.
 	scriptBot string
+	// scriptRun is the run of that script Routine, which the Approvals of its sends are asked in.
+	scriptRun string
 	// consult says the agent's chat answers another Bot's question (issue #2250): a work chat, whose tools only read
 	// (agenttool.ConsultAllows).
 	consult bool
 	// readLive says the read run the agent works in still goes: a read run's rights to the owner's accounts end with
 	// the run (issue #1071), while its chat reads only for good (readRun).
 	readLive bool
-	// routine is the read Routine whose check script asks, with its run's token; empty for any other agent.
+	// routine is the Routine whose script asks, with its run's token (a read Routine's check, or a script Routine's run); empty for any other agent.
 	routine string
 	// ownerReadOnly says the agent's Bot only reads the owner's own accounts (orchestration.Bot.OwnerAccounts,
 	// issue #1023): its pi in every chat and its Routines' scripts.
@@ -441,11 +443,12 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			if alone {
 				return agent{
 					name: fmt.Sprintf("bot %s in script routine %s", token.Bot, token.Routine), coordinator: true,
-					scriptBot: token.Bot, routine: token.Routine, key: "r-" + token.Routine,
+					scriptBot: token.Bot, scriptRun: token.RoutineRun, routine: token.Routine, key: "r-" + token.Routine,
 					ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 					may:           bot.MayUse, offered: bot.MayUse,
 					scope:       func(label string) superset.Scope { return superset.ScopeOf(bot, label) },
 					githubRepos: githubReposOf(bot),
+					botSwitches: bot.ToolSwitches(),
 				}, nil
 			}
 

@@ -351,6 +351,9 @@ func (s *Server) switchesOf(ctx context.Context, a agent) (agenttool.ToolSwitche
 	case a.bot != "":
 		// A Bot's pi in its chat, or the check of its read Routine (#1023).
 		return a.botSwitches, nil
+	case a.scriptBot != "":
+		// A script Routine's run, which has its Bot's tool switches (#2752).
+		return a.botSwitches, nil
 	default:
 		return agenttool.ToolSwitches{On: []string{"*"}}, nil
 	}

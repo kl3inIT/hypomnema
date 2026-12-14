@@ -231,6 +231,8 @@ type session struct {
 	chatID      string
 	// runKey is the key of the Routine's run whose script asks (issue #211); a prompt run is known by its chat.
 	runKey string
+	// routineRunID is the Routine's run a script Routine's token names (issue #2752), when no key or chat does.
+	routineRunID string
 	// attempt is the attempt at an Inbox item the requests are made in, from the item a Bot's pi named (issue
 	// #1004).
 	attempt string
@@ -611,7 +613,7 @@ func (p *Proxy) decide(ctx context.Context, action Action, s *session, preapprov
 		for _, a := range asks {
 			granted, err := p.cfg.Store.StandingGrant(ctx, orchestration.NewApproval{
 				Integration: s.integration, Label: s.label, Action: a.ID, DispatchID: s.caller.DispatchID,
-				ChatID: s.chatID, RunKey: s.runKey,
+				ChatID: s.chatID, RunKey: s.runKey, RoutineRunID: s.routineRunID,
 			})
 			if err != nil {
 				return a, "", "", err
@@ -764,10 +766,15 @@ func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s *session
 
 	approval, granted, err := p.cfg.Store.AskApproval(ctx, orchestration.NewApproval{
 		Integration: s.integration, Label: s.label, Action: action.ID, ActionName: action.Name,
-		DispatchID: s.caller.DispatchID, ChatID: s.chatID, RunKey: s.runKey, AttemptID: s.attempt, AskedBy: askedBy,
-		Title:     q.title,
-		Payload:   q.fields,
-		MatchHash: q.hash,
+		DispatchID:   s.caller.DispatchID,
+		ChatID:       s.chatID,
+		RunKey:       s.runKey,
+		RoutineRunID: s.routineRunID,
+		AttemptID:    s.attempt,
+		AskedBy:      askedBy,
+		Title:        q.title,
+		Payload:      q.fields,
+		MatchHash:    q.hash,
 	})
 	if errors.Is(err, orchestration.ErrConflict) {
 		// The Inbox item the request is for already waits for the owner's answer to another (issue #1004).

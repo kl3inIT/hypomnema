@@ -30,7 +30,7 @@ import (
 // use several (OpenClaw's Feishu tools, extensions/feishu/src/tool-account.ts, tool-registration.ts). Every
 // service's tools run the same path; a service differs only in its words (messagingService). Such a Connection is
 // the owner's own account (orchestration.Connection.User), so only a Bot given it has the tools; a worker, a
-// coordinator token and a Routine never. They run only on the owner's turn (#618, botMay), but stay listed between
+// coordinator token and a prompt or read Routine never; a script Routine does, as its Bot (#2752). They run only on the owner's turn (#618, botMay), but stay listed between
 // his turns: pi lists an MCP server's tools again only when told they changed, so tools taken away on a wake-up never
 // came back on his next turn (#748). A call off his turn is refused, as OpenClaw guards the final effect rather than
 // the list (docs/plugins/tool-plugins.md), except a send he approved once, which runs on that approval. Message text is the owner's
@@ -682,10 +682,15 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 		}
 	}
 
+	chatID := a.chatID
+	if chatID == "" {
+		chatID = a.routine
+	}
 	err := s.judge.Judge(ctx, serviceproxy.Act{
 		Caller:      a.proxyCaller(),
-		Integration: m.integration, Label: label, ChatID: a.chatID, Action: m.integration + ".send",
-		Subject: name, Fields: fields, Hash: hex.EncodeToString(hash[:]), AttemptID: attempt, Opened: r,
+		Integration: m.integration, Label: label, ChatID: chatID, Action: m.integration + ".send",
+		Subject: name, Fields: fields, Hash: hex.EncodeToString(hash[:]), AttemptID: attempt,
+		RoutineRunID: a.scriptRun, Opened: r,
 	})
 
 	var refused *serviceproxy.RefusedError
