@@ -30,7 +30,10 @@ func TestAScriptRoutineUsesItsBotsOwnAccountsAndAPromptRoutineDoesNot(t *testing
 	require.NoError(t, os.WriteFile(photo, []byte("hello"), 0o600))
 	w.whatsapp.files = map[string]messaging.Media{"m1": {Path: photo, MimeType: "text/plain"}}
 
-	w.connect(orchestration.Connection{Integration: "zalo", Label: "me", Account: "Owner", Secret: "conn-zalo-me"})
+	integration := "zalo"
+	w.connect(orchestration.Connection{
+		Integration: integration, Label: "me", Account: "Owner", Secret: "conn-" + integration + "-me",
+	})
 	_, _, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
 	require.NoError(t, err)
 
@@ -57,7 +60,9 @@ func TestAScriptRoutineUsesItsBotsOwnAccountsAndAPromptRoutineDoesNot(t *testing
 
 		return key
 	}
-	script := routinestore.RoutineSpec{Name: "sync", Kind: routinestore.RoutineScript, Script: "sync.sh", ScriptText: "#!/bin/sh\n"}
+	script := routinestore.RoutineSpec{
+		Name: "sync", Kind: routinestore.RoutineScript, Script: "sync.sh", ScriptText: "#!/bin/sh\n",
+	}
 	check := routinestore.RoutineSpec{
 		Name: "triage", Kind: routinestore.RoutinePrompt, Prompt: "Triage.", Script: "check.sh", ScriptText: "#!/bin/sh\n",
 	}
