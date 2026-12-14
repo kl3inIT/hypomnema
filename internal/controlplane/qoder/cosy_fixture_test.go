@@ -17,7 +17,8 @@ import (
 )
 
 // testdata/cosy.json was made with 9router-go's own code at 1ff84c8b (internal/proxy/executor, a throwaway test
-// beside qoder.go, run with Go 1.27.4): inside a synctest bubble, so time.Now is 2000-01-01T00:00:00Z, and with
+// beside qoder.go, run with Go 1.27.4), its chat's payload, encoded body and body's COSY headers again at 55e2cba
+// (Go 1.27.5) for the leading system message (issue #2763): inside a synctest bubble, so time.Now is 2000-01-01T00:00:00Z, and with
 // crypto/rand's stream fixed by testing/cryptotest.SetGlobalRandom(t, 1736) before each of
 // buildQoderChatRequestWithAttachments and buildQoderCosyHeaders (the chat's encoded body, then the model list's
 // GET). The AES key it drew is recorded by drawing it alone from the same seed. 9router-go marshals Go maps with
