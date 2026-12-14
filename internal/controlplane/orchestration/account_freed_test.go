@@ -337,9 +337,10 @@ func TestAReviewHeldOnDeepSeekGoesBackToCodexWhenItIsFree(t *testing.T) {
 	assert.Nil(t, w.task(review.ID).NotBefore)
 }
 
-// Scenario: the same review, but a DeepSeek model had answered before the 429: that Conversation was worked on and
-// stays on its model. It waits for DeepSeek's reset although Codex is free.
-func TestAReviewThatWorkedOnDeepSeekStaysThere(t *testing.T) {
+// Scenario (issue #2749): the same review, with a DeepSeek model that answered before the 429. DeepSeek's limit is
+// used up for long; once Codex is free it hands off to Codex in a new Conversation in the same worktree instead of
+// waiting for DeepSeek's reset.
+func TestAReviewThatWorkedOnDeepSeekHandsOffToCodexWhenItIsFree(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	codexUntil, goUntil := t0.Add(2*time.Hour), t0.Add(15*time.Hour)
@@ -349,16 +350,17 @@ func TestAReviewThatWorkedOnDeepSeekStaysThere(t *testing.T) {
 	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
 
 	w.advance(codexUntil.Sub(w.clock.Now()) + time.Second)
-	for w.clock.Now().Before(goUntil) {
-		w.alive(w.node)
-		require.Empty(t, w.schedule().Created)
-		w.advance(time.Hour)
-	}
 	w.alive(w.node)
 	created := w.schedule().Created
 	require.Len(t, created, 1)
-	assert.Equal(t, deepseek.ConversationID, w.dispatchOf(created[0]).ConversationID)
-	assert.Equal(t, 2, w.dispatchCount(review.ID))
+	back := w.dispatchOf(created[0])
+	assert.Equal(t, codexModel, back.Model)
+	assert.True(t, back.Handoff)
+	require.NotNil(t, back.ChainEntry)
+	assert.Equal(t, 1, *back.ChainEntry)
+	assert.NotEqual(t, deepseek.ConversationID, back.ConversationID)
+	assert.Equal(t, w.conversation(deepseek.ConversationID).Worktree, w.conversation(back.ConversationID).Worktree)
+	assert.Nil(t, w.task(review.ID).NotBefore)
 }
 
 // Scenario: a review of a Codex author never goes back to Codex, which its chain left out (the reviewer is of
