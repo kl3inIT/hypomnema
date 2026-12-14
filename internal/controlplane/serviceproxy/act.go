@@ -58,6 +58,7 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 	s := session{
 		caller: a.Caller, integration: a.Integration, label: a.Label, chatID: a.ChatID, catalog: catalog,
 		attempt: a.AttemptID, opened: a.Opened,
+		routineRunID: a.RoutineRunID,
 	}
 
 	if err := p.readsOnly(ctx, &s); err != nil {
