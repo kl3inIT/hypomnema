@@ -165,7 +165,9 @@ Routines, Inbox workflows, and media/meeting pipelines.
 - **Connections of a run (issue #2752).** A script Routine with full access runs no model, so no message it reads is
   an instruction: its token is offered every Connection its Bot may use, the owner's own accounts included, and the
   messaging tools, for reads and writes, under the same action policies and approval cards as the Bot's pi. Its sends
-  (`zalo_send`, `whatsapp_send`, …) keep their own approvals. A prompt Routine's run, a prompt Routine's check script
+  (`zalo_send`, `whatsapp_send`, …) keep their own approvals, asked in the run its token is bound to
+  (`NewApproval.RoutineRunID`), as its calls through the proxy are by its run's key: the card is the Routine's, the run
+  waits for it, and an approval of one Routine's send is never another's. A prompt Routine's run, a prompt Routine's check script
   and a read Routine's check keep what they had: a model drives the run, so a Routine's run is never the owner's turn.
   The kind and access are the run's own snapshot (`RoutineScriptRunsAlone`), not the Routine's current row. Learned from
   Hermes (`cron/scheduler.py:2232-2250`, a job's script runs before its agent) and OpenClaw's standing grants

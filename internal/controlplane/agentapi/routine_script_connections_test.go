@@ -123,7 +123,10 @@ func TestAScriptRoutinesSendAsksInItsOwnRun(t *testing.T) {
 	require.NoError(t, err)
 	agents.WithJudge(proxy)
 
-	w.connect(orchestration.Connection{Integration: "zalo", Label: "me", Account: "Owner", Secret: "conn-zalo-me"})
+	integration := "zalo"
+	w.connect(orchestration.Connection{
+		Integration: integration, Label: "me", Account: "Owner", Secret: "conn-" + integration + "-me",
+	})
 	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
 	require.NoError(t, err)
 	bot, err := w.svc.PutBot(ctx, orchestration.Bot{
