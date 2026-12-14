@@ -182,9 +182,21 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, []int64{3000}, summaries, "only the compaction's own request is the summary")
 	assert.Equal(t, int64(2000), s.Peak())
 
-	assert.Equal(t, http.StatusTooManyRequests, s.Requests[2].Status)
-	assert.Equal(t, int64(20), s.Requests[4].Output, "the largest output count of the stream")
-	assert.Positive(t, s.Requests[4].CostUSD)
+	var (
+		refused int
+		summary claudecompact.Request
+	)
+	for _, r := range s.Requests {
+		if r.Status == http.StatusTooManyRequests {
+			refused++
+		}
+		if r.Summary {
+			summary = r
+		}
+	}
+	assert.Equal(t, 1, refused, "one refused request recorded")
+	assert.Equal(t, int64(20), summary.Output, "the largest output count of the stream")
+	assert.Positive(t, summary.CostUSD)
 
 	assert.False(t, s.Grade.TestsPass, "a ledger that never imports fails, once grading's own time is up")
 	assert.True(t, s.Grade.TestsKept, "the tests, untouched, are graded after the tests' time is up")

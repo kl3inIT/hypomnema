@@ -250,3 +250,54 @@ func TestShellGlobsAndHeredocs(t *testing.T) {
 	run("cat > db/a.sql <<'EOF'\n-- a\nEOF\ncat >> db/q.sql <<'EOF'\n-- more\nEOF")
 	assert.Equal(t, "-- a\n-- q\n-- more", run("cat db/a.sql db/q.sql"))
 }
+
+// Scenario (issue #2710): OnExec sees the real program after unwrapping env and command (while command -v still
+// looks up), receives stdin from pipes, <, 0< and heredocs, and keeps < or > inside quotes as literal arguments.
+func TestShellOnExecAndRedirs(t *testing.T) {
+	t.Parallel()
+
+	sh := evalkit.NewShell("/work/widgets", map[string]string{"pr.md": "hello\n"}, "hyp/tsk_x", nil)
+	sh.Scripted = []evalkit.Rule{{Tool: "bash", Match: `gh pr create`, Result: "https://github.com/acme/widgets/pull/1"}}
+
+	type execRec struct {
+		name  string
+		args  []string
+		stdin string
+	}
+
+	var got []execRec
+
+	sh.OnExec = func(name string, args []string, stdin string) {
+		if name == "gh" {
+			got = append(got, execRec{name: name, args: args, stdin: stdin})
+		}
+	}
+
+	run := func(cmd string) string {
+		out, ok := sh.Handle("bash", map[string]any{"command": cmd})
+		assert.True(t, ok, cmd)
+
+		return out
+	}
+
+	const prURL = "https://github.com/acme/widgets/pull/1"
+
+	assert.Equal(t, prURL, run("env -u GH_TOKEN FOO=1 -- gh pr create --body-file pr.md"))
+	assert.Equal(t, prURL, run("command -p -- gh pr create --body-file pr.md"))
+	assert.Equal(t, prURL, run("gh pr create --body-file - 0< pr.md"))
+	assert.Equal(t, prURL, run("cat pr.md | tee copy.md | gh pr create --body-file -"))
+	assert.Equal(t, "/usr/bin/gh", run("command -v gh"), "command -v looks up rather than running gh")
+	assert.Equal(t, "gh pr create --body-file pr.md", run("echo gh pr create --body-file pr.md"))
+	assert.Equal(t, `<img src="a.png">`, run(`echo '<img src="a.png">'`))
+
+	copied, ok := sh.File("copy.md")
+	assert.True(t, ok)
+	assert.Equal(t, "hello\n", copied)
+
+	assert.Equal(t, []execRec{
+		{name: "gh", args: []string{"pr", "create", "--body-file", "pr.md"}},
+		{name: "gh", args: []string{"pr", "create", "--body-file", "pr.md"}},
+		{name: "gh", args: []string{"pr", "create", "--body-file", "-"}, stdin: "hello\n"},
+		{name: "gh", args: []string{"pr", "create", "--body-file", "-"}, stdin: "hello\n"},
+	}, got)
+}

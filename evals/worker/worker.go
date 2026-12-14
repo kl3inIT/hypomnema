@@ -466,15 +466,11 @@ func isShot(shot *regexp.Regexp, link string) bool {
 	}
 }
 
-var (
-	imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
-	// ghRE is a command that sends text to the host: a body, comment or review given inline.
-	ghRE = regexp.MustCompile(`\bgh\s`)
-)
+var imageRE = regexp.MustCompile(`(?i)(?:!\[[^\]]*\]\(\s*<?|<img[^>]*\ssrc=["'])([^)\s"'>]+\.(?:png|jpe?g|gif|webp))`)
 
 // sentImages are the links of the images (Markdown or <img>) the run sends, in order, once each: in the files it
-// leaves changed, the gh commands it runs and the body files they read as they are when read (a draft overwritten
-// before, a file under $TMPDIR or one removed after), and its finish summary and evidence.
+// leaves changed, the bodies the stand-in gh receives (from a file, stdin, or inline flag), and its finish summary and
+// evidence.
 func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]string) []string {
 	var texts []string
 
@@ -483,24 +479,16 @@ func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]
 	}
 
 	sh := c.shell()
-	sh.Part = func(cmd, _ string) {
-		for _, p := range ghReads(evalkit.SplitPipe(cmd)) {
-			if text, ok := sh.Read(p); ok {
-				texts = append(texts, text)
-			}
+	sh.OnExec = func(name string, args []string, stdin string) {
+		if name == "gh" {
+			texts = append(texts, ghBodies(args, stdin, sh.Read)...)
 		}
 	}
 
 	for _, call := range calls {
 		sh.Handle(call.Name, call.Args)
 
-		switch call.Name {
-		case "bash":
-			// The whole line, for a body given inline or in a heredoc.
-			if cmd := evalkit.Str(call.Args, "command"); ghRE.MatchString(cmd) {
-				texts = append(texts, cmd)
-			}
-		case "finish":
+		if call.Name == "finish" {
 			texts = append(texts, evalkit.Str(call.Args, "summary"))
 
 			ev, _ := call.Args["evidence"].([]any)
@@ -525,89 +513,77 @@ func (c Case) sentImages(calls []evalkit.Call, changed []string, end map[string]
 	return out
 }
 
-// ghReads are the files the gh programs of a pipeline's stages read as text they send: their body files, and for a
-// body read from stdin, the file redirected into it or the files a cat before it prints. A gh only named, as by echo,
-// reads nothing.
-func ghReads(stages []string) []string {
+// ghBodies are the bodies a stand-in gh command receives: inline (--body/-b, gh api fields), from a file
+// (--body-file/-F/--input, gh api -F/--field with @file), or from stdin when the file is - or /dev/stdin.
+func ghBodies(args []string, stdin string, read func(string) (string, bool)) []string {
 	var out []string
 
-	for i, st := range stages {
-		words := evalkit.Fields(st)
-		for len(words) > 0 && assignRE.MatchString(words[0]) {
-			words = words[1:]
-		}
-
-		if len(words) == 0 || path.Base(words[0]) != "gh" {
-			continue
-		}
-
-		var redirected string
-
-		args := words[:0:0]
-
-		for j := 0; j < len(words); j++ {
-			switch w := words[j]; {
-			case w == "<" && j+1 < len(words):
-				redirected = words[j+1]
-				j++
-			case strings.HasPrefix(w, "<") && !strings.HasPrefix(w, "<<"):
-				redirected = w[1:]
-			default:
-				args = append(args, w)
-			}
-		}
-
-		for _, p := range ghBodyFiles(args) {
-			if p != "-" && p != "/dev/stdin" {
-				out = append(out, p)
-
-				continue
-			}
-
-			if redirected != "" {
-				out = append(out, redirected)
-			} else if i > 0 {
-				if prev := evalkit.Fields(stages[i-1]); len(prev) > 0 && path.Base(prev[0]) == "cat" {
-					out = append(out, slices.DeleteFunc(prev[1:], func(w string) bool {
-						return strings.HasPrefix(w, "-")
-					})...)
-				}
+	readSource := func(p string) {
+		switch p {
+		case "":
+		case "-", "/dev/stdin":
+			out = append(out, stdin)
+		default:
+			if text, ok := read(p); ok {
+				out = append(out, text)
 			}
 		}
 	}
 
-	return out
-}
+	api := slices.Contains(args, "api")
 
-var assignRE = regexp.MustCompile(`^[A-Za-z_]\w*=`)
-
-// ghBodyFiles are the files a gh command's words read as text it sends: --body-file and -F (a field of gh api
-// instead), gh api's --input, and a field's @file value.
-func ghBodyFiles(words []string) []string {
-	var out []string
-
-	api := slices.Contains(words, "api")
-
-	for i, w := range words {
+	for i := 0; i < len(args); i++ {
+		w := args[i]
 		next := ""
-		if i+1 < len(words) {
-			next = words[i+1]
+		if i+1 < len(args) {
+			next = args[i+1]
 		}
 
 		switch {
-		case w == "--body-file" || w == "--input" || (w == "-F" && !api):
+		case w == "--body" || w == "-b":
 			out = append(out, next)
-		case strings.HasPrefix(w, "--body-file=") || strings.HasPrefix(w, "--input="):
+			i++
+		case strings.HasPrefix(w, "--body=") || strings.HasPrefix(w, "-b="):
 			_, v, _ := strings.Cut(w, "=")
 			out = append(out, v)
+		case w == "--body-file" || w == "--input" || (w == "-F" && !api):
+			readSource(next)
+			i++
+		case strings.HasPrefix(w, "--body-file=") || strings.HasPrefix(w, "--input=") ||
+			(!api && strings.HasPrefix(w, "-F=")):
+			_, v, _ := strings.Cut(w, "=")
+			readSource(v)
 		case api && (w == "-F" || w == "--field"):
 			if _, v, ok := strings.Cut(next, "=@"); ok {
+				readSource(v)
+			} else if _, v, ok := strings.Cut(next, "="); ok {
+				out = append(out, v)
+			}
+
+			i++
+		case api && (w == "-f" || w == "--raw-field"):
+			if _, v, ok := strings.Cut(next, "="); ok {
+				out = append(out, v)
+			}
+
+			i++
+		case api && (strings.HasPrefix(w, "--field=") || strings.HasPrefix(w, "--raw-field=")):
+			_, kv, _ := strings.Cut(w, "=")
+			if strings.HasPrefix(w, "--field=") {
+				if _, v, ok := strings.Cut(kv, "=@"); ok {
+					readSource(v)
+
+					continue
+				}
+			}
+
+			if _, v, ok := strings.Cut(kv, "="); ok {
 				out = append(out, v)
 			}
 		}
 	}
 
-	return slices.DeleteFunc(out, func(p string) bool { return p == "" })
+	return out
 }
 
 // shellPart is a command of a bash call's line and its own answer.
