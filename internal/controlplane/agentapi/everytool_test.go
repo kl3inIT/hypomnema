@@ -99,7 +99,7 @@ func TestEveryListedToolIsReachedOnTheCurrentRoutes(t *testing.T) {
 
 	for _, integration := range []string{"whatsapp", "zalo"} {
 		w.connect(orchestration.Connection{Integration: integration, Label: "me", Account: "+84 900 000 001",
-			Secret: "conn-" + integration + "-me"})
+			Secret: "conn-" + integration + "-me", Chats: true})
 	}
 
 	chat, err := w.svc.CreateChat(ctx, "", "")
@@ -153,7 +153,7 @@ func TestEveryListedToolIsReachedOnTheCurrentRoutes(t *testing.T) {
 		{"worker", worker, "d-", expectedWorkerTools, allPhone},
 		// The phone's own route serves the coordinator token and a Routine's script as it did before (device.go).
 		{"coordinator", coordinator, "c-" + token.ID, expectedTabTools, allPhone},
-		{"script", script, "r-" + routine.ID, expectedScriptTools, allPhone},
+		{"script", script, "r-" + routine.ID, expectedScriptTools, []string{devicetool.VideoStatus, devicetool.VideoList}},
 	} {
 		assert.Equal(t, agent.tools, toolNames(w.tools(agent.key)), "%s's one list", agent.name)
 
