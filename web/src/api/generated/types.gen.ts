@@ -5705,6 +5705,10 @@ export type GatewayModel = {
    */
   hidden: boolean;
   /**
+   * Every target of this gateway alias is refused by a free-only OpenRouter provider (issue #2707): GET /v1/models and the pickers leave it out, while the owner's model lists keep it marked.
+   */
+  hidden_by_free_models_only?: boolean;
+  /**
    * Where it is served from, tried in order.
    */
   targets: Array<GatewayModelTarget>;

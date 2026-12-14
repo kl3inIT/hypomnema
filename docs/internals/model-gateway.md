@@ -48,9 +48,11 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
   wins both ways, else a `:free` id, else a zero `prompt` and `completion` price with no positive price elsewhere in
   `pricing`. While the provider's option is on (it is unless listed in `paid_model_providers`), the hourly update
   makes its list only the free models, paid ones going even when a profile uses one (`ReplaceProviderModels`); until
-  then every listing (the provider page, the pickers, `GET /v1/models`) leaves out a stored model the catalog does not
-  say is free, and any gateway alias whose targets are all refused by a free-only OpenRouter provider (issue #2688),
-  as OmniRoute filters a free-only connection when it reads it. The gateway refuses any other model of
+  then every listing (the provider page, the pickers, `GET /v1/models`) leaves out a stored provider model the catalog
+  does not say is free, as OmniRoute filters a free-only connection when it reads it. A gateway alias whose targets are
+  all refused by a free-only OpenRouter provider is left out of `ModelsFor` / `GET /v1/models` and the pickers, while
+  the owner's own lists (`GET /gateway/models`, the provider page, `gateway models list`) keep it marked
+  `hidden_by_free_models_only` (issues #2688, #2707). The gateway refuses any other model of
   it before OpenRouter is asked (`upstreamFor`, `model_not_served`), a model the catalog does not name too, and a
   request whose OpenRouter fallback list (`models`) names one (`freeFallbacks`), since OpenRouter bills the model it
   falls back to. The option is the "Free models only" switch on the provider's page, or

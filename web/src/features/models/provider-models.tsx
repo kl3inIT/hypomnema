@@ -171,7 +171,11 @@ function ModelRowItem({
   const words = rowTitle(row)
 
   return (
-    <div className={row.hidden ? "opacity-60" : undefined} data-hidden={row.hidden || undefined}>
+    <div
+      className={row.hidden || row.hiddenByFreeModelsOnly ? "opacity-60" : undefined}
+      data-hidden={row.hidden || undefined}
+      data-hidden-by-free-models-only={row.hiddenByFreeModelsOnly || undefined}
+    >
       <Item variant="muted" size="sm" aria-label={`Model ${row.name}`}>
         <ItemContent>
           <ItemTitle>
@@ -184,6 +188,14 @@ function ModelRowItem({
               >
                 custom
               </span>
+            )}
+            {row.hiddenByFreeModelsOnly && (
+              <Badge
+                variant="outline"
+                title="Every target is refused while Free models only is on; hidden from workers and pickers"
+              >
+                Hidden by free-only mode
+              </Badge>
             )}
           </ItemTitle>
           <ItemDescription>

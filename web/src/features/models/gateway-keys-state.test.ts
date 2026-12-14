@@ -150,6 +150,36 @@ describe("the key's model picker", () => {
       ],
     ])
   })
+
+  it("marks an alias hidden by free-only mode as hidden in pickers", () => {
+    const groups = pickGroups(
+      [
+        {
+          ...served("paid-alias", "openrouter"),
+          targets: [{ provider: "openrouter", upstream_model: "vendor/paid" }],
+          hidden_by_free_models_only: true,
+        },
+      ],
+      [{ name: "openrouter", kind: "openrouter" } as Provider],
+    )
+
+    expect(groups).toEqual([
+      {
+        provider: "openrouter",
+        kind: "openrouter",
+        title: "OpenRouter",
+        models: [
+          {
+            id: "paid-alias",
+            name: "paid-alias",
+            provider: "openrouter",
+            kind: "openrouter",
+            hidden: true,
+          },
+        ],
+      },
+    ])
+  })
 })
 
 describe("key masking and policy helpers", () => {

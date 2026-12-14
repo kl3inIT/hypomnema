@@ -157,3 +157,30 @@ func TestTheGatewayIsGivenAProvidersVersionFloor(t *testing.T) {
 	assert.True(t, p.Admits("gemini-4-carbon-high"))
 	assert.True(t, p.Admits("claude-opus-5-5-high"), "a family with no floor")
 }
+
+// Scenario (issue #2707): gateway models list keeps an alias whose OpenRouter targets are all paid while "free models
+// only" is on and marks it hidden (free models only).
+func TestGatewayModelsListMarksPaidOnlyOpenRouterAlias(t *testing.T) {
+	t.Parallel()
+
+	cfg := vaultConfig(t, sqlitetest.Migrated(t, orchestration.Migrate), "k1", keygen(t, "k1"))
+
+	db, err := sqlitetest.Open(t.Context(), cfg.Database)
+	require.NoError(t, err)
+
+	_, err = orchestration.New(db, platform.SystemClock{}, platform.NewID).Profiles().ApplyProvider(t.Context(), "",
+		"name: openrouter\nkind: openrouter\nmodels: [vendor/paid]\n")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	file := filepath.Join(t.TempDir(), "paid-alias.yaml")
+	require.NoError(t, os.WriteFile(file,
+		[]byte("name: paid-alias\ntargets:\n  - provider: openrouter\n    model: vendor/paid\n"), 0o600))
+
+	_, err = command(t, cfg, "gateway", "models", "apply", file)
+	require.NoError(t, err)
+
+	out, err := command(t, cfg, "gateway", "models", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "paid-alias\tchat\topenrouter:vendor/paid\thidden (free models only)\n")
+}

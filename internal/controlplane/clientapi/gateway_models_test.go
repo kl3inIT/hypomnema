@@ -314,3 +314,83 @@ func TestAFreeModelsOnlyOpenRouterProviderListsOnlyItsFreeModels(t *testing.T) {
 	require.Equal(t, http.StatusOK, on.StatusCode(), string(on.Body))
 	assert.Equal(t, []string{"vendor/a:free"}, on.JSON200.Models, "the answer to turning it on lists free models only")
 }
+
+// Scenario (issue #2707): with an OpenRouter provider's "free models only" on, GET /gateway/models keeps an alias
+// whose targets are all paid OpenRouter models and marks it hidden_by_free_models_only, while leaving an alias with a
+// free target unmarked; turning free models only off clears the mark.
+func TestOwnerGatewayModelsListMarksPaidOnlyOpenRouterAlias(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	_, err := w.svc.Profiles().ApplyProvider(ctx, "",
+		"name: openrouter\nkind: openrouter\nmodels: [vendor/a:free, vendor/paid]\n")
+	require.NoError(t, err)
+
+	g := gatewayOver(t, w.svc).
+		WithProviderList(func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
+			providers, err := w.svc.Profiles().ListProviders(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			out := make([]modelgateway.ProviderInfo, 0, len(providers))
+			for _, p := range providers {
+				out = append(out, modelgateway.ProviderInfo{
+					Name: p.Name, Kind: p.Kind, Models: p.Models, Free: p.Free,
+					FreeModelsOnly: p.FreeModelsOnly,
+				})
+			}
+
+			return out, nil
+		}).
+		WithOpenRouterFree(func(_ context.Context, model string) (bool, bool) {
+			switch model {
+			case "vendor/a:free":
+				return true, true
+			case "vendor/paid":
+				return false, true
+			default:
+				return false, false
+			}
+		})
+	w.srv.WithGatewayModels(g)
+
+	_, err = g.ApplyModel(ctx, "name: paid-alias\ntargets:\n  - provider: openrouter\n    model: vendor/paid\n")
+	require.NoError(t, err)
+	_, err = g.ApplyModel(ctx, "name: free-alias\ntargets:\n  - provider: openrouter\n    model: vendor/a:free\n")
+	require.NoError(t, err)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	find := func(name string) openapi.GatewayModel {
+		t.Helper()
+
+		resp, err := owner.ListGatewayModelsWithResponse(ctx)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
+
+		for _, m := range resp.JSON200.Data {
+			if m.Name == name {
+				return m
+			}
+		}
+
+		t.Fatalf("model %q not found in GET /gateway/models", name)
+
+		return openapi.GatewayModel{}
+	}
+
+	paid := find("paid-alias")
+	require.NotNil(t, paid.HiddenByFreeModelsOnly, "marked hidden by free-only mode")
+	assert.True(t, *paid.HiddenByFreeModelsOnly)
+	free := find("free-alias")
+	assert.Nil(t, free.HiddenByFreeModelsOnly, "served alias is not marked")
+
+	_, err = w.svc.Profiles().SetFreeModelsOnly(ctx, "openrouter", false)
+	require.NoError(t, err)
+
+	paid = find("paid-alias")
+	assert.Nil(t, paid.HiddenByFreeModelsOnly, "mark cleared when free models only is off")
+}
