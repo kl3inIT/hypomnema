@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -120,7 +121,7 @@ func (p *placement) asksAlone(r resolved) bool {
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
 	avoided map[string]avoid, reason string, tried *[]string,
 ) (*DispatchSpec, resolved, string, error) {
-	if task.Runtime.Valid || task.Model.Valid || current.routingAt+1 >= len(current.routing) {
+	if task.Runtime.Valid || task.Model.Valid || len(current.routing) < 2 {
 		return nil, current, reason, nil
 	}
 	conv, open, err := openConversation(ctx, q, task.ID)
@@ -143,16 +144,12 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		if !open {
 			return nil, current, reason, nil
 		}
-		may, err := mayHandOff(ctx, q, task)
+		may, err := mayHandOff(ctx, q, task, true)
 		if err != nil || !may {
 			return nil, current, reason, err
 		}
 	}
 	version, err := q.GetProfileVersion(ctx, current.versionID)
-	if err != nil {
-		return nil, current, reason, err
-	}
-	worked, err := answeredModels(ctx, q, task.ID)
 	if err != nil {
 		return nil, current, reason, err
 	}
@@ -169,9 +166,37 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			inPlace = false
 		}
 	}
-	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
-	// as omp moves to each fallback once, and any vendor that already refused this Task skipped (issue #1917).
-	for index := current.routingAt + 1; index < len(current.routing); index++ {
+	// The routing as it is now (issue #1446), in its order, the entry the Task is on left out: one that rests is
+	// skipped (below), and one that rested and does not now may take the Task again, as omp skips a fallback only
+	// while its cooldown holds and goes back to an earlier model after it (turn-recovery.ts isRetryFallbackSelectorSuppressed,
+	// retry-fallback-chains.ts wrapAround; issue #2749). A vendor that already refused this Task is skipped for good
+	// (issue #1917). A new Conversation in the worktree takes the Task each time, never the session of an earlier one.
+	var exhausted map[profilestore.RoleEntry]exhaustedEntry
+	var last store.Dispatch
+	if current.routingAt > 0 {
+		last, err = q.LastDispatchOfTask(ctx, task.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, current, reason, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
+		}
+		if exhausted, err = exhaustedRateLimitEntries(ctx, q, last, len(current.routing)); err != nil {
+			return nil, current, reason, err
+		}
+	}
+	// A Conversation a model answered stays on its model or goes down the chain, as it does for placeEarlierEntry:
+	// only one that no model answered goes back up it.
+	stays := false
+	if started {
+		stays = conv.AccountRef != profilestore.GatewayAccountRef
+		if !stays {
+			if stays, err = q.ConversationAnswered(ctx, conv.ID); err != nil {
+				return nil, current, reason, fmt.Errorf("reading whether conversation %s was answered: %w", conv.ID, err)
+			}
+		}
+	}
+	for index := range current.routing {
+		if index == current.routingAt || (stays && index < current.routingAt) {
+			continue
+		}
 		entry := current.routing[index]
 		name := entryName(entry)
 		if vendor := profilestore.ModelVendor(entry.Runtime, entry.Model); vendor != "" && refused[vendor] {
@@ -188,11 +213,15 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			return nil, current, reason, err
 		}
 		backup = p.sized(backup, host)
-		if worked[[2]string{backup.runtime, backup.model}] {
-			*tried = append(*tried, name+": skipped, it already answered this Task")
+		if backup.runtime == current.runtime && backup.model == current.model {
 			continue
 		}
-		if backup.runtime == current.runtime && backup.model == current.model {
+		// An earlier entry whose rate limit kept moving is not gone back to, unless its account was freed or its rest
+		// ended since, as placeEarlierEntry does (#1827, #2666).
+		e, moving := exhausted[entry]
+		if moving && index < current.routingAt && !(backup.gateway && p.freedSince(backup.accounts, e.settledAt)) &&
+			!e.restEndedSince(last.SettledAt.Int64, p.now) {
+			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
 		}
 		backup.stored = current.stored
@@ -234,7 +263,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 // A Task that waits after its chain was tried says why each entry cannot run now (issue #1424): its first line is the
 // one it has always had, the entry it is on, so a reader of that line still works; each other entry follows on a line
 // of its own, as placement found it in that pass: resting until when (a gateway model wait or an account cooling),
-// skipped because it already answered the Task or is of the author's vendor (the reviewer rule), or no node or account
+// skipped because its vendor refused the Task (the reviewer rule), or no node or account
 // fits. Asked for by the owner (owner, 2026-11-29 and 2026-12-03): no reference was found that says why each fallback
 // cannot run. Nothing but the text is kept, and which entry is placed does not change.
 

@@ -1323,7 +1323,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return notFound(err, "task", d.TaskID)
 		}
 
-		may, err := mayHandOff(ctx, q, task)
+		may, err := mayHandOff(ctx, q, task, false)
 		if err != nil {
 			return err
 		}

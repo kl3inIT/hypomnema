@@ -287,20 +287,6 @@ func keepsItsModel(ctx context.Context, q *store.Queries, taskID string) (keep, 
 	return answered, true, nil
 }
 
-// answeredModels is the runtime and model of each Dispatch of the Task a model answered: a hand-off gives the Task to
-// none of them again, as omp moves to each fallback model once.
-func answeredModels(ctx context.Context, q *store.Queries, taskID string) (map[[2]string]bool, error) {
-	rows, err := q.ListAnsweredModelsOfTask(ctx, taskID)
-	if err != nil {
-		return nil, fmt.Errorf("reading the models that answered task %s: %w", taskID, err)
-	}
-	out := make(map[[2]string]bool, len(rows))
-	for _, row := range rows {
-		out[[2]string{row.Runtime, row.Model}] = true
-	}
-	return out, nil
-}
-
 // resolveChained is what a Task whose last Dispatch ran down a chain runs with next (issue #1446). One that keeps its
 // model (keepsItsModel) runs its last entry again, and records the chain it is in now, or its stored chain when the
 // routing has its model no more; its hand-off takes the routing as it is now. One that waits with no answer is placed
