@@ -443,6 +443,27 @@ func TestOpenRouterListsItsChatModels(t *testing.T) {
 	assert.True(t, found, "the OpenRouter model is listed: %v", models)
 }
 
+// Scenario (issue #2572): OpenRouter supports prompt_cache_options
+// (https://openrouter.ai/docs/features/prompt-caching#disabling-prompt-caching), so a caller's
+// prompt_cache_options reaches OpenRouter intact instead of being stripped as for upstreams that do not support it.
+func TestOpenRouterForwardsPromptCacheOptions(t *testing.T) {
+	t.Parallel()
+
+	srv, got := openRouterProvider(t, plain(http.StatusOK, answer))
+	g := newOpenRouterGateway(t, srv, &accounts{})
+
+	status, _, body := g.call(t, g.key,
+		`{"model":"openrouter/meta/muse-ember-1.1:free","prompt_cache_options":{"mode":"explicit"},`+
+			`"messages":[{"role":"user","content":"summarize"}]}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	_, sent := got.last(t)
+	var request map[string]any
+	require.NoError(t, json.Unmarshal([]byte(sent), &request))
+	assert.Equal(t, map[string]any{"mode": "explicit"}, request["prompt_cache_options"],
+		"OpenRouter receives the caller's prompt_cache_options")
+}
+
 // Scenario (review of PR #2686): the provider's stored list still holds a paid model, as one synced before the
 // option existed or before the option was turned on again does until the next sync of OpenRouter's catalog. While
 // the option is on the gateway does not list it, nor a model the catalog does not name, as it would refuse them;
