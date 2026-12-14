@@ -147,8 +147,9 @@ export function runtimeOf(
   )
 }
 
+// A Task being stopped is not counted though its question is still open: its row says Stopping (issue #2692).
 export function needsYou(cards: Card[]) {
-  return cards.filter((c) => c.column === "you").length
+  return cards.filter((c) => c.column === "you" && !stopping(c.task)).length
 }
 
 // A Dispatch whose worker may still be on its machine. A lost worker is shown only in these: its Dispatch's end, a

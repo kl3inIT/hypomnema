@@ -1,5 +1,5 @@
 import { taskState, type DockState } from "@/features/chat/dock-state"
-import type { Card } from "@/features/work/work-state"
+import { stopping, type Card } from "@/features/work/work-state"
 
 // A Bot's workers as its sidebar row lists them (issue #2674), after Orca's Bot sidebar (MIT, Copyright (c) 2026
 // Lovecast Inc., https://github.com/stablyai/orca; src/shared/bots/bot-chat-tree.ts CHAT_TREE_CAPS and
@@ -47,7 +47,7 @@ export type WorkerCounts = { needsYou: number; failed: number; running: number }
 export function workerCounts(workers: readonly Card[]): WorkerCounts {
   const counts: WorkerCounts = { needsYou: 0, failed: 0, running: 0 }
   for (const card of workers) {
-    if (card.column === "you") counts.needsYou += 1
+    if (card.column === "you") counts.needsYou += stopping(card.task) ? 0 : 1
     else if (card.column === "failed") counts.failed += 1
     else if (card.column === "work" && card.task.status === "running") counts.running += 1
   }
