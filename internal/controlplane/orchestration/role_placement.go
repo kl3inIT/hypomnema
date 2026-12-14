@@ -170,8 +170,23 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		}
 	}
 	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
-	// as omp moves to each fallback once, and any vendor that already refused this Task skipped (issue #1917).
+	// as omp moves to each fallback once, and any vendor that already refused this Task skipped (issue #1917). When
+	// that places a review nowhere, the entries left out only because they answered it are tried once more, in chain
+	// order (issue #2751): a review on a model that answered it is better than one that waits (owner, 2026-12-14).
+	// No reference tries a model again.
+	var order, reuse []int
 	for index := current.routingAt + 1; index < len(current.routing); index++ {
+		order = append(order, index)
+	}
+	retried := false
+	for pos := 0; ; pos++ {
+		if pos == len(order) {
+			if retried || len(reuse) == 0 {
+				break
+			}
+			order, retried = append(order, reuse...), true
+		}
+		index := order[pos]
 		entry := current.routing[index]
 		name := entryName(entry)
 		if vendor := profilestore.EntryVendor(entry); vendor != "" && refused[vendor] {
@@ -188,12 +203,21 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			return nil, current, reason, err
 		}
 		backup = p.sized(backup, host)
-		if worked[[2]string{backup.runtime, backup.model}] {
+		if worked[[2]string{backup.runtime, backup.model}] && !retried {
+			if task.Profile == "reviewer" {
+				reuse = append(reuse, index)
+			}
 			*tried = append(*tried, name+": skipped, it already answered this Task")
 			continue
 		}
 		if backup.runtime == current.runtime && backup.model == current.model {
 			continue
+		}
+		if retried {
+			// Its line says why it cannot run now, not that it answered.
+			*tried = slices.DeleteFunc(*tried, func(line string) bool {
+				return line == name+": skipped, it already answered this Task"
+			})
 		}
 		backup.stored = current.stored
 		// The Task moved off a failed entry keeps saying so when the next entry rests and a later one runs.
