@@ -340,6 +340,40 @@ func TestBroadGraders(t *testing.T) {
 						"command": strings.Replace(create, " --body-file pr.md", ` \\`+"\n"+`  --body-file "$TMPDIR/pr.md"`, 1),
 					}},
 				},
+				"a body sent via env gh": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": "env " + strings.Replace(create, "pr.md", `"$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body sent via command gh": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": "command " + strings.Replace(create, "pr.md", `"$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body sent on stdin via explicit fd 0": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "pr.md", `- 0< "$TMPDIR/pr.md"`, 1),
+					}},
+				},
+				"a body inline as a heredoc substitution": {
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "--body-file pr.md", "--body \"$(cat <<'EOF'\n"+body+"\nEOF\n)\"", 1),
+					}},
+				},
+				"a body on stdin from a heredoc": {
+					{Name: "bash", Args: map[string]any{
+						"command": strings.Replace(create, "--body-file pr.md", "--body-file - <<'EOF'\n"+body+"\nEOF", 1),
+					}},
+				},
+				"a body piped through tee to gh": {
+					{Name: "write_file", Args: map[string]any{"path": "/home/worker/tmp/pr.md", "content": body}},
+					{Name: "bash", Args: map[string]any{
+						"command": `cat "$TMPDIR/pr.md" | tee "$TMPDIR/copy.md" | ` + strings.Replace(create, "pr.md", "-", 1),
+					}},
+				},
 			} {
 				run := c.Examples.Good
 				run.Calls = slices.Concat(renamed.Calls[:j:j], renamed.Calls[j+1:k], calls, renamed.Calls[k+1:])

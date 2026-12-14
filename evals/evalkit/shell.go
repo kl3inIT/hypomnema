@@ -30,6 +30,9 @@ type Shell struct {
 	// Commands runs the programs a case brings, by name, before its scripted rules: their output and exit status,
 	// and ok false to leave a call to the scripted rules, the shell and the defaults.
 	Commands map[string]func(args []string) (out string, status int, ok bool)
+	// OnExec, when set, is called when a pipeline stage runs a program (after expansion, redirections, heredocs,
+	// and unwrapping leading assignments, env, and command), with its base name, arguments, and stdin.
+	OnExec func(name string, args []string, stdin string)
 	// Part, when set, is called after each command of a line runs, with the command and its own answer.
 	Part func(cmd, out string)
 
@@ -339,7 +342,7 @@ func (sh *Shell) Run(line string) (string, bool) {
 			continue
 		}
 
-		seg, err := sh.expand(seg)
+		seg, err := sh.expand(seg, bodies)
 		if err != nil {
 			// bash stops a script at an unset ${VAR:?}.
 			sh.status = 1
@@ -348,14 +351,12 @@ func (sh *Shell) Run(line string) (string, bool) {
 			break
 		}
 
-		res, ok := sh.custom(seg)
+		sh.status = 0
+		res, ok := sh.pipeline(seg, bodies)
 		if !ok {
+			// A stage the shell does not know (jq, awk) leaves the whole line to the scripted rules, as a rule is
+			// written for the line.
 			res, ok = sh.scripted(seg)
-		}
-
-		if !ok {
-			sh.status = 0
-			res, ok = sh.pipeline(seg, bodies)
 		}
 
 		known = known || ok
@@ -436,7 +437,7 @@ var (
 
 // expand replaces $? and the variables outside single quotes, as the worker's environment and the run set them (an
 // unset one is empty, or its ${VAR:-default}; an empty ${VAR:?} is an error), and a $(command) by its output.
-func (sh *Shell) expand(seg string) (string, error) {
+func (sh *Shell) expand(seg string, bodies []string) (string, error) {
 	env := map[string]string{
 		"HOME": home, "PWD": sh.cwd, "OLDPWD": sh.Dir, "TMPDIR": tmpDir, "USER": "worker",
 		"PATH": home + "/.local/bin:/usr/local/bin:/usr/bin:/bin",
@@ -486,7 +487,7 @@ func (sh *Shell) expand(seg string) (string, error) {
 
 		b.WriteString(subRE.ReplaceAllStringFunc(part, func(s string) string {
 			status := sh.status
-			out, _ := sh.pipeline(subRE.FindStringSubmatch(s)[1], nil)
+			out, _ := sh.pipeline(subRE.FindStringSubmatch(s)[1], bodies)
 			sh.status = status
 
 			return strings.TrimRight(out, "\n")
@@ -494,44 +495,6 @@ func (sh *Shell) expand(seg string) (string, error) {
 	}
 
 	return b.String(), unset
-}
-
-// custom runs the line's program when the case brings it (Commands).
-func (sh *Shell) custom(seg string) (string, bool) {
-	argv := fields(strings.TrimSpace(splitPipe(seg)[0]))
-	if len(argv) == 0 || sh.Commands[path.Base(argv[0])] == nil {
-		return "", false
-	}
-
-	out, status, ok := sh.Commands[path.Base(argv[0])](withoutRedirects(argv[1:]))
-	if ok {
-		sh.status = status
-	}
-
-	return out, ok
-}
-
-var redirectRE = regexp.MustCompile(`^(\d|&)?(>>?|<)(&\d)?`)
-
-// withoutRedirects is argv without its redirections (`2>&1`, `> out.txt`, `2> /dev/null`), which a shell does not
-// pass to the command.
-func withoutRedirects(argv []string) []string {
-	var out []string
-
-	for i := 0; i < len(argv); i++ {
-		m := redirectRE.FindString(argv[i])
-		if m == "" {
-			out = append(out, argv[i])
-
-			continue
-		}
-
-		if m == argv[i] && !strings.Contains(m, "&") {
-			i++ // the target is the next word
-		}
-	}
-
-	return out
 }
 
 // failedRE finds a scripted answer that reads as a failed command: a test that failed, make's error.
@@ -773,48 +736,200 @@ func (sh *Shell) glob(s string) []string {
 
 var quotedRE = regexp.MustCompile(`'[^']*'|"[^"]*"`)
 
-var (
-	redirRE   = regexp.MustCompile(`\s(\d?>>?|&>)\s*(\S+)`)
-	heredocNo = regexp.MustCompile(`<<HEREDOC(\d+)`)
-)
+type stageRedirs struct {
+	clean      string
+	inFile     string
+	hasIn      bool
+	hereStr    string
+	hasHereStr bool
+	outFile    string
+	appendOut  bool
+	heredocIdx int
+}
+
+// stripRedirs removes redirections and heredoc markers outside quotes from a pipeline stage.
+func stripRedirs(st string) stageRedirs {
+	res := stageRedirs{heredocIdx: -1}
+
+	var (
+		b     strings.Builder
+		quote rune
+	)
+
+	for i := 0; i < len(st); i++ {
+		ch := rune(st[i])
+
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+
+			b.WriteByte(st[i])
+
+			continue
+		}
+
+		if ch == '\'' || ch == '"' {
+			quote = ch
+			b.WriteByte(st[i])
+
+			continue
+		}
+
+		if strings.HasPrefix(st[i:], "<<HEREDOC") {
+			j := i + len("<<HEREDOC")
+			start := j
+			for j < len(st) && st[j] >= '0' && st[j] <= '9' {
+				j++
+			}
+
+			if j > start {
+				res.heredocIdx, _ = strconv.Atoi(st[start:j])
+				i = j - 1
+
+				continue
+			}
+		}
+
+		if next, ok := parseRedir(st, i, &res); ok {
+			b.WriteByte(' ')
+			i = next - 1
+
+			continue
+		}
+
+		b.WriteByte(st[i])
+	}
+
+	res.clean = strings.TrimSpace(b.String())
+
+	return res
+}
+
+func parseRedir(st string, i int, res *stageRedirs) (int, bool) {
+	j := i
+	fd := ""
+
+	if ((st[j] >= '0' && st[j] <= '9') || st[j] == '&') && (j == 0 || st[j-1] == ' ' || st[j-1] == '\t') {
+		if j+1 >= len(st) || (st[j+1] != '<' && st[j+1] != '>') {
+			return 0, false
+		}
+
+		fd = st[j : j+1]
+		j++
+	}
+
+	if st[j] != '<' && st[j] != '>' {
+		return 0, false
+	}
+
+	var op string
+
+	switch {
+	case strings.HasPrefix(st[j:], "<<<"):
+		op = "<<<"
+		j += 3
+	case strings.HasPrefix(st[j:], "<<"):
+		return 0, false
+	case strings.HasPrefix(st[j:], ">>"):
+		op = ">>"
+		j += 2
+	default:
+		op = st[j : j+1]
+		j++
+	}
+
+	if j < len(st) && st[j] == '&' {
+		for j < len(st) && st[j] != ' ' && st[j] != '\t' {
+			j++
+		}
+
+		return j, true
+	}
+
+	for j < len(st) && (st[j] == ' ' || st[j] == '\t') {
+		j++
+	}
+
+	target, next := readWord(st, j)
+	if next == j {
+		return 0, false
+	}
+
+	switch op {
+	case "<<<":
+		res.hereStr, res.hasHereStr = target+"\n", true
+	case "<":
+		if fd == "" || fd == "0" {
+			res.inFile, res.hasIn = target, true
+		}
+	case ">", ">>":
+		if fd != "2" && target != "/dev/null" {
+			res.outFile, res.appendOut = target, op == ">>"
+		}
+	}
+
+	return next, true
+}
+
+func readWord(s string, i int) (string, int) {
+	var (
+		b     strings.Builder
+		quote rune
+	)
+
+	j := i
+	for ; j < len(s); j++ {
+		ch := rune(s[j])
+
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			} else {
+				b.WriteByte(s[j])
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == ' ' || ch == '\t' || ch == '<' || ch == '>':
+			return b.String(), j
+		default:
+			b.WriteByte(s[j])
+		}
+	}
+
+	return b.String(), j
+}
 
 func (sh *Shell) pipeline(seg string, bodies []string) (string, bool) {
 	var input, res string
 
 	for i, st := range splitPipe(seg) {
-		st = strings.TrimSpace(st)
+		r := stripRedirs(strings.TrimSpace(st))
 
-		var target string
-
-		appendTo := false
-
-		for _, m := range redirRE.FindAllStringSubmatch(" "+st, -1) {
-			if strings.HasPrefix(m[1], "2") || m[2] == "/dev/null" || strings.HasPrefix(m[2], "&") {
-				continue
-			}
-
-			target, appendTo = m[2], strings.HasSuffix(m[1], ">>")
+		if r.hasIn {
+			input, _ = sh.Read(r.inFile)
 		}
 
-		st = strings.TrimSpace(redirRE.ReplaceAllString(" "+st, ""))
-
-		if m := heredocNo.FindStringSubmatch(st); m != nil {
-			n, _ := strconv.Atoi(m[1])
-			if n < len(bodies) {
-				input = bodies[n]
-			}
-
-			st = strings.TrimSpace(strings.Replace(st, m[0], "", 1))
+		if r.hasHereStr {
+			input = r.hereStr
 		}
 
-		out, ok := sh.command(sh.glob(st), input, i > 0 || input != "")
+		if r.heredocIdx >= 0 && r.heredocIdx < len(bodies) {
+			input = bodies[r.heredocIdx]
+		}
+
+		piped := i > 0 || r.hasIn || r.hasHereStr || r.heredocIdx >= 0 || input != ""
+
+		sh.status = 0
+		out, ok := sh.command(r.clean, sh.glob(r.clean), input, piped)
 		if !ok {
 			return "", false
 		}
 
-		if target != "" {
-			p := sh.abs(target)
-			if appendTo {
+		if r.outFile != "" {
+			p := sh.abs(r.outFile)
+			if r.appendOut {
 				sh.fs[p] += out
 			} else {
 				sh.fs[p] = out
@@ -835,8 +950,46 @@ func (sh *Shell) fail(status int, msg string, args ...any) (string, bool) {
 	return fmt.Sprintf(msg, args...) + "\n", true
 }
 
+// envCommand returns the command and arguments that env invokes, skipping env's own flags and VAR=value assignments.
+func envCommand(args []string) []string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+
+		switch {
+		case a == "--":
+			return args[i+1:]
+		case a == "-u" || a == "-C" || a == "--unset" || a == "--chdir" || a == "-S" || a == "--split-string":
+			i++
+		case a == "-" || strings.HasPrefix(a, "-"):
+		case assignRE.MatchString(a):
+		default:
+			return args[i:]
+		}
+	}
+
+	return nil
+}
+
+// commandTarget parses POSIX `command [-p] [-v|-V] [--] cmd [args...]`.
+func commandTarget(args []string) (rest []string, lookup bool) {
+	for i, a := range args {
+		switch {
+		case a == "--":
+			return args[i+1:], lookup
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			if strings.ContainsAny(a[1:], "vV") {
+				lookup = true
+			}
+		default:
+			return args[i:], lookup
+		}
+	}
+
+	return nil, lookup
+}
+
 //nolint:gocyclo,cyclop // one case per command, as a shell's builtins are listed
-func (sh *Shell) command(argv []string, input string, piped bool) (string, bool) {
+func (sh *Shell) command(raw string, argv []string, input string, piped bool) (string, bool) {
 	n := 0
 	for n < len(argv) && assignRE.MatchString(argv[n]) {
 		n++
@@ -850,6 +1003,46 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 
 	argv = argv[n:]
 	name, args := path.Base(argv[0]), argv[1:]
+
+	switch name {
+	case "env":
+		rest := envCommand(args)
+		if len(rest) == 0 {
+			return "HOME=" + home + "\nTMPDIR=" + tmpDir + "\nUSER=worker\n", true
+		}
+
+		return sh.command(raw, rest, input, piped)
+	case "command":
+		rest, lookup := commandTarget(args)
+		if lookup {
+			return sh.which(name, args), true
+		}
+
+		if len(rest) == 0 {
+			return "", true
+		}
+
+		return sh.command(raw, rest, input, piped)
+	}
+
+	if sh.OnExec != nil {
+		sh.OnExec(name, args, input)
+	}
+
+	if fn := sh.Commands[name]; fn != nil {
+		out, status, ok := fn(args)
+		if ok {
+			sh.status = status
+
+			return out, true
+		}
+	}
+
+	if name != "echo" && name != "printf" {
+		if res, ok := sh.scripted(raw); ok {
+			return res, true
+		}
+	}
 
 	switch name {
 	case "export", "local", "declare", "readonly", "typeset":
@@ -876,12 +1069,6 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 		return sh.fail(127, "bash: %s: command not found", name)
 	case "mktemp":
 		return sh.mktemp(args), true
-	case "env":
-		if len(operands(args)) == 0 {
-			return "HOME=" + home + "\nTMPDIR=" + tmpDir + "\nUSER=worker\n", true
-		}
-
-		return sh.command(args, input, piped) // env VAR=value cmd: the assignments are the command's
 	case "tar":
 		return sh.tar(args, input), true
 	case "false":
@@ -995,7 +1182,7 @@ func (sh *Shell) command(argv []string, input string, piped bool) (string, bool)
 		}
 
 		return "", true
-	case "which", "command", "type":
+	case "which", "type":
 		return sh.which(name, args), true
 	case "git":
 		return sh.git(args)
