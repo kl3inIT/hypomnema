@@ -9,7 +9,7 @@ import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
-import type { RunDetail, TaskDetail } from "@/api/generated/types.gen"
+import type { Question, RunDetail, TaskDetail } from "@/api/generated/types.gen"
 
 import { DockedRuns } from "./docked-work"
 import type { DockedWork } from "./use-docked-work"
@@ -88,7 +88,7 @@ function server() {
   return canceled
 }
 
-function show(tasks: TaskDetail[]) {
+function show(tasks: TaskDetail[], questions: Question[] = []) {
   const run: RunDetail = {
     id: "run_1",
     objective: "A health page",
@@ -101,7 +101,7 @@ function show(tasks: TaskDetail[]) {
   }
   const work: DockedWork = {
     runs: [run],
-    questions: [],
+    questions,
     open: { run_1: true },
     setOpen: () => {},
     listOpen: false,
@@ -170,4 +170,27 @@ test("Stop on a Task's row asks first, then cancels the Task", async () => {
   await vi.waitFor(() => expect(canceled).toEqual(["/tasks/tsk_1/cancel"]))
 
   expect(screen.getByRole("button", { name: "Stop Task Update the README" })).toBeInTheDocument()
+})
+
+// Scenario (issue #2692): a worker asks the owner. Its row says it waits for him, as the sidebar's row does, and not
+// the last thing the worker did.
+test("a Task that asks the owner says so and not its last activity", async () => {
+  server()
+  const asked: Question = {
+    id: "q_1",
+    dispatch_id: "dsp_1",
+    task_id: "tsk_1",
+    run_id: "run_1",
+    mode: "wait",
+    addressed_to: "owner",
+    text: "Public or behind a login?",
+    options: [{ label: "Public" }],
+    status: "open",
+    created_at: "2026-11-17T10:03:00Z",
+  }
+  show([running], [asked])
+
+  const row = await screen.findByRole("button", { name: /^Open Task Add the \/health handler/ })
+  expect(row).toHaveTextContent("Waiting for you")
+  expect(row).not.toHaveTextContent("Bash: go test")
 })

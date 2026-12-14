@@ -466,3 +466,15 @@ test("pullRequest maps polled state and pullRequestStaleAge flags stale open PRs
   expect(closed?.stateLabel).toBe("closed")
   expect(closed?.tone).toBe("closed")
 })
+
+// Scenario (issue #2692): the owner stops a worker that asked him. Until the stop ends, the board does not count it
+// as waiting for him, as its row says Stopping.
+test("needsYou does not count a Task that is being stopped", () => {
+  const open = run("run_s", { bot: "coder" })
+  const stopped = task("t_stop", open.id, {
+    status: "running",
+    cancel_requested_at: "2026-12-12T10:05:00Z",
+  })
+
+  expect(needsYou(boardCards(board([stopped], [open]), [question("q_s", stopped)]))).toBe(0)
+})

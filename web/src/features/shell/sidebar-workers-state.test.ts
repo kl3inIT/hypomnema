@@ -146,5 +146,6 @@ describe("a Bot's workers in the sidebar", () => {
 
     expect(card?.column).toBe("you")
     expect(workerState(card!)).toMatchObject({ word: "Stopping", icon: "stopping" })
+    expect(workerCounts([card!]).needsYou).toBe(0)
   })
 })
