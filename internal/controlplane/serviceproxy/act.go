@@ -32,6 +32,8 @@ type Act struct {
 	Hash string
 	// AttemptID is the attempt at an Inbox item the act is made in (issue #1004), which its Approval records.
 	AttemptID string
+	// RoutineRunID is the ID of the Routine's run whose script asks.
+	RoutineRunID string
 	// Opened is the agent's request the act is made in, whose credential is read again when an Approval the act
 	// waited for is answered (issue #1071); nil keeps Caller as it is.
 	Opened *http.Request

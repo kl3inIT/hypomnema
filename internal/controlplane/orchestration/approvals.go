@@ -110,6 +110,8 @@ type NewApproval struct {
 	// RunKey is the key of the Routine's run whose script asks, which its
 	// launcher was given; a prompt run is known by its chat.
 	RunKey string
+	// RoutineRunID is the ID of the Routine's run whose script asks.
+	RoutineRunID string
 	// AttemptID is the attempt at an Inbox to-do the request is made in (inboxstore's Work.Attempt), empty when
 	// none: the Approval records it, so the item waits only for what its own attempt asked
 	// (inboxstore.Store.LinkApprovalTx), and the same request in another attempt is another Approval.
