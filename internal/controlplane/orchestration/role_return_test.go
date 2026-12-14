@@ -28,11 +28,7 @@ func runDownTheChain(t *testing.T, w *world, rests [4]time.Duration) Task {
 		d := w.dispatchOf(created[0])
 		require.Equal(t, model, d.Model)
 		call := w.begin(d.ID)
-		if i == len(models)-1 {
-			w.answered(d.ID, "no_account", 0) // the last entry's account refused before any model answered
-		} else {
-			w.answered(d.ID, "ok", 50)
-		}
+		w.answered(d.ID, "ok", 50)
 		if i == 0 {
 			w.codexWaits(w.clock.Now().Add(rests[i]))
 		} else {
@@ -143,7 +139,7 @@ reviewer:
 	third := w.dispatchOf(created[0])
 	require.Equal(t, deepseekModel, third.Model)
 	call = w.begin(third.ID)
-	w.answered(third.ID, "no_account", 0)
+	w.answered(third.ID, "ok", 50)
 	w.gatewayCooling(ompRoute, third.Model, t0.Add(15*time.Hour))
 	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
 
