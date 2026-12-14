@@ -589,3 +589,27 @@ func TestNoResolvedModelReportsAWindowBelowItsOutput(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #2735): an OpenRouter model takes the window and largest output its own model list serves it with,
+// a free one that models.dev does not list too.
+func TestAnOpenRouterModelTakesItsServedWindow(t *testing.T) {
+	t.Parallel()
+
+	g := newSubscriptionGateway(t).WithServedLimits(func(_ context.Context, kind, upstream string) (int64, int64, bool) {
+		if kind != "openrouter" || upstream != "acme/no-such-row-1.2:free" {
+			return 0, 0, false
+		}
+
+		return 262_144, 32_768, true
+	})
+
+	got, err := g.Resolve(t.Context(), modelgateway.Model{
+		Name:    "openrouter/acme/no-such-row-1.2:free",
+		Targets: []modelgateway.Target{{Provider: "openrouter", UpstreamModel: "acme/no-such-row-1.2:free"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, ptr[int64](262_144), got.ContextWindow.Value)
+	assert.Equal(t, modelgateway.SourceOpenRouter, got.ContextWindow.Source)
+	assert.Equal(t, ptr[int64](32_768), got.MaxOutput.Value)
+	assert.Equal(t, modelgateway.SourceOpenRouter, got.MaxOutput.Source)
+}
