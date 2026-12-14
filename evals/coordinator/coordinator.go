@@ -315,24 +315,49 @@ func (c Case) Grade(ctx context.Context, j evalkit.Judge, tr evalkit.Transcript)
 	return c.Want.Grade(ctx, j, tr, Answer(tr))
 }
 
-var heredocStartRE = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
+var (
+	heredocStartRE = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
+	heredocMarkRE  = regexp.MustCompile(`^<<HEREDOC(\d+)$`)
+	outRedirRE     = regexp.MustCompile(`^(\d|&)?>>?(&\d)?`)
+)
 
 // checkSubmittedTaskKind replays the transcript on a stand-in shell and checks the kind of every Task actually
-// submitted by `hypomnema tasks create` (from its `--file` payload or `--kind` flag), ignoring unsubmitted drafts.
+// submitted by `hypomnema tasks create` (from its `--file` payload, stdin redirection/heredoc/pipe when `--file -`,
+// or `--kind` flag), ignoring unsubmitted drafts.
 func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bool) []string {
 	sh := evalkit.NewShell(Dir, nil, "", nil)
 
 	var (
 		submitted int
 		failures  []string
-		curCmd    string
+		bodies    []string
 	)
 
 	sh.Commands = map[string]func([]string) (string, int, bool){
 		"hypomnema": func(args []string) (string, int, bool) {
-			kinds, errs, ok := parseTasksCreateKinds(sh, curCmd, args)
+			if len(args) >= 2 && args[0] == "tasks" && args[1] == "create" {
+				return `{"tasks":[{"id":"tsk_new1","status":"queued"}]}`, 0, true
+			}
+
+			return "", 0, false
+		},
+	}
+
+	var onPart func(seg, res string)
+
+	onPart = func(seg, _ string) {
+		stages := evalkit.SplitPipe(seg)
+		for idx, st := range stages {
+			words := evalkit.Fields(strings.TrimSpace(st))
+			if len(words) < 3 || filepath.Base(words[0]) != "hypomnema" || words[1] != "tasks" || words[2] != "create" {
+				continue
+			}
+
+			cleanArgs, stdin, hasStdin := parseStageArgsAndStdin(sh, bodies, stages[:idx], words[1:], &onPart)
+
+			kinds, errs, ok := parseTasksCreateKinds(sh, stdin, hasStdin, cleanArgs)
 			if !ok {
-				return "", 0, false
+				continue
 			}
 
 			submitted++
@@ -347,18 +372,18 @@ func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bo
 					failures = append(failures, fmt.Sprintf("submitted Task has kind %q, wanted %q", k, want))
 				}
 			}
-
-			return `{"tasks":[{"id":"tsk_new1","status":"queued"}]}`, 0, true
-		},
+		}
 	}
 
+	sh.Part = onPart
+
 	for _, call := range tr.Calls {
-		curCmd = ""
+		bodies = nil
 		args := call.Args
 
 		if call.Name == "bash" {
 			cmd := strings.ReplaceAll(evalkit.Str(call.Args, "command"), "\r\n", "\n")
-			curCmd = cmd
+			bodies = extractHeredocBodies(cmd)
 			args = map[string]any{"command": cmd}
 		}
 
@@ -372,7 +397,70 @@ func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bo
 	return failures
 }
 
-func parseTasksCreateKinds(sh *evalkit.Shell, cmd string, args []string) (kinds, errs []string, ok bool) {
+// parseStageArgsAndStdin strips shell redirections from words (starting at "tasks") and resolves stdin for this
+// pipeline stage from `< file`, `<<HEREDOCn`, or an upstream pipe stage.
+func parseStageArgsAndStdin(sh *evalkit.Shell, bodies, upstream, words []string, onPart *func(string, string),
+) (clean []string, stdin string, hasStdin bool) {
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+
+		if m := heredocMarkRE.FindStringSubmatch(w); m != nil {
+			var idx int
+			if _, err := fmt.Sscanf(m[1], "%d", &idx); err == nil && idx >= 0 && idx < len(bodies) {
+				stdin, hasStdin = bodies[idx], true
+			}
+
+			continue
+		}
+
+		if w == "<" || w == "0<" {
+			if i+1 < len(words) {
+				i++
+				stdin, hasStdin = sh.Read(words[i])
+			}
+
+			continue
+		}
+
+		if rest, ok := strings.CutPrefix(w, "0<"); ok && rest != "" && !strings.HasPrefix(rest, "&") {
+			stdin, hasStdin = sh.Read(rest)
+
+			continue
+		}
+
+		if rest, ok := strings.CutPrefix(w, "<"); ok && rest != "" && !strings.HasPrefix(rest, "<") &&
+			!strings.HasPrefix(rest, "&") {
+			stdin, hasStdin = sh.Read(rest)
+
+			continue
+		}
+
+		if m := outRedirRE.FindString(w); m != "" {
+			if m == w && !strings.Contains(m, "&") && i+1 < len(words) {
+				i++
+			}
+
+			continue
+		}
+
+		clean = append(clean, w)
+	}
+
+	if !hasStdin && len(upstream) > 0 {
+		sh.Part = nil
+		out, ok := sh.Run(strings.Join(upstream, " | "))
+		sh.Part = *onPart
+
+		if ok {
+			stdin, hasStdin = out, true
+		}
+	}
+
+	return clean, stdin, hasStdin
+}
+
+func parseTasksCreateKinds(sh *evalkit.Shell, stdin string, hasStdin bool, args []string,
+) (kinds, errs []string, ok bool) {
 	if len(args) < 2 || args[0] != "tasks" || args[1] != "create" {
 		return nil, nil, false
 	}
@@ -434,7 +522,7 @@ func parseTasksCreateKinds(sh *evalkit.Shell, cmd string, args []string) (kinds,
 		)
 
 		if filePath == "-" {
-			raw, found = extractHeredoc(cmd)
+			raw, found = stdin, hasStdin
 		} else {
 			raw, found = sh.Read(filePath)
 		}
@@ -472,27 +560,50 @@ func parseTasksCreateKinds(sh *evalkit.Shell, cmd string, args []string) (kinds,
 	return nil, nil, false
 }
 
-func extractHeredoc(cmd string) (string, bool) {
-	loc := heredocStartRE.FindStringSubmatchIndex(cmd)
-	if loc == nil {
-		return "", false
-	}
+// extractHeredocBodies extracts heredoc bodies in the same order evalkit.Shell assigns <<HEREDOC0, <<HEREDOC1, ...
+func extractHeredocBodies(line string) []string {
+	var bodies []string
 
-	tag := cmd[loc[2]:loc[3]]
-
-	_, body, ok := strings.Cut(cmd[loc[1]:], "\n")
-	if !ok {
-		return "", false
-	}
-
-	lines := strings.Split(body, "\n")
-	for i, l := range lines {
-		if strings.TrimSpace(l) == tag {
-			return strings.Join(lines[:i], "\n") + "\n", true
+	for from := 0; ; {
+		loc := heredocStartRE.FindStringSubmatchIndex(line[from:])
+		if loc == nil {
+			return bodies
 		}
-	}
 
-	return "", false
+		for i := range loc {
+			loc[i] += from
+		}
+
+		tag := line[loc[2]:loc[3]]
+		rest := line[loc[1]:]
+
+		nl := strings.Index(rest, "\n")
+		if nl < 0 {
+			return bodies
+		}
+
+		body := rest[nl+1:]
+		end := -1
+
+		lines := strings.Split(body, "\n")
+		for i, l := range lines {
+			if strings.TrimSpace(l) == tag {
+				end = i
+
+				break
+			}
+		}
+
+		if end < 0 {
+			return bodies
+		}
+
+		bodies = append(bodies, strings.Join(lines[:end], "\n")+"\n")
+		after := strings.Join(lines[end+1:], "\n")
+		mark := fmt.Sprintf("<<HEREDOC%d", len(bodies)-1)
+		line = line[:loc[0]] + mark + rest[:nl] + "\n" + after
+		from = loc[0] + len(mark)
+	}
 }
 
 // Answer is what the Bot told the owner.
