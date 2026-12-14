@@ -23,12 +23,29 @@ import (
 // expires after 24 hours (openclaw's saveMediaBuffer, Hermes' save_url_video); a download that fails is a poll that
 // failed, tried again at the next.
 
-// Run polls the open jobs until ctx ends.
+// The poller also sweeps the reference addresses (issue #2595), at its start and then once a day, as the gateway's
+// purge deletes what it no longer needs on a schedule (modelgateway/purge.go; Coder's dbpurge). An address that
+// closed may answer again while a final is made from its draft (ExtendGenerationMedia), which Final allows for
+// draftLife from the draft's creation: one that closed longer ago than that, and a day to spare, is deleted. A job's
+// files are kept, as its video is: no rule deletes them.
+const (
+	sweepEvery = 24 * time.Hour
+	mediaKept  = draftLife + 24*time.Hour
+)
+
+// Run polls the open jobs, and sweeps the old reference addresses, until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	ticker := time.NewTicker(s.cfg.PollEvery)
 	defer ticker.Stop()
 
+	var swept time.Time
+
 	for {
+		if now := s.cfg.Clock.Now(); now.Sub(swept) >= sweepEvery {
+			s.Sweep(ctx)
+			swept = now
+		}
+
 		s.Poll(ctx)
 
 		select {
@@ -36,6 +53,30 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// Sweep deletes the reference addresses that closed longer ago than any final may open them again.
+func (s *Service) Sweep(ctx context.Context) {
+	var n int64
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		var err error
+
+		n, err = q.DeleteGenerationMediaExpiredBefore(ctx, now-mediaKept.Milliseconds())
+
+		return err
+	})
+	if err != nil {
+		s.cfg.Logger.ErrorContext(ctx, "sweeping the old reference addresses", slog.String("event", "videogen.write_failed"),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	if n > 0 {
+		s.cfg.Logger.InfoContext(ctx, "old reference addresses deleted", slog.String("event", "videogen.media_swept"),
+			slog.Int64("rows", n))
 	}
 }
 

@@ -219,7 +219,9 @@ type Request struct {
 	// Seed makes the same request make the same video; nil: a random one.
 	Seed *int64
 	// Draft asks for a 480p draft a final is made from.
-	Draft  bool
+	Draft bool
+	// Task is what the references mode does with its inputs (Tasks); empty: Ark tells it from the inputs and prompt.
+	Task   string
 	Inputs []Input
 	// By is who asks: "owner", or a Bot's id; ChatID the chat that asks, empty for none.
 	By     string
@@ -237,6 +239,7 @@ type Params struct {
 	Seed       *int64       `json:"seed,omitempty"`
 	Draft      bool         `json:"draft,omitempty"`
 	DraftOf    string       `json:"draft_of,omitempty"`
+	Task       string       `json:"task,omitempty"`
 	Inputs     []InputParam `json:"inputs,omitempty"`
 	Kept       bool         `json:"kept,omitempty"`
 	// Images are the inputs of a request before issue #2570, read into Inputs.
@@ -434,6 +437,7 @@ func check(req Request) (Request, error) {
 	req.Resolution = strings.ToLower(strings.TrimSpace(req.Resolution))
 	req.Ratio = strings.TrimSpace(req.Ratio)
 	req.Mode = strings.ToLower(strings.TrimSpace(req.Mode))
+	req.Task = strings.ToLower(strings.TrimSpace(req.Task))
 
 	switch {
 	case req.Prompt == "":
@@ -451,6 +455,8 @@ func check(req Request) (Request, error) {
 		return req, fmt.Errorf("%w: the ratio is %s", ErrInvalid, strings.Join(Ratios, ", "))
 	case req.Seed != nil && (*req.Seed < 0 || *req.Seed > MaxSeed):
 		return req, fmt.Errorf("%w: a seed is 0 to %d; leave it out for a random one", ErrInvalid, MaxSeed)
+	case req.Task != "" && !slices.Contains(Tasks(), req.Task):
+		return req, fmt.Errorf("%w: the task is %s", ErrInvalid, strings.Join(Tasks(), ", "))
 	case len(req.Inputs) > MaxInputs:
 		return req, fmt.Errorf("%w: at most %d inputs", ErrInvalid, MaxInputs)
 	case req.By == "":
@@ -489,7 +495,37 @@ func check(req Request) (Request, error) {
 	mode, err := modeOf(req.Mode, req.Inputs)
 	req.Mode = mode
 
-	return req, err
+	if err != nil {
+		return req, err
+	}
+
+	return withTask(req)
+}
+
+// withTask checks a references task and fills what Ark wants of it when the request left it out: an edit keeps
+// its video's ratio and length (ratio adaptive, duration -1), an extend its video's ratio (Ark's create-task
+// reference, omni_reference_task_type; ComfyUI comfy_api_nodes/nodes_bytedance.py _seedance2_build_request).
+func withTask(req Request) (Request, error) {
+	switch {
+	case req.Task == "":
+		return req, nil
+	case req.Mode != ModeReferences:
+		return req, refused(RefusedTask, "the %s mode has no task; only references do", req.Mode)
+	case req.Task != TaskReference && !slices.ContainsFunc(req.Inputs, func(in Input) bool {
+		return in.Role == RoleReferenceVideo
+	}):
+		return req, refused(RefusedTask, "an %s takes the reference video it changes", req.Task)
+	}
+
+	if req.Task == TaskEdit || req.Task == TaskExtend {
+		req.Ratio = cmp.Or(req.Ratio, "adaptive")
+	}
+
+	if req.Task == TaskEdit && req.Duration == 0 {
+		req.Duration = AutoDuration
+	}
+
+	return req, nil
 }
 
 func megabytes(n int) string { return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MB" }
@@ -634,7 +670,7 @@ func (s *Service) Generate(ctx context.Context, req Request) (Job, error) {
 
 	params := Params{
 		Mode: req.Mode, Duration: req.Duration, Resolution: req.Resolution, Ratio: req.Ratio, Audio: req.Audio,
-		Seed: req.Seed, Draft: req.Draft, Kept: len(req.Inputs) > 0,
+		Seed: req.Seed, Draft: req.Draft, Task: req.Task, Kept: len(req.Inputs) > 0,
 	}
 	for _, in := range req.Inputs {
 		params.Inputs = append(params.Inputs, InputParam{
@@ -738,6 +774,10 @@ func requestHash(req Request) string {
 
 	if req.Draft {
 		field("draft")
+	}
+
+	if req.Task != "" {
+		field("task=" + req.Task)
 	}
 
 	for _, in := range req.Inputs {

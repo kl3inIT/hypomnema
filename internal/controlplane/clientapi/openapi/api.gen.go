@@ -4011,6 +4011,27 @@ func (e VideoRatio) Valid() bool {
 	}
 }
 
+// Defines values for VideoReferenceTask.
+const (
+	Edit      VideoReferenceTask = "edit"
+	Extend    VideoReferenceTask = "extend"
+	Reference VideoReferenceTask = "reference"
+)
+
+// Valid indicates whether the value is a known member of the VideoReferenceTask enum.
+func (e VideoReferenceTask) Valid() bool {
+	switch e {
+	case Edit:
+		return true
+	case Extend:
+		return true
+	case Reference:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for VideoResolution.
 const (
 	N1080p VideoResolution = "1080p"
@@ -11866,6 +11887,9 @@ type VideoGeneration struct {
 	Seed  *int64               `json:"seed,omitempty"`
 	State VideoGenerationState `json:"state"`
 
+	// Task What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+	Task *VideoReferenceTask `json:"task,omitempty"`
+
 	// TaskId The provider's task.
 	TaskId string `json:"task_id"`
 
@@ -11922,6 +11946,9 @@ type VideoGenerationRequest struct {
 
 	// Seed The same seed and request make the same video; a random one when left out.
 	Seed *int64 `json:"seed,omitempty"`
+
+	// Task What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+	Task *VideoReferenceTask `json:"task,omitempty"`
 }
 
 // VideoImageInput defines model for VideoImageInput.
@@ -12088,6 +12115,9 @@ type VideoModelCapabilities struct {
 
 	// Seed Whether it takes a seed.
 	Seed bool `json:"seed"`
+
+	// Tasks The references tasks a request may name (Seedance 2.5); empty when it names none.
+	Tasks []VideoReferenceTask `json:"tasks"`
 }
 
 // VideoModelChoice defines model for VideoModelChoice.
@@ -12259,6 +12289,9 @@ type VideoReferenceLimits struct {
 	LongestSeconds int `json:"longest_seconds"`
 	Videos         int `json:"videos"`
 }
+
+// VideoReferenceTask What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+type VideoReferenceTask string
 
 // VideoResolution defines model for VideoResolution.
 type VideoResolution string

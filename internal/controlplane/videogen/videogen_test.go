@@ -2,6 +2,7 @@ package videogen_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -236,6 +237,7 @@ type world struct {
 	svc    *videogen.Service
 	clock  *clock
 	ledger *ledger
+	db     *sql.DB
 	dir    string
 	// thumbs are the videos a thumbnail was made of.
 	thumbs []string
@@ -259,7 +261,7 @@ func newWorldWith(t *testing.T, keys []videogen.Key, set videogen.Settings, publ
 
 	w := &world{
 		ark: newFakeArk(t), clock: &clock{now: time.Now().Truncate(time.Millisecond)}, ledger: &ledger{},
-		dir: filepath.Join(t.TempDir(), "generated-videos"),
+		db: db, dir: filepath.Join(t.TempDir(), "generated-videos"),
 	}
 
 	w.svc, err = videogen.New(videogen.Config{

@@ -1454,6 +1454,10 @@ export type VideoModelCapabilities = {
    */
   draft: boolean;
   /**
+   * The references tasks a request may name (Seedance 2.5); empty when it names none.
+   */
+  tasks: Array<VideoReferenceTask>;
+  /**
    * The resolutions a final is made at from its draft; empty when it makes no draft.
    */
   final_resolutions: Array<VideoResolution>;
@@ -1484,6 +1488,11 @@ export type VideoReferenceLimits = {
  * What the video starts from: text only; a first frame; a first and a last frame; or reference images, videos and sound. The modes exclude each other.
  */
 export type VideoMode = 'text' | 'first_frame' | 'first_last_frame' | 'references';
+
+/**
+ * What the references mode does, Ark's omni_reference_task_type: a new video from the references; an edit of a reference video, which keeps its ratio and length (ratio adaptive, duration -1); or an extend of one forward or backward, which keeps its ratio (adaptive). Left out, the provider tells it from the inputs and the prompt.
+ */
+export type VideoReferenceTask = 'reference' | 'edit' | 'extend';
 
 export type VideoPrice = {
   resolution: VideoResolution;
@@ -1588,6 +1597,7 @@ export type VideoGenerationRequest = {
    * Make a 480p draft, which a final is made from (Seedance 2.5).
    */
   draft?: boolean;
+  task?: VideoReferenceTask;
   /**
    * The files the video is made from, in their order, each with its role in the mode.
    */
@@ -1646,6 +1656,7 @@ export type VideoGeneration = {
    * The draft this final was made from.
    */
   draft_of?: string;
+  task?: VideoReferenceTask;
   /**
    * The model the provider named on the task.
    */
