@@ -296,6 +296,7 @@ const sourceNames: Record<GatewayModelSource, string> = {
   antigravity: "From CLIProxyAPI's list of Antigravity's models",
   google_ai_ultra: "From Google AI Ultra's fixed catalog",
   opencode_go: "From OpenCode's model list",
+  openrouter: "From OpenRouter's model list",
   qoder: "From Qoder's model list",
   unknown: "Not known",
 }
