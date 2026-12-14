@@ -29,6 +29,9 @@ test("why a queued Task waits is said in one sentence", () => {
   expect(waitingText("usage_limit")).toBe(
     "Waiting: every account of its agent reached its usage limit",
   )
+  expect(waitingText("login_required")).toBe(
+    "Waiting: every account of its agent needs a new sign-in",
+  )
   expect(waitingText(undefined)).toBeUndefined()
   expect(waitingText("something_new")).toBe("Waiting: something_new")
 })

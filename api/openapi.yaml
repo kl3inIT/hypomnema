@@ -8255,7 +8255,8 @@ components:
             nodes_low_memory (every node that could run it has less than 1 GiB of memory
             available), nodes_busy (every node that could run it is over 65% of its CPU or 95% of its memory by what
             it measured with the Task's estimate, or has not measured for 3 minutes; issue #2287), accounts_cooling (accounts cooling or occupied by active native workers), usage_limit (every
-            active worker account rests on a cooldown with at least one on usage_limit; issue #2027), no_node,
+            active worker account rests on a cooldown with at least one on usage_limit; issue #2027), login_required
+            (every active worker account was refused for good and waits for the owner to sign in again; issue #2724), no_node,
             no_account, needs_gateway, no_node_reaches:<git host>, no_node_has_tool:<tool> and
             named_node_offline:<node name> (the node the Task names is offline; issue #2297), or "no account free
             for <model> until <time>". A Task that waits after its chain of models was tried has that line first and,
