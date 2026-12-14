@@ -542,7 +542,19 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 	require.NoError(t, err)
 	run, err := w.svc.AddRoutineToken(ctx, "pi", routine.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"work"}, labels(run), "a Routine's run is never the owner's turn")
+	assert.ElementsMatch(t, []string{"work", "me"}, labels(run),
+		"a script Routine runs no model: it gets its Bot's accounts, the owner's own included (#2752)")
+
+	check, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "triage", Kind: routinestore.RoutinePrompt, Prompt: "Triage.",
+		Script: "check.sh", ScriptText: "#!/bin/sh\n", EveryMinutes: 60,
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+	_, err = w.svc.RunRoutineNow(ctx, check.ID)
+	require.NoError(t, err)
+	checkKey, err := w.svc.AddRoutineToken(ctx, "pi", check.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"work"}, labels(checkKey), "a prompt Routine's check is never the owner's turn")
 
 	chat, err := w.svc.CreateChat(ctx, "", "")
 	require.NoError(t, err)

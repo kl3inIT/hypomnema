@@ -32,6 +32,9 @@ type Act struct {
 	Hash string
 	// AttemptID is the attempt at an Inbox item the act is made in (issue #1004), which its Approval records.
 	AttemptID string
+	// RoutineRunID is the Routine's run whose script makes the act with its run's own token (issue #2752), which its
+	// Approval is asked in, as a script's request through the proxy is by its run's key.
+	RoutineRunID string
 	// Opened is the agent's request the act is made in, whose credential is read again when an Approval the act
 	// waited for is answered (issue #1071); nil keeps Caller as it is.
 	Opened *http.Request
@@ -55,7 +58,7 @@ func (p *Proxy) Judge(ctx context.Context, a Act) error {
 
 	s := session{
 		caller: a.Caller, integration: a.Integration, label: a.Label, chatID: a.ChatID, catalog: catalog,
-		attempt: a.AttemptID, opened: a.Opened,
+		attempt: a.AttemptID, routineRunID: a.RoutineRunID, opened: a.Opened,
 	}
 
 	if err := p.readsOnly(ctx, &s); err != nil {

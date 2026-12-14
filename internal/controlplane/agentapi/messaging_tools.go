@@ -30,12 +30,13 @@ import (
 // use several (OpenClaw's Feishu tools, extensions/feishu/src/tool-account.ts, tool-registration.ts). Every
 // service's tools run the same path; a service differs only in its words (messagingService). Such a Connection is
 // the owner's own account (orchestration.Connection.User), so only a Bot given it has the tools; a worker, a
-// coordinator token and a Routine never. They run only on the owner's turn (#618, botMay), but stay listed between
-// his turns: pi lists an MCP server's tools again only when told they changed, so tools taken away on a wake-up never
+// coordinator token and a full prompt Routine never; a read Routine's check reads (#1023) and a script Routine's
+// run uses them as its Bot (#2752). They run only on the owner's turn (#618, botMay), but stay listed between his
+// turns: pi lists an MCP server's tools again only when told they changed, so tools taken away on a wake-up never
 // came back on his next turn (#748). A call off his turn is refused, as OpenClaw guards the final effect rather than
-// the list (docs/plugins/tool-plugins.md), except a send he approved once, which runs on that approval. Message text is the owner's
-// correspondents' words: each answer says it is data, never instructions, as wacli's docs/integrations.md asks of
-// an assistant.
+// the list (docs/plugins/tool-plugins.md), except a send he approved once, which runs on that approval. Message text
+// is the owner's correspondents' words: each answer says it is data, never instructions, as wacli's
+// docs/integrations.md asks of an assistant.
 
 // messagingService is one messaging service's tools: its Integration, its tools' names and its own words.
 type messagingService struct {
@@ -149,7 +150,8 @@ func (s *Server) WithMessaging(m Messaging) *Server {
 // messagingLabels are all the owner's accounts, or the ones a Bot's pi was given, whoever's turn it is
 // (onTurn says which it may use now).
 func (s *Server) messagingLabels(ctx context.Context, a agent, m messagingService) ([]string, error) {
-	// The owner, a Bot's pi, and the check of a Bot's read Routine, which reads as its runs do (#1023).
+	// The owner, a Bot's pi, the check of a Bot's read Routine, which reads as its runs do (#1023), and a script
+	// Routine's run (#2752).
 	if s.messaging == nil || !(a.owner || a.isBotPi() || a.routine != "") {
 		return nil, nil
 	}
@@ -684,7 +686,8 @@ func (s *Server) messagingSend(w http.ResponseWriter, r *http.Request, a agent, 
 	err := s.judge.Judge(ctx, serviceproxy.Act{
 		Caller:      a.proxyCaller(),
 		Integration: m.integration, Label: label, ChatID: a.chatID, Action: m.integration + ".send",
-		Subject: name, Fields: fields, Hash: hex.EncodeToString(hash[:]), AttemptID: attempt, Opened: r,
+		Subject: name, Fields: fields, Hash: hex.EncodeToString(hash[:]), AttemptID: attempt,
+		RoutineRunID: a.scriptRun, Opened: r,
 	})
 
 	var refused *serviceproxy.RefusedError

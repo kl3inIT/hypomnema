@@ -65,6 +65,12 @@ var (
 	// The coordinator token and a Routine's script have no MCP and no other tool of the list, but each keeps a
 	// tab of its own in the shared browser, as the browser's own routes gave them before issue #1220.
 	expectedTabTools = agenttool.BrowserTools
+	// A script Routine's run drives no model, so it also has the messaging tools of the accounts its Bot has
+	// (issue #2752).
+	expectedScriptTools = slices.Concat([]string{
+		"whatsapp_chats", "whatsapp_messages", "whatsapp_media", "whatsapp_history", "whatsapp_send",
+		"zalo_chats", "zalo_messages", "zalo_media", "zalo_history", "zalo_send",
+	}, agenttool.BrowserTools)
 )
 
 // Scenario (issue #1220, owner 2026-11-27; review round 1 of PR #1236): the old per-family routes are gone, and no
@@ -147,7 +153,7 @@ func TestEveryListedToolIsReachedOnTheCurrentRoutes(t *testing.T) {
 		{"worker", worker, "d-", expectedWorkerTools, allPhone},
 		// The phone's own route serves the coordinator token and a Routine's script as it did before (device.go).
 		{"coordinator", coordinator, "c-" + token.ID, expectedTabTools, allPhone},
-		{"script", script, "r-" + routine.ID, expectedTabTools, allPhone},
+		{"script", script, "r-" + routine.ID, expectedScriptTools, allPhone},
 	} {
 		assert.Equal(t, agent.tools, toolNames(w.tools(agent.key)), "%s's one list", agent.name)
 

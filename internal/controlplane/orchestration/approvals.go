@@ -110,6 +110,9 @@ type NewApproval struct {
 	// RunKey is the key of the Routine's run whose script asks, which its
 	// launcher was given; a prompt run is known by its chat.
 	RunKey string
+	// RoutineRunID is the Routine's run whose script asks with its run's own token (a script Routine's send, issue
+	// #2752), which the token was bound to when it was authenticated; a key or a chat names the run otherwise.
+	RoutineRunID string
 	// AttemptID is the attempt at an Inbox to-do the request is made in (inboxstore's Work.Attempt), empty when
 	// none: the Approval records it, so the item waits only for what its own attempt asked
 	// (inboxstore.Store.LinkApprovalTx), and the same request in another attempt is another Approval.
@@ -152,7 +155,7 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 			return err
 		}
 
-		routineID, routineRunID, err := s.routineRunOfAsker(ctx, q, n.RunKey, n.ChatID)
+		routineID, routineRunID, err := s.routineRunOfAsker(ctx, q, n)
 		if err != nil {
 			return err
 		}
@@ -312,7 +315,7 @@ func (s *Service) StandingGrant(ctx context.Context, n NewApproval) (bool, error
 		return false, err
 	}
 
-	routineID, _, err := s.routineRunOfAsker(ctx, q, n.RunKey, n.ChatID)
+	routineID, _, err := s.routineRunOfAsker(ctx, q, n)
 	if err != nil {
 		return false, err
 	}
@@ -320,13 +323,16 @@ func (s *Service) StandingGrant(ctx context.Context, n NewApproval) (bool, error
 	return standingGrant(ctx, q, n, runID, routineID)
 }
 
-// routineRunOfAsker attributes a request to a live Routine run. A supplied
-// key takes precedence over chat attribution, even if the key is unknown.
-func (s *Service) routineRunOfAsker(
-	ctx context.Context, q *store.Queries, runKey, chatID string,
-) (string, string, error) {
-	if runKey != "" {
-		found, err := s.lookupCredential(ctx, q, runKey, bearertoken.Run)
+// routineRunOfAsker attributes a request to a live Routine run. A run named
+// by the asker's token comes first, then a supplied key, even if the key is
+// unknown, then the chat.
+func (s *Service) routineRunOfAsker(ctx context.Context, q *store.Queries, n NewApproval) (string, string, error) {
+	if n.RoutineRunID != "" {
+		return routinestore.RunOfIDTx(ctx, q, n.RoutineRunID)
+	}
+
+	if n.RunKey != "" {
+		found, err := s.lookupCredential(ctx, q, n.RunKey, bearertoken.Run)
 		if errors.Is(err, ErrNotFound) {
 			return "", "", nil
 		}
@@ -334,8 +340,8 @@ func (s *Service) routineRunOfAsker(
 		return found.routineID, found.routineRunID, err
 	}
 
-	if chatID != "" {
-		return routinestore.RunOfChatTx(ctx, q, chatID)
+	if n.ChatID != "" {
+		return routinestore.RunOfChatTx(ctx, q, n.ChatID)
 	}
 
 	return "", "", nil

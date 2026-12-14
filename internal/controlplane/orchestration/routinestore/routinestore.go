@@ -2413,6 +2413,16 @@ func RunOfChatTx(ctx context.Context, q *store.Queries, chatID string) (routineI
 	return askerRun(q.LiveRoutineRunOfChat(ctx, nullString(chatID)))
 }
 
+// RunOfIDTx identifies a live Routine run by its ID, as a script's token names it (issue #2752).
+func RunOfIDTx(ctx context.Context, q *store.Queries, runID string) (routineID, liveID string, err error) {
+	run, err := q.GetRoutineRun(ctx, runID)
+	if err == nil && run.State != string(RunRunning) && run.State != string(RunWaiting) {
+		return "", "", nil
+	}
+
+	return askerRun(run, err)
+}
+
 func askerRun(run store.RoutineRun, err error) (string, string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
