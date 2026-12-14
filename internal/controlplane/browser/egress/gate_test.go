@@ -209,12 +209,7 @@ func TestGateTakesOnlyConnect(t *testing.T) {
 // An allowed destination with nothing listening is told so, as a connection
 // without the gate would be.
 func TestGateReportsADestinationThatDoesNotAnswer(t *testing.T) {
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	port := uint16(listener.Addr().(*net.TCPAddr).Port) //nolint:forcetypeassert,gosec // A TCP listener's port.
-	require.NoError(t, listener.Close())
-
+	port := unlisteningPort(t)
 	gate, _ := open(t, "127.0.0.1")
 
 	_, code := ask(t, gate, 1, "127.0.0.1", port)
