@@ -103,6 +103,10 @@ export const keepsLength = (form: VideoForm, c: VideoModelCapabilities) =>
 export const ratiosOf = (form: VideoForm, c: VideoModelCapabilities): VideoRatio[] =>
   keepsRatio(form, c) ? ["adaptive"] : framed(form.mode) ? c.frame_ratios : c.ratios
 
+// taskChoices are the tasks the picker offers: Auto, the model's, and the chosen one if the model takes none of it.
+export const taskChoices = (task: FormTask, tasks: readonly VideoReferenceTask[]): FormTask[] =>
+  task === "auto" || tasks.includes(task) ? ["auto", ...tasks] : ["auto", ...tasks, task]
+
 // withTask sets the task: an edit or an extend keeps its source's ratio, and an edit its length, as Ark asks
 // (ComfyUI comfy_api_nodes/nodes_bytedance.py _seedance2_build_request does the same).
 export function withTask(form: VideoForm, task: FormTask): VideoForm {

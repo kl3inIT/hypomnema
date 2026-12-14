@@ -90,6 +90,7 @@ import {
   shortestClip,
   shown,
   taskHints,
+  taskChoices,
   taskNames,
   tokenCount,
   withDraft,
@@ -473,7 +474,9 @@ function Form({
             </div>
           )}
 
-          {form.mode === "references" && c.tasks.length > 0 && (
+          {/* A task the model takes none of (after a model switch or Make again) stays shown, refused, so Auto can
+              be chosen. */}
+          {form.mode === "references" && (c.tasks.length > 0 || form.task !== "auto") && (
             <Field data-invalid={reason("task") ? true : undefined}>
               <FieldLabel id={`${formId}-task`}>Task</FieldLabel>
               <ToggleGroup
@@ -486,7 +489,7 @@ function Form({
                 size="sm"
                 spacing={1}
               >
-                {(["auto", ...c.tasks] as FormTask[]).map((t) => (
+                {taskChoices(form.task, c.tasks).map((t) => (
                   <ToggleGroupItem key={t} value={t}>
                     {taskNames[t]}
                   </ToggleGroupItem>
