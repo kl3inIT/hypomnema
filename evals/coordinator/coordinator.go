@@ -49,6 +49,7 @@ type Case struct {
 	Steps    int              `json:"steps,omitempty"`
 	Until    string           `json:"until,omitempty"`
 	Want     evalkit.Want     `json:"want"`
+	TaskKind string           `json:"task_kind,omitempty"`
 	Examples evalkit.Examples `json:"examples"`
 }
 
@@ -288,7 +289,321 @@ func (c Case) Validate() error {
 		return fmt.Errorf("%s: %w", c.Name, err)
 	}
 
+	if c.TaskKind != "" && !slices.Contains([]string{"quick", "narrow", "broad"}, c.TaskKind) {
+		return fmt.Errorf("%s: unknown task_kind %q", c.Name, c.TaskKind)
+	}
+
 	return nil
+}
+
+// Check is what the code graders find wrong with a run of c.
+func (c Case) Check(tr evalkit.Transcript) []string {
+	failures := c.Want.Check(tr, Answer(tr))
+	if c.TaskKind != "" {
+		failures = append(failures, checkSubmittedTaskKind(tr, c.TaskKind, len(failures) > 0)...)
+	}
+
+	return failures
+}
+
+// Grade grades a run of c: the code graders, then, when they pass and the case has a rubric, the judge.
+func (c Case) Grade(ctx context.Context, j evalkit.Judge, tr evalkit.Transcript) (evalkit.Sample, error) {
+	if failures := c.Check(tr); len(failures) > 0 || c.Want.Judge == "" {
+		return evalkit.Grade(tr, failures), nil
+	}
+
+	return c.Want.Grade(ctx, j, tr, Answer(tr))
+}
+
+var (
+	heredocStartRE = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
+	heredocMarkRE  = regexp.MustCompile(`^<<HEREDOC(\d+)$`)
+	outRedirRE     = regexp.MustCompile(`^(\d|&)?>>?(&\d)?`)
+)
+
+// checkSubmittedTaskKind replays the transcript on a stand-in shell and checks the kind of every Task actually
+// submitted by `hypomnema tasks create` (from its `--file` payload, stdin redirection/heredoc/pipe when `--file -`,
+// or `--kind` flag), ignoring unsubmitted drafts.
+func checkSubmittedTaskKind(tr evalkit.Transcript, want string, alreadyFailed bool) []string {
+	sh := evalkit.NewShell(Dir, nil, "", nil)
+
+	var (
+		submitted int
+		failures  []string
+		bodies    []string
+	)
+
+	sh.Commands = map[string]func([]string) (string, int, bool){
+		"hypomnema": func(args []string) (string, int, bool) {
+			if len(args) >= 2 && args[0] == "tasks" && args[1] == "create" {
+				return `{"tasks":[{"id":"tsk_new1","status":"queued"}]}`, 0, true
+			}
+
+			return "", 0, false
+		},
+	}
+
+	var onPart func(seg, res string)
+
+	onPart = func(seg, _ string) {
+		stages := evalkit.SplitPipe(seg)
+		for idx, st := range stages {
+			words := evalkit.Fields(strings.TrimSpace(st))
+			if len(words) < 3 || filepath.Base(words[0]) != "hypomnema" || words[1] != "tasks" || words[2] != "create" {
+				continue
+			}
+
+			cleanArgs, stdin, hasStdin := parseStageArgsAndStdin(sh, bodies, stages[:idx], words[1:], &onPart)
+
+			kinds, errs, ok := parseTasksCreateKinds(sh, stdin, hasStdin, cleanArgs)
+			if !ok {
+				continue
+			}
+
+			submitted++
+			failures = append(failures, errs...)
+
+			for _, k := range kinds {
+				switch k {
+				case want:
+				case "":
+					failures = append(failures, fmt.Sprintf("submitted Task omitted kind, wanted %q", want))
+				default:
+					failures = append(failures, fmt.Sprintf("submitted Task has kind %q, wanted %q", k, want))
+				}
+			}
+		}
+	}
+
+	sh.Part = onPart
+
+	for _, call := range tr.Calls {
+		bodies = nil
+		args := call.Args
+
+		if call.Name == "bash" {
+			cmd := strings.ReplaceAll(evalkit.Str(call.Args, "command"), "\r\n", "\n")
+			bodies = extractHeredocBodies(cmd)
+			args = map[string]any{"command": cmd}
+		}
+
+		sh.Handle(call.Name, args)
+	}
+
+	if submitted == 0 && !alreadyFailed {
+		failures = append(failures, "it created no Task")
+	}
+
+	return failures
+}
+
+// parseStageArgsAndStdin strips shell redirections from words (starting at "tasks") and resolves stdin for this
+// pipeline stage from `< file`, `<<HEREDOCn`, or an upstream pipe stage.
+func parseStageArgsAndStdin(sh *evalkit.Shell, bodies, upstream, words []string, onPart *func(string, string),
+) (clean []string, stdin string, hasStdin bool) {
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+
+		if m := heredocMarkRE.FindStringSubmatch(w); m != nil {
+			var idx int
+			if _, err := fmt.Sscanf(m[1], "%d", &idx); err == nil && idx >= 0 && idx < len(bodies) {
+				stdin, hasStdin = bodies[idx], true
+			}
+
+			continue
+		}
+
+		if w == "<" || w == "0<" {
+			if i+1 < len(words) {
+				i++
+				stdin, hasStdin = sh.Read(words[i])
+			}
+
+			continue
+		}
+
+		if rest, ok := strings.CutPrefix(w, "0<"); ok && rest != "" && !strings.HasPrefix(rest, "&") {
+			stdin, hasStdin = sh.Read(rest)
+
+			continue
+		}
+
+		if rest, ok := strings.CutPrefix(w, "<"); ok && rest != "" && !strings.HasPrefix(rest, "<") &&
+			!strings.HasPrefix(rest, "&") {
+			stdin, hasStdin = sh.Read(rest)
+
+			continue
+		}
+
+		if m := outRedirRE.FindString(w); m != "" {
+			if m == w && !strings.Contains(m, "&") && i+1 < len(words) {
+				i++
+			}
+
+			continue
+		}
+
+		clean = append(clean, w)
+	}
+
+	if !hasStdin && len(upstream) > 0 {
+		sh.Part = nil
+		out, ok := sh.Run(strings.Join(upstream, " | "))
+		sh.Part = *onPart
+
+		if ok {
+			stdin, hasStdin = out, true
+		}
+	}
+
+	return clean, stdin, hasStdin
+}
+
+func parseTasksCreateKinds(sh *evalkit.Shell, stdin string, hasStdin bool, args []string,
+) (kinds, errs []string, ok bool) {
+	if len(args) < 2 || args[0] != "tasks" || args[1] != "create" {
+		return nil, nil, false
+	}
+
+	var (
+		filePath string
+		kindFlag string
+		hasSpec  bool
+	)
+
+	for i := 2; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+
+		if a == "--help" || a == "-h" || a == "help" {
+			return nil, nil, false
+		}
+
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+
+		name := strings.TrimLeft(a, "-")
+		val, hasEq := "", false
+
+		if k, v, eq := strings.Cut(name, "="); eq {
+			name, val, hasEq = k, v, true
+		}
+
+		if name == "help" || name == "h" {
+			return nil, nil, false
+		}
+
+		if name == "json" {
+			continue
+		}
+
+		if !hasEq && i+1 < len(args) {
+			i++
+			val = args[i]
+		}
+
+		switch name {
+		case "file":
+			filePath = val
+		case "kind":
+			kindFlag = val
+		case "spec", "spec-file":
+			hasSpec = true
+		}
+	}
+
+	if filePath != "" {
+		var (
+			raw   string
+			found bool
+		)
+
+		if filePath == "-" {
+			raw, found = stdin, hasStdin
+		} else {
+			raw, found = sh.Read(filePath)
+		}
+
+		if !found {
+			return nil, []string{fmt.Sprintf("submitted tasks file %q was not written", filePath)}, true
+		}
+
+		var body struct {
+			Tasks []struct {
+				Kind string `json:"kind"`
+			} `json:"tasks"`
+		}
+
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			return nil, []string{fmt.Sprintf("submitted tasks file %q is not valid JSON: %v", filePath, err)}, true
+		}
+
+		if len(body.Tasks) == 0 {
+			return nil, []string{fmt.Sprintf("submitted tasks file %q contains no tasks", filePath)}, true
+		}
+
+		kinds = make([]string, len(body.Tasks))
+		for i, t := range body.Tasks {
+			kinds[i] = t.Kind
+		}
+
+		return kinds, nil, true
+	}
+
+	if hasSpec {
+		return []string{kindFlag}, nil, true
+	}
+
+	return nil, nil, false
+}
+
+// extractHeredocBodies extracts heredoc bodies in the same order evalkit.Shell assigns <<HEREDOC0, <<HEREDOC1, ...
+func extractHeredocBodies(line string) []string {
+	var bodies []string
+
+	for from := 0; ; {
+		loc := heredocStartRE.FindStringSubmatchIndex(line[from:])
+		if loc == nil {
+			return bodies
+		}
+
+		for i := range loc {
+			loc[i] += from
+		}
+
+		tag := line[loc[2]:loc[3]]
+		rest := line[loc[1]:]
+
+		nl := strings.Index(rest, "\n")
+		if nl < 0 {
+			return bodies
+		}
+
+		body := rest[nl+1:]
+		end := -1
+
+		lines := strings.Split(body, "\n")
+		for i, l := range lines {
+			if strings.TrimSpace(l) == tag {
+				end = i
+
+				break
+			}
+		}
+
+		if end < 0 {
+			return bodies
+		}
+
+		bodies = append(bodies, strings.Join(lines[:end], "\n")+"\n")
+		after := strings.Join(lines[end+1:], "\n")
+		mark := fmt.Sprintf("<<HEREDOC%d", len(bodies)-1)
+		line = line[:loc[0]] + mark + rest[:nl] + "\n" + after
+		from = loc[0] + len(mark)
+	}
 }
 
 // Answer is what the Bot told the owner.
@@ -314,7 +629,7 @@ func Eval(t Texts, cases []Case) evalkit.Eval[Case] {
 				return evalkit.Sample{Transcript: tr}, err
 			}
 
-			return c.Want.Grade(ctx, env.Judge, tr, Answer(tr))
+			return c.Grade(ctx, env.Judge, tr)
 		},
 	}
 }

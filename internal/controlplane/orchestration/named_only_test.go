@@ -205,7 +205,7 @@ func TestAHandOffDownTheChainKeepsToItsNodes(t *testing.T) {
 			laptop := w.addNode("laptop", 12, "claude", "codex", "omp")
 			w.namedOnly(laptop, true)
 			home, away := server, laptop
-			nt := NewTask{Ref: "chain", Spec: "work"}
+			nt := NewTask{Ref: "chain", Kind: "broad", Spec: "work"}
 			if scenario.names {
 				home, away = laptop, server
 				nt.Node = laptop.Name
@@ -246,7 +246,7 @@ func TestAHandOffOfANamedTaskWaitsForItsOfflineNode(t *testing.T) {
 	w := fiveEntryWorld(t)
 	server := w.node
 	laptop := w.addNode("laptop", 12, "claude", "codex", "omp")
-	task := w.tasks(NewTask{Ref: "chain", Spec: "work", Node: laptop.Name})[0]
+	task := w.tasks(NewTask{Ref: "chain", Kind: "broad", Spec: "work", Node: laptop.Name})[0]
 	first := failWorkerError(t, w)
 	require.Equal(t, laptop.ID, first.NodeID)
 
@@ -280,7 +280,7 @@ func TestAHandOffOfAnUntargetedTaskLeavesANodeMadeNamedOnly(t *testing.T) {
 		}
 	}
 	measureRoles()
-	w.tasks(NewTask{Ref: "chain", Spec: "work"})
+	w.tasks(NewTask{Ref: "chain", Kind: "broad", Spec: "work"})
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -394,7 +394,7 @@ func TestRoleBackupContinuesPastPerEntryWaitWhenLeavingNamedOnlyNode(t *testing.
 	}
 	measure()
 
-	w.tasks(NewTask{Ref: "chain", Spec: "work"})
+	w.tasks(NewTask{Ref: "chain", Kind: "broad", Spec: "work"})
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])

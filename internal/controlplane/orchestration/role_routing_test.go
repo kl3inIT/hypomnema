@@ -52,7 +52,7 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 
 	tasks := w.tasks(
-		NewTask{Ref: "broad", Spec: "broad"},
+		NewTask{Ref: "broad", Kind: "broad", Spec: "broad"},
 		NewTask{Ref: "narrow", Kind: "narrow", Spec: "narrow"},
 		NewTask{Ref: "quick", Kind: "quick", Spec: "quick"},
 		NewTask{Ref: "design", Kind: "quick", Profile: "architect", Spec: "design"},
@@ -126,7 +126,7 @@ func TestRoleHandoffPinsEntryAndSharesMemory(t *testing.T) {
 	ctx := t.Context()
 	_, err := w.s.Memories().SetAgentMemory(ctx, "implementer", "Shared role fact.")
 	require.NoError(t, err)
-	task := w.tasks(NewTask{Ref: "role", Spec: "make the change"})[0]
+	task := w.tasks(NewTask{Ref: "role", Kind: "broad", Spec: "make the change"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -517,7 +517,7 @@ reviewer:
 `))
 
 	tasks := w.tasks(
-		NewTask{Ref: "claude", Spec: "claude"},
+		NewTask{Ref: "claude", Kind: "broad", Spec: "claude"},
 		NewTask{Ref: "codex", Kind: "narrow", Spec: "codex"},
 		NewTask{Ref: "omp", Kind: "quick", Spec: "omp"},
 		NewTask{Ref: "omp-default", Profile: "architect", Spec: "omp default"},
@@ -567,7 +567,7 @@ reviewer:
 `
 	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, routing))
 
-	tasks := w.tasks(NewTask{Ref: "opencode", Spec: "opencode"})
+	tasks := w.tasks(NewTask{Ref: "opencode", Kind: "broad", Spec: "opencode"})
 	require.Len(t, w.schedule().Created, len(tasks))
 	dispatch, err := w.s.LatestDispatch(ctx, tasks[0].ID)
 	require.NoError(t, err)
@@ -671,4 +671,83 @@ func TestOutsideReviewStartsAndSchedulesWithoutReviewOfWhileHandMadeReviewNeedsI
 	assert.Equal(t, "correct", verdicts[0].Verdict)
 	assert.Equal(t, head, verdicts[0].HeadSha)
 	assert.Equal(t, row.ID, verdicts[0].TaskID)
+}
+
+// Scenario (issue #2603): a Task created without kind defaults to narrow, and a follow-up (fix round) keeps its
+// author's kind rather than reverting to the default.
+func TestOmittedKindDefaultsToNarrowAndFollowUpKeepsAuthorsKind(t *testing.T) {
+	t.Parallel()
+
+	t.Run("omitted kind defaults to narrow and follow-up keeps it", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("", "Fix the located bug.")
+		assert.Equal(t, "narrow", author.Kind)
+
+		w.verdict(firstHead, fixFinding)
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1)
+		assert.Equal(t, "narrow", fixes[0].Kind)
+	})
+
+	t.Run("broad author follow-up keeps broad", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		author := w.author("broad", "Design and implement the cross-layer refactor.")
+		assert.Equal(t, "broad", author.Kind)
+
+		w.verdict(firstHead, fixFinding)
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		fixes := w.continuations(author.ID)
+		require.Len(t, fixes, 1)
+		assert.Equal(t, "broad", fixes[0].Kind)
+	})
+
+	t.Run("manual continuation keeps continued task kind when kind is omitted", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		w := newReviewWorld(t)
+		broadAuthor := w.author("broad", "Design and implement the cross-layer refactor.")
+		assert.Equal(t, "broad", broadAuthor.Kind)
+
+		// Finish the first Run so follow-up is refused and the coordinator creates a manual continuation Task.
+		require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
+
+		nextRun, err := w.s.CreateRun(ctx, NewRun{
+			Objective: "Continue the refactor", CreatedBy: "pi", Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+
+		created, err := w.s.CreateTasks(ctx, nextRun.ID, []NewTask{{
+			Ref: "continue-broad", Profile: "implementer", Continues: broadAuthor.ID,
+			Spec: "Finish the remaining steps.",
+		}})
+		require.NoError(t, err)
+		require.Len(t, created, 1)
+		assert.Equal(t, "broad", created[0].Kind)
+
+		// An explicit kind still overrides the continued Task's kind.
+		otherRun, err := w.s.CreateRun(ctx, NewRun{
+			Objective: "Override kind on continuation", CreatedBy: "pi", Repo: "kl3inIT/hypomnema",
+		})
+		require.NoError(t, err)
+		// Complete the previous continuation so its branch is free.
+		require.NoError(t, w.s.CancelRun(ctx, nextRun.ID))
+
+		overridden, err := w.s.CreateTasks(ctx, otherRun.ID, []NewTask{{
+			Ref: "override-kind", Profile: "implementer", Kind: "narrow", Continues: broadAuthor.ID,
+			Spec: "Apply one small review fix.",
+		}})
+		require.NoError(t, err)
+		require.Len(t, overridden, 1)
+		assert.Equal(t, "narrow", overridden[0].Kind)
+	})
 }
