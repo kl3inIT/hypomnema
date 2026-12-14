@@ -1,6 +1,6 @@
 # A Dispatch's Docker containers and volumes end with it (2026-12-11)
 
-Issue #2593. On stc-hy-app a review worker's ClickHouse container, with bind mounts under its Dispatch's `run/tmp`,
+Issue #2593. On the large node a review worker's ClickHouse container, with bind mounts under its Dispatch's `run/tmp`,
 ran 2.5 days after its Dispatch ended and filled the disk; 100 anonymous volumes (9 GB) were also left. A Dispatch's
 end cleaned its cgroup scope, worktree and temp, but containers live under `dockerd`, outside the scope.
 

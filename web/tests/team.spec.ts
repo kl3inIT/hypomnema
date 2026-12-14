@@ -225,9 +225,9 @@ const node = (id: string, name: string, m: object = {}) => ({
 })
 
 const nodes = [
-  node("nod_1", "kdlstc-dev", { active: 1 }),
-  node("nod_2", "aioffice-app"),
-  node("nod_3", "stc-hy-app", { active: 2 }),
+  node("nod_1", "node-a", { active: 1 }),
+  node("nod_2", "node-b"),
+  node("nod_3", "node-c", { active: 2 }),
   node("nod_4", "gpu-box", { status: "drained" }),
   node("nod_5", "elitex", { connected: false, last_seen_at: ago(2 * 86400) }),
 ]
@@ -543,10 +543,10 @@ test("the Team page shows the Bots, their machines and who hands work to whom", 
   await expect(card("reporter")).not.toContainText(/Working|Waiting|No signal/)
 
   const machine = (name: string) => map.getByTestId("team-machine").filter({ hasText: name })
-  await expect(machine("kdlstc-dev")).toContainText("1 of 2")
-  await expect(machine("kdlstc-dev")).toContainText("Bash: go test ./internal/e2e/")
-  await expect(machine("stc-hy-app")).toContainText("Waiting for an answer · 4m")
-  await expect(machine("aioffice-app")).toContainText("–")
+  await expect(machine("node-a")).toContainText("1 of 2")
+  await expect(machine("node-a")).toContainText("Bash: go test ./internal/e2e/")
+  await expect(machine("node-c")).toContainText("Waiting for an answer · 4m")
+  await expect(machine("node-b")).toContainText("–")
   await expect(machine("gpu-box")).toContainText("Drained")
   await expect(map.getByTestId("team-link")).toHaveCount(2)
 
@@ -590,7 +590,7 @@ test("a Task on a machine opens its panel over the map", async ({ page }) => {
     "I will look at the existing end-to-end tests first.",
   )
   // Its machine comes into view beside the panel, without zooming.
-  const machine = page.getByTestId("team-machine").filter({ hasText: "kdlstc-dev" })
+  const machine = page.getByTestId("team-machine").filter({ hasText: "node-a" })
   await expect
     .poll(async () => {
       const card = await machine.boundingBox()

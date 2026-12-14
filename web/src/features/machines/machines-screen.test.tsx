@@ -715,15 +715,15 @@ test("a machine's menu opens its terminal when it can", async () => {
 test("a machine is renamed from its menu", async () => {
   const user = userEvent.setup()
   let answer = () => json({ code: "conflict", message: 'another node is named "builder"' }, 409)
-  const requests = nodesServer([node("kdlstc-dev")], { "PATCH /nodes/kdlstc-dev": () => answer() })
+  const requests = nodesServer([node("node-a")], { "PATCH /nodes/node-a": () => answer() })
   await open()
 
-  await user.click(await screen.findByRole("button", { name: "Actions for kdlstc-dev" }))
+  await user.click(await screen.findByRole("button", { name: "Actions for node-a" }))
   await user.click(await screen.findByRole("menuitem", { name: "Rename" }))
 
   const dialog = await screen.findByRole("dialog")
   const input = within(dialog).getByLabelText(/Name/)
-  expect(input).toHaveValue("kdlstc-dev")
+  expect(input).toHaveValue("node-a")
   expect(within(dialog).getByRole("button", { name: "Rename" })).toBeDisabled()
 
   await user.clear(input)
@@ -733,15 +733,15 @@ test("a machine is renamed from its menu", async () => {
     'another node is named "builder"',
   )
 
-  answer = () => json(node("kdlstc-dev", { name: "stc-dev" }))
+  answer = () => json(node("node-a", { name: "node-renamed" }))
   await user.clear(input)
-  await user.type(input, "stc-dev")
+  await user.type(input, "node-renamed")
   await user.click(within(dialog).getByRole("button", { name: "Rename" }))
 
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(requests).toEqual([
-    { call: "PATCH /nodes/kdlstc-dev", body: { name: "builder" } },
-    { call: "PATCH /nodes/kdlstc-dev", body: { name: "stc-dev" } },
+    { call: "PATCH /nodes/node-a", body: { name: "builder" } },
+    { call: "PATCH /nodes/node-a", body: { name: "node-renamed" } },
   ])
 })
 
@@ -750,17 +750,17 @@ test("a machine is renamed from its menu", async () => {
 // no cap.
 test("a machine's cap is changed from its menu", async () => {
   const user = userEvent.setup()
-  const requests = nodesServer([node("stc-hy-app")], {
-    "PATCH /nodes/stc-hy-app": () => json(node("stc-hy-app", { max_dispatches: 6 })),
+  const requests = nodesServer([node("node-b")], {
+    "PATCH /nodes/node-b": () => json(node("node-b", { max_dispatches: 6 })),
   })
   await open()
 
-  await user.click(await screen.findByRole("button", { name: "Actions for stc-hy-app" }))
+  await user.click(await screen.findByRole("button", { name: "Actions for node-b" }))
   await user.click(await screen.findByRole("menuitem", { name: "Change cap" }))
 
   const dialog = await screen.findByRole("dialog")
   const input = within(dialog).getByLabelText(/Max Dispatches/)
-  expect(input).toHaveValue(node("stc-hy-app").max_dispatches)
+  expect(input).toHaveValue(node("node-b").max_dispatches)
   expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled()
 
   await user.clear(input)
@@ -768,15 +768,15 @@ test("a machine's cap is changed from its menu", async () => {
   await user.click(within(dialog).getByRole("button", { name: "Save" }))
 
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-  expect(requests).toEqual([{ call: "PATCH /nodes/stc-hy-app", body: { max_dispatches: 6 } }])
+  expect(requests).toEqual([{ call: "PATCH /nodes/node-b", body: { max_dispatches: 6 } }])
 
-  await user.click(await screen.findByRole("button", { name: "Actions for stc-hy-app" }))
+  await user.click(await screen.findByRole("button", { name: "Actions for node-b" }))
   await user.click(await screen.findByRole("menuitem", { name: "Change cap" }))
   await user.clear(within(await screen.findByRole("dialog")).getByLabelText(/Max Dispatches/))
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }))
 
   await vi.waitFor(() => expect(requests).toHaveLength(2))
-  expect(requests[1]).toEqual({ call: "PATCH /nodes/stc-hy-app", body: { max_dispatches: 0 } })
+  expect(requests[1]).toEqual({ call: "PATCH /nodes/node-b", body: { max_dispatches: 0 } })
 })
 
 const GiB = 2 ** 30

@@ -222,11 +222,11 @@ type Limits struct {
 // each agent container --pids-limit 512 (openhands-agent-server/openhands/agent_server/config.py:467 and
 // docker_runtime/registry.py:734-736 at ba2d18e), and Kubernetes lets the kubelet cap a pod with podPidsLimit
 // (node_container_manager_linux.go:247-249). 512 would break a normal build here, as pids.current counts threads: on
-// 2026-12-10 a stc-hy-app scope held 662 tasks for a gradle build; the scopes there peaked at 67, 306 and 385 (a Go
-// test run) over 25 minutes of pids.current sampled every 2 s (Linux 5.15 has no pids.peak), and aioffice-serving's
+// 2026-12-10 a 32 GB node's scope held 662 tasks for a gradle build; the scopes there peaked at 67, 306 and 385 (a Go
+// test run) over 25 minutes of pids.current sampled every 2 s (Linux 5.15 has no pids.peak), and a 16 GB node's
 // at 114 and 58 (pids.peak). 4096 is six times the highest, and still stops a fork storm long before the slice fills:
 // the storm of 2026-12-10 made 9,324 processes of about 1.6 MB each, so 4096 of them is about 6.5 GB, under
-// nodeproto.DefaultScopeMemory of aioffice-serving's 15.6 GB slice, and the storm meets the pids wall, where forks fail with
+// nodeproto.DefaultScopeMemory of a 15.6 GB slice, and the storm meets the pids wall, where forks fail with
 // EAGAIN and nothing is killed, before the memory one. The shim shares the scope and counts in it too.
 const DefaultTasksMax = 4096
 

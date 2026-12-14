@@ -20,12 +20,12 @@ func TestALostWorkerTellsTheMainChatHowToKillItsScope(t *testing.T) {
 	tell := tellWorkerLost(r, r, slog.New(slog.DiscardHandler))
 
 	tell(t.Context(), orchestration.WorkerLostAlert{
-		NodeID: "nod_1", Node: "aioffice-app", DispatchID: "dsp_1", TaskID: "tsk_1",
+		NodeID: "nod_1", Node: "node-a", DispatchID: "dsp_1", TaskID: "tsk_1",
 		Task: "Add the /health handler", Processes: 9324,
 	})
 
 	require.Len(t, r.lines, 1)
-	assert.Equal(t, "chat_main: Node aioffice-app lost the shim of a worker of Task Add the /health handler (tsk_1) "+
+	assert.Equal(t, "chat_main: Node node-a lost the shim of a worker of Task Add the /health handler (tsk_1) "+
 		"(Dispatch dsp_1) while 9324 processes of its cgroup scope are still alive. The Dispatch is not ended, failed "+
 		"or retried: its stop happens only when the scope is proven empty. Kill the verified scope on that node with "+
 		"`hypomnema-node cleanup kill-scope --yes dsp_1`.", r.lines[0])

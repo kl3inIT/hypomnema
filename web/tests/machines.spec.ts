@@ -102,7 +102,7 @@ async function fakeServer(
 ) {
   let nodes = [
     // This one runs agy beside Claude Code, as its workers can since issue #1956.
-    node("nod_1", "aioffice-app", {
+    node("nod_1", "node-a", {
       runtimes: [
         { runtime: "claude", path: "/usr/bin/claude", version: "2.1.0" },
         { runtime: "agy", path: "/usr/bin/agy", version: "1.5.23" },
@@ -139,7 +139,7 @@ async function fakeServer(
   }
   if (memoryLimits) {
     nodes = [
-      node("nod_1", "aioffice-app", { memory_limit: { on: true } }),
+      node("nod_1", "node-a", { memory_limit: { on: true } }),
       node("nod_2", "gpu-box", {
         memory_limit: {
           on: false,
@@ -152,7 +152,7 @@ async function fakeServer(
   }
   if (clis) {
     nodes = [
-      node("nod_1", "aioffice-app", {
+      node("nod_1", "node-a", {
         tools: [
           {
             name: "codex",
@@ -170,7 +170,7 @@ async function fakeServer(
   }
   if (others) {
     nodes = [
-      node("nod_1", "aioffice-app", {
+      node("nod_1", "node-a", {
         stats: {
           cpu_percent: 68,
           memory_used_bytes: 20 * GiB,
@@ -187,7 +187,7 @@ async function fakeServer(
   }
   if (startsFailing) {
     nodes = [
-      node("nod_1", "aioffice-app", {
+      node("nod_1", "node-a", {
         active: 0,
         unavailable_at: new Date(Date.now() - 60_000).toISOString(),
         unavailable_reason: "start_failed",
@@ -319,7 +319,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("article", { name: "gpu-box" })).toContainText(
       "Memory not limited: the systemd user manager does not delegate the memory controller",
     )
-    await expect(page.getByRole("article", { name: "aioffice-app" })).not.toContainText(
+    await expect(page.getByRole("article", { name: "node-a" })).not.toContainText(
       "Memory not limited",
     )
     await expect(page.getByRole("article", { name: "old-laptop" })).not.toContainText(
@@ -338,7 +338,7 @@ for (const theme of ["light", "dark"] as const) {
     await fakeServer(page, false, false, false, true)
     await page.goto("/settings/machines")
     await expect(page.locator("html")).toHaveClass(new RegExp(theme))
-    const shared = page.getByRole("article", { name: "aioffice-app" })
+    const shared = page.getByRole("article", { name: "node-a" })
     await expect(shared).toContainText("Others 52%")
     await expect(shared).toContainText("Others 9.0 GiB")
     await expect(page.getByRole("article", { name: "gpu-box" })).not.toContainText("Others")
@@ -357,7 +357,7 @@ for (const theme of ["light", "dark"] as const) {
     const calls = await fakeServer(page, false, false, true)
     await page.goto("/settings/machines")
     await expect(page.locator("html")).toHaveClass(new RegExp(theme))
-    const app = page.getByRole("article", { name: "aioffice-app" })
+    const app = page.getByRole("article", { name: "node-a" })
     await expect(app).toContainText("Codex 0.172.0 not used: waiting for disk")
     await expect(page.getByRole("article", { name: "gpu-box" })).not.toContainText("not used")
     await shot(page, `machines-cli-update-failed-${theme}`)
@@ -387,7 +387,7 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
-// Scenario: issue #2261. Workers failed to start on aioffice-app for Tasks that then started on another machine, so
+// Scenario: issue #2261. Workers failed to start on node-a for Tasks that then started on another machine, so
 // it was marked: it says "Starts failing" with a red dot, and the owner resumes it from its menu.
 for (const theme of ["light", "dark"] as const) {
   test(`a machine whose starts fail says so and is resumed in ${theme} mode`, async ({ page }) => {
@@ -395,12 +395,12 @@ for (const theme of ["light", "dark"] as const) {
     const calls = await fakeServer(page, false, false, false, false, true)
     await page.goto("/settings/machines")
     await expect(page.locator("html")).toHaveClass(new RegExp(theme))
-    const app = page.getByRole("article", { name: "aioffice-app" })
+    const app = page.getByRole("article", { name: "node-a" })
     await expect(app).toContainText("Starts failing")
     await expect(page.getByRole("article", { name: "gpu-box" })).toContainText("Drained")
     await shot(page, `machines-starts-failing-${theme}`)
 
-    await page.getByRole("button", { name: "Actions for aioffice-app" }).click()
+    await page.getByRole("button", { name: "Actions for node-a" }).click()
     await page.getByRole("menuitem", { name: "Resume" }).click()
     await expect(app).toContainText("Online")
     expect(calls).toEqual(["POST /nodes/nod_1/resume"])
@@ -416,7 +416,7 @@ test("the machines show as cards and as a table", async ({ page }) => {
 
   await expect(page.getByRole("heading", { name: "Machines", level: 1 })).toBeVisible()
   await expect(page.getByText("The machines your workers run on.")).toBeVisible()
-  const app = page.getByRole("article", { name: "aioffice-app" })
+  const app = page.getByRole("article", { name: "node-a" })
   await expect(app).toContainText("Online")
   await expect(app).toContainText("3 of 4")
   await expect(app.getByRole("meter", { name: "Disk" })).toHaveAttribute("data-tone", "warn")
@@ -481,7 +481,7 @@ test("the machines show as cards and as a table", async ({ page }) => {
 test("the meters of a card are as wide as each other", async ({ page }) => {
   await fakeServer(page, false, false, false, false, false, true)
   await page.goto("/settings/machines")
-  for (const name of ["aioffice-app", "dat-macbook"]) {
+  for (const name of ["node-a", "dat-macbook"]) {
     const card = page.getByRole("article", { name })
     const widths = await Promise.all(
       ["CPU", "Memory", "Disk"].map(async (label) => {
@@ -545,11 +545,11 @@ test("the owner adds, resumes and fails to remove a machine", async ({ page, bas
   await page.getByRole("button", { name: "Actions for gpu-box" }).click()
   await page.getByRole("menuitem", { name: "Resume" }).click()
   await expect(page.getByRole("article", { name: "gpu-box" })).toContainText("Online")
-  // Wait for gpu-box's closing menu to unmount before opening aioffice-app's menu,
+  // Wait for gpu-box's closing menu to unmount before opening node-a's menu,
   // otherwise both menus match getByRole("menuitem", { name: "Remove" }) (#2275).
   await expect(page.getByRole("menu")).toHaveCount(0)
 
-  await page.getByRole("button", { name: "Actions for aioffice-app" }).click()
+  await page.getByRole("button", { name: "Actions for node-a" }).click()
   await page.getByRole("menuitem", { name: "Remove" }).click()
   const confirm = page.getByRole("alertdialog")
   await confirm.getByRole("button", { name: "Remove" }).click()

@@ -143,7 +143,7 @@ func TestANodeTakesWhatFitsItsAllocatable(t *testing.T) {
 
 // Scenario: zm on 2026-11-17 by requests. elitex (1 CPU, 3.8 GiB) has 2.8 GiB
 // allocatable, so a building worker (3 GiB) does not fit there and goes to
-// stc-hy-app. With elitex the only node, it waits no_node_fits and is
+// node-large. With elitex the only node, it waits no_node_fits and is
 // escalated after UnplaceableAfter; a light worker still goes to elitex.
 func TestARequestLargerThanEveryNodeWaitsAndIsEscalated(t *testing.T) {
 	t.Parallel()
@@ -152,12 +152,12 @@ func TestARequestLargerThanEveryNodeWaitsAndIsEscalated(t *testing.T) {
 	w.building()
 	w.light()
 	elitex := w.sized("elitex", 1, 3891*gib/1024)
-	stc := w.sized("stc-hy-app", 24, 31*gib+gib*4/10)
+	large := w.sized("node-large", 24, 31*gib+gib*4/10)
 
 	w.tasks(specs(1)...)
-	assert.Equal(t, map[string]string{"a": stc.ID}, w.placed(w.schedule().Created))
+	assert.Equal(t, map[string]string{"a": large.ID}, w.placed(w.schedule().Created))
 
-	require.NoError(t, w.s.DrainNode(t.Context(), stc.ID))
+	require.NoError(t, w.s.DrainNode(t.Context(), large.ID))
 
 	b := w.tasks(NewTask{Ref: "b", Profile: "implementer", Spec: "b"})[0]
 	out := w.schedule()

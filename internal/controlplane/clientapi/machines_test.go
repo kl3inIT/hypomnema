@@ -237,7 +237,7 @@ func TestOnlyTheOwnerRenamesANode(t *testing.T) {
 	owner, _ := w.token("web", bearertoken.Owner)
 	laptop, _ := w.token("laptop", bearertoken.Coordinator)
 
-	n, _, err := w.svc.AddNode(ctx, "kdlstc-dev", 0)
+	n, _, err := w.svc.AddNode(ctx, "node-a", 0)
 	require.NoError(t, err)
 
 	_, _, err = w.svc.AddNode(ctx, "builder", 0)
@@ -269,7 +269,7 @@ func TestOnlyTheOwnerChangesANodesLimit(t *testing.T) {
 	owner, _ := w.token("web", bearertoken.Owner)
 	laptop, _ := w.token("laptop", bearertoken.Coordinator)
 
-	n, _, err := w.svc.AddNode(ctx, "stc-hy-app", 0)
+	n, _, err := w.svc.AddNode(ctx, "node-b", 0)
 	require.NoError(t, err)
 
 	refused, err := laptop.UpdateNodeWithResponse(ctx, n.ID, openapi.NodeChange{MaxDispatches: ptr(4)})
@@ -280,7 +280,7 @@ func TestOnlyTheOwnerChangesANodesLimit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, changed.StatusCode(), string(changed.Body))
 	assert.Equal(t, ptr(4), changed.JSON200.MaxDispatches)
-	assert.Equal(t, "stc-hy-app", changed.JSON200.Name)
+	assert.Equal(t, "node-b", changed.JSON200.Name)
 
 	// The cap is cleared with 0, and a reserve shrinks what the node's Dispatches may ask for (issue #731).
 	none := 0
@@ -310,7 +310,7 @@ func TestOnlyTheOwnerChangesANodesLimit(t *testing.T) {
 
 	kept, err := w.svc.GetNode(ctx, n.ID)
 	require.NoError(t, err)
-	assert.Equal(t, [3]any{"stc-hy-app", 0, int64(500)}, [3]any{kept.Name, kept.MaxDispatches, kept.Reserved.CPUMillis})
+	assert.Equal(t, [3]any{"node-b", 0, int64(500)}, [3]any{kept.Name, kept.MaxDispatches, kept.Reserved.CPUMillis})
 }
 
 // Scenario: the Machines page reads a node whose machine has a GPU. The

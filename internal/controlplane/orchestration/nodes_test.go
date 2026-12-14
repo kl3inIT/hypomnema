@@ -203,7 +203,7 @@ func TestRenamedNodeKeepsEverythingButItsName(t *testing.T) {
 	s, _, _ := newTestService(t)
 	ctx := t.Context()
 
-	n, token, err := s.AddNode(ctx, "kdlstc-dev", 0)
+	n, token, err := s.AddNode(ctx, "node-a", 0)
 	require.NoError(t, err)
 
 	other, _, err := s.AddNode(ctx, "builder", 0)

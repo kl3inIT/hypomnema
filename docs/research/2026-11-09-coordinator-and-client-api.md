@@ -126,7 +126,7 @@ From `skill-guides/orchestration.md` and its references.
 | Omnara | Hosted, or self-hosted behind a Cloudflare tunnel, Tailscale Funnel or ngrok (`docs/self-hosting/deployment.mdx`) |
 | Orca | A cloud relay that pairs outbound WebSockets, with end-to-end encryption |
 
-aioffice-app (read on 2026-11-09):
+The owner's server (read on 2026-11-09):
 
 - Nginx Proxy Manager in Docker serves public ports 80 and 443 for the production apps there.
 - Neither Tailscale nor cloudflared is installed.

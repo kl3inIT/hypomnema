@@ -188,13 +188,13 @@ func fiveHours(used float64, resets time.Time) subscription.Window {
 func TestAModelWideWaitEndsWhenAnAccountReadsUsableAgain(t *testing.T) {
 	t.Parallel()
 
-	w := newCodexWaitWorld(t, "chatgpt", "huutug7")
+	w := newCodexWaitWorld(t, "chatgpt", "account-b")
 	ctx := t.Context()
 	limited := w.clock.Now().Add(50 * time.Hour).Truncate(time.Millisecond)
 	require.NoError(t, w.orch.CoolAccount(ctx, "codex", w.ids["chatgpt"], limited, "usage_limit",
 		"The weekly usage window is used up."))
-	w.vendor.set("huutug7", fiveHours(0, w.clock.Now().Add(5*time.Hour)), week(100, w.clock.Now().Add(100*time.Hour)))
-	w.read("huutug7")
+	w.vendor.set("account-b", fiveHours(0, w.clock.Now().Add(5*time.Hour)), week(100, w.clock.Now().Add(100*time.Hour)))
+	w.read("account-b")
 
 	rec, bearers := w.ask()
 	require.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
@@ -202,13 +202,13 @@ func TestAModelWideWaitEndsWhenAnAccountReadsUsableAgain(t *testing.T) {
 	model := "codex-subscription/" + codexRefusalModel
 	require.Equal(t, map[string]int64{model: limited.UnixMilli()}, w.waits(), "the earliest reset of every account")
 
-	w.vendor.set("huutug7", fiveHours(0, w.clock.Now().Add(5*time.Hour)), week(0, w.clock.Now().Add(170*time.Hour)))
-	w.read("huutug7")
+	w.vendor.set("account-b", fiveHours(0, w.clock.Now().Add(5*time.Hour)), week(0, w.clock.Now().Add(170*time.Hour)))
+	w.read("account-b")
 	assert.Empty(t, w.waits(), "an account serving the model is usable again")
 
 	rec, bearers = w.ask()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, []string{"huutug7"}, bearers)
+	assert.Equal(t, []string{"account-b"}, bearers)
 }
 
 // Scenario (issue #2401, row 1): a request on a model that the gateway had written as resting on every account is

@@ -222,7 +222,7 @@ func TestNodeConnectEndsAClaimedDispatchThatNeverStarted(t *testing.T) {
 	assert.Empty(t, w.slots())
 }
 
-// Scenario (issue #833, as on stc-hy-app): the control plane is down longer
+// Scenario (issue #833): the control plane is down longer
 // than a lease while a worker runs. The node says hello to the new process
 // before the reaper runs; the Dispatch is retained and its lease renewed, so
 // the next heartbeat is taken and the reaper leaves it running.

@@ -45,7 +45,7 @@ All three keep the connection in the process that drives the agent.
 
 ## 4. Tried, the same day
 
-On the owner's node stc-hy-app, each CLI as its installer installs it, one turn against Hypomnema's gateway (model
+On the owner's large node, each CLI as its installer installs it, one turn against Hypomnema's gateway (model
 `gpt-6.1-sol`, the chat route), with the node's tools server passed in `session/new` and the files of section 1:
 
 - **omp 18.18.6**: `initialize` answers protocol 1 with `loadSession` and the session capabilities `close`, `fork`,
