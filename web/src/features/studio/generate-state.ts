@@ -82,7 +82,7 @@ export const taskHints: Record<FormTask, string> = {
 }
 
 // taskOf is the task the form sends: none in another mode or on a model that is told none.
-export const taskOf = (form: VideoForm, c: VideoModelCapabilities): VideoReferenceTask | undefined =>
+const taskOf = (form: VideoForm, c: VideoModelCapabilities): VideoReferenceTask | undefined =>
   form.mode === "references" && form.task !== "auto" && c.tasks.includes(form.task)
     ? form.task
     : undefined
@@ -96,7 +96,8 @@ const keepsRatio = (form: VideoForm, c: VideoModelCapabilities) => {
 }
 
 // keepsLength says the video keeps its source's length, which Seedance 2.5 takes only as duration -1: an edit.
-export const keepsLength = (form: VideoForm, c: VideoModelCapabilities) => taskOf(form, c) === "edit"
+export const keepsLength = (form: VideoForm, c: VideoModelCapabilities) =>
+  taskOf(form, c) === "edit"
 
 // ratiosOf are the ratios the form offers: those the model keeps a frame's or a source video's at, else every one.
 export const ratiosOf = (form: VideoForm, c: VideoModelCapabilities): VideoRatio[] =>

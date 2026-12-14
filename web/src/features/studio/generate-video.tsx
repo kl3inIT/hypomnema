@@ -584,8 +584,8 @@ function Form({
                 {keepsLength(form, c)
                   ? "As long as the video it edits."
                   : form.auto
-                  ? `Seedance picks ${c.min_duration}–${c.max_duration} s.`
-                  : `${c.min_duration} to ${c.max_duration}`}
+                    ? `Seedance picks ${c.min_duration}–${c.max_duration} s.`
+                    : `${c.min_duration} to ${c.max_duration}`}
               </FieldDescription>
             </Field>
             {c.seed && (

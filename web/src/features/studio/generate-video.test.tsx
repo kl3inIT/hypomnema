@@ -543,7 +543,10 @@ test("an edit sends Ark's adaptive ratio and length, an extend its adaptive rati
   vi.stubGlobal("createImageBitmap", bitmap(640, 640))
   clipsOf(6)
 
-  await user.type(await screen.findByRole("textbox", { name: "Prompt" }), "Replace the cat in video 1")
+  await user.type(
+    await screen.findByRole("textbox", { name: "Prompt" }),
+    "Replace the cat in video 1",
+  )
   await user.click(choice("References"))
   await user.click(choice("Edit a video"))
   const a = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
@@ -556,13 +559,21 @@ test("an edit sends Ark's adaptive ratio and length, an extend its adaptive rati
   const clip = new File([new Uint8Array([4])], "clip.mp4", { type: "video/mp4" })
   await user.upload(screen.getByLabelText("Reference files"), clip)
   expect(screen.queryByRole("button", { name: "16:9" })).toBeNull()
-  expect(screen.getByRole("switch", { name: "Auto length" })).toHaveAttribute("aria-disabled", "true")
+  expect(screen.getByRole("switch", { name: "Auto length" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  )
   expect(screen.getByText("As long as the video it edits.")).toBeVisible()
   await vi.waitFor(() => expect(generate()).toBeEnabled())
   await user.click(generate())
 
   await vi.waitFor(() => expect(onMade).toHaveBeenCalledOnce())
-  expect(posted[0]).toMatchObject({ mode: "references", task: "edit", ratio: "adaptive", duration: -1 })
+  expect(posted[0]).toMatchObject({
+    mode: "references",
+    task: "edit",
+    ratio: "adaptive",
+    duration: -1,
+  })
 
   await user.click(choice("Extend a video"))
   await user.click(screen.getByRole("switch", { name: "Auto length" }))
