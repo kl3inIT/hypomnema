@@ -75,6 +75,7 @@ import {
   framed,
   heavy,
   inputUrl,
+  keepsLength,
   longVideoSeconds,
   modeHints,
   modeNames,
@@ -82,15 +83,20 @@ import {
   moved,
   numbers,
   ratioName,
+  ratiosOf,
   referenceRole,
   refusals,
   request,
   shortestClip,
   shown,
+  taskHints,
+  taskNames,
   tokenCount,
   withDraft,
   withMode,
+  withTask,
   type Field as FormField,
+  type FormTask,
   type Input as Chosen,
   type VideoForm,
 } from "./generate-state"
@@ -467,6 +473,30 @@ function Form({
             </div>
           )}
 
+          {form.mode === "references" && c.tasks.length > 0 && (
+            <Field data-invalid={reason("task") ? true : undefined}>
+              <FieldLabel id={`${formId}-task`}>Task</FieldLabel>
+              <ToggleGroup
+                aria-labelledby={`${formId}-task`}
+                value={[form.task]}
+                onValueChange={(next: string[]) =>
+                  next[0] && setForm((f) => withTask(f, next[0] as FormTask))
+                }
+                variant="choice"
+                size="sm"
+                spacing={1}
+              >
+                {(["auto", ...c.tasks] as FormTask[]).map((t) => (
+                  <ToggleGroupItem key={t} value={t}>
+                    {taskNames[t]}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <FieldDescription>{taskHints[form.task]}</FieldDescription>
+              <FieldError>{reason("task")}</FieldError>
+            </Field>
+          )}
+
           {form.mode === "references" && (
             <References
               id={`${formId}-references`}
@@ -526,7 +556,7 @@ function Form({
               size="sm"
               spacing={1}
             >
-              {(framed(form.mode) ? c.frame_ratios : c.ratios).map((r) => (
+              {ratiosOf(form, c).map((r) => (
                 <ToggleGroupItem key={r} value={r}>
                   {ratioName(r)}
                 </ToggleGroupItem>
@@ -551,7 +581,9 @@ function Form({
                 onChange={(e) => set("duration", e.target.value)}
               />
               <FieldDescription>
-                {form.auto
+                {keepsLength(form, c)
+                  ? "As long as the video it edits."
+                  : form.auto
                   ? `Seedance picks ${c.min_duration}–${c.max_duration} s.`
                   : `${c.min_duration} to ${c.max_duration}`}
               </FieldDescription>
@@ -583,6 +615,7 @@ function Form({
                   <Switch
                     id={`${formId}-auto`}
                     checked={form.auto}
+                    disabled={keepsLength(form, c)}
                     onCheckedChange={(on) => set("auto", on)}
                   />
                   <FieldLabel htmlFor={`${formId}-auto`}>Auto length</FieldLabel>

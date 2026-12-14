@@ -80,3 +80,7 @@ UPDATE video_generation_media SET expires_at = MAX(expires_at, @until) WHERE gen
 
 -- name: DeleteGenerationMedia :exec
 DELETE FROM video_generation_media WHERE generation_id = @generation_id;
+
+-- The addresses that closed before a time, which nothing opens again.
+-- name: DeleteGenerationMediaExpiredBefore :execrows
+DELETE FROM video_generation_media WHERE expires_at < @before;

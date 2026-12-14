@@ -207,7 +207,10 @@ Routines, Inbox workflows, and media/meeting pipelines.
   (`ark_model`), and before that everything, without a price. Frames go to Ark inline as `data:` URLs; reference
   files go as `<public URL>/api/v1/video/media/<token>`, a read-only route with no sign-in whose random token is
   kept only as a SHA-256 in `video_generation_media` and expires when the job ends (no public URL: references are
-  refused). Every input is kept at `generated-videos/<id>/inputs/<n>`, so "Make again" restores the files. A 2.5
+  refused); the poller deletes a row 15 days after it expired, past any final of its draft. A references request may
+  name its `task` (`reference`, `edit`, `extend`), sent as Ark's `omni_reference_task_type` on Seedance 2.5 only: an
+  edit goes with ratio `adaptive` and duration `-1`, an extend with ratio `adaptive`, and other values are refused.
+  Every input is kept at `generated-videos/<id>/inputs/<n>`, so "Make again" restores the files. A 2.5
   draft (480p, `draft: true`) is made final within 14 days by `POST …/{id}/final`, which sends Ark the draft's
   task id (`draft_task`) on the draft's key; `POST …/{id}/cancel` deletes a task while Ark still queues it. The
   seed asked is kept in `params`, beside the `seed` column Ark answers. The Studio's "Make a video" form reads the

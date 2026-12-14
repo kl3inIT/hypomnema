@@ -39,6 +39,7 @@ const seedance25: VideoModelCapabilities = {
   references: { images: 30, videos: 10, audios: 10, longest_seconds: 30, audio_alone: true },
   draft: true,
   final_resolutions: ["1080p", "4k"],
+  tasks: ["reference", "edit", "extend"],
   prices: [
     { resolution: "480p", usd_per_million_tokens: 10 },
     { resolution: "720p", usd_per_million_tokens: 10 },
@@ -533,6 +534,64 @@ test("references the model does not take are refused with the reason", async () 
   expect(await screen.findByText("This model takes at most 1 reference images.")).toBeVisible()
   await user.click(screen.getByRole("button", { name: "Remove b.png" }))
   await vi.waitFor(() => expect(generate()).toBeEnabled())
+})
+
+test("an edit sends Ark's adaptive ratio and length, an extend its adaptive ratio and the length asked", async () => {
+  const user = userEvent.setup()
+  const posted = serve(link("doubao-seedance-2-5-260628"))
+  const onMade = open()
+  vi.stubGlobal("createImageBitmap", bitmap(640, 640))
+  clipsOf(6)
+
+  await user.type(await screen.findByRole("textbox", { name: "Prompt" }), "Replace the cat in video 1")
+  await user.click(choice("References"))
+  await user.click(choice("Edit a video"))
+  const a = new File([new Uint8Array([1])], "a.png", { type: "image/png" })
+  await user.upload(screen.getByLabelText("Reference files"), a)
+  expect(
+    await screen.findByText("An edit takes the reference video it changes; add one."),
+  ).toBeVisible()
+  expect(generate()).toBeDisabled()
+
+  const clip = new File([new Uint8Array([4])], "clip.mp4", { type: "video/mp4" })
+  await user.upload(screen.getByLabelText("Reference files"), clip)
+  expect(screen.queryByRole("button", { name: "16:9" })).toBeNull()
+  expect(screen.getByRole("switch", { name: "Auto length" })).toHaveAttribute("aria-disabled", "true")
+  expect(screen.getByText("As long as the video it edits.")).toBeVisible()
+  await vi.waitFor(() => expect(generate()).toBeEnabled())
+  await user.click(generate())
+
+  await vi.waitFor(() => expect(onMade).toHaveBeenCalledOnce())
+  expect(posted[0]).toMatchObject({ mode: "references", task: "edit", ratio: "adaptive", duration: -1 })
+
+  await user.click(choice("Extend a video"))
+  await user.click(screen.getByRole("switch", { name: "Auto length" }))
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Seconds" }), { target: { value: "8" } })
+  await vi.waitFor(() => expect(generate()).toBeEnabled())
+  await user.click(generate())
+
+  await vi.waitFor(() => expect(posted).toHaveLength(2))
+  expect(posted[1]).toMatchObject({ task: "extend", ratio: "adaptive", duration: 8 })
+})
+
+test("a model told no task shows no Task and sends none", async () => {
+  const user = userEvent.setup()
+  const posted = serve(link("doubao-seedance-2-0-260128", { name: "Seedance 2.0", tasks: [] }))
+  const onMade = open()
+  vi.stubGlobal("createImageBitmap", bitmap(640, 640))
+  clipsOf(6)
+
+  await user.type(await screen.findByRole("textbox", { name: "Prompt" }), "A dance")
+  await user.click(choice("References"))
+  expect(screen.queryByRole("button", { name: "Edit a video" })).toBeNull()
+  const clip = new File([new Uint8Array([4])], "clip.mp4", { type: "video/mp4" })
+  await user.upload(screen.getByLabelText("Reference files"), clip)
+  await vi.waitFor(() => expect(generate()).toBeEnabled())
+  await user.click(generate())
+
+  await vi.waitFor(() => expect(onMade).toHaveBeenCalledOnce())
+  expect(posted[0]).not.toHaveProperty("task")
+  expect(posted[0]).toMatchObject({ ratio: "16:9" })
 })
 
 test("Auto length lets the model choose and is estimated at its longest", async () => {

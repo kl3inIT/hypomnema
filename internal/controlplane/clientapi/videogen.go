@@ -109,6 +109,10 @@ func (s *Server) GenerateVideo(ctx context.Context, req openapi.GenerateVideoReq
 		in.Ratio = string(*b.Ratio)
 	}
 
+	if b.Task != nil {
+		in.Task = string(*b.Task)
+	}
+
 	for _, f := range val(b.Inputs) {
 		in.Inputs = append(in.Inputs, videogen.Input{
 			Role: string(f.Role), MIME: mediaType(f.MimeType, f.Data), Data: f.Data, Seconds: val(f.Seconds),
@@ -279,6 +283,10 @@ func (s *Server) videoGenerationOf(ctx context.Context, j videogen.Job) openapi.
 
 	if j.Params.Duration != 0 {
 		out.Duration = ptr(j.Params.Duration)
+	}
+
+	if j.Params.Task != "" {
+		out.Task = ptr(openapi.VideoReferenceTask(j.Params.Task))
 	}
 
 	out.RequestedSeed = j.Params.Seed
@@ -488,6 +496,7 @@ func videoCapabilities(c videogen.Capabilities) openapi.VideoModelCapabilities {
 		Ratios:      make([]openapi.VideoRatio, 0, len(c.Ratios)), Prices: []openapi.VideoPrice{},
 		FrameRatios: make([]openapi.VideoRatio, 0, len(c.FrameRatios)),
 		Modes:       make([]openapi.VideoMode, 0, len(c.Modes)), FinalResolutions: []openapi.VideoResolution{},
+		Tasks: make([]openapi.VideoReferenceTask, 0, len(c.Tasks)),
 		References: openapi.VideoReferenceLimits{
 			Images: c.References.Images, Videos: c.References.Videos, Audios: c.References.Audios,
 			LongestSeconds: c.References.LongestSeconds, AudioAlone: c.References.AudioAlone,
@@ -522,6 +531,10 @@ func videoCapabilities(c videogen.Capabilities) openapi.VideoModelCapabilities {
 
 	for _, r := range c.FrameRatios {
 		out.FrameRatios = append(out.FrameRatios, openapi.VideoRatio(r))
+	}
+
+	for _, t := range c.Tasks {
+		out.Tasks = append(out.Tasks, openapi.VideoReferenceTask(t))
 	}
 
 	return out

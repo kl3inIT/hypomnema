@@ -131,5 +131,5 @@ func TestTheSweepDeletesOldReferenceAddresses(t *testing.T) {
 
 	w.clock.add(4 * 24 * time.Hour)
 	w.svc.Sweep(t.Context())
-	assert.Equal(t, 0, rows(), "the second job's addresses expired 48 hours after they were made, and the first's long ago")
+	assert.Equal(t, 0, rows(), "the second job's addresses expired 48 h after they were made, the first's long ago")
 }

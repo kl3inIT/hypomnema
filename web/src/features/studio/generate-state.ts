@@ -6,6 +6,7 @@ import type {
   VideoModelCapabilities,
   VideoProviderLink,
   VideoRatio,
+  VideoReferenceTask,
   VideoResolution,
 } from "@/api/generated/types.gen"
 
@@ -28,7 +29,11 @@ export type VideoForm = {
   audio: boolean
   // draft: a 480p draft first, made final from the result.
   draft: boolean
+  // task: what the references do (Ark's omni_reference_task_type); auto lets Seedance tell it from the prompt.
+  task: FormTask
 }
+
+export type FormTask = "auto" | VideoReferenceTask
 
 // An Input is a file chosen for the video, with what the form read of it: an image's size, a clip's seconds.
 export type Input = {
@@ -62,6 +67,50 @@ export const modeHints: Record<VideoMode, string> = {
     "Seedance takes the look, motion or sound of these files. Name them in the prompt by kind and order: image 1, image 2, video 1, sound 1.",
 }
 
+export const taskNames: Record<FormTask, string> = {
+  auto: "Auto",
+  reference: "New video",
+  edit: "Edit a video",
+  extend: "Extend a video",
+}
+
+export const taskHints: Record<FormTask, string> = {
+  auto: "Seedance tells from the prompt whether it makes a new video, edits a video or extends one.",
+  reference: "A new video that follows the references.",
+  edit: "Changes a reference video: it keeps that video's ratio and length.",
+  extend: "Continues a reference video forward or backward: it keeps that video's ratio.",
+}
+
+// taskOf is the task the form sends: none in another mode or on a model that is told none.
+export const taskOf = (form: VideoForm, c: VideoModelCapabilities): VideoReferenceTask | undefined =>
+  form.mode === "references" && form.task !== "auto" && c.tasks.includes(form.task)
+    ? form.task
+    : undefined
+
+// keepsRatio says the video keeps its source's ratio, which Seedance 2.5 takes only as adaptive: an edit or an extend
+// of a reference video (Ark's create-task reference, omni_reference_task_type).
+const keepsRatio = (form: VideoForm, c: VideoModelCapabilities) => {
+  const task = taskOf(form, c)
+
+  return task === "edit" || task === "extend"
+}
+
+// keepsLength says the video keeps its source's length, which Seedance 2.5 takes only as duration -1: an edit.
+export const keepsLength = (form: VideoForm, c: VideoModelCapabilities) => taskOf(form, c) === "edit"
+
+// ratiosOf are the ratios the form offers: those the model keeps a frame's or a source video's at, else every one.
+export const ratiosOf = (form: VideoForm, c: VideoModelCapabilities): VideoRatio[] =>
+  keepsRatio(form, c) ? ["adaptive"] : framed(form.mode) ? c.frame_ratios : c.ratios
+
+// withTask sets the task: an edit or an extend keeps its source's ratio, and an edit its length, as Ark asks
+// (ComfyUI comfy_api_nodes/nodes_bytedance.py _seedance2_build_request does the same).
+export function withTask(form: VideoForm, task: FormTask): VideoForm {
+  if (task === "edit") return { ...form, task, ratio: "adaptive", auto: true }
+  if (task === "extend") return { ...form, task, ratio: "adaptive" }
+
+  return { ...form, task }
+}
+
 export const framed = (mode: VideoMode) => mode === "first_frame" || mode === "first_last_frame"
 
 // Ark's types and sizes (its create-task reference: images under 30 MB, videos 200 MB, sounds 15 MB; the control
@@ -81,6 +130,9 @@ const imageRatio = { min: 0.4, max: 2.5 }
 
 // The shortest reference clip Ark takes, on every model.
 export const shortestClip = 2
+
+// The shortest video Seedance 2.5 edits.
+const shortestEdit = 4
 
 // Above this length, or at 4k, a video takes a long while and costs much, so the form says so.
 export const longVideoSeconds = 15
@@ -118,6 +170,7 @@ export function defaults(link: VideoProviderLink): VideoForm {
     seed: "",
     audio: c.audio,
     draft: false,
+    task: "auto",
   }
 }
 
@@ -156,6 +209,7 @@ export function again(g: VideoGeneration, link: VideoProviderLink): VideoForm {
     seed: g.requested_seed === undefined ? "" : String(g.requested_seed),
     audio: g.audio ?? base.audio,
     draft: g.draft,
+    task: g.task ?? "auto",
   }
 }
 
@@ -175,6 +229,7 @@ export type Field =
   | "seed"
   | "audio"
   | "draft"
+  | "task"
   | "inputs"
 
 // A Refusal is an input the model does not take, with the reason (row 2): the form says it and does not send, rather
@@ -226,9 +281,17 @@ export function refusals(
       "ratio",
       `${c.name} keeps the first frame's ratio; choose ${list(c.frame_ratios.map(ratioName))}, not ${form.ratio}.`,
     )
+  } else if (keepsRatio(form, c) && form.ratio !== "adaptive") {
+    refuse("ratio", `An ${form.task} keeps its video's ratio; choose Adaptive.`)
   }
 
-  if (form.auto) {
+  if (form.mode === "references" && form.task !== "auto" && !c.tasks.includes(form.task)) {
+    refuse("task", `${c.name} is told no task; choose Auto and say it in the prompt.`)
+  }
+
+  if (keepsLength(form, c) && !form.auto) {
+    refuse("duration", "An edit keeps its video's length; turn Auto length on.")
+  } else if (form.auto) {
     if (!c.auto_duration) refuse("duration", `${c.name} does not choose its length.`)
   } else {
     const seconds = wholeNumber(form.duration)
@@ -257,7 +320,7 @@ export function refusals(
     refuse("draft", "Only Seedance 2.5 makes a draft, and only at 480p.")
   }
 
-  const why = inputsRefusal(form.mode, c, shown(form.mode, inputs))
+  const why = inputsRefusal(form.mode, c, shown(form.mode, inputs), taskOf(form, c))
   if (why) refuse("inputs", why)
 
   return out
@@ -269,6 +332,7 @@ function inputsRefusal(
   mode: VideoMode,
   c: VideoModelCapabilities,
   items: readonly Input[],
+  task?: VideoReferenceTask,
 ): string | undefined {
   for (const i of items) {
     const kind = kindOf(i.role)
@@ -308,6 +372,9 @@ function inputsRefusal(
   ]
 
   if (images + videos + audios === 0) return "Add at least one reference file."
+  if ((task === "edit" || task === "extend") && videos === 0) {
+    return `An ${task} takes the reference video it changes; add one.`
+  }
   if (images > r.images) return `This model takes at most ${r.images} reference images.`
   if (videos > r.videos) return `This model takes at most ${r.videos} reference videos.`
   if (audios > r.audios) return `This model takes at most ${r.audios} reference sounds.`
@@ -323,6 +390,9 @@ function inputsRefusal(
   for (const i of clips) {
     if (i.seconds == null) continue
     if (i.seconds < shortestClip) return `${i.file.name} is shorter than ${shortestClip} s.`
+    if (task === "edit" && i.role === "reference_video" && i.seconds < shortestEdit) {
+      return `${i.file.name} is shorter than ${shortestEdit} s, the shortest video Seedance edits.`
+    }
     if (i.seconds > r.longest_seconds)
       return `${i.file.name} is longer than ${r.longest_seconds} s.`
   }
@@ -451,21 +521,24 @@ export const tokenCount = (tokens: number) => tokens.toLocaleString("en")
 
 // request is the body of POST /video/generations: only what the model takes, which refusals checked first, and only
 // the files of the mode, each base64 with its role and a clip's seconds. A frame mode sends the ratio the form holds,
-// which withMode made one the model takes with a frame.
+// which withMode made one the model takes with a frame; an edit or an extend says so, with the adaptive ratio and an
+// edit's duration -1 that Ark takes for it, whatever the form held.
 export function request(
   form: VideoForm,
   c: VideoModelCapabilities,
   files: { role: VideoInputRole; mime: string; base64: string; seconds?: number | null }[] = [],
 ): VideoGenerationRequest {
   const seed = wholeNumber(form.seed)
+  const task = taskOf(form, c)
 
   return {
     prompt: form.prompt.trim(),
     provider: form.provider,
     ...(form.mode === "text" ? {} : { mode: form.mode }),
     resolution: form.draft ? "480p" : form.resolution,
-    ratio: form.ratio,
-    duration: form.auto ? -1 : Number(form.duration),
+    ...(task ? { task } : {}),
+    ratio: keepsRatio(form, c) ? "adaptive" : form.ratio,
+    duration: form.auto || keepsLength(form, c) ? -1 : Number(form.duration),
     ...(c.audio ? { audio: form.audio } : {}),
     ...(seed === undefined ? {} : { seed }),
     ...(form.draft ? { draft: true } : {}),
