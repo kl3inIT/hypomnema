@@ -213,6 +213,16 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			*tried = append(*tried, name+": skipped, rate limit kept moving")
 			continue
 		}
+		// A new entry that is not resting should be used by only one Task at a time, to prevent all waiting Tasks from
+		// rushing to it at once (issue #1424, litellm's half-open breaker). Check if there's already an active dispatch
+		// for this model.
+		if !backup.gateway {
+			dispatch, err := q.ActiveDispatchOfTask(ctx, task.ID)
+			if err == nil && dispatch.Model.Valid && dispatch.Model.String == backup.model {
+				*tried = append(*tried, name+": skipped, another Task is already using this model")
+				continue
+			}
+		}
 		backup.stored = current.stored
 		// The Task moved off a failed entry keeps saying so when the next entry rests and a later one runs.
 		backup.handoffFrom, backup.handoffReason = current.handoffFrom, current.handoffReason
