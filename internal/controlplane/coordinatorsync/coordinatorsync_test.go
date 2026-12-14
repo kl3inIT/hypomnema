@@ -5,11 +5,13 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +91,18 @@ func fakePiRunner(
 	}
 
 	return runner, &calls
+}
+
+func nextPatchVersion(t *testing.T, base string, delta int) string {
+	t.Helper()
+
+	parts := strings.Split(base, ".")
+	require.Len(t, parts, 3, "expected major.minor.patch version, got %q", base)
+
+	patch, err := strconv.Atoi(parts[2])
+	require.NoError(t, err, "parsing patch component of %q", base)
+
+	return fmt.Sprintf("%s.%s.%d", parts[0], parts[1], patch+delta)
 }
 
 func requireSymlinkSupport(t *testing.T) {
@@ -241,68 +255,71 @@ func TestSyncPiInstallsPinnedAndRemoteAndKeepsPrevious(t *testing.T) {
 	assert.Len(t, *calls, before)
 
 	// Upgrade to a newer remote version with verified SHA-512.
-	tarball := []byte("fake pi 1.9.0 tarball bytes")
+	next1 := nextPatchVersion(t, pin, 1)
+	next2 := nextPatchVersion(t, pin, 2)
+
+	tarball := []byte("fake pi " + next1 + " tarball bytes")
 	sum := sha512.Sum512(tarball)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(tarball)
 	}))
 	t.Cleanup(srv.Close)
 
-	runner2, _ := fakePiRunner(t, "1.9.0", "")
+	runner2, _ := fakePiRunner(t, next1, "")
 	o.Run = runner2
 	o.HTTP = srv.Client()
 
 	resUp, err := coordinatorsync.SyncPi(t.Context(), o, agentclis.HostTarget{
 		On:      true,
-		Version: "1.9.0",
-		URL:     srv.URL + "/pi-1.9.0.tgz",
+		Version: next1,
+		URL:     srv.URL + "/pi-" + next1 + ".tgz",
 		SHA512:  hex.EncodeToString(sum[:]),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "1.9.0", resUp.Installed)
-	assert.Equal(t, "1.9.0", resUp.Passed)
+	assert.Equal(t, next1, resUp.Installed)
+	assert.Equal(t, next1, resUp.Passed)
 	assert.True(t, resUp.Changed)
 	assert.Equal(t, pin, resUp.State.Previous)
 
-	// Both current (1.9.0) and previous (pin) exist on disk so running chats continue unaffected.
-	assert.DirExists(t, filepath.Join(o.CoordinatorHome, "pi", "versions", "1.9.0"))
+	// Both current (next1) and previous (pin) exist on disk so running chats continue unaffected.
+	assert.DirExists(t, filepath.Join(o.CoordinatorHome, "pi", "versions", next1))
 	assert.DirExists(t, filepath.Join(o.CoordinatorHome, "pi", "versions", pin))
 
-	// Upgrade again to 1.9.1: previous becomes 1.9.0, and the oldest (pin) is pruned.
-	tarball2 := []byte("fake pi 1.9.1 tarball bytes")
+	// Upgrade again to next2: previous becomes next1, and the oldest (pin) is pruned.
+	tarball2 := []byte("fake pi " + next2 + " tarball bytes")
 	sum2 := sha512.Sum512(tarball2)
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(tarball2)
 	}))
 	t.Cleanup(srv2.Close)
 
-	runner3, _ := fakePiRunner(t, "1.9.1", "")
+	runner3, _ := fakePiRunner(t, next2, "")
 	o.Run = runner3
 	o.HTTP = srv2.Client()
 
 	resUp2, err := coordinatorsync.SyncPi(t.Context(), o, agentclis.HostTarget{
 		On:      true,
-		Version: "1.9.1",
-		URL:     srv2.URL + "/pi-1.9.1.tgz",
+		Version: next2,
+		URL:     srv2.URL + "/pi-" + next2 + ".tgz",
 		SHA512:  hex.EncodeToString(sum2[:]),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "1.9.1", resUp2.Installed)
-	assert.Equal(t, "1.9.0", resUp2.State.Previous)
+	assert.Equal(t, next2, resUp2.Installed)
+	assert.Equal(t, next1, resUp2.State.Previous)
 	assert.NoDirExists(t, filepath.Join(o.CoordinatorHome, "pi", "versions", pin))
 
-	// Fixing version back to 1.9.0 (already on disk) switches current without re-downloading.
-	runner4, _ := fakePiRunner(t, "1.9.0", "")
+	// Fixing version back to next1 (already on disk) switches current without re-downloading.
+	runner4, _ := fakePiRunner(t, next1, "")
 	o.Run = runner4
 
 	resFix, err := coordinatorsync.SyncPi(t.Context(), o, agentclis.HostTarget{
 		On:      true,
-		Version: "1.9.0",
+		Version: next1,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "1.9.0", resFix.Installed)
+	assert.Equal(t, next1, resFix.Installed)
 	assert.True(t, resFix.Changed)
-	assert.Equal(t, "1.9.0", coordinatorsync.InstalledPiVersion(o.CoordinatorHome))
+	assert.Equal(t, next1, coordinatorsync.InstalledPiVersion(o.CoordinatorHome))
 }
 
 // Scenario: a failed pi install (bad SHA-512, failing npm ci, wrong --version) removes staging, keeps current on
@@ -330,10 +347,13 @@ func TestSyncPiFailureKeepsOldVersionAndRespectsBackoff(t *testing.T) {
 	t.Cleanup(srv.Close)
 	o.HTTP = srv.Client()
 
+	targetVer := nextPatchVersion(t, pin, 1)
+	wrongVer := nextPatchVersion(t, pin, 2)
+
 	badTarget := agentclis.HostTarget{
 		On:      true,
-		Version: "2.0.0",
-		URL:     srv.URL + "/pi-2.0.0.tgz",
+		Version: targetVer,
+		URL:     srv.URL + "/pi-" + targetVer + ".tgz",
 		SHA512:  strings.Repeat("0", 128),
 	}
 
@@ -362,12 +382,12 @@ func TestSyncPiFailureKeepsOldVersionAndRespectsBackoff(t *testing.T) {
 	sum := sha512.Sum512(tarball)
 	goodHashTarget := agentclis.HostTarget{
 		On:      true,
-		Version: "2.0.0",
-		URL:     srv.URL + "/pi-2.0.0.tgz",
+		Version: targetVer,
+		URL:     srv.URL + "/pi-" + targetVer + ".tgz",
 		SHA512:  hex.EncodeToString(sum[:]),
 	}
 
-	failRunner, _ := fakePiRunner(t, "2.0.0", "npm ci")
+	failRunner, _ := fakePiRunner(t, targetVer, "npm ci")
 	o.Run = failRunner
 
 	res2, err := coordinatorsync.SyncPi(t.Context(), o, goodHashTarget)
@@ -377,7 +397,7 @@ func TestSyncPiFailureKeepsOldVersionAndRespectsBackoff(t *testing.T) {
 
 	// 3. After 2h backoff, try 3 fails on wrong --version output.
 	now = now.Add(2*time.Hour + time.Minute)
-	wrongVerRunner, _ := fakePiRunner(t, "1.5.0", "")
+	wrongVerRunner, _ := fakePiRunner(t, wrongVer, "")
 	o.Run = wrongVerRunner
 
 	res3, err := coordinatorsync.SyncPi(t.Context(), o, goodHashTarget)
@@ -388,7 +408,7 @@ func TestSyncPiFailureKeepsOldVersionAndRespectsBackoff(t *testing.T) {
 
 	// Further calls do nothing even after time passes, until Retry bumps.
 	now = now.Add(24 * time.Hour)
-	okRunner, _ := fakePiRunner(t, "2.0.0", "")
+	okRunner, _ := fakePiRunner(t, targetVer, "")
 	o.Run = okRunner
 
 	resHeld, err := coordinatorsync.SyncPi(t.Context(), o, goodHashTarget)
@@ -400,7 +420,7 @@ func TestSyncPiFailureKeepsOldVersionAndRespectsBackoff(t *testing.T) {
 	goodHashTarget.Retry = 1
 	resRetry, err := coordinatorsync.SyncPi(t.Context(), o, goodHashTarget)
 	require.NoError(t, err)
-	assert.Equal(t, "2.0.0", resRetry.Installed)
+	assert.Equal(t, targetVer, resRetry.Installed)
 	assert.Equal(t, 0, resRetry.State.Tries)
 	assert.Empty(t, resRetry.State.Error)
 }
