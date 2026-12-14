@@ -268,3 +268,27 @@ func TestTheTaskWhoseBranchIsContinuedWaits(t *testing.T) {
 	require.ErrorContains(t, err, "hyp/"+done)
 	require.ErrorIs(t, w.s.ReopenTask(ctx, failed, false), ErrConflict)
 }
+
+// Scenario (issue #2663): a review of a stacked pull request carries the request's target as its PRBase, so it needs a
+// node that supports Task branches, as its author's Task did; a node without support is never offered it.
+func TestAStackedPullRequestReviewWaitsForANodeWithTaskBranches(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	run, err := w.runOn("kl3inIT/hypomnema", "")
+	require.NoError(t, err)
+	w.run = run
+
+	review := NewTask{Ref: "review", Spec: "review", reviewBase: "hyp/parent"}
+	task := w.tasks(review)[0]
+	require.Equal(t, "hyp/parent", task.PRBase)
+
+	assert.Empty(t, w.schedule().Created, "the only node reports no Task branch support")
+	assert.Equal(t, ReasonNoNode, w.task(task.ID).WaitingReason)
+
+	capable := w.addNode("node_capable", 4, "claude")
+	w.branchHello(capable.ID, true)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, map[string]string{"review": capable.ID}, w.placed(created))
+}
