@@ -60,7 +60,7 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	}
 	chain = slices.DeleteFunc(chain, func(entry profilestore.RoleEntry) bool {
 		return task.Profile == "reviewer" && task.AuthorVendor != "" &&
-			profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor ||
+			profilestore.EntryVendor(entry) == task.AuthorVendor ||
 			task.Runtime.Valid && entry.Runtime != task.Runtime.String ||
 			task.ReadOnly == 1 && !readOnlyRuntime(entry.Runtime)
 	})

@@ -1036,7 +1036,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 	}
 	for index := range r.chainIndex {
 		name := entryName(r.chain[index])
-		if vendor := profilestore.ModelVendor(r.chain[index].Runtime, r.chain[index].Model); vendor != "" && refused[vendor] {
+		if vendor := profilestore.EntryVendor(r.chain[index]); vendor != "" && refused[vendor] {
 			*tried = append(*tried, name+": skipped, its vendor refused this Task")
 			continue
 		}
