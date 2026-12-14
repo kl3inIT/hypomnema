@@ -10,6 +10,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 type fakeBreakerClock struct {
@@ -243,7 +248,10 @@ func TestModelBreakerCircuitOpenTakesPrecedenceOverNotServed(t *testing.T) {
 	cooling.addCircuitOpen(25 * time.Second)
 	cooling.add(ErrModelNotServed)
 
-	s := &Server{}
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	s := NewServer(New(db, platform.SystemClock{}, platform.NewID, nil, nil), nil, Config{})
 	record := Usage{Model: "gpt"}
 	resp := s.coolingResponse(t.Context(), "/v1/chat/completions", cooling, &record, 0)
 	require.NotNil(t, resp)

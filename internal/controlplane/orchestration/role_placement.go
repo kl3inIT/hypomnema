@@ -23,7 +23,7 @@ func (p *placement) roleCoolingUntil(r resolved) int64 {
 
 func (p *placement) accountsCoolingUntil(r resolved) int64 {
 	if r.gateway {
-		return p.gatewayCoolingUntil(r)
+		return max(p.gatewayCoolingUntil(r), p.gatewayLoginRequiredUntil(r))
 	}
 	accounts, _ := accountsOf(r.runtime)
 	var earliest int64
@@ -40,6 +40,29 @@ func (p *placement) accountsCoolingUntil(r resolved) int64 {
 		}
 	}
 	return earliest
+}
+
+// gatewayLoginRequiredUntil is until when a subscription model the gateway serves rests because every active account
+// of its runtime waits for the owner to sign in again, which the gateway refuses to serve with (subscription.Token,
+// issue #2724): the rest placement gives such an account, 0 when one account may serve.
+func (p *placement) gatewayLoginRequiredUntil(r resolved) int64 {
+	if r.accounts == "" {
+		return 0
+	}
+	var until int64
+	for _, a := range p.accounts {
+		if a.Runtime != r.accounts || AccountStatus(a.Status) != AccountActive || runsOnNode(a) {
+			continue
+		}
+		if !p.loginRequired[a.ID] {
+			return 0
+		}
+		rest := p.cooling[[2]string{a.Runtime, a.ID}]
+		if until == 0 || rest < until {
+			until = rest
+		}
+	}
+	return until
 }
 
 // full reports whether a worker of the runtime, one that signs in itself, finds no account only because each one it
