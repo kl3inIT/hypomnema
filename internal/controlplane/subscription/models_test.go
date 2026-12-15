@@ -20,9 +20,9 @@ func TestACodexAccountSaysWhichModelsItIsServed(t *testing.T) {
 
 	chatgpt := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/backend-api/codex/models", r.URL.Path)
-		// The version of Codex's latest release, rust-v0.169.1, as its CLI names its own (issue #795).
-		assert.Equal(t, "0.169.1", r.URL.Query().Get("client_version"))
-		assert.Equal(t, "0.169.1", r.Header.Get("Version"))
+		// The version of Codex's latest release, rust-v0.177.4, as its CLI names its own (issue #2772).
+		assert.Equal(t, "0.177.4", r.URL.Query().Get("client_version"))
+		assert.Equal(t, "0.177.4", r.Header.Get("Version"))
 		assert.Equal(t, "codex_cli_rs", r.Header.Get("Originator"))
 		assert.NotEmpty(t, r.Header.Get("Authorization"))
 		assert.Equal(t, a.ExternalID, r.Header.Get("Chatgpt-Account-Id"))

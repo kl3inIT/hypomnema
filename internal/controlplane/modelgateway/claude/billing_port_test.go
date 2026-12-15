@@ -155,7 +155,7 @@ func TestDeviceProfileIsLearnedFromAConfirmedClientAndPlatformPinned(t *testing.
 	resetDeviceProfilesForTest()
 
 	incoming := http.Header{
-		"User-Agent":                  {"claude-cli/2.1.330 (external, sdk-cli)"},
+		"User-Agent":                  {"claude-cli/2.1.350 (external, sdk-cli)"},
 		"X-Stainless-Package-Version": {"0.130.0"},
 		"X-Stainless-Runtime-Version": {"v26.13.0"},
 		"X-Stainless-Os":              {"Linux"},
@@ -166,12 +166,12 @@ func TestDeviceProfileIsLearnedFromAConfirmedClientAndPlatformPinned(t *testing.
 	LearnDeviceProfile(scope, incoming)
 
 	profile := ResolveDeviceProfile(scope)
-	if profile.UserAgent != "claude-cli/2.1.330 (external, sdk-cli)" {
+	if profile.UserAgent != "claude-cli/2.1.350 (external, sdk-cli)" {
 		t.Fatalf("User-Agent = %q, want the learned one", profile.UserAgent)
 	}
 
-	if profile.Version() != "2.1.330" {
-		t.Fatalf("Version() = %q, want 2.1.330", profile.Version())
+	if profile.Version() != "2.1.350" {
+		t.Fatalf("Version() = %q, want 2.1.350", profile.Version())
 	}
 
 	if profile.OS != defaultOS || profile.Arch != defaultArch {
@@ -199,7 +199,7 @@ func TestBillingVersionFollowsDeviceProfile(t *testing.T) {
 	resetDeviceProfilesForTest()
 
 	LearnDeviceProfile(deviceProfileScope("account-1", "cli"), http.Header{
-		"User-Agent":                  {"claude-cli/2.1.330 (external, cli)"},
+		"User-Agent":                  {"claude-cli/2.1.350 (external, cli)"},
 		"X-Stainless-Package-Version": {"0.130.0"},
 		"X-Stainless-Runtime-Version": {"v26.13.0"},
 	})
@@ -210,7 +210,7 @@ func TestBillingVersionFollowsDeviceProfile(t *testing.T) {
 	}
 
 	plan := PlanBilling("account-1", "session-2", body, true, "cli", nil, false)
-	if !strings.Contains(plan.Text, "cc_version=2.1.330.") {
+	if !strings.Contains(plan.Text, "cc_version=2.1.350.") {
 		t.Fatalf("billing = %q, want cc_version from the device profile", plan.Text)
 	}
 }

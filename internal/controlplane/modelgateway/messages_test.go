@@ -53,7 +53,7 @@ func (g chatGateway) send(t *testing.T, path, body string, headers ...string) (i
 func claudeCodeHeaders(key string) []string {
 	return []string{
 		"X-Api-Key", key,
-		"User-Agent", "claude-cli/2.1.321 (external, cli)",
+		"User-Agent", "claude-cli/2.1.347 (external, cli)",
 		"X-App", "cli",
 		"Anthropic-Version", "2023-06-01",
 		"Anthropic-Beta", "claude-code-20250219,interleaved-thinking-2025-05-14",
@@ -90,7 +90,7 @@ func TestClaudeCodeIsServedFromTheClaudeSubscription(t *testing.T) {
 	sentHeaders, sent := got.last(t)
 	assert.Equal(t, "Bearer access-0", sentHeaders.Get("Authorization"))
 	assert.Empty(t, sentHeaders.Get("X-Api-Key"), "the gateway key never reaches Anthropic")
-	assert.Equal(t, "claude-cli/2.1.321 (external, cli)", sentHeaders.Get("User-Agent"))
+	assert.Equal(t, "claude-cli/2.1.347 (external, cli)", sentHeaders.Get("User-Agent"))
 	assert.Equal(t, "js", sentHeaders.Get("X-Stainless-Lang"))
 	assert.NotEmpty(t, sentHeaders.Get("X-Claude-Code-Session-Id"))
 	for _, beta := range []string{

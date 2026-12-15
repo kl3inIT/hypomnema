@@ -16,9 +16,10 @@ import (
 // renamed with a suffix and Claude Code's own tools added as unavailable decoys.
 
 const (
-	// CLIVersion is the Claude Code version the gateway presents (9router-go's
-	// default; the backend may refuse one too old).
-	CLIVersion = "2.1.321"
+	// CLIVersion is the Claude Code version the gateway presents, Claude Code's
+	// latest release (@anthropic-ai/claude-code 2.1.347 on npm, issue #2772); the
+	// backend may refuse one too old. The User-Agent names it (device.go).
+	CLIVersion = "2.1.347"
 	// toolSuffix is added to a client tool's name so the tool list reads as
 	// Claude Code's, whose tools end in it.
 	toolSuffix = "_ide"

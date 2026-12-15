@@ -213,9 +213,9 @@ const (
 // not list. models.dev gives the API's larger window (1,050,000 for
 // gpt-6.1-sol), past which the subscription's backend refuses a request.
 // From Codex (Apache License 2.0, https://github.com/openai/codex,
-// rust-v0.169.1): codex-rs/models-manager/models.json context_window
-// (gpt-6.2-sol :36, gpt-6.1-sol :551, gpt-6.1-terra :727,
-// gpt-daybreak-red-latest :1777; every other model it lists is codexWindow),
+// rust-v0.177.4): codex-rs/models-manager/models.json context_window
+// (gpt-6.2-sol :214, gpt-6.1-sol :729, gpt-6.1-terra :905,
+// gpt-daybreak-red-latest :1955; every other model it lists is codexWindow),
 // and codex-rs/models-manager/src/model_info.rs:129.
 var codexWindows = map[string]int64{
 	"gpt-6.2-sol": 500000, "gpt-6.1-sol": 500000, "gpt-6.1-terra": 500000, "gpt-daybreak-red-latest": 372000,

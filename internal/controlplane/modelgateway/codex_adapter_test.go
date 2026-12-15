@@ -520,8 +520,12 @@ func TestAChatIsServedFromTheCodexSubscription(t *testing.T) {
 	assert.Equal(t, "Bearer access-0", sentHeaders.Get("Authorization"))
 	assert.Equal(t, "chatgpt-account", sentHeaders.Get("Chatgpt-Account-Id"))
 	assert.Equal(t, "codex_cli_rs", sentHeaders.Get("Originator"))
-	assert.Equal(t, "codex_cli_rs/0.169.1", sentHeaders.Get("User-Agent"), "Codex's latest release (issue #795)")
-	assert.Equal(t, "0.169.1", sentHeaders.Get("Version"))
+	assert.Equal(t, "codex_cli_rs/0.177.4", sentHeaders.Get("User-Agent"), "Codex's latest release (issue #2772)")
+	assert.Equal(t, "0.177.4", sentHeaders.Get("Version"))
+	// Codex rust-v0.177.4's default stream exclusions (codex-rs/core/src/client.rs:3065-3103).
+	assert.Equal(t, "tools,usage.attribution", sentHeaders.Get("X-Codex-Exclude"))
+	assert.Equal(t, "delta.sequence_number,reasoning.added.encrypted_content",
+		sentHeaders.Get("X-Codex-Exclude-Stream-Fields"))
 	assert.Equal(t, "true", sentHeaders.Get("X-Openai-Internal-Codex-Responses-Lite"))
 	assert.Empty(t, sentHeaders.Get("X-Client-Header"))
 

@@ -46,18 +46,19 @@ func TestTheUserAgentFollowsTheUpdateManifest(t *testing.T) {
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	identity := cloudcode.NewIdentity(manifest.URL, func() time.Time { return now })
 
-	const builtIn = "antigravity/hub/2.29.0 (aidev_client; os_type=darwin; arch=arm64; cl=1013060670)"
+	// The manifest's release on 2026-12-15 and its IDE's build changelist (issue #2772).
+	const builtIn = "antigravity/hub/2.40.1 (aidev_client; os_type=darwin; arch=arm64; cl=1044234510)"
 
 	assert.Equal(t, builtIn, identity.UserAgent(t.Context()))
 	assert.Equal(t, builtIn, identity.UserAgent(t.Context()))
 	assert.EqualValues(t, 1, reads.Load(), "a manifest that failed is not asked again at once")
 
 	now = now.Add(7 * time.Hour)
-	answer.Store("version: 2.9.9\n")
+	answer.Store("version: 2.40.0\n")
 	assert.Equal(t, builtIn, identity.UserAgent(t.Context()), "an older release is not taken")
 
 	now = now.Add(7 * time.Hour)
-	answer.Store("path: Antigravity.zip\nversion: '2.31.4'\nreleaseDate: x\n")
-	assert.Equal(t, "antigravity/hub/2.31.4 (aidev_client; os_type=darwin; arch=arm64)", identity.UserAgent(t.Context()))
+	answer.Store("path: Antigravity.zip\nversion: '2.41.4'\nreleaseDate: x\n")
+	assert.Equal(t, "antigravity/hub/2.41.4 (aidev_client; os_type=darwin; arch=arm64)", identity.UserAgent(t.Context()))
 	assert.EqualValues(t, 3, reads.Load())
 }

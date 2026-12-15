@@ -89,6 +89,7 @@ func TestChatRouteSendsThePortedClaudeCodeRequest(t *testing.T) {
 	assert.Empty(t, billingTag(t, sentBytes, "cc_prev_req"))
 
 	assert.Equal(t, "main", headers.Get("X-Claude-Code-Request-Class"))
+	assert.Equal(t, "main", headers.Get("X-Claude-1p-Request-Class"), "Claude Code 2.1.347 sends both on a main turn")
 	assert.Equal(t, promptID, headers.Get("X-Claude-Code-Prompt-Id"))
 	assert.Equal(t, "[]", headers.Get("X-Claude-Code-Sandy-Plover"))
 	assert.NotEmpty(t, headers.Get("X-Claude-Code-Session-Id"))
@@ -133,7 +134,7 @@ func TestMessagesPassthroughCompletesFirstPartyFields(t *testing.T) {
 
 	headers := []string{
 		"X-Api-Key", g.key,
-		"User-Agent", "claude-cli/2.1.321 (external, cli)",
+		"User-Agent", "claude-cli/2.1.347 (external, cli)",
 		"X-App", "cli",
 		"Anthropic-Version", "2023-06-01",
 		"Anthropic-Beta", "claude-code-20250219,interleaved-thinking-2025-05-14",
@@ -151,6 +152,7 @@ func TestMessagesPassthroughCompletesFirstPartyFields(t *testing.T) {
 	assert.Regexp(t, `^[0-9a-f-]{36}$`, billingTag(t, sentBytes, "cc_prompt_id"))
 	assert.Equal(t, "human", billingTag(t, sentBytes, "cc_turn_origin"))
 	assert.Equal(t, "main", sentHeaders.Get("X-Claude-Code-Request-Class"))
+	assert.Equal(t, "main", sentHeaders.Get("X-Claude-1p-Request-Class"), "Claude Code 2.1.347 sends both on a main turn")
 	assert.Equal(t, billingTag(t, sentBytes, "cc_prompt_id"), sentHeaders.Get("X-Claude-Code-Prompt-Id"))
 	assert.Contains(t, sent, `"diagnostics"`)
 
@@ -191,6 +193,7 @@ func TestMessagesDisguiseSendsThePortedRequest(t *testing.T) {
 	assert.Regexp(t, `^[0-9a-f]{5}$`, billingTag(t, sentBytes, "cch"))
 	assert.Equal(t, "human", billingTag(t, sentBytes, "cc_turn_origin"))
 	assert.Equal(t, "main", headers.Get("X-Claude-Code-Request-Class"))
+	assert.Equal(t, "main", headers.Get("X-Claude-1p-Request-Class"), "Claude Code 2.1.347 sends both on a main turn")
 	assert.Contains(t, headers.Get("Anthropic-Beta"), "files-api-2025-04-14", "an unknown caller beta is kept")
 	requireBetaOrder(t, headers.Get("Anthropic-Beta"), []string{
 		"claude-code-20250219", "oauth-2025-04-20", "interleaved-thinking-2025-05-14",

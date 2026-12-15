@@ -931,8 +931,10 @@ func (c *Claude) usageWindows(ctx context.Context, token Token) ([]Window, map[s
 	return windows, answer, nil
 }
 
-// claudeLimitsUserAgent is Claude Code's, as 9router-go sends it to this call.
-const claudeLimitsUserAgent = "claude-cli/2.1.280 (external, cli)"
+// claudeLimitsUserAgent is Claude Code's, as 9router-go sends it to this call
+// (internal/handlers/dashboard/usage_claude.go:38, bumped by hand), at Claude
+// Code's latest release, 2.1.347 (modelgateway/claude.CLIVersion; issue #2772).
+const claudeLimitsUserAgent = "claude-cli/2.1.347 (external, cli)"
 
 // claudeWindow names one of Anthropic's windows as it is called here:
 // five_hour, seven_day, and a model's own week as seven_day_<model>.
