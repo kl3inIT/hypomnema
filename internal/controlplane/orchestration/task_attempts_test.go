@@ -58,3 +58,23 @@ func TestABlockingFailureAtTheAttemptCapKeepsItsBlock(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (review of PR #2767): a refusal at the attempt cap of a Task whose chain still has an unrefused vendor
+// does not hand it off, which would start a Dispatch past the cap; it blocks for the owner to reopen.
+func TestARefusalAtTheAttemptCapHandsNothingOff(t *testing.T) {
+	t.Parallel()
+
+	w := roleWorld(t)
+	task := w.tasks(NewTask{Ref: "role", Spec: "make the change"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+
+	_, err := w.db.ExecContext(t.Context(), `UPDATE tasks SET attempts = ? WHERE id = ?`, MaxTaskAttempts-1, task.ID)
+	require.NoError(t, err)
+
+	first := w.dispatchOf(created[0])
+	require.NoError(t, w.finish(w.begin(first.ID),
+		Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
+	assert.Equal(t, "blocked:policy_refusal", w.statuses()["make the change"])
+	assert.Empty(t, w.schedule().Created)
+}
