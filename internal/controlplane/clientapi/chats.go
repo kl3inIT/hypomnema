@@ -538,6 +538,10 @@ func (s *Server) streamChat(ctx context.Context, w http.ResponseWriter, chatID s
 	if s.coordinator != nil {
 		if since, working := s.coordinator.WorkingSince(chatID); working {
 			state.Working = true
+			if s.coordinator.Compacting(chatID) {
+				compacting := true
+				state.Compacting = &compacting
+			}
 			if !since.IsZero() {
 				state.StartedAt = &since
 			}

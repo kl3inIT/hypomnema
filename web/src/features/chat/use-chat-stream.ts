@@ -113,7 +113,12 @@ export function useChatStream(chatId: string) {
         case "state": {
           const state = data as ChatState
 
-          return { type: "state", working: state.working, since: state.started_at }
+          return {
+            type: "state",
+            working: state.working,
+            since: state.started_at,
+            compacting: state.compacting,
+          }
         }
         case "queue":
           return { type: "queue", items: (data as QueuedChatMessageList).items }

@@ -33,6 +33,7 @@ func (runningPi) Enabled() bool         { return true }
 func (runningPi) Working(_ string) bool { return false }
 
 func (runningPi) WorkingSince(_ string) (time.Time, bool) { return time.Time{}, false }
+func (runningPi) Compacting(string) bool                  { return false }
 
 func (runningPi) Watch(_ string) (<-chan coordinator.Frame, func()) { return nil, func() {} }
 

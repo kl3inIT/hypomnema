@@ -51,6 +51,7 @@ func (s *Supervisor) maybeIdleCompact(ctx context.Context, chatID string, p *pro
 	}
 
 	p.setWorking(true)
+	p.setCompacting(true)
 
 	s.cfg.Logger.InfoContext(ctx, "compacting idle chat before next turn",
 		slog.String("event", "coordinator.idle_compact"),
@@ -71,5 +72,6 @@ func (s *Supervisor) maybeIdleCompact(ctx context.Context, chatID string, p *pro
 	p.compacting = false
 	p.mu.Unlock()
 
+	p.setCompacting(false)
 	p.setWorking(false)
 }

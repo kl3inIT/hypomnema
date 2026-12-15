@@ -364,6 +364,8 @@ type Coordinator interface {
 	Working(chatID string) bool
 	// WorkingSince reports whether pi is working on a turn of the chat and when that turn started.
 	WorkingSince(chatID string) (time.Time, bool)
+	// Compacting reports whether pi compacts the conversation of the chat now.
+	Compacting(chatID string) bool
 	// Watch returns the chat's live frames until stop is called.
 	Watch(chatID string) (frames <-chan coordinator.Frame, stop func())
 	// Abort asks pi to stop its current turn in the chat.

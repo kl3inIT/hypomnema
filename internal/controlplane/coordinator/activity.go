@@ -136,7 +136,10 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 		p.s.settled()
 	case "turn_end":
 		p.refreshUsage(ctx)
+	case "compaction_start":
+		p.setCompacting(true)
 	case "compaction_end":
+		p.setCompacting(false)
 		p.keepCompactionFailure(ctx, rec)
 		p.refreshUsage(ctx)
 	case "message_start":

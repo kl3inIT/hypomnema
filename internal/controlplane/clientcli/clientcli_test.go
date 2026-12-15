@@ -1570,6 +1570,7 @@ func (replier) Enabled() bool         { return true }
 func (replier) Working(_ string) bool { return false }
 
 func (replier) WorkingSince(_ string) (time.Time, bool) { return time.Time{}, false }
+func (replier) Compacting(string) bool                  { return false }
 
 func (replier) Watch(_ string) (<-chan coordinator.Frame, func()) { return nil, func() {} }
 

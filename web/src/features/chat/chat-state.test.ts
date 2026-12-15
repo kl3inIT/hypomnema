@@ -467,3 +467,33 @@ describe("the start of the turn pi works on", () => {
     expect(view.workingSince).toBeUndefined()
   })
 })
+
+// Scenario (issue #2779): the state frame says pi compacts the conversation; the end of the turn clears it.
+describe("compacting", () => {
+  test("is carried by the state frame", () => {
+    expect(run({ type: "state", working: true, compacting: true }).compacting).toBe(true)
+  })
+
+  test("is cleared by a frame that says it ended", () => {
+    const view = run(
+      { type: "state", working: true, compacting: true },
+      { type: "state", working: true, compacting: false },
+    )
+
+    expect(view.working).toBe(true)
+    expect(view.compacting).toBe(false)
+  })
+
+  test("is cleared once pi stops working", () => {
+    const view = run(
+      { type: "state", working: true, compacting: true },
+      { type: "state", working: false },
+    )
+
+    expect(view.compacting).toBe(false)
+  })
+
+  test("is not set by a frame that does not say it", () => {
+    expect(run({ type: "state", working: true }).compacting).toBe(false)
+  })
+})

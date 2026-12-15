@@ -15976,6 +15976,10 @@ components:
       required: [working]
       properties:
         working: { type: boolean }
+        compacting:
+          type: boolean
+          description: >-
+            The coordinator compacts the conversation, as a part of the turn it works on (issue #2779).
         started_at:
           type: string
           format: date-time
