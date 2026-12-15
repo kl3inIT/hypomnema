@@ -1147,6 +1147,8 @@ func (f *fakeCoordinator) WorkingSince(chatID string) (time.Time, bool) {
 	return since, f.Working(chatID)
 }
 
+func (*fakeCoordinator) Compacting(string) bool { return false }
+
 func (f *fakeCoordinator) Stop(chatID string) {
 	f.stopped.Store(chatID)
 	f.stopsMu.Lock()

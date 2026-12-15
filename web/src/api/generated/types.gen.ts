@@ -7395,6 +7395,10 @@ export type ChatGatewayKey = {
 export type ChatState = {
   working: boolean;
   /**
+   * The coordinator compacts the conversation, as a part of the turn it works on (issue #2779).
+   */
+  compacting?: boolean;
+  /**
    * When the turn the coordinator works on started, by the control plane's clock; present while working is true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
    */
   started_at?: string;

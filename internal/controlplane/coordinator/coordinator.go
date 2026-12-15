@@ -211,6 +211,15 @@ func (s *Supervisor) WorkingSince(chatID string) (time.Time, bool) {
 	return p.workingStart()
 }
 
+// Compacting reports whether pi compacts the conversation of the chat now (issue #2779).
+func (s *Supervisor) Compacting(chatID string) bool {
+	s.mu.Lock()
+	p := s.procs[chatID]
+	s.mu.Unlock()
+
+	return p != nil && p.isSummarizing()
+}
+
 // WorkingChats lists the chats whose pi works on a turn or starts, sorted, for `hypomnema update` to wait for (issue
 // #716): a start in progress ends at its install once the update has begun (procFor).
 func (s *Supervisor) WorkingChats() []string {

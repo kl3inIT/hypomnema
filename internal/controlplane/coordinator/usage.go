@@ -136,6 +136,7 @@ func (s *Supervisor) Compact(ctx context.Context, chatID string) error {
 	}
 
 	p.setWorking(true)
+	p.setCompacting(true)
 
 	go p.compact(context.WithoutCancel(ctx))
 
@@ -166,6 +167,7 @@ func (p *proc) compact(ctx context.Context) {
 	p.compacting = false
 	p.mu.Unlock()
 
+	p.setCompacting(false)
 	p.setWorking(false)
 	p.s.settled()
 }

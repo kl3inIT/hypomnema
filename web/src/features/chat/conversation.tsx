@@ -134,7 +134,9 @@ function ConversationView({
               />
             ))
           )}
-          {view.working && <WorkingFor since={view.workingSince} />}
+          {view.working && (
+            <WorkingFor since={view.workingSince} compacting={view.compacting} />
+          )}
         </StickToBottom.Content>
         <FollowViewportResize />
         <ScrollDown />
@@ -408,7 +410,7 @@ function History({
 // that a reload or another tab goes on counting (issue #2452), else from when this page saw pi start working. As
 // t3code's working timer, which counts from the run's start and falls back to the client's own time only while no
 // start is known (deriveActiveWorkStartedAt, apps/web/src/session-logic.ts).
-function WorkingFor({ since }: { since?: string }) {
+function WorkingFor({ since, compacting }: { since?: string; compacting: boolean }) {
   const [mounted] = useState(() => Date.now())
   const [now, setNow] = useState(mounted)
   const parsed = since ? Date.parse(since) : Number.NaN
@@ -430,7 +432,9 @@ function WorkingFor({ since }: { since?: string }) {
       className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums"
       aria-live="polite"
     >
-      <span className="live-tool-shine">Working</span>
+      <span className="live-tool-shine">
+        {compacting ? "Compacting conversation" : "Working"}
+      </span>
       <span>for {elapsed}</span>
     </div>
   )

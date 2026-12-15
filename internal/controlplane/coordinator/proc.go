@@ -57,6 +57,8 @@ type proc struct {
 	stopKept  bool
 	// compacting says the owner's compaction runs (usage.go).
 	compacting bool
+	// summarizing says pi compacts the conversation now, whoever asked: shown in the state frame (issue #2779).
+	summarizing bool
 	// The chat rows of the steers pi holds (steers.go): carrying by the prompt command that carries them until pi
 	// answers it, unread once pi queued them, oldest first, dropped once the owner's stop cleared pi's queue, and
 	// given, every row given this pi while it works, never given it twice.
@@ -439,6 +441,10 @@ func (p *proc) setWorking(w bool) {
 	changed := p.working != w
 	p.working, p.lastActive = w, now
 
+	if !w {
+		p.summarizing = false
+	}
+
 	if changed {
 		p.workingSince = time.Time{}
 		if w {
@@ -453,12 +459,39 @@ func (p *proc) setWorking(w bool) {
 		return
 	}
 
-	data := map[string]any{"working": w}
-	if w {
+	p.s.publish(p.chatID, Frame{Event: FrameState, Data: stateData(w, false, since)})
+}
+
+// setCompacting records that pi compacts the conversation, or no longer does, and tells the chat's watchers when
+// that changed (issue #2779). A pi that does not work compacts nothing.
+func (p *proc) setCompacting(c bool) {
+	p.mu.Lock()
+	c = c && p.working
+	changed := p.summarizing != c
+	p.summarizing = c
+	since := p.workingSince
+	working := p.working
+	p.mu.Unlock()
+
+	if changed {
+		p.s.publish(p.chatID, Frame{Event: FrameState, Data: stateData(working, c, since)})
+	}
+}
+
+func (p *proc) isSummarizing() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.summarizing
+}
+
+func stateData(working, compacting bool, since time.Time) map[string]any {
+	data := map[string]any{"working": working, "compacting": compacting}
+	if working {
 		data["started_at"] = since
 	}
 
-	p.s.publish(p.chatID, Frame{Event: FrameState, Data: data})
+	return data
 }
 
 // askStop marks the turn that runs as stopped by the owner and says whether

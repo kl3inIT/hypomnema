@@ -30,6 +30,8 @@ export type ChatView = {
   live: Record<number, LiveBlock>
   running: RunningTool[]
   working: boolean
+  // compacting says pi compacts the conversation as part of its turn (ChatState.compacting, issue #2779).
+  compacting: boolean
   // workingSince is when the turn pi works on started, by the server's clock (ChatState.started_at), so that
   // "Working for" counts from it after a reload too (issue #2452); absent from a server that does not send it.
   workingSince?: string
@@ -55,7 +57,7 @@ export type ChatAction =
   | { type: "reset" }
   | { type: "delta"; delta: ChatDelta }
   | { type: "tool"; activity: ChatToolActivity }
-  | { type: "state"; working: boolean; since?: string }
+  | { type: "state"; working: boolean; since?: string; compacting?: boolean }
   | { type: "connection"; reconnecting: boolean }
   | { type: "queue"; items: QueuedChatMessage[] }
   // A page of history read from the end (issue #502): the newest when the chat opens, then each older one.
@@ -66,6 +68,7 @@ export const emptyChat: ChatView = {
   live: {},
   running: [],
   working: false,
+  compacting: false,
   reconnecting: false,
   queue: [],
   earlier: false,
@@ -142,8 +145,20 @@ export function chatReducer(view: ChatView, action: ChatAction): ChatView {
     }
     case "state":
       return action.working
-        ? { ...view, working: true, workingSince: action.since ?? view.workingSince }
-        : { ...view, working: false, workingSince: undefined, live: {}, running: [] }
+        ? {
+            ...view,
+            working: true,
+            workingSince: action.since ?? view.workingSince,
+            compacting: action.compacting === true,
+          }
+        : {
+            ...view,
+            working: false,
+            compacting: false,
+            workingSince: undefined,
+            live: {},
+            running: [],
+          }
     case "connection":
       return view.reconnecting === action.reconnecting
         ? view

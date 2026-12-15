@@ -5933,6 +5933,9 @@ type ChatRole string
 
 // ChatState defines model for ChatState.
 type ChatState struct {
+	// Compacting The coordinator compacts the conversation, as a part of the turn it works on (issue #2779).
+	Compacting *bool `json:"compacting,omitempty"`
+
 	// StartedAt When the turn the coordinator works on started, by the control plane's clock; present while working is true, so that a page opened during the turn counts its time from the turn's start (issue #2452).
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	Working   bool       `json:"working"`
