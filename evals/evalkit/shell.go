@@ -904,6 +904,8 @@ func readWord(s string, i int) (string, int) {
 func (sh *Shell) pipeline(seg string, bodies []string) (string, bool) {
 	var input, res string
 
+	custom := false // the last stage was a program the case brings through Commands
+
 	for i, st := range splitPipe(seg) {
 		r := stripRedirs(strings.TrimSpace(st))
 
@@ -922,9 +924,26 @@ func (sh *Shell) pipeline(seg string, bodies []string) (string, bool) {
 		piped := i > 0 || r.hasIn || r.hasHereStr || r.heredocIdx >= 0 || input != ""
 
 		sh.status = 0
-		out, ok := sh.command(r.clean, sh.glob(r.clean), input, piped)
+		words := sh.glob(r.clean)
+
+		out, ok := sh.command(r.clean, words, input, piped)
 		if !ok {
+			// A case's program answers the line, as a scripted rule does, when a later stage (jq, awk) is unknown.
+			if custom {
+				return res, true
+			}
+
 			return "", false
+		}
+
+		custom = false
+
+		for _, w := range words {
+			if !assignRE.MatchString(w) {
+				custom = sh.Commands[path.Base(w)] != nil
+
+				break
+			}
 		}
 
 		if r.outFile != "" {
