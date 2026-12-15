@@ -88,9 +88,9 @@ type Store interface {
 	RoutineRunOf(ctx context.Context, tok orchestration.Token) (string, error)
 	// RoutineScriptReads says whether a Routine's run's script reads only, by the run's own snapshot (issue #1023).
 	RoutineScriptReads(ctx context.Context, runID string) (bool, error)
-	// RoutineScriptRunsAlone says whether the run is a script Routine's with full access, whose script runs no model
-	// (issue #2752), by the run's own snapshot.
-	RoutineScriptRunsAlone(ctx context.Context, runID string) (bool, error)
+	// RoutineScriptRunsFull says whether the run's script, a script Routine's or a prompt Routine's check, has full
+	// access and so runs with its Bot's Connections (issues #2752, #2773), by the run's own snapshot.
+	RoutineScriptRunsFull(ctx context.Context, runID string) (bool, error)
 	// ChatTurn names the turn a chat's pi works on now, empty between turns (issue #817).
 	ChatTurn(ctx context.Context, chatID string) (string, error)
 	// ApprovedOnce says whether the owner approved a chat's request once and it has not run (issue #748).
@@ -283,10 +283,11 @@ type agent struct {
 	chatID  string
 	bot     string
 	readRun bool
-	// scriptBot is the Bot of a script Routine's run, for the service proxy's judgement of its sends (issue #2752). It
-	// is not bot: the run is no chat's pi, so the pi's other tools (inbox, meetings, Routines, the phone) stay off.
+	// scriptBot is the Bot of a full Routine's script, a script Routine's run or a prompt Routine's check, for the
+	// service proxy's judgement of its sends (issues #2752, #2773). It is not bot: the script is no chat's pi, so the
+	// pi's other tools (inbox, meetings, Routines, the phone) stay off.
 	scriptBot string
-	// scriptRun is that script Routine's run, which the Approvals of its sends are asked in, as its own Connection
+	// scriptRun is that script's Routine run, which the Approvals of its sends are asked in, as its own Connection
 	// calls through the proxy are by its run's key.
 	scriptRun string
 	// consult says the agent's chat answers another Bot's question (issue #2250): a work chat, whose tools only read
@@ -411,10 +412,10 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			return agent{}, errNoCredential
 		}
 
-		// A Routine's script's token (issue #211) is bound to its Bot and no chat: its tab is its Routine's.
-		// A prompt Routine's run, and its check, are never the owner's turn: a model drives the run, and what it
-		// reads could be an instruction. A script Routine's run drives no model, so it gets what its Bot has, the
-		// owner's own accounts included (owner, 2026-12-14 on #2752); its sends keep their approvals.
+		// A Routine's script's token (issue #211) is bound to its Bot and no chat: its tab is its Routine's. A full
+		// Routine's script, a script Routine's run or a prompt Routine's check, drives no model, so it gets what its
+		// Bot has, the owner's own accounts included (owner, 2026-12-14 on #2752, 2026-12-15 on #2773); its sends
+		// keep their approvals. The pi a check wakes is a model's turn and has its own chat's token (below).
 		if token.Routine != "" {
 			// By the access its run started with: a change of the Routine meanwhile changes nothing of it (review
 			// of #1037).
@@ -437,14 +438,14 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 				}, nil
 			}
 
-			alone, err := s.store.RoutineScriptRunsAlone(r.Context(), token.RoutineRun)
+			full, err := s.store.RoutineScriptRunsFull(r.Context(), token.RoutineRun)
 			if err != nil {
 				return agent{}, errNoCredential
 			}
 
-			if alone {
+			if full {
 				return agent{
-					name: fmt.Sprintf("bot %s in script routine %s", token.Bot, token.Routine), coordinator: true,
+					name: fmt.Sprintf("bot %s in full routine %s", token.Bot, token.Routine), coordinator: true,
 					scriptBot: token.Bot, scriptRun: token.RoutineRun, routine: token.Routine, key: "r-" + token.Routine,
 					ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 					may:           bot.MayUse, offered: bot.MayUse,
@@ -453,6 +454,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 				}, nil
 			}
 
+			// An access neither read nor full, which no run starts with, gets none of the owner's own accounts.
 			return agent{
 				name: fmt.Sprintf("bot %s in routine %s", token.Bot, token.Routine), coordinator: true,
 				key: "r-" + token.Routine, ownerReadOnly: bot.ReadsOwnerAccountsOnly(),

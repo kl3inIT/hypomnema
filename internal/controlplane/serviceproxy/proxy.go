@@ -231,8 +231,8 @@ type session struct {
 	chatID      string
 	// runKey is the key of the Routine's run whose script asks (issue #211); a prompt run is known by its chat.
 	runKey string
-	// routineRunID is the Routine's run a script Routine's own token is bound to, for an act its agent made through
-	// the agent API (issue #2752).
+	// routineRunID is the Routine's run a full Routine's script's own token is bound to, for an act its agent made
+	// through the agent API (issues #2752, #2773).
 	routineRunID string
 	// attempt is the attempt at an Inbox item the requests are made in, from the item a Bot's pi named (issue
 	// #1004).

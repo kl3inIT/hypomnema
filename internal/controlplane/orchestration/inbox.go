@@ -160,15 +160,15 @@ func (s *Service) RoutineScriptReads(ctx context.Context, runID string) (bool, e
 	return run.Access == routinestore.AccessRead, nil
 }
 
-// RoutineScriptRunsAlone says whether a Routine's run is a script Routine's, with full access (issue #2752): by the
-// run's own snapshot, as RoutineScriptReads is. A script Routine's snapshot has a script and no prompt; a prompt
-// Routine's has a prompt, with a check script or without. The token of a prompt Routine's check, whatever its
-// access, is not the token of such a run. A run that is not there is an error.
-func (s *Service) RoutineScriptRunsAlone(ctx context.Context, runID string) (bool, error) {
+// RoutineScriptRunsFull says whether the script of a Routine's run has full access (issues #2752, #2773): by the
+// run's own snapshot, as RoutineScriptReads is. A script Routine's run and a prompt Routine's check both run a
+// script and no model; the pi a check wakes has its own chat's token, never this one. A run that is not there is an
+// error.
+func (s *Service) RoutineScriptRunsFull(ctx context.Context, runID string) (bool, error) {
 	run, err := s.routines.GetRoutineRun(ctx, runID)
 	if err != nil {
 		return false, err
 	}
 
-	return run.Access == routinestore.AccessFull && run.Script != "" && run.Prompt == "", nil
+	return run.Access == routinestore.AccessFull && run.Script != "", nil
 }
