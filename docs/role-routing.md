@@ -46,6 +46,14 @@ is used up and it may be handed off, it goes to the first entry of the new chain
 Many Tasks moved to a newly added entry ask it one at a time until it answers. No running Dispatch is stopped, and
 each Dispatch keeps the chain it ran with, so `roles metrics` counts every attempt under the entry it ran.
 
+A chain holds 1 to 10 entries (issue #2766), as litellm makes its `max_fallbacks` a Router setting: the control
+plane's `HYPOMNEMA_ROLE_CHAIN_MAX` changes the 10, from 1 to 20 (oh-my-opencode's `max_fallback_attempts` range), and
+`routing-apply` refuses a longer chain, naming the length and the setting. It bounds only what is applied: a routing
+stored before the setting was lowered keeps running. A Bot's or a profile's own fallbacks stay at most five
+(`profilestore.MaxFallbacks`). However long the chain, a Task whose Dispatches end failed or abandoned
+`MaxTaskAttempts` (30) times in a row fails, rate limits included, as OmniRoute ends a request after
+`maxGlobalAttempts` (30); reopening or following it up starts the count again.
+
 The reviewer's chain must name at least two vendors and none of unknown vendor (`profilestore.ModelVendor`, by the
 model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `glm-`, Tencent `hy3`, `hy4`, `hy4-...`).
 `opencode-go/hy4-flash-free` was the reviewer's last entry, so a used-up Codex and DeepSeek would not block a review

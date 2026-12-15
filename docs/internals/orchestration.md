@@ -118,6 +118,11 @@ worker itself.
   worker starting there clears it, and the owner is told of the mark and its clearing in the main chat
   (`controlplane/nodemark.go`). A Task that starts nowhere fails at the breaker and marks no node; a lone node is
   never marked.
+- **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
+  fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
+  that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails whatever the class,
+  after its account rests as usual, so a long role chain does not multiply its calls (`attemptsUsed`, OmniRoute's
+  `maxGlobalAttempts`). `ResetTaskFailures` clears it with `failure_count`.
 - **Unanswered worker questions reach the Inbox** (issue #2557). A question to the coordinator open
   `QuestionInboxAfter` (10 min) gets one open Inbox item given to the owner (`inboxstore/questions.go`, keyed
   `hypomnema:question:<id>`); the coordinator may still answer. The item closes done on the answer and dropped when

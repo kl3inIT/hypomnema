@@ -2,6 +2,7 @@ package clientcli
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,4 +129,41 @@ func TestTasksCreatePlannerErrorsNamingArchitect(t *testing.T) {
 		"profiles", "apply", "-")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "architect")
+}
+
+// Scenario (issue #2766): a chain of ten entries, longer than the six a role took until then, is applied with
+// `roles routing-apply` and listed whole by `roles routing --chains`.
+func TestRolesRoutingAppliesAndListsATenEntryChain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.login(t, bearertoken.Owner)
+	models := make([]string, 0, 10)
+	for i := range 10 {
+		models = append(models, fmt.Sprintf("chain-model-%02d", i+1))
+	}
+	_, err := w.svc.Profiles().AddProviderModels(t.Context(), "opencode-go", models)
+	require.NoError(t, err)
+
+	var long strings.Builder
+	long.WriteString("implementer:\n  broad:\n")
+	for _, model := range models {
+		fmt.Fprintf(&long, "    - {runtime: omp, provider: opencode-go, model: %s}\n", model)
+	}
+	long.WriteString(`  narrow: &chain
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.1-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+  quick: *chain
+architect: {broad: *chain, narrow: *chain, quick: *chain}
+explorer: {broad: *chain, narrow: *chain, quick: *chain}
+reviewer: {broad: *chain, narrow: *chain, quick: *chain}
+`)
+	_, err = w.cmdIn(t, long.String(), "roles", "routing-apply", "-")
+	require.NoError(t, err)
+
+	chains, err := w.cmd(t, "roles", "routing", "--chains")
+	require.NoError(t, err)
+	for i, model := range models {
+		assert.Contains(t, chains, fmt.Sprintf("implementer/broad\t#%d\tomp\topencode-go/%s\t", i+1, model))
+	}
 }

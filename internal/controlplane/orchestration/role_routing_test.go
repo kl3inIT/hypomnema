@@ -1,12 +1,14 @@
 package orchestration
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
@@ -759,4 +761,53 @@ func TestOmittedKindDefaultsToNarrowAndFollowUpKeepsAuthorsKind(t *testing.T) {
 		require.Len(t, overridden, 1)
 		assert.Equal(t, "narrow", overridden[0].Kind)
 	})
+}
+
+// Scenario (issue #2766): a role's chain holds as many entries as the control plane's chain length allows, 10 unless
+// HYPOMNEMA_ROLE_CHAIN_MAX says otherwise, not the six an agent's fallbacks allow; a longer chain is refused, saying
+// the length and the setting.
+func TestARoleChainHoldsUpToTheControlPlanesChainLength(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	models := make([]string, 0, 12)
+	for i := range 12 {
+		models = append(models, fmt.Sprintf("chain-model-%02d", i+1))
+	}
+	_, err := w.s.Profiles().AddProviderModels(ctx, "opencode-go", models)
+	require.NoError(t, err)
+	source, err := w.s.Profiles().RoleRouting(ctx)
+	require.NoError(t, err)
+	withBroad := func(n int) string {
+		var routing map[string]map[string][]profilestore.ChainEntry
+		require.NoError(t, yaml.Unmarshal([]byte(source), &routing))
+		chain := make([]profilestore.ChainEntry, 0, n)
+		for _, model := range models[:n] {
+			chain = append(chain, profilestore.ChainEntry{RoleEntry: profilestore.RoleEntry{
+				Runtime: "omp", Provider: "opencode-go", Model: model,
+			}})
+		}
+		routing["implementer"]["broad"] = chain
+		out, err := yaml.Marshal(routing)
+		require.NoError(t, err)
+		return string(out)
+	}
+
+	for _, n := range []int{7, 10} {
+		require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, withBroad(n)), "%d entries", n)
+		chains, err := w.s.Profiles().RoleRoutingChains(ctx)
+		require.NoError(t, err)
+		require.Equal(t, "implementer", chains[0].Role)
+		require.Equal(t, "broad", chains[0].Chains[0].Kind)
+		require.Len(t, chains[0].Chains[0].Entries, n)
+		assert.Equal(t, models[n-1], chains[0].Chains[0].Entries[n-1].Model)
+	}
+
+	err = w.s.Profiles().ApplyRoleRouting(ctx, withBroad(11))
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "implementer/broad must have 1 to 10 entries")
+	assert.Contains(t, err.Error(), "HYPOMNEMA_ROLE_CHAIN_MAX")
+
+	raised := New(w.db, w.clock, func(prefix string) string { return prefix + "_raised" }, WithRoleChainMax(12))
+	require.NoError(t, raised.Profiles().ApplyRoleRouting(ctx, withBroad(12)))
 }

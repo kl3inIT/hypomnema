@@ -877,6 +877,56 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario (issue #2766): a chain of ten entries, longer than the six a role took until then, shows whole and in order
+// on the role's card and page.
+test("a role's chain of ten entries shows whole on its page", async ({ page }) => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({
+    runtime: "omp",
+    provider: "opencode-go",
+    provider_kind: "opencode_go",
+    model: `chain-model-${String(i + 1).padStart(2, "0")}`,
+    state: "ready",
+  }))
+  const chains = roleRoutingChains.map((r) =>
+    r.role !== "architect"
+      ? r
+      : { ...r, chains: r.chains.map((c) => (c.kind === "broad" ? { ...c, entries: ten } : c)) },
+  )
+  await fakeServer(page, [
+    profile("architect", {
+      description: "Proposes one architecture without changing files.",
+      runtime: "",
+      model: undefined,
+      provider: undefined,
+      available: undefined,
+      source: "name: architect\ndescription: Proposes one architecture without changing files.\n",
+    }),
+  ])
+  await page.route("**/api/v1/role-routing/chains", (route) =>
+    route.fulfill({ json: { roles: chains } }),
+  )
+  await page.goto("/settings/agents")
+  const card = page.getByRole("article", { name: "architect" })
+  await expect(
+    card.getByRole("region", { name: "Broad chain" }).getByTestId("routing-entry"),
+  ).toHaveCount(10)
+  await page.getByRole("link", { name: "architect" }).click()
+  const broad = page.getByTestId("role-routing-chains").getByRole("region", { name: "Broad chain" })
+  const entries = broad.getByTestId("routing-entry")
+  await expect(entries).toHaveCount(10)
+  await expect(entries.last()).toContainText("10")
+  await expect(entries.last()).toContainText("chain-model-10")
+  // The page settles its layout after the chains load, which can undo a first scroll.
+  await expect(async () => {
+    await entries.last().evaluate((el) => el.scrollIntoView({ block: "end", behavior: "instant" }))
+    await expect(entries.last()).toBeInViewport({ timeout: 500 })
+  }).toPass()
+  await shot(page, "role-routing-ten-entries")
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+})
+
 // Scenario (issue #2021): the Agents page shows each role's broad, narrow and quick routing chains on the cards,
 // table and detail page, with model logos and full names, Primary on the first entry, and dimmed unavailable entries
 // with Accounts-page reasons. Shots are taken before assertions so the same scenario captures before shots on main.

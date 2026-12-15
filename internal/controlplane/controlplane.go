@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
@@ -194,6 +196,10 @@ type Config struct {
 	// empty: listening.DefaultReviewModel and listening.DefaultReadModel.
 	ListeningReviewModel string
 	ListeningReadModel   string
+	// RoleChainMax is how many entries a role routing chain may hold (issue #2766), from HYPOMNEMA_ROLE_CHAIN_MAX, 1
+	// to profilestore.RoleChainMaxLimit; unset: profilestore.DefaultRoleChainMax. It bounds what routing-apply takes;
+	// a routing already stored keeps running.
+	RoleChainMax int
 	// PprofAddr serves Go's profiles (net/http/pprof) on a listener of its
 	// own (issue #586), from HYPOMNEMA_PPROF_ADDR, such as 127.0.0.1:6060, as
 	// Coder's --pprof-address; only a loopback address is taken. Empty: no
@@ -298,6 +304,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 
 	cfg.BrowserAllow = allow
 
+	var chainErr error
+	cfg.RoleChainMax, chainErr = roleChainMax(env.String(envPrefix+"_ROLE_CHAIN_MAX", ""))
+
 	var pprofErr error
 	if cfg.PprofAddr != "" {
 		if err := loopbackAddr(cfg.PprofAddr); err != nil {
@@ -305,11 +314,26 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 	}
 
-	if err := errors.Join(env.Err(), cmdErr, keysErr, allowErr, pprofErr); err != nil {
+	if err := errors.Join(env.Err(), cmdErr, keysErr, allowErr, chainErr, pprofErr); err != nil {
 		return Config{}, fmt.Errorf("configuration: %w", err)
 	}
 
 	return cfg, nil
+}
+
+// roleChainMax reads HYPOMNEMA_ROLE_CHAIN_MAX: "" is profilestore.DefaultRoleChainMax.
+func roleChainMax(raw string) (int, error) {
+	if raw == "" {
+		return profilestore.DefaultRoleChainMax, nil
+	}
+
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > profilestore.RoleChainMaxLimit {
+		return 0, fmt.Errorf("%s_ROLE_CHAIN_MAX: %q is not a number from 1 to %d", envPrefix, raw,
+			profilestore.RoleChainMaxLimit)
+	}
+
+	return n, nil
 }
 
 // Migrate brings the database schema up to this binary's version.
@@ -354,7 +378,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
-		orchestration.WithReadDB(readDB),
+		orchestration.WithReadDB(readDB), orchestration.WithRoleChainMax(cfg.RoleChainMax),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
 		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)
