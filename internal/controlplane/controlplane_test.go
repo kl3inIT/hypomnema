@@ -162,7 +162,8 @@ func TestServeServesTheProfilerOnItsOwnListener(t *testing.T) {
 	require.NoError(t, <-served)
 }
 
-// A role routing chain holds 10 entries unless HYPOMNEMA_ROLE_CHAIN_MAX names 1 to 20 (issue #2766).
+// A role routing chain holds 10 entries unless HYPOMNEMA_ROLE_CHAIN_MAX names 2 to 20 (issue #2766);
+// 1 is refused, since a reviewer chain needs two vendors.
 func TestLoadConfigReadsTheRoleChainLength(t *testing.T) {
 	t.Parallel()
 
@@ -179,13 +180,13 @@ func TestLoadConfigReadsTheRoleChainLength(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 10, cfg.RoleChainMax)
 
-	for want, raw := range map[int]string{1: "1", 12: "12", 20: "20"} {
+	for want, raw := range map[int]string{2: "2", 12: "12", 20: "20"} {
 		cfg, err = load(raw)
 		require.NoError(t, err, raw)
 		assert.Equal(t, want, cfg.RoleChainMax)
 	}
 
-	for _, bad := range []string{"0", "21", "-3", "ten"} {
+	for _, bad := range []string{"0", "1", "21", "-3", "ten"} {
 		_, err = load(bad)
 		require.ErrorContains(t, err, "HYPOMNEMA_ROLE_CHAIN_MAX", bad)
 	}
