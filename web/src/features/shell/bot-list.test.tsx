@@ -186,7 +186,10 @@ test("a Bot with no workers has no fold", async () => {
 test("opening a Task does not leave the Bot's workers unfolded on a later visit", async () => {
   const coding = run("run_a", { bot: "asked", chat_id: mainChat.id, objective: "Login" })
   work = {
-    board: board([task("tsk_run", coding.id, { spec: "Fix the login bug", status: "running" })], [coding]),
+    board: board(
+      [task("tsk_run", coding.id, { spec: "Fix the login bug", status: "running" })],
+      [coding],
+    ),
     questions: [],
   }
   const first = open(regularChat.id, "?task=tsk_run")
