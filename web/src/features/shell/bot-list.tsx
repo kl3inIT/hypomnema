@@ -86,9 +86,9 @@ export function BotList({ current }: { current?: string }) {
     }
   }
 
-  // Each Bot's workers, unfolded under its row (issue #2674); the Bot of the Task open in the URL unfolds by itself.
+  // Each Bot's workers, unfolded under its row (issue #2674); the Bot of the Task open in the URL shows its workers while it is open, without keeping them unfolded.
   const workers = workersByBot(cards)
-  const { open: openWorkers, toggle: toggleWorkers, show: showWorkers } = useOpenBotWorkers()
+  const { open: openWorkers, toggle: toggleWorkers, reveal: revealWorkers } = useOpenBotWorkers()
   const openTask = useRouterState({
     select: (s) => {
       const task = (s.location.search as Record<string, unknown>).task
@@ -104,8 +104,8 @@ export function BotList({ current }: { current?: string }) {
     if (!openTask) unfoldedFor.current = undefined
     if (!openTask || !openTaskBot || unfoldedFor.current === openTask) return
     unfoldedFor.current = openTask
-    showWorkers(openTaskBot)
-  }, [openTask, openTaskBot, showWorkers])
+    revealWorkers(openTaskBot)
+  }, [openTask, openTaskBot, revealWorkers])
 
   const departmentOf = new Map(bots.data?.map((bot) => [bot.id, bot.department] as const))
   const sections = chats.data && botSections(bots.data ?? [], chats.data, departments.data)

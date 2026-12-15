@@ -627,6 +627,57 @@ test("a Bot's row unfolds to what its workers do", async ({ page }) => {
   await shot(page, "sidebar-workers-ended")
 })
 
+// Scenario (issue #2783): a Bot's workers start folded, and its row has one chevron, the thread peek's; the count
+// folds the workers. Opening a Task shows its Bot's workers while it is open, and a reload folds them again.
+test("a Bot's workers start folded and a Task opened does not keep them unfolded", async ({
+  page,
+}) => {
+  await fakeServer(page, chats, [held], busy)
+  await page.goto("/chats/cht_5")
+  await openMenu(page)
+  await showList(page)
+
+  const row = botRow(page, "coordinator")
+  await expect(bots(page).getByRole("list", { name: "Workers of coordinator" })).toHaveCount(0)
+  await expect(bots(page).locator('[data-bot-threads-peek="coordinator"]')).toHaveCount(1)
+  await expect(bots(page).locator("svg.lucide-chevron-right")).toHaveCount(
+    await bots(page).locator("[data-bot-threads-peek]").count(),
+  )
+  await shot(page, "sidebar-2783-folded")
+
+  await bots(page)
+    .getByRole("button", { name: /^Show the 5 workers of coordinator/ })
+    .click()
+  await expect(bots(page).getByRole("list", { name: "Workers of coordinator" })).toBeVisible()
+  await shot(page, "sidebar-2783-unfolded")
+
+  await page.evaluate(() => localStorage.removeItem("hypomnema.sidebar.open-bot-workers"))
+  await page.goto("/chats/cht_2?task=tsk_run")
+  const panel = page.getByRole("dialog", { name: "Add Google login to the web client" })
+  await expect(panel).toBeVisible()
+  // The modal dialog hides the sidebar from the ARIA tree, so wait on the DOM list itself before the shot.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await expect(page.locator('ul[aria-label="Workers of coordinator"]')).toBeVisible()
+  }
+  await shot(page, "sidebar-2783-task-open")
+  await panel.getByRole("button", { name: "Close" }).click()
+  await expect(panel).toHaveCount(0)
+  await openMenu(page)
+  // The phone's drawer is built when it opens, after the Task's panel is closed, so it starts folded.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await expect(bots(page).getByRole("list", { name: "Workers of coordinator" })).toBeVisible()
+  }
+  await expect(row).toBeVisible()
+  await shot(page, "sidebar-2783-task-closed")
+
+  await page.goto("/chats/cht_2")
+  await openMenu(page)
+  await expect(
+    bots(page).getByRole("button", { name: /^Show the 5 workers of coordinator/ }),
+  ).toHaveAttribute("aria-expanded", "false")
+  await expect(bots(page).getByRole("list", { name: "Workers of coordinator" })).toHaveCount(0)
+})
+
 // Scenario (issue #2674): a busy Bot has more workers than the list shows at once. It shows five at work and the two
 // newest done, "Show 4 more" adds the rest without hiding a row shown, and "Show fewer" goes back.
 test("a busy Bot's workers show a few at a time", async ({ page }) => {

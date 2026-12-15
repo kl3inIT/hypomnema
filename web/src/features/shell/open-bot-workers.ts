@@ -24,31 +24,38 @@ function write(ids: string[]) {
   }
 }
 
-// useOpenBotWorkers is the Bots whose workers are unfolded and a toggle for one.
+// useOpenBotWorkers is the Bots whose workers are unfolded and a toggle for one. A Bot's workers start folded and
+// unfold only when the owner presses the count (owner, 2026-12-15). That departs from Orca, which unfolds the Bot of
+// the line opened (BotSidebarEntry.tsx, observeBotActiveLine): reveal shows a Bot's workers for this view only and
+// is never written, so the next visit is folded again.
 export function useOpenBotWorkers() {
-  const [open, setOpen] = useState(() => new Set(read()))
+  const [kept, setKept] = useState(() => new Set(read()))
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set())
+
+  const open = new Set([...kept, ...revealed])
 
   const toggle = (bot: string) => {
-    setOpen((had) => {
+    const unfold = !open.has(bot)
+    setRevealed((had) => {
+      if (!had.has(bot)) return had
       const next = new Set(had)
-      if (!next.delete(bot)) next.add(bot)
+      next.delete(bot)
+
+      return next
+    })
+    setKept((had) => {
+      const next = new Set(had)
+      if (unfold) next.add(bot)
+      else next.delete(bot)
       write([...next])
 
       return next
     })
   }
 
-  // show unfolds a Bot's workers, as Orca unfolds the Bot of the line opened (BotSidebarEntry.tsx,
-  // observeBotActiveLine).
-  const show = (bot: string) => {
-    setOpen((had) => {
-      if (had.has(bot)) return had
-      const next = new Set(had).add(bot)
-      write([...next])
-
-      return next
-    })
+  const reveal = (bot: string) => {
+    setRevealed((had) => (had.has(bot) ? had : new Set(had).add(bot)))
   }
 
-  return { open, toggle, show }
+  return { open, toggle, reveal }
 }

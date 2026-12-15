@@ -77,14 +77,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function open(current: string) {
+function open(current: string, search = "") {
   const router = createRouter({
     routeTree: createRootRoute({ component: () => <BotList current={current} /> }),
-    history: createMemoryHistory({ initialEntries: [`/chats/${current}`] }),
+    history: createMemoryHistory({ initialEntries: [`/chats/${current}${search}`] }),
   })
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <SidebarProvider defaultOpen>
         <RouterProvider router={router} />
@@ -179,4 +179,27 @@ test("a Bot with no workers has no fold", async () => {
 
   expect(await screen.findByRole("link", { name: /^Asked/ })).toBeInTheDocument()
   expect(screen.queryByRole("button", { name: /workers of Asked/ })).toBeNull()
+})
+
+// Scenario (issue #2783): a Bot's workers start folded. Opening a Task shows its Bot's workers while it is open, but
+// does not keep them unfolded: the next visit is folded again, until the owner presses the count.
+test("opening a Task does not leave the Bot's workers unfolded on a later visit", async () => {
+  const coding = run("run_a", { bot: "asked", chat_id: mainChat.id, objective: "Login" })
+  work = {
+    board: board(
+      [task("tsk_run", coding.id, { spec: "Fix the login bug", status: "running" })],
+      [coding],
+    ),
+    questions: [],
+  }
+  const first = open(regularChat.id, "?task=tsk_run")
+
+  expect(await screen.findByRole("list", { name: "Workers of Asked" })).toBeInTheDocument()
+  expect(window.localStorage.getItem("hypomnema.sidebar.open-bot-workers")).toBeNull()
+  first.unmount()
+
+  open(regularChat.id)
+  const fold = await screen.findByRole("button", { name: /^Show the worker of Asked/ })
+  expect(fold).toHaveAttribute("aria-expanded", "false")
+  expect(screen.queryByRole("list", { name: "Workers of Asked" })).toBeNull()
 })
