@@ -332,6 +332,14 @@ var heredocRE = regexp.MustCompile(`<<-?\s*['"]?(\w+)['"]?`)
 func (sh *Shell) Run(line string) (string, bool) {
 	line, bodies := cutHeredocs(line)
 
+	return sh.run(line, bodies)
+}
+
+// RunCut runs a line whose heredocs were already cut into <<HEREDOCn marks, with the bodies they stand for, so a
+// part of an earlier line can be run again with the stdin it had.
+func (sh *Shell) RunCut(line string, bodies []string) (string, bool) { return sh.run(line, bodies) }
+
+func (sh *Shell) run(line string, bodies []string) (string, bool) {
 	var out []string
 
 	known := false

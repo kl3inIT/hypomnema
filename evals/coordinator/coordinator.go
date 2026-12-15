@@ -448,7 +448,7 @@ func parseStageArgsAndStdin(sh *evalkit.Shell, bodies, upstream, words []string,
 
 	if !hasStdin && len(upstream) > 0 {
 		sh.Part = nil
-		out, ok := sh.Run(strings.Join(upstream, " | "))
+		out, ok := sh.RunCut(strings.Join(upstream, " | "), bodies)
 		sh.Part = *onPart
 
 		if ok {
