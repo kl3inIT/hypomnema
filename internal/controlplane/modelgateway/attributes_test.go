@@ -55,7 +55,7 @@ func TestAModelThatSetsNothingHasWhatModelsDevSays(t *testing.T) {
 	assert.Equal(t, "gpt-6.1-sol", got.Price.Model)
 }
 
-// Scenario (issues #795, #809): every model Codex lists at rust-v0.169.1,
+// Scenario (issues #795, #809, #2772): every model Codex lists at rust-v0.177.4,
 // served from the subscription, has the window Codex's list gives it, and a
 // model it does not list the default 272,000; the gpt-6.2 ones have
 // models.dev's price.
@@ -64,11 +64,11 @@ func TestTheCodexModelsHaveCodexsWindow(t *testing.T) {
 
 	g := newSubscriptionGateway(t)
 
-	// From codex-rs/models-manager/models.json at rust-v0.169.1, each slug's context_window, reported as it is since
+	// From codex-rs/models-manager/models.json at rust-v0.177.4, each slug's context_window, reported as it is since
 	// issue #2657 (the Bot and Worker cap is applied where a client is written, not here).
 	windows := map[string]int64{
-		"gpt-6.2-sol": 500000, "gpt-6.2-astra": 272000, "gpt-6-astra": 272000, "gpt-6.1-sol": 500000,
-		"gpt-6.1-terra": 500000, "gpt-6-sol": 272000, "gpt-6-luna": 272000, "gpt-5.6-sol": 272000,
+		"gpt-6.3-astra": 272000, "gpt-6.2-sol": 500000, "gpt-6.2-astra": 272000, "gpt-6-astra": 272000,
+		"gpt-6.1-sol": 500000, "gpt-6.1-terra": 500000, "gpt-6-sol": 272000, "gpt-6-luna": 272000, "gpt-5.6-sol": 272000,
 		"gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000, "gpt-daybreak-blue-latest": 272000,
 		"gpt-daybreak-red-latest": 372000, "gpt-5.5": 272000, "codex-auto-review": 272000,
 		"a-model-codex-does-not-list": 272000,

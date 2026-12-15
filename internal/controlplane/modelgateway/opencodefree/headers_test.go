@@ -20,18 +20,20 @@ var (
 	requestShape = regexp.MustCompile(`^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
 )
 
-// Scenario: issue #1706, decision 4. A free model's request carries the public credential, the CLI's User-Agent,
-// client and project, the session and request ids, and asks for a stream.
+// Scenario: issue #1706, decision 4, and issue #2772. A free model's request carries the public credential, the
+// User-Agent of OpenCode's latest release, client and project, the session (twice, as OpenCode 1.19 names it) and
+// request ids, and asks for a stream.
 func TestTheHeadersAreTheCLIs(t *testing.T) {
 	t.Parallel()
 
 	h := opencodefree.Header("ses_x", "msg_y")
 
 	assert.Equal(t, "Bearer public", h.Get("Authorization"))
-	assert.Equal(t, "opencode/1.18.31", h.Get("User-Agent"))
+	assert.Equal(t, "opencode/1.19.6", h.Get("User-Agent"))
 	assert.Equal(t, "desktop", h.Get("X-Opencode-Client"))
 	assert.Equal(t, "global", h.Get("X-Opencode-Project"))
 	assert.Equal(t, "ses_x", h.Get("X-Opencode-Session"))
+	assert.Equal(t, "ses_x", h.Get("X-Opencode-Session-Id"))
 	assert.Equal(t, "msg_y", h.Get("X-Opencode-Request"))
 	assert.Equal(t, "text/event-stream", h.Get("Accept"))
 	assert.Equal(t, "application/json", h.Get("Content-Type"))

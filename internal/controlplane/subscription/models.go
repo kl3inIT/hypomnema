@@ -15,8 +15,9 @@ import (
 
 // codexClientVersion is the Codex CLI version a models request names, the one the gateway sends as the CLI
 // (modelgateway/codex_adapter.go, codexCLIVersion): the backend answers the models that version knows. It is
-// Codex's latest release, rust-v0.169.1 (2026-11-17), whose catalog has gpt-6.2-sol and gpt-6.2-astra (issue #795).
-const codexClientVersion = "0.169.1"
+// Codex's latest release, rust-v0.177.4 (2026-12-12), whose catalog has gpt-6.3-astra, which names 0.177.0 as its
+// minimal_client_version (codex-rs/models-manager/models.json:4,79; issue #2772).
+const codexClientVersion = "0.177.4"
 
 // maxModelsAnswer bounds a vendor's model list.
 const maxModelsAnswer = 4 << 20

@@ -31,8 +31,10 @@ const (
 	APIVersion = "v1internal"
 
 	// fallbackVersion is used until the manifest was read, or when it cannot
-	// be. The backend refuses newer models below 2.23.0.
-	fallbackVersion = "2.29.0"
+	// be. The backend refuses newer models below 2.23.0. It is the version the
+	// manifest named on 2026-12-15 (issue #2772); CLIProxyAPI keeps its own a
+	// release behind, at 2.40.0 (internal/misc/antigravity_version.go:26).
+	fallbackVersion = "2.40.1"
 	// platform is what every reference reports, on any machine.
 	platform = "os_type=darwin; arch=arm64"
 	// manifestURL is the IDE's update manifest for that platform.
@@ -44,11 +46,28 @@ const (
 )
 
 // changelists are the build numbers of the releases they are known for; a
-// release that is not here is reported without one (CLIProxyAPI).
+// release that is not here is reported without one. Up to 2.40.0 they are
+// CLIProxyAPI's (internal/misc/antigravity_version.go:41-57, 466d4c96);
+// 2.40.1's is the build changelist its IDE's language_server is stamped with
+// (google_src/files/1044234510 on antigravity_web_release_branch/1040617935.1,
+// read from the manifest's Antigravity.zip; issue #2772).
 var changelists = map[string]string{
 	"2.23.0": "998057262",
 	"2.24.0": "1000335682",
 	"2.29.0": "1013060670",
+	"2.32.1": "1021296516",
+	"2.32.2": "1022991777",
+	"2.33.0": "1023160026",
+	"2.34.0": "1026637980",
+	"2.35.0": "1028447422",
+	"2.35.1": "1029194470",
+	"2.35.2": "1029311855",
+	"2.36.0": "1031268331",
+	"2.37.0": "1033035865",
+	"2.38.0": "1035709027",
+	"2.39.0": "1038497264",
+	"2.40.0": "1042482837",
+	"2.40.1": "1044234510",
 }
 
 var versionLine = regexp.MustCompile(`^version:\s*['"]?(\d+\.\d+\.\d+)['"]?\s*$`)

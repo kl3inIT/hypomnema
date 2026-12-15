@@ -22,7 +22,7 @@ import (
 // {"models":[ModelInfo…]} answer with unique, non-empty slugs). Without one it offers its bundled models under their
 // bare names, with its own effort levels, which the gateway does not serve under those names. The gateway serves
 // the models a key may call on /v1/responses, the one route Codex speaks, as such a catalog: each entry is Codex's
-// own bundled entry for the model behind it (codexmodels/models.json, from Codex rust-v0.169.1; third_party/codex),
+// own bundled entry for the model behind it (codexmodels/models.json, from Codex rust-v0.177.4; third_party/codex),
 // or Codex's own entry for a model it does not know (models-manager/src/model_info.rs model_info_from_slug), renamed
 // to the gateway's name and given the gateway's window, inputs and effort levels where the gateway knows them,
 // read from the target /v1/responses serves.
@@ -91,7 +91,7 @@ type codexLevel struct {
 }
 
 // codexUnknownModel is what Codex gives a model it does not know (models-manager/src/model_info.rs
-// model_info_from_slug at rust-v0.169.1), but listed in the picker and with the short instructions.
+// model_info_from_slug at rust-v0.177.4), but listed in the picker and with the short instructions.
 func codexUnknownModel() codexEntry {
 	fields := map[string]any{
 		"description": nil, "default_reasoning_level": nil, "supported_reasoning_levels": []any{},

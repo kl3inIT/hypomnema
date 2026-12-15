@@ -173,6 +173,11 @@ func appendCallerBetas(base string, opt WireOptions) string {
 	return base
 }
 
+// claudeFirstPartyRequestClassHeader is new in Claude Code 2.1.347: run against a local stand-in for
+// api.anthropic.com, its main turn sends it as "main" beside X-Claude-Code-Request-Class, and, like that one, not
+// to another base URL, so a gateway-pointed client omits it (issue #2772).
+const claudeFirstPartyRequestClassHeader = "X-Claude-1p-Request-Class"
+
 func identityHeaders(opt WireOptions, profile DeviceProfile, betas string) map[string]string {
 	headers := map[string]string{
 		"User-Agent":                                profile.UserAgent,
@@ -204,6 +209,7 @@ func identityHeaders(opt WireOptions, profile DeviceProfile, betas string) map[s
 	if opt.Kind != WireCountTokens && !IsProbeOrHelper(opt.Body) {
 		if !IsSubagentRequest(opt.Incoming, opt.Body) {
 			headers["X-Claude-Code-Request-Class"] = "main"
+			headers[claudeFirstPartyRequestClassHeader] = "main"
 		}
 
 		promptID := opt.Plan.PromptID
@@ -262,7 +268,7 @@ func confirmedHeaders(opt WireOptions, profile DeviceProfile) map[string]string 
 		"X-Claude-Remote-Container-Id", "X-Claude-Remote-Session-Id", "X-Client-App",
 		"X-Anthropic-Additional-Protection", "X-Claude-Code-Request-Class", "X-Claude-Code-Prompt-Id",
 		"X-Claude-Code-Sandy-Plover", "X-Claude-Code-Agent-Type", "X-Claude-Code-Prev-Tool-Durations",
-		"X-Claude-Code-Compaction", "X-Claude-Code-Context-Compacted",
+		"X-Claude-Code-Compaction", "X-Claude-Code-Context-Compacted", claudeFirstPartyRequestClassHeader,
 	} {
 		if value := headerValue(incoming, name); value != "" {
 			headers[name] = value
@@ -280,6 +286,10 @@ func confirmedHeaders(opt WireOptions, profile DeviceProfile) map[string]string 
 	if !IsProbeOrHelper(opt.Body) {
 		if !IsSubagentRequest(incoming, opt.Body) && headers["X-Claude-Code-Request-Class"] == "" {
 			headers["X-Claude-Code-Request-Class"] = "main"
+		}
+
+		if headers["X-Claude-Code-Request-Class"] == "main" && headers[claudeFirstPartyRequestClassHeader] == "" {
+			headers[claudeFirstPartyRequestClassHeader] = "main"
 		}
 
 		if promptID := opt.Plan.PromptID; promptID != "" {

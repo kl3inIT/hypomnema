@@ -64,7 +64,9 @@ const (
 
 const (
 	// userAgent is what qodercli announces; Qoder's WAF answers a default Go User-Agent with a bare 403
-	// (qoder_credentials.go qoderProbeUserAgent).
+	// (qoder_credentials.go qoderProbeUserAgent). 9router-go still sends 1.0.0 at 02d76b0 (2026-12-15,
+	// qoder_attempt.go:182): qodercli 1.1.112, the latest, calls a new protocol whose Cosy-Version is its own
+	// version, so the number is not bumped alone (issue #2772).
 	userAgent = "qodercli/1.0.0"
 	// patPrefix marks a Personal Access Token and jobPrefix a job token (qoder_catalog.go qoderPatPrefix,
 	// qoder_endpoints.go qoderJobTokenPrefix).

@@ -385,9 +385,9 @@ func TestClaudeAnswersContinueWhileLimitHistoryWriteIsSlowOrFails(t *testing.T) 
 	assert.Equal(t, "Bearer access-0", headers.Get("Authorization"))
 }
 
-// Scenario: the gateway sends every header Claude Code 2.1.321 sends, with the values CLIProxyAPI's measured baseline
-// names (helps/claude_device_profile.go:23-27,630-725; claude_executor_request.go:1840-1955). A partial bump must
-// fail this test.
+// Scenario: the gateway sends every header Claude Code 2.1.347 sends, with the values its binary sent to a local
+// stand-in (issue #2772) and CLIProxyAPI's measured baseline names for the rest (helps/claude_device_profile.go:23-27,
+// 630-725; claude_executor_request.go:1840-1955). A partial bump must fail this test.
 func TestClaudeSendsTheFullClaudeCodeHeaderSet(t *testing.T) {
 	t.Parallel()
 
@@ -400,7 +400,7 @@ func TestClaudeSendsTheFullClaudeCodeHeaderSet(t *testing.T) {
 	sentHeaders, _ := got.last(t)
 
 	want := map[string]string{
-		"User-Agent":        "claude-cli/2.1.321 (external, cli)",
+		"User-Agent":        "claude-cli/2.1.347 (external, cli)",
 		"Anthropic-Version": "2023-06-01",
 		"Anthropic-Dangerous-Direct-Browser-Access": "true",
 		"X-App":                       "cli",

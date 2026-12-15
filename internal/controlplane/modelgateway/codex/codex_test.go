@@ -141,12 +141,12 @@ func TestAGPT6ModelTakesTheLiteShape(t *testing.T) {
 	assert.Len(t, plain["input"], 1, "with no tools and no instructions nothing is put before the conversation")
 }
 
-// Scenario (issue #795): gpt-6.2-sol and gpt-6.2-astra take the lite shape,
-// as Codex's list at rust-v0.169.1 says (use_responses_lite).
+// Scenario (issues #795, #2772): gpt-6.3-astra, gpt-6.2-sol and gpt-6.2-astra
+// take the lite shape, as Codex's list at rust-v0.177.4 says (use_responses_lite).
 func TestTheGPT62ModelsTakeTheLiteShape(t *testing.T) {
 	t.Parallel()
 
-	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"} {
 		req, body := build(t, model, conversation)
 
 		assert.True(t, req.Lite, model)

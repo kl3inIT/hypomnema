@@ -36,7 +36,7 @@ MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDA8iMH5c02LilrsERw9t6Pv5Nc
 XcW+ML9FoCI6AOvOzwIDAQAB
 -----END PUBLIC KEY-----`
 
-// cosyVersion is the COSY version qodercli announces.
+// cosyVersion is the COSY version qodercli announces, as 9router-go does (qoder.go:161, 02d76b0); see userAgent.
 const cosyVersion = "1.0.0"
 
 // Creds is the identity a COSY signature is bound to (qoder.go QoderCosyCreds): the account's user id and a token

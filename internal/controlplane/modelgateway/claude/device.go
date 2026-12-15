@@ -18,8 +18,12 @@ import (
 	"time"
 )
 
+// The baseline is Claude Code's latest release, @anthropic-ai/claude-code 2.1.347 on npm (issue #2772): run against
+// a local stand-in, its binary sends this User-Agent, X-Stainless-Package-Version 0.128.0 (the Anthropic SDK it
+// bundles) and X-Stainless-Runtime-Version v26.12.1 (its Bun 1.5.0's Node version), the same SDK and runtime as
+// 2.1.321, CLIProxyAPI's measured baseline (helps/claude_device_profile.go:23-25).
 const (
-	defaultUserAgent      = "claude-cli/2.1.321 (external, cli)"
+	defaultUserAgent      = "claude-cli/" + CLIVersion + " (external, cli)"
 	defaultPackageVersion = "0.128.0"
 	defaultRuntimeVersion = "v26.12.1"
 	defaultOS             = "MacOS"
@@ -86,7 +90,7 @@ type DeviceProfile struct {
 	hasVersion     bool
 }
 
-// Version is the semantic version in the User-Agent, e.g. "2.1.321".
+// Version is the semantic version in the User-Agent, e.g. "2.1.347".
 func (p DeviceProfile) Version() string {
 	if p.hasVersion {
 		return strconv.Itoa(p.version.major) + "." + strconv.Itoa(p.version.minor) + "." + strconv.Itoa(p.version.patch)
@@ -96,7 +100,7 @@ func (p DeviceProfile) Version() string {
 		return strconv.Itoa(version.major) + "." + strconv.Itoa(version.minor) + "." + strconv.Itoa(version.patch)
 	}
 
-	return "2.1.321"
+	return CLIVersion
 }
 
 func defaultDeviceProfile() DeviceProfile {

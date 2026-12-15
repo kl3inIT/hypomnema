@@ -169,10 +169,11 @@ func TestAFreeModelIsAskedThroughTheRelayAsTheCLIAsks(t *testing.T) {
 
 	header, sentBody := g.relay.got.last(t)
 	assert.Equal(t, "Bearer public", header.Get("Authorization"), "no account, no key")
-	assert.Equal(t, "opencode/1.18.31", header.Get("User-Agent"))
+	assert.Equal(t, "opencode/1.19.6", header.Get("User-Agent"))
 	assert.Equal(t, "desktop", header.Get("X-Opencode-Client"))
 	assert.Equal(t, "global", header.Get("X-Opencode-Project"))
 	assert.Regexp(t, `^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`, header.Get("X-Opencode-Session"))
+	assert.Equal(t, header.Get("X-Opencode-Session"), header.Get("X-Opencode-Session-Id"), "OpenCode 1.19 names it twice")
 	assert.Regexp(t, `^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$`, header.Get("X-Opencode-Request"))
 	assert.Equal(t, "text/event-stream", header.Get("Accept"))
 	assert.Empty(t, header.Get("X-Client-Header"), "the client's own headers are not passed on")
@@ -537,7 +538,7 @@ func TestAResponsesOnlyFreeModelIsAskedThroughTheRelayOnResponses(t *testing.T) 
 
 	header, sentBody := g.relay.got.last(t)
 	assert.Equal(t, "Bearer public", header.Get("Authorization"), "no account, no key")
-	assert.Equal(t, "opencode/1.18.31", header.Get("User-Agent"))
+	assert.Equal(t, "opencode/1.19.6", header.Get("User-Agent"))
 	assert.Regexp(t, `^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`, header.Get("X-Opencode-Session"))
 	assert.Equal(t, "text/event-stream", header.Get("Accept"))
 

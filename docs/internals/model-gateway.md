@@ -104,6 +104,14 @@ It is the sole reader and writer of the `gateway_*` tables and serves OpenAI-com
 - **SSRF protection on compatible providers.** Custom OpenAI-/Anthropic-compatible provider base URLs pass through
   `compatible_ssrf.go` and `egress.go` so user-configured providers cannot target loopback or private networks unless
   explicitly permitted.
+- **The client versions announced to vendors are bumped by hand** (issues #795, #2772), each with the headers and
+  body its release changed, read in that release's code: Codex `codexCLIVersion` (`codex_adapter.go`) with
+  `codexClientVersion` (`subscription/models.go`) and the bundled `codexmodels/models.json`; Claude Code
+  `claude.CLIVersion` (`claude/cloak.go`, which the User-Agent and `cc_version` name) with
+  `subscription/limits.go` `claudeLimitsUserAgent`; OpenCode Free `opencodefree.Version`; Antigravity
+  `cloudcode` `fallbackVersion` and `changelists`, used only until the IDE's update manifest is read. Qoder's
+  `qodercli/1.0.0` identity is 9router-go's, kept while qodercli 1.1's new protocol is not ported. Nothing updates
+  them at run time.
 
 ## Error classification and invariants
 

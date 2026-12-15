@@ -69,10 +69,11 @@ test("a POST goes to opencode.ai's same path with its headers and body, and the 
       method: "POST",
       headers: {
         authorization: "Bearer public",
-        "user-agent": "opencode/1.18.31",
+        "user-agent": "opencode/1.19.6",
         "x-opencode-client": "desktop",
         "x-opencode-project": "global",
         "x-opencode-session": "ses_fff0123456789abcdefABCDEFGH",
+        "x-opencode-session-id": "ses_fff0123456789abcdefABCDEFGH",
         "x-opencode-request": "msg_0123456789abcdefABCDEFGHIJ",
         "x-opencode-relay-auth": "not for opencode",
         accept: "text/event-stream",
@@ -106,10 +107,11 @@ test("a POST goes to opencode.ai's same path with its headers and body, and the 
   assert.equal(got.body, body, "the body is not touched");
   for (const [name, value] of Object.entries({
     authorization: "Bearer public",
-    "user-agent": "opencode/1.18.31",
+    "user-agent": "opencode/1.19.6",
     "x-opencode-client": "desktop",
     "x-opencode-project": "global",
     "x-opencode-session": "ses_fff0123456789abcdefABCDEFGH",
+    "x-opencode-session-id": "ses_fff0123456789abcdefABCDEFGH",
     "x-opencode-request": "msg_0123456789abcdefABCDEFGHIJ",
     accept: "text/event-stream",
   })) {

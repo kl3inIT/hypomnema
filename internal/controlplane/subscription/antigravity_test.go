@@ -94,7 +94,7 @@ func newGoogle(t *testing.T) *google {
 		_, _ = fmt.Fprintf(w, `{"id":%q,"email":%q}`, g.user, g.email)
 	})
 	mux.HandleFunc("GET /manifest.yml", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "version: 2.31.4\nfiles:\n  - url: Antigravity.zip\n")
+		_, _ = io.WriteString(w, "version: 2.41.4\nfiles:\n  - url: Antigravity.zip\n")
 	})
 
 	for _, host := range []string{"daily", "prod"} {
@@ -468,7 +468,7 @@ func TestOwnerLogsAnAntigravityAccountIn(t *testing.T) {
 		assert.Empty(t, g.extra)
 
 		for _, agent := range g.agents {
-			assert.Equal(t, "antigravity/hub/2.31.4 (aidev_client; os_type=darwin; arch=arm64)", agent)
+			assert.Equal(t, "antigravity/hub/2.41.4 (aidev_client; os_type=darwin; arch=arm64)", agent)
 		}
 	})
 }

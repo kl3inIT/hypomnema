@@ -15,10 +15,10 @@ const (
 	// #1706, from OmniRoute opencodeFreeTierContract.ts:314 FREE_TIER_PUBLIC_CREDENTIAL and 9Router
 	// executors/opencode-zen.js:283 `Bearer public`).
 	Credential = "public"
-	// Version is the CLI version the request names (OmniRoute utils/opencodeCliVersion.ts:25
-	// OPENCODE_CLI_VERSION_FALLBACK and 9Router opencode-zen.js:18 OPENCODE_UA, both 1.18.31; the free tier asks for
-	// 1.17 or later).
-	Version = "1.18.31"
+	// Version is the CLI version the request names: OpenCode's latest release, opencode-ai 1.19.6 on npm (issue
+	// #2772), whose User-Agent is `opencode/<version>` (packages/opencode/src/session/llm/request.ts:17); the free
+	// tier asks for 1.17 or later (OmniRoute utils/opencodeCliVersion.ts:25).
+	Version = "1.19.6"
 	// Path is where a free model's chat is sent, under the relay's origin, which re-sends it to opencode.ai with the
 	// path kept (OmniRoute opencodeRelay.ts freeTierDispatchBase and opencodeFreeTierContract.ts:248
 	// FREE_TIER_INFERENCE_BASE_URL).
@@ -46,7 +46,9 @@ const (
 
 // Header is what a free model's request carries (decision 4 of issue #1706, from 9Router opencode-zen.js:268-293 and
 // OmniRoute executors/opencode.ts:1620-1650 with utils/opencodeHeaders.ts applyCliDefaults): the public credential,
-// the CLI's User-Agent, client and project, the conversation's session, the request's own id, and a stream.
+// the CLI's User-Agent, client and project, the conversation's session, the request's own id, and a stream. OpenCode
+// 1.19 names the session a second time as x-opencode-session-id (packages/opencode/src/session/llm/request.ts:187,
+// 9router-go internal/proxy/opencode.go:328).
 func Header(session, request string) http.Header {
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+Credential)
@@ -56,6 +58,7 @@ func Header(session, request string) http.Header {
 	h.Set("X-Opencode-Client", client)
 	h.Set("X-Opencode-Project", project)
 	h.Set("X-Opencode-Session", session)
+	h.Set("X-Opencode-Session-Id", session)
 	h.Set("X-Opencode-Request", request)
 
 	return h

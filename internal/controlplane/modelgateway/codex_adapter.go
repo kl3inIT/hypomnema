@@ -38,13 +38,21 @@ const (
 	// The Codex CLI the gateway presents itself as. The backend may refuse a
 	// version that grows too old; 9router-go's providers/client_identity.go
 	// is where to look for the one in use. It is Codex's latest release,
-	// rust-v0.169.1 (2026-11-17, issue #795), and the same as the version the
+	// rust-v0.177.4 (2026-12-12, issue #2772), and the same as the version the
 	// model list names (subscription/models.go, codexClientVersion).
-	codexCLIVersion = "0.169.1"
+	codexCLIVersion = "0.177.4"
 	codexOriginator = "codex_cli_rs"
 	codexUserAgent  = "codex_cli_rs/" + codexCLIVersion
 	// codexLiteHeader tells the backend a body has the lite shape.
 	codexLiteHeader = "x-openai-internal-codex-responses-lite"
+	// The response fields Codex rust-v0.177.4 asks the backend to leave out of
+	// every stream by default (codex-rs/core/src/client.rs:3065-3103,
+	// build_responses_headers with UsageAttributionPolicy::Exclude and
+	// with_default_stream_exclusions).
+	codexExcludeHeader             = "x-codex-exclude"
+	codexExclude                   = "tools,usage.attribution"
+	codexExcludeStreamFieldsHeader = "x-codex-exclude-stream-fields"
+	codexExcludeStreamFields       = "delta.sequence_number,reasoning.added.encrypted_content"
 	// maxEventBytes bounds one event of the backend's stream.
 	maxEventBytes = 10 << 20
 	// codexMaxTruncatedAccounts caps how many Codex accounts a single request
@@ -311,6 +319,8 @@ func (s *Server) codexPost(
 	req.Header["originator"] = []string{codexOriginator}
 	req.Header["version"] = []string{codexCLIVersion}
 	req.Header["chatgpt-account-id"] = []string{token.ExternalID}
+	req.Header[codexExcludeHeader] = []string{codexExclude}
+	req.Header[codexExcludeStreamFieldsHeader] = []string{codexExcludeStreamFields}
 
 	if built.CacheKey != "" {
 		req.Header["session_id"] = []string{built.CacheKey}

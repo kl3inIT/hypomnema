@@ -89,7 +89,7 @@ func newAntigravityWorldWithAgy(t *testing.T, agy modelgateway.AgyNodes, names .
 
 	google := http.NewServeMux()
 	google.HandleFunc("GET /manifest", func(rw http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(rw, "version: 2.31.4\n")
+		_, _ = io.WriteString(rw, "version: 2.41.4\n")
 	})
 	google.HandleFunc("POST /v1internal:fetchAvailableModels", func(rw http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(rw, `{"models":{"`+antigravityFlash+`":{"maxTokens":1048576,"maxOutputTokens":65536}}}`)
