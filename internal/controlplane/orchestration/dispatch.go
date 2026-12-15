@@ -1234,6 +1234,10 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
 	conv store.Conversation, to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time,
 ) error {
+	if ended, err := s.attemptsUsed(ctx, q, now, d, conv, to, class, result, resetsAt); err != nil || ended {
+		return err
+	}
+
 	switch to {
 	case DispatchSucceeded:
 		if err := s.completeTask(ctx, q, now, d.TaskID, result.Summary); err != nil {
@@ -1288,32 +1292,9 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
-		code, reason := CoolingRateLimit, string(FailureRateLimited)
-		if result != nil && result.CoolingCode != "" {
-			code = result.CoolingCode
-		}
-		// The worker's words say what the vendor refused, as sub2api keeps an account's error message
-		// (backend/internal/service/ratelimit_service.go, SetError; issue #2401).
-		if result != nil && strings.TrimSpace(result.Summary) != "" {
-			reason = OffReason(result.Summary)
-		}
-
-		until := now + coolingFor(code).Milliseconds()
-		if resetsAt != nil {
-			until = max(resetsAt.UnixMilli(), now)
-		}
-
-		if err := coolAccount(ctx, q, now, d.ID, conv, until, code, reason); err != nil {
+		until, refused, err := restLimitedAccount(ctx, q, now, d, conv, result, resetsAt)
+		if err != nil {
 			return err
-		}
-
-		// A ban is no rate limit: the one account is off until the owner turns it on, and the Task goes on at once
-		// under another (accountGoneForGood), with no hold.
-		refused := code == CoolingAuth && conv.AccountRef != profilestore.GatewayAccountRef
-		if refused {
-			if err := takeRefusedAccountOff(ctx, q, now, d, conv, reason); err != nil {
-				return err
-			}
 		}
 
 		// A Task a backup may take over is not held until the reset: the
@@ -1356,6 +1337,73 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	default:
 		return s.countStalledFailure(ctx, q, now, d.TaskID, class)
 	}
+}
+
+// restLimitedAccount cools the account of a Dispatch that hit a limit, on every node, until its reset, and takes one its
+// vendor refused for good out of use. until is when it is free again; refused whether it was taken out.
+func restLimitedAccount(ctx context.Context, q *store.Queries, now int64, d store.Dispatch, conv store.Conversation,
+	result *Result, resetsAt *time.Time,
+) (until int64, refused bool, err error) {
+	code, reason := CoolingRateLimit, string(FailureRateLimited)
+	if result != nil && result.CoolingCode != "" {
+		code = result.CoolingCode
+	}
+	// The worker's words say what the vendor refused, as sub2api keeps an account's error message
+	// (backend/internal/service/ratelimit_service.go, SetError; issue #2401).
+	if result != nil && strings.TrimSpace(result.Summary) != "" {
+		reason = OffReason(result.Summary)
+	}
+
+	until = now + coolingFor(code).Milliseconds()
+	if resetsAt != nil {
+		until = max(resetsAt.UnixMilli(), now)
+	}
+
+	if err := coolAccount(ctx, q, now, d.ID, conv, until, code, reason); err != nil {
+		return 0, false, err
+	}
+
+	// A ban is no rate limit: the one account is off until the owner turns it on, and the Task goes on at once
+	// under another (accountGoneForGood), with no hold.
+	refused = code == CoolingAuth && conv.AccountRef != profilestore.GatewayAccountRef
+	if refused {
+		if err := takeRefusedAccountOff(ctx, q, now, d, conv, reason); err != nil {
+			return 0, false, err
+		}
+	}
+
+	return until, refused, nil
+}
+
+// attemptsUsed counts a Dispatch that ended failed or abandoned toward its Task's MaxTaskAttempts (issue #2766) and
+// fails the Task at the last: a long chain walked entry by entry, each retried on its limit, does not multiply the
+// calls one Task makes. The account of a limited Dispatch rests as it would otherwise. A class that blocks the Task
+// rather than retrying it (a policy refusal, a login) keeps its block, so a refusal stays the owner's to reopen.
+// ended is whether the Task failed here.
+func (s *Service) attemptsUsed(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
+	conv store.Conversation, to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time,
+) (ended bool, err error) {
+	if to != DispatchFailed && to != DispatchAbandoned {
+		return false, nil
+	}
+
+	n, err := q.RecordTaskAttempt(ctx, d.TaskID)
+	if err != nil {
+		return false, fmt.Errorf("counting an attempt of %s: %w", d.TaskID, err)
+	}
+
+	if n < MaxTaskAttempts || class == FailurePolicyRefusal || class == FailureNeedsAuth {
+		return false, nil
+	}
+
+	if to == DispatchFailed && class == FailureRateLimited {
+		if _, _, err := restLimitedAccount(ctx, q, now, d, conv, result, resetsAt); err != nil {
+			return false, err
+		}
+	}
+
+	return true, failTask(ctx, q, now, d.TaskID,
+		fmt.Sprintf("%d attempts in a row ended without success; the last: %s", n, or(string(class), string(to))))
 }
 
 // countStalledFailure counts a failure of the Task, or fails it when its last attempts made no successful tool call.

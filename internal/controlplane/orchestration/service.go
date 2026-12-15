@@ -36,6 +36,8 @@ type Service struct {
 	newID  func(prefix string) string
 	// random returns a number in [0, 1) for the back-off jitter.
 	random func() float64
+	// roleChainMax bounds a role's chain (WithRoleChainMax).
+	roleChainMax int
 	// notify wakes event readers after each commit.
 	notify     *notifier
 	signalOrch func()
@@ -125,6 +127,12 @@ func WithVaultMaskVersionCleanup(destroy func(context.Context, *sql.Tx, int64) e
 	return func(s *Service) { s.destroyUnusedMaskVersions = destroy }
 }
 
+// WithRoleChainMax sets how many entries a role's chain may hold (issue #2766), from the control plane's
+// HYPOMNEMA_ROLE_CHAIN_MAX; 0 keeps profilestore.DefaultRoleChainMax.
+func WithRoleChainMax(n int) ServiceOption {
+	return func(s *Service) { s.roleChainMax = n }
+}
+
 // WithReadDB gives the Service a separate read-only pool for WAL concurrency
 // (issue #1895). Nil falls back to the writer database.
 func WithReadDB(db *sql.DB) ServiceOption {
@@ -197,7 +205,7 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
 		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID).WithOnCreated(s.onInboxItemCreated)
 	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
-		WithPlacement(profilePlacement{s})
+		WithPlacement(profilePlacement{s}).WithRoleChainMax(s.roleChainMax)
 	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)
 
 	return s

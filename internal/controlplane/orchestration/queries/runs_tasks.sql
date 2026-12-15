@@ -155,6 +155,11 @@ SELECT id FROM tasks WHERE run_id = @run_id AND status IN (sqlc.slice('statuses'
 UPDATE tasks SET failure_count = failure_count + 1, updated_at = @now WHERE id = @id
 RETURNING failure_count;
 
+-- name: RecordTaskAttempt :one
+-- A Dispatch of the Task ended failed or abandoned (issue #2766), counted apart from the breaker's failures.
+UPDATE tasks SET attempts = attempts + 1 WHERE id = @id
+RETURNING attempts;
+
 -- name: TakeBackTaskFailures :exec
 -- Failed starts the Task got past on another node are not its own (issue #2261). updated_at stays, as the Task's
 -- status does.
@@ -172,7 +177,7 @@ UPDATE tasks SET not_before = @not_before, updated_at = @now WHERE id = @id;
 UPDATE tasks SET cancel_requested_at = coalesce(cancel_requested_at, @now), updated_at = @now WHERE id = @id;
 
 -- name: ResetTaskFailures :exec
-UPDATE tasks SET failure_count = 0, not_before = NULL, updated_at = @now WHERE id = @id;
+UPDATE tasks SET failure_count = 0, attempts = 0, not_before = NULL, updated_at = @now WHERE id = @id;
 
 -- name: InsertFollowUp :exec
 INSERT INTO task_follow_ups (id, task_id, note, asked_by, created_at)

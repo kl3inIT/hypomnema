@@ -148,6 +148,8 @@ type Store struct {
 	// placement says whether a worker can start under a profile; nil says
 	// nothing.
 	placement Placement
+	// chainMax bounds a role's chain; 0 is DefaultRoleChainMax.
+	chainMax int
 }
 
 // New returns the Store over the orchestration database. newID and signal
@@ -164,6 +166,22 @@ func (s *Store) WithReadDB(db *sql.DB) *Store {
 	}
 
 	return s
+}
+
+// WithRoleChainMax sets how many entries a role's chain may hold, the control plane's HYPOMNEMA_ROLE_CHAIN_MAX; 0
+// keeps DefaultRoleChainMax.
+func (s *Store) WithRoleChainMax(n int) *Store {
+	s.chainMax = n
+
+	return s
+}
+
+func (s *Store) roleChainMax() int {
+	if s.chainMax == 0 {
+		return DefaultRoleChainMax
+	}
+
+	return s.chainMax
 }
 
 // WithPlacement lets the store say of each profile it reads whether a worker

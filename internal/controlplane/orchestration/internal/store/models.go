@@ -1702,6 +1702,7 @@ type Task struct {
 	ReadOnly          int64
 	ForkReview        int64
 	Title             sql.NullString
+	Attempts          int64
 }
 
 type TaskDep struct {

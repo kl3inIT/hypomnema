@@ -88,6 +88,12 @@ const (
 	// chain before it fails (issue #1997). From: oh-my-opencode runtime_fallback max_fallback_attempts: 3
 	// (docs/reference/configuration.md:1130-1166); applying it to a run that stops without finishing is inference.
 	WorkerErrorFallbacks = 3
+	// MaxTaskAttempts: a Task whose Dispatches ended failed or abandoned this many times in a row, whatever their
+	// class, fails (issue #2766), so a long role chain walked entry by entry does not multiply the calls one Task makes.
+	// From OmniRoute's maxGlobalAttempts: 30, a cap on the attempts of one request across all its targets and
+	// fallbacks (open-sse/services/comboConfig.ts:140, combo/executeTargetAttempt.ts:187-190), and omp's
+	// retry.maxRetries, whose count a success resets. Reopening or following up the Task resets it, as failure_count.
+	MaxTaskAttempts = 30
 	// WorkerErrorFirstProgress: a role-routed Dispatch that made no progress at all this long after it started ends
 	// worker_error (issue #1997). From: oh-my-opencode runtime_fallback first_prompt_timeout_seconds: 300.
 	WorkerErrorFirstProgress = 5 * time.Minute

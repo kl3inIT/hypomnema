@@ -30,6 +30,18 @@ var ErrRoleEntry = errors.New("role entry unavailable")
 // RoleRuntime stands for the runtime of a role's version: its chain names the runtimes.
 const RoleRuntime = "@role"
 
+// DefaultRoleChainMax is how many entries a role's chain may hold unless the control plane's
+// HYPOMNEMA_ROLE_CHAIN_MAX says otherwise (issue #2766): the same model through two providers and a last resort did
+// not fit in six. From litellm's max_fallbacks, a Router setting (Router(max_fallbacks=), ROUTER_MAX_FALLBACKS); 10 is
+// the owner's (2026-12-15, #2766).
+const DefaultRoleChainMax = 10
+
+// RoleChainMaxMin is the least the setting takes: a reviewer's chain needs entries of two vendors (validateRouting).
+const RoleChainMaxMin = 2
+
+// RoleChainMaxLimit bounds the setting, as oh-my-opencode takes max_fallback_attempts from 1 to 20.
+const RoleChainMaxLimit = 20
+
 // RoleEntry is one runtime, provider and model of a role's chain.
 type RoleEntry struct {
 	Runtime  string `json:"runtime" yaml:"runtime"`
@@ -113,14 +125,14 @@ func (s *Store) ApplyRoleRouting(ctx context.Context, source string) error {
 		return err
 	}
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		if err := validateRouting(ctx, q, routing); err != nil {
+		if err := validateRouting(ctx, q, routing, s.roleChainMax()); err != nil {
 			return err
 		}
 		return q.SetRoleRouting(ctx, source)
 	})
 }
 
-func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting) error {
+func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting, chainMax int) error {
 	if _, ok := routing["planner"]; ok {
 		return fmt.Errorf("%w: role planner was renamed to architect; use architect instead", storeerr.ErrInvalid)
 	}
@@ -133,8 +145,9 @@ func validateRouting(ctx context.Context, q *store.Queries, routing roleRouting)
 		}
 		for _, kind := range TaskKinds {
 			chain := routing[role][kind]
-			if len(chain) == 0 || len(chain) > MaxFallbacks+1 {
-				return fmt.Errorf("%w: %s/%s must have 1 to %d entries", storeerr.ErrInvalid, role, kind, MaxFallbacks+1)
+			if len(chain) == 0 || len(chain) > chainMax {
+				return fmt.Errorf("%w: %s/%s must have 1 to %d entries (HYPOMNEMA_ROLE_CHAIN_MAX on the control plane)",
+					storeerr.ErrInvalid, role, kind, chainMax)
 			}
 			vendors := map[string]bool{}
 			for index, entry := range chain {

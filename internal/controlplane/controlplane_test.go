@@ -162,6 +162,36 @@ func TestServeServesTheProfilerOnItsOwnListener(t *testing.T) {
 	require.NoError(t, <-served)
 }
 
+// A role routing chain holds 10 entries unless HYPOMNEMA_ROLE_CHAIN_MAX names 2 to 20 (issue #2766);
+// 1 is refused, since a reviewer chain needs two vendors.
+func TestLoadConfigReadsTheRoleChainLength(t *testing.T) {
+	t.Parallel()
+
+	load := func(n string) (controlplane.Config, error) {
+		return controlplane.LoadConfig(func(name string) string {
+			return map[string]string{
+				"HYPOMNEMA_DATABASE_PATH":  filepath.Join(t.TempDir(), "hypomnema.db"),
+				"HYPOMNEMA_ROLE_CHAIN_MAX": n,
+			}[name]
+		})
+	}
+
+	cfg, err := load("")
+	require.NoError(t, err)
+	assert.Equal(t, 10, cfg.RoleChainMax)
+
+	for want, raw := range map[int]string{2: "2", 12: "12", 20: "20"} {
+		cfg, err = load(raw)
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, cfg.RoleChainMax)
+	}
+
+	for _, bad := range []string{"0", "1", "21", "-3", "ten"} {
+		_, err = load(bad)
+		require.ErrorContains(t, err, "HYPOMNEMA_ROLE_CHAIN_MAX", bad)
+	}
+}
+
 func TestLoadConfigRequiresTheDatabasePath(t *testing.T) {
 	t.Parallel()
 
