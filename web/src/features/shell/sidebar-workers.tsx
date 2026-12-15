@@ -30,7 +30,7 @@ import {
 // WorkerFold is the end of a Bot's row with workers: how many need the owner, failed and run, which fold the list.
 // It has no chevron: the row's one chevron opens the thread peek, as in Orca, whose worker counts are plain status
 // beside the chat's own fold (BotChatTreeGroup.tsx:148-200, 296-309), and in OpenMausBot, whose Bot row has one
-// chevron (src/components/Sidebar.tsx:871-877). The open count is filled instead (owner, 2026-12-15).
+// chevron (src/components/Sidebar.tsx:871-877).
 export function WorkerFold({
   name,
   counts,
@@ -62,7 +62,6 @@ export function WorkerFold({
       onClick={onToggle}
       className={cn(
         "flex h-5 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground tabular-nums outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:h-7",
-        open && "bg-sidebar-row-hover text-foreground",
         className,
       )}
     >

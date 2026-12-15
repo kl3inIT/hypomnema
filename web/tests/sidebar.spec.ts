@@ -655,6 +655,10 @@ test("a Bot's workers start folded and a Task opened does not keep them unfolded
   await page.goto("/chats/cht_2?task=tsk_run")
   const panel = page.getByRole("dialog", { name: "Add Google login to the web client" })
   await expect(panel).toBeVisible()
+  // The modal dialog hides the sidebar from the ARIA tree, so wait on the DOM list itself before the shot.
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await expect(page.locator('ul[aria-label="Workers of coordinator"]')).toBeVisible()
+  }
   await shot(page, "sidebar-2783-task-open")
   await panel.getByRole("button", { name: "Close" }).click()
   await expect(panel).toHaveCount(0)
