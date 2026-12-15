@@ -52,8 +52,8 @@ plane's `HYPOMNEMA_ROLE_CHAIN_MAX` changes the 10, from 2 (a reviewer's chain ne
 the setting. It bounds only what is applied: a routing stored before the setting was lowered keeps running. A Bot's
 or a profile's own fallbacks stay at most five (`profilestore.MaxFallbacks`). However long the chain, a Task whose
 Dispatches end failed or abandoned `MaxTaskAttempts` (30) times in a row fails, rate limits included, as OmniRoute
-ends a request after `maxGlobalAttempts` (30); a policy refusal or a login at the last still blocks it as usual.
-Reopening or following it up starts the count again.
+ends a request after `maxGlobalAttempts` (30); a policy refusal or a login at the last still blocks it as usual, and
+a refusal there is not handed off to another vendor. Reopening or following it up starts the count again.
 
 The reviewer's chain must name at least two vendors and none of unknown vendor (`profilestore.ModelVendor`, by the
 model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `glm-`, Tencent `hy3`, `hy4`, `hy4-...`).

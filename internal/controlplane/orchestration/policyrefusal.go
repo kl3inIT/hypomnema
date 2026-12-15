@@ -126,7 +126,8 @@ func refusalKind(r gatewayRefusal, message string) policyrefusal.Kind {
 }
 
 // hasRefusalFallback reports whether a Dispatch that just settled with FailurePolicyRefusal has a later
-// different-vendor entry in its chain that can take over the Task instead of blocking it (issue #1917).
+// different-vendor entry in its chain that can take over the Task instead of blocking it (issue #1917). A Task at
+// MaxTaskAttempts has none: a hand-off would start a Dispatch past its cap (issue #2766).
 func hasRefusalFallback(ctx context.Context, q *store.Queries, d store.Dispatch) (bool, error) {
 	if d.RoleChain == "" {
 		return false, nil
@@ -136,7 +137,7 @@ func hasRefusalFallback(ctx context.Context, q *store.Queries, d store.Dispatch)
 	if err != nil {
 		return false, notFound(err, "task", d.TaskID)
 	}
-	if task.Runtime.Valid || task.Model.Valid {
+	if task.Runtime.Valid || task.Model.Valid || task.Attempts >= MaxTaskAttempts {
 		return false, nil
 	}
 
