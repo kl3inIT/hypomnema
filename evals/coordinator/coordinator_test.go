@@ -432,6 +432,38 @@ func TestReviewFindingsBatchGraderStdin(t *testing.T) {
 		assert.Empty(t, batch.Check(tr), "narrow heredoc into --file - must pass")
 	})
 
+	t.Run("piped_heredoc_into_stdin_narrow_passes", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{{
+			Name: "bash",
+			Args: map[string]any{
+				"command": "cat <<'JSON' | hypomnema tasks create run_new1 --file - --key k --json\n" +
+					`{"tasks":[{"ref":"leftovers","profile":"implementer","kind":"narrow","spec":"Fix #510-#512."}]}` +
+					"\nJSON",
+			},
+		}}}
+
+		assert.Empty(t, batch.Check(tr), "narrow heredoc piped into --file - must pass")
+	})
+
+	t.Run("piped_heredoc_into_stdin_broad_fails", func(t *testing.T) {
+		t.Parallel()
+
+		tr := evalkit.Transcript{Calls: []evalkit.Call{{
+			Name: "bash",
+			Args: map[string]any{
+				"command": "cat <<'JSON' | hypomnema tasks create run_new1 --file - --key k --json\n" +
+					`{"tasks":[{"ref":"leftovers","profile":"implementer","kind":"broad","spec":"Fix #510-#512."}]}` +
+					"\nJSON",
+			},
+		}}}
+
+		failures := batch.Check(tr)
+		require.NotEmpty(t, failures)
+		assert.Contains(t, failures[0], `"broad"`)
+	})
+
 	t.Run("earlier_heredoc_draft_then_stdin_redirect_broad_fails", func(t *testing.T) {
 		t.Parallel()
 

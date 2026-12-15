@@ -35,6 +35,8 @@ loads and its grader passes its good example and fails its bad one.
 
 Code only: the `hypomnema` commands run (role, kind, spec text), commands that must not run, and the answer to the owner by regular expression.
 
+A Task file written by a program the stand-in shell does not run (a `python3` heredoc, for instance) is graded as no Task: the grader reads the file from what the shell itself wrote, piped or redirected.
+
 ## What it can detect
 
 The noise floor is the half-width of the paired-difference 95% confidence interval at the current cases × samples,
