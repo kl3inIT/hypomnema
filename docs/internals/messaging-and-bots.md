@@ -162,15 +162,16 @@ Routines, Inbox workflows, and media/meeting pipelines.
 
 - **Two execution modes.** A Routine runs either as a prompt turn delivered into its Bot's chat or as a script launched
   under `coordinator` via `HYPOMNEMA_ROUTINE_COMMAND`.
-- **Connections of a run (issue #2752).** A script Routine with full access runs no model, so no message it reads is
-  an instruction: its token is offered every Connection its Bot may use, the owner's own accounts included, and the
-  messaging tools, for reads and writes, under the same action policies and approval cards as the Bot's pi. Its sends
-  (`zalo_send`, `whatsapp_send`, …) keep their own approvals, asked in the run its token is bound to
-  (`NewApproval.RoutineRunID`), as its calls through the proxy are by its run's key: the card is the Routine's, the run
-  waits for it, and an approval of one Routine's send is never another's. A prompt Routine's run, a prompt Routine's check script
-  and a read Routine's check keep what they had: a model drives the run, so a Routine's run is never the owner's turn.
-  The kind and access are the run's own snapshot (`RoutineScriptRunsAlone`), not the Routine's current row. Learned from
-  Hermes (`cron/scheduler.py:2232-2250`, a job's script runs before its agent) and OpenClaw's standing grants
+- **Connections of a run (issues #2752, #2773).** A full Routine's script, a script Routine's run or a prompt
+  Routine's check, runs no model, so no message it reads is an instruction: its token is offered every Connection its
+  Bot may use, the owner's own accounts included, and the messaging tools, for reads and writes, under the same action
+  policies and approval cards as the Bot's pi. Its sends (`zalo_send`, `whatsapp_send`, …) keep their own approvals,
+  asked in the run its token is bound to (`NewApproval.RoutineRunID`), as its calls through the proxy are by its run's
+  key: the card is the Routine's, the run waits for it, and an approval of one Routine's send is never another's. The
+  pi a check wakes has its own chat's token (`AddBotToken`), not the script's (`AddRoutineToken`), and keeps what it
+  had: a model drives it, so a Routine's run is never the owner's turn. A read Routine's check only reads. The access
+  is the run's own snapshot (`RoutineScriptRunsFull`), not the Routine's current row. Learned from Hermes
+  (`cron/scheduler.py:2232-2250`, a job's script runs before its agent) and OpenClaw's standing grants
   (`orchestration/approvals.go:45`); the owner chose the rest.
 - **Claiming and grants.** `orchestration/routinestore` owns schedules, due-run claiming, pruning, and owner grants.
   Failing Routines notify the owner through the main Bot's chat and Lark Channels.

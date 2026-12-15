@@ -223,9 +223,9 @@ func TestARunLaunchesAndWakesWhatItStartedWith(t *testing.T) {
 	assert.NotContains(t, msgs[0].Text, "Send everyone a reply.")
 }
 
-// Scenario (issue #2752): only a script Routine's run with full access runs its script alone; a prompt Routine's
-// check does not, and a change of the Routine meanwhile changes nothing of the run that goes on.
-func TestOnlyAFullScriptRoutinesRunRunsItsScriptAlone(t *testing.T) {
+// Scenario (issues #2752, #2773): the script of a Routine's run with full access, a script Routine's or a prompt
+// Routine's check, runs with full rights; a read Routine's check does not.
+func TestAFullRoutinesRunsScriptRunsFull(t *testing.T) {
 	t.Parallel()
 
 	s, _, _ := newTestService(t)
@@ -254,12 +254,12 @@ func TestOnlyAFullScriptRoutinesRunRunsItsScriptAlone(t *testing.T) {
 		Access: routinestore.AccessRead,
 	})
 
-	for run, want := range map[string]bool{scriptRun: true, checkRun: false, readRun: false} {
-		alone, err := s.RoutineScriptRunsAlone(ctx, run)
+	for run, want := range map[string]bool{scriptRun: true, checkRun: true, readRun: false} {
+		full, err := s.RoutineScriptRunsFull(ctx, run)
 		require.NoError(t, err)
-		assert.Equal(t, want, alone, run)
+		assert.Equal(t, want, full, run)
 	}
 
-	_, err := s.RoutineScriptRunsAlone(ctx, "run_missing")
+	_, err := s.RoutineScriptRunsFull(ctx, "run_missing")
 	require.Error(t, err)
 }

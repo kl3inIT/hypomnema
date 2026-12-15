@@ -554,7 +554,8 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 	require.NoError(t, err)
 	checkKey, err := w.svc.AddRoutineToken(ctx, "pi", check.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"work"}, labels(checkKey), "a prompt Routine's check is never the owner's turn")
+	assert.ElementsMatch(t, []string{"work", "me"}, labels(checkKey),
+		"a full prompt Routine's check runs no model either: it gets its Bot's accounts (#2773)")
 
 	chat, err := w.svc.CreateChat(ctx, "", "")
 	require.NoError(t, err)

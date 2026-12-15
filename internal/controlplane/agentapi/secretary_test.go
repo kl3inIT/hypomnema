@@ -236,7 +236,7 @@ func TestAReadRoutinesCheckReadsAsItsRunAndNothingMore(t *testing.T) {
 
 	listed = toolNames(sw.tools(fullScript))
 	assert.NotContains(t, listed, agenttool.ToolAccountRead)
-	assert.NotContains(t, listed, agenttool.ToolZaloMessages, "the owner's own accounts are never a full run's")
+	assert.Contains(t, listed, agenttool.ToolZaloMessages, "a full run's check uses its Bot's accounts (#2773)")
 }
 
 // Scenario: issue #1023, section 5: the Thư ký Bot's read run reads the meeting the owner recorded, with its
@@ -371,8 +371,8 @@ func TestARunKeepsTheAccessItStartedWith(t *testing.T) {
 	require.NoError(t, err)
 
 	listed = toolNames(sw.tools(fullScript))
-	assert.NotContains(t, listed, agenttool.ToolAccountRead, "a run that started full never reads his accounts")
-	assert.NotContains(t, listed, agenttool.ToolZaloMessages)
+	assert.NotContains(t, listed, agenttool.ToolAccountRead, "a run that started full is not a read run")
+	assert.Contains(t, listed, agenttool.ToolZaloSend, "it keeps the full check's rights it started with (#2773)")
 }
 
 // laterNotes stands for a meeting named and transcribed at 09:00 whose notes became ready at 10:00, and whose two
