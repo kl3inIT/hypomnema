@@ -134,9 +134,7 @@ function ConversationView({
               />
             ))
           )}
-          {view.working && (
-            <WorkingFor since={view.workingSince} compacting={view.compacting} />
-          )}
+          {view.working && <WorkingFor since={view.workingSince} compacting={view.compacting} />}
         </StickToBottom.Content>
         <FollowViewportResize />
         <ScrollDown />
@@ -432,9 +430,7 @@ function WorkingFor({ since, compacting }: { since?: string; compacting: boolean
       className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums"
       aria-live="polite"
     >
-      <span className="live-tool-shine">
-        {compacting ? "Compacting conversation" : "Working"}
-      </span>
+      <span className="live-tool-shine">{compacting ? "Compacting conversation" : "Working"}</span>
       <span>for {elapsed}</span>
     </div>
   )
