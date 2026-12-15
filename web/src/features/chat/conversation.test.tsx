@@ -141,4 +141,37 @@ describe("Working for", () => {
 
     expect(screen.getByText("for 0s")).toBeInTheDocument()
   })
+
+  test("reads Compacting conversation while pi compacts, with the time since the turn started", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"], now })
+
+    render(
+      <Conversation
+        view={makeView(2, {
+          working: true,
+          compacting: true,
+          workingSince: "2026-12-09T10:15:30Z",
+        })}
+        botName="Builder"
+        empty={<div>Empty</div>}
+      />,
+    )
+
+    expect(screen.getByText("Compacting conversation")).toBeInTheDocument()
+    expect(screen.queryByText("Working")).not.toBeInTheDocument()
+    expect(screen.getByText("for 35s")).toBeInTheDocument()
+  })
+
+  test("reads Working when pi does not compact", () => {
+    render(
+      <Conversation
+        view={makeView(2, { working: true, compacting: false })}
+        botName="Builder"
+        empty={<div>Empty</div>}
+      />,
+    )
+
+    expect(screen.getByText("Working")).toBeInTheDocument()
+    expect(screen.queryByText("Compacting conversation")).not.toBeInTheDocument()
+  })
 })
