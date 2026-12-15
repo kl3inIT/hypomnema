@@ -313,3 +313,20 @@ func TestShellScriptedPipedToUnknown(t *testing.T) {
 	assert.True(t, ok)
 	assert.JSONEq(t, `{"state":"OPEN"}`, out)
 }
+
+// Scenario: a program a case brings through Commands answers the whole line when a later pipe stage is a program the
+// shell does not know.
+func TestShellCommandsPipedToUnknown(t *testing.T) {
+	t.Parallel()
+
+	for _, line := range []string{"hypomnema foo --help | jq .", "hypomnema foo --help | awk '{print $1}'"} {
+		sh := evalkit.NewShell("/work/widgets", nil, "hyp/tsk_x", nil)
+		sh.Commands = map[string]func([]string) (string, int, bool){
+			"hypomnema": func([]string) (string, int, bool) { return "usage: hypomnema foo\n", 0, true },
+		}
+
+		out, ok := sh.Run(line)
+		assert.True(t, ok, line)
+		assert.Equal(t, "usage: hypomnema foo", out, line)
+	}
+}
