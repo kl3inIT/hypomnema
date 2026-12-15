@@ -20,11 +20,12 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
-// Scenario (issue #2752, owner 2026-12-14): a script Routine runs no model, so no message it reads is an instruction:
-// its token gets what its Bot has, the owner's own Zalo account included, for reads, files and sends. A prompt
-// Routine's run and its check script, and a Bot without the Connection, get nothing of it. The send from the
-// script waits for the owner's approval as the Bot's pi's send does.
-func TestAScriptRoutineUsesItsBotsOwnAccountsAndAPromptRoutineDoesNot(t *testing.T) {
+// Scenario (issues #2752, #2773, owner 2026-12-14 and 2026-12-15): a full Routine's script runs no model, so no
+// message it reads is an instruction: its token gets what its Bot has, the owner's own Zalo account included, for
+// reads, files and sends, whether it is a script Routine's run or a prompt Routine's check. The pi a check wakes,
+// whose turn a model drives, and a Bot without the Connection, get nothing of it; a read Routine's check still only
+// reads. The send from a script waits for the owner's approval as the Bot's pi's send does.
+func TestAFullRoutinesScriptUsesItsBotsOwnAccountsAndItsWokenPiDoesNot(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
@@ -50,17 +51,24 @@ func TestAScriptRoutineUsesItsBotsOwnAccountsAndAPromptRoutineDoesNot(t *testing
 	})
 	require.NoError(t, err)
 
-	// token starts a run of a Routine and gives the token of its script.
-	token := func(bot string, spec routinestore.RoutineSpec) string {
+	// started starts a run of a Routine and gives the run and the token of its script.
+	started := func(bot string, spec routinestore.RoutineSpec) (string, string) {
 		t.Helper()
 
 		spec.Bot, spec.EveryMinutes = bot, 60
 		routine, err := w.svc.Routines().PutRoutine(ctx, spec, routinestore.RoutineAuthor{})
 		require.NoError(t, err)
-		_, err = w.svc.RunRoutineNow(ctx, routine.ID)
+		run, err := w.svc.RunRoutineNow(ctx, routine.ID)
 		require.NoError(t, err)
 		key, err := w.svc.AddRoutineToken(ctx, "pi", routine.ID)
 		require.NoError(t, err)
+
+		return run.Run.ID, key
+	}
+	token := func(bot string, spec routinestore.RoutineSpec) string {
+		t.Helper()
+
+		_, key := started(bot, spec)
 
 		return key
 	}
@@ -94,10 +102,37 @@ func TestAScriptRoutineUsesItsBotsOwnAccountsAndAPromptRoutineDoesNot(t *testing
 	assert.True(t, w.judge.asked[0].Caller.Coordinator)
 	assert.Equal(t, withZalo.ID, w.judge.asked[0].Caller.Bot)
 
-	checkKey := token(withZalo.ID, check)
-	assert.NotContains(t, toolNames(w.tools(checkKey)), agenttool.ToolZaloMessages, "a prompt Routine's check")
-	status, _, _ = w.use(checkKey, agenttool.ToolZaloMessages, `{"chat":"120363@g.us"}`)
-	assert.Equal(t, http.StatusNotFound, status)
+	checkRun, checkKey := started(withZalo.ID, check)
+	assert.Subset(t, toolNames(w.tools(checkKey)), []string{agenttool.ToolZaloMessages, agenttool.ToolZaloSend},
+		"a full prompt Routine's check runs no model either (#2773)")
+	status, text, isError = w.use(checkKey, agenttool.ToolZaloMessages, `{"chat":"120363@g.us"}`)
+	require.Equal(t, http.StatusOK, status, text)
+	require.False(t, isError, text)
+	assert.Contains(t, text, `"ID": "m1"`)
+
+	woken, err := w.svc.WakeRoutineRun(ctx, checkRun, "zalo:me 120363@g.us: 1 new\n")
+	require.NoError(t, err)
+	pi, err := w.svc.AddBotToken(ctx, "pi", woken.Run.ChatID, withZalo.ID)
+	require.NoError(t, err)
+	givenToPi(ctx, t, w.svc, woken.Run.ChatID)
+
+	for _, tool := range []string{agenttool.ToolZaloMessages, agenttool.ToolZaloSend} {
+		status, text, isError = w.use(pi, tool, `{"chat":"120363@g.us","text":"Hello"}`)
+		assert.True(t, status != http.StatusOK || isError, "the pi its check woke is a model's turn: %s: %s", tool, text)
+	}
+
+	assert.Empty(t, w.whatsapp.sent)
+	assert.Len(t, w.judge.asked, 1, "the woken pi's send was refused, not asked")
+
+	read := check
+	read.Name, read.Access = "watch", routinestore.AccessRead
+	readKey := token(withZalo.ID, read)
+	status, text, isError = w.use(readKey, agenttool.ToolZaloMessages, `{"chat":"120363@g.us"}`)
+	require.Equal(t, http.StatusOK, status, text)
+	require.False(t, isError, text)
+	_, text, isError = w.use(readKey, agenttool.ToolZaloSend, `{"chat":"120363@g.us","text":"Hello"}`)
+	assert.True(t, isError, text)
+	assert.Contains(t, text, agenttool.ReadRunRefusal, "a read Routine's check still only reads")
 
 	none := token(without.ID, routinestore.RoutineSpec{
 		Name: "sync2", Kind: routinestore.RoutineScript, Script: "sync.sh", ScriptText: "#!/bin/sh\n",
@@ -107,11 +142,12 @@ func TestAScriptRoutineUsesItsBotsOwnAccountsAndAPromptRoutineDoesNot(t *testing
 	assert.Equal(t, http.StatusNotFound, status)
 }
 
-// Scenario (review of PR #2756): a send from a script Routine is judged by the real service proxy, as production wires
+// Scenario (review of PR #2756, issue #2773): a send from a full Routine's script, a script Routine's or a prompt
+// Routine's check, is judged by the real service proxy, as production wires
 // it (serve_init.go, WithJudge(proxy)). Its Approval is its Routine's run's, as a script's own Connection call through
 // the proxy is: the card shows on that Routine's panel, the run waits for it, and an approval once given to one
 // Routine's send is not taken by another Routine's same send that waits beside it.
-func TestAScriptRoutinesSendAsksInItsOwnRun(t *testing.T) {
+func TestAFullRoutinesScriptSendAsksInItsOwnRun(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -134,14 +170,12 @@ func TestAScriptRoutinesSendAsksInItsOwnRun(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// started runs a script Routine of the Bot and gives its run and its script's token.
-	started := func(name string) (routinestore.Routine, string, string) {
+	// started runs a Routine of the Bot with a script and gives its run and its script's token.
+	started := func(spec routinestore.RoutineSpec) (routinestore.Routine, string, string) {
 		t.Helper()
 
-		routine, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
-			Bot: bot.ID, Name: name, Kind: routinestore.RoutineScript, Script: "sync.sh", ScriptText: "#!/bin/sh\n",
-			EveryMinutes: 60,
-		}, routinestore.RoutineAuthor{})
+		spec.Bot, spec.Script, spec.ScriptText, spec.EveryMinutes = bot.ID, "sync.sh", "#!/bin/sh\n", 60
+		routine, err := w.svc.Routines().PutRoutine(ctx, spec, routinestore.RoutineAuthor{})
 		require.NoError(t, err)
 		run, err := w.svc.RunRoutineNow(ctx, routine.ID)
 		require.NoError(t, err)
@@ -150,8 +184,11 @@ func TestAScriptRoutinesSendAsksInItsOwnRun(t *testing.T) {
 
 		return routine, run.Run.ID, key
 	}
-	first, firstRun, firstKey := started("sync")
-	second, secondRun, secondKey := started("sync2")
+	first, firstRun, firstKey := started(routinestore.RoutineSpec{Name: "sync", Kind: routinestore.RoutineScript})
+	// A full prompt Routine's check asks in its run as a script Routine's run does (issue #2773).
+	second, secondRun, secondKey := started(routinestore.RoutineSpec{
+		Name: "triage", Kind: routinestore.RoutinePrompt, Prompt: "Triage.",
+	})
 
 	type sent struct {
 		text    string
