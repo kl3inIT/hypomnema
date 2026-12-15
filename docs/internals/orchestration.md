@@ -120,9 +120,9 @@ worker itself.
   never marked.
 - **A Task's attempts in a row are bounded** (issue #2766). Beside the breaker (`BreakerFailures`), the worker_error
   fallbacks (`WorkerErrorFallbacks`) and a chain entry's rate-limit retries (`RateLimitEntryRetries`), every Dispatch
-  that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails whatever the class,
-  after its account rests as usual, so a long role chain does not multiply its calls (`attemptsUsed`, OmniRoute's
-  `maxGlobalAttempts`). `ResetTaskFailures` clears it with `failure_count`.
+  that ends failed or abandoned counts in `tasks.attempts`; at `MaxTaskAttempts` (30) the Task fails, after its account rests as
+  usual, so a long role chain does not multiply its calls (`attemptsUsed`, OmniRoute's `maxGlobalAttempts`). A policy
+  refusal or a login at the cap still blocks the Task, so a refusal stays the owner's to reopen. `ResetTaskFailures` clears it with `failure_count`.
 - **Unanswered worker questions reach the Inbox** (issue #2557). A question to the coordinator open
   `QuestionInboxAfter` (10 min) gets one open Inbox item given to the owner (`inboxstore/questions.go`, keyed
   `hypomnema:question:<id>`); the coordinator may still answer. The item closes done on the answer and dropped when

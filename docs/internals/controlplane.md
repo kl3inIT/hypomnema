@@ -23,7 +23,7 @@ owner server commands, and the client CLI (`internal/controlplane/clientcli`).
   or answer an Approval or Gate.
 - **Profiling stays isolated.** `HYPOMNEMA_PPROF_ADDR` serves `/debug/pprof/` on a separate loopback-only listener and
   mux, never on `HYPOMNEMA_HTTP_ADDR`.
-- **Role chain length is a setting.** `HYPOMNEMA_ROLE_CHAIN_MAX` (1 to 20, default 10) bounds how many entries
+- **Role chain length is a setting.** `HYPOMNEMA_ROLE_CHAIN_MAX` (2 to 20, default 10) bounds how many entries
   `roles routing-apply` takes for one role and Task kind ([role routing](../role-routing.md)).
 - **Contract-first client API.** `api/openapi.yaml` is the source of truth for `clientapi` (`oapi-codegen`),
   `clientcli`, and `web/` (`@hey-api/openapi-ts`). Every owner/coordinator operation added to the client API gets a

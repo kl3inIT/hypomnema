@@ -36,6 +36,9 @@ const RoleRuntime = "@role"
 // the owner's (2026-12-15, #2766).
 const DefaultRoleChainMax = 10
 
+// RoleChainMaxMin is the least the setting takes: a reviewer's chain needs entries of two vendors (validateRouting).
+const RoleChainMaxMin = 2
+
 // RoleChainMaxLimit bounds the setting, as oh-my-opencode takes max_fallback_attempts from 1 to 20.
 const RoleChainMaxLimit = 20
 

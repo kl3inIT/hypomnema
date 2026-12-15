@@ -1376,9 +1376,10 @@ func restLimitedAccount(ctx context.Context, q *store.Queries, now int64, d stor
 }
 
 // attemptsUsed counts a Dispatch that ended failed or abandoned toward its Task's MaxTaskAttempts (issue #2766) and
-// fails the Task at the last, whatever the class: a long chain walked entry by entry, each retried on its limit, does
-// not multiply the calls one Task makes. The account of a limited Dispatch rests as it would otherwise. ended is
-// whether the Task failed here.
+// fails the Task at the last: a long chain walked entry by entry, each retried on its limit, does not multiply the
+// calls one Task makes. The account of a limited Dispatch rests as it would otherwise. A class that blocks the Task
+// rather than retrying it (a policy refusal, a login) keeps its block, so a refusal stays the owner's to reopen.
+// ended is whether the Task failed here.
 func (s *Service) attemptsUsed(ctx context.Context, q *store.Queries, now int64, d store.Dispatch,
 	conv store.Conversation, to DispatchStatus, class FailureClass, result *Result, resetsAt *time.Time,
 ) (ended bool, err error) {
@@ -1391,7 +1392,7 @@ func (s *Service) attemptsUsed(ctx context.Context, q *store.Queries, now int64,
 		return false, fmt.Errorf("counting an attempt of %s: %w", d.TaskID, err)
 	}
 
-	if n < MaxTaskAttempts {
+	if n < MaxTaskAttempts || class == FailurePolicyRefusal || class == FailureNeedsAuth {
 		return false, nil
 	}
 

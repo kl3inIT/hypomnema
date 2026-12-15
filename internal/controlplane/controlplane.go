@@ -196,8 +196,8 @@ type Config struct {
 	// empty: listening.DefaultReviewModel and listening.DefaultReadModel.
 	ListeningReviewModel string
 	ListeningReadModel   string
-	// RoleChainMax is how many entries a role routing chain may hold (issue #2766), from HYPOMNEMA_ROLE_CHAIN_MAX, 1
-	// to profilestore.RoleChainMaxLimit; unset: profilestore.DefaultRoleChainMax. It bounds what routing-apply takes;
+	// RoleChainMax is how many entries a role routing chain may hold (issue #2766), from HYPOMNEMA_ROLE_CHAIN_MAX,
+	// profilestore.RoleChainMaxMin to RoleChainMaxLimit; unset: profilestore.DefaultRoleChainMax. It bounds what routing-apply takes;
 	// a routing already stored keeps running.
 	RoleChainMax int
 	// PprofAddr serves Go's profiles (net/http/pprof) on a listener of its
@@ -328,9 +328,9 @@ func roleChainMax(raw string) (int, error) {
 	}
 
 	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > profilestore.RoleChainMaxLimit {
-		return 0, fmt.Errorf("%s_ROLE_CHAIN_MAX: %q is not a number from 1 to %d", envPrefix, raw,
-			profilestore.RoleChainMaxLimit)
+	if err != nil || n < profilestore.RoleChainMaxMin || n > profilestore.RoleChainMaxLimit {
+		return 0, fmt.Errorf("%s_ROLE_CHAIN_MAX: %q is not a number from %d to %d", envPrefix, raw,
+			profilestore.RoleChainMaxMin, profilestore.RoleChainMaxLimit)
 	}
 
 	return n, nil
