@@ -70,6 +70,12 @@ const (
 	// session/load, session/set_model) before session/prompt is sent (issue #2023, gap 3; omp STARTUP_TIMEOUT_MS
 	// host.ts:54,394-402 and Orca HANDSHAKE_TIMEOUT_MS acp-shared-server.ts:34,153).
 	agyStartupDeadline = 60 * time.Second
+	// agyBackgroundWorkCap bounds how long one running backgrounded run_command counts as work on the lease
+	// heartbeat (issue #2782): a command that names a shorter NotificationTimeoutSeconds counts until then, any
+	// other until this cap, so a watcher that never ends cannot keep StallAfter from firing. Orca bounds the idle
+	// hold of a background call that may never report an end the same way
+	// (UNVERIFIABLE_BACKGROUND_IDLE_HOLD_MS, acp-tool-background-handoff-fields.ts:11-13).
+	agyBackgroundWorkCap = 60 * time.Minute
 )
 
 // jsonRPCMethodNotFound is JSON-RPC's code for a method the agent does not have.
