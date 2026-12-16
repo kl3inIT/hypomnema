@@ -5,9 +5,13 @@ package shim
 import (
 	"errors"
 	"os"
+	"time"
 )
 
 func bootID() (string, error) { return "", nil }
+
+// bootTime is unknown here: macOS's kern.boottime moves with the wall clock within one boot (boot_darwin.go).
+func bootTime() (time.Time, error) { return time.Time{}, errors.ErrUnsupported }
 
 func identityStart(pid int, _ string) (int64, error) { return wallStart(pid) }
 

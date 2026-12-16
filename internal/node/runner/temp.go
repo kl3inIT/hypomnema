@@ -61,8 +61,9 @@ func stopErr(ok bool, why string, _ bool) error {
 // run that removes nothing (issue #1472).
 //
 // A Dispatch whose shim recorded its PID is judged only by N3 of the joint design for issues #1546 and #1548, as
-// issue #1705's D3 states it (shim.Proof): another boot; or, on a node with scopes, the shim, its group and its
-// session gone and the Dispatch's verified scope empty or gone (b1), or holding only the adopted worker's verified
+// issue #1705's D3 states it (shim.Proof): another boot, for a legacy directory without shim.identity its shim.pid
+// written before this boot (shim.WrittenBeforeBoot; issue #2577); or, on a node with scopes, the shim, its group and
+// its session gone and the Dispatch's verified scope empty or gone (b1), or holding only the adopted worker's verified
 // holder over its whole subtree (b2). A stop record a kill of the verified scope kept stands for the scope part of
 // (b), the rest still checked (stopProof). On a node without scopes nothing but another boot proves it (the owner's
 // strict rule of 2026-12-02).
@@ -182,7 +183,7 @@ func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 
 	var why string
 	var markErr error
-	proven := false
+	proven, byBoot := false, false
 	err := diskguard.RemoveManagedChildren(ctx, dir, s.Home, daemon.FreedRunEntries(), func() bool {
 		if proven {
 			return s.get(id) == nil
@@ -190,6 +191,7 @@ func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 		if !s.stoppedForRemoval(ctx, id, &why) {
 			return false
 		}
+		byBoot = shim.WrittenBeforeBoot(dir)
 		if !diskguard.DryRun(ctx) {
 			if markErr = markFreed(dir, id); markErr != nil {
 				return false
@@ -204,6 +206,7 @@ func (s *Supervisor) CleanRunDir(ctx context.Context, id string) error {
 	case why != "" && errors.Is(err, diskguard.ErrInUse):
 		return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, why)
 	}
+	s.freedByBoot(ctx, id, dir, byBoot, err)
 
 	return err
 }
@@ -253,14 +256,29 @@ func (s *Supervisor) removeDispatchPath(ctx context.Context, id, path string) er
 
 	// why is what keeps a Dispatch whose stop is not proven, for the cleanup's report.
 	var why string
+	byBoot := false
 	err := diskguard.RemoveManagedTree(ctx, path, s.Home, path, func() bool {
-		return s.stoppedForRemoval(ctx, id, &why)
+		ok := s.stoppedForRemoval(ctx, id, &why)
+		byBoot = ok && shim.WrittenBeforeBoot(s.dir(id))
+		return ok
 	})
 	if why != "" && errors.Is(err, diskguard.ErrInUse) {
 		return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, why)
 	}
+	s.freedByBoot(ctx, id, path, byBoot, err)
 
 	return err
+}
+
+// freedByBoot logs, once for each path it freed, that a legacy run directory's stop was proven by its boot
+// (shim.WrittenBeforeBoot): the one proof the cleanup takes from a file's time, so each use of it can be found.
+func (s *Supervisor) freedByBoot(ctx context.Context, id, path string, byBoot bool, err error) {
+	if !byBoot || err != nil || diskguard.DryRun(ctx) {
+		return
+	}
+	s.Logger.InfoContext(ctx, "freed a legacy run directory's path: its worker's stop is proven by its boot",
+		slog.String("event", "node.stop_proven_by_boot"), slog.String("dispatch_id", id), slog.String("path", path),
+		slog.String("proof", shim.BootProof))
 }
 
 // stoppedForRemoval says, right before what the Dispatch used goes, that its worker is proven stopped, and why not in

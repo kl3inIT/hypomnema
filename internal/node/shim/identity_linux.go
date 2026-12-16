@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 )
@@ -24,6 +25,24 @@ type procStat struct {
 func bootID() (string, error) {
 	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	return strings.TrimSpace(string(raw)), err
+}
+
+// bootTime is when the machine booted, /proc/stat's btime: the wall clock less the uptime, as the kernel keeps it.
+func bootTime() (time.Time, error) {
+	raw, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return time.Time{}, err
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if value, ok := strings.CutPrefix(line, "btime "); ok {
+			secs, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil || secs <= 0 {
+				return time.Time{}, errors.Join(errors.New("btime in /proc/stat cannot be read"), err)
+			}
+			return time.Unix(secs, 0), nil
+		}
+	}
+	return time.Time{}, errors.New("no btime in /proc/stat")
 }
 
 // proofBoot is the boot a stop's proof compares: the kernel's boot ID, which the identity's BootID already records.
