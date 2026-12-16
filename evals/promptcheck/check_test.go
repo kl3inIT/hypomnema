@@ -423,6 +423,45 @@ func TestHasEvalResult(t *testing.T) {
 			body: "## Verification\n- Ran before and after checks, all good.\n",
 			want: false,
 		},
+		{
+			name: "small prompt change with go test ./evals/... ok output",
+			body: "## Verification\n- " + smallChangePhrase + "\n\n```\n$ go test ./evals/...\n" +
+				"ok  \tgithub.com/kl3inIT/hypomnema/evals/promptcheck\t0.123s\n```\n",
+			want: true,
+		},
+		{
+			name: "small prompt change with inline go test ./evals/... pass line",
+			body: "## Verification\n- `" + smallChangePhrase + "`\n" +
+				"- `go test -count=1 ./evals/...`: PASS\n",
+			want: true,
+		},
+		{
+			name: "small prompt change phrase without contract test result fails",
+			body: "## Verification\n- " + smallChangePhrase + "\n",
+			want: false,
+		},
+		{
+			name: "small prompt change phrase with command only and no pass line fails",
+			body: "## Verification\n- " + smallChangePhrase + "\n" +
+				"- `go test ./evals/...`\n- `make lint`: pass\n",
+			want: false,
+		},
+		{
+			name: "small prompt change phrase with failing evals test fails",
+			body: "## Verification\n- " + smallChangePhrase + "\n" +
+				"- `go test ./evals/...`\nFAIL\tgithub.com/kl3inIT/hypomnema/evals/promptcheck\t0.123s\n",
+			want: false,
+		},
+		{
+			name: "small prompt change phrase with non-evals go test fails",
+			body: "## Verification\n- " + smallChangePhrase + "\n- `go test ./...`: pass\n",
+			want: false,
+		},
+		{
+			name: "contract test result without small prompt change phrase fails",
+			body: "## Verification\n- `go test ./evals/...`: PASS\n",
+			want: false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -492,6 +531,17 @@ func TestCheckRepoEndToEnd(t *testing.T) {
 	res, err = checkRepo(t.Context(), dir, "main", "HEAD", withTable)
 	require.NoError(t, err)
 	assert.True(t, res.OK, "prompt-surface change with before/after table must pass: %s", res.Message)
+
+	smallNoTest := "## Verification\n- " + smallChangePhrase + "\n"
+	res, err = checkRepo(t.Context(), dir, "main", "HEAD", smallNoTest)
+	require.NoError(t, err)
+	assert.False(t, res.OK, "small prompt change without contract-test result must fail")
+
+	smallWithTest := "## Verification\n- " + smallChangePhrase + "\n" +
+		"- `go test ./evals/...`\nok  \tgithub.com/kl3inIT/hypomnema/evals/promptcheck\t0.100s\n"
+	res, err = checkRepo(t.Context(), dir, "main", "HEAD", smallWithTest)
+	require.NoError(t, err)
+	assert.True(t, res.OK, "small prompt change with contract-test result must pass: %s", res.Message)
 }
 
 func TestCheckRepoIgnoresPromptChangesOnlyOnBase(t *testing.T) {
