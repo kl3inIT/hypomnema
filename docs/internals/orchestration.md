@@ -156,9 +156,9 @@ worker itself.
   failed. Each step is taken once per head and action (`review_rounds`) and wakes the coordinator with a
   `review_round` escalation. At the review round limit, `ci_fix` makes no Task and tells the coordinator that the owner
   decides. No step turns auto-merge on.
-- **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped so parallel branches never collide)
-  and run `make migration-fix` right before merge. Never edit a numbered migration already on `main`; CI enforces both
-  rules.
+- **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped while writing) and run
+  `make migration-fix` after merging `main` before pushing (and again if `main` took the number while the PR was open;
+  #2770). Never edit a numbered migration already on `main`; CI enforces both rules.
 
 ## Testing trap
 

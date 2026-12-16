@@ -341,7 +341,8 @@ func upstreamRepo(o nodeproto.Offer) githost.Repo {
 // merging the base, as this repository's AGENTS.md does. What the
 // repository's instructions ask right before a merge is done before
 // auto-merge is turned on, since it lands whatever head is ready (issue
-// #1053; this repository's AGENTS.md runs `make migration-fix` there, #954).
+// #1053; e.g., re-running `make migration-fix` after merging main if main
+// took the migration number while the PR was open, #1263, #2770).
 // Once auto-merge is on, the worker reads the request back, as a requested
 // auto-merge is not a merge, and finishes without waiting for the checks:
 // pstack arms --auto on a verified head and reads it back
