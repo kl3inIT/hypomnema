@@ -46,15 +46,38 @@ const run = (id: string, tasks: TaskDetail[], more: Partial<RunDetail> = {}) =>
 
 describe("a docked Run", () => {
   // Scenario: the owner glances at the strip. It says how far the Run is in words, and what most needs him wins
-  // over work going on: a question, then a failure, then a worker running; with every Task ended it can be finished.
+  // over work going on: a question first; a failure shows beside work still going on or queued (issue #2782) and
+  // alone once nothing works or waits; with every Task ended it can be finished.
   test("says where it stands, what needs the owner first", () => {
     const working = run("r", [task("a", "succeeded"), task("b", "running"), task("c", "pending")])
     expect(progress(working)).toBe("1 of 3 Tasks done")
     expect(runState(working, new Set()).word).toBe("Working")
     expect(runState(working, new Set(["c"])).word).toBe("Needs you")
 
-    const failed = run("r", [task("a", "failed"), task("b", "running")])
-    expect(runState(failed, new Set()).word).toBe("Failed")
+    const failedWhileWorking = run("r", [
+      task("a", "failed"),
+      task("b", "running"),
+      task("c", "ready"),
+    ])
+    expect(runState(failedWhileWorking, new Set())).toMatchObject({
+      word: "Working · 1 failed",
+      tone: "running",
+    })
+    expect(runState(failedWhileWorking, new Set(["c"])).word).toBe("Needs you")
+
+    const failedWhileQueued = run("r", [
+      task("a", "failed"),
+      task("b", "failed"),
+      task("c", "pending"),
+    ])
+    expect(runState(failedWhileQueued, new Set()).word).toBe("Queued · 2 failed")
+
+    const failed = run("r", [
+      task("a", "failed"),
+      task("b", "blocked", { blocked_reason: "dependency_failed" }),
+      task("c", "succeeded"),
+    ])
+    expect(runState(failed, new Set())).toMatchObject({ word: "Failed", tone: "failed" })
 
     const ended = run("r", [task("a", "succeeded"), task("b", "canceled")])
     expect(runState(ended, new Set())).toMatchObject({ word: "Ready to finish", tone: "done" })

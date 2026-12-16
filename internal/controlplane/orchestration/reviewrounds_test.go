@@ -125,7 +125,7 @@ func TestAnIncorrectVerdictGetsOneFixRoundContinuingTheAuthor(t *testing.T) {
 	w.followWith(w.restarted())
 	assert.Len(t, w.continuations(author.ID), 1, "a second read and a restart add none")
 
-	require.NoError(t, w.s.CancelTask(t.Context(), fix.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), fix.ID, AddressOwner))
 	w.follow()
 	w.followWith(w.restarted())
 	assert.Len(t, w.continuations(author.ID), 1, "a canceled fix round is not made again for that head")
@@ -548,7 +548,7 @@ func TestFixRoundStartsOnRealPullRequestHeadBranch(t *testing.T) {
 				pushCall := fc
 				pushCall.RequestID = "req_push_fork_branch"
 				require.NoError(t, w.s.RecordPublishedHead(ctx, pushCall, PublishedHead{Branch: forkBranch, SHA: secondHead}))
-				require.NoError(t, w.s.CancelTask(ctx, fix.ID))
+				require.NoError(t, w.s.CancelTask(ctx, fix.ID, AddressOwner))
 			}
 			st.Head = thirdHead
 

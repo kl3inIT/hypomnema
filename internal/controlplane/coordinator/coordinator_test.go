@@ -619,7 +619,7 @@ func TestPiIsWokenByItsRuns(t *testing.T) {
 
 	tasks, err := svc.CreateTasks(ctx, run.ID, []orchestration.NewTask{{Ref: "a", Spec: "a"}})
 	require.NoError(t, err)
-	require.NoError(t, svc.CancelTask(ctx, tasks[0].ID))
+	require.NoError(t, svc.CancelTask(ctx, tasks[0].ID, orchestration.AddressOwner))
 
 	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator,
 		"echo: Message from the Hypomnema control plane: these need you.")
@@ -660,7 +660,7 @@ count:
 
 	assert.Zero(t, woken, "an idle coordinator commits nothing")
 
-	require.NoError(t, svc.CancelTask(ctx, tasks[0].ID))
+	require.NoError(t, svc.CancelTask(ctx, tasks[0].ID, orchestration.AddressOwner))
 	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator,
 		"echo: Message from the Hypomnema control plane: these need you.")
 }
@@ -825,7 +825,7 @@ func TestATurnHoldsOneKindInTheOrderTheyWaited(t *testing.T) {
 			at := func(minute int) { clock.set(start.Add(time.Duration(minute) * time.Minute)) }
 			wake := func(minute int, task orchestration.Task) {
 				at(minute)
-				require.NoError(t, svc.CancelTask(ctx, task.ID))
+				require.NoError(t, svc.CancelTask(ctx, task.ID, orchestration.AddressOwner))
 				_, err := svc.WakeChats(ctx)
 				require.NoError(t, err)
 			}

@@ -429,7 +429,7 @@ func TestTheCoordinatorCannotDuplicateAReviewUnderway(t *testing.T) {
 	require.ErrorIs(t, err, ErrConflict)
 	require.ErrorContains(t, err, "review Task "+started.ID+" already reviews "+startedPR)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), started.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), started.ID, AddressOwner))
 	w.tasks(NewTask{Ref: "again", Profile: "reviewer", Kind: "narrow",
 		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead[:12]})
 }
@@ -754,7 +754,7 @@ func TestAnOwnerCanceledReviewIsNotStartedAgain(t *testing.T) {
 		w.pr = green(firstHead, "")
 		w.follow()
 		require.Len(t, w.reviews(), 1)
-		require.NoError(t, w.s.CancelTask(t.Context(), w.reviews()[0].ID))
+		require.NoError(t, w.s.CancelTask(t.Context(), w.reviews()[0].ID, AddressOwner))
 
 		w.advance(time.Minute)
 		w.follow()
@@ -876,7 +876,7 @@ func TestAHeadChangeWhileAnOwnerCanceledReviewStopsKeepsTheOwnersCancel(t *testi
 	d := w.dispatchOf(created[0])
 	c := w.begin(d.ID)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), first.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), first.ID, AddressOwner))
 	require.Equal(t, TaskRunning, w.task(first.ID).Status)
 	require.Equal(t, DispatchStopping, w.dispatchOf(d.ID).Status)
 
@@ -890,6 +890,7 @@ func TestAHeadChangeWhileAnOwnerCanceledReviewStopsKeepsTheOwnersCancel(t *testi
 	// The node confirms the stop; head A's review is now canceled.
 	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
 	require.Equal(t, TaskCanceled, w.task(first.ID).Status)
+	assert.Equal(t, cause("owner", CancelTaskAsked), canceledEvent(t, w.s, first.ID), "the owner's cause wins")
 
 	// Head A returns (e.g. revert / force-push): the owner's cancel still holds.
 	w.advance(time.Minute)

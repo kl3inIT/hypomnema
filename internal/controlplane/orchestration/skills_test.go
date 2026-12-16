@@ -187,7 +187,7 @@ func TestAWorkerIsGivenTheSkillsOfItsProfile(t *testing.T) {
 	require.ErrorIs(t, w.s.DeleteSkill(ctx, "pdf"), ErrConflict, "turned off is named too")
 
 	// Once its Dispatch has ended, a skill no profile names is removed though the Dispatch had it.
-	require.NoError(t, w.s.CancelTask(ctx, task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, task.ID, AddressOwner))
 	_, err = w.s.SkillArchiveForNode(ctx, w.node.ID, everyone.Latest.Digest)
 	require.ErrorIs(t, err, ErrNotFound, "a Dispatch that ended fetches nothing")
 	require.NoError(t, w.s.DeleteSkill(ctx, "review-go"))

@@ -2106,6 +2106,22 @@ func (q *Queries) SetCLISessionRef(ctx context.Context, arg SetCLISessionRefPara
 	return err
 }
 
+const setCancelStopReason = `-- name: SetCancelStopReason :exec
+UPDATE dispatches SET stop_reason = ?1 WHERE id = ?2
+`
+
+type SetCancelStopReasonParams struct {
+	StopReason sql.NullString
+	ID         string
+}
+
+// The cause of a cancel asked while the Dispatch may still run, read when it settles (issue #2782). updated_at is left
+// alone: an unknown Dispatch's recovery deadline counts from it (ListUnknownTimedOut).
+func (q *Queries) SetCancelStopReason(ctx context.Context, arg SetCancelStopReasonParams) error {
+	_, err := q.db.ExecContext(ctx, setCancelStopReason, arg.StopReason, arg.ID)
+	return err
+}
+
 const setStalledReason = `-- name: SetStalledReason :execrows
 UPDATE dispatches SET updated_at = ?1, stalled_reason = ?2
 WHERE id = ?3 AND epoch = ?4 AND status = 'running'

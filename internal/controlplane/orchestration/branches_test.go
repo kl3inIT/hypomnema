@@ -45,7 +45,7 @@ func TestOnlyNodesThatReportTaskBranchesTakeBranchTasks(t *testing.T) {
 	require.NoError(t, err)
 	w.run = run
 	parent := w.tasks(NewTask{Ref: "parent", Spec: "parent"})[0]
-	require.NoError(t, w.s.CancelTask(ctx, parent.ID))
+	require.NoError(t, w.s.CancelTask(ctx, parent.ID, AddressOwner))
 	tasks := w.tasks(
 		NewTask{Ref: "plain", Spec: "plain"},
 		NewTask{Ref: "continue", Spec: "continue", Continues: parent.ID},
@@ -92,7 +92,7 @@ func TestATaskContinuesTheBranchOfATaskOfAFinishedRun(t *testing.T) {
 	require.NoError(t, err)
 	w.run = old
 	earlier := w.tasks(NewTask{Ref: "impl", Spec: "implement #867"})[0]
-	require.NoError(t, w.s.CancelTask(ctx, earlier.ID))
+	require.NoError(t, w.s.CancelTask(ctx, earlier.ID, AddressOwner))
 	require.NoError(t, w.s.FinishRun(ctx, old.ID))
 
 	fresh, err := w.runOn("kl3inIT/hypomnema", "")

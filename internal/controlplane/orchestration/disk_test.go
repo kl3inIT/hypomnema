@@ -224,7 +224,7 @@ func TestWorktreeCleanupRequiresClosedRunAndSettledDispatches(t *testing.T) {
 	nextDispatch := w.dispatchOf(next.Created[0])
 	assert.Equal(t, dispatch.ConversationID, nextDispatch.ConversationID)
 	nextCall := w.accept(nextDispatch)
-	require.NoError(t, w.s.CancelRun(ctx, w.run.ID))
+	require.NoError(t, w.s.CancelRun(ctx, w.run.ID, AddressOwner))
 	assert.Empty(t, check(), "canceling the Run has not yet stopped the Dispatch")
 	require.NoError(t, w.s.ReportStopped(ctx, w.again(nextCall)))
 	approved := check()

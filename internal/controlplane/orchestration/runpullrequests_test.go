@@ -856,7 +856,7 @@ func TestAPassReadsAPullRequestOnceWhenFollowedAndEndedTasksShareIt(t *testing.T
 	// Old Run A: Task finds 1802, gets a follow-up, and is canceled (so it is in endedTaskPullRequests).
 	pA, h := fixRound(t, w)
 	runA := w.run
-	require.NoError(t, w.s.CancelTask(ctx, pA.task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, pA.task.ID, AddressOwner))
 	pA.deliver(t)
 
 	// New Run B: a Task continues old Run A's canceled Task on the same branch and succeeds; 1802 is found for it.
@@ -916,7 +916,7 @@ func TestACachedClosedReadFromFollowedPartDoesNotOverwriteReopenedEndedTask(t *t
 
 	pA, h := fixRound(t, w)
 	runA := w.run
-	require.NoError(t, w.s.CancelTask(ctx, pA.task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, pA.task.ID, AddressOwner))
 	pA.deliver(t)
 
 	_, err := w.db.ExecContext(ctx, `UPDATE nodes SET task_branches = 1`)
@@ -1069,7 +1069,7 @@ func TestAReportOnlyPullRequestStopsHoldingTheRun(t *testing.T) {
 		failed := withPR(success("failed after opening PR"), fixPR)
 		failed.Class = FailureWorkerError
 		require.NoError(t, w.finish(c, failed))
-		require.NoError(t, w.s.CancelTask(ctx, task.ID))
+		require.NoError(t, w.s.CancelTask(ctx, task.ID, AddressOwner))
 
 		h := &fakeHost{
 			states: map[int]githost.RequestState{1802: {Status: githost.RequestMerged, Head: "0c0ffee1"}},

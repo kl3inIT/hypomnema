@@ -449,7 +449,7 @@ func TestWorkerUsageKeepsRecordedTurnAfterCancelWithoutFinished(t *testing.T) {
 	ack := w.report("", turnReport(offer.DispatchID, turns[0], t))
 	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
 
-	require.NoError(t, w.svc.CancelTask(ctx, offer.TaskID))
+	require.NoError(t, w.svc.CancelTask(ctx, offer.TaskID, orchestration.AddressOwner))
 
 	rows := w.rows(modelgateway.UsageRequestsFilter{})
 	require.Len(t, rows, 1)

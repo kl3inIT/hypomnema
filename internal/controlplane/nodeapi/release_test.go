@@ -100,7 +100,7 @@ func TestAnExitConfirmsAnUnconfirmedStopOnlyFromANodeThatConfirmsItsExits(t *tes
 				Payload: payload(t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
 			}).Status)
 
-			require.NoError(t, p.svc.CancelTask(t.Context(), task.ID))
+			require.NoError(t, p.svc.CancelTask(t.Context(), task.ID, orchestration.AddressOwner))
 
 			// The lease runs out before the stop is confirmed.
 			p.exec("UPDATE dispatches SET lease_expires_at = 1 WHERE id = '" + offer.DispatchID + "'")
@@ -145,7 +145,7 @@ func (p *plane) stopUnknown(conn *websocket.Conn) (orchestration.Task, string) {
 		Payload: payload(p.t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
 	}).Status)
 
-	require.NoError(p.t, p.svc.CancelTask(p.t.Context(), task.ID))
+	require.NoError(p.t, p.svc.CancelTask(p.t.Context(), task.ID, orchestration.AddressOwner))
 	p.exec("UPDATE dispatches SET lease_expires_at = 1 WHERE id = '" + offer.DispatchID + "'")
 	reaped, err := p.svc.Reap(p.t.Context())
 	require.NoError(p.t, err)

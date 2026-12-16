@@ -88,7 +88,7 @@ func TestAHostInUseIsNotForgotten(t *testing.T) {
 
 	require.ErrorIs(t, w.s.RemoveGitHost(ctx, "gitlab.company.example"), ErrConflict)
 
-	require.NoError(t, w.s.CancelRun(ctx, run.ID))
+	require.NoError(t, w.s.CancelRun(ctx, run.ID, AddressOwner))
 	require.ErrorIs(t, w.s.RemoveGitHost(ctx, "gitlab.company.example"), ErrConflict, "a repository is still registered")
 
 	require.NoError(t, w.s.RemoveRepo(ctx, "app"))

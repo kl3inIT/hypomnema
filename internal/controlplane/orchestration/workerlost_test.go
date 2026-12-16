@@ -91,7 +91,7 @@ func TestAProvenStopEndsTheLostWorkerState(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, w.dispatchOf(d.ID).WorkerLost)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
 
 	got := w.dispatchOf(d.ID)

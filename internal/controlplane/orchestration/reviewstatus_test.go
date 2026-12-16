@@ -578,7 +578,7 @@ func TestANarrowTaskCanceledBeforeItRanLeavesTheQuickPullRequestItsStatus(t *tes
 	fix, err := w.s.CreateTasks(ctx, next.ID, []NewTask{{Ref: "fix", Profile: "implementer", Kind: "narrow",
 		Spec: "fix the rename's callers", Continues: quick.ID}})
 	require.NoError(t, err)
-	require.NoError(t, w.s.CancelTask(ctx, fix[0].ID))
+	require.NoError(t, w.s.CancelTask(ctx, fix[0].ID, AddressOwner))
 
 	head := statusHead
 	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead},
@@ -629,7 +629,7 @@ func TestAHeadWithoutTheQuickTasksPushRecordGetsNoNoReviewStatus(t *testing.T) {
 	require.NoError(t, w.s.ReopenTask(ctx, again.ID, false))
 	w.advance(time.Minute)
 	w.start(again.ID)
-	require.NoError(t, w.s.CancelTask(ctx, again.ID))
+	require.NoError(t, w.s.CancelTask(ctx, again.ID, AddressOwner))
 
 	repo := githost.Repo{Host: "gitlab.com", Path: "group/project"}
 	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusNewHead}}

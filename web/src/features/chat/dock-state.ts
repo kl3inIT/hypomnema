@@ -54,7 +54,8 @@ export function taskState(task: TaskDetail, asking = false): DockState {
 }
 
 // runState says where a whole Run stands, from what most needs the owner down: a question to him or a Task that
-// waits for him, a failure, work going on, work that waits, and every Task ended.
+// waits for him, work going on or waiting, a failure once nothing works or waits, and every Task ended. A failed
+// Task does not hide the work still going on in its Run; the word counts it (issue #2782).
 export function runState(run: RunDetail, asking: ReadonlySet<string>): DockState {
   // A Run that ended stays docked only when a wake-up's chip asked to see it.
   if (run.status === "finished") return { word: "Finished", tone: "done", icon: "done" }
@@ -67,10 +68,15 @@ export function runState(run: RunDetail, asking: ReadonlySet<string>): DockState
 
   if (states.some((s) => s.tone === "needs-you"))
     return { word: "Needs you", tone: "needs-you", icon: "question" }
-  if (states.some((s) => s.tone === "failed"))
-    return { word: "Failed", tone: "failed", icon: "failed" }
+
+  const failed = states.filter((s) => s.tone === "failed").length
+  const withFailed = (word: string) => (failed ? `${word} · ${failed} failed` : word)
+
   if (states.some((s) => s.icon === "working"))
-    return { word: "Working", tone: "running", icon: "working" }
+    return { word: withFailed("Working"), tone: "running", icon: "working" }
+  if (failed && states.some((s) => s.icon === "queued"))
+    return { word: withFailed("Queued"), tone: "quiet", icon: "queued" }
+  if (failed) return { word: "Failed", tone: "failed", icon: "failed" }
   if (run.tasks.length === 0) return { word: "No Tasks yet", tone: "quiet", icon: "queued" }
   if (!allEnded(run.tasks)) return { word: "Queued", tone: "quiet", icon: "queued" }
 

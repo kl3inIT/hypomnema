@@ -331,7 +331,7 @@ func TestReadVersionRetentionFollowsDispatchOutput(t *testing.T) {
 			if keepResult {
 				require.NoError(t, w.finish(call, success(fakeVaultValue)))
 			} else {
-				require.NoError(t, w.s.CancelTask(ctx, task.ID))
+				require.NoError(t, w.s.CancelTask(ctx, task.ID, AddressOwner))
 				require.NoError(t, w.s.ReportStopped(ctx, w.again(call)))
 			}
 			require.NoError(t, w.s.FinishRun(ctx, w.run.ID))

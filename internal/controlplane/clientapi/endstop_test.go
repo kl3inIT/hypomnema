@@ -35,7 +35,7 @@ func TestOnlyTheOwnerEndsAnUnconfirmedStop(t *testing.T) {
 		"a worker that runs is stopped first")
 
 	// The stop is asked, acknowledged and never confirmed.
-	require.NoError(t, w.svc.CancelTask(ctx, d.TaskID))
+	require.NoError(t, w.svc.CancelTask(ctx, d.TaskID, orchestration.AddressOwner))
 	w.exec("UPDATE dispatches SET status = 'stop_unknown', unknown_cause = 'stop_timeout', lease_expires_at = NULL " +
 		"WHERE id = '" + d.ID + "'")
 

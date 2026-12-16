@@ -168,7 +168,7 @@ func (s *Server) FinishRun(ctx context.Context, req openapi.FinishRunRequestObje
 // CancelRun cancels a Run and its unfinished Tasks.
 func (s *Server) CancelRun(ctx context.Context, req openapi.CancelRunRequestObject,
 ) (openapi.CancelRunResponseObject, error) {
-	if err := s.svc.CancelRun(ctx, req.RunId); err != nil {
+	if err := s.svc.CancelRun(ctx, req.RunId, callerAddressee(ctx)); err != nil {
 		return nil, err
 	}
 

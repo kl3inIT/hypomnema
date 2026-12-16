@@ -756,12 +756,12 @@ test("a docked Run opens to its Tasks", async ({ page }) => {
   await write(page, state(false) + kept(1, { role: "owner", text: "add a /health page" }))
 
   // Two Runs fold under one row, closed at first (issue #1408).
-  const fold = page.getByRole("button", { name: "2 Runs, 1 failed" })
+  const fold = page.getByRole("button", { name: "2 Runs, 1 running" })
   await expect(fold).toHaveAttribute("aria-expanded", "false")
   await fold.click()
   const docked = page.getByRole("list", { name: "Runs of this chat" })
   const strip = docked.getByRole("button", {
-    name: "Add a /health page to the control plane: Failed, 1 of 3 Tasks done",
+    name: "Add a /health page to the control plane: Working · 1 failed, 1 of 3 Tasks done",
   })
   await expect(strip).toHaveAttribute("aria-expanded", "false")
   await expect(

@@ -584,7 +584,7 @@ func TestCancelWaitsForTheConfirmedStop(t *testing.T) {
 	)
 	d, c := w.start(tasks[0].ID)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID, AddressOwner))
 	assert.Equal(t, TaskRunning, w.task(tasks[0].ID).Status)
 	assert.NotNil(t, w.task(tasks[0].ID).CancelRequestedAt)
 	assert.Equal(t, DispatchStopping, w.dispatchOf(d.ID).Status)
@@ -611,7 +611,7 @@ func TestExitDuringAStopConfirmsIt(t *testing.T) {
 	)
 	_, c := w.start(tasks[0].ID)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID, AddressOwner))
 	require.NoError(t, w.s.ReportExited(t.Context(), w.again(c)), "an exit during a stop confirms it")
 	assert.Equal(t, map[string]string{"a": "canceled:", "b": "blocked:dependency_failed"}, w.statuses())
 }
@@ -631,7 +631,7 @@ func TestAFinishDuringAStopConfirmsIt(t *testing.T) {
 	)
 	d, c := w.start(tasks[0].ID)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID, AddressOwner))
 	require.NoError(t, w.finish(c, success("done anyway")), "a finish during a stop confirms it")
 
 	got := w.dispatchOf(d.ID)
@@ -652,7 +652,7 @@ func TestUnconfirmedStopBecomesStopUnknown(t *testing.T) {
 	ignored, c := w.start(tasks[0].ID)
 	silent, _ := w.start(tasks[1].ID)
 
-	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID))
+	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID, AddressOwner))
 	w.heartbeat(c)
 
 	w.advance(StopTimeout)
@@ -678,7 +678,7 @@ func TestCancelOfAQueuedDispatchIsImmediate(t *testing.T) {
 	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
 	d := w.dispatch(task.ID)
 
-	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 	assert.Equal(t, DispatchCanceled, w.dispatchOf(d.ID).Status)
 	assert.Equal(t, TaskCanceled, w.task(task.ID).Status)
 
@@ -700,7 +700,7 @@ func TestCancelRunStopsEveryRunningDispatch(t *testing.T) {
 	da, ca := w.start(tasks[0].ID)
 	db, cb := w.start(tasks[1].ID)
 
-	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID))
+	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID, AddressOwner))
 	assert.Equal(t, map[string]string{"a": "running:", "b": "running:", "c": "canceled:"}, w.statuses())
 	assert.Equal(t, DispatchStopping, w.dispatchOf(da.ID).Status)
 	assert.Equal(t, DispatchStopping, w.dispatchOf(db.ID).Status)

@@ -345,7 +345,7 @@ func TestAPullRequestReadWhileItsRunIsCanceledSettlesNothing(t *testing.T) {
 	require.NoError(t, w.finish(c, withPR(success("done"), pr)))
 
 	canceling := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
-		require.NoError(t, w.s.CancelRun(ctx, w.run.ID))
+		require.NoError(t, w.s.CancelRun(ctx, w.run.ID, AddressOwner))
 
 		return *f.Hint, githost.RequestState{
 			Status: githost.RequestOpen, Head: "abcdef1", Conflict: true, AutoMerge: true,

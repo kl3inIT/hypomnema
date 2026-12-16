@@ -132,7 +132,7 @@ func TestEventsRecordUnknownReattachAndCancel(t *testing.T) {
 	acc, err := w.s.ReattachDispatch(t.Context(), w.again(c), "pid:42@1")
 	require.NoError(t, err)
 	c.Epoch = acc.Epoch
-	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
 
 	assert.Equal(t, []string{
@@ -303,7 +303,7 @@ func TestACommitThatChangedNothingSignalsNoOne(t *testing.T) {
 		assert.False(t, pending(), "waking a chat with nothing new writes nothing, and signals nothing")
 	}
 
-	require.NoError(t, w.s.CancelTask(ctx, tasks[0].ID))
+	require.NoError(t, w.s.CancelTask(ctx, tasks[0].ID, AddressOwner))
 	assert.True(t, pending(), "the canceled Task is written")
 
 	n, err := w.s.WakeChats(ctx)
