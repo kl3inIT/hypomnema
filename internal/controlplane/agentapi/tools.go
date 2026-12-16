@@ -38,6 +38,7 @@ import (
 //     pi in its Bot's main chat only, while there is a Connection to ask for;
 //   - inbox_* (inbox.go, issue #1004): a Bot's pi only, as routines;
 //   - chat_search (chats.go, issue #805): a Bot's pi only, outside a Routine's read run;
+//   - task_transcript (tasktranscript.go, issue #689): a worker only, for its own Task's Dispatches;
 //   - ask_bot (botasks.go, issue #2250): a Bot's pi with Bots on its list, in a chat with the owner; a work chat that
 //     answers another Bot's question is listed only the reads of consultList;
 //   - meeting_list, meeting_get (meetings.go, issue #1023): a Bot's pi, and the check script of its read Routine;
@@ -95,6 +96,10 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	}
 
 	if t, ok := chatSearchTool(a); ok {
+		out = append(out, t)
+	}
+
+	if t, ok := taskTranscriptTool(a); ok {
 		out = append(out, t)
 	}
 
@@ -299,6 +304,11 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 		s.chatSearchCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolChatSearch:
 		// Not the browser's: an agent that is no Bot's pi has none.
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+	case asked.Tool == agenttool.ToolTaskTranscript && readsTaskTranscripts(a):
+		s.taskTranscriptCall(w, r, a, asked)
+	case asked.Tool == agenttool.ToolTaskTranscript:
+		// Not the browser's: an agent that is no worker has none.
 		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
 	case asked.Tool == agenttool.ToolAskBot && asksBots(a):
 		s.askBotCall(w, r, a, asked)

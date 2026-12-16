@@ -58,7 +58,7 @@ var (
 		"node_process_kill", "browser_video_start", "browser_video_say", "browser_video_stop",
 	}, agenttool.BrowserTools)
 	expectedWorkerTools = slices.Concat([]string{
-		"memory", "show_artifact", "web_search", "web_fetch", "generate_image", "audio_transcribe", "audio_speak",
+		"memory", "show_artifact", "task_transcript", "web_search", "web_fetch", "generate_image", "audio_transcribe", "audio_speak",
 		"muse_ask", "muse_chats", "muse_messages", "listen_search", "node_exec", "node_process", "node_process_kill",
 		"browser_video_start", "browser_video_say", "browser_video_stop",
 	}, agenttool.BrowserTools)

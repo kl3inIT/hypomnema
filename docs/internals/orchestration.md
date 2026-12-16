@@ -101,6 +101,13 @@ worker itself.
   Conversation no more: the Task hands off in its worktree to another account of the same entry (`placeHandoff`), and
   with none free waits or goes down its chain as an unbound Task does: on busy accounts for `EntryFullWait`, on cooling
   ones as they cool, and with no other account at once (`noAccountFor`).
+- **A hand-off tells the next worker what every earlier worker of the Task did** (issue #689). `handoffSpec`
+  (`handoff.go`) reads each earlier Dispatch, newest first, and keeps, within 36,000 characters and no count of items,
+  the newest worker message, tool result and file change, then the workers' messages, then the other items, newest
+  first (t3code's `selectHistory`); a tool result keeps its last 2,000 characters, where a test run's verdict is. Each
+  block names its Dispatch, and a note counts what each left out, which the worker reads with `task_transcript`: by
+  its Dispatch key, a worker reads only its own Task's Dispatches. `handoff.go` is on `prompt-eval-check`'s surface,
+  and the worker eval's hand-off cases build their spec with `HandoffSpec`.
 - **A login the vendor refused rests its account until the owner signs in again** (issue #2724). The vault's
   login-required mark on an account's secret (`ListLoginRequiredAccounts`) makes `loadPlacement` treat the account as
   cooling with code `auth` and `checkAccount` refuse it; a new sign-in writes a new secret version and clears the mark.

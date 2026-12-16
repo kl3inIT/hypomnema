@@ -50,7 +50,8 @@ func TestAWorkerAndABotWithTheSameToolsGetTheSameBlock(t *testing.T) {
 	w, api := guideWorld(t)
 	ctx := t.Context()
 
-	key := w.workerUnder("tools: [phone]\n", "laptop", "")
+	// A worker's own task_transcript (issue #689) is switched off here: a Bot has none.
+	key := w.workerUnder("tools: [phone]\ntools_off: [task_transcript]\n", "laptop", "")
 	session, err := w.svc.AgentSessionOf(ctx, key)
 	require.NoError(t, err)
 

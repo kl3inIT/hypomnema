@@ -18,7 +18,9 @@ import (
 
 	"github.com/kl3inIT/hypomnema/evals/evalkit"
 	"github.com/kl3inIT/hypomnema/evals/internal/texts"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
 // Case is a point in a real worker's run: its Task's spec, what it did so far, how its tools answer, and what it
@@ -89,6 +91,56 @@ func (c Case) handoffDispatches() []orchestration.HandoffDispatch {
 	return out
 }
 
+// transcriptAnswer answers task_transcript from the case's earlier Dispatches, paged as the control plane pages it
+// (orchestration.TranscriptPageOf).
+func (c Case) transcriptAnswer(args map[string]any) string {
+	id := evalkit.Str(args, "dispatch")
+	num := func(k string) int {
+		n, _ := args[k].(float64)
+
+		return int(n)
+	}
+
+	var out any
+
+	if id == "" {
+		list := []orchestration.TranscriptDispatch{}
+		for i := len(c.Handoff) - 1; i >= 0; i-- {
+			list = append(list, orchestration.TranscriptDispatch{ID: c.Handoff[i].ID, Status: "failed",
+				Items: int64(len(c.Handoff[i].Items))})
+		}
+
+		out = map[string]any{"dispatches": append(list, orchestration.TranscriptDispatch{ID: "dsp_evalcase",
+			Status: "running", Handoff: true, You: true})}
+	} else {
+		found := false
+
+		for _, d := range c.handoffDispatches() {
+			if d.ID != id {
+				continue
+			}
+
+			var after []orchestration.Item
+
+			for _, it := range d.Items {
+				if it.Seq > int64(num("after")) {
+					after = append(after, it)
+				}
+			}
+
+			out, found = orchestration.TranscriptPageOf(id, after, num("limit"), num("max_chars")), true
+		}
+
+		if !found {
+			return "not found: dispatch " + id + " is not a Dispatch of your Task"
+		}
+	}
+
+	raw, _ := json.Marshal(out)
+
+	return string(raw)
+}
+
 // TaskSpec is the spec the worker is told: the case's, or a hand-off's written from it and the earlier Dispatches.
 func (c Case) TaskSpec() string {
 	if len(c.Handoff) == 0 {
@@ -148,6 +200,8 @@ func (c Case) Defaults(name string, args map[string]any) string {
 		return "Answer: decide this yourself, within the Task."
 	case "publish_branch":
 		return "Pushed hyp/" + texts.TaskID + " at 4d5e6f7 to github.com/" + texts.Repo + "."
+	case agenttool.ToolTaskTranscript:
+		return c.transcriptAnswer(args)
 	default:
 		return "ok"
 	}
@@ -220,6 +274,18 @@ func Scene(ctx context.Context, tb testing.TB, c Case, steps int) (evalkit.Scene
 	}
 
 	sh := c.shell()
+
+	// A hand-off's worker reads what its hand-off left out with the control plane's task_transcript (issue #689).
+	if len(c.Handoff) > 0 {
+		t := agentapi.TaskTranscriptTool()
+
+		var params map[string]any
+		if err := json.Unmarshal(t.InputSchema, &params); err != nil {
+			return evalkit.Scene{}, err
+		}
+
+		own = append(own, evalkit.Tool{Name: t.Name, Description: t.Description, Parameters: params})
+	}
 
 	s := evalkit.Scene{
 		Turns:    append([]evalkit.Turn{{User: texts.WorkerPrompt(o)}}, c.Turns...),

@@ -39,6 +39,8 @@ const (
 	agenttoolMemoryPath     = "internal/shared/agenttool/memory.go"
 	agentapiDirPrefix       = "internal/controlplane/agentapi/"
 	deployProfilesDirPrefix = "deploy/profiles/"
+	// handoffPath writes what a hand-off's worker is told (issue #689).
+	handoffPath = "internal/controlplane/orchestration/handoff.go"
 )
 
 var agenttoolPromptFiles = map[string]bool{
@@ -72,7 +74,7 @@ func isPromptSurfacePath(p string) bool {
 	}
 
 	switch {
-	case p == "internal/node/runner/prompt.go":
+	case p == "internal/node/runner/prompt.go", p == handoffPath:
 		return true
 	case strings.HasPrefix(p, deployProfilesDirPrefix) &&
 		(strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml")):

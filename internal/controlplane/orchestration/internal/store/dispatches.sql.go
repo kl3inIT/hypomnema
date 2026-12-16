@@ -318,6 +318,87 @@ func (q *Queries) DeleteReceiptsBefore(ctx context.Context, createdBefore int64)
 	return result.RowsAffected()
 }
 
+const earlierDispatchesOfTask = `-- name: EarlierDispatchesOfTask :many
+SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk, p.stop_reason, p.resume_failed, p.memory_peak_bytes, p.cpu_usec, p.cpu_user_usec, p.cpu_system_usec, p.worker_lost_at, p.worker_lost_processes, p.worker_lost_alerted_at, p.memory_max_bytes FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+WHERE d.id = ?1 AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
+ORDER BY p.created_at DESC, p.rowid DESC
+`
+
+// The Dispatches of a Task before this one, newest first: the workers a hand-off reads (issue #689).
+func (q *Queries) EarlierDispatchesOfTask(ctx context.Context, id string) ([]Dispatch, error) {
+	rows, err := q.db.QueryContext(ctx, earlierDispatchesOfTask, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Dispatch{}
+	for rows.Next() {
+		var i Dispatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.ConversationID,
+			&i.NodeID,
+			&i.Status,
+			&i.Epoch,
+			&i.FailureClass,
+			&i.UnknownCause,
+			&i.Recovery,
+			&i.ProcessRef,
+			&i.Result,
+			&i.ResetsAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.StartedAt,
+			&i.LeaseExpiresAt,
+			&i.ProgressAt,
+			&i.StopRequestedAt,
+			&i.StopAckedAt,
+			&i.StalledAt,
+			&i.OverrunAt,
+			&i.SettledAt,
+			&i.WaitingSince,
+			&i.WaitedMs,
+			&i.GateQuestionID,
+			&i.Model,
+			&i.Effort,
+			&i.ProfileVersionID,
+			&i.Activity,
+			&i.FallbackFor,
+			&i.FallbackUntil,
+			&i.Handoff,
+			&i.StalledReason,
+			&i.FollowUpID,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.RoleChain,
+			&i.ChainEntry,
+			&i.DeclinedLowDisk,
+			&i.StopReason,
+			&i.ResumeFailed,
+			&i.MemoryPeakBytes,
+			&i.CpuUsec,
+			&i.CpuUserUsec,
+			&i.CpuSystemUsec,
+			&i.WorkerLostAt,
+			&i.WorkerLostProcesses,
+			&i.WorkerLostAlertedAt,
+			&i.MemoryMaxBytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const failedStartsOnOtherNodes = `-- name: FailedStartsOnOtherNodes :many
 SELECT d.id, d.node_id FROM dispatches d
 WHERE d.task_id = ?1 AND d.status = 'failed' AND d.failure_class = 'start_failed' AND d.node_id <> ?2
@@ -2222,6 +2303,54 @@ type StopWaitingParams struct {
 func (q *Queries) StopWaiting(ctx context.Context, arg StopWaitingParams) error {
 	_, err := q.db.ExecContext(ctx, stopWaiting, arg.Now, arg.ID)
 	return err
+}
+
+const transcriptsOfTask = `-- name: TranscriptsOfTask :many
+SELECT d.id, d.status, d.model, d.handoff, d.created_at,
+    CAST((SELECT count(*) FROM dispatch_items i WHERE i.dispatch_id = d.id AND i.kind <> 'reasoning') AS INTEGER) AS items
+FROM dispatches d WHERE d.task_id = ?1 AND d.declined_low_disk = 0
+ORDER BY d.created_at, d.rowid
+`
+
+type TranscriptsOfTaskRow struct {
+	ID        string
+	Status    string
+	Model     sql.NullString
+	Handoff   int64
+	CreatedAt int64
+	Items     int64
+}
+
+// The Dispatches of a Task, oldest first, with how many items of their transcripts a worker reads (task_transcript,
+// issue #689): a worker's reasoning is not one.
+func (q *Queries) TranscriptsOfTask(ctx context.Context, taskID string) ([]TranscriptsOfTaskRow, error) {
+	rows, err := q.db.QueryContext(ctx, transcriptsOfTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TranscriptsOfTaskRow{}
+	for rows.Next() {
+		var i TranscriptsOfTaskRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.Model,
+			&i.Handoff,
+			&i.CreatedAt,
+			&i.Items,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const trimReceipts = `-- name: TrimReceipts :execrows

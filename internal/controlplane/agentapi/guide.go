@@ -70,7 +70,7 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 	var names []string
 
 	for _, t := range []func(agent) (agenttool.BrowserTool, bool){memoryTool, artifactTool, routineTool,
-		chatSearchTool} {
+		chatSearchTool, taskTranscriptTool} {
 		if tool, ok := t(a); ok {
 			names = append(names, tool.Name)
 		}

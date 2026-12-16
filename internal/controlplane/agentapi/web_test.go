@@ -160,10 +160,10 @@ func TestEachRuntimeIsOfferedItsWebTools(t *testing.T) {
 	ctx := t.Context()
 
 	want := map[string][]string{
-		"d_claude": {"memory", "show_artifact", "web_search", "web_fetch", "generate_image", "agent_browser_open"},
-		"d_codex":  {"memory", "show_artifact", "web_fetch", "generate_image", "agent_browser_open"},
-		"d_omp":    {"memory", "show_artifact", "web_search", "web_fetch", "generate_image", "agent_browser_open"},
-		"d_oc":     {"memory", "show_artifact", "web_search", "web_fetch", "generate_image", "agent_browser_open"},
+		"d_claude": {"memory", "show_artifact", "task_transcript", "web_search", "web_fetch", "generate_image", "agent_browser_open"},
+		"d_codex":  {"memory", "show_artifact", "task_transcript", "web_fetch", "generate_image", "agent_browser_open"},
+		"d_omp":    {"memory", "show_artifact", "task_transcript", "web_search", "web_fetch", "generate_image", "agent_browser_open"},
+		"d_oc":     {"memory", "show_artifact", "task_transcript", "web_search", "web_fetch", "generate_image", "agent_browser_open"},
 	}
 
 	for dispatch, names := range want {
@@ -183,9 +183,9 @@ func TestEachRuntimeIsOfferedItsWebTools(t *testing.T) {
 
 	_, body := w.call(http.MethodGet, agenttool.PathTools, key, nil)
 	require.NoError(t, json.Unmarshal(body, &list))
-	require.Len(t, list.Data, 6)
-	assert.JSONEq(t, `["query"]`, mustField(t, list.Data[2].InputSchema, "required"))
-	assert.JSONEq(t, `["prompt"]`, mustField(t, list.Data[4].InputSchema, "required"))
+	require.Len(t, list.Data, 7)
+	assert.JSONEq(t, `["query"]`, mustField(t, list.Data[3].InputSchema, "required"))
+	assert.JSONEq(t, `["prompt"]`, mustField(t, list.Data[5].InputSchema, "required"))
 }
 
 func mustField(t *testing.T, raw json.RawMessage, field string) string {
@@ -213,7 +213,7 @@ func TestAWorkerSearchesAndReadsThroughTheAgentAPI(t *testing.T) {
 	omp, err := w.svc.AddAgentSession(ctx, "d_omp", nil)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"memory", "show_artifact", "web_search", "web_fetch", "generate_image"},
+	assert.Equal(t, []string{"memory", "show_artifact", "task_transcript", "web_search", "web_fetch", "generate_image"},
 		w.toolNames(omp), "no browser, still the gateway's tools")
 
 	status, body := w.browse(omp, "web_search", `{"query":"go","max_results":3,"provider":"exa"}`)
