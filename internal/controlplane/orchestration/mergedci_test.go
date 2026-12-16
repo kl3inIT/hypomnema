@@ -149,7 +149,7 @@ func TestTheCIAfterAnEndedTasksMergeInAnotherRepositoryIsWaitedThere(t *testing.
 	require.NoError(t, w.s.write(ctx, func(q *store.Queries, now int64) error {
 		return notePullRequestLookup(ctx, q, now, d.ID, pr)
 	}))
-	require.NoError(t, w.s.CancelTask(ctx, task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, task.ID, AddressOwner))
 
 	other := githost.Repo{Host: "github.com", Path: "kl3inIT/second-bite"}
 	merged := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {

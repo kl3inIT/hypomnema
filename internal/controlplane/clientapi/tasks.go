@@ -137,10 +137,19 @@ func (s *Server) ListTasks(ctx context.Context, req openapi.ListTasksRequestObje
 	return out, nil
 }
 
+// callerAddressee is who the caller's token speaks for: the coordinator for a coordinator's or a Bot's, else the owner.
+func callerAddressee(ctx context.Context) orchestration.Addressee {
+	if k := principal(ctx).Kind; k == bearertoken.Coordinator || k == bearertoken.Bot {
+		return orchestration.AddressCoordinator
+	}
+
+	return orchestration.AddressOwner
+}
+
 // CancelTask cancels a Task.
 func (s *Server) CancelTask(ctx context.Context, req openapi.CancelTaskRequestObject,
 ) (openapi.CancelTaskResponseObject, error) {
-	if err := s.svc.CancelTask(ctx, req.TaskId); err != nil {
+	if err := s.svc.CancelTask(ctx, req.TaskId, callerAddressee(ctx)); err != nil {
 		return nil, err
 	}
 
@@ -189,12 +198,7 @@ func (s *Server) ReopenTask(ctx context.Context, req openapi.ReopenTaskRequestOb
 // Run's coordinator by the caller's token (issue #666).
 func (s *Server) FollowUpTask(ctx context.Context, req openapi.FollowUpTaskRequestObject,
 ) (openapi.FollowUpTaskResponseObject, error) {
-	by := orchestration.AddressOwner
-	if k := principal(ctx).Kind; k == bearertoken.Coordinator || k == bearertoken.Bot {
-		by = orchestration.AddressCoordinator
-	}
-
-	if _, err := s.svc.FollowUpTask(ctx, req.TaskId, by, req.Body.Note); err != nil {
+	if _, err := s.svc.FollowUpTask(ctx, req.TaskId, callerAddressee(ctx), req.Body.Note); err != nil {
 		return nil, err
 	}
 

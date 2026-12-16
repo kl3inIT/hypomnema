@@ -70,7 +70,7 @@ func TestListRunsPagesNewestFirst(t *testing.T) {
 		clock.now = clock.now.Add(time.Second)
 	}
 
-	require.NoError(t, s.CancelRun(ctx, ids[0]))
+	require.NoError(t, s.CancelRun(ctx, ids[0], AddressOwner))
 
 	page, err := s.ListRuns(ctx, RunFilter{}, nil, 2)
 	require.NoError(t, err)

@@ -224,7 +224,7 @@ func TestCancelRunCancelsUnfinishedTasks(t *testing.T) {
 	w.succeed(tasks[0].ID, "ok")
 
 	w.advance(time.Minute)
-	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID))
+	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID, AddressOwner))
 
 	assert.Equal(t, map[string]string{"done": "succeeded:", "next": "canceled:", "other": "canceled:"}, w.statuses())
 
@@ -236,7 +236,7 @@ func TestCancelRunCancelsUnfinishedTasks(t *testing.T) {
 
 	_, err = w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{{Ref: "x", Profile: "implementer", Spec: "x"}})
 	require.ErrorIs(t, err, ErrConflict)
-	require.ErrorIs(t, w.s.CancelRun(t.Context(), w.run.ID), ErrConflict)
+	require.ErrorIs(t, w.s.CancelRun(t.Context(), w.run.ID, AddressOwner), ErrConflict)
 }
 
 // A Run finishes only when every Task in it has ended.

@@ -751,7 +751,7 @@ func TestOmittedKindDefaultsToNarrowAndFollowUpKeepsAuthorsKind(t *testing.T) {
 		})
 		require.NoError(t, err)
 		// Complete the previous continuation so its branch is free.
-		require.NoError(t, w.s.CancelRun(ctx, nextRun.ID))
+		require.NoError(t, w.s.CancelRun(ctx, nextRun.ID, AddressOwner))
 
 		overridden, err := w.s.CreateTasks(ctx, otherRun.ID, []NewTask{{
 			Ref: "override-kind", Profile: "implementer", Kind: "narrow", Continues: broadAuthor.ID,

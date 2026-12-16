@@ -181,7 +181,7 @@ func TestOnlyTheOwnersOwnTurnsRecall(t *testing.T) {
 
 	tasks, err := svc.CreateTasks(ctx, r.ID, []orchestration.NewTask{{Ref: "a", Spec: "the revenue dashboard"}})
 	require.NoError(t, err)
-	require.NoError(t, svc.CancelTask(ctx, tasks[0].ID))
+	require.NoError(t, svc.CancelTask(ctx, tasks[0].ID, orchestration.AddressOwner))
 
 	woken, err := svc.WakeChats(ctx)
 	require.NoError(t, err)

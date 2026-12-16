@@ -126,7 +126,7 @@ func TestCanceledDispatchDoesNotFallBack(t *testing.T) {
 	require.Len(t, created, 1)
 	d := w.dispatchOf(created[0])
 	call := w.begin(d.ID)
-	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 	require.NoError(t, w.finish(call, Outcome{Class: FailureWorkerError}))
 
 	assert.Equal(t, TaskCanceled, w.task(task.ID).Status)

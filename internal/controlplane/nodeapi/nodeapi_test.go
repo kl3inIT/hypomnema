@@ -810,7 +810,7 @@ func TestAnswerAndStopArePushed(t *testing.T) {
 		Payload: payload(t, nodeproto.AnswerAck{QuestionID: asked.QuestionID}),
 	}).Status)
 
-	require.NoError(t, p.svc.CancelTask(t.Context(), task.ID))
+	require.NoError(t, p.svc.CancelTask(t.Context(), task.ID, orchestration.AddressOwner))
 
 	var stop nodeproto.Stop
 	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeStop).Payload, &stop))

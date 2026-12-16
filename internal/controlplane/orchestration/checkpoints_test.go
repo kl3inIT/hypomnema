@@ -145,7 +145,7 @@ func TestRewindTaskRefusesActiveDispatch(t *testing.T) {
 	assert.Empty(t, rpc.lastRestore.targetRef, "RPC must not be called while a dispatch is active")
 
 	// Stopping dispatch must also block rewind.
-	require.NoError(t, w.s.CancelTask(ctx, task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, task.ID, AddressOwner))
 	_, err = w.s.RewindTask(ctx, task.ID, cps[0].ID)
 	require.ErrorIs(t, err, ErrConflict)
 

@@ -1219,7 +1219,7 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 	}
 
 	if task.CancelRequestedAt.Valid {
-		return cancelNow(ctx, q, now, d.TaskID)
+		return cancelNow(ctx, q, now, d.TaskID, causeOfStop(d.StopReason.String))
 	}
 	if to == DispatchFailed && knownGatewayReset && resetsAt.UnixMilli() > now {
 		if err := recordTaskWait(ctx, q, task, gatewayCoolingReason(d.Model.String, resetsAt.UnixMilli())); err != nil {
@@ -1264,7 +1264,7 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 			return fmt.Errorf("superseding pending messages of %s: %w", d.ID, err)
 		}
 
-		return cancelNow(ctx, q, now, d.TaskID)
+		return cancelNow(ctx, q, now, d.TaskID, causeOfStop(d.StopReason.String))
 	case DispatchGated:
 		// settleGated opens the Gate and blocks the Task.
 		return nil

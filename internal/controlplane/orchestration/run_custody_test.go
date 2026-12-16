@@ -20,7 +20,7 @@ func TestAdoptionWakesTheChatOnceWithoutReplayingItsRunsHistory(t *testing.T) {
 	require.NoError(t, err)
 
 	oldTask := w.tasks(NewTask{Ref: "old", Spec: "previous work"})[0]
-	require.NoError(t, w.s.CancelTask(ctx, oldTask.ID))
+	require.NoError(t, w.s.CancelTask(ctx, oldTask.ID, AddressOwner))
 	other, err := w.s.CreateRun(ctx, NewRun{Objective: "another Run", CreatedBy: "pi", ChatID: chat.ID})
 	require.NoError(t, err)
 	require.NoError(t, w.s.FinishRun(ctx, other.ID))

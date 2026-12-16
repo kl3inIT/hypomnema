@@ -186,7 +186,7 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 		require.NoError(t, err, "both keys work while the Dispatch is unsettled")
 	}
 
-	require.NoError(t, svc.CancelRun(ctx, run.ID))
+	require.NoError(t, svc.CancelRun(ctx, run.ID, orchestration.AddressOwner))
 
 	stopped, err := nodeproto.Encode(nodeproto.TypeReport, nodeproto.Report{
 		ReportID: "rep_stopped", Kind: nodeproto.ReportStopped, DispatchID: through.DispatchID, Epoch: 1,

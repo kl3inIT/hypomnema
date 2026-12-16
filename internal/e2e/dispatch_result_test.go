@@ -255,7 +255,7 @@ func TestAFinishDuringACancelEndsTheTaskCanceled(t *testing.T) {
 	w := newWorld(t)
 	worker, task := w.running()
 
-	require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.svc.CancelTask(t.Context(), task.ID, orchestration.AddressOwner))
 	require.Equal(t, orchestration.DispatchStopping, w.dispatch(worker.ID()).Status)
 
 	require.NoError(t, worker.Finished(t.Context(), success()))

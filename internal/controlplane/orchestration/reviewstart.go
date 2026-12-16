@@ -468,7 +468,7 @@ func (s *Service) applyReviewPlan(
 	}
 
 	for _, r := range plan.supersede {
-		if err := s.cancelTask(ctx, q, now, r.id); err != nil {
+		if err := s.cancelTask(ctx, q, now, r.id, canceledByControlPlane(CancelReviewSuperseded)); err != nil {
 			return fmt.Errorf("superseding review task %s of an older head: %w", r.id, err)
 		}
 

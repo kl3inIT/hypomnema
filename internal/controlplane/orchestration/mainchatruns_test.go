@@ -38,7 +38,7 @@ func TestANewMainChatTakesTheFormerMainChatsOpenRuns(t *testing.T) {
 	stayingTasks, err := w.s.CreateTasks(ctx, staying.ID, []NewTask{{Ref: "c", Spec: "c"}})
 	require.NoError(t, err)
 
-	require.NoError(t, w.s.CancelTask(ctx, movingTasks[0].ID))
+	require.NoError(t, w.s.CancelTask(ctx, movingTasks[0].ID, AddressOwner))
 	_, err = w.s.WakeChats(ctx)
 	require.NoError(t, err)
 	require.Len(t, w.undelivered(old.ID), 1, "the former main chat's pi has a wake-up waiting")
@@ -73,8 +73,8 @@ func TestANewMainChatTakesTheFormerMainChatsOpenRuns(t *testing.T) {
 	assert.Contains(t, notice[0].Text, "hypomnema runs show")
 	assert.Equal(t, "1 Run moved to this chat", notice[0].DisplayText)
 
-	require.NoError(t, w.s.CancelTask(ctx, movingTasks[1].ID))
-	require.NoError(t, w.s.CancelTask(ctx, stayingTasks[0].ID))
+	require.NoError(t, w.s.CancelTask(ctx, movingTasks[1].ID, AddressOwner))
+	require.NoError(t, w.s.CancelTask(ctx, stayingTasks[0].ID, AddressOwner))
 	_, err = w.s.WakeChats(ctx)
 	require.NoError(t, err)
 

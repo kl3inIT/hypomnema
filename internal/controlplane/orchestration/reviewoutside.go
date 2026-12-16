@@ -185,7 +185,7 @@ func (s *Service) startOutsideReview(ctx context.Context, q *store.Queries, now 
 			return errNewerReview
 		}
 
-		if err := s.cancelTask(ctx, q, now, t.ID); err != nil {
+		if err := s.cancelTask(ctx, q, now, t.ID, canceledByControlPlane(CancelReviewSuperseded)); err != nil {
 			return fmt.Errorf("superseding review task %s of an older head: %w", t.ID, err)
 		}
 

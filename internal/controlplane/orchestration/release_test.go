@@ -168,7 +168,7 @@ func TestAClaimOneEpochBehindATakenReattachIsToldToReattach(t *testing.T) {
 	tasks := w.tasks(specs(2)...)
 	ds, _ := w.lostReattach(tasks[0].ID, tasks[1].ID)
 	running, stopping := ds[0], ds[1]
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[1].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[1].ID, AddressOwner))
 	require.Equal(t, DispatchStopping, w.dispatchOf(stopping.ID).Status)
 
 	w.advance(time.Minute)
@@ -195,7 +195,7 @@ func (w *world) stopUnknown(taskID string) (Dispatch, NodeCall) {
 	w.t.Helper()
 
 	d, c := w.start(taskID)
-	require.NoError(w.t, w.s.CancelTask(w.t.Context(), taskID))
+	require.NoError(w.t, w.s.CancelTask(w.t.Context(), taskID, AddressOwner))
 	require.True(w.t, w.heartbeat(c).StopRequested)
 
 	w.advance(StopTimeout)
@@ -256,7 +256,7 @@ func TestAStopWhoseLeaseRanOutIsRetained(t *testing.T) {
 	w := newWorld(t)
 	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
 	d, c := w.start(task.ID)
-	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 
 	r := w.loseLease()
 	require.Equal(t, []string{d.ID}, r.StopUnknown)
@@ -286,7 +286,7 @@ func TestAnUnconfirmedStopWithoutAProcessIsReleased(t *testing.T) {
 	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
 	d := w.dispatch(task.ID)
 	w.accept(d)
-	require.NoError(t, w.s.CancelTask(t.Context(), task.ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), task.ID, AddressOwner))
 	require.Equal(t, []string{d.ID}, w.loseLease().StopUnknown)
 
 	got := w.connect([]string{d.ID}, Claim{DispatchID: d.ID, Epoch: 1})
@@ -387,7 +387,7 @@ func TestTheOwnerEndsAnUnconfirmedStopAsCanceled(t *testing.T) {
 
 	running, _ := w.start(tasks[2].ID)
 	require.ErrorIs(t, w.s.EndUnconfirmedStop(t.Context(), tasks[2].ID), ErrConflict, "a running worker")
-	require.NoError(t, w.s.CancelTask(t.Context(), tasks[2].ID))
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[2].ID, AddressOwner))
 	require.ErrorIs(t, w.s.EndUnconfirmedStop(t.Context(), tasks[2].ID), ErrConflict, "a stop still in time")
 	w.loseLease()
 	require.Equal(t, DispatchStopUnknown, w.dispatchOf(running.ID).Status)

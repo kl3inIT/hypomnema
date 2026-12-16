@@ -56,7 +56,7 @@ func TestAUsedProfileIsHiddenAndComesBackWhenApplied(t *testing.T) {
 	v1 := w.applyScout()
 	task := w.tasks(NewTask{Ref: "a", Profile: "scout", Spec: "look around"})[0]
 	ran := w.dispatchOf(w.schedule().Created[0])
-	require.NoError(t, w.s.CancelTask(ctx, task.ID))
+	require.NoError(t, w.s.CancelTask(ctx, task.ID, AddressOwner))
 	require.NoError(t, w.s.Profiles().DeleteProfile(ctx, "scout"))
 
 	profiles, err := w.s.Profiles().ListProfiles(ctx)
@@ -115,7 +115,7 @@ func TestAProfileStillNamedIsNotDeleted(t *testing.T) {
 	require.Equal(t, TaskFailed, w.task(task.ID).Status)
 	require.ErrorContains(t, w.s.Profiles().DeleteProfile(ctx, "scout"), "unfinished", "the owner may reopen it")
 
-	require.NoError(t, w.s.CancelRun(ctx, w.run.ID))
+	require.NoError(t, w.s.CancelRun(ctx, w.run.ID, AddressOwner))
 
 	vmap, err := w.s.PutBot(ctx, Bot{
 		Name: "vmap", Workers: AllowList{Limited: true, Names: []string{"reviewer", "scout"}},

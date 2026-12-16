@@ -290,7 +290,7 @@ func TestCancelClosesAnOpenGate(t *testing.T) {
 	gate := mergeGate()
 	require.NoError(t, w.finish(c, Outcome{Gate: &gate}))
 
-	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID))
+	require.NoError(t, w.s.CancelRun(t.Context(), w.run.ID, AddressOwner))
 	assert.Equal(t, TaskCanceled, w.task(task.ID).Status)
 
 	qs, err := w.s.ListQuestions(t.Context(), QuestionFilter{TaskID: task.ID})

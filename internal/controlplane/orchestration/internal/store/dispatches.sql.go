@@ -2106,6 +2106,22 @@ func (q *Queries) SetCLISessionRef(ctx context.Context, arg SetCLISessionRefPara
 	return err
 }
 
+const setCancelStopReason = `-- name: SetCancelStopReason :exec
+UPDATE dispatches SET updated_at = ?1, stop_reason = ?2 WHERE id = ?3
+`
+
+type SetCancelStopReasonParams struct {
+	Now        int64
+	StopReason sql.NullString
+	ID         string
+}
+
+// The cause of a cancel asked while the Dispatch may still run, read when it settles (issue #2782).
+func (q *Queries) SetCancelStopReason(ctx context.Context, arg SetCancelStopReasonParams) error {
+	_, err := q.db.ExecContext(ctx, setCancelStopReason, arg.Now, arg.StopReason, arg.ID)
+	return err
+}
+
 const setStalledReason = `-- name: SetStalledReason :execrows
 UPDATE dispatches SET updated_at = ?1, stalled_reason = ?2
 WHERE id = ?3 AND epoch = ?4 AND status = 'running'

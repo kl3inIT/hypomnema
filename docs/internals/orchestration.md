@@ -46,6 +46,10 @@ worker itself.
   [research](../research/2026-12-11-lost-worker-state.md)).
 - **Failure propagates.** Failing or canceling a Task marks its dependents `blocked` with a reason. Retry chains track
   failure counts, and loop/circuit guards (`loopguard.go`, `rate_limit_chain.go`) stop runaway retries.
+- **A cancel says who and why.** A Task's `task.status` event to `canceled` carries `canceled_by` (`owner`,
+  `coordinator`, or `control_plane`) and `reason` (`task_canceled`, `run_canceled`, `review_superseded`, …;
+  `cancelcause.go`). A cancel that waits for a running worker to stop keeps its cause in the Dispatch's `stop_reason`
+  until the stop settles; the first cause asked wins (issue #2782).
 
 ## Fencing, leases, and idempotency
 
