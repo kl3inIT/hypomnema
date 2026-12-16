@@ -256,6 +256,9 @@ type FollowedRequest struct {
 	// readAt is when the host was asked, in Unix milliseconds: what the store learned after it makes the read stale
 	// (issue #1801).
 	readAt int64
+	// ended: f is the pull request of a Task that ended failed or canceled, read for the step after a correct verdict
+	// (issue #2804).
+	ended bool
 	// prEventsRead and prEvents record how many pull_request escalations the Dispatch had when the host was asked:
 	// a new one written meanwhile (such as closed then reopened by the App) makes the read stale (issue #1843).
 	prEventsRead bool
@@ -1033,7 +1036,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			return err
 		}
 
-		read = rememberReads(read, reads)
+		read = rememberReads(read, reads, func() int64 { return s.clock.Now().UnixMilli() })
 
 		if ended, err = s.endedTaskPullRequestsDue(ctx); err != nil {
 			return err
@@ -1099,6 +1102,9 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			errs = append(errs, fmt.Errorf("reading the pull request of %s: %w", f.Branch, err))
 		default:
 			f.Request, f.URL = r, requestURL(f.Kind, r)
+			if got, ok := reads[strings.ToLower(f.URL)]; ok && got.readAt > 0 {
+				f.readAt = got.readAt
+			}
 			if st.Head != "" {
 				f.Head = strings.ToLower(st.Head)
 			}
@@ -1157,7 +1163,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 
 	if found {
 		errs = append(errs, s.followReviewStallRequests(ctx, read, seen, held))
-		if _, err := s.settleEndedTaskPullRequests(ctx, read, ended); err != nil {
+		if _, err := s.settleEndedTaskPullRequests(ctx, read, reads, ended); err != nil {
 			errs = append(errs, err)
 		}
 
@@ -1433,7 +1439,8 @@ func (s *Service) endedTaskPullRequestsDue(ctx context.Context) ([]endedPRDue, e
 
 // settleEndedTaskPullRequests reads the pull requests of ended Dispatches once and settles the ones that merged or
 // closed. The App's merged or closed delivery takes the other path, settleEndedClosedPullRequest, without a read.
-func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPullRequest, due []endedPRDue,
+func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPullRequest, reads map[string]lookupRead,
+	due []endedPRDue,
 ) (int, error) {
 	var (
 		settled int
@@ -1442,11 +1449,16 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 
 	for _, item := range due {
 		row := item.row
+		readAt := s.clock.Now().UnixMilli()
 
 		_, st, err := read(ctx, FollowedRequest{
 			TaskID: row.TaskID, RunID: row.RunID, DispatchID: row.DispatchID, Kind: item.kind, Repo: item.repo,
-			Hint: item.hint, Found: true, URL: row.URL,
+			Hint: item.hint, Found: true, URL: row.URL, readAt: readAt,
 		})
+
+		if got, ok := reads[strings.ToLower(row.URL)]; ok && got.readAt > 0 {
+			readAt = got.readAt
+		}
 
 		if errors.Is(err, ErrCannotFollow) || errors.Is(err, githost.ErrNoRequest) {
 			// Not read here, as the followed pass says once: the Run stays open until readRunPullRequests marks it unreadable.
@@ -1477,6 +1489,17 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 
 		if err := s.recordPullRequestState(ctx, row.RunID, row.TaskID, row.DispatchID, row.URL, st, false); err != nil {
 			errs = append(errs, err)
+		}
+
+		if st.Status == githost.RequestOpen {
+			f := FollowedRequest{
+				TaskID: row.TaskID, RunID: row.RunID, DispatchID: row.DispatchID, Kind: item.kind, Repo: item.repo,
+				Hint: item.hint, Found: true, URL: row.URL, Request: *item.hint, Head: strings.ToLower(st.Head),
+				readAt: readAt, ended: true,
+			}
+			if err := s.takeReviewRound(ctx, f, st); err != nil {
+				errs = append(errs, err)
+			}
 		}
 
 		if st.Status != githost.RequestMerged && st.Status != githost.RequestClosed {

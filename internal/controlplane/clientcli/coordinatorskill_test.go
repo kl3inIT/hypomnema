@@ -63,7 +63,7 @@ func TestTheCoordinatorSkillHoldsEachReviewRuleOnce(t *testing.T) {
 		"Never restate it as a general property for the reviewer to hunt",
 		"a `make migration-fix` rename of the change's migrations or wording needs only a review of that diff",
 		"Do not restate the reviewer's rules in the spec",
-		"a new review Task of that head is refused. Send the review Task itself a follow-up instead",
+		"review Task of that head is refused. The control plane sends the review Task itself that follow-up",
 	} {
 		assert.Equal(t, 1, strings.Count(all, once), once)
 	}

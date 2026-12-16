@@ -103,6 +103,10 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    ```text
    hypomnema tasks follow-up <task_id> --note-file <file> --json
    ```
+   When the author's Task was canceled or failed after the verdict, the control plane never runs it again: a conflict
+   or a failed required check gets a Task continuing it, and a green head gets a `review_round` wake saying the pull
+   request is ready to merge (issue #2804). Merge it as the spec of the Run says, or have a Task continuing the
+   author turn on auto-merge if the spec permits it.
    Report the pull request as reviewed, then report what the author says: merged, auto-merge on, or what the
    repository lacks for it, which the owner settles. You never merge nor turn on auto-merge yourself.
    Auto-merge on is not merged: the control plane follows it and wakes you, as the guide's Results say (issue #1053).
@@ -129,8 +133,10 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull
    request's Verification section (`gh pr edit <url> --body-file <file>`), with a commit when it needs a test.
    When the author's answer leaves the pull request's head at the verdict's `Head:` (only the body changed), a new
-   review Task of that head is refused. Send the review Task itself a follow-up instead, with the author's answer
-   word for word, asking it to review the same head again:
+   review Task of that head is refused. The control plane sends the review Task itself that follow-up, once, when the
+   fix round succeeds, with the author's answer word for word, asking it to review the same head again; you are woken
+   with a `review_round` escalation, to know, not to act. Send it yourself only when that wake says it was refused,
+   or for a pull request the control plane does not follow:
    ```text
    hypomnema tasks follow-up <review_task_id> --note-file <file> --json
    ```

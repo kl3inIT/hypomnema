@@ -7,7 +7,26 @@ package store
 
 import (
 	"context"
+	"database/sql"
 )
+
+const fixRoundTaskOf = `-- name: FixRoundTaskOf :one
+SELECT COALESCE(fix_task_id, '') AS fix_task_id FROM review_rounds
+WHERE pull_request = ?1 COLLATE NOCASE AND head = ?2 AND action = 'fix_round'
+`
+
+type FixRoundTaskOfParams struct {
+	PullRequest string
+	Head        string
+}
+
+// The fix-round Task of a pull request head's fix_round step; empty when none was made or the step predates it.
+func (q *Queries) FixRoundTaskOf(ctx context.Context, arg FixRoundTaskOfParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, fixRoundTaskOf, arg.PullRequest, arg.Head)
+	var fix_task_id string
+	err := row.Scan(&fix_task_id)
+	return fix_task_id, err
+}
 
 const recordReviewRound = `-- name: RecordReviewRound :exec
 INSERT INTO review_rounds (pull_request, head, action, task_id, at)
@@ -34,6 +53,40 @@ func (q *Queries) RecordReviewRound(ctx context.Context, arg RecordReviewRoundPa
 	return err
 }
 
+const rereviewRoundsOf = `-- name: RereviewRoundsOf :many
+SELECT head, at FROM review_rounds
+WHERE pull_request = ?1 COLLATE NOCASE AND action = 'rereview'
+`
+
+type RereviewRoundsOfRow struct {
+	Head string
+	At   int64
+}
+
+// The heads of a pull request whose review was run again on the same head, and when (issue #2804).
+func (q *Queries) RereviewRoundsOf(ctx context.Context, pullRequest string) ([]RereviewRoundsOfRow, error) {
+	rows, err := q.db.QueryContext(ctx, rereviewRoundsOf, pullRequest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RereviewRoundsOfRow{}
+	for rows.Next() {
+		var i RereviewRoundsOfRow
+		if err := rows.Scan(&i.Head, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reviewRoundTaken = `-- name: ReviewRoundTaken :one
 SELECT CAST(count(*) AS INTEGER) AS n FROM review_rounds
 WHERE pull_request = ?1 COLLATE NOCASE AND head = ?2 AND action = ?3
@@ -51,4 +104,21 @@ func (q *Queries) ReviewRoundTaken(ctx context.Context, arg ReviewRoundTakenPara
 	var n int64
 	err := row.Scan(&n)
 	return n, err
+}
+
+const setReviewRoundFixTask = `-- name: SetReviewRoundFixTask :exec
+UPDATE review_rounds SET fix_task_id = ?1
+WHERE pull_request = ?2 COLLATE NOCASE AND head = ?3 AND action = 'fix_round'
+`
+
+type SetReviewRoundFixTaskParams struct {
+	FixTaskID   sql.NullString
+	PullRequest string
+	Head        string
+}
+
+// The fix-round Task a fix_round step created, so the same-head re-review waits for its end (issue #2804).
+func (q *Queries) SetReviewRoundFixTask(ctx context.Context, arg SetReviewRoundFixTaskParams) error {
+	_, err := q.db.ExecContext(ctx, setReviewRoundFixTask, arg.FixTaskID, arg.PullRequest, arg.Head)
+	return err
 }

@@ -301,6 +301,19 @@ func completedReviewRounds(ctx context.Context, q *store.Queries, pr string, ver
 		rounds[t.ID] = reviewRound{verdict: verdict, at: at}
 	}
 
+	// A same-head re-review (issue #2804) replaces its Task's verdict at that head, so it is counted as a round of its
+	// own, with the verdict the head has now.
+	rereviews, err := q.RereviewRoundsOf(ctx, pr)
+	if err != nil {
+		return nil, fmt.Errorf("reading the same-head re-reviews of %s: %w", pr, err)
+	}
+
+	for _, r := range rereviews {
+		if v := verdictOfHead(verdicts, r.Head); v != nil {
+			rounds["rereview@"+r.Head] = reviewRound{verdict: v.Verdict, at: r.At}
+		}
+	}
+
 	return rounds, nil
 }
 

@@ -160,7 +160,10 @@ worker itself.
   uses `settling`'s wording, and a canceled check (`RequestState.Canceled`) is run again once before it counts as
   failed. Each step is taken once per head and action (`review_rounds`) and wakes the coordinator with a
   `review_round` escalation. At the review round limit, `ci_fix` makes no Task and tells the coordinator that the owner
-  decides. No step turns auto-merge on.
+  decides. No step turns auto-merge on. A fix round that succeeds with the head unchanged gets one same-head
+  follow-up on its review Task (`rereview`, counted as a review round, issue #2804). An author Task that ended failed or
+  canceled is never run again for itself: after a correct verdict, a green head gets a `ready_to_merge` wake and a
+  conflicting or red one gets `ci_fix` (`settleEndedTaskPullRequests`).
 - **Migrations.** Add migrations with `make migration-create NAME=...` (timestamped while writing) and run
   `make migration-fix` after merging `main` before pushing (and again if `main` took the number while the PR was open;
   #2770). Never edit a numbered migration already on `main`; CI enforces both rules.

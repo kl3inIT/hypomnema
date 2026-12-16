@@ -47,9 +47,10 @@ const (
 
 // lookupRead is what one read of a pull request answered in a pass.
 type lookupRead struct {
-	req githost.Request
-	st  githost.RequestState
-	err error
+	req    githost.Request
+	st     githost.RequestState
+	readAt int64
+	err    error
 }
 
 // errReadBefore marks a failed read of a pull request that an earlier part of the pass made and said already: the
@@ -62,8 +63,9 @@ var errReadBefore = errors.New("read before in this pass")
 // hint). A read of the exact pull request (a hint and no branch, as the review stall's and the ended Tasks' parts
 // ask) answers what an earlier read in the pass already got without asking the host again; a failed earlier read is
 // marked errReadBefore. Each part that settles from a cached read guards it with what the store said before the pass
-// read anything (issue #1843).
-func rememberReads(read ReadPullRequest, reads map[string]lookupRead) ReadPullRequest {
+// read anything (issue #1843) and keeps the original read timestamp (readAt) so staleRead rejects snapshots overtaken
+// by a newer head.
+func rememberReads(read ReadPullRequest, reads map[string]lookupRead, now func() int64) ReadPullRequest {
 	return func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
 		if f.Hint != nil && f.Branch == "" {
 			if got, ok := reads[strings.ToLower(requestURL(f.Kind, *f.Hint))]; ok {
@@ -75,13 +77,18 @@ func rememberReads(read ReadPullRequest, reads map[string]lookupRead) ReadPullRe
 			}
 		}
 
+		at := f.readAt
+		if at == 0 && now != nil {
+			at = now()
+		}
+
 		r, st, err := read(ctx, f)
 
 		switch {
 		case err == nil:
-			reads[strings.ToLower(requestURL(f.Kind, r))] = lookupRead{req: r, st: st}
+			reads[strings.ToLower(requestURL(f.Kind, r))] = lookupRead{req: r, st: st, readAt: at}
 		case f.Hint != nil && ctx.Err() == nil && !errors.Is(err, githost.ErrNoRequest):
-			reads[strings.ToLower(requestURL(f.Kind, *f.Hint))] = lookupRead{err: err}
+			reads[strings.ToLower(requestURL(f.Kind, *f.Hint))] = lookupRead{readAt: at, err: err}
 		}
 
 		return r, st, err
